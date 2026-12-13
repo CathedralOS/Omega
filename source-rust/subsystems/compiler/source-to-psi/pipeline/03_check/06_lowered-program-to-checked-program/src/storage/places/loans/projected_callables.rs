@@ -64,7 +64,7 @@ impl<'a, T> IntoIterator for &'a SortedSet<T> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum CallableLoanOrigin {
     LocalLoan(usize),
     IncomingStructural(usize),
@@ -250,6 +250,167 @@ fn insert_set<T: Ord + Copy>(dst: &mut SortedSet<T>, src: &SortedSet<T>) -> bool
     changed
 }
 
+fn build_directed_edge_csr(
+    node_count: usize,
+    directed_edges: &mut Vec<(usize, usize)>,
+) -> (Vec<usize>, Vec<usize>) {
+    directed_edges.sort_unstable();
+    directed_edges.dedup();
+    let mut offsets = vec![0usize; node_count + 1];
+    for &(source_node, _) in directed_edges.iter() {
+        offsets[source_node + 1] += 1;
+    }
+    for node_index in 0..node_count {
+        offsets[node_index + 1] += offsets[node_index];
+    }
+    let targets = directed_edges
+        .iter()
+        .map(|&(_, target_node)| target_node)
+        .collect();
+    (offsets, targets)
+}
+
+fn propagate_origin_graph_worklist(
+    node_count: usize,
+    origins: &mut [SortedSet<CallableLoanOrigin>],
+    directed_edges: &mut Vec<(usize, usize)>,
+) {
+    if node_count == 0 || directed_edges.is_empty() {
+        return;
+    }
+    let (offsets, targets) = build_directed_edge_csr(node_count, directed_edges);
+    let mut in_worklist = vec![false; node_count];
+    let mut worklist = Vec::with_capacity(node_count);
+    for (node_index, origin_set) in origins.iter().enumerate().take(node_count) {
+        if !origin_set.0.is_empty() {
+            in_worklist[node_index] = true;
+            worklist.push(node_index);
+        }
+    }
+    while let Some(source_node) = worklist.pop() {
+        in_worklist[source_node] = false;
+        let edge_start = offsets[source_node];
+        let edge_end = offsets[source_node + 1];
+        for &target_node in &targets[edge_start..edge_end] {
+            if source_node == target_node {
+                continue;
+            }
+            let updated = if source_node < target_node {
+                let (left, right) = origins.split_at_mut(target_node);
+                insert_set(&mut right[0], &left[source_node])
+            } else {
+                let (left, right) = origins.split_at_mut(source_node);
+                insert_set(&mut left[target_node], &right[0])
+            };
+            if updated && !in_worklist[target_node] {
+                in_worklist[target_node] = true;
+                worklist.push(target_node);
+            }
+        }
+    }
+}
+
+struct OriginFlowGraph {
+    value_slots: DenseTable<usize>,
+    place_slots: DenseTable<usize>,
+    origins: Vec<SortedSet<CallableLoanOrigin>>,
+    edges: Vec<(usize, usize)>,
+}
+
+impl OriginFlowGraph {
+    fn new() -> Self {
+        Self {
+            value_slots: DenseTable::new(),
+            place_slots: DenseTable::new(),
+            origins: Vec::new(),
+            edges: Vec::new(),
+        }
+    }
+
+    fn value_slot(&mut self, value_id: ValueId) -> usize {
+        if let Some(&slot) = self.value_slots.get(value_id.get()) {
+            slot
+        } else {
+            let slot = self.origins.len();
+            self.origins.push(SortedSet::default());
+            self.value_slots.insert(value_id.get(), slot);
+            slot
+        }
+    }
+
+    fn place_slot(&mut self, place_id: PlaceId) -> usize {
+        if let Some(&slot) = self.place_slots.get(place_id.get()) {
+            slot
+        } else {
+            let slot = self.origins.len();
+            self.origins.push(SortedSet::default());
+            self.place_slots.insert(place_id.get(), slot);
+            slot
+        }
+    }
+
+    fn add_edge(&mut self, source_node: usize, target_node: usize) {
+        if source_node != target_node {
+            self.edges.push((source_node, target_node));
+        }
+    }
+
+    fn add_value_to_value(&mut self, source: ValueId, target: ValueId) {
+        let source_node = self.value_slot(source);
+        let target_node = self.value_slot(target);
+        self.add_edge(source_node, target_node);
+    }
+
+    fn add_value_to_place(&mut self, source: ValueId, target: PlaceId) {
+        let source_node = self.value_slot(source);
+        let target_node = self.place_slot(target);
+        self.add_edge(source_node, target_node);
+    }
+
+    fn add_place_to_value(&mut self, source: PlaceId, target: ValueId) {
+        let source_node = self.place_slot(source);
+        let target_node = self.value_slot(target);
+        self.add_edge(source_node, target_node);
+    }
+
+    fn add_place_to_place(&mut self, source: PlaceId, target: PlaceId) {
+        let source_node = self.place_slot(source);
+        let target_node = self.place_slot(target);
+        self.add_edge(source_node, target_node);
+    }
+
+    fn seed_value(&mut self, value_id: ValueId, origin: CallableLoanOrigin) {
+        let slot = self.value_slot(value_id);
+        self.origins[slot].insert(origin);
+    }
+
+    fn seed_place(&mut self, place_id: PlaceId, origin: CallableLoanOrigin) {
+        let slot = self.place_slot(place_id);
+        self.origins[slot].insert(origin);
+    }
+
+    fn value_origin_set_mut(&mut self, value_id: ValueId) -> &mut SortedSet<CallableLoanOrigin> {
+        let slot = self.value_slot(value_id);
+        &mut self.origins[slot]
+    }
+
+    fn value_origins(&self, value_id: ValueId) -> Option<&SortedSet<CallableLoanOrigin>> {
+        self.value_slots
+            .get(value_id.get())
+            .map(|&slot| &self.origins[slot])
+    }
+
+    fn place_origins(&self, place_id: PlaceId) -> Option<&SortedSet<CallableLoanOrigin>> {
+        self.place_slots
+            .get(place_id.get())
+            .map(|&slot| &self.origins[slot])
+    }
+
+    fn propagate(&mut self) {
+        propagate_origin_graph_worklist(self.origins.len(), &mut self.origins, &mut self.edges);
+    }
+}
+
 /// Compute which incoming parameters each callable-returning machine in
 /// `module` may borrow into its returned callable value.
 fn compute_module_callable_summaries(
@@ -265,25 +426,65 @@ fn compute_module_callable_summaries(
                 .is_some_and(|v| matches!(v.scalar_type, ScalarType::Callable(_)))
         })
         .collect();
-    if callable_machines.is_empty() {
+    let machine_count = callable_machines.len();
+    if machine_count == 0 {
         return summaries;
     }
+
+    let mut machine_position_by_id = DenseTable::new();
+    for (machine_position, machine) in callable_machines.iter().enumerate() {
+        machine_position_by_id.insert(machine.id.get(), machine_position);
+    }
+    let mut reverse_caller_edges: Vec<(usize, usize)> = Vec::new();
+    for (caller_position, machine) in callable_machines.iter().enumerate() {
+        for block in &machine.blocks {
+            for op in &block.operations {
+                let returns_callable = op
+                    .result
+                    .scalar_ref()
+                    .is_some_and(|r| matches!(r.scalar_type, ScalarType::Callable(_)));
+                if !returns_callable {
+                    continue;
+                }
+                let callee_id = match &op.kind {
+                    OperationKind::Call { callee, .. }
+                    | OperationKind::CallStructuralScalar { callee, .. }
+                    | OperationKind::CallStructuralWithScalarArguments { callee, .. } => {
+                        Some(*callee)
+                    }
+                    _ => None,
+                };
+                if let Some(callee_id) = callee_id
+                    && let Some(&callee_position) = machine_position_by_id.get(callee_id.get())
+                {
+                    reverse_caller_edges.push((callee_position, caller_position));
+                }
+            }
+        }
+    }
+    let (reverse_offsets, reverse_callers) =
+        build_directed_edge_csr(machine_count, &mut reverse_caller_edges);
 
     let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
         &module.types.structural_types,
     );
-    loop {
-        let mut any_changed = false;
-        for machine in &callable_machines {
-            let next = summarize_callable_machine(&type_index, machine, &summaries);
-            let prev = summaries.entry_or_default(machine.id.get());
-            if *prev != next {
-                *prev = next;
-                any_changed = true;
+    let mut in_worklist = vec![true; machine_count];
+    let mut worklist: Vec<usize> = (0..machine_count).rev().collect();
+    while let Some(machine_position) = worklist.pop() {
+        in_worklist[machine_position] = false;
+        let machine = callable_machines[machine_position];
+        let next = summarize_callable_machine(&type_index, machine, &summaries);
+        let prev = summaries.entry_or_default(machine.id.get());
+        if *prev != next {
+            *prev = next;
+            let caller_start = reverse_offsets[machine_position];
+            let caller_end = reverse_offsets[machine_position + 1];
+            for &caller_position in &reverse_callers[caller_start..caller_end] {
+                if !in_worklist[caller_position] {
+                    in_worklist[caller_position] = true;
+                    worklist.push(caller_position);
+                }
             }
-        }
-        if !any_changed {
-            break;
         }
     }
     summaries
@@ -295,23 +496,18 @@ fn summarize_callable_machine(
     summaries: &DenseTable<ReturnedCallableBorrows>,
 ) -> ReturnedCallableBorrows {
     let types = value_types(machine);
-    let mut value_origins: DenseTable<SortedSet<CallableLoanOrigin>> = DenseTable::new();
-    let mut place_origins: DenseTable<SortedSet<CallableLoanOrigin>> = DenseTable::new();
+    let mut graph = OriginFlowGraph::new();
 
     for (idx, param) in machine.parameters.iter().enumerate() {
         if matches!(param.scalar_type, ScalarType::Callable(_)) {
-            value_origins
-                .entry_or_default(param.id.get())
-                .insert(CallableLoanOrigin::IncomingScalar(idx));
+            graph.seed_value(param.id, CallableLoanOrigin::IncomingScalar(idx));
         }
     }
     for (idx, param) in machine.structural_parameters.iter().enumerate() {
         let borrows = param.access != StructuralAccess::Owned
             || type_index.has_borrowed_storage(param.structural_type);
         if borrows {
-            place_origins
-                .entry_or_default(param.place.get())
-                .insert(CallableLoanOrigin::IncomingStructural(idx));
+            graph.seed_place(param.place, CallableLoanOrigin::IncomingStructural(idx));
         }
     }
 
@@ -320,299 +516,205 @@ fn summarize_callable_machine(
         block_map.insert(block.id.get(), idx);
     }
 
-    loop {
-        let mut changed = false;
-        for block in &machine.blocks {
-            for op in &block.operations {
-                let res_scalar = op.result.scalar_ref().map(|r| (r.id, r.scalar_type));
-                let res_place = op.result.structural().map(|r| r.place);
-                match &op.kind {
-                    OperationKind::EstablishReference { source, .. }
-                    | OperationKind::EstablishAccessReference { source, .. }
-                    | OperationKind::UpgradeMutability { source }
-                    | OperationKind::EstablishElementView { source, .. }
-                    | OperationKind::EstablishMutableElementView { source, .. }
-                    | OperationKind::ElementViewSubslice { source, .. }
-                    | OperationKind::ElementViewFixedArray { source, .. }
-                    | OperationKind::ByteSequenceSubslice { source, .. }
-                    | OperationKind::MoveStructuralValue { source }
-                    | OperationKind::DecomposeStructuralValue { subject: source } => {
-                        if let (Some(dst), Some(src)) =
-                            (res_place, place_origins.get(source.place.get()).cloned())
-                        {
-                            changed |= insert_set(place_origins.entry_or_default(dst.get()), &src);
-                        }
+    for block in &machine.blocks {
+        for op in &block.operations {
+            let res_scalar = op.result.scalar_ref().map(|r| (r.id, r.scalar_type));
+            let res_place = op.result.structural().map(|r| r.place);
+            match &op.kind {
+                OperationKind::EstablishReference { source, .. }
+                | OperationKind::EstablishAccessReference { source, .. }
+                | OperationKind::UpgradeMutability { source }
+                | OperationKind::EstablishElementView { source, .. }
+                | OperationKind::EstablishMutableElementView { source, .. }
+                | OperationKind::ElementViewSubslice { source, .. }
+                | OperationKind::ElementViewFixedArray { source, .. }
+                | OperationKind::ByteSequenceSubslice { source, .. }
+                | OperationKind::MoveStructuralValue { source }
+                | OperationKind::DecomposeStructuralValue { subject: source } => {
+                    if let Some(dst) = res_place {
+                        graph.add_place_to_place(source.place, dst);
                     }
-                    OperationKind::TransformContent {
-                        source, parents, ..
-                    } => {
-                        if let Some(dst) = res_place {
-                            for arg in std::iter::once(source).chain(parents.iter()) {
-                                if let Some(src) = place_origins.get(arg.place.get()).cloned() {
-                                    changed |=
-                                        insert_set(place_origins.entry_or_default(dst.get()), &src);
-                                }
-                            }
-                        }
-                    }
-                    OperationKind::MoveStructuralField { source, .. }
-                    | OperationKind::StructuralLeafCopy { source, .. }
-                    | OperationKind::StructuralCaseLeafCopy { source, .. } => {
-                        if let (Some(dst), Some(src)) =
-                            (res_place, place_origins.get(source.get()).cloned())
-                        {
-                            changed |= insert_set(place_origins.entry_or_default(dst.get()), &src);
-                        }
-                    }
-                    OperationKind::StoreStructuralField {
-                        destination, value, ..
-                    } => {
-                        if let Some(src) = place_origins.get(value.place.get()).cloned() {
-                            changed |=
-                                insert_set(place_origins.entry_or_default(destination.get()), &src);
-                        }
-                    }
-                    OperationKind::ScalarStructuralField { source, .. }
-                    | OperationKind::PrimitiveScalarRead { source, .. } => {
-                        if let Some((res_id, ScalarType::Callable(_))) = res_scalar
-                            && let Some(src) = place_origins.get(source.get()).cloned()
-                        {
-                            changed |=
-                                insert_set(value_origins.entry_or_default(res_id.get()), &src);
-                        }
-                    }
-                    OperationKind::ElementViewRead { source, .. } => {
-                        if let Some((res_id, ScalarType::Callable(_))) = res_scalar
-                            && let Some(src) = place_origins.get(source.place.get()).cloned()
-                        {
-                            changed |=
-                                insert_set(value_origins.entry_or_default(res_id.get()), &src);
-                        }
-                    }
-                    OperationKind::EstablishPrimitiveLocal { value, .. } => {
-                        if let (Some(dst), Some(src)) =
-                            (res_place, value_origins.get(value.get()).cloned())
-                        {
-                            changed |= insert_set(place_origins.entry_or_default(dst.get()), &src);
-                        }
-                    }
-                    OperationKind::EstablishRecord { fields }
-                    | OperationKind::EstablishStructuralCase { fields, .. } => {
-                        if let Some(dst) = res_place {
-                            for field in fields {
-                                match &field.value {
-                                    RecordFieldValue::Uninitialized => {}
-                                    RecordFieldValue::Scalar { value, .. }
-                                    | RecordFieldValue::PendingScalar { value } => {
-                                        if let Some(src) = value_origins.get(value.get()).cloned() {
-                                            changed |= insert_set(
-                                                place_origins.entry_or_default(dst.get()),
-                                                &src,
-                                            );
-                                        }
-                                    }
-                                    RecordFieldValue::Structural(arg) => {
-                                        if let Some(src) =
-                                            place_origins.get(arg.place.get()).cloned()
-                                        {
-                                            changed |= insert_set(
-                                                place_origins.entry_or_default(dst.get()),
-                                                &src,
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    OperationKind::EstablishScalarCase { fields, .. } => {
-                        if let Some(dst) = res_place {
-                            for field in fields {
-                                if let Some(src) = value_origins.get(field.value.get()).cloned() {
-                                    changed |=
-                                        insert_set(place_origins.entry_or_default(dst.get()), &src);
-                                }
-                            }
-                        }
-                    }
-                    OperationKind::EstablishScalarArray { elements } => {
-                        if let Some(dst) = res_place {
-                            for elem in elements {
-                                if let Some(src) = value_origins.get(elem.get()).cloned() {
-                                    changed |=
-                                        insert_set(place_origins.entry_or_default(dst.get()), &src);
-                                }
-                            }
-                        }
-                    }
-                    OperationKind::EstablishStructuralArray { elements } => {
-                        if let Some(dst) = res_place {
-                            for elem in elements {
-                                if let Some(src) = place_origins.get(elem.place.get()).cloned() {
-                                    changed |=
-                                        insert_set(place_origins.entry_or_default(dst.get()), &src);
-                                }
-                            }
-                        }
-                    }
-                    OperationKind::StructuralScalarFieldStore {
-                        destination, value, ..
-                    }
-                    | OperationKind::WriteOnlyPrimitiveStore {
-                        destination, value, ..
-                    } => {
-                        if let Some(src) = value_origins.get(value.get()).cloned() {
-                            changed |=
-                                insert_set(place_origins.entry_or_default(destination.get()), &src);
-                        }
-                    }
-                    OperationKind::ElementViewWrite {
-                        destination, value, ..
-                    } => {
-                        if let Some(src) = value_origins.get(value.get()).cloned() {
-                            changed |= insert_set(
-                                place_origins.entry_or_default(destination.place.get()),
-                                &src,
-                            );
-                        }
-                    }
-                    OperationKind::Call {
-                        callee, arguments, ..
-                    } => {
-                        if let Some((res_id, ScalarType::Callable(_))) = res_scalar
-                            && let Some(summary) = summaries.get(callee.get())
-                        {
-                            for &s_idx in &summary.scalar_params {
-                                if let Some(arg) = arguments.get(s_idx)
-                                    && let Some(src) = value_origins.get(arg.get()).cloned()
-                                {
-                                    changed |= insert_set(
-                                        value_origins.entry_or_default(res_id.get()),
-                                        &src,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                    OperationKind::CallStructuralScalar {
-                        callee,
-                        arguments,
-                        structural_arguments,
-                        ..
-                    }
-                    | OperationKind::CallStructuralWithScalarArguments {
-                        callee,
-                        arguments,
-                        structural_arguments,
-                        ..
-                    } => {
-                        if let Some((res_id, ScalarType::Callable(_))) = res_scalar {
-                            if let Some(summary) = summaries.get(callee.get()) {
-                                for &s_idx in &summary.scalar_params {
-                                    if let Some(arg) = arguments.get(s_idx)
-                                        && let Some(src) = value_origins.get(arg.get()).cloned()
-                                    {
-                                        changed |= insert_set(
-                                            value_origins.entry_or_default(res_id.get()),
-                                            &src,
-                                        );
-                                    }
-                                }
-                                for &st_idx in &summary.structural_params {
-                                    if let Some(arg) = structural_arguments.get(st_idx)
-                                        && let Some(src) =
-                                            place_origins.get(arg.place.get()).cloned()
-                                    {
-                                        changed |= insert_set(
-                                            value_origins.entry_or_default(res_id.get()),
-                                            &src,
-                                        );
-                                    }
-                                }
-                            }
-                        } else if let Some(dst) = res_place {
-                            // A call returning a borrowed record (e.g. `|provider|::get(p)`)
-                            // propagates borrowed input origins to the returned place.
-                            for arg in structural_arguments {
-                                if let Some(src) = place_origins.get(arg.place.get()).cloned() {
-                                    changed |=
-                                        insert_set(place_origins.entry_or_default(dst.get()), &src);
-                                }
-                            }
-                        }
-                    }
-                    OperationKind::CallStructural {
-                        structural_arguments,
-                        ..
-                    } => {
-                        if let Some(dst) = res_place {
-                            for arg in structural_arguments {
-                                if let Some(src) = place_origins.get(arg.place.get()).cloned() {
-                                    changed |=
-                                        insert_set(place_origins.entry_or_default(dst.get()), &src);
-                                }
-                            }
-                        }
-                    }
-                    OperationKind::BoundaryCall {
-                        arguments,
-                        structural_arguments,
-                        ..
-                    }
-                    | OperationKind::CallMachine {
-                        arguments,
-                        structural_arguments,
-                        ..
-                    } => {
-                        if let Some((res_id, ScalarType::Callable(_))) = res_scalar {
-                            for arg in arguments {
-                                if let Some(src) = value_origins.get(arg.get()).cloned() {
-                                    changed |= insert_set(
-                                        value_origins.entry_or_default(res_id.get()),
-                                        &src,
-                                    );
-                                }
-                            }
-                            for arg in structural_arguments {
-                                if let Some(src) = place_origins.get(arg.place.get()).cloned() {
-                                    changed |= insert_set(
-                                        value_origins.entry_or_default(res_id.get()),
-                                        &src,
-                                    );
-                                }
-                            }
-                        } else if let Some(dst) = res_place {
-                            for arg in structural_arguments {
-                                if let Some(src) = place_origins.get(arg.place.get()).cloned() {
-                                    changed |=
-                                        insert_set(place_origins.entry_or_default(dst.get()), &src);
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
                 }
+                OperationKind::TransformContent {
+                    source, parents, ..
+                } => {
+                    if let Some(dst) = res_place {
+                        for arg in std::iter::once(source).chain(parents.iter()) {
+                            graph.add_place_to_place(arg.place, dst);
+                        }
+                    }
+                }
+                OperationKind::MoveStructuralField { source, .. }
+                | OperationKind::StructuralLeafCopy { source, .. }
+                | OperationKind::StructuralCaseLeafCopy { source, .. } => {
+                    if let Some(dst) = res_place {
+                        graph.add_place_to_place(*source, dst);
+                    }
+                }
+                OperationKind::StoreStructuralField {
+                    destination, value, ..
+                } => {
+                    graph.add_place_to_place(value.place, *destination);
+                }
+                OperationKind::ScalarStructuralField { source, .. }
+                | OperationKind::PrimitiveScalarRead { source, .. } => {
+                    if let Some((res_id, ScalarType::Callable(_))) = res_scalar {
+                        graph.add_place_to_value(*source, res_id);
+                    }
+                }
+                OperationKind::ElementViewRead { source, .. } => {
+                    if let Some((res_id, ScalarType::Callable(_))) = res_scalar {
+                        graph.add_place_to_value(source.place, res_id);
+                    }
+                }
+                OperationKind::EstablishPrimitiveLocal { value, .. } => {
+                    if let Some(dst) = res_place {
+                        graph.add_value_to_place(*value, dst);
+                    }
+                }
+                OperationKind::EstablishRecord { fields }
+                | OperationKind::EstablishStructuralCase { fields, .. } => {
+                    if let Some(dst) = res_place {
+                        for field in fields {
+                            match &field.value {
+                                RecordFieldValue::Uninitialized => {}
+                                RecordFieldValue::Scalar { value, .. }
+                                | RecordFieldValue::PendingScalar { value } => {
+                                    graph.add_value_to_place(*value, dst);
+                                }
+                                RecordFieldValue::Structural(arg) => {
+                                    graph.add_place_to_place(arg.place, dst);
+                                }
+                            }
+                        }
+                    }
+                }
+                OperationKind::EstablishScalarCase { fields, .. } => {
+                    if let Some(dst) = res_place {
+                        for field in fields {
+                            graph.add_value_to_place(field.value, dst);
+                        }
+                    }
+                }
+                OperationKind::EstablishScalarArray { elements } => {
+                    if let Some(dst) = res_place {
+                        for elem in elements {
+                            graph.add_value_to_place(*elem, dst);
+                        }
+                    }
+                }
+                OperationKind::EstablishStructuralArray { elements } => {
+                    if let Some(dst) = res_place {
+                        for elem in elements {
+                            graph.add_place_to_place(elem.place, dst);
+                        }
+                    }
+                }
+                OperationKind::StructuralScalarFieldStore {
+                    destination, value, ..
+                }
+                | OperationKind::WriteOnlyPrimitiveStore {
+                    destination, value, ..
+                } => {
+                    graph.add_value_to_place(*value, *destination);
+                }
+                OperationKind::ElementViewWrite {
+                    destination, value, ..
+                } => {
+                    graph.add_value_to_place(*value, destination.place);
+                }
+                OperationKind::Call {
+                    callee, arguments, ..
+                } => {
+                    if let Some((res_id, ScalarType::Callable(_))) = res_scalar
+                        && let Some(summary) = summaries.get(callee.get())
+                    {
+                        for &s_idx in &summary.scalar_params {
+                            if let Some(arg) = arguments.get(s_idx) {
+                                graph.add_value_to_value(*arg, res_id);
+                            }
+                        }
+                    }
+                }
+                OperationKind::CallStructuralScalar {
+                    callee,
+                    arguments,
+                    structural_arguments,
+                    ..
+                }
+                | OperationKind::CallStructuralWithScalarArguments {
+                    callee,
+                    arguments,
+                    structural_arguments,
+                    ..
+                } => {
+                    if let Some((res_id, ScalarType::Callable(_))) = res_scalar {
+                        if let Some(summary) = summaries.get(callee.get()) {
+                            for &s_idx in &summary.scalar_params {
+                                if let Some(arg) = arguments.get(s_idx) {
+                                    graph.add_value_to_value(*arg, res_id);
+                                }
+                            }
+                            for &st_idx in &summary.structural_params {
+                                if let Some(arg) = structural_arguments.get(st_idx) {
+                                    graph.add_place_to_value(arg.place, res_id);
+                                }
+                            }
+                        }
+                    } else if let Some(dst) = res_place {
+                        // A call returning a borrowed record (e.g. `|provider|::get(p)`)
+                        // propagates borrowed input origins to the returned place.
+                        for arg in structural_arguments {
+                            graph.add_place_to_place(arg.place, dst);
+                        }
+                    }
+                }
+                OperationKind::CallStructural {
+                    structural_arguments,
+                    ..
+                } => {
+                    if let Some(dst) = res_place {
+                        for arg in structural_arguments {
+                            graph.add_place_to_place(arg.place, dst);
+                        }
+                    }
+                }
+                OperationKind::BoundaryCall {
+                    arguments,
+                    structural_arguments,
+                    ..
+                }
+                | OperationKind::CallMachine {
+                    arguments,
+                    structural_arguments,
+                    ..
+                } => {
+                    if let Some((res_id, ScalarType::Callable(_))) = res_scalar {
+                        for arg in arguments {
+                            graph.add_value_to_value(*arg, res_id);
+                        }
+                        for arg in structural_arguments {
+                            graph.add_place_to_value(arg.place, res_id);
+                        }
+                    } else if let Some(dst) = res_place {
+                        for arg in structural_arguments {
+                            graph.add_place_to_place(arg.place, dst);
+                        }
+                    }
+                }
+                _ => {}
             }
+        }
 
-            propagate_terminator_origins(
-                &block.terminator,
-                machine,
-                &block_map,
-                &types,
-                &mut value_origins,
-                &mut place_origins,
-                &mut changed,
-            );
-        }
-        if !changed {
-            break;
-        }
+        collect_terminator_flow_edges(&block.terminator, machine, &block_map, &types, &mut graph);
     }
+
+    graph.propagate();
 
     let mut result = ReturnedCallableBorrows::default();
     for block in &machine.blocks {
         if let Terminator::Return { value, .. } = &block.terminator
-            && let Some(origins) = value_origins.get(value.get())
+            && let Some(origins) = graph.value_origins(*value)
         {
             for origin in origins {
                 match *origin {
@@ -630,39 +732,32 @@ fn summarize_callable_machine(
     result
 }
 
-fn propagate_terminator_origins(
+fn collect_terminator_flow_edges(
     terminator: &Terminator,
     machine: &TerminalMachine,
     block_map: &DenseTable<usize>,
     types: &DenseTable<ScalarType>,
-    value_origins: &mut DenseTable<SortedSet<CallableLoanOrigin>>,
-    place_origins: &mut DenseTable<SortedSet<CallableLoanOrigin>>,
-    changed: &mut bool,
+    graph: &mut OriginFlowGraph,
 ) {
-    let mut forward_edge = |target: BlockId,
-                            args: &[ValueId],
-                            struct_args: &[StructuralArgument]| {
-        let Some(&target_idx) = block_map.get(target.get()) else {
-            return;
-        };
-        let target_block = &machine.blocks[target_idx];
-        for (formal, actual) in target_block.parameters.iter().zip(args.iter()) {
-            if is_callable(types, *actual)
-                && let Some(src) = value_origins.get(actual.get()).cloned()
+    let mut forward_edge =
+        |target: BlockId, args: &[ValueId], struct_args: &[StructuralArgument]| {
+            let Some(&target_idx) = block_map.get(target.get()) else {
+                return;
+            };
+            let target_block = &machine.blocks[target_idx];
+            for (formal, actual) in target_block.parameters.iter().zip(args.iter()) {
+                if is_callable(types, *actual) {
+                    graph.add_value_to_value(*actual, formal.id);
+                }
+            }
+            for (formal, actual) in target_block
+                .structural_parameters
+                .iter()
+                .zip(struct_args.iter())
             {
-                *changed |= insert_set(value_origins.entry_or_default(formal.id.get()), &src);
+                graph.add_place_to_place(actual.place, formal.place);
             }
-        }
-        for (formal, actual) in target_block
-            .structural_parameters
-            .iter()
-            .zip(struct_args.iter())
-        {
-            if let Some(src) = place_origins.get(actual.place.get()).cloned() {
-                *changed |= insert_set(place_origins.entry_or_default(formal.place.get()), &src);
-            }
-        }
-    };
+        };
 
     match terminator {
         Terminator::Jump {
@@ -688,18 +783,14 @@ fn propagate_terminator_origins(
             );
         }
         Terminator::StructuralCase { source, cases, .. } => {
-            let source_origins = place_origins.get(source.get()).cloned();
             for edge in cases {
                 let Some(&target_idx) = block_map.get(edge.target.get()) else {
                     continue;
                 };
                 let target_block = &machine.blocks[target_idx];
-                if let Some(src) = &source_origins {
-                    for formal in &target_block.parameters {
-                        if matches!(formal.scalar_type, ScalarType::Callable(_)) {
-                            *changed |=
-                                insert_set(value_origins.entry_or_default(formal.id.get()), src);
-                        }
+                for formal in &target_block.parameters {
+                    if matches!(formal.scalar_type, ScalarType::Callable(_)) {
+                        graph.add_place_to_value(*source, formal.id);
                     }
                 }
                 for (formal, actual) in target_block
@@ -707,10 +798,7 @@ fn propagate_terminator_origins(
                     .iter()
                     .zip(edge.structural_arguments.iter())
                 {
-                    if let Some(src) = place_origins.get(actual.place.get()).cloned() {
-                        *changed |=
-                            insert_set(place_origins.entry_or_default(formal.place.get()), &src);
-                    }
+                    graph.add_place_to_place(actual.place, formal.place);
                 }
             }
         }
@@ -815,80 +903,134 @@ fn operation_used_scalars_and_places(op: &Operation) -> (Vec<ValueId>, Vec<Place
     (vals, places)
 }
 
-fn terminator_predecessors(
-    machine: &TerminalMachine,
-) -> (DenseTable<Vec<BlockId>>, DenseTable<u32>) {
-    let mut preds: DenseTable<Vec<BlockId>> = DenseTable::new();
-    let mut term_pos: DenseTable<u32> = DenseTable::new();
-    for block in &machine.blocks {
-        term_pos.insert(block.id.get(), block.operations.len() as u32);
-        preds.entry_or_default(block.id.get());
-        let mut add = |target: BlockId| {
-            preds.entry_or_default(target.get()).push(block.id);
-        };
-        match &block.terminator {
-            Terminator::Jump { target, .. } => add(*target),
-            Terminator::Conditional {
-                when_true,
-                when_false,
-                ..
-            } => {
-                add(when_true.target);
-                add(when_false.target);
-            }
-            Terminator::StructuralCase { cases, .. } => {
-                for edge in cases {
-                    add(edge.target);
-                }
-            }
-            _ => {}
-        }
-    }
-    (preds, term_pos)
+struct BackwardLivenessIndex {
+    block_slot_by_id: DenseTable<usize>,
+    block_ids: Vec<BlockId>,
+    block_term_pos: Vec<u32>,
+    block_flat_offsets: Vec<usize>,
+    pred_offsets: Vec<usize>,
+    pred_blocks: Vec<usize>,
+    visited_stamp: Vec<u32>,
+    current_stamp: u32,
 }
 
-/// Collect all positions strictly after `origin` on paths reaching any position
-/// in `uses`.
-fn backward_live_positions(
-    origin: DescriptorPosition,
-    uses: &[DescriptorPosition],
-    preds: &DenseTable<Vec<BlockId>>,
-    term_pos: &DenseTable<u32>,
-) -> Vec<DescriptorPosition> {
-    let mut visited: Vec<DescriptorPosition> = Vec::new();
-    let mut stack = Vec::new();
-    for &u in uses {
-        if u != origin
-            && let Err(pos) = visited.binary_search(&u)
-        {
-            visited.insert(pos, u);
-            stack.push(u);
+impl BackwardLivenessIndex {
+    fn new(machine: &TerminalMachine) -> Self {
+        let block_count = machine.blocks.len();
+        let mut block_slot_by_id = DenseTable::new();
+        let mut block_ids = Vec::with_capacity(block_count);
+        let mut block_term_pos = Vec::with_capacity(block_count);
+        let mut block_flat_offsets = Vec::with_capacity(block_count);
+        let mut total_positions = 0usize;
+        for (block_index, block) in machine.blocks.iter().enumerate() {
+            block_slot_by_id.insert(block.id.get(), block_index);
+            block_ids.push(block.id);
+            let term_pos = block.operations.len() as u32;
+            block_term_pos.push(term_pos);
+            block_flat_offsets.push(total_positions);
+            total_positions += (term_pos as usize) + 1;
+        }
+        let mut pred_edges: Vec<(usize, usize)> = Vec::new();
+        for (source_index, block) in machine.blocks.iter().enumerate() {
+            let mut add = |target: BlockId| {
+                if let Some(&target_index) = block_slot_by_id.get(target.get()) {
+                    pred_edges.push((target_index, source_index));
+                }
+            };
+            match &block.terminator {
+                Terminator::Jump { target, .. } => add(*target),
+                Terminator::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    add(when_true.target);
+                    add(when_false.target);
+                }
+                Terminator::StructuralCase { cases, .. } => {
+                    for edge in cases {
+                        add(edge.target);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let (pred_offsets, pred_blocks) = build_directed_edge_csr(block_count, &mut pred_edges);
+        Self {
+            block_slot_by_id,
+            block_ids,
+            block_term_pos,
+            block_flat_offsets,
+            pred_offsets,
+            pred_blocks,
+            visited_stamp: vec![0u32; total_positions],
+            current_stamp: 0,
         }
     }
-    while let Some((block, pos)) = stack.pop() {
-        if pos > 0 {
-            let prev = (block, pos - 1);
-            if prev != origin
-                && let Err(ins) = visited.binary_search(&prev)
-            {
-                visited.insert(ins, prev);
-                stack.push(prev);
+
+    /// Collect all positions strictly after `origin` on paths reaching any position
+    /// in `uses` in O(P) using a flat-offset stamp array.
+    fn backward_live_positions(
+        &mut self,
+        origin: DescriptorPosition,
+        uses: &[DescriptorPosition],
+    ) -> Vec<DescriptorPosition> {
+        if self.current_stamp == u32::MAX {
+            self.visited_stamp.fill(0);
+            self.current_stamp = 1;
+        } else {
+            self.current_stamp += 1;
+        }
+        let stamp = self.current_stamp;
+
+        if let Some(&origin_block) = self.block_slot_by_id.get(origin.0.get())
+            && origin.1 <= self.block_term_pos[origin_block]
+        {
+            let flat_index = self.block_flat_offsets[origin_block] + (origin.1 as usize);
+            self.visited_stamp[flat_index] = stamp;
+        }
+
+        let mut visited: Vec<DescriptorPosition> = Vec::new();
+        let mut stack: Vec<(usize, u32)> = Vec::new();
+        for &(use_block_id, use_pos) in uses {
+            let Some(&block_index) = self.block_slot_by_id.get(use_block_id.get()) else {
+                continue;
+            };
+            if use_pos > self.block_term_pos[block_index] {
+                continue;
             }
-        } else if let Some(pred_blocks) = preds.get(block.get()) {
-            for &pred in pred_blocks {
-                if let Some(&pred_term) = term_pos.get(pred.get()) {
-                    let prev = (pred, pred_term);
-                    if prev != origin
-                        && let Err(ins) = visited.binary_search(&prev)
-                    {
-                        visited.insert(ins, prev);
-                        stack.push(prev);
+            let flat_index = self.block_flat_offsets[block_index] + (use_pos as usize);
+            if self.visited_stamp[flat_index] != stamp {
+                self.visited_stamp[flat_index] = stamp;
+                visited.push((use_block_id, use_pos));
+                stack.push((block_index, use_pos));
+            }
+        }
+        while let Some((block_index, pos)) = stack.pop() {
+            if pos > 0 {
+                let prev_pos = pos - 1;
+                let flat_index = self.block_flat_offsets[block_index] + (prev_pos as usize);
+                if self.visited_stamp[flat_index] != stamp {
+                    self.visited_stamp[flat_index] = stamp;
+                    visited.push((self.block_ids[block_index], prev_pos));
+                    stack.push((block_index, prev_pos));
+                }
+            } else {
+                let pred_start = self.pred_offsets[block_index];
+                let pred_end = self.pred_offsets[block_index + 1];
+                for &pred_block in &self.pred_blocks[pred_start..pred_end] {
+                    let pred_term = self.block_term_pos[pred_block];
+                    let flat_index = self.block_flat_offsets[pred_block] + (pred_term as usize);
+                    if self.visited_stamp[flat_index] != stamp {
+                        self.visited_stamp[flat_index] = stamp;
+                        visited.push((self.block_ids[pred_block], pred_term));
+                        stack.push((pred_block, pred_term));
                     }
                 }
             }
         }
+        visited
     }
-    visited
 }
 
 impl<'a> super::super::Storage<'a> {
@@ -910,14 +1052,11 @@ impl<'a> super::super::Storage<'a> {
         }
 
         let summaries = compute_module_callable_summaries(module);
-        let mut value_origins: DenseTable<SortedSet<CallableLoanOrigin>> = DenseTable::new();
-        let mut place_origins: DenseTable<SortedSet<CallableLoanOrigin>> = DenseTable::new();
+        let mut graph = OriginFlowGraph::new();
 
         for (idx, param) in self.lowered.parameters.iter().enumerate() {
             if matches!(param.scalar_type, ScalarType::Callable(_)) {
-                value_origins
-                    .entry_or_default(param.id.get())
-                    .insert(CallableLoanOrigin::IncomingScalar(idx));
+                graph.seed_value(param.id, CallableLoanOrigin::IncomingScalar(idx));
             }
         }
 
@@ -951,254 +1090,180 @@ impl<'a> super::super::Storage<'a> {
             }
         }
 
-        loop {
-            let mut changed = false;
-            for block in &self.lowered.blocks {
-                for (op_idx, op) in block.operations.iter().enumerate() {
-                    let at = (block.id, op_idx as u32);
-                    let res_scalar = op.result.scalar_ref().map(|r| (r.id, r.scalar_type));
-                    let res_place = op.result.structural().map(|r| r.place);
-                    match &op.kind {
-                        OperationKind::ScalarStructuralField { source, path, .. } => {
-                            if let Some((res_id, ScalarType::Callable(_))) = res_scalar {
-                                let dst = value_origins.entry_or_default(res_id.get());
-                                changed |= active_loans_covering_canonical(
-                                    formed,
-                                    active_loans,
-                                    at,
-                                    *source,
-                                    path,
-                                    dst,
-                                );
-                                if let Some(src) = place_origins.get(source.get()).cloned() {
-                                    changed |= insert_set(dst, &src);
-                                }
-                            }
+        for block in &self.lowered.blocks {
+            for (op_idx, op) in block.operations.iter().enumerate() {
+                let at = (block.id, op_idx as u32);
+                let res_scalar = op.result.scalar_ref().map(|r| (r.id, r.scalar_type));
+                let res_place = op.result.structural().map(|r| r.place);
+                match &op.kind {
+                    OperationKind::ScalarStructuralField { source, path, .. } => {
+                        if let Some((res_id, ScalarType::Callable(_))) = res_scalar {
+                            let dst = graph.value_origin_set_mut(res_id);
+                            active_loans_covering_canonical(
+                                formed,
+                                active_loans,
+                                at,
+                                *source,
+                                path,
+                                dst,
+                            );
+                            graph.add_place_to_value(*source, res_id);
                         }
-                        OperationKind::PrimitiveScalarRead { source, path } => {
-                            if let Some((res_id, ScalarType::Callable(_))) = res_scalar {
-                                let dst = value_origins.entry_or_default(res_id.get());
-                                changed |= active_loans_covering_structural(
-                                    formed,
-                                    active_loans,
-                                    at,
-                                    *source,
-                                    path,
-                                    dst,
-                                );
-                                if let Some(src) = place_origins.get(source.get()).cloned() {
-                                    changed |= insert_set(dst, &src);
-                                }
-                            }
+                    }
+                    OperationKind::PrimitiveScalarRead { source, path } => {
+                        if let Some((res_id, ScalarType::Callable(_))) = res_scalar {
+                            let dst = graph.value_origin_set_mut(res_id);
+                            active_loans_covering_structural(
+                                formed,
+                                active_loans,
+                                at,
+                                *source,
+                                path,
+                                dst,
+                            );
+                            graph.add_place_to_value(*source, res_id);
                         }
-                        OperationKind::ElementViewRead { source, path, .. } => {
-                            if let Some((res_id, ScalarType::Callable(_))) = res_scalar {
-                                let dst = value_origins.entry_or_default(res_id.get());
-                                let mut full_path = source.path.clone();
-                                full_path.extend_from_slice(path);
-                                changed |= active_loans_covering_structural(
-                                    formed,
-                                    active_loans,
-                                    at,
-                                    source.place,
-                                    &full_path,
-                                    dst,
-                                );
-                                if let Some(src) = place_origins.get(source.place.get()).cloned() {
-                                    changed |= insert_set(dst, &src);
-                                }
-                            }
+                    }
+                    OperationKind::ElementViewRead { source, path, .. } => {
+                        if let Some((res_id, ScalarType::Callable(_))) = res_scalar {
+                            let dst = graph.value_origin_set_mut(res_id);
+                            let mut full_path = source.path.clone();
+                            full_path.extend_from_slice(path);
+                            active_loans_covering_structural(
+                                formed,
+                                active_loans,
+                                at,
+                                source.place,
+                                &full_path,
+                                dst,
+                            );
+                            graph.add_place_to_value(source.place, res_id);
                         }
-                        OperationKind::EstablishPrimitiveLocal { value, .. } => {
-                            if let (Some(dst), Some(src)) =
-                                (res_place, value_origins.get(value.get()).cloned())
-                            {
-                                changed |=
-                                    insert_set(place_origins.entry_or_default(dst.get()), &src);
-                            }
+                    }
+                    OperationKind::EstablishPrimitiveLocal { value, .. } => {
+                        if let Some(dst) = res_place {
+                            graph.add_value_to_place(*value, dst);
                         }
-                        OperationKind::EstablishRecord { fields }
-                        | OperationKind::EstablishStructuralCase { fields, .. } => {
-                            if let Some(dst) = res_place {
-                                for field in fields {
-                                    match &field.value {
-                                        RecordFieldValue::Uninitialized => {}
-                                        RecordFieldValue::Scalar { value, .. }
-                                        | RecordFieldValue::PendingScalar { value } => {
-                                            if let Some(src) =
-                                                value_origins.get(value.get()).cloned()
-                                            {
-                                                changed |= insert_set(
-                                                    place_origins.entry_or_default(dst.get()),
-                                                    &src,
-                                                );
-                                            }
-                                        }
-                                        RecordFieldValue::Structural(arg) => {
-                                            if let Some(src) =
-                                                place_origins.get(arg.place.get()).cloned()
-                                            {
-                                                changed |= insert_set(
-                                                    place_origins.entry_or_default(dst.get()),
-                                                    &src,
-                                                );
-                                            }
-                                        }
+                    }
+                    OperationKind::EstablishRecord { fields }
+                    | OperationKind::EstablishStructuralCase { fields, .. } => {
+                        if let Some(dst) = res_place {
+                            for field in fields {
+                                match &field.value {
+                                    RecordFieldValue::Uninitialized => {}
+                                    RecordFieldValue::Scalar { value, .. }
+                                    | RecordFieldValue::PendingScalar { value } => {
+                                        graph.add_value_to_place(*value, dst);
+                                    }
+                                    RecordFieldValue::Structural(arg) => {
+                                        graph.add_place_to_place(arg.place, dst);
                                     }
                                 }
                             }
                         }
-                        OperationKind::EstablishScalarCase { fields, .. } => {
-                            if let Some(dst) = res_place {
-                                for field in fields {
-                                    if let Some(src) = value_origins.get(field.value.get()).cloned()
-                                    {
-                                        changed |= insert_set(
-                                            place_origins.entry_or_default(dst.get()),
-                                            &src,
-                                        );
-                                    }
+                    }
+                    OperationKind::EstablishScalarCase { fields, .. } => {
+                        if let Some(dst) = res_place {
+                            for field in fields {
+                                graph.add_value_to_place(field.value, dst);
+                            }
+                        }
+                    }
+                    OperationKind::EstablishScalarArray { elements } => {
+                        if let Some(dst) = res_place {
+                            for elem in elements {
+                                graph.add_value_to_place(*elem, dst);
+                            }
+                        }
+                    }
+                    OperationKind::EstablishStructuralArray { elements } => {
+                        if let Some(dst) = res_place {
+                            for elem in elements {
+                                graph.add_place_to_place(elem.place, dst);
+                            }
+                        }
+                    }
+                    OperationKind::StructuralScalarFieldStore {
+                        destination, value, ..
+                    }
+                    | OperationKind::WriteOnlyPrimitiveStore {
+                        destination, value, ..
+                    } => {
+                        graph.add_value_to_place(*value, *destination);
+                    }
+                    OperationKind::ElementViewWrite {
+                        destination, value, ..
+                    } => {
+                        graph.add_value_to_place(*value, destination.place);
+                    }
+                    OperationKind::MoveStructuralValue { source }
+                    | OperationKind::DecomposeStructuralValue { subject: source }
+                    | OperationKind::EstablishReference { source, .. }
+                    | OperationKind::EstablishAccessReference { source, .. }
+                    | OperationKind::UpgradeMutability { source }
+                    | OperationKind::EstablishElementView { source, .. }
+                    | OperationKind::EstablishMutableElementView { source, .. } => {
+                        if let Some(dst) = res_place {
+                            graph.add_place_to_place(source.place, dst);
+                        }
+                    }
+                    OperationKind::MoveStructuralField { source, .. }
+                    | OperationKind::StructuralLeafCopy { source, .. }
+                    | OperationKind::StructuralCaseLeafCopy { source, .. } => {
+                        if let Some(dst) = res_place {
+                            graph.add_place_to_place(*source, dst);
+                        }
+                    }
+                    OperationKind::StoreStructuralField {
+                        destination, value, ..
+                    } => {
+                        graph.add_place_to_place(value.place, *destination);
+                    }
+                    OperationKind::Call {
+                        callee, arguments, ..
+                    } => {
+                        if let Some((res_id, ScalarType::Callable(_))) = res_scalar
+                            && let Some(summary) = summaries.get(callee.get())
+                        {
+                            for &s_idx in &summary.scalar_params {
+                                if let Some(arg) = arguments.get(s_idx) {
+                                    graph.add_value_to_value(*arg, res_id);
                                 }
                             }
                         }
-                        OperationKind::EstablishScalarArray { elements } => {
-                            if let Some(dst) = res_place {
-                                for elem in elements {
-                                    if let Some(src) = value_origins.get(elem.get()).cloned() {
-                                        changed |= insert_set(
-                                            place_origins.entry_or_default(dst.get()),
-                                            &src,
-                                        );
-                                    }
+                    }
+                    OperationKind::CallStructuralScalar {
+                        callee,
+                        arguments,
+                        structural_arguments,
+                        ..
+                    }
+                    | OperationKind::CallStructuralWithScalarArguments {
+                        callee,
+                        arguments,
+                        structural_arguments,
+                        ..
+                    } => {
+                        if let Some((res_id, ScalarType::Callable(_))) = res_scalar
+                            && let Some(summary) = summaries.get(callee.get())
+                        {
+                            for &s_idx in &summary.scalar_params {
+                                if let Some(arg) = arguments.get(s_idx) {
+                                    graph.add_value_to_value(*arg, res_id);
                                 }
                             }
-                        }
-                        OperationKind::EstablishStructuralArray { elements } => {
-                            if let Some(dst) = res_place {
-                                for elem in elements {
-                                    if let Some(src) = place_origins.get(elem.place.get()).cloned()
-                                    {
-                                        changed |= insert_set(
-                                            place_origins.entry_or_default(dst.get()),
-                                            &src,
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                        OperationKind::StructuralScalarFieldStore {
-                            destination, value, ..
-                        }
-                        | OperationKind::WriteOnlyPrimitiveStore {
-                            destination, value, ..
-                        } => {
-                            if let Some(src) = value_origins.get(value.get()).cloned() {
-                                changed |= insert_set(
-                                    place_origins.entry_or_default(destination.get()),
-                                    &src,
-                                );
-                            }
-                        }
-                        OperationKind::ElementViewWrite {
-                            destination, value, ..
-                        } => {
-                            if let Some(src) = value_origins.get(value.get()).cloned() {
-                                changed |= insert_set(
-                                    place_origins.entry_or_default(destination.place.get()),
-                                    &src,
-                                );
-                            }
-                        }
-                        OperationKind::MoveStructuralValue { source }
-                        | OperationKind::DecomposeStructuralValue { subject: source }
-                        | OperationKind::EstablishReference { source, .. }
-                        | OperationKind::EstablishAccessReference { source, .. }
-                        | OperationKind::UpgradeMutability { source }
-                        | OperationKind::EstablishElementView { source, .. }
-                        | OperationKind::EstablishMutableElementView { source, .. } => {
-                            if let (Some(dst), Some(src)) =
-                                (res_place, place_origins.get(source.place.get()).cloned())
-                            {
-                                changed |=
-                                    insert_set(place_origins.entry_or_default(dst.get()), &src);
-                            }
-                        }
-                        OperationKind::MoveStructuralField { source, .. }
-                        | OperationKind::StructuralLeafCopy { source, .. }
-                        | OperationKind::StructuralCaseLeafCopy { source, .. } => {
-                            if let (Some(dst), Some(src)) =
-                                (res_place, place_origins.get(source.get()).cloned())
-                            {
-                                changed |=
-                                    insert_set(place_origins.entry_or_default(dst.get()), &src);
-                            }
-                        }
-                        OperationKind::StoreStructuralField {
-                            destination, value, ..
-                        } => {
-                            if let Some(src) = place_origins.get(value.place.get()).cloned() {
-                                changed |= insert_set(
-                                    place_origins.entry_or_default(destination.get()),
-                                    &src,
-                                );
-                            }
-                        }
-                        OperationKind::Call {
-                            callee, arguments, ..
-                        } => {
-                            if let Some((res_id, ScalarType::Callable(_))) = res_scalar
-                                && let Some(summary) = summaries.get(callee.get())
-                            {
-                                for &s_idx in &summary.scalar_params {
-                                    if let Some(arg) = arguments.get(s_idx)
-                                        && let Some(src) = value_origins.get(arg.get()).cloned()
-                                    {
-                                        changed |= insert_set(
-                                            value_origins.entry_or_default(res_id.get()),
-                                            &src,
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                        OperationKind::CallStructuralScalar {
-                            callee,
-                            arguments,
-                            structural_arguments,
-                            ..
-                        }
-                        | OperationKind::CallStructuralWithScalarArguments {
-                            callee,
-                            arguments,
-                            structural_arguments,
-                            ..
-                        } => {
-                            if let Some((res_id, ScalarType::Callable(_))) = res_scalar
-                                && let Some(summary) = summaries.get(callee.get())
-                            {
-                                for &s_idx in &summary.scalar_params {
-                                    if let Some(arg) = arguments.get(s_idx)
-                                        && let Some(src) = value_origins.get(arg.get()).cloned()
-                                    {
-                                        changed |= insert_set(
-                                            value_origins.entry_or_default(res_id.get()),
-                                            &src,
-                                        );
-                                    }
-                                }
-                                for &st_idx in &summary.structural_params {
-                                    let dst = value_origins.entry_or_default(res_id.get());
+                            for &st_idx in &summary.structural_params {
+                                {
+                                    let dst = graph.value_origin_set_mut(res_id);
                                     if let Ok(pos) = call_arg_loans
                                         .binary_search_by_key(&(at, st_idx), |(key, _)| *key)
                                     {
                                         for &loan_idx in &call_arg_loans[pos].1 {
-                                            if dst.insert(CallableLoanOrigin::LocalLoan(loan_idx)) {
-                                                changed = true;
-                                            }
+                                            dst.insert(CallableLoanOrigin::LocalLoan(loan_idx));
                                         }
                                     }
                                     if let Some(arg) = structural_arguments.get(st_idx) {
-                                        changed |= active_loans_covering_structural(
+                                        active_loans_covering_structural(
                                             formed,
                                             active_loans,
                                             at,
@@ -1206,46 +1271,39 @@ impl<'a> super::super::Storage<'a> {
                                             &arg.path,
                                             dst,
                                         );
-                                        if let Some(src) =
-                                            place_origins.get(arg.place.get()).cloned()
-                                        {
-                                            changed |= insert_set(dst, &src);
-                                        }
                                     }
+                                }
+                                if let Some(arg) = structural_arguments.get(st_idx) {
+                                    graph.add_place_to_value(arg.place, res_id);
                                 }
                             }
                         }
-                        OperationKind::BoundaryCall {
-                            arguments,
-                            structural_arguments,
-                            ..
-                        }
-                        | OperationKind::CallMachine {
-                            arguments,
-                            structural_arguments,
-                            ..
-                        } => {
-                            if let Some((res_id, ScalarType::Callable(_))) = res_scalar {
-                                for arg in arguments {
-                                    if let Some(src) = value_origins.get(arg.get()).cloned() {
-                                        changed |= insert_set(
-                                            value_origins.entry_or_default(res_id.get()),
-                                            &src,
-                                        );
-                                    }
-                                }
-                                for (st_idx, arg) in structural_arguments.iter().enumerate() {
-                                    let dst = value_origins.entry_or_default(res_id.get());
+                    }
+                    OperationKind::BoundaryCall {
+                        arguments,
+                        structural_arguments,
+                        ..
+                    }
+                    | OperationKind::CallMachine {
+                        arguments,
+                        structural_arguments,
+                        ..
+                    } => {
+                        if let Some((res_id, ScalarType::Callable(_))) = res_scalar {
+                            for arg in arguments {
+                                graph.add_value_to_value(*arg, res_id);
+                            }
+                            for (st_idx, arg) in structural_arguments.iter().enumerate() {
+                                {
+                                    let dst = graph.value_origin_set_mut(res_id);
                                     if let Ok(pos) = call_arg_loans
                                         .binary_search_by_key(&(at, st_idx), |(key, _)| *key)
                                     {
                                         for &loan_idx in &call_arg_loans[pos].1 {
-                                            if dst.insert(CallableLoanOrigin::LocalLoan(loan_idx)) {
-                                                changed = true;
-                                            }
+                                            dst.insert(CallableLoanOrigin::LocalLoan(loan_idx));
                                         }
                                     }
-                                    changed |= active_loans_covering_structural(
+                                    active_loans_covering_structural(
                                         formed,
                                         active_loans,
                                         at,
@@ -1253,30 +1311,25 @@ impl<'a> super::super::Storage<'a> {
                                         &arg.path,
                                         dst,
                                     );
-                                    if let Some(src) = place_origins.get(arg.place.get()).cloned() {
-                                        changed |= insert_set(dst, &src);
-                                    }
                                 }
+                                graph.add_place_to_value(arg.place, res_id);
                             }
                         }
-                        _ => {}
                     }
+                    _ => {}
                 }
+            }
 
-                propagate_terminator_origins(
-                    &block.terminator,
-                    self.lowered,
-                    &block_map,
-                    &types,
-                    &mut value_origins,
-                    &mut place_origins,
-                    &mut changed,
-                );
-            }
-            if !changed {
-                break;
-            }
+            collect_terminator_flow_edges(
+                &block.terminator,
+                self.lowered,
+                &block_map,
+                &types,
+                &mut graph,
+            );
         }
+
+        graph.propagate();
 
         // Collect all uses of each local loan carried by a projected callable,
         // and record any attempt to return a callable borrowing local storage.
@@ -1288,7 +1341,7 @@ impl<'a> super::super::Storage<'a> {
                 let at = (block.id, op_idx as u32);
                 let (vals, places) = operation_used_scalars_and_places(op);
                 for val in vals {
-                    if let Some(origins) = value_origins.get(val.get()) {
+                    if let Some(origins) = graph.value_origins(val) {
                         for origin in origins {
                             if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
                                 loan_uses[loan_idx].push(at);
@@ -1298,7 +1351,7 @@ impl<'a> super::super::Storage<'a> {
                     }
                 }
                 for place in places {
-                    if let Some(origins) = place_origins.get(place.get()) {
+                    if let Some(origins) = graph.place_origins(place) {
                         for origin in origins {
                             if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
                                 loan_uses[loan_idx].push(at);
@@ -1312,7 +1365,7 @@ impl<'a> super::super::Storage<'a> {
             let term_at = (block.id, block.operations.len() as u32);
             match &block.terminator {
                 Terminator::Return { edge, value, .. } => {
-                    if let Some(origins) = value_origins.get(value.get()) {
+                    if let Some(origins) = graph.value_origins(*value) {
                         for origin in origins {
                             if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
                                 if formed[loan_idx].lender != Lender::Incoming {
@@ -1325,7 +1378,7 @@ impl<'a> super::super::Storage<'a> {
                     }
                 }
                 Terminator::ReturnStructural { edge, source, .. } => {
-                    if let Some(origins) = place_origins.get(source.get()) {
+                    if let Some(origins) = graph.place_origins(*source) {
                         for origin in origins {
                             if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
                                 if formed[loan_idx].lender != Lender::Incoming {
@@ -1353,7 +1406,7 @@ impl<'a> super::super::Storage<'a> {
                     ..
                 } => {
                     for val in arguments {
-                        if let Some(origins) = value_origins.get(val.get()) {
+                        if let Some(origins) = graph.value_origins(*val) {
                             for origin in origins {
                                 if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
                                     loan_uses[loan_idx].push(term_at);
@@ -1363,7 +1416,7 @@ impl<'a> super::super::Storage<'a> {
                         }
                     }
                     for arg in structural_arguments {
-                        if let Some(origins) = place_origins.get(arg.place.get()) {
+                        if let Some(origins) = graph.place_origins(arg.place) {
                             for origin in origins {
                                 if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
                                     loan_uses[loan_idx].push(term_at);
@@ -1380,7 +1433,7 @@ impl<'a> super::super::Storage<'a> {
                 } => {
                     for edge in [when_true, when_false] {
                         for val in &edge.arguments {
-                            if let Some(origins) = value_origins.get(val.get()) {
+                            if let Some(origins) = graph.value_origins(*val) {
                                 for origin in origins {
                                     if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
                                         loan_uses[loan_idx].push(term_at);
@@ -1390,7 +1443,7 @@ impl<'a> super::super::Storage<'a> {
                             }
                         }
                         for arg in &edge.structural_arguments {
-                            if let Some(origins) = place_origins.get(arg.place.get()) {
+                            if let Some(origins) = graph.place_origins(arg.place) {
                                 for origin in origins {
                                     if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
                                         loan_uses[loan_idx].push(term_at);
@@ -1402,7 +1455,7 @@ impl<'a> super::super::Storage<'a> {
                     }
                 }
                 Terminator::StructuralCase { source, cases, .. } => {
-                    if let Some(origins) = place_origins.get(source.get()) {
+                    if let Some(origins) = graph.place_origins(*source) {
                         for origin in origins {
                             if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
                                 loan_uses[loan_idx].push(term_at);
@@ -1412,7 +1465,7 @@ impl<'a> super::super::Storage<'a> {
                     }
                     for edge in cases {
                         for arg in &edge.structural_arguments {
-                            if let Some(origins) = place_origins.get(arg.place.get()) {
+                            if let Some(origins) = graph.place_origins(arg.place) {
                                 for origin in origins {
                                     if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
                                         loan_uses[loan_idx].push(term_at);
@@ -1431,12 +1484,12 @@ impl<'a> super::super::Storage<'a> {
             return Ok(escaped);
         }
 
-        let (preds, term_pos) = terminator_predecessors(self.lowered);
+        let mut backward_index = BackwardLivenessIndex::new(self.lowered);
         for (loan_idx, uses) in loan_uses.into_iter().enumerate() {
             if uses.is_empty() {
                 continue;
             }
-            let extra = backward_live_positions(formed[loan_idx].at, &uses, &preds, &term_pos);
+            let extra = backward_index.backward_live_positions(formed[loan_idx].at, &uses);
             if extra.is_empty() {
                 continue;
             }
@@ -1451,5 +1504,32 @@ impl<'a> super::super::Storage<'a> {
         }
 
         Ok(escaped)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CallableLoanOrigin, SortedSet, propagate_origin_graph_worklist};
+
+    #[test]
+    fn origin_graph_worklist_propagates_across_cycles_and_merges() {
+        let mut origins = vec![SortedSet::default(); 5];
+        origins[0].insert(CallableLoanOrigin::LocalLoan(0));
+        origins[4].insert(CallableLoanOrigin::IncomingScalar(1));
+        let mut edges = vec![(0, 1), (1, 2), (2, 1), (2, 3), (4, 3), (1, 2)];
+
+        propagate_origin_graph_worklist(5, &mut origins, &mut edges);
+
+        assert_eq!(origins[0].0, vec![CallableLoanOrigin::LocalLoan(0)]);
+        assert_eq!(origins[1].0, vec![CallableLoanOrigin::LocalLoan(0)]);
+        assert_eq!(origins[2].0, vec![CallableLoanOrigin::LocalLoan(0)]);
+        assert_eq!(
+            origins[3].0,
+            vec![
+                CallableLoanOrigin::LocalLoan(0),
+                CallableLoanOrigin::IncomingScalar(1),
+            ]
+        );
+        assert_eq!(origins[4].0, vec![CallableLoanOrigin::IncomingScalar(1)]);
     }
 }

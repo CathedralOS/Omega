@@ -3,6 +3,7 @@
 
 use lineage.omg as lin;
 use leaves.omg as lf;
+use projected_callables.omg as pc;
 
 public trait StorageTests {
     machine run()
@@ -16,8 +17,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -713,4 +713,78 @@ public machine test_leaf_walk_memoized_inline_shortcut_and_validation()
     assert_true(w5.status == |lin|::STATUS_OK);
     assert_true(w5.matched);
     assert_true(w5.visited_count == 2u64);
+}
+
+// 5. Projected-callable CSR origin-flow worklist and O(P) stamped backward liveness BFS.
+public machine test_projected_callable_origin_worklist_and_backward_liveness()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    // Flow graph (5 nodes): 0 -> 1 -> 2 -> 3, 2 -> 1 (cycle), 4 -> 3
+    // Seeds: node 0 has origin bit 0 (1), node 4 has origin bit 1 (2).
+    let edge_offsets: [u32; 6] = [0u32, 1u32, 2u32, 4u32, 4u32, 5u32];
+    let edge_targets: [u32; 5] = [1u32, 2u32, 1u32, 3u32, 3u32];
+    mutable origin_masks: [u64; 5] = [1u64, 0u64, 0u64, 0u64, 2u64];
+    mutable in_worklist: [bool; 5] = [false, false, false, false, false];
+    mutable worklist: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let leftover: u64 = |pc|::propagate_origin_graph_worklist(
+        5u64,
+        @edge_offsets[..],
+        @edge_targets[..],
+        @mutable origin_masks[..],
+        @mutable in_worklist[..],
+        @mutable worklist[..]
+    );
+    assert_true(leftover == 0u64);
+    assert_true(origin_masks[0u64] == 1u64);
+    assert_true(origin_masks[1u64] == 1u64);
+    assert_true(origin_masks[2u64] == 1u64);
+    assert_true(origin_masks[3u64] == 3u64);
+    assert_true(origin_masks[4u64] == 2u64);
+
+    // Backward liveness BFS across 2-block loop:
+    //   block 0: term_pos = 2 (positions 0, 1, 2; flat offsets 0..3)
+    //   block 1: term_pos = 1 (positions 0, 1; flat offsets 3..5)
+    //   edges: 0 -> 1, 1 -> 0 (preds: block 0 <- [1], block 1 <- [0])
+    //   origin = (block 0, pos 1), use = (block 1, pos 1)
+    //   live strictly after origin: (1,1), (1,0), (0,2) -> count == 3!
+    let block_term_pos: [u32; 2] = [2u32, 1u32];
+    let block_flat_offsets: [u32; 2] = [0u32, 3u32];
+    let pred_offsets: [u32; 3] = [0u32, 1u32, 2u32];
+    let pred_blocks: [u32; 2] = [1u32, 0u32];
+    let use_blocks: [u32; 1] = [1u32];
+    let use_positions: [u32; 1] = [1u32];
+    mutable visited_stamp: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable live_blocks: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable live_positions: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable stack_blocks: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable stack_positions: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let live_count: u64 = |pc|::collect_backward_live_positions_bfs(
+        2u64,
+        5u64,
+        0u64,
+        1u64,
+        @block_term_pos[..],
+        @block_flat_offsets[..],
+        @pred_offsets[..],
+        @pred_blocks[..],
+        1u64,
+        @use_blocks[..],
+        @use_positions[..],
+        @mutable visited_stamp[..],
+        1u32,
+        @mutable live_blocks[..],
+        @mutable live_positions[..],
+        @mutable stack_blocks[..],
+        @mutable stack_positions[..]
+    );
+    assert_true(live_count == 3u64);
+    // Stamp reuse: origin (0, 1) stamped with 1; (0, 0) unvisited (0); (0, 2), (1, 0), (1, 1) stamped with 1!
+    assert_true(visited_stamp[0u64] == 0u32);
+    assert_true(visited_stamp[1u64] == 1u32);
+    assert_true(visited_stamp[2u64] == 1u32);
+    assert_true(visited_stamp[3u64] == 1u32);
+    assert_true(visited_stamp[4u64] == 1u32);
 }
