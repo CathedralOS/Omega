@@ -1,0 +1,4 @@
+machine main() -> u8 {
+    wrong() as u8
+}
+machine wrong() -> u32 { true }

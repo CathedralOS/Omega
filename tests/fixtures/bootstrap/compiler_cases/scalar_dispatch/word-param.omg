@@ -1,0 +1,5 @@
+machine main() -> u8 {
+    accept(word())
+}
+machine word() -> u32 { 7 }
+machine accept(value: u32) -> u8 { 42 }

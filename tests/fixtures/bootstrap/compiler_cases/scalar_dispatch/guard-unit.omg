@@ -1,0 +1,4 @@
+machine main() -> u8 {
+    transition { empty() -> 42, _ -> 7 }
+}
+machine empty() {}

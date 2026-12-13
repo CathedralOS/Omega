@@ -1,0 +1,5 @@
+machine main() -> u8 {
+    let x: u32 = match true { true -> word(), _ -> 9 };
+    transition x == 7 { true -> 42, _ -> 7 }
+}
+machine word() -> u32 { 7 }

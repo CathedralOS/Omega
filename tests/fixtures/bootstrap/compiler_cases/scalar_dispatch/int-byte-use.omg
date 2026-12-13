@@ -1,0 +1,5 @@
+machine main() -> u8 {
+    let x: u8 = byte();
+    transition byte() { 1 -> 42, _ -> 7 }
+}
+machine byte() -> u8 { 1 }

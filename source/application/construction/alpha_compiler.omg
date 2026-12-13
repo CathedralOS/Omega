@@ -1942,6 +1942,8 @@ machine compile_transition(
                 _ -> {
                     match st.tok_kind == |acor|::TK_INT {
                         true -> {
+                            // Check the subject once before any arm can replace its type.
+                            |acor|::check_integer_subject(st);
                             compile_arm(st, INT_ARM);
                         },
                         _ -> {
@@ -1984,9 +1986,16 @@ machine compile_arm_test(
     st: @mutable |acor|::CompilerState,
     kind: u64
 ) -> u64 {
+    match kind == BOOL_ARM {
+        true -> {
+            |acor|::check_scalar_value(st, |acor|::BOOL_SLOT);
+        },
+        _ -> {}
+    };
     transition {
         kind == GUARD_ARM -> {
             compile_expr(st);
+            |acor|::check_scalar_value(st, |acor|::BOOL_SLOT);
             |acor|::emit_jcc(st, |acor|::OP_JZ, 0, 0)
         },
         kind == INT_ARM && st.tok_kind == |acor|::TK_INT -> {
@@ -2839,16 +2848,8 @@ machine parse_signature(
             st.cur_has_ret = 1;
             let kind: u64 = |acor|::parse_type_and_size(st) / 1000000;
             st.cur_result_slot = kind;
-            match kind == |acor|::BYTE_SLOT {
-                true -> |acor|::constrain_result(st, index, |acor|::BYTE_RESULT),
-                _ -> {
-                    let result: u8 = match kind == |acor|::BOOL_SLOT {
-                        true -> |acor|::BOOL_RESULT,
-                        _ -> |acor|::OTHER_RESULT
-                    };
-                    |acor|::constrain_result(st, index, result);
-                }
-            };
+            let result: u8 = |acor|::slot_result(kind);
+            |acor|::constrain_result(st, index, result);
         },
         _ -> |acor|::constrain_result(st, index, |acor|::UNIT_RESULT)
     };
@@ -3243,11 +3244,10 @@ machine check_argument_result(
         true -> {
             // Both declarations are available by the time calls are patched.
             let tag: u64 = st.m_param[slot] as u64 / 4;
-            let result: u8 = st.m_result[callee];
             transition {
                 tag == |acor|::BYTE_PARAMETER + 1 -> |acor|::constrain_result(st, callee, |acor|::BYTE_RESULT),
                 tag == |acor|::BOOLEAN_SCALAR + 1 -> |acor|::constrain_result(st, callee, |acor|::BOOL_RESULT),
-                tag == |acor|::WIDE_INTEGER + 1 && (result == |acor|::BOOL_RESULT || result == |acor|::UNIT_RESULT) -> |acor|::set_err(st, |acor|::ERR_TYPING),
+                tag == |acor|::WIDE_INTEGER + 1 -> |acor|::constrain_result(st, callee, |acor|::WIDE_RESULT),
                 _ -> {}
             }
         },

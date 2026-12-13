@@ -1,0 +1,4 @@
+machine main() -> u8 {
+    transition byte() { 1 -> 42, _ -> 7 }
+}
+machine byte() -> u8 { 1 }

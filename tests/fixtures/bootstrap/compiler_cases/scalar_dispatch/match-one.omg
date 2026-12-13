@@ -1,0 +1,5 @@
+machine main() -> u8 {
+    let x: u8 = match byte() { true -> 42, _ -> 7 };
+    x
+}
+machine byte() -> u8 { 1 }

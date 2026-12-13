@@ -1,0 +1,6 @@
+machine main() -> u8 {
+    let x: u32 = word();
+    let y: u64 = word() as u64;
+    42
+}
+machine word() -> u32 { 7 }

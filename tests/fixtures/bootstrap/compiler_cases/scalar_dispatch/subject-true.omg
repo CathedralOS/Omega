@@ -1,0 +1,4 @@
+machine main() -> u8 {
+    transition flag() { true -> 42, _ -> 7 }
+}
+machine flag() -> bool { true }

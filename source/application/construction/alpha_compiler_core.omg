@@ -2789,14 +2789,16 @@ public machine reduce_ops(
     }
 }
 
-// A use can precede the signature. A cast needs a value, while a
-// byte context or a Boolean identity cast needs a particular type.
-// Never let a less specific use erase an earlier constraint.
+// A use can precede the signature. A cast needs a value and an integer
+// pattern needs an integer. Keep those requirements separate from the
+// narrower result constraints of typed bindings and parameters.
 public const BYTE_RESULT: u8 = 1;
 public const BOOL_RESULT: u8 = 2;
 public const OTHER_RESULT: u8 = 3;
 public const UNIT_RESULT: u8 = 4;
 const VALUE_RESULT: u8 = 5;
+public const WIDE_RESULT: u8 = 6;
+const INTEGER_RESULT: u8 = 7;
 
 machine incompatible_byte(
     kind: u64
@@ -2812,19 +2814,47 @@ public machine check_scalar_value(
 ) {
     let kind: u64 = st.last_expr_kind;
     transition {
-        slot != BYTE_SLOT && slot != BOOL_SLOT -> {},
+        slot != BYTE_SLOT && slot != BOOL_SLOT && slot != NONBYTE_SLOT -> {},
         kind == EXPR_CALL -> {
             let callee: u64 = st.last_callee;
-            let required: u8 = match slot == BOOL_SLOT {
-                true -> BOOL_RESULT,
-                _ -> BYTE_RESULT
-            };
+            let required: u8 = slot_result(slot);
             constrain_result(st, callee, required);
         },
         slot == BYTE_SLOT && incompatible_byte(kind) -> set_err(st, ERR_TYPING),
+        slot == NONBYTE_SLOT && kind == EXPR_BOOL -> set_err(st, ERR_TYPING),
         slot == BOOL_SLOT && kind != 0 && kind != EXPR_BOOL -> set_err(st, ERR_TYPING),
         _ -> {}
     }
+}
+
+public machine slot_result(
+    slot: u64
+) -> u8 {
+    transition {
+        slot == BYTE_SLOT -> BYTE_RESULT,
+        slot == BOOL_SLOT -> BOOL_RESULT,
+        slot == NONBYTE_SLOT -> WIDE_RESULT,
+        _ -> OTHER_RESULT
+    }
+}
+
+public machine check_integer_subject(
+    st: @mutable CompilerState
+) {
+    let callee: u64 = st.last_callee;
+    transition {
+        st.last_expr_kind == EXPR_CALL -> constrain_result(st, callee, INTEGER_RESULT),
+        st.last_expr_kind == EXPR_BOOL -> set_err(st, ERR_TYPING),
+        _ -> {}
+    }
+}
+
+// A stronger requirement can replace a weaker one in either declaration order.
+machine accepts_result(
+    required: u8,
+    supplied: u8
+) -> bool {
+    required == supplied || (required == VALUE_RESULT && supplied != UNIT_RESULT) || (required == INTEGER_RESULT && (supplied == BYTE_RESULT || supplied == WIDE_RESULT))
 }
 
 public machine constrain_result(
@@ -2836,10 +2866,10 @@ public machine constrain_result(
         true -> {
             let prior: u8 = st.m_result[index];
             transition {
-                prior == 0 || (prior == VALUE_RESULT && required != UNIT_RESULT) -> {
+                prior == 0 || accepts_result(prior, required) -> {
                     st.m_result[index] = required;
                 },
-                prior == required || (required == VALUE_RESULT && prior != UNIT_RESULT) -> {},
+                accepts_result(required, prior) -> {},
                 _ -> set_err(st, ERR_TYPING)
             }
         },

@@ -1,0 +1,4 @@
+machine main() -> u8 {
+    let x: u64 = match true { true -> 42, _ -> false };
+    x as u8
+}
