@@ -117,10 +117,12 @@ pub const SUBOP_I16X8_MIN_U: u32 = 0x97;
 pub const SUBOP_I16X8_MAX_S: u32 = 0x98;
 pub const SUBOP_I16X8_MAX_U: u32 = 0x99;
 pub const SUBOP_I16X8_AVGR_U: u32 = 0x9B;
-pub const SUBOP_I32X4_EXTMUL_LOW_I16X8_S: u32 = 0x9C;
-pub const SUBOP_I32X4_EXTMUL_HIGH_I16X8_S: u32 = 0x9D;
-pub const SUBOP_I32X4_EXTMUL_LOW_I16X8_U: u32 = 0x9E;
-pub const SUBOP_I32X4_EXTMUL_HIGH_I16X8_U: u32 = 0x9F;
+// WebAssembly SIMD 1.0: i32x4.extmul_{low,high}_i16x8_{s,u} are 0xBC..0xBF
+// (0x9C..0x9F are i16x8.extmul_*_i8x16_*).
+pub const SUBOP_I32X4_EXTMUL_LOW_I16X8_S: u32 = 0xBC;
+pub const SUBOP_I32X4_EXTMUL_HIGH_I16X8_S: u32 = 0xBD;
+pub const SUBOP_I32X4_EXTMUL_LOW_I16X8_U: u32 = 0xBE;
+pub const SUBOP_I32X4_EXTMUL_HIGH_I16X8_U: u32 = 0xBF;
 
 pub const SUBOP_I32X4_ABS: u32 = 0xA0;
 pub const SUBOP_I32X4_BITMASK: u32 = 0xA4;
@@ -3151,5 +3153,76 @@ fn emit_reduce_float_wasm(
             out.push(v128_store64_lane(0, 0));
         }
         _ => unreachable!(),
+    }
+}
+
+#[cfg(test)]
+mod extmul_tests {
+    use super::*;
+
+    struct TestAlloc {
+        next: u32,
+    }
+
+    impl SimdScratchAlloc for TestAlloc {
+        fn alloc_local(&mut self, _ty: ValType) -> u32 {
+            let idx = self.next;
+            self.next += 1;
+            idx
+        }
+
+        fn is_memory64(&self) -> bool {
+            false
+        }
+    }
+
+    fn contains_simd_subop(ops: &[Instruction], subop: u32) -> bool {
+        ops.iter().any(|op| {
+            matches!(
+                op,
+                Instruction::Prefixed {
+                    prefix: 0xFD,
+                    subopcode,
+                    ..
+                } if *subopcode == subop
+            )
+        })
+    }
+
+    #[test]
+    fn mul_high_i16x8_and_u16x8_use_i32x4_extmul_subopcodes() {
+        assert_eq!(SUBOP_I32X4_EXTMUL_LOW_I16X8_S, 0xBC);
+        assert_eq!(SUBOP_I32X4_EXTMUL_HIGH_I16X8_S, 0xBD);
+        assert_eq!(SUBOP_I32X4_EXTMUL_LOW_I16X8_U, 0xBE);
+        assert_eq!(SUBOP_I32X4_EXTMUL_HIGH_I16X8_U, 0xBF);
+
+        let mut alloc = TestAlloc { next: 3 };
+        let mut signed_ops = Vec::new();
+        emit_packed_integer_binary(
+            &mut alloc,
+            PackedIntegerBinaryOperation::MulHighI16x8,
+            0,
+            1,
+            2,
+            &mut signed_ops,
+        );
+        assert!(contains_simd_subop(&signed_ops, 0xBC));
+        assert!(contains_simd_subop(&signed_ops, 0xBD));
+        assert!(!contains_simd_subop(&signed_ops, 0x9C));
+        assert!(!contains_simd_subop(&signed_ops, 0x9D));
+
+        let mut unsigned_ops = Vec::new();
+        emit_packed_integer_binary(
+            &mut alloc,
+            PackedIntegerBinaryOperation::MulHighU16x8,
+            0,
+            1,
+            2,
+            &mut unsigned_ops,
+        );
+        assert!(contains_simd_subop(&unsigned_ops, 0xBE));
+        assert!(contains_simd_subop(&unsigned_ops, 0xBF));
+        assert!(!contains_simd_subop(&unsigned_ops, 0x9E));
+        assert!(!contains_simd_subop(&unsigned_ops, 0x9F));
     }
 }

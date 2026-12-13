@@ -273,18 +273,18 @@ public machine test_wasm_atomics_and_shared_memory_init(
     require_ok(wait32.ok && wait32.count == 12u64);
     require_ok(bufs.ops[1u64].kind == |am|::OP_I32_CONST && bufs.ops[1u64].imm_u32 == 3u32);
     require_ok(bufs.ops[11u64].kind == |am|::OP_PREFIXED && bufs.ops[11u64].subopcode == |am|::SUBOP_MEMORY_ATOMIC_WAIT32);
-    require_ok(bufs.ops[11u64].has_memarg && bufs.ops[11u64].mem_align == 4u32);
+    require_ok(bufs.ops[11u64].has_memarg && bufs.ops[11u64].mem_align == 2u32);
 
-    // wait64 on wasm64 emits mask 7u64 and align 8.
+    // wait64 on wasm64 emits mask 7u64 and log2(8) = 3 alignment.
     let wait64: |am|::EmitStreamResult = |am|::emit_atomic_wait64(0u32, 1u32, 2u32, true, @mutable bufs.ops[..], 0u64);
     require_ok(wait64.ok && wait64.count == 12u64);
     require_ok(bufs.ops[1u64].kind == |am|::OP_I64_CONST && bufs.ops[1u64].imm_u64 == 7u64);
-    require_ok(bufs.ops[11u64].subopcode == |am|::SUBOP_MEMORY_ATOMIC_WAIT64 && bufs.ops[11u64].mem_align == 8u32);
+    require_ok(bufs.ops[11u64].subopcode == |am|::SUBOP_MEMORY_ATOMIC_WAIT64 && bufs.ops[11u64].mem_align == 3u32);
 
-    // notify emits 8 trap ops + 3 notify ops = 11 ops.
+    // notify emits 8 trap ops + 3 notify ops = 11 ops with log2(4) = 2 alignment.
     let notify: |am|::EmitStreamResult = |am|::emit_atomic_notify(0u32, 1u32, false, @mutable bufs.ops[..], 0u64);
     require_ok(notify.ok && notify.count == 11u64);
-    require_ok(bufs.ops[10u64].subopcode == |am|::SUBOP_MEMORY_ATOMIC_NOTIFY);
+    require_ok(bufs.ops[10u64].subopcode == |am|::SUBOP_MEMORY_ATOMIC_NOTIFY && bufs.ops[10u64].mem_align == 2u32);
 
     // Shared memory init body with 2 passive segments (one non-empty -> 5 ops, one empty -> 1 op):
     // 9 fast-path + 8 CAS header + 6 segment ops + 15 fence/store/spin/global_set = 38 ops.
@@ -295,11 +295,14 @@ public machine test_wasm_atomics_and_shared_memory_init(
     let init_res: |am|::EmitStreamResult = |am|::build_shared_memory_init_body(1040u64, @segs[..], false, 0u32, @mutable bufs.ops[..], 0u64);
     require_ok(init_res.ok && init_res.count == 38u64);
     require_ok(bufs.ops[0u64].kind == |am|::OP_I32_CONST && bufs.ops[0u64].imm_u32 == 1040u32);
-    require_ok(bufs.ops[12u64].subopcode == |am|::SUBOP_I32_ATOMIC_RMW_CMPXCHG);
+    require_ok(bufs.ops[1u64].subopcode == |am|::SUBOP_I32_ATOMIC_LOAD && bufs.ops[1u64].mem_align == 2u32);
+    require_ok(bufs.ops[12u64].subopcode == |am|::SUBOP_I32_ATOMIC_RMW_CMPXCHG && bufs.ops[12u64].mem_align == 2u32);
     require_ok(bufs.ops[20u64].subopcode == |am|::SUBOP_MEMORY_INIT);
     require_ok(bufs.ops[21u64].subopcode == |am|::SUBOP_DATA_DROP && bufs.ops[21u64].imm0 == 0u8);
     require_ok(bufs.ops[22u64].subopcode == |am|::SUBOP_DATA_DROP && bufs.ops[22u64].imm0 == 1u8);
     require_ok(bufs.ops[23u64].subopcode == |am|::SUBOP_ATOMIC_FENCE);
+    require_ok(bufs.ops[26u64].subopcode == |am|::SUBOP_I32_ATOMIC_STORE && bufs.ops[26u64].mem_align == 2u32);
+    require_ok(bufs.ops[30u64].subopcode == |am|::SUBOP_I32_ATOMIC_LOAD && bufs.ops[30u64].mem_align == 2u32);
     require_ok(bufs.ops[37u64].kind == |am|::OP_GLOBAL_SET && bufs.ops[37u64].imm_u32 == |am|::GLOBAL_INIT_ONCE);
 }
 

@@ -10,7 +10,7 @@ coroutine topological ordering from:
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
-public const CORO_HEADER_BYTES: u64 = 64u64;
+public const CORO_HEADER_BYTES: u64 = 96u64;
 public const MAX_TABLE_SLOTS: u64 = 16u64;
 public const MAX_WORKER_NODES: u64 = 16u64;
 
@@ -392,8 +392,7 @@ public machine toposort_worker_machines(
         terminates by MAX_WORKER_NODES - cursor
     {
         match cursor < MAX_WORKER_NODES {
-            false -> {
-            },
+            false -> {},
             true -> {
                 buf[cursor] = 0u8;
                 init_states(buf, cursor + 1u64)
@@ -414,8 +413,7 @@ public machine toposort_worker_machines(
                 stack_buf[current] = frame;
                 $count_ref = current + 1u64;
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 
@@ -430,8 +428,7 @@ public machine toposort_worker_machines(
         terminates by remaining
     {
         match remaining == 0u64 {
-            true -> {
-            },
+            true -> {},
             false -> {
                 push_frame(WorkerVisitFrame { is_finish: false, node_index: remaining - 1u64 }, stack_buf, count_ref);
                 push_all_roots(total_count, remaining - 1u64, stack_buf, count_ref)
@@ -484,8 +481,7 @@ public machine toposort_worker_machines(
         terminates by remaining
     {
         match remaining == 0u64 {
-            true -> {
-            },
+            true -> {},
             false -> {
                 mutable found: bool = false;
                 mutable dep_slot: u64 = 0u64;
@@ -494,8 +490,7 @@ public machine toposort_worker_machines(
                     true -> {
                         push_frame(WorkerVisitFrame { is_finish: false, node_index: dep_slot }, stack_buf, count_ref);
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 push_children_reverse(rows, count, dep_ids, remaining - 1u64, stack_buf, count_ref)
             }
@@ -517,8 +512,7 @@ public machine toposort_worker_machines(
         terminates by remaining_steps
     {
         match remaining_steps == 0u64 || $stack_count_ref == 0u64 {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let top_index: u64 = match $stack_count_ref <= 64u64 {
                     true -> $stack_count_ref - 1u64,
@@ -540,12 +534,10 @@ public machine toposort_worker_machines(
                                                 result.ordered_ids[write_index] = rows[frame.node_index].worker_id;
                                                 result.ordered_count = write_index + 1u64;
                                             },
-                                            false -> {
-                                            }
+                                            false -> {}
                                         };
                                     },
-                                    false -> {
-                                    }
+                                    false -> {}
                                 };
                                 step_postorder(rows, count, state_buf, stack_buf, stack_count_ref, result, remaining_steps - 1u64)
                             },

@@ -1262,3 +1262,65 @@ public machine test_simd_emit_negative_refusals_fail_closed(
     );
     require_true(unknown_float_ternary.status == |se|::SIMD_STATUS_UNKNOWN_OPERATION);
 }
+
+public machine test_mul_high_i16x8_u16x8_uses_i32x4_extmul_subopcodes(
+    bufs: @mutable SimdEmitTestBufs
+)
+    satisfies WasmSimdEmitTests::run
+    crashes? Trap
+{
+    require_true(|se|::SUBOP_I32X4_EXTMUL_LOW_I16X8_S == 0xBCu32 && |se|::SUBOP_I32X4_EXTMUL_HIGH_I16X8_S == 0xBDu32);
+    require_true(|se|::SUBOP_I32X4_EXTMUL_LOW_I16X8_U == 0xBEu32 && |se|::SUBOP_I32X4_EXTMUL_HIGH_I16X8_U == 0xBFu32);
+
+    let initial_scratch: |se|::SimdScratchState = |se|::simd_scratch_init(3u32, false);
+    let signed_res: |se|::SimdEmitResult = |se|::emit_packed_integer_binary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_binary(|se|::OP_INT_BINARY_MUL_HIGH_I16X8),
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(signed_res.status == |se|::SIMD_STATUS_OK && signed_res.next_cursor <= bufs.output_bytes.length);
+    require_true(contains_fd_subop_2byte(@bufs.output_bytes[0u64..signed_res.next_cursor], 0xBCu8, 0x01u8, 0u64));
+    require_true(contains_fd_subop_2byte(@bufs.output_bytes[0u64..signed_res.next_cursor], 0xBDu8, 0x01u8, 0u64));
+    require_true(!contains_fd_subop_2byte(@bufs.output_bytes[0u64..signed_res.next_cursor], 0x9Cu8, 0x01u8, 0u64));
+    require_true(!contains_fd_subop_2byte(@bufs.output_bytes[0u64..signed_res.next_cursor], 0x9Du8, 0x01u8, 0u64));
+
+    let unsigned_res: |se|::SimdEmitResult = |se|::emit_packed_integer_binary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_binary(|se|::OP_INT_BINARY_MUL_HIGH_U16X8),
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(unsigned_res.status == |se|::SIMD_STATUS_OK && unsigned_res.next_cursor <= bufs.output_bytes.length);
+    require_true(contains_fd_subop_2byte(@bufs.output_bytes[0u64..unsigned_res.next_cursor], 0xBEu8, 0x01u8, 0u64));
+    require_true(contains_fd_subop_2byte(@bufs.output_bytes[0u64..unsigned_res.next_cursor], 0xBFu8, 0x01u8, 0u64));
+    require_true(!contains_fd_subop_2byte(@bufs.output_bytes[0u64..unsigned_res.next_cursor], 0x9Eu8, 0x01u8, 0u64));
+    require_true(!contains_fd_subop_2byte(@bufs.output_bytes[0u64..unsigned_res.next_cursor], 0x9Fu8, 0x01u8, 0u64));
+
+    machine contains_fd_subop_2byte(
+        bytes: @[u8],
+        b0: u8,
+        b1: u8,
+        idx: u64
+    ) -> bool
+        requires idx <= bytes.length
+        terminates by bytes.length - idx
+    {
+        transition bytes.length >= 3u64 && idx <= bytes.length - 3u64 {
+            false -> false,
+            true ->
+                match bytes[idx] == 0xFDu8 && bytes[idx + 1u64] == b0 && bytes[idx + 2u64] == b1 {
+                    true -> true,
+                    _ -> contains_fd_subop_2byte(bytes, b0, b1, idx + 1u64)
+                }
+        }
+    }
+}
