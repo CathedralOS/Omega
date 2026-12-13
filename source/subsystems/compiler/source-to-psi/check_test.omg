@@ -6273,6 +6273,31 @@ machine check_never_type(
     require_true(test_check_never_type(ts, prog, mono, ir, cs));
 }
 
+machine check_disjunct_comparison_bounds(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // The defining_inst contract limits every nonzero result. Its zero
+    // alternative also fits, even with no bound on the caller's before.
+    let window: @[u8] = "machine index(x:u64,before:u64) -> u64 ensures result == 0 || (result < before && result < 1024) { transition x > 0 && x < before && x < 1024 { true -> x, _ -> 0 } } machine take(i:u64) -> u64 requires i < 1024 { i } machine f(x:u64,before:u64) -> u64 { let last:u64 = index(x,before); let first:u64 = match last > 31 { true -> last - 31, _ -> 1 }; take(first) }";
+    require_true(compile_and_check_mono(window, ts, prog, mono, ir, cs));
+    let reverse: @[u8] = "machine index(x:u64,before:u64) -> u64 ensures (result < 1024 && result < before) || result == 0 { transition x > 0 && x < before && x < 1024 { true -> x, _ -> 0 } } machine take(i:u64) -> u64 requires i < 1024 { i } machine f(x:u64,before:u64) -> u64 { take(index(x,before)) }";
+    require_true(compile_and_check_mono(reverse, ts, prog, mono, ir, cs));
+    let both: @[u8] = "machine index(x:u64) -> u64 ensures result == 0 || (result > 0 && result < 1024) { transition x > 0 && x < 1024 { true -> x, _ -> 0 } } machine take(i:u64) -> u64 requires i < 1024 { i } machine f(x:u64) -> u64 { take(index(x)) }";
+    require_true(compile_and_check_mono(both, ts, prog, mono, ir, cs));
+    let weak: @[u8] = "machine index(x:u64,before:u64) -> u64 ensures result == 0 || (result < before && result < 1025) { transition x > 0 && x < before && x < 1025 { true -> x, _ -> 0 } } machine take(i:u64) -> u64 requires i < 1024 { i } machine f(x:u64,before:u64) -> u64 { take(index(x,before)) }";
+    require_true(!compile_and_check_mono(weak, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let other: @[u8] = "machine index(x:u64,y:u64) -> u64 ensures result == 0 || (result > 0 && y < 1024) { transition x > 0 && y < 1024 { true -> x, _ -> 0 } } machine take(i:u64) -> u64 requires i < 1024 { i } machine f(x:u64,y:u64) -> u64 { take(index(x,y)) }";
+    require_true(!compile_and_check_mono(other, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_joined_offset_bounds(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

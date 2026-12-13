@@ -1611,7 +1611,7 @@ public machine tighten_branch(
                                     }
                                 },
                                 ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS ->
-                                    finish_leaf(ir, cs, cmp_bound(ir, cs, ins.op, ins.arg0, ins.arg1), has_acc, acc),
+                                    finish_leaf(ir, cs, leaf_dec(ir, cs, ins), has_acc, acc),
                                 _ -> empty_disj()
                             }
                         },
@@ -1652,8 +1652,62 @@ public machine tighten_branch(
             ins: |psi|::Inst
         ) -> |crel|::DisjBound {
             transition ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS {
-                true -> cmp_bound(ir, cs, ins.op, ins.arg0, ins.arg1),
+                true ->
+                    match ins.op == |psi|::OP_LOG_AND {
+                        true -> {
+                            // Both comparisons hold on this alternative. An unknown
+                            // limit on one side need not hide a constant on the other.
+                            let a: |crel|::DisjBound = comparison(ir, cs, ins.arg0);
+                            let b: |crel|::DisjBound = comparison(ir, cs, ins.arg1);
+                            match {
+                                !a.ok -> b,
+                                !b.ok || !|crel|::same_val_cs(ir, cs, a.target, b.target) -> a,
+                                _ -> intersect_bounds(a, b)
+                            }
+                        },
+                        _ -> cmp_bound(ir, cs, ins.op, ins.arg0, ins.arg1)
+                    },
                 _ -> empty_disj()
+            }
+        }
+        machine comparison(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            v: u64
+        ) -> |crel|::DisjBound
+            requires v < |psi|::MAX_VALS
+        {
+            let di: u64 = ir.vals[v].def_inst;
+            transition di > 0 && di < |psi|::MAX_INSTS {
+                true -> {
+                    let op: |psi|::Inst = ir.insts[di];
+                    transition op.arg0 > 0 && op.arg0 < |psi|::MAX_VALS && op.arg1 > 0 && op.arg1 < |psi|::MAX_VALS {
+                        true -> cmp_bound(ir, cs, op.op, op.arg0, op.arg1),
+                        _ -> empty_disj()
+                    }
+                },
+                _ -> empty_disj()
+            }
+        }
+        machine intersect_bounds(
+            a: |crel|::DisjBound,
+            b: |crel|::DisjBound
+        ) -> |crel|::DisjBound {
+            |crel|::DisjBound {
+                ok: true,
+                target: a.target,
+                has_lo: a.has_lo || b.has_lo,
+                lo: match {
+                    !a.has_lo -> b.lo,
+                    !b.has_lo -> a.lo,
+                    _ -> |cint|::sm_max(a.lo, b.lo)
+                },
+                has_hi: a.has_hi || b.has_hi,
+                hi: match {
+                    !a.has_hi -> b.hi,
+                    !b.has_hi -> a.hi,
+                    _ -> |cint|::sm_min(a.hi, b.hi)
+                }
             }
         }
         machine cmp_bound(
