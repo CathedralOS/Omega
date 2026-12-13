@@ -1,0 +1,191 @@
+use interpreter.omg as interp;
+use host_boundary.omg as hb;
+use components.omg as comp;
+
+public trait InterpreterFacadeTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_interpreter_start_artifact_and_work_bounded_stepping()
+    satisfies InterpreterFacadeTests::run
+    crashes? Trap
+{
+    let produced: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(9001u64, 10u64, 2u64, 1u64, 12u64);
+    let reopened: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_reopened_from_bytes(produced);
+
+    // Unauthorized/reopened bytes are refused by start_artifact.
+    let refused_unauth: |interp|::TerminalExecutionSession = |interp|::terminal_execution_start_artifact(@reopened, 2u64, 1u64, 100u64);
+    assert_true(refused_unauth.status == |interp|::STATUS_ABORTED && refused_unauth.artifact_error == |interp|::ARTIFACT_ERR_UNAUTHORIZED);
+
+    // Arity mismatches rejected before execution starts.
+    let bad_scalar: |interp|::TerminalExecutionSession = |interp|::terminal_execution_start_artifact(@produced, 1u64, 1u64, 100u64);
+    assert_true(bad_scalar.artifact_error == |interp|::ARTIFACT_ERR_SCALAR_ARITY);
+    let bad_struct: |interp|::TerminalExecutionSession = |interp|::terminal_execution_start_artifact(@produced, 2u64, 0u64, 100u64);
+    assert_true(bad_struct.artifact_error == |interp|::ARTIFACT_ERR_STRUCTURAL_ARITY);
+
+    // Work-bounded sliced stepping completes cleanly.
+    mutable session: |interp|::TerminalExecutionSession = |interp|::terminal_execution_start_artifact(@produced, 2u64, 1u64, 20u64);
+    assert_true(session.status == |interp|::STATUS_RUNNING);
+
+    let zero_quantum: |interp|::TerminalExecutionStepOutcome = |interp|::terminal_execution_step_quantum(@mutable session, 0u64);
+    assert_true(zero_quantum.error_code == |interp|::ARTIFACT_ERR_INVALID_QUANTUM);
+
+    let slice1: |interp|::TerminalExecutionStepOutcome = |interp|::terminal_execution_step_quantum(@mutable session, 5u64);
+    assert_true(slice1.status == |interp|::STATUS_RUNNING && slice1.steps_consumed == 5u64 && slice1.total_steps_executed == 5u64);
+
+    let slice2: |interp|::TerminalExecutionStepOutcome = |interp|::terminal_execution_step_quantum(@mutable session, 10u64);
+    assert_true(slice2.status == |interp|::STATUS_COMPLETED && slice2.steps_consumed == 7u64 && slice2.total_steps_executed == 12u64);
+
+    // Work budget exhaustion halts before completion.
+    mutable tight_session: |interp|::TerminalExecutionSession = |interp|::terminal_execution_start_artifact(@produced, 2u64, 1u64, 4u64);
+    let exhausted: |interp|::TerminalExecutionStepOutcome = |interp|::terminal_execution_step_quantum(@mutable tight_session, 10u64);
+    assert_true(exhausted.status == |interp|::STATUS_WORK_EXHAUSTED && exhausted.total_steps_executed == 4u64);
+
+    // Effect suspension and crash site observation.
+    mutable effect_artifact: |interp|::CanonicalTerminalArtifactView = produced;
+    effect_artifact.has_effect_request = true;
+    effect_artifact.requests_effect_at_step = 3u64;
+    mutable effect_session: |interp|::TerminalExecutionSession = |interp|::terminal_execution_start_artifact(@effect_artifact, 2u64, 1u64, 20u64);
+    let wait_outcome: |interp|::TerminalExecutionStepOutcome = |interp|::terminal_execution_step_quantum(@mutable effect_session, 10u64);
+    assert_true(wait_outcome.status == |interp|::STATUS_AWAITING_EFFECT && wait_outcome.total_steps_executed == 3u64 && effect_session.suspended_effect_count == 1u64);
+
+    mutable crash_artifact: |interp|::CanonicalTerminalArtifactView = produced;
+    crash_artifact.has_crash_site = true;
+    crash_artifact.crashes_at_step = 6u64;
+    mutable crash_session: |interp|::TerminalExecutionSession = |interp|::terminal_execution_start_artifact(@crash_artifact, 2u64, 1u64, 20u64);
+    let crash_outcome: |interp|::TerminalExecutionStepOutcome = |interp|::terminal_execution_step_quantum(@mutable crash_session, 10u64);
+    assert_true(crash_outcome.status == |interp|::STATUS_CRASHED && crash_outcome.total_steps_executed == 6u64);
+}
+
+machine test_runtime_borrows_the_produced_terminal_storage()
+    satisfies InterpreterFacadeTests::run
+    crashes? Trap
+{
+    // 1:1 port of `runtime_boundary.rs::runtime_borrows_the_produced_terminal_storage`.
+    let produced: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(4242u64, 1u64, 0u64, 0u64, 15u64);
+    let reopened: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_reopened_from_bytes(produced);
+
+    let reopened_request: |hb|::TerminalRuntimeRequest = |hb|::bare_runtime_request(reopened);
+    let refused: |hb|::HostedTerminalProgram = |hb|::hosted_terminal_program_prepare(@reopened_request);
+    assert_true(refused.error_code == |hb|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED);
+
+    let produced_request: |hb|::TerminalRuntimeRequest = |hb|::bare_runtime_request(produced);
+    let prepared: |hb|::HostedTerminalProgram = |hb|::hosted_terminal_program_prepare(@produced_request);
+    assert_true(prepared.error_code == |hb|::RUNTIME_ERR_OK);
+    assert_true(prepared.program.terminal_psi_identity == produced.artifact_identity);
+    assert_true(prepared.effective_timeout_ms == |hb|::DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS);
+
+    // Timeout exceeding MAX_RUNTIME_PROGRAM_TIMEOUT_MS rejected.
+    mutable bad_timeout_req: |hb|::TerminalRuntimeRequest = produced_request;
+    bad_timeout_req.timeout_ms = |hb|::MAX_RUNTIME_PROGRAM_TIMEOUT_MS + 1u64;
+    assert_true(|hb|::hosted_terminal_program_prepare(@bad_timeout_req).error_code == |hb|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
+
+    // execute, execute_sliced, and execute_streaming paths.
+    let full_obs: |hb|::TerminalRuntimeObservation = |hb|::execute(@produced_request);
+    assert_true(full_obs.error_code == |hb|::RUNTIME_ERR_OK && full_obs.execution_status == |interp|::STATUS_COMPLETED && full_obs.steps_executed == 15u64
+        && !full_obs.streamed_output);
+
+    let sliced_obs: |hb|::TerminalRuntimeObservation = |hb|::execute_sliced(@produced_request, 5u64);
+    assert_true(sliced_obs.error_code == |hb|::RUNTIME_ERR_OK && sliced_obs.execution_status == |interp|::STATUS_COMPLETED && sliced_obs.quantum_slices_run == 3u64);
+
+    let streaming_obs: |hb|::TerminalRuntimeObservation = |hb|::execute_streaming(@produced_request);
+    assert_true(streaming_obs.error_code == |hb|::RUNTIME_ERR_OK && streaming_obs.execution_status == |interp|::STATUS_COMPLETED && streaming_obs.streamed_output);
+
+    let bad_quantum_obs: |hb|::TerminalRuntimeObservation = |hb|::execute_sliced(@produced_request, 0u64);
+    assert_true(bad_quantum_obs.error_code == |hb|::RUNTIME_ERR_INVALID_QUANTUM);
+}
+
+machine test_component_preparation_companions_and_transitive_children()
+    satisfies InterpreterFacadeTests::run
+    crashes? Trap
+{
+    let root_artifact: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(100u64, 1u64, 0u64, 0u64, 5u64);
+    let child_artifact: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(200u64, 2u64, 0u64, 0u64, 3u64);
+
+    mutable child_comp: |comp|::RuntimeComponentRecord;
+    child_comp.component_id = 20u64;
+    child_comp.artifact = child_artifact;
+    child_comp.runtime_identity = 200u64;
+    child_comp.runtime_entry = 2u64;
+    child_comp.selection_candidate = 2u64;
+    child_comp.authority_subject = 200u64;
+    child_comp.target_id = 1u64;
+    child_comp.target_layout_supported = true;
+    child_comp.has_scalar_applications = false;
+    child_comp.host_provision_provider_id = 77u64;
+    child_comp.cpu_features_admitted = true;
+    child_comp.required_import_count = 2u64;
+    child_comp.host_satisfied_import_count = 2u64;
+
+    mutable root_comp: |comp|::RuntimeComponentRecord;
+    root_comp.component_id = 10u64;
+    root_comp.artifact = root_artifact;
+    root_comp.runtime_identity = 100u64;
+    root_comp.runtime_entry = 1u64;
+    root_comp.selection_candidate = 1u64;
+    root_comp.authority_subject = 100u64;
+    root_comp.target_id = 1u64;
+    root_comp.target_layout_supported = true;
+    root_comp.has_scalar_applications = true;
+    root_comp.primary_provider_id = 55u64;
+    root_comp.host_provision_provider_id = 99u64;
+    root_comp.cpu_features_admitted = true;
+    root_comp.child_component_ids[0u64] = 20u64;
+    root_comp.child_count = 1u64;
+    root_comp.required_import_count = 3u64;
+    root_comp.host_satisfied_import_count = 4u64;
+
+    mutable provisions: |comp|::RuntimeExecutionProvisionsTable = |comp|::runtime_execution_provisions_new();
+    assert_true(|comp|::runtime_provisions_add_component(@mutable provisions, root_comp));
+    assert_true(|comp|::runtime_provisions_add_component(@mutable provisions, child_comp));
+
+    let ok_outcome: |comp|::PrepareComponentOutcome = |comp|::prepare_component_binding(@provisions, 10u64, true);
+    assert_true(ok_outcome.error_code == |hb|::RUNTIME_ERR_OK);
+    assert_true(ok_outcome.binding.program_identity == 100u64 && ok_outcome.binding.installed_provider_id == 55u64);
+    assert_true(ok_outcome.binding.bound_child_count == 1u64 && ok_outcome.binding.bound_child_ids[0u64] == 20u64);
+    assert_true(ok_outcome.binding.bound_import_count == 3u64 && ok_outcome.binding.unbound_import_count == 0u64);
+
+    // Companion mismatch on runtime_identity/authority_subject refused.
+    mutable bad_companion: |comp|::RuntimeComponentRecord = root_comp;
+    bad_companion.component_id = 11u64;
+    bad_companion.authority_subject = 999u64;
+    assert_true(|comp|::runtime_provisions_add_component(@mutable provisions, bad_companion));
+    assert_true(|comp|::prepare_component_binding(@provisions, 11u64, false).error_code == |hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION);
+
+    // Reopened untrusted component artifact refused.
+    mutable untrusted_comp: |comp|::RuntimeComponentRecord = child_comp;
+    untrusted_comp.component_id = 12u64;
+    untrusted_comp.artifact = |interp|::canonical_artifact_reopened_from_bytes(child_artifact);
+    assert_true(|comp|::runtime_provisions_add_component(@mutable provisions, untrusted_comp));
+    assert_true(|comp|::prepare_component_binding(@provisions, 12u64, false).error_code == |hb|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED);
+
+    // Unbound required host import refused.
+    mutable unbound_comp: |comp|::RuntimeComponentRecord = child_comp;
+    unbound_comp.component_id = 13u64;
+    unbound_comp.required_import_count = 5u64;
+    unbound_comp.host_satisfied_import_count = 2u64;
+    assert_true(|comp|::runtime_provisions_add_component(@mutable provisions, unbound_comp));
+    assert_true(|comp|::prepare_component_binding(@provisions, 13u64, false).error_code == |hb|::RUNTIME_ERR_HOST_IMPORT_UNBOUND);
+
+    // Unadmitted CPU features refused when requested, allowed when not requested.
+    mutable bad_cpu_comp: |comp|::RuntimeComponentRecord = child_comp;
+    bad_cpu_comp.component_id = 14u64;
+    bad_cpu_comp.cpu_features_admitted = false;
+    assert_true(|comp|::runtime_provisions_add_component(@mutable provisions, bad_cpu_comp));
+    assert_true(|comp|::prepare_component_binding(@provisions, 14u64, true).error_code == |hb|::RUNTIME_ERR_REQUIREMENTS);
+    assert_true(|comp|::prepare_component_binding(@provisions, 14u64, false).error_code == |hb|::RUNTIME_ERR_OK);
+}

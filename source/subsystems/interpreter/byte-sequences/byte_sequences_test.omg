@@ -6,6 +6,9 @@ use byte_sequences.omg as bs;
 use read.omg as rd;
 use field_store.omg as fs;
 use write.omg as wr;
+use field_index_store.omg as fis;
+use equality.omg as eq;
+use predicate.omg as pred;
 
 public trait InterpreterByteSequencesTests {
     machine run()
@@ -18,8 +21,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -218,4 +220,79 @@ machine test_le_byte_write_and_mutable_storage_eligibility()
         true,
         true
     ) && !|wr|::mutable_storage_eligible(|wr|::STORAGE_AFFINE_RESULT, false, false, false, true, true));
+}
+
+machine test_field_index_store_equality_and_predicates()
+    satisfies InterpreterByteSequencesTests::run
+    crashes? Trap
+{
+    // 1. Structural byte-sequence field length, indexed byte store, and indexed byte read.
+    mutable field_buf: |fis|::StructuralByteFieldBuffer = |fis|::structural_byte_field_buffer_new(1u64, 7u64, true, 8u64, true);
+    field_buf.bytes[0u64] = 65u8;
+    field_buf.bytes[1u64] = 66u8;
+    field_buf.bytes[2u64] = 67u8;
+    field_buf.byte_length = 3u64;
+
+    let len_ok: |fis|::FieldLengthOutcome = |fis|::execute_structural_byte_sequence_field_length(|fis|::RESULT_KIND_SCALAR_U64, @field_buf);
+    assert_true(len_ok.status == |fis|::FIELD_INDEX_OK && len_ok.length == 3u64);
+    assert_true(|fis|::execute_structural_byte_sequence_field_length(|fis|::RESULT_KIND_UNIT, @field_buf).status == |fis|::FIELD_INDEX_MALFORMED);
+
+    let read_before: |fis|::FieldByteReadOutcome = |fis|::execute_structural_byte_sequence_field_read(|fis|::RESULT_KIND_SCALAR_U8, @field_buf, 1u64, 3u64);
+    assert_true(read_before.status == |fis|::FIELD_INDEX_OK && read_before.byte_value == 66u8);
+    assert_true(|fis|::execute_structural_byte_sequence_field_read(|fis|::RESULT_KIND_SCALAR_U8, @field_buf, 3u64, 3u64).status == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
+    assert_true(|fis|::execute_structural_byte_sequence_field_read(|fis|::RESULT_KIND_SCALAR_U8, @field_buf, 0u64, 4u64).status == |fis|::FIELD_INDEX_LENGTH_MISMATCH);
+
+    // Store byte at index 1 -> mutates in place and invalidates parent provenance.
+    assert_true(field_buf.provenance_valid);
+    assert_true(|fis|::execute_structural_byte_sequence_field_byte_store(|fis|::RESULT_KIND_UNIT, @mutable field_buf, 1u64, 3u64, 90u64) == |fis|::FIELD_INDEX_OK);
+    assert_true(!field_buf.provenance_valid && field_buf.bytes[1u64] == 90u8);
+    assert_true(|fis|::execute_structural_byte_sequence_field_byte_store(|fis|::RESULT_KIND_UNIT, @mutable field_buf, 1u64, 3u64, 256u64) == |fis|::FIELD_INDEX_OUT_OF_BOUNDS);
+    assert_true(|fis|::execute_structural_byte_sequence_field_byte_store(|fis|::RESULT_KIND_SCALAR_U8, @mutable field_buf, 1u64, 3u64, 80u64) == |fis|::FIELD_INDEX_MALFORMED);
+
+    mutable ro_buf: |fis|::StructuralByteFieldBuffer = |fis|::structural_byte_field_buffer_new(2u64, 8u64, false, 0u64, false);
+    ro_buf.byte_length = 1u64;
+    assert_true(|fis|::execute_structural_byte_sequence_field_byte_store(|fis|::RESULT_KIND_UNIT, @mutable ro_buf, 0u64, 1u64, 1u64) == |fis|::FIELD_INDEX_READ_ONLY);
+
+    // 2. Byte-sequence equality.
+    let seq_a: [u8; 3] = [104u8, 105u8, 33u8];
+    let seq_b: [u8; 3] = [104u8, 105u8, 33u8];
+    let seq_c: [u8; 3] = [104u8, 105u8, 63u8];
+    let eq_same: |eq|::ByteSequenceEqualOutcome = |eq|::execute_byte_sequence_equal(true, @seq_a[..], 3u64, @seq_b[..], 3u64);
+    let eq_diff: |eq|::ByteSequenceEqualOutcome = |eq|::execute_byte_sequence_equal(true, @seq_a[..], 3u64, @seq_c[..], 3u64);
+    let eq_len: |eq|::ByteSequenceEqualOutcome = |eq|::execute_byte_sequence_equal(true, @seq_a[..], 3u64, @seq_b[..], 2u64);
+    let eq_bad_res: |eq|::ByteSequenceEqualOutcome = |eq|::execute_byte_sequence_equal(false, @seq_a[..], 3u64, @seq_b[..], 3u64);
+    assert_true(eq_same.status == |eq|::EQUALITY_OK && eq_same.equal);
+    assert_true(eq_diff.status == |eq|::EQUALITY_OK && !eq_diff.equal);
+    assert_true(eq_len.status == |eq|::EQUALITY_OK && !eq_len.equal);
+    assert_true(eq_bad_res.status == |eq|::EQUALITY_MALFORMED_RESULT);
+
+    // 3. Byte-sequence predicates: ValidUtf8 (ASCII, 2/3/4-byte, surrogate & overlong rejection), NoNul, AsciiOnly, NonEmpty.
+    // Valid 2-byte UTF-8: U+00E9 ("é") = [0xC3, 0xA9] = [195, 169].
+    let utf8_2byte: [u8; 2] = [195u8, 169u8];
+    // Valid 4-byte UTF-8: U+1F600 = [0xF0, 0x9F, 0x98, 0x80] = [240, 159, 152, 128].
+    let utf8_4byte: [u8; 4] = [240u8, 159u8, 152u8, 128u8];
+    // Invalid UTF-16 surrogate U+D800: [0xED, 0xA0, 0x80] = [237, 160, 128].
+    let utf8_surrogate: [u8; 3] = [237u8, 160u8, 128u8];
+    // Invalid overlong 2-byte NUL: [0xC0, 0x80] = [192, 128].
+    let utf8_overlong: [u8; 2] = [192u8, 128u8];
+    // ASCII with embedded NUL.
+    let ascii_with_nul: [u8; 3] = [65u8, 0u8, 66u8];
+
+    assert_true(|pred|::execute_byte_sequence_predicate(true, |pred|::BYTE_PREDICATE_VALID_UTF8, @utf8_2byte[..], 2u64).verdict);
+    assert_true(|pred|::execute_byte_sequence_predicate(true, |pred|::BYTE_PREDICATE_VALID_UTF8, @utf8_4byte[..], 4u64).verdict);
+    assert_true(!|pred|::execute_byte_sequence_predicate(true, |pred|::BYTE_PREDICATE_VALID_UTF8, @utf8_surrogate[..], 3u64).verdict);
+    assert_true(!|pred|::execute_byte_sequence_predicate(true, |pred|::BYTE_PREDICATE_VALID_UTF8, @utf8_overlong[..], 2u64).verdict);
+    assert_true(!|pred|::execute_byte_sequence_predicate(true, |pred|::BYTE_PREDICATE_ASCII_ONLY, @utf8_2byte[..], 2u64).verdict);
+    assert_true(|pred|::execute_byte_sequence_predicate(true, |pred|::BYTE_PREDICATE_ASCII_ONLY, @ascii_with_nul[..], 3u64).verdict);
+    assert_true(!|pred|::execute_byte_sequence_predicate(true, |pred|::BYTE_PREDICATE_NO_NUL, @ascii_with_nul[..], 3u64).verdict);
+    assert_true(|pred|::execute_byte_sequence_predicate(true, |pred|::BYTE_PREDICATE_NO_NUL, @seq_a[..], 3u64).verdict);
+    assert_true(!|pred|::execute_byte_sequence_predicate(true, |pred|::BYTE_PREDICATE_NON_EMPTY, @seq_a[..], 0u64).verdict);
+    assert_true(|pred|::execute_byte_sequence_predicate(false, |pred|::BYTE_PREDICATE_NON_EMPTY, @seq_a[..], 3u64).status == |pred|::PREDICATE_MALFORMED_RESULT);
+
+    // Predicate holding mask, AsciiOnly => ValidUtf8 implication, and subslice preservation.
+    let ascii_mask: u8 = |pred|::byte_sequence_predicates_holding_mask(@seq_a[..], 3u64);
+    assert_true(ascii_mask == (|pred|::MASK_VALID_UTF8 | |pred|::MASK_NO_NUL | |pred|::MASK_ASCII_ONLY | |pred|::MASK_NON_EMPTY));
+    assert_true(|pred|::byte_sequence_predicate_implies(|pred|::MASK_ASCII_ONLY, |pred|::MASK_VALID_UTF8));
+    assert_true(!|pred|::byte_sequence_predicate_implies(|pred|::MASK_VALID_UTF8, |pred|::MASK_ASCII_ONLY));
+    assert_true(|pred|::byte_sequence_predicate_subslice_mask(ascii_mask) == (|pred|::MASK_NO_NUL | |pred|::MASK_ASCII_ONLY));
 }

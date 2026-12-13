@@ -1,0 +1,312 @@
+// Hosted component instance preparation from exact runtime companions, recursive
+// child component binding, target layout/CPU admission, and host import binding.
+// Mirrors `source-rust/subsystems/interpreter/host/src/execution/components.rs`.
+
+use interpreter.omg as interp;
+use host_boundary.omg as hb;
+
+public const MAX_RUNTIME_COMPONENTS: u64 = 8u64;
+public const MAX_COMPONENT_CHILDREN: u64 = 4u64;
+public const MAX_COMPONENT_RECURSION_DEPTH: u64 = 8u64;
+
+public data RuntimeComponentRecord [copy] {
+    component_id: u64;
+    artifact: |interp|::CanonicalTerminalArtifactView;
+    runtime_identity: u64;
+    runtime_entry: u64;
+    selection_candidate: u64;
+    authority_subject: u64;
+    target_id: u64;
+    target_layout_supported: bool;
+    has_scalar_applications: bool;
+    primary_provider_id: u64;
+    host_provision_provider_id: u64;
+    cpu_features_admitted: bool;
+    child_component_ids: [u64; 4];
+    child_count: u64;
+    required_import_count: u64;
+    host_satisfied_import_count: u64;
+    active: bool;
+}
+
+public data RuntimeExecutionProvisionsTable [copy] {
+    components: [RuntimeComponentRecord; 8];
+    component_count: u64;
+}
+
+public data TerminalComponentBinding [copy] {
+    component_id: u64;
+    program_identity: u64;
+    selection_candidate: u64;
+    installed_provider_id: u64;
+    target_layouts_admitted: bool;
+    cpu_features_admitted: bool;
+    bound_child_ids: [u64; 4];
+    bound_child_count: u64;
+    bound_import_count: u64;
+    unbound_import_count: u64;
+}
+
+public data PrepareComponentOutcome [copy] {
+    error_code: u8;
+    binding: TerminalComponentBinding;
+}
+
+public machine runtime_execution_provisions_new(
+) -> RuntimeExecutionProvisionsTable {
+    mutable table: RuntimeExecutionProvisionsTable;
+    table
+}
+
+public machine empty_component_binding(
+) -> TerminalComponentBinding {
+    mutable binding: TerminalComponentBinding;
+    binding
+}
+
+public machine runtime_provisions_add_component(
+    table: @mutable RuntimeExecutionProvisionsTable,
+    record: RuntimeComponentRecord
+) -> bool {
+    match table.component_count >= MAX_RUNTIME_COMPONENTS {
+        true -> false,
+        false -> {
+            let slot_index: u64 = table.component_count;
+            table.components[slot_index] = record;
+            table.components[slot_index].active = true;
+            table.component_count = slot_index + 1u64;
+            true
+        }
+    }
+}
+
+machine find_component_slot_loop(
+    table: @RuntimeExecutionProvisionsTable,
+    component_id: u64,
+    scan_index: u64
+) -> u64
+    requires scan_index <= MAX_RUNTIME_COMPONENTS
+    terminates by MAX_RUNTIME_COMPONENTS - scan_index
+{
+    match scan_index >= table.component_count || scan_index >= MAX_RUNTIME_COMPONENTS {
+        true -> MAX_RUNTIME_COMPONENTS,
+        false -> {
+            let candidate: RuntimeComponentRecord = table.components[scan_index];
+            match candidate.active && candidate.component_id == component_id {
+                true -> scan_index,
+                false -> find_component_slot_loop(table, component_id, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+// Explicit worklist traversal avoids mutual recursion while bounding component depth.
+data ComponentWorkEntry [copy] {
+    component_id: u64;
+    depth: u64;
+}
+
+data ComponentWorkStack [copy] {
+    entries: [ComponentWorkEntry; 16];
+    entry_count: u64;
+}
+
+machine validate_single_component_record(
+    component: @RuntimeComponentRecord,
+    has_cpu_features: bool
+) -> PrepareComponentOutcome {
+    let program: |interp|::TerminalProgramHandle = |interp|::terminal_program_borrow_produced(@component.artifact);
+    match program.status != |interp|::ARTIFACT_ERR_OK {
+        true -> PrepareComponentOutcome {
+                error_code: |hb|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED,
+                binding: empty_component_binding()
+            },
+        false -> {
+            let companions_match: bool = component.runtime_identity == program.terminal_psi_identity && component.runtime_entry == component.selection_candidate
+                && component.authority_subject == program.terminal_psi_identity;
+            match !companions_match {
+                true -> PrepareComponentOutcome {
+                        error_code: |hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION,
+                        binding: empty_component_binding()
+                    },
+                false ->
+                    match !component.target_layout_supported {
+                        true -> PrepareComponentOutcome {
+                                error_code: |hb|::RUNTIME_ERR_REQUIREMENTS,
+                                binding: empty_component_binding()
+                            },
+                        false ->
+                            match has_cpu_features && !component.cpu_features_admitted {
+                                true -> PrepareComponentOutcome {
+                                        error_code: |hb|::RUNTIME_ERR_REQUIREMENTS,
+                                        binding: empty_component_binding()
+                                    },
+                                false ->
+                                    match component.required_import_count > component.host_satisfied_import_count {
+                                        true ->
+                                            PrepareComponentOutcome {
+                                                error_code: |hb|::RUNTIME_ERR_HOST_IMPORT_UNBOUND,
+                                                binding: empty_component_binding()
+                                            },
+                                        false -> {
+                                            let installed_provider: u64 = match component.has_scalar_applications {
+                                                true -> component.primary_provider_id,
+                                                false -> component.host_provision_provider_id
+                                            };
+                                            mutable binding: TerminalComponentBinding = empty_component_binding();
+                                            binding.component_id = component.component_id;
+                                            binding.program_identity = program.terminal_psi_identity;
+                                            binding.selection_candidate = component.selection_candidate;
+                                            binding.installed_provider_id = installed_provider;
+                                            binding.target_layouts_admitted = true;
+                                            binding.cpu_features_admitted = component.cpu_features_admitted;
+                                            binding.bound_import_count = component.required_import_count;
+                                            binding.unbound_import_count = 0u64;
+                                            PrepareComponentOutcome { error_code: |hb|::RUNTIME_ERR_OK, binding: binding }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine push_component_children_loop(
+    component: @RuntimeComponentRecord,
+    stack: @mutable ComponentWorkStack,
+    child_depth: u64,
+    child_index: u64
+) -> u8
+    requires child_index <= MAX_COMPONENT_CHILDREN
+    terminates by MAX_COMPONENT_CHILDREN - child_index
+{
+    match child_index >= component.child_count || child_index >= MAX_COMPONENT_CHILDREN {
+        true -> |hb|::RUNTIME_ERR_OK,
+        false ->
+            match stack.entry_count >= 16u64 {
+                true -> |hb|::RUNTIME_ERR_COMPONENT_BINDING,
+                false -> {
+                    let slot_index: u64 = stack.entry_count;
+                    stack.entries[slot_index] = ComponentWorkEntry {
+                        component_id: component.child_component_ids[child_index],
+                        depth: child_depth
+                    };
+                    stack.entry_count = slot_index + 1u64;
+                    push_component_children_loop(component, stack, child_depth, child_index + 1u64)
+                }
+            }
+    }
+}
+
+machine record_direct_children_loop(
+    component: @RuntimeComponentRecord,
+    binding: @mutable TerminalComponentBinding,
+    child_index: u64
+)
+    requires child_index <= MAX_COMPONENT_CHILDREN
+    terminates by MAX_COMPONENT_CHILDREN - child_index
+{
+    match child_index >= component.child_count || child_index >= MAX_COMPONENT_CHILDREN {
+        true -> {},
+        false -> {
+            binding.bound_child_ids[child_index] = component.child_component_ids[child_index];
+            binding.bound_child_count = child_index + 1u64;
+            record_direct_children_loop(component, binding, child_index + 1u64)
+        }
+    }
+}
+
+machine prepare_component_worklist_loop(
+    provisions: @RuntimeExecutionProvisionsTable,
+    has_cpu_features: bool,
+    stack: @mutable ComponentWorkStack,
+    remaining_steps: u64
+) -> u8
+    terminates by remaining_steps
+{
+    match stack.entry_count == 0u64 {
+        true -> |hb|::RUNTIME_ERR_OK,
+        false ->
+            match remaining_steps == 0u64 {
+                true -> |hb|::RUNTIME_ERR_COMPONENT_BINDING,
+                false -> {
+                    let top_index: u64 = stack.entry_count - 1u64;
+                    match top_index >= 16u64 {
+                        true -> |hb|::RUNTIME_ERR_COMPONENT_BINDING,
+                        false -> {
+                            let work_entry: ComponentWorkEntry = stack.entries[top_index];
+                            stack.entry_count = top_index;
+                            match work_entry.depth > MAX_COMPONENT_RECURSION_DEPTH {
+                                true -> |hb|::RUNTIME_ERR_COMPONENT_BINDING,
+                                false -> {
+                                    let slot_index: u64 = find_component_slot_loop(provisions, work_entry.component_id, 0u64);
+                                    match slot_index >= MAX_RUNTIME_COMPONENTS {
+                                        true -> |hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION,
+                                        false -> {
+                                            let child_record: RuntimeComponentRecord = provisions.components[slot_index];
+                                            let child_outcome: PrepareComponentOutcome = validate_single_component_record(@child_record, has_cpu_features);
+                                            match child_outcome.error_code != |hb|::RUNTIME_ERR_OK {
+                                                true -> child_outcome.error_code,
+                                                false -> {
+                                                    let push_status: u8 = push_component_children_loop(@child_record, stack, work_entry.depth + 1u64, 0u64);
+                                                    match push_status != |hb|::RUNTIME_ERR_OK {
+                                                        true -> push_status,
+                                                        false -> prepare_component_worklist_loop(provisions, has_cpu_features, stack, remaining_steps - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `components::prepare`: validates the root component and all transitive
+// child component dependencies from exact runtime companions.
+public machine prepare_component_binding(
+    provisions: @RuntimeExecutionProvisionsTable,
+    root_component_id: u64,
+    has_cpu_features: bool
+) -> PrepareComponentOutcome {
+    let root_slot: u64 = find_component_slot_loop(provisions, root_component_id, 0u64);
+    match root_slot >= MAX_RUNTIME_COMPONENTS {
+        true -> PrepareComponentOutcome {
+                error_code: |hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION,
+                binding: empty_component_binding()
+            },
+        false -> {
+            let root_record: RuntimeComponentRecord = provisions.components[root_slot];
+            let root_outcome: PrepareComponentOutcome = validate_single_component_record(@root_record, has_cpu_features);
+            match root_outcome.error_code != |hb|::RUNTIME_ERR_OK {
+                true -> root_outcome,
+                false -> {
+                    mutable work_stack: ComponentWorkStack;
+                    let push_status: u8 = push_component_children_loop(@root_record, @mutable work_stack, 1u64, 0u64);
+                    match push_status != |hb|::RUNTIME_ERR_OK {
+                        true -> PrepareComponentOutcome { error_code: push_status, binding: empty_component_binding() },
+                        false -> {
+                            let children_status: u8 = prepare_component_worklist_loop(provisions, has_cpu_features, @mutable work_stack, 32u64);
+                            match children_status != |hb|::RUNTIME_ERR_OK {
+                                true -> PrepareComponentOutcome {
+                                        error_code: children_status,
+                                        binding: empty_component_binding()
+                                    },
+                                false -> {
+                                    mutable final_binding: TerminalComponentBinding = root_outcome.binding;
+                                    record_direct_children_loop(@root_record, @mutable final_binding, 0u64);
+                                    PrepareComponentOutcome { error_code: |hb|::RUNTIME_ERR_OK, binding: final_binding }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

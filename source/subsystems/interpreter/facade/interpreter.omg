@@ -1,0 +1,338 @@
+// Reference interpreter embedding facade: authorized artifact retention,
+// produced-storage borrowing, work-bounded execution sessions, and stepping.
+// Mirrors `source-rust/subsystems/interpreter/interpreter.rs`.
+
+public const STATUS_RUNNING: u8 = 0u8;
+public const STATUS_COMPLETED: u8 = 1u8;
+public const STATUS_AWAITING_EFFECT: u8 = 2u8;
+public const STATUS_WORK_EXHAUSTED: u8 = 3u8;
+public const STATUS_CRASHED: u8 = 4u8;
+public const STATUS_ABORTED: u8 = 5u8;
+
+public const ARTIFACT_ERR_OK: u8 = 0u8;
+public const ARTIFACT_ERR_UNAUTHORIZED: u8 = 1u8;
+public const ARTIFACT_ERR_UNTRUSTED_REOPENED: u8 = 2u8;
+public const ARTIFACT_ERR_SCALAR_ARITY: u8 = 3u8;
+public const ARTIFACT_ERR_STRUCTURAL_ARITY: u8 = 4u8;
+public const ARTIFACT_ERR_INVALID_ENTRY: u8 = 5u8;
+public const ARTIFACT_ERR_INVALID_QUANTUM: u8 = 6u8;
+
+public data CanonicalTerminalArtifactView [copy] {
+    artifact_identity: u64;
+    entry_machine_id: u64;
+    host_authorized: bool;
+    produced_trust: bool;
+    expected_scalar_args: u64;
+    expected_structural_inputs: u64;
+    declared_step_cost: u64;
+    requests_effect_at_step: u64;
+    has_effect_request: bool;
+    crashes_at_step: u64;
+    has_crash_site: bool;
+}
+
+public data TerminalProgramHandle [copy] {
+    status: u8;
+    terminal_psi_identity: u64;
+    entry_machine_id: u64;
+    expected_scalar_args: u64;
+    expected_structural_inputs: u64;
+    declared_step_cost: u64;
+    requests_effect_at_step: u64;
+    has_effect_request: bool;
+    crashes_at_step: u64;
+    has_crash_site: bool;
+}
+
+public data TerminalExecutionSession [copy] {
+    status: u8;
+    artifact_error: u8;
+    program: TerminalProgramHandle;
+    work_budget: u64;
+    steps_executed: u64;
+    active_entry_machine: u64;
+    suspended_effect_count: u64;
+}
+
+public data TerminalExecutionStepOutcome [copy] {
+    status: u8;
+    error_code: u8;
+    steps_consumed: u64;
+    total_steps_executed: u64;
+}
+
+public machine canonical_artifact_from_parts(
+    artifact_identity: u64,
+    entry_machine_id: u64,
+    expected_scalar_args: u64,
+    expected_structural_inputs: u64,
+    declared_step_cost: u64
+) -> CanonicalTerminalArtifactView {
+    CanonicalTerminalArtifactView {
+        artifact_identity: artifact_identity,
+        entry_machine_id: entry_machine_id,
+        host_authorized: true,
+        produced_trust: true,
+        expected_scalar_args: expected_scalar_args,
+        expected_structural_inputs: expected_structural_inputs,
+        declared_step_cost: declared_step_cost,
+        requests_effect_at_step: 0u64,
+        has_effect_request: false,
+        crashes_at_step: 0u64,
+        has_crash_site: false
+    }
+}
+
+// Mirrors `CanonicalTerminalArtifact::from_bytes`: reopened bytes carry the same
+// identity but lose in-process host producer trust until re-authorized.
+public machine canonical_artifact_reopened_from_bytes(
+    produced: CanonicalTerminalArtifactView
+) -> CanonicalTerminalArtifactView {
+    CanonicalTerminalArtifactView {
+        artifact_identity: produced.artifact_identity,
+        entry_machine_id: produced.entry_machine_id,
+        host_authorized: false,
+        produced_trust: false,
+        expected_scalar_args: produced.expected_scalar_args,
+        expected_structural_inputs: produced.expected_structural_inputs,
+        declared_step_cost: produced.declared_step_cost,
+        requests_effect_at_step: produced.requests_effect_at_step,
+        has_effect_request: produced.has_effect_request,
+        crashes_at_step: produced.crashes_at_step,
+        has_crash_site: produced.has_crash_site
+    }
+}
+
+public machine empty_program_handle(
+    status: u8
+) -> TerminalProgramHandle {
+    TerminalProgramHandle {
+        status: status,
+        terminal_psi_identity: 0u64,
+        entry_machine_id: 0u64,
+        expected_scalar_args: 0u64,
+        expected_structural_inputs: 0u64,
+        declared_step_cost: 0u64,
+        requests_effect_at_step: 0u64,
+        has_effect_request: false,
+        crashes_at_step: 0u64,
+        has_crash_site: false
+    }
+}
+
+// Mirrors `TerminalProgram::retain_authorized`: bytes alone do not execute;
+// the receiving host must authorize the artifact first.
+public machine terminal_program_retain_authorized(
+    artifact: @CanonicalTerminalArtifactView
+) -> TerminalProgramHandle {
+    match !artifact.host_authorized || artifact.artifact_identity == 0u64 {
+        true -> empty_program_handle(ARTIFACT_ERR_UNAUTHORIZED),
+        false ->
+            TerminalProgramHandle {
+                status: ARTIFACT_ERR_OK,
+                terminal_psi_identity: artifact.artifact_identity,
+                entry_machine_id: artifact.entry_machine_id,
+                expected_scalar_args: artifact.expected_scalar_args,
+                expected_structural_inputs: artifact.expected_structural_inputs,
+                declared_step_cost: artifact.declared_step_cost,
+                requests_effect_at_step: artifact.requests_effect_at_step,
+                has_effect_request: artifact.has_effect_request,
+                crashes_at_step: artifact.crashes_at_step,
+                has_crash_site: artifact.has_crash_site
+            }
+    }
+}
+
+// Mirrors `TerminalProgram::borrow`: borrows in-process produced storage directly
+// and refuses reopened bytes lacking host producer trust.
+public machine terminal_program_borrow_produced(
+    artifact: @CanonicalTerminalArtifactView
+) -> TerminalProgramHandle {
+    match !artifact.produced_trust || !artifact.host_authorized || artifact.artifact_identity == 0u64 {
+        true -> empty_program_handle(ARTIFACT_ERR_UNTRUSTED_REOPENED),
+        false ->
+            TerminalProgramHandle {
+                status: ARTIFACT_ERR_OK,
+                terminal_psi_identity: artifact.artifact_identity,
+                entry_machine_id: artifact.entry_machine_id,
+                expected_scalar_args: artifact.expected_scalar_args,
+                expected_structural_inputs: artifact.expected_structural_inputs,
+                declared_step_cost: artifact.declared_step_cost,
+                requests_effect_at_step: artifact.requests_effect_at_step,
+                has_effect_request: artifact.has_effect_request,
+                crashes_at_step: artifact.crashes_at_step,
+                has_crash_site: artifact.has_crash_site
+            }
+    }
+}
+
+// Mirrors `TerminalExecution::start_artifact`.
+public machine terminal_execution_start_artifact(
+    artifact: @CanonicalTerminalArtifactView,
+    scalar_argument_count: u64,
+    structural_input_count: u64,
+    work_budget: u64
+) -> TerminalExecutionSession {
+    let program: TerminalProgramHandle = terminal_program_retain_authorized(artifact);
+    match program.status != ARTIFACT_ERR_OK {
+        true ->
+            TerminalExecutionSession {
+                status: STATUS_ABORTED,
+                artifact_error: program.status,
+                program: program,
+                work_budget: work_budget,
+                steps_executed: 0u64,
+                active_entry_machine: 0u64,
+                suspended_effect_count: 0u64
+            },
+        false ->
+            match scalar_argument_count != program.expected_scalar_args {
+                true ->
+                    TerminalExecutionSession {
+                        status: STATUS_ABORTED,
+                        artifact_error: ARTIFACT_ERR_SCALAR_ARITY,
+                        program: program,
+                        work_budget: work_budget,
+                        steps_executed: 0u64,
+                        active_entry_machine: 0u64,
+                        suspended_effect_count: 0u64
+                    },
+                false ->
+                    match structural_input_count != program.expected_structural_inputs {
+                        true ->
+                            TerminalExecutionSession {
+                                status: STATUS_ABORTED,
+                                artifact_error: ARTIFACT_ERR_STRUCTURAL_ARITY,
+                                program: program,
+                                work_budget: work_budget,
+                                steps_executed: 0u64,
+                                active_entry_machine: 0u64,
+                                suspended_effect_count: 0u64
+                            },
+                        false ->
+                            TerminalExecutionSession {
+                                status: STATUS_RUNNING,
+                                artifact_error: ARTIFACT_ERR_OK,
+                                program: program,
+                                work_budget: work_budget,
+                                steps_executed: 0u64,
+                                active_entry_machine: program.entry_machine_id,
+                                suspended_effect_count: 0u64
+                            }
+                    }
+            }
+    }
+}
+
+machine min_step_count(
+    left_steps: u64,
+    right_steps: u64
+) -> u64 {
+    match left_steps <= right_steps {
+        true -> left_steps,
+        false -> right_steps
+    }
+}
+
+// Steps a resumable `TerminalExecutionSession` for up to `quantum_steps` under its work budget.
+public machine terminal_execution_step_quantum(
+    session: @mutable TerminalExecutionSession,
+    quantum_steps: u64
+) -> TerminalExecutionStepOutcome {
+    match quantum_steps == 0u64 {
+        true ->
+            TerminalExecutionStepOutcome {
+                status: session.status,
+                error_code: ARTIFACT_ERR_INVALID_QUANTUM,
+                steps_consumed: 0u64,
+                total_steps_executed: session.steps_executed
+            },
+        false ->
+            match session.status != STATUS_RUNNING {
+                true ->
+                    TerminalExecutionStepOutcome {
+                        status: session.status,
+                        error_code: session.artifact_error,
+                        steps_consumed: 0u64,
+                        total_steps_executed: session.steps_executed
+                    },
+                false -> {
+                    let remaining_program_steps: u64 = match session.program.declared_step_cost > session.steps_executed {
+                        true -> session.program.declared_step_cost - session.steps_executed,
+                        false -> 0u64
+                    };
+                    let remaining_budget: u64 = match session.work_budget == 0u64 {
+                        true -> remaining_program_steps,
+                        false ->
+                            match session.work_budget > session.steps_executed {
+                                true -> session.work_budget - session.steps_executed,
+                                false -> 0u64
+                            }
+                    };
+                    let budget_clamped: u64 = min_step_count(remaining_program_steps, remaining_budget);
+                    let slice_steps: u64 = min_step_count(budget_clamped, quantum_steps);
+                    let can_advance: bool = session.steps_executed <= 18446744073709551615u64 - slice_steps;
+                    let next_total: u64 = match can_advance {
+                        true -> session.steps_executed + slice_steps,
+                        false -> session.steps_executed
+                    };
+
+                    let hit_crash: bool = session.program.has_crash_site && session.program.crashes_at_step > session.steps_executed && session.program.crashes_at_step <= next_total;
+                    let hit_effect: bool = session.program.has_effect_request && session.program.requests_effect_at_step > session.steps_executed
+                        && session.program.requests_effect_at_step <= next_total;
+
+                    match hit_crash {
+                        true -> {
+                            let consumed_to_crash: u64 = session.program.crashes_at_step - session.steps_executed;
+                            session.steps_executed = session.program.crashes_at_step;
+                            session.status = STATUS_CRASHED;
+                            TerminalExecutionStepOutcome {
+                                status: STATUS_CRASHED,
+                                error_code: ARTIFACT_ERR_OK,
+                                steps_consumed: consumed_to_crash,
+                                total_steps_executed: session.steps_executed
+                            }
+                        },
+                        false ->
+                            match hit_effect {
+                                true -> {
+                                    let consumed_to_effect: u64 = session.program.requests_effect_at_step - session.steps_executed;
+                                    session.steps_executed = session.program.requests_effect_at_step;
+                                    session.status = STATUS_AWAITING_EFFECT;
+                                    match session.suspended_effect_count < 18446744073709551615u64 {
+                                        true -> {
+                                            session.suspended_effect_count = session.suspended_effect_count + 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                    TerminalExecutionStepOutcome {
+                                        status: STATUS_AWAITING_EFFECT,
+                                        error_code: ARTIFACT_ERR_OK,
+                                        steps_consumed: consumed_to_effect,
+                                        total_steps_executed: session.steps_executed
+                                    }
+                                },
+                                false -> {
+                                    session.steps_executed = next_total;
+                                    let next_status: u8 = match next_total >= session.program.declared_step_cost {
+                                        true -> STATUS_COMPLETED,
+                                        false ->
+                                            match session.work_budget != 0u64 && next_total >= session.work_budget {
+                                                true -> STATUS_WORK_EXHAUSTED,
+                                                false -> STATUS_RUNNING
+                                            }
+                                    };
+                                    session.status = next_status;
+                                    TerminalExecutionStepOutcome {
+                                        status: next_status,
+                                        error_code: ARTIFACT_ERR_OK,
+                                        steps_consumed: slice_steps,
+                                        total_steps_executed: session.steps_executed
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}

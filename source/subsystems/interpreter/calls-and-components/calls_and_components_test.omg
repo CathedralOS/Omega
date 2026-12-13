@@ -1,5 +1,6 @@
 use boundary_completion.omg as bc;
 use call_dispatch.omg as cd;
+use component_arguments.omg as carg;
 use component_contents_and_scalars.omg as ccs;
 use component_dispatch.omg as comp;
 
@@ -14,8 +15,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -301,4 +301,196 @@ machine test_boundary_completion_and_component_invoke_flow()
     };
     assert_true(|bc|::pure_scalar_callee_admitted(pure_ok));
     assert_true(!|bc|::pure_scalar_callee_admitted(pure_with_claims));
+}
+
+machine test_component_arguments_custody_overlaps_and_lent_inputs()
+    satisfies CallsAndComponentsTests::run
+    crashes? Trap
+{
+    // 1. Valid multi-argument preparation:
+    //    arg 0: SharedBorrow byte view [0..8)
+    //    arg 1: MutableBorrow byte view [8..16) (disjoint window)
+    //    arg 2: Owned Linear structural record with whole claim, qualifications remapped & sorted
+    //    arg 3: SharedBorrow opaque host atom
+    mutable request: |carg|::ComponentPreparationRequest = |carg|::component_preparation_request_new();
+    request.receiver_parameter_count = 4u64;
+    request.supplied_parameter_count = 4u64;
+    request.entry_parameter_count = 4u64;
+    request.argument_count = 4u64;
+
+    let shared_byte_param: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
+        place_id: 10u64,
+        structural_type_id: 1u64,
+        identity_hash: 0u64,
+        access: |carg|::ACCESS_SHARED_BORROW,
+        multiplicity: |carg|::MULTIPLICITY_AFFINE,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        projected_qualification_count: 0u64,
+        shape_kind: |carg|::SHAPE_BORROWED_BYTE_VIEW,
+        byte_view_has_access: true,
+        byte_view_access: |carg|::ACCESS_SHARED_BORROW
+    };
+    let mutable_byte_param: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
+        place_id: 11u64,
+        structural_type_id: 2u64,
+        identity_hash: 0u64,
+        access: |carg|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |carg|::MULTIPLICITY_AFFINE,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        projected_qualification_count: 0u64,
+        shape_kind: |carg|::SHAPE_BORROWED_BYTE_VIEW,
+        byte_view_has_access: true,
+        byte_view_access: |carg|::ACCESS_MUTABLE_BORROW
+    };
+    let linear_param: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
+        place_id: 12u64,
+        structural_type_id: 3u64,
+        identity_hash: 777u64,
+        access: |carg|::ACCESS_OWNED,
+        multiplicity: |carg|::MULTIPLICITY_LINEAR,
+        owns_linear_claim: true,
+        no_code_affine_cleanup: false,
+        projected_qualification_count: 0u64,
+        shape_kind: |carg|::SHAPE_OTHER,
+        byte_view_has_access: false,
+        byte_view_access: 0u8
+    };
+    let opaque_param: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
+        place_id: 13u64,
+        structural_type_id: 4u64,
+        identity_hash: 888u64,
+        access: |carg|::ACCESS_SHARED_BORROW,
+        multiplicity: |carg|::MULTIPLICITY_AFFINE,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        projected_qualification_count: 0u64,
+        shape_kind: |carg|::SHAPE_OTHER,
+        byte_view_has_access: false,
+        byte_view_access: 0u8
+    };
+
+    request.receiver_parameters[0u64] = shared_byte_param;
+    request.receiver_parameters[1u64] = mutable_byte_param;
+    request.receiver_parameters[2u64] = linear_param;
+    request.receiver_parameters[3u64] = opaque_param;
+    request.supplied_parameters[0u64] = shared_byte_param;
+    request.supplied_parameters[1u64] = mutable_byte_param;
+    request.supplied_parameters[2u64] = linear_param;
+    request.supplied_parameters[3u64] = opaque_param;
+    request.entry_parameters[0u64] = shared_byte_param;
+    request.entry_parameters[1u64] = mutable_byte_param;
+    request.entry_parameters[2u64] = linear_param;
+    request.entry_parameters[3u64] = opaque_param;
+
+    mutable arg_shared_bytes: |carg|::ComponentArgumentInput;
+    arg_shared_bytes.place_id = 100u64;
+    arg_shared_bytes.access = |carg|::ACCESS_SHARED_BORROW;
+    arg_shared_bytes.has_byte_view = true;
+    arg_shared_bytes.byte_view_access = |carg|::ACCESS_SHARED_BORROW;
+    arg_shared_bytes.byte_view_has_address = true;
+    arg_shared_bytes.byte_view_namespace = 1u64;
+    arg_shared_bytes.byte_view_root = 50u64;
+    arg_shared_bytes.byte_view_offset = 0u64;
+    arg_shared_bytes.byte_view_length = 8u64;
+
+    mutable arg_mutable_bytes: |carg|::ComponentArgumentInput;
+    arg_mutable_bytes.place_id = 101u64;
+    arg_mutable_bytes.access = |carg|::ACCESS_MUTABLE_BORROW;
+    arg_mutable_bytes.has_byte_view = true;
+    arg_mutable_bytes.byte_view_access = |carg|::ACCESS_MUTABLE_BORROW;
+    arg_mutable_bytes.byte_view_has_address = true;
+    arg_mutable_bytes.byte_view_namespace = 1u64;
+    arg_mutable_bytes.byte_view_root = 50u64;
+    arg_mutable_bytes.byte_view_offset = 8u64;
+    arg_mutable_bytes.byte_view_length = 8u64;
+
+    mutable arg_linear: |carg|::ComponentArgumentInput;
+    arg_linear.place_id = 102u64;
+    arg_linear.access = |carg|::ACCESS_OWNED;
+    arg_linear.qualification_count = 2u64;
+    arg_linear.qualifications[0u64] = 90u64;
+    arg_linear.qualifications[1u64] = 10u64;
+
+    mutable arg_opaque: |carg|::ComponentArgumentInput;
+    arg_opaque.place_id = 103u64;
+    arg_opaque.opaque_identity = 555u64;
+    arg_opaque.access = |carg|::ACCESS_SHARED_BORROW;
+    arg_opaque.has_host_atom = true;
+
+    request.arguments[0u64] = arg_shared_bytes;
+    request.arguments[1u64] = arg_mutable_bytes;
+    request.arguments[2u64] = arg_linear;
+    request.arguments[3u64] = arg_opaque;
+
+    request.entry_claims[0u64] = |carg|::EntryClaimRecord { input_place: 12u64, path_is_empty: true, active: true };
+    request.entry_claim_count = 1u64;
+    request.completion_receipts[0u64] = |carg|::CompletionReceiptRecord {
+        argument_index: 2u64,
+        claim_id: 99u64,
+        path_is_empty: true,
+        active: true
+    };
+    request.completion_receipt_count = 1u64;
+    request.live_claims[0u64] = |carg|::LiveClaimRecord {
+        claim_id: 99u64,
+        place_id: 102u64,
+        path_hash: 0u64,
+        multiplicity: |carg|::MULTIPLICITY_LINEAR,
+        active: true
+    };
+    request.live_claim_count = 1u64;
+    request.membership_maps[0u64] = |carg|::QualificationMembershipMap {
+        argument_index: 2u64,
+        source_domain: 90u64,
+        destination_domain: 300u64,
+        active: true
+    };
+    request.membership_maps[1u64] = |carg|::QualificationMembershipMap {
+        argument_index: 2u64,
+        source_domain: 10u64,
+        destination_domain: 200u64,
+        active: true
+    };
+    request.membership_map_count = 2u64;
+
+    let prepared: |carg|::PreparedComponentArguments = |carg|::prepare_component_arguments(@request);
+    assert_true(prepared.status == |carg|::ARG_PREP_OK && prepared.lending && prepared.needs_scalar_scope);
+    assert_true(prepared.byte_input_count == 2u64 && prepared.content_argument_count == 1u64 && prepared.opaque_argument_count == 1u64);
+    assert_true(prepared.borrowed_mutation_count == 1u64 && prepared.borrowed_mutation_places[0u64] == 101u64);
+    assert_true(prepared.remaining_live_claim_count == 0u64);
+    // Remapped qualifications sorted ascending: [200, 300].
+    assert_true(prepared.prepared_arguments[2u64].qualifications[0u64] == 200u64 && prepared.prepared_arguments[2u64].qualifications[1u64] == 300u64);
+
+    // Install lent inputs into child bindings.
+    mutable child_bindings: |carg|::ChildComponentBindings = |carg|::child_component_bindings_new();
+    assert_true(|carg|::establish_lent_inputs(@prepared, @request.entry_parameters[..], 4u64, @mutable child_bindings) == |carg|::ARG_PREP_OK);
+    assert_true(child_bindings.bound_byte_count == 2u64 && child_bindings.bound_byte_places[0u64] == 10u64 && !child_bindings.bound_byte_mutable[0u64]);
+    assert_true(child_bindings.bound_byte_places[1u64] == 11u64 && child_bindings.bound_byte_mutable[1u64]);
+    assert_true(child_bindings.lent_host_atom_count == 1u64 && child_bindings.lent_host_atom_identities[0u64] == 555u64);
+
+    // 2. Overlapping exclusive byte window rejected ([0..8) overlaps [4..12)).
+    mutable overlap_req: |carg|::ComponentPreparationRequest = request;
+    overlap_req.arguments[1u64].byte_view_offset = 4u64;
+    assert_true(|carg|::prepare_component_arguments(@overlap_req).status == |carg|::ARG_PREP_OVERLAPPING_EXCLUSIVE_BYTE_WINDOW);
+
+    // 3. Owned input with live loan rejected.
+    mutable loan_req: |carg|::ComponentPreparationRequest = request;
+    loan_req.arguments[2u64].has_live_loan = true;
+    assert_true(|carg|::prepare_component_arguments(@loan_req).status == |carg|::ARG_PREP_OWNED_LIVE_LOAN);
+
+    // 4. Closed identity mismatch rejected.
+    mutable id_req: |carg|::ComponentPreparationRequest = request;
+    id_req.supplied_parameters[3u64].identity_hash = 999u64;
+    assert_true(|carg|::prepare_component_arguments(@id_req).status == |carg|::ARG_PREP_CLOSED_IDENTITY_MISMATCH);
+
+    // 5. Borrowed materialized carrier and unsupported loan carrier rejected.
+    mutable mat_req: |carg|::ComponentPreparationRequest = request;
+    mat_req.arguments[3u64].has_materialized_carrier = true;
+    assert_true(|carg|::prepare_component_arguments(@mat_req).status == |carg|::ARG_PREP_BORROWED_MATERIALIZED_CARRIER);
+
+    mutable carrier_req: |carg|::ComponentPreparationRequest = request;
+    carrier_req.arguments[2u64].has_unsupported_loan_carrier = true;
+    assert_true(|carg|::prepare_component_arguments(@carrier_req).status == |carg|::ARG_PREP_UNSUPPORTED_LOAN_CARRIER);
 }
