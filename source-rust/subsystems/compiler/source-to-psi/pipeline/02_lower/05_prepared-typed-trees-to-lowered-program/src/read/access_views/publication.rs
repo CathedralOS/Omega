@@ -45,14 +45,54 @@ impl Program<'_> {
                 byte_size: layout_size,
                 byte_alignment: layout_align,
             });
-            for field in &view.fields {
-                let target = fields
-                    .iter_mut()
-                    .find(|row| row.id == field.view_field_id)
-                    .ok_or_else(|| malformed("access view field is absent from carrier"))?;
-                target.storage = Some(AuthoredFieldStorage::Direct {
-                    byte_offset: field.byte_offset,
-                });
+            if fields.len() > 16 && view.fields.len() > 2 {
+                let capacity = fields.len().saturating_mul(2).max(32).next_power_of_two();
+                let mask = capacity - 1;
+                let mut field_slots: Vec<Option<usize>> = vec![None; capacity];
+                let hasher = arena::BuildIndexHasher;
+                for (field_index, row) in fields.iter().enumerate() {
+                    use std::hash::BuildHasher;
+                    let mut slot_position = (hasher.hash_one(row.id) as usize) & mask;
+                    loop {
+                        match field_slots[slot_position] {
+                            None => {
+                                field_slots[slot_position] = Some(field_index);
+                                break;
+                            }
+                            Some(existing_index) if fields[existing_index].id == row.id => break,
+                            Some(_) => {
+                                slot_position = (slot_position + 1) & mask;
+                            }
+                        }
+                    }
+                }
+                for field in &view.fields {
+                    use std::hash::BuildHasher;
+                    let mut slot_position = (hasher.hash_one(field.view_field_id) as usize) & mask;
+                    let mut found_index = None;
+                    while let Some(field_index) = field_slots[slot_position] {
+                        if fields[field_index].id == field.view_field_id {
+                            found_index = Some(field_index);
+                            break;
+                        }
+                        slot_position = (slot_position + 1) & mask;
+                    }
+                    let field_index = found_index
+                        .ok_or_else(|| malformed("access view field is absent from carrier"))?;
+                    fields[field_index].storage = Some(AuthoredFieldStorage::Direct {
+                        byte_offset: field.byte_offset,
+                    });
+                }
+            } else {
+                for field in &view.fields {
+                    let target = fields
+                        .iter_mut()
+                        .find(|row| row.id == field.view_field_id)
+                        .ok_or_else(|| malformed("access view field is absent from carrier"))?;
+                    target.storage = Some(AuthoredFieldStorage::Direct {
+                        byte_offset: field.byte_offset,
+                    });
+                }
             }
             for field in &view.fields {
                 let accessor_index =

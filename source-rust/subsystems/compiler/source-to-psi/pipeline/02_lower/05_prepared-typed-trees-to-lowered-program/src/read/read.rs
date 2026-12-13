@@ -326,6 +326,8 @@ pub(crate) struct Program<'t> {
     /// Contract-named operations (`clause_terms::closed_conformance_requirement`)
     /// and their return equalities, passed to lowering per owning machine.
     pub(crate) applied_operations: Vec<AppliedOperation>,
+    /// Bucket index over `applied_operations` keyed by `realization` symbol handle.
+    pub(in crate::read) applied_operations_by_realization: AppliedOperationBucketIndex,
     /// `ensures` a machine states over a closed member's call as written,
     /// beside the same clause with the call unfolded to its body: owner,
     /// written clause, unfolded clause. The owner proves the unfolded one.
@@ -982,6 +984,7 @@ impl<'t> Program<'t> {
             executable_quotients: Vec::new(),
             quotient_soundness: Vec::new(),
             applied_operations: Vec::new(),
+            applied_operations_by_realization: Default::default(),
             restated_ensures: Vec::new(),
             denoting: false,
             denoting_application: false,
@@ -1688,6 +1691,124 @@ impl AppliedMachineTable {
     }
 }
 
+#[derive(Default)]
+pub(in crate::read) struct AppliedOperationBucketIndex {
+    buckets: Vec<(SymbolHandle, usize)>,
+    slots: Vec<Option<usize>>,
+    next_in_bucket: Vec<Option<usize>>,
+}
+
+impl AppliedOperationBucketIndex {
+    fn symbol_hash(symbol: SymbolHandle) -> usize {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one((symbol.arena_index(), symbol.generation())) as usize
+    }
+
+    pub(in crate::read) fn record(
+        &mut self,
+        operations: &[AppliedOperation],
+        operation_index: usize,
+        realization: SymbolHandle,
+    ) {
+        if self.slots.is_empty() {
+            if operations.len() <= INLINE_OPEN_INDEX_THRESHOLD {
+                return;
+            }
+            let capacity = operations
+                .len()
+                .saturating_mul(2)
+                .max(INLINE_OPEN_INDEX_THRESHOLD * 2)
+                .next_power_of_two();
+            self.slots = vec![None; capacity];
+            self.buckets.clear();
+            self.next_in_bucket = vec![None; operations.len()];
+            for (existing_index, operation) in operations.iter().enumerate() {
+                self.link(existing_index, operation.realization);
+            }
+            return;
+        }
+        if self.next_in_bucket.len() < operations.len() {
+            self.next_in_bucket.resize(operations.len(), None);
+        }
+        self.link(operation_index, realization);
+    }
+
+    fn rehash(&mut self, new_capacity: usize) {
+        let mask = new_capacity - 1;
+        let mut slots: Vec<Option<usize>> = vec![None; new_capacity];
+        for (bucket_index, &(symbol, _)) in self.buckets.iter().enumerate() {
+            let mut slot_position = Self::symbol_hash(symbol) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(bucket_index);
+        }
+        self.slots = slots;
+    }
+
+    fn link(&mut self, operation_index: usize, realization: SymbolHandle) {
+        let mask = self.slots.len() - 1;
+        let mut slot_position = Self::symbol_hash(realization) & mask;
+        loop {
+            match self.slots[slot_position] {
+                None => {
+                    let bucket_index = self.buckets.len();
+                    self.buckets.push((realization, operation_index));
+                    self.next_in_bucket[operation_index] = None;
+                    if self.buckets.len().saturating_mul(4) >= self.slots.len().saturating_mul(3) {
+                        self.rehash(self.slots.len().saturating_mul(2));
+                    } else {
+                        self.slots[slot_position] = Some(bucket_index);
+                    }
+                    return;
+                }
+                Some(bucket_index) if self.buckets[bucket_index].0 == realization => {
+                    let previous_head = self.buckets[bucket_index].1;
+                    self.next_in_bucket[operation_index] = Some(previous_head);
+                    self.buckets[bucket_index].1 = operation_index;
+                    return;
+                }
+                Some(_) => {
+                    slot_position = (slot_position + 1) & mask;
+                }
+            }
+        }
+    }
+
+    pub(in crate::read) fn find_index(
+        &self,
+        operations: &[AppliedOperation],
+        realization: SymbolHandle,
+        predicate: impl Fn(&AppliedOperation) -> bool,
+    ) -> Option<usize> {
+        if self.slots.is_empty() {
+            return operations.iter().position(|operation| {
+                operation.realization == realization && predicate(operation)
+            });
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_position = Self::symbol_hash(realization) & mask;
+        let mut head = None;
+        while let Some(bucket_index) = self.slots[slot_position] {
+            if self.buckets[bucket_index].0 == realization {
+                head = Some(self.buckets[bucket_index].1);
+                break;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        let mut earliest_match: Option<usize> = None;
+        let mut current = head;
+        while let Some(operation_index) = current {
+            if predicate(&operations[operation_index]) {
+                earliest_match =
+                    Some(earliest_match.map_or(operation_index, |prev| prev.min(operation_index)));
+            }
+            current = self.next_in_bucket[operation_index];
+        }
+        earliest_match
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -1730,6 +1851,56 @@ mod inline_open_index_tests {
         assert_eq!(
             index.find_position(&items, hash_value(&47u64), |existing| *existing == 47),
             Some(47)
+        );
+    }
+
+    #[test]
+    fn applied_operation_bucket_index_promotes_and_preserves_earliest_match() {
+        use crate::source_symbols::SymbolTableBuilder;
+        use symbols::{SymbolHandle, SymbolKind, SymbolNameRef};
+
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let range = builder.insert_children(
+            root,
+            (0..24).map(|_| (SymbolKind::Machine, SymbolNameRef::Static("realization"))),
+        );
+        let handles: Vec<SymbolHandle> = (0..24).map(|i| range.handle_at(i)).collect();
+        let make_op = |owner_raw: u64, realization: SymbolHandle| AppliedOperation {
+            owner: MachineId::new(owner_raw).unwrap(),
+            supplier: realization,
+            requirement: realization,
+            realization,
+            declaration: semantic_vocabulary::ClauseDeclaration::Source {
+                supplier: None,
+                member: (realization.arena_index(), realization.generation()),
+            },
+            statement: semantic_vocabulary::Proposition::Truth,
+            everywhere: false,
+        };
+        let mut operations = Vec::new();
+        let mut bucket_index = AppliedOperationBucketIndex::default();
+        for (i, &sym) in handles.iter().enumerate() {
+            let op_index = operations.len();
+            operations.push(make_op((i + 1) as u64, sym));
+            bucket_index.record(&operations, op_index, sym);
+        }
+        let dup_index = operations.len();
+        operations.push(make_op(99, handles[4]));
+        bucket_index.record(&operations, dup_index, handles[4]);
+
+        assert!(!bucket_index.slots.is_empty());
+        assert_eq!(
+            bucket_index.find_index(&operations, handles[4], |_| true),
+            Some(4)
+        );
+        assert_eq!(
+            bucket_index.find_index(&operations, handles[4], |op| op.owner.get() == 99),
+            Some(24)
+        );
+        assert_eq!(
+            bucket_index.find_index(&operations, handles[0], |op| op.owner.get() == 99),
+            None
         );
     }
 }

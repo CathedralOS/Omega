@@ -344,11 +344,12 @@ impl<'t> Program<'t> {
                 let mut texts = std::mem::take(&mut names.requires);
                 texts.extend(inherited_names.requires);
                 signature.requires = canonical::clauses(clauses.clone(), Repeated::Merge, id)?;
+                let clause_lookup = PropositionFirstIndexLookup::new(&clauses);
                 names.requires = signature
                     .requires
                     .iter()
                     .map(|clause| {
-                        let position = clauses.iter().position(|candidate| candidate == clause);
+                        let position = clause_lookup.position(clause);
                         position
                             .and_then(|position| texts.get(position).cloned())
                             .unwrap_or_default()
@@ -361,8 +362,9 @@ impl<'t> Program<'t> {
                 .membership_ensures
                 .extend(inherited.membership_ensures);
             signature.content_ensures.extend(inherited.content_ensures);
+            let mut ensures_seen = PropositionMembershipSet::from_slice(&signature.ensures);
             for (position, clause) in inherited.ensures.into_iter().enumerate() {
-                if !signature.ensures.contains(&clause) {
+                if ensures_seen.insert(&signature.ensures, &clause) {
                     signature.ensures.push(clause);
                     names.ensures.push(
                         inherited_names
@@ -732,6 +734,167 @@ impl<'t> Program<'t> {
     }
 }
 
+const CONFORMER_CLAUSE_INLINE_THRESHOLD: usize = 16;
+
+fn proposition_hash(proposition: &semantic_vocabulary::Proposition) -> usize {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(proposition) as usize
+}
+
+struct PropositionFirstIndexLookup<'a> {
+    clauses: &'a [semantic_vocabulary::Proposition],
+    slots: Vec<Option<usize>>,
+}
+
+impl<'a> PropositionFirstIndexLookup<'a> {
+    fn new(clauses: &'a [semantic_vocabulary::Proposition]) -> Self {
+        if clauses.len() <= CONFORMER_CLAUSE_INLINE_THRESHOLD {
+            return Self {
+                clauses,
+                slots: Vec::new(),
+            };
+        }
+        let capacity = clauses
+            .len()
+            .saturating_mul(2)
+            .max(CONFORMER_CLAUSE_INLINE_THRESHOLD * 2)
+            .next_power_of_two();
+        let mask = capacity - 1;
+        let mut slots: Vec<Option<usize>> = vec![None; capacity];
+        for (clause_index, clause) in clauses.iter().enumerate() {
+            let mut slot_position = proposition_hash(clause) & mask;
+            loop {
+                match slots[slot_position] {
+                    None => {
+                        slots[slot_position] = Some(clause_index);
+                        break;
+                    }
+                    Some(existing_index) if clauses[existing_index] == *clause => break,
+                    Some(_) => {
+                        slot_position = (slot_position + 1) & mask;
+                    }
+                }
+            }
+        }
+        Self { clauses, slots }
+    }
+
+    fn position(&self, needle: &semantic_vocabulary::Proposition) -> Option<usize> {
+        if self.slots.is_empty() {
+            return self
+                .clauses
+                .iter()
+                .position(|candidate| candidate == needle);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_position = proposition_hash(needle) & mask;
+        while let Some(clause_index) = self.slots[slot_position] {
+            if self.clauses[clause_index] == *needle {
+                return Some(clause_index);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        None
+    }
+}
+
+struct PropositionMembershipSet {
+    slots: Vec<Option<usize>>,
+}
+
+impl PropositionMembershipSet {
+    fn from_slice(existing: &[semantic_vocabulary::Proposition]) -> Self {
+        let mut set = Self { slots: Vec::new() };
+        if existing.len() > CONFORMER_CLAUSE_INLINE_THRESHOLD {
+            let capacity = existing
+                .len()
+                .saturating_mul(2)
+                .max(CONFORMER_CLAUSE_INLINE_THRESHOLD * 2)
+                .next_power_of_two();
+            set.rebuild(existing, capacity);
+        }
+        set
+    }
+
+    fn rebuild(&mut self, items: &[semantic_vocabulary::Proposition], capacity: usize) {
+        let mask = capacity - 1;
+        let mut slots: Vec<Option<usize>> = vec![None; capacity];
+        for (item_index, item) in items.iter().enumerate() {
+            let mut slot_position = proposition_hash(item) & mask;
+            loop {
+                match slots[slot_position] {
+                    None => {
+                        slots[slot_position] = Some(item_index);
+                        break;
+                    }
+                    Some(existing_index) if items[existing_index] == *item => break,
+                    Some(_) => {
+                        slot_position = (slot_position + 1) & mask;
+                    }
+                }
+            }
+        }
+        self.slots = slots;
+    }
+
+    /// Returns `true` if `candidate` is not yet in `existing`, updating the index
+    /// under the expectation that the caller will immediately push `candidate` to `existing`.
+    fn insert(
+        &mut self,
+        existing: &[semantic_vocabulary::Proposition],
+        candidate: &semantic_vocabulary::Proposition,
+    ) -> bool {
+        if self.slots.is_empty() {
+            if existing.contains(candidate) {
+                return false;
+            }
+            let next_len = existing.len() + 1;
+            if next_len > CONFORMER_CLAUSE_INLINE_THRESHOLD {
+                let capacity = next_len
+                    .saturating_mul(2)
+                    .max(CONFORMER_CLAUSE_INLINE_THRESHOLD * 2)
+                    .next_power_of_two();
+                self.rebuild(existing, capacity);
+                self.insert_known_absent(candidate, existing.len());
+            }
+            return true;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_position = proposition_hash(candidate) & mask;
+        loop {
+            match self.slots[slot_position] {
+                None => {
+                    let next_len = existing.len() + 1;
+                    if next_len.saturating_mul(4) >= self.slots.len().saturating_mul(3) {
+                        self.rebuild(existing, self.slots.len().saturating_mul(2));
+                        self.insert_known_absent(candidate, existing.len());
+                    } else {
+                        self.slots[slot_position] = Some(existing.len());
+                    }
+                    return true;
+                }
+                Some(existing_index) if existing[existing_index] == *candidate => return false,
+                Some(_) => {
+                    slot_position = (slot_position + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn insert_known_absent(
+        &mut self,
+        candidate: &semantic_vocabulary::Proposition,
+        new_index: usize,
+    ) {
+        let mask = self.slots.len() - 1;
+        let mut slot_position = proposition_hash(candidate) & mask;
+        while self.slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & mask;
+        }
+        self.slots[slot_position] = Some(new_index);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -826,5 +989,31 @@ mod tests {
             .declared_requirement_origin(id, &retired)
             .expect_err("retired external_binding metadata must refuse as ForeignIdentity");
         assert_eq!(retired_err.reason, RefusalReason::ForeignIdentity);
+    }
+
+    #[test]
+    fn proposition_lookup_and_membership_set_preserve_first_match_and_deduplicate() {
+        use super::{PropositionFirstIndexLookup, PropositionMembershipSet};
+        use semantic_vocabulary::{Proposition, PropositionId};
+
+        let atom = |raw: u64| Proposition::Atom(PropositionId::new(raw).unwrap());
+        let mut large: Vec<Proposition> = (1u64..=24).map(atom).collect();
+        large.push(atom(4));
+        let lookup = PropositionFirstIndexLookup::new(&large);
+        assert!(!lookup.slots.is_empty());
+        assert_eq!(lookup.position(&atom(4)), Some(3));
+        assert_eq!(lookup.position(&atom(24)), Some(23));
+        assert_eq!(lookup.position(&atom(99)), None);
+
+        let mut items: Vec<Proposition> = (1u64..=12).map(atom).collect();
+        let mut seen = PropositionMembershipSet::from_slice(&items);
+        for raw in 1u64..=30 {
+            let candidate = atom(raw);
+            if seen.insert(&items, &candidate) {
+                items.push(candidate);
+            }
+        }
+        assert!(!seen.slots.is_empty());
+        assert_eq!(items.len(), 30);
     }
 }
