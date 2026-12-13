@@ -225,7 +225,7 @@ impl Capture {
     pub(super) fn finish(
         self,
         arch: Architecture,
-        site: Option<(usize, usize, usize)>,
+        (visit, block, start): (usize, usize, usize),
         original: &[SelectedInstruction],
         rewrite: Option<&[SelectedInstruction]>,
     ) {
@@ -235,15 +235,10 @@ impl Capture {
                 original.iter().map(|row| &row.kind).collect::<Vec<_>>()
             );
         }
-        if let Some((visit, block, start)) = site {
-            let width = original.len();
-            let retained = rewrite.map_or_else(|| "=".into(), |rows| instructions(arch, rows, &[]));
-            let witness = format!("{}!{}!{retained}", self.incoming, self.leaves);
-            let row = self.row(arch, original, rewrite);
-            eprintln!("DAGBYTES4 {arch:?} {visit} {block} {start} {width} {witness} {row}");
-        } else {
-            let row = self.row(arch, original, rewrite);
-            eprintln!("DAGBYTES2 {arch:?} {row}");
-        }
+        let width = original.len();
+        let retained = rewrite.map_or_else(|| "=".into(), |rows| instructions(arch, rows, &[]));
+        let witness = format!("{}!{}!{retained}", self.incoming, self.leaves);
+        let row = self.row(arch, original, rewrite);
+        eprintln!("DAGBYTES4 {arch:?} {visit} {block} {start} {width} {witness} {row}");
     }
 }

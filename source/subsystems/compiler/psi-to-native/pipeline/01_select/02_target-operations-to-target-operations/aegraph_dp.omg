@@ -94,8 +94,7 @@ public machine ae_init(
                 g.val_ranges[i] = |aer|::ae_range_none();
                 clear_v(g, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -107,8 +106,7 @@ public machine ae_set_val_range(
 ) {
     transition vid > 0 && vid < 1024 {
         true -> do_set_vr(g, vid, r),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_set_vr(
         g: @mutable AeGraph,
@@ -180,8 +178,7 @@ machine ae_ec_tighten_range(
     let ec: u64 = ec_id as u64;
     transition r.valid && ec > 0 && ec <= g.eclass_count && ec < |tp|::AE_MAX_ECLASSES {
         true -> do_tr(g, ec, r),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_tr(
         g: @mutable AeGraph,
@@ -207,8 +204,7 @@ machine ae_ec_tighten_range(
             true -> {
                 g.val_ranges[ov] = next_r;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -252,8 +248,7 @@ machine ae_new_eclass(
             true -> {
                 g.val_to_ec[orig_v as u64] = id as u16;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         id as u16
     }
@@ -292,8 +287,7 @@ machine ae_add_node(
                 g.eclasses[ec].is_vec_zero = true;
                 ae_ec_tighten_range(g, ec as u16, |aer|::ae_range_const(0i64));
             },
-            _ -> {
-            }
+            _ -> {}
         };
         nid as u16
     }
@@ -365,8 +359,7 @@ machine ae_new_const_ec(
     _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_CONST, op_flags: 0u8, lhs: 0u16, rhs: 0u16, aux: 0u16, imm: val, orig_val: 0u16, orig_inst: 0u16 });
     match val <= 9223372036854775807u64 {
         true -> ae_ec_tighten_range(g, ec, |aer|::ae_range_const(val as i64)),
-        _ -> {
-        }
+        _ -> {}
     };
     ec
 }
@@ -459,8 +452,7 @@ public machine sethi_ullman_solve_with_model(
                 eval_nodes(g, model, ec, first, 0u8);
                 solve_ec(g, model, ec + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -480,8 +472,7 @@ public machine sethi_ullman_solve_with_model(
                 let next_n: u16 = eval_one(g, model, ec, nid);
                 eval_nodes(g, model, ec, next_n, steps + 1u8)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -746,106 +737,9 @@ public machine sethi_ullman_solve_with_model(
                 g.eclasses[ec].best_gpr_regs = gpr_regs;
                 g.eclasses[ec].best_vec_regs = vec_regs;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         g.node_next[nid]
-    }
-}
-
-// Backward-compatible entry point (without explicit `MachineValueRanges`).
-// Still seeds `SIMD_PK_VPMOVZXBW` `[0, 255]` and `OP_SIMD_SPLAT` ranges automatically.
-public machine optimize_aegraph_dp(
-    ir: @mutable |psi|::TerminalMachine,
-    caps: |tp|::SelectTargetCaps,
-    g: @mutable AeGraph,
-    disable_opt: bool
-) -> AeDpResult {
-    let zero_r: AeDpResult = AeDpResult {
-        rewrites: 0u32,
-        reordered: 0u32,
-        madd_matched: 0u32,
-        simd_narrowed: 0u32,
-        simd_fused: 0u32,
-        select_folded: 0u32,
-        lea_folded: 0u32
-    };
-    transition disable_opt || !ir.ok || ir.block_count == 0 || ir.block_count >= |psi|::MAX_BLOCKS || ir.inst_count >= |psi|::MAX_INSTS {
-        true -> zero_r,
-        _ -> walk_blocks_no_vr(ir, caps, g, 1, zero_r)
-    }
-
-    machine walk_blocks_no_vr(
-        ir: @mutable |psi|::TerminalMachine,
-        caps: |tp|::SelectTargetCaps,
-        g: @mutable AeGraph,
-        bi: u64,
-        acc: AeDpResult
-    ) -> AeDpResult
-        requires bi <= |psi|::MAX_BLOCKS
-        terminates by (|psi|::MAX_BLOCKS - bi)
-    {
-        transition bi <= ir.block_count && bi < |psi|::MAX_BLOCKS {
-            true -> {
-                let b: |psi|::Block = ir.blocks[bi];
-                let end_excl: u64 = match b.first_inst <= |psi|::MAX_INSTS && b.inst_count <= |psi|::MAX_INSTS && b.first_inst + b.inst_count <= |psi|::MAX_INSTS {
-                    true -> b.first_inst + b.inst_count,
-                    _ -> 0
-                };
-                let next_acc: AeDpResult = match b.inst_count > 0 && b.first_inst > 0 && b.first_inst <= |psi|::MAX_INSTS && end_excl > b.first_inst {
-                    true -> {
-                        ae_init(g);
-                        seed_ir_only(ir, g, 1);
-                        ae_opt_block_core(ir, caps, g, b.first_inst, end_excl, acc)
-                    },
-                    _ -> acc
-                };
-                walk_blocks_no_vr(ir, caps, g, bi + 1, next_acc)
-            },
-            _ -> acc
-        }
-    }
-
-    machine seed_ir_only(
-        ir: @|psi|::TerminalMachine,
-        g: @mutable AeGraph,
-        i: u64
-    )
-        requires i <= |psi|::MAX_INSTS
-        terminates by (|psi|::MAX_INSTS - i)
-    {
-        transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
-            true -> {
-                let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
-                let ins: |psi|::Inst = ir.insts[i];
-                match !erased && ins.dst > 0 && ins.dst < 1024 {
-                    true ->
-                        match ins.op {
-                            98u8 -> {
-                                let sr: |aer|::AeRange = ae_get_val_range(g, ins.arg0);
-                                match sr.valid {
-                                    true -> ae_set_val_range(g, ins.dst, sr),
-                                    _ -> {
-                                    }
-                                };
-                            },
-                            105u8 ->
-                                match (ins.imm & 255u64) == |psi|::SIMD_PK_VPMOVZXBW {
-                                    true -> ae_set_val_range(g, ins.dst, |aer|::ae_range_u8_widen()),
-                                    _ -> {
-                                    }
-                                },
-                            _ -> {
-                            }
-                        },
-                    _ -> {
-                    }
-                };
-                seed_ir_only(ir, g, i + 1)
-            },
-            _ -> {
-            }
-        }
     }
 }
 
@@ -925,45 +819,38 @@ public machine optimize_aegraph_dp_with_ranges(
                         let direct: |aer|::AeRange = |aer|::ae_lookup_vr_param(ranges, ins.dst);
                         match direct.valid {
                             true -> ae_set_val_range(g, ins.dst, direct),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         match ins.op {
                             2u8 -> {
                                 let pr: |aer|::AeRange = |aer|::ae_lookup_vr_param(ranges, ins.arg0);
                                 match pr.valid {
                                     true -> ae_set_val_range(g, ins.dst, pr),
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                             },
                             98u8 -> {
                                 let sr: |aer|::AeRange = ae_get_val_range(g, ins.arg0);
                                 match sr.valid {
                                     true -> ae_set_val_range(g, ins.dst, sr),
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                             },
                             105u8 -> {
                                 let sub: u64 = ins.imm & 255u64;
                                 match sub == |psi|::SIMD_PK_VPMOVZXBW {
                                     true -> ae_set_val_range(g, ins.dst, |aer|::ae_range_u8_widen()),
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 seed_ranges_from_ir(ir, ranges, g, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1006,13 +893,11 @@ machine ae_opt_block_core(
                             105u8 -> ingest_simd_packed(caps, g, i, ins),
                             _ -> ingest_scalar(caps, g, i, ins)
                         },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 ingest_block(ir, caps, g, i + 1, end_excl)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1049,8 +934,7 @@ machine ae_opt_block_core(
             true -> {
                 _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_OPAQUE, op_flags: 0u8, lhs: tec, rhs: 0u16, aux: 0u16, imm: 0, orig_val: tv, orig_inst: di });
             },
-            _ -> {
-            }
+            _ -> {}
         };
         // Constant-condition select: `select(1, a, b) -> a`, `select(0, a, b) -> b`
         let cn: u16 = ec_find_const_node(g, cec);
@@ -1080,8 +964,7 @@ machine ae_opt_block_core(
                     }
                 );
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let _u: u8 = caps.arch;
     }
@@ -1123,8 +1006,7 @@ machine ae_opt_block_core(
                         );
                         match ins.imm <= 9223372036854775807u64 {
                             true -> ae_ec_tighten_range(g, ec, |aer|::ae_range_const(ins.imm as i64)),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
                     _ ->
@@ -1167,8 +1049,7 @@ machine ae_opt_block_core(
                                             }
                                         );
                                     },
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                             },
                             _ -> {
@@ -1205,8 +1086,7 @@ machine ae_opt_block_core(
                             }
                         }
                 },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1225,8 +1105,7 @@ machine ae_opt_block_core(
         let kind: u8 = |aec|::simd_sub_to_ae_kind(sub);
         transition kind != |tp|::AE_NONE {
             true -> do_ingest_vec(caps, g, dv, di, kind, sub, aux_imm, ins),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1333,34 +1212,29 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, lc_val +% rc_val, 0u16, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match has_rc && rc_val == 0 {
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match has_lc && lc_val == 0 {
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, rec, 0u16, 0u16, 0, rv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match caps.has_madd {
                     true -> try_add_madd(g, ec, lec, rec, flags, di),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 try_add_shifted_left(g, ec, lec, rec, max_sh, flags, di);
                 try_add_shifted_left(g, ec, rec, lec, max_sh, flags, di);
                 match is_x64 {
                     true -> try_x64_lea_add(g, ec, lec, rec, has_lc, lc_val, has_rc, rc_val, flags, di),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             4u8 -> {
@@ -1369,37 +1243,31 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, lc_val -% rc_val, 0u16, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match has_rc && rc_val == 0 {
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match same_child {
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match caps.has_msub {
                     true -> try_add_msub(g, ec, lec, rec, flags, di),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match is_arm64 {
                     true -> try_sub_shifted_alu(g, ec, lec, rec, flags, di),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match is_x64 && has_rc {
                     true -> try_x64_lea_sub(g, ec, lec, rc_val, flags, di),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             5u8 -> {
@@ -1408,37 +1276,32 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, lc_val *% rc_val, 0u16, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match (has_rc && rc_val == 0) || (has_lc && lc_val == 0) {
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match has_rc && rc_val == 1 {
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match has_lc && lc_val == 1 {
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, rec, 0u16, 0u16, 0, rv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match has_rc && rc_val > 1 {
                     true -> sat_mul_const(caps, g, ec, lec, rc_val, flags, lv, di),
                     _ ->
                         match has_lc && lc_val > 1 {
                             true -> sat_mul_const(caps, g, ec, rec, lc_val, flags, rv, di),
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                 };
             },
@@ -1447,8 +1310,7 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             7u8 -> {
@@ -1456,8 +1318,7 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             8u8 -> {
@@ -1465,23 +1326,20 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match same_child {
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match is_arm64 {
                     true -> {
                         try_bitwise_shifted_alu(g, ec, lec, rec, 2u8, di);
                         try_bitwise_shifted_alu(g, ec, rec, lec, 2u8, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             9u8 -> {
@@ -1489,23 +1347,20 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match has_lc && lc_val == 0 {
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, rec, 0u16, 0u16, 0, rv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match is_arm64 {
                     true -> {
                         try_bitwise_shifted_alu(g, ec, lec, rec, 3u8, di);
                         try_bitwise_shifted_alu(g, ec, rec, lec, 3u8, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             10u8 -> {
@@ -1513,34 +1368,29 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match has_lc && lc_val == 0 {
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_OPAQUE, 0u8, rec, 0u16, 0u16, 0, rv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match same_child {
                     true -> {
                         _ = ae_push_node(g, ec, |tp|::AE_CONST, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match is_arm64 {
                     true -> {
                         try_bitwise_shifted_alu(g, ec, lec, rec, 4u8, di);
                         try_bitwise_shifted_alu(g, ec, rec, lec, 4u8, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1613,16 +1463,13 @@ machine ae_opt_block_core(
                                     }
                                 );
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1641,13 +1488,11 @@ machine ae_opt_block_core(
         // `var + c -> AddImm(var, c)` and `(x + c1) + c2 -> AddImm(x, c1 + c2)`
         match has_rc {
             true -> add_lea_disp(g, ec, lec, rc_val, flags, di),
-            _ -> {
-            }
+            _ -> {}
         };
         match has_lc {
             true -> add_lea_disp(g, ec, rec, lc_val, flags, di),
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -1701,16 +1546,13 @@ machine ae_opt_block_core(
                                     }
                                 );
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1769,12 +1611,10 @@ machine ae_opt_block_core(
                             }
                         );
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let _f: u8 = flags;
     }
@@ -1822,12 +1662,10 @@ machine ae_opt_block_core(
                             }
                         );
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -1891,8 +1729,7 @@ machine ae_opt_block_core(
                 );
                 _ = ae_add_node(g, ec, AeNode { kind: |tp|::AE_SUB, op_flags: flags, lhs: sh_ec, rhs: x_ec, aux: 0u16, imm: cval, orig_val: xv, orig_inst: di });
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1943,8 +1780,7 @@ machine ae_opt_block_core(
                             }
                         );
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         }
     }
@@ -1976,8 +1812,7 @@ machine ae_opt_block_core(
                     }
                 );
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -2006,20 +1841,17 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, rec, 0u16, 0u16, 0, rv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match rz {
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match is_arm64 {
                     true -> try_vec_mla(g, ec, lec, rec, |aec|::AE_VEC_MUL_I16X8, |aec|::AE_VEC_MLA_I16X8, di),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             23u8 -> {
@@ -2027,15 +1859,13 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_ZERO, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match rz {
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match is_arm64 {
                     true -> {
@@ -2045,12 +1875,10 @@ machine ae_opt_block_core(
                                 let mn: AeNode = g.nodes[rm as u64];
                                 _ = ae_push_node(g, ec, |aec|::AE_VEC_MLS_I16X8, 0u8, mn.lhs, mn.rhs, lec, 0, 0u16, di);
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             24u8 -> {
@@ -2058,8 +1886,7 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_ZERO, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             28u8 -> {
@@ -2067,8 +1894,7 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_ZERO, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match is_arm64 {
                     true -> {
@@ -2080,16 +1906,13 @@ machine ae_opt_block_core(
                                     true -> {
                                         _ = ae_push_node(g, ec, |aec|::AE_VEC_SQSHRUN_I16_U8, 0u8, snode.lhs, 0u16, 0u16, snode.imm, 0u16, di);
                                     },
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             30u8 -> {
@@ -2097,20 +1920,17 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, rec, 0u16, 0u16, 0, rv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match rz {
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match is_arm64 {
                     true -> try_vec_mla(g, ec, lec, rec, |aec|::AE_VEC_MUL_I32X4, |aec|::AE_VEC_MLA_I32X4, di),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             31u8 -> {
@@ -2118,15 +1938,13 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_ZERO, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match rz {
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             32u8 -> {
@@ -2134,8 +1952,7 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_ZERO, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             39u8 -> {
@@ -2143,22 +1960,19 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_ZERO, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match lz {
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, rec, 0u16, 0u16, 0, rv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match rz {
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             40u8 -> {
@@ -2166,15 +1980,13 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match lz || rz {
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_ZERO, 0u8, 0u16, 0u16, 0u16, 0, 0u16, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             41u8 -> {
@@ -2182,15 +1994,13 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, lec, 0u16, 0u16, 0, lv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match lz {
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_OPAQUE, 0u8, rec, 0u16, 0u16, 0, rv, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             45u8 -> {
@@ -2198,8 +2008,7 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_ADD_I16X8, 0u8, lec, rec, 0u16, 0, 0u16, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             46u8 -> {
@@ -2207,15 +2016,13 @@ machine ae_opt_block_core(
                     true -> {
                         _ = ae_push_node(g, ec, |aec|::AE_VEC_SUB_I16X8, 0u8, lec, rec, 0u16, 0, 0u16, di);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             38u8 -> {
                 saturate_vec_pack_narrow(caps, g, ec, lec, rec, di);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let _ua: u16 = aec_id;
         let _ui: u64 = aux_imm;
@@ -2256,8 +2063,7 @@ machine ae_opt_block_core(
                             }
                         );
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         }
     }
@@ -2332,8 +2138,7 @@ machine ae_opt_block_core(
                 );
             },
             both_fit -> try_narrow_pairs(caps, g, ec, lo_ec, hi_ec, di),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -2356,8 +2161,7 @@ machine ae_opt_block_core(
                 let hn: AeNode = g.nodes[ha as u64];
                 try_narrow_comm_bin(g, ec, ln, hn, |aec|::AE_VEC_ADD_I16X8, di);
             },
-            _ -> {
-            }
+            _ -> {}
         };
 
         // 2. `Pack(Sub32(WidenLow(a), WidenLow(b)), Sub32(WidenHigh(a), WidenHigh(b))) -> Sub16(a, b)`
@@ -2386,12 +2190,10 @@ machine ae_opt_block_core(
                             }
                         );
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
 
         // 3. `Pack(Mul32(WidenLow(a), WidenLow(b)), Mul32(WidenHigh(a), WidenHigh(b))) -> Mul16(a, b)`
@@ -2403,8 +2205,7 @@ machine ae_opt_block_core(
                 let hn: AeNode = g.nodes[hm as u64];
                 try_narrow_comm_bin(g, ec, ln, hn, |aec|::AE_VEC_MUL_I16X8, di);
             },
-            _ -> {
-            }
+            _ -> {}
         };
 
         // 4. `Pack(Mla32(WidenLow(a), WidenLow(b), WidenLow(c)), Mla32(WidenHigh(a), WidenHigh(b), WidenHigh(c))) -> Mla16(a, b, c)`
@@ -2454,13 +2255,11 @@ machine ae_opt_block_core(
                                     }
                                 );
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
 
         // 5. `Pack(Sra32(WidenLow(a), k), Sra32(WidenHigh(a), k)) -> Sra16(a, k)` (1 <= k <= 15)
@@ -2488,12 +2287,10 @@ machine ae_opt_block_core(
                             }
                         );
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -2531,8 +2328,7 @@ machine ae_opt_block_core(
                             }
                         );
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         }
     }

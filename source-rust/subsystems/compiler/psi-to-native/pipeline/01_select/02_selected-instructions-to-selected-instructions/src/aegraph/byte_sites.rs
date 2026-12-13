@@ -262,10 +262,6 @@ fn excluded_producers_supply_evidence_without_joining_the_region() {
     }
 }
 
-fn enabled() -> bool {
-    std::env::var_os("OMEGA_DAG_COVERAGE").is_some()
-}
-
 // In each function the terminator closes a block. Retain the stage-local
 // instruction ID and all claimed operation IDs even for excluded sites.
 fn roster(
@@ -295,17 +291,15 @@ fn roster(
     sites
 }
 
-pub(crate) struct Stage(Option<usize>);
+pub(crate) struct Stage(usize);
 
 impl Stage {
     pub(crate) fn begin(plan: &SelectedInstructionPlan) -> Self {
-        Self(enabled().then(|| snapshot(plan, None)))
+        Self(snapshot(plan, None))
     }
 
     pub(crate) fn finish(self, plan: &SelectedInstructionPlan) {
-        if let Some(input) = self.0 {
-            snapshot(plan, Some(input));
-        }
+        snapshot(plan, Some(self.0));
     }
 }
 
@@ -324,17 +318,11 @@ fn snapshot(plan: &SelectedInstructionPlan, input: Option<usize>) -> usize {
     serial
 }
 
-fn visit(arch: Architecture, function: &SelectedFunction, sites: String) -> usize {
+pub(super) fn bypass(arch: Architecture, function: &SelectedFunction, reason: char) {
     let serial = next();
     let machine = function.machine.get();
-    eprintln!("DAGPASS1 {serial} {arch:?} {machine} {sites}");
-    serial
-}
-
-pub(super) fn bypass(arch: Architecture, function: &SelectedFunction, reason: char) {
-    if enabled() {
-        visit(arch, function, roster(function, |_, _| reason));
-    }
+    let sites = roster(function, |_, _| reason);
+    eprintln!("DAGPASS2 {serial} {arch:?} {machine} {sites} !!");
 }
 
 pub(super) fn inventory(
@@ -342,27 +330,25 @@ pub(super) fn inventory(
     function: &SelectedFunction,
     ranges: Option<&super::MachineValueRanges>,
     admitted: impl Fn(&SelectedInstruction) -> bool,
-) -> Option<usize> {
-    enabled().then(|| {
-        let sites = roster(function, |settled, instruction| {
-            if settled {
-                return 's';
-            }
-            if !admitted(instruction) {
-                return 'b';
-            }
-            let reads = matches!(instruction.kind, SelectedInstructionKind::SelectI64 { .. });
-            match (reads, instruction.clobbers.is_empty()) {
-                (true, true) => 'r',
-                (true, false) => 'd',
-                (false, true) => 'p',
-                (false, false) => 'c',
-            }
-        });
-        let serial = next();
-        let machine = function.machine.get();
-        let operands = bindings(function, &sites, ranges);
-        eprintln!("DAGPASS2 {serial} {arch:?} {machine} {sites} {operands}");
-        serial
-    })
+) -> usize {
+    let sites = roster(function, |settled, instruction| {
+        if settled {
+            return 's';
+        }
+        if !admitted(instruction) {
+            return 'b';
+        }
+        let reads = matches!(instruction.kind, SelectedInstructionKind::SelectI64 { .. });
+        match (reads, instruction.clobbers.is_empty()) {
+            (true, true) => 'r',
+            (true, false) => 'd',
+            (false, true) => 'p',
+            (false, false) => 'c',
+        }
+    });
+    let serial = next();
+    let machine = function.machine.get();
+    let operands = bindings(function, &sites, ranges);
+    eprintln!("DAGPASS2 {serial} {arch:?} {machine} {sites} {operands}");
+    serial
 }

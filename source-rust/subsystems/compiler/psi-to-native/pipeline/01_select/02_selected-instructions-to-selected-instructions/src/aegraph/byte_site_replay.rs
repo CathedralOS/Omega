@@ -12,7 +12,6 @@ pub(super) struct Coverage {
     pub(super) conditional: usize,
     pub(super) transfers: usize,
     pub(super) packed: usize,
-    legacy: bool,
     serials: Vec<usize>,
     plans: Vec<Plan>,
     functions: Vec<Function>,
@@ -248,18 +247,8 @@ impl Coverage {
     // Keep the cost problem even for a rejected expression. The aggregate
     // verifier must report and fail every such verdict after the census.
     pub(super) fn audit<'line>(&mut self, line: &'line str) -> Option<Audit<'line>> {
-        if let Some(row) = line
-            .strip_prefix("DAGBYTES1 ")
-            .or_else(|| line.strip_prefix("DAGBYTES2 "))
-        {
-            self.legacy = true;
-            let (arch, payload) = row.split_once(' ').unwrap();
-            return Some((arch, payload, Ok(())));
-        }
-        if let Some(row) = line
-            .strip_prefix("DAGBYTES3 ")
-            .or_else(|| line.strip_prefix("DAGBYTES4 "))
-        {
+        if let Some(row) = line.strip_prefix("DAGBYTES4 ") {
+            use super::byte_replay::correspondence::{Failure, Premises, transfers, verify};
             let mut fields = row.splitn(6, ' ');
             let arch = fields.next().unwrap();
             let span = Span {
@@ -271,66 +260,60 @@ impl Coverage {
             };
             let mut verdict = Ok(());
             let observation = fields.next().unwrap();
-            let observation = if line.starts_with("DAGBYTES4 ") {
-                use super::byte_replay::correspondence::{Failure, Premises, transfers, verify};
-                let (witness, region) = observation.split_once(' ').expect("missing witness");
-                let index = self
-                    .pending
-                    .iter()
-                    .position(|input| input.serial == span.visit)
-                    .expect("missing input inventory");
-                let mut premises = Premises {
-                    flags: match arch {
-                        "X86_64" => Some("RegisterUnitId(96)"),
-                        "Aarch64" => Some("RegisterUnitId(97)"),
-                        _ => None,
-                    },
-                    ..Default::default()
-                };
-                if self.pending[index].consume(&span, witness, &mut premises) {
-                    self.pending.swap_remove(index);
-                }
-                if let Some(class) = premises.vector_class {
-                    assert!(
-                        matches!((arch, class), ("X86_64", 5) | ("Aarch64", 2)),
-                        "unexpected vector register class"
-                    );
-                }
-                match verify(witness, span.width, region, &premises, false) {
-                    Ok([input, retained, commuted]) => {
-                        self.correspondence[0] += 1;
-                        self.packed += usize::from(premises.vector_class.is_some());
-                        self.proof_tokens[0] += input;
-                        self.proof_tokens[1] += retained;
-                        self.proof_tokens[2] += commuted;
-                    }
-                    Err(Failure::Invalid("distinct external operands"))
-                        if transfers::verify(witness, span.width, region, &premises).is_ok() =>
-                    {
-                        self.transfers += 1;
-                        self.correspondence[0] += 1;
-                    }
-                    Err(Failure::Unsupported) => self.correspondence[1] += 1,
-                    Err(Failure::Invalid(_))
-                        if !premises.entries.is_empty()
-                            && verify(witness, span.width, region, &premises, true).is_ok() =>
-                    {
-                        self.conditional += 1;
-                        self.correspondence[1] += 1;
-                    }
-                    Err(Failure::Invalid(reason)) => {
-                        verdict = Err(format!("{span:?} {reason}: {observation}"));
-                    }
-                }
-                region
-            } else {
-                observation
+            let (witness, region) = observation.split_once(' ').expect("missing witness");
+            let index = self
+                .pending
+                .iter()
+                .position(|input| input.serial == span.visit)
+                .expect("missing input inventory");
+            let mut premises = Premises {
+                flags: match arch {
+                    "X86_64" => Some("RegisterUnitId(96)"),
+                    "Aarch64" => Some("RegisterUnitId(97)"),
+                    _ => None,
+                },
+                ..Default::default()
             };
-            if observation.starts_with("rewrite ") && observation.ends_with(" 0 empty/ empty") {
+            if self.pending[index].consume(&span, witness, &mut premises) {
+                self.pending.swap_remove(index);
+            }
+            if let Some(class) = premises.vector_class {
+                assert!(
+                    matches!((arch, class), ("X86_64", 5) | ("Aarch64", 2)),
+                    "unexpected vector register class"
+                );
+            }
+            match verify(witness, span.width, region, &premises, false) {
+                Ok([input, retained, commuted]) => {
+                    self.correspondence[0] += 1;
+                    self.packed += usize::from(premises.vector_class.is_some());
+                    self.proof_tokens[0] += input;
+                    self.proof_tokens[1] += retained;
+                    self.proof_tokens[2] += commuted;
+                }
+                Err(Failure::Invalid("distinct external operands"))
+                    if transfers::verify(witness, span.width, region, &premises).is_ok() =>
+                {
+                    self.transfers += 1;
+                    self.correspondence[0] += 1;
+                }
+                Err(Failure::Unsupported) => self.correspondence[1] += 1,
+                Err(Failure::Invalid(_))
+                    if !premises.entries.is_empty()
+                        && verify(witness, span.width, region, &premises, true).is_ok() =>
+                {
+                    self.conditional += 1;
+                    self.correspondence[1] += 1;
+                }
+                Err(Failure::Invalid(reason)) => {
+                    verdict = Err(format!("{span:?} {reason}: {observation}"));
+                }
+            }
+            if region.starts_with("rewrite ") && region.ends_with(" 0 empty/ empty") {
                 self.emptied.push(span.clone());
             }
             self.observed.push(span);
-            return Some((arch, observation, verdict));
+            return Some((arch, region, verdict));
         }
         if let Some(row) = line.strip_prefix("DAGSTAGE1 ") {
             let mut fields = row.split(' ');
@@ -359,10 +342,7 @@ impl Coverage {
             assert!(complete && fields.next().is_none());
             function.deduplicate();
             self.functions.push(function);
-        } else if let Some(row) = line
-            .strip_prefix("DAGPASS1 ")
-            .or_else(|| line.strip_prefix("DAGPASS2 "))
-        {
+        } else if let Some(row) = line.strip_prefix("DAGPASS2 ") {
             let mut fields = row.split(' ');
             let serial = fields.next().unwrap().parse().unwrap();
             let architecture = target(fields.next().unwrap());
@@ -370,13 +350,11 @@ impl Coverage {
             let sites = fields.next().unwrap();
             let start = self.expected.len();
             self.visit(serial, architecture, machine, sites);
-            if line.starts_with("DAGPASS2 ") {
-                let remaining = self.expected.len() - start;
-                let operands = fields.next().expect("missing operand stream");
-                if remaining != 0 {
-                    self.pending
-                        .push(bindings::Input::new(serial, remaining, sites, operands));
-                }
+            let remaining = self.expected.len() - start;
+            let operands = fields.next().expect("missing operand stream");
+            if remaining != 0 {
+                self.pending
+                    .push(bindings::Input::new(serial, remaining, sites, operands));
             }
             assert!(fields.next().is_none());
         } else {
@@ -502,12 +480,11 @@ impl Coverage {
         assert_eq!(assigned, self.passes.len(), "visit outside selected stage");
     }
 
-    pub(super) fn finish(mut self, require: bool) {
-        if self.serials.is_empty() && self.observed.is_empty() && self.functions.is_empty() {
-            assert!(!require, "missing coverage inventory");
-            return;
-        }
-        assert!(!self.legacy, "mixed trace formats");
+    pub(super) fn finish(mut self) {
+        assert!(
+            !(self.serials.is_empty() && self.observed.is_empty() && self.functions.is_empty()),
+            "missing coverage inventory"
+        );
         assert!(self.pending.is_empty(), "missing witnessed region");
         self.reconcile_plans();
         self.compare_operations();
@@ -580,13 +557,41 @@ impl Coverage {
 mod tests {
     use super::Coverage;
 
+    const MIXED_OPERANDS: &str = concat!(
+        "0~0~u64~Scratch~None~None~;1~0~u64~Scratch~None~None~;2~0~u64~Scratch~None~None~;",
+        "!~~~;MaterializeI64{value:Unsigned(1)}~~0,~;MaterializeI64{value:Unsigned(2)}~~1,~;",
+        "MaterializeI64{value:Unsigned(3)}~~2,~;~~~;~~~;~~~;!u0,u1,u2,"
+    );
+
+    fn mixed_observation(visit: usize, span: &str) -> (String, &'static str) {
+        let (witness, payload) = match span {
+            "3 1" => (
+                "0![]!!3~MaterializeI64{value:Unsigned(3)}~2.0.Def,~1~5~[]~[]~[]~4,;!!=",
+                "keep 5 5 0/ 0 Const(3)~1@5",
+            ),
+            "1 2" => (
+                "0![]!!1~MaterializeI64{value:Unsigned(1)}~0.0.Def,~1~5~[]~[]~[]~2,;2~MaterializeI64{value:Unsigned(2)}~1.0.Def,~1~5~[]~[]~[]~3,;!!=",
+                "keep 10 10 0,0/ 0,1 Const(1)~1@5|Const(2)~1@5",
+            ),
+            _ => panic!("unexpected span {span}"),
+        };
+        (
+            format!("DAGBYTES4 X86_64 {visit} 0 {span} {witness} {payload}"),
+            payload,
+        )
+    }
+
     fn mixed() -> Coverage {
         let mut coverage = Coverage::default();
+        let pass_one =
+            format!("DAGPASS2 1 X86_64 17 b0.1,p1.2,c2.3,r3.4,t4,s5,t6, {MIXED_OPERANDS}");
+        let pass_two =
+            format!("DAGPASS2 2 X86_64 17 b0.1,p1.2,c2.3,r3.4,t4,s5,t6, {MIXED_OPERANDS}");
         for row in [
             "DAGSTAGE1 0 0 X86_64 7 1",
             "DAGFUNC1 0 17 i0.1,i1.2,i2.3,i3.4,t4,i5,t6,",
-            "DAGPASS1 1 X86_64 17 b0.1,p1.2,c2.3,r3.4,t4,s5,t6,",
-            "DAGPASS1 2 X86_64 17 b0.1,p1.2,c2.3,r3.4,t4,s5,t6,",
+            &pass_one,
+            &pass_two,
             "DAGSTAGE1 3 0 X86_64 4 1",
             "DAGFUNC1 3 17 i0.1,i1.2.3.4,t4,t6,",
         ] {
@@ -602,8 +607,8 @@ mod tests {
             "DAGSTAGE1 0 0 Aarch64 5 2",
             "DAGFUNC1 0 17 i0.1.2,i1.1,t2,",
             "DAGFUNC1 0 18 i0.1,t1,",
-            "DAGPASS1 1 Aarch64 17 p0.1,b1.2,t2,",
-            "DAGPASS1 2 Aarch64 17 p0.1,t2,",
+            "DAGPASS2 1 Aarch64 17 p0.1,b1.2,t2, !~~~;~~~;~~~;!",
+            "DAGPASS2 2 Aarch64 17 p0.1,t2, !~~~;~~~;!",
             "DAGSTAGE1 3 0 Aarch64 2 1",
             "DAGFUNC1 3 17 i0.1,t2,",
         ] {
@@ -628,10 +633,10 @@ mod tests {
         for row in [
             "DAGSTAGE1 0 0 X86_64 2 1",
             "DAGFUNC1 0 7 i0.1.2.3.4.5.6.7.8,t1,",
-            "DAGPASS1 2 X86_64 7 p0.1.2.3.8,b1.3,p2.2.4,t3.5,",
-            "DAGPASS1 1 X86_64 7 b0.1.6,t1,",
-            "DAGBYTES3 X86_64 2 0 2 1 keep 4 4 0/ 0 VecZero~1@4",
-            "DAGBYTES3 X86_64 2 0 0 1 rewrite 4 0 empty/ empty",
+            "DAGPASS2 2 X86_64 7 p0.1.2.3.8,b1.3,p2.2.4,t3.5, 0~0~u64~Scratch~None~None~;1~0~u64~Scratch~None~None~;!MaterializeI64{value:Unsigned(0)}~~0,~;~~~;MaterializeI64{value:Unsigned(1)}~~1,~;~~~;!u1,",
+            "DAGPASS2 1 X86_64 7 b0.1.6,t1, !!",
+            "DAGBYTES4 X86_64 2 0 2 1 0![]!!2~MaterializeI64{value:Unsigned(1)}~1.0.Def,~1~5~[]~[]~[]~2,4,;!!= keep 5 5 0/ 0 Const(1)~1@5",
+            "DAGBYTES4 X86_64 2 0 0 1 0![]!!0~MaterializeI64{value:Unsigned(0)}~0.0.Def,~0~5~[]~[]~[]~1,2,3,8,;!! rewrite 5 0 empty/ empty",
             "DAGSTAGE1 3 0 X86_64 1 1",
             "DAGFUNC1 3 7 t0.8.9,",
         ] {
@@ -660,7 +665,7 @@ mod tests {
         coverage.read("DAGFUNC1 0 17 t1,");
         coverage.read("DAGSTAGE1 1 0 Aarch64 2 1");
         coverage.read("DAGFUNC1 1 17 i0,t1,");
-        coverage.finish(true);
+        coverage.finish();
     }
 
     #[test]
@@ -668,13 +673,11 @@ mod tests {
         let mut coverage = mixed();
         for visit in [2, 1] {
             for span in ["3 1", "1 2"] {
-                let row = format!("DAGBYTES3 X86_64 {visit} 0 {span} keep 4 4 0 0 Const(1)~1@4");
-                assert_eq!(
-                    coverage.read(&row),
-                    Some(("X86_64", "keep 4 4 0 0 Const(1)~1@4"))
-                );
+                let (row, payload) = mixed_observation(visit, span);
+                assert_eq!(coverage.read(&row), Some(("X86_64", payload)));
             }
         }
+        assert_eq!(coverage.correspondence, [4, 0]);
         let totals = &coverage.totals[0];
         assert_eq!(
             (
@@ -685,27 +688,51 @@ mod tests {
             ),
             (6, 2, 2, 4)
         );
-        coverage.finish(true);
+        coverage.finish();
     }
 
     #[test]
     #[should_panic(expected = "wrong region identity")]
     fn duplicating_one_visit_cannot_hide_another() {
         let mut coverage = mixed();
-        for site in ["1 0 1 2", "1 0 3 1", "2 0 1 2", "1 0 3 1"] {
-            coverage.read(&format!(
-                "DAGBYTES3 X86_64 {site} keep 4 4 0 0 Const(1)~1@4"
-            ));
+        for (visit, span) in [(1, "1 2"), (1, "1 2"), (2, "1 2"), (2, "3 1")] {
+            let (row, _) = mixed_observation(visit, span);
+            coverage.read(&row);
         }
-        coverage.finish(true);
+        coverage.finish();
+    }
+
+    #[test]
+    #[should_panic(expected = "missing input inventory")]
+    fn excess_regions_for_one_visit_are_rejected() {
+        let mut coverage = mixed();
+        for (visit, span) in [(1, "1 2"), (1, "3 1"), (1, "3 1")] {
+            let (row, _) = mixed_observation(visit, span);
+            coverage.read(&row);
+        }
+        coverage.finish();
+    }
+
+    #[test]
+    fn retired_trace_versions_are_rejected() {
+        for record in [
+            "DAGBYTES1 X86_64 keep 4 4 0 0 Const(1)~1@4",
+            "DAGBYTES2 X86_64 keep 4 4 0/ 0 Const(1)~1@4",
+            "DAGBYTES3 X86_64 1 0 0 1 keep 4 4 0/ 0 Const(1)~1@4",
+            "DAGPASS1 1 X86_64 17 p0.1,t1,",
+        ] {
+            let rejected = std::panic::catch_unwind(|| {
+                let mut coverage = Coverage::default();
+                coverage.read(record);
+            });
+            assert!(rejected.is_err(), "expected rejection for {record}");
+        }
     }
 
     #[test]
     #[should_panic(expected = "missing coverage inventory")]
-    fn historical_traces_cannot_pass_the_inventory_gate() {
-        let mut coverage = Coverage::default();
-        coverage.read("DAGBYTES2 X86_64 keep 4 4 0 0 Const(1)~1@4");
-        coverage.finish(true);
+    fn empty_traces_cannot_pass_the_inventory_gate() {
+        Coverage::default().finish();
     }
 
     #[test]
@@ -714,6 +741,6 @@ mod tests {
         let mut coverage = Coverage::default();
         coverage.read("DAGSTAGE1 0 0 X86_64 0 0");
         coverage.read("DAGSTAGE1 2 0 X86_64 0 0");
-        coverage.finish(true);
+        coverage.finish();
     }
 }
