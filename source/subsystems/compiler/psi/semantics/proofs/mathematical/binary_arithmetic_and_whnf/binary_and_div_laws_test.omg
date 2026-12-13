@@ -1,0 +1,464 @@
+// Comprehensive positive and negative unit tests for `binary_and_div_laws.omg`:
+// - Executable O(bits) `BinPos` / `BinInt` arithmetic & cancellation
+// - Executable truncating, Euclidean-adjust, wrap-range, and floor division laws
+// - 1:1 proof-term builders `emit_binary_ops`, `emit_binary_arith_ops`,
+//   `emit_binary_order_laws`, `emit_wrap_laws`, and `emit_floor_div_laws`
+// - Linear-time acyclicity and de Bruijn closedness verification across all emitted theorems
+
+use binary_numerals.omg as bn;
+use binary_and_div_laws.omg as badl;
+
+public data BinaryAndDivTestBufs {
+    terms: [|badl|::ProofTermNode; 16384];
+    decls: [|badl|::ProofDeclaration; 160];
+    free_bounds: [u32; 16384];
+    bin_nodes: [|bn|::BinPosNode; 512];
+}
+
+public trait BinaryAndDivLawsTests {
+    machine run(
+        bufs: @mutable BinaryAndDivTestBufs
+    )
+        crashes? Trap;
+}
+
+public data BinaryAndDivTestFn = machine(bufs: @mutable BinaryAndDivTestBufs) crashes? Trap;
+
+public machine with_binary_and_div_bufs<const Test: BinaryAndDivTestFn>()
+    crashes? Trap
+{
+    mutable bufs: BinaryAndDivTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine push_stub_decls_step(
+    decls: @mutable [|badl|::ProofDeclaration],
+    state: @mutable |badl|::ProofArenaState,
+    type_zero_term: u32,
+    remaining_decls: u64
+)
+    terminates by remaining_decls
+{
+    transition remaining_decls == 0u64 {
+        true -> {},
+        false -> {
+            _ = |badl|::proof_push_decl(
+                decls,
+                state,
+                |badl|::ProofDeclaration {
+                    kind: |badl|::PROOF_DECL_INDUCTIVE,
+                    level_arity: 0u32,
+                    type_term: type_zero_term,
+                    has_body: false,
+                    body_term: 0u32
+                }
+            );
+            push_stub_decls_step(decls, state, type_zero_term, remaining_decls - 1u64)
+        }
+    }
+}
+
+public machine test_executable_binary_arith_and_order_parity(
+    bufs: @mutable BinaryAndDivTestBufs
+)
+    satisfies BinaryAndDivLawsTests::run
+    crashes? Trap
+{
+    let lit1: |bn|::BinPosBuildResult = |bn|::build_bin_pos_literal(1u64, @mutable bufs.bin_nodes[..], 0u64);
+    let lit6: |bn|::BinPosBuildResult = |bn|::build_bin_pos_literal(6u64, @mutable bufs.bin_nodes[..], lit1.next_slot);
+    let lit13: |bn|::BinPosBuildResult = |bn|::build_bin_pos_literal(13u64, @mutable bufs.bin_nodes[..], lit6.next_slot);
+    let lit42: |bn|::BinPosBuildResult = |bn|::build_bin_pos_literal(42u64, @mutable bufs.bin_nodes[..], lit13.next_slot);
+    require_true(lit1.ok && lit6.ok && lit13.ok && lit42.ok);
+
+    // pos_succ, pos_pred_double, pos_pred_int
+    let succ_1: |badl|::BinPosOpResult = |badl|::pos_succ(@mutable bufs.bin_nodes[..], lit1.root, lit42.next_slot);
+    let succ_13: |badl|::BinPosOpResult = |badl|::pos_succ(@mutable bufs.bin_nodes[..], lit13.root, succ_1.next_slot);
+    let pd_1: |badl|::BinPosOpResult = |badl|::pos_pred_double(@mutable bufs.bin_nodes[..], lit1.root, succ_13.next_slot);
+    let pd_6: |badl|::BinPosOpResult = |badl|::pos_pred_double(@mutable bufs.bin_nodes[..], lit6.root, pd_1.next_slot);
+    let pd_13: |badl|::BinPosOpResult = |badl|::pos_pred_double(@mutable bufs.bin_nodes[..], lit13.root, pd_6.next_slot);
+    let pred_1: |badl|::BinIntOpResult = |badl|::pos_pred_int(@mutable bufs.bin_nodes[..], lit1.root, pd_13.next_slot);
+    let pred_6: |badl|::BinIntOpResult = |badl|::pos_pred_int(@mutable bufs.bin_nodes[..], lit6.root, pred_1.next_slot);
+    let pred_13: |badl|::BinIntOpResult = |badl|::pos_pred_int(@mutable bufs.bin_nodes[..], lit13.root, pred_6.next_slot);
+    require_true(succ_1.succeeded && succ_13.succeeded && pd_1.succeeded && pd_6.succeeded && pd_13.succeeded);
+    require_true(pred_1.succeeded && pred_6.succeeded && pred_13.succeeded);
+    require_true(|bn|::eval_bin_pos(@bufs.bin_nodes[..], succ_1.root) == 2u64);
+    require_true(|bn|::eval_bin_pos(@bufs.bin_nodes[..], succ_13.root) == 14u64);
+    require_true(|bn|::eval_bin_pos(@bufs.bin_nodes[..], pd_1.root) == 1u64);
+    require_true(|bn|::eval_bin_pos(@bufs.bin_nodes[..], pd_6.root) == 11u64);
+    require_true(|bn|::eval_bin_pos(@bufs.bin_nodes[..], pd_13.root) == 25u64);
+    require_true(pred_1.value.tag == |badl|::BIN_INT_ZERO);
+    require_true(|badl|::eval_bin_int_signed(@bufs.bin_nodes[..], pred_6.value).value == 5i64);
+    require_true(|badl|::eval_bin_int_signed(@bufs.bin_nodes[..], pred_13.value).value == 12i64);
+
+    // pos_add, pos_add_carry, pos_sub_int, pos_sub_minus_one, pos_sub_pos cancellation, pos_mul
+    let add_6_13: |badl|::BinPosOpResult = |badl|::pos_add(@mutable bufs.bin_nodes[..], lit6.root, lit13.root, pred_13.next_slot);
+    let carry_6_13: |badl|::BinPosOpResult = |badl|::pos_add_carry(@mutable bufs.bin_nodes[..], lit6.root, lit13.root, add_6_13.next_slot);
+    let cancel_6: |badl|::BinPosOpResult = |badl|::pos_sub_pos(@mutable bufs.bin_nodes[..], add_6_13.root, lit13.root, carry_6_13.next_slot);
+    let clamp_one: |badl|::BinPosOpResult = |badl|::pos_sub_pos(@mutable bufs.bin_nodes[..], lit6.root, lit13.root, cancel_6.next_slot);
+    let sub_neg: |badl|::BinIntOpResult = |badl|::pos_sub_int(@mutable bufs.bin_nodes[..], lit6.root, lit13.root, clamp_one.next_slot);
+    let sub_zero: |badl|::BinIntOpResult = |badl|::pos_sub_int(@mutable bufs.bin_nodes[..], lit13.root, lit13.root, sub_neg.next_slot);
+    let subm1_eq: |badl|::BinIntOpResult = |badl|::pos_sub_minus_one(@mutable bufs.bin_nodes[..], lit13.root, lit13.root, sub_zero.next_slot);
+    let subm1_gt: |badl|::BinIntOpResult = |badl|::pos_sub_minus_one(@mutable bufs.bin_nodes[..], lit13.root, lit6.root, subm1_eq.next_slot);
+    let mul_6_13: |badl|::BinPosOpResult = |badl|::pos_mul(@mutable bufs.bin_nodes[..], lit6.root, lit13.root, subm1_gt.next_slot);
+    require_true(add_6_13.succeeded && carry_6_13.succeeded && cancel_6.succeeded && clamp_one.succeeded);
+    require_true(sub_neg.succeeded && sub_zero.succeeded && subm1_eq.succeeded && subm1_gt.succeeded && mul_6_13.succeeded);
+    require_true(|bn|::eval_bin_pos(@bufs.bin_nodes[..], add_6_13.root) == 19u64);
+    require_true(|bn|::eval_bin_pos(@bufs.bin_nodes[..], carry_6_13.root) == 20u64);
+    require_true(|badl|::pos_eq(@bufs.bin_nodes[..], cancel_6.root, lit6.root));
+    require_true(|bn|::eval_bin_pos(@bufs.bin_nodes[..], clamp_one.root) == 1u64);
+    require_true(|badl|::eval_bin_int_signed(@bufs.bin_nodes[..], sub_neg.value).value == -7i64);
+    require_true(sub_zero.value.tag == |badl|::BIN_INT_ZERO);
+    require_true(|badl|::eval_bin_int_signed(@bufs.bin_nodes[..], subm1_eq.value).value == -1i64);
+    require_true(|badl|::eval_bin_int_signed(@bufs.bin_nodes[..], subm1_gt.value).value == 6i64);
+    require_true(|bn|::eval_bin_pos(@bufs.bin_nodes[..], mul_6_13.root) == 78u64);
+
+    // Signed BinInt operations and comparisons
+    let zero_val: |bn|::BinIntVal = |bn|::BinIntVal { tag: |badl|::BIN_INT_ZERO, pos_root: 0u32 };
+    let pos6: |bn|::BinIntVal = |bn|::BinIntVal { tag: |badl|::BIN_INT_POS, pos_root: lit6.root };
+    let neg6: |bn|::BinIntVal = |badl|::bin_neg(pos6);
+    let pos13: |bn|::BinIntVal = |bn|::BinIntVal { tag: |badl|::BIN_INT_POS, pos_root: lit13.root };
+    let odd_neg6: |badl|::BinIntOpResult = |badl|::bin_odd(@mutable bufs.bin_nodes[..], neg6, mul_6_13.next_slot);
+    let oddm1_pos6: |badl|::BinIntOpResult = |badl|::bin_odd_minus_one(@mutable bufs.bin_nodes[..], pos6, odd_neg6.next_slot);
+    let badd_res: |badl|::BinIntOpResult = |badl|::bin_add(@mutable bufs.bin_nodes[..], neg6, pos13, oddm1_pos6.next_slot);
+    let bsub_res: |badl|::BinIntOpResult = |badl|::bin_sub(@mutable bufs.bin_nodes[..], pos6, pos13, badd_res.next_slot);
+    let bmul_res: |badl|::BinIntOpResult = |badl|::bin_mul(@mutable bufs.bin_nodes[..], neg6, pos13, bsub_res.next_slot);
+    let bsucc_neg6: |badl|::BinIntOpResult = |badl|::bin_succ(@mutable bufs.bin_nodes[..], neg6, bmul_res.next_slot);
+    let bpred_zero: |badl|::BinIntOpResult = |badl|::bin_pred(@mutable bufs.bin_nodes[..], zero_val, bsucc_neg6.next_slot);
+    require_true(odd_neg6.succeeded && oddm1_pos6.succeeded && badd_res.succeeded && bsub_res.succeeded && bmul_res.succeeded);
+    require_true(bsucc_neg6.succeeded && bpred_zero.succeeded);
+    require_true(|badl|::eval_bin_int_signed(@bufs.bin_nodes[..], odd_neg6.value).value == -11i64);
+    require_true(|badl|::eval_bin_int_signed(@bufs.bin_nodes[..], oddm1_pos6.value).value == 11i64);
+    require_true(|badl|::eval_bin_int_signed(@bufs.bin_nodes[..], badd_res.value).value == 7i64);
+    require_true(|badl|::eval_bin_int_signed(@bufs.bin_nodes[..], bsub_res.value).value == -7i64);
+    require_true(|badl|::eval_bin_int_signed(@bufs.bin_nodes[..], bmul_res.value).value == -78i64);
+    require_true(|badl|::eval_bin_int_signed(@bufs.bin_nodes[..], bsucc_neg6.value).value == -5i64);
+    require_true(|badl|::eval_bin_int_signed(@bufs.bin_nodes[..], bpred_zero.value).value == -1i64);
+    require_true(|badl|::bin_lt(@bufs.bin_nodes[..], bmul_res.value, neg6));
+    require_true(|badl|::bin_le(@bufs.bin_nodes[..], neg6, neg6));
+    require_true(|badl|::bin_eq(@bufs.bin_nodes[..], neg6, |badl|::bin_neg(pos6)));
+    require_true(|badl|::pos_lt(@bufs.bin_nodes[..], lit6.root, lit13.root));
+    require_true(|badl|::pos_le(@bufs.bin_nodes[..], lit13.root, lit13.root));
+
+    // Negative capacity check: 1-slot buffer must fail closed on pos_succ
+    mutable tiny_nodes: [|bn|::BinPosNode; 1] = [|bn|::BinPosNode { tag: 0u8, inner: 0u32 }];
+    require_true(!|badl|::pos_succ(@mutable tiny_nodes[..], 0u32, 1u64).succeeded);
+}
+
+public machine test_executable_trunc_wrap_and_floor_div_laws(
+    bufs: @mutable BinaryAndDivTestBufs
+)
+    satisfies BinaryAndDivLawsTests::run
+    crashes? Trap
+{
+    let _unused_len: u64 = bufs.bin_nodes.length;
+    require_true(_unused_len == 512u64);
+
+    // Truncating division across all four sign quadrants
+    let q_pp: |badl|::TruncDivRemResult = |badl|::int_trunc_div_rem(7i64, 3i64);
+    let q_np: |badl|::TruncDivRemResult = |badl|::int_trunc_div_rem(-7i64, 3i64);
+    let q_pn: |badl|::TruncDivRemResult = |badl|::int_trunc_div_rem(7i64, -3i64);
+    let q_nn: |badl|::TruncDivRemResult = |badl|::int_trunc_div_rem(-7i64, -3i64);
+    require_true(q_pp.valid && q_pp.quotient == 2i64 && q_pp.remainder == 1i64);
+    require_true(q_np.valid && q_np.quotient == -2i64 && q_np.remainder == -1i64);
+    require_true(q_pn.valid && q_pn.quotient == -2i64 && q_pn.remainder == 1i64);
+    require_true(q_nn.valid && q_nn.quotient == 2i64 && q_nn.remainder == -1i64);
+    // Fail-closed on division by zero and i64::MIN / -1
+    require_true(!|badl|::int_trunc_div_rem(7i64, 0i64).valid);
+    require_true(!|badl|::int_trunc_div_rem(|badl|::I64_MIN_BOUND, -1i64).valid);
+
+    // Euclidean remainder adjustment & wrap_range
+    let adj_pos: |badl|::OptionalSignedInt = |badl|::int_euc_mod_adjust(2i64, 5i64);
+    let adj_neg: |badl|::OptionalSignedInt = |badl|::int_euc_mod_adjust(-2i64, 5i64);
+    require_true(adj_pos.present && adj_pos.value == 2i64);
+    require_true(adj_neg.present && adj_neg.value == 3i64);
+
+    let wrap_in: |badl|::OptionalSignedInt = |badl|::int_wrap_range(-128i64, 256i64, -5i64);
+    let wrap_hi: |badl|::OptionalSignedInt = |badl|::int_wrap_range(-128i64, 256i64, 128i64);
+    let wrap_lo: |badl|::OptionalSignedInt = |badl|::int_wrap_range(-128i64, 256i64, -129i64);
+    require_true(wrap_in.present && wrap_in.value == -5i64);
+    require_true(wrap_hi.present && wrap_hi.value == -128i64);
+    require_true(wrap_lo.present && wrap_lo.value == 127i64);
+    require_true(|badl|::verify_wrap_range_id_law(-128i64, 256i64, -128i64));
+    require_true(|badl|::verify_wrap_range_id_law(-128i64, 256i64, 127i64));
+    require_true(!|badl|::verify_wrap_range_id_law(-128i64, 256i64, 128i64));
+    require_true(!|badl|::int_wrap_range(0i64, 0i64, 3i64).present);
+
+    // Floor division and lower/upper characterization laws
+    let fd_pos: |badl|::OptionalSignedInt = |badl|::int_floor_div(7i64, 3i64);
+    let fd_neg: |badl|::OptionalSignedInt = |badl|::int_floor_div(-7i64, 3i64);
+    let fd_exact: |badl|::OptionalSignedInt = |badl|::int_floor_div(-6i64, 3i64);
+    let fd_small_neg: |badl|::OptionalSignedInt = |badl|::int_floor_div(-1i64, 4i64);
+    require_true(fd_pos.present && fd_pos.value == 2i64);
+    require_true(fd_neg.present && fd_neg.value == -3i64);
+    require_true(fd_exact.present && fd_exact.value == -2i64);
+    require_true(fd_small_neg.present && fd_small_neg.value == -1i64);
+    require_true(!|badl|::int_floor_div(7i64, 0i64).present);
+    require_true(!|badl|::int_floor_div(7i64, -3i64).present);
+    require_true(|badl|::verify_floor_div_bounds_law(-7i64, 3i64, -4i64));
+    require_true(|badl|::verify_floor_div_bounds_law(-7i64, 3i64, -3i64));
+    require_true(|badl|::verify_floor_div_bounds_law(-7i64, 3i64, -2i64));
+    require_true(|badl|::verify_floor_div_bounds_law(7i64, 3i64, 2i64));
+}
+
+public machine test_emit_binary_ops_and_literals_closed(
+    bufs: @mutable BinaryAndDivTestBufs
+)
+    satisfies BinaryAndDivLawsTests::run
+    crashes? Trap
+{
+    mutable state: |badl|::ProofArenaState = |badl|::proof_arena_state_empty();
+    let ops: |badl|::BinaryOps = |badl|::emit_binary_ops(@mutable bufs.terms[..], @mutable bufs.decls[..], @mutable state);
+    require_true(ops.succeeded && state.succeeded);
+    require_true(state.decl_count == 26u64);
+    require_true(ops.cmp3 == 0u32 && ops.bin_pos == 5u32 && ops.bin_int == 10u32);
+    require_true(ops.cmp3_flip == 15u32 && ops.pos_cmp_acc == 18u32 && ops.bin_le == 25u32);
+
+    // Build closed BinPos and BinInt proof terms
+    let term_pos_13: u32 = |badl|::build_bin_pos_term(@mutable bufs.terms[..], @mutable state, ops, 13u64);
+    let term_int_zero: u32 = |badl|::build_bin_int_term(@mutable bufs.terms[..], @mutable state, ops, false, 0u64);
+    let term_int_neg6: u32 = |badl|::build_bin_int_term(@mutable bufs.terms[..], @mutable state, ops, true, 6u64);
+    require_true(state.succeeded);
+    let term_count_ok: u64 = state.term_count;
+    let decl_count_ok: u64 = state.decl_count;
+    require_true((term_pos_13 as u64) < term_count_ok);
+    require_true((term_int_zero as u64) < term_count_ok);
+    require_true((term_int_neg6 as u64) < term_count_ok);
+    require_true(|badl|::proof_signature_is_closed_and_valid(
+        @bufs.terms[..],
+        @bufs.decls[..],
+        term_count_ok,
+        decl_count_ok,
+        decl_count_ok,
+        @mutable bufs.free_bounds[..]
+    ));
+
+    // Negative: build_bin_pos_term(0) must fail closed
+    mutable bad_state: |badl|::ProofArenaState = state;
+    _ = |badl|::build_bin_pos_term(@mutable bufs.terms[..], @mutable bad_state, ops, 0u64);
+    require_true(!bad_state.succeeded);
+
+    // Negative: tiny term arena must fail closed
+    mutable tiny_terms: [|badl|::ProofTermNode; 4];
+    mutable tiny_decls: [|badl|::ProofDeclaration; 4];
+    mutable tiny_state: |badl|::ProofArenaState = |badl|::proof_arena_state_empty();
+    let tiny_ops: |badl|::BinaryOps = |badl|::emit_binary_ops(@mutable tiny_terms[..], @mutable tiny_decls[..], @mutable tiny_state);
+    require_true(!tiny_ops.succeeded && !tiny_state.succeeded);
+}
+
+public machine test_emit_binary_arith_ops_closed(
+    bufs: @mutable BinaryAndDivTestBufs
+)
+    satisfies BinaryAndDivLawsTests::run
+    crashes? Trap
+{
+    mutable state: |badl|::ProofArenaState = |badl|::proof_arena_state_empty();
+    let ops: |badl|::BinaryOps = |badl|::emit_binary_ops(@mutable bufs.terms[..], @mutable bufs.decls[..], @mutable state);
+    let arith: |badl|::BinaryArithOps = |badl|::emit_binary_arith_ops(@mutable bufs.terms[..], @mutable bufs.decls[..], @mutable state, ops);
+    require_true(ops.succeeded && arith.succeeded && state.succeeded);
+    require_true(state.decl_count == 51u64);
+    require_true(arith.pos_succ == 26u32 && arith.pos_add_pair == 29u32 && arith.pos_sub_add_cancel == 50u32);
+
+    let term_count_ok: u64 = state.term_count;
+    let decl_count_ok: u64 = state.decl_count;
+    require_true(|badl|::proof_signature_is_closed_and_valid(
+        @bufs.terms[..],
+        @bufs.decls[..],
+        term_count_ok,
+        decl_count_ok,
+        decl_count_ok,
+        @mutable bufs.free_bounds[..]
+    ));
+
+    // Verify `pos_sub_add_cancel` has Pi type and Lambda body
+    let cancel_decl: |badl|::ProofDeclaration = bufs.decls[50u64];
+    let cancel_ty_idx: u64 = cancel_decl.type_term as u64;
+    let cancel_body_idx: u64 = cancel_decl.body_term as u64;
+    require_true(cancel_decl.has_body);
+    match cancel_ty_idx < bufs.terms.length && cancel_body_idx < bufs.terms.length {
+        true -> {
+            require_true(bufs.terms[cancel_ty_idx].tag == |badl|::PROOF_TERM_PI);
+            require_true(bufs.terms[cancel_body_idx].tag == |badl|::PROOF_TERM_LAMBDA);
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_emit_binary_order_laws_closed(
+    bufs: @mutable BinaryAndDivTestBufs
+)
+    satisfies BinaryAndDivLawsTests::run
+    crashes? Trap
+{
+    mutable state: |badl|::ProofArenaState = |badl|::proof_arena_state_empty();
+    let ops: |badl|::BinaryOps = |badl|::emit_binary_ops(@mutable bufs.terms[..], @mutable bufs.decls[..], @mutable state);
+    let order_laws: |badl|::BinaryOrderLaws = |badl|::emit_binary_order_laws(@mutable bufs.terms[..], @mutable bufs.decls[..], @mutable state, ops);
+    require_true(ops.succeeded && order_laws.succeeded && state.succeeded);
+    require_true(state.decl_count == 52u64);
+    require_true(order_laws.bin_eq_sym == 41u32);
+    require_true(order_laws.bin_le_trans == 46u32);
+    require_true(order_laws.bin_neg_ne_zero == 51u32);
+
+    let term_count_ok: u64 = state.term_count;
+    let decl_count_ok: u64 = state.decl_count;
+    require_true(|badl|::proof_signature_is_closed_and_valid(
+        @bufs.terms[..],
+        @bufs.decls[..],
+        term_count_ok,
+        decl_count_ok,
+        decl_count_ok,
+        @mutable bufs.free_bounds[..]
+    ));
+}
+
+public machine test_emit_wrap_and_floor_div_laws_closed(
+    bufs: @mutable BinaryAndDivTestBufs
+)
+    satisfies BinaryAndDivLawsTests::run
+    crashes? Trap
+{
+    mutable state: |badl|::ProofArenaState = |badl|::proof_arena_state_empty();
+    let type_zero: u32 = |badl|::proof_type_n(@mutable bufs.terms[..], @mutable state, 0u32);
+    push_stub_decls_step(@mutable bufs.decls[..], @mutable state, type_zero, 59u64);
+    require_true(state.succeeded && state.decl_count == 59u64);
+
+    let core: |badl|::IntegerCoreDecls = |badl|::IntegerCoreDecls {
+        nat: 0u32,
+        nat_zero: 1u32,
+        nat_succ: 2u32,
+        nat_rec: 3u32,
+        int: 4u32,
+        int_nonneg: 5u32,
+        int_negsucc: 6u32,
+        int_rec: 7u32,
+        int_zero: 8u32,
+        int_one: 9u32,
+        int_neg: 10u32,
+        int_add: 11u32,
+        int_sub: 12u32,
+        int_mul: 13u32,
+        int_le: 14u32,
+        int_lt: 15u32
+    };
+    let order: |badl|::IntegerOrderLawDecls = |badl|::IntegerOrderLawDecls {
+        int_add_zero_right: 16u32,
+        int_add_zero_left: 17u32,
+        int_add_comm: 18u32,
+        int_add_assoc: 19u32,
+        int_neg_neg: 20u32,
+        int_add_neg_right: 21u32,
+        int_neg_add: 22u32,
+        int_sub_self_zero: 23u32,
+        int_add_cancel_sub: 24u32,
+        int_add_nonneg_add: 25u32,
+        int_le_refl: 26u32,
+        int_lt_to_le: 27u32,
+        int_le_trans: 28u32,
+        int_lt_le_trans: 29u32,
+        int_le_lt_trans: 30u32,
+        int_le_subst_left: 31u32,
+        int_le_subst_right: 32u32,
+        int_lt_subst_left: 33u32,
+        int_lt_subst_right: 34u32,
+        int_lt_irrefl: 35u32,
+        int_le_antisym: 36u32,
+        int_lt_to_add_one_le: 37u32,
+        int_add_one_le_to_lt: 38u32,
+        int_add_monotone_both: 39u32,
+        int_sub_monotone_antitone: 40u32,
+        int_negate_zero: 41u32,
+        int_negate_order: 42u32
+    };
+    let mul: |badl|::IntegerMulLawDecls = |badl|::IntegerMulLawDecls {
+        int_mul_zero_left: 43u32,
+        int_mul_one_left: 44u32,
+        int_mul_distrib_add_right: 45u32,
+        int_mul_le_mono_right: 46u32,
+        int_mul_neg_left: 47u32
+    };
+    let compare: |badl|::IntegerCompareOpDecls = |badl|::IntegerCompareOpDecls { int_is_nonneg: 48u32 };
+    let div_ops: |badl|::IntegerDivOpDecls = |badl|::IntegerDivOpDecls {
+        int_quot: 49u32,
+        int_rem: 50u32,
+        int_euc_mod_adjust: 51u32,
+        int_wrap_range: 52u32,
+        int_floor_div: 53u32
+    };
+    let div_laws: |badl|::IntegerDivLawDecls = |badl|::IntegerDivLawDecls {
+        int_quot_rem_eq: 54u32,
+        int_rem_lt_pos: 55u32,
+        int_rem_gt_neg_pos: 56u32,
+        int_quot_bound_pos_lower: 57u32,
+        int_quot_bound_pos_upper_strict: 58u32
+    };
+
+    let wrap_laws: |badl|::IntegerWrapLaws = |badl|::emit_wrap_laws(
+        @mutable bufs.terms[..],
+        @mutable bufs.decls[..],
+        @mutable state,
+        core,
+        order,
+        mul,
+        div_ops,
+        div_laws
+    );
+    require_true(wrap_laws.succeeded && state.succeeded && state.decl_count == 62u64);
+    require_true(wrap_laws.int_rem_small == 59u32);
+    require_true(wrap_laws.int_euc_mod_adjust_of_nonneg == 60u32);
+    require_true(wrap_laws.int_wrap_range_id == 61u32);
+
+    let floor_laws: |badl|::IntegerFloorDivLaws = |badl|::emit_floor_div_laws(
+        @mutable bufs.terms[..],
+        @mutable bufs.decls[..],
+        @mutable state,
+        core,
+        order,
+        mul,
+        compare,
+        div_ops,
+        div_laws
+    );
+    require_true(floor_laws.succeeded && state.succeeded && state.decl_count == 66u64);
+    require_true(floor_laws.int_floor_div_lower == 64u32);
+    require_true(floor_laws.int_floor_div_upper == 65u32);
+
+    let term_count_ok: u64 = state.term_count;
+    let decl_count_ok: u64 = state.decl_count;
+    require_true(|badl|::proof_signature_is_closed_and_valid(
+        @bufs.terms[..],
+        @bufs.decls[..],
+        term_count_ok,
+        decl_count_ok,
+        decl_count_ok,
+        @mutable bufs.free_bounds[..]
+    ));
+
+    // Negative verifier test: an unbound free variable in a declaration body must be rejected
+    let free_var_term: u32 = |badl|::proof_var(@mutable bufs.terms[..], @mutable state, 0u32);
+    _ = |badl|::proof_push_definition(@mutable bufs.decls[..], @mutable state, type_zero, free_var_term);
+    let term_count_bad: u64 = state.term_count;
+    let decl_count_bad: u64 = state.decl_count;
+    require_true(!|badl|::proof_signature_is_closed_and_valid(
+        @bufs.terms[..],
+        @bufs.decls[..],
+        term_count_bad,
+        decl_count_bad,
+        decl_count_bad,
+        @mutable bufs.free_bounds[..]
+    ));
+}
