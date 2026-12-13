@@ -127,15 +127,12 @@ public machine cursor_u16(
     cursor: @mutable Cursor
 ) -> ReadU16Result {
     let start: u64 = cursor.offset;
-    match encoded.length >= 2 && start <= encoded.length - 2 {
+    match encoded.length >= 2u64 && start <= encoded.length - 2u64 {
         true -> {
-            let r: |cb|::OptU16 = |cb|::u16_at(encoded, start);
-            match r.some {
-                true -> {
-                    cursor.offset = start + 2;
-                    ReadU16Result { ok: true, value: r.value }
-                },
-                _ -> ReadU16Result { ok: false, value: 0u16 }
+            cursor.offset = start + 2u64;
+            ReadU16Result {
+                ok: true,
+                value: |cb|::u16_from_le_bytes(encoded[start], encoded[start + 1u64])
             }
         },
         _ -> ReadU16Result { ok: false, value: 0u16 }
@@ -147,15 +144,12 @@ public machine cursor_u32(
     cursor: @mutable Cursor
 ) -> ReadU32Result {
     let start: u64 = cursor.offset;
-    match encoded.length >= 4 && start <= encoded.length - 4 {
+    match encoded.length >= 4u64 && start <= encoded.length - 4u64 {
         true -> {
-            let r: |cb|::OptU32 = |cb|::u32_at(encoded, start);
-            match r.some {
-                true -> {
-                    cursor.offset = start + 4;
-                    ReadU32Result { ok: true, value: r.value }
-                },
-                _ -> ReadU32Result { ok: false, value: 0u32 }
+            cursor.offset = start + 4u64;
+            ReadU32Result {
+                ok: true,
+                value: |cb|::u32_from_le_bytes(encoded[start], encoded[start + 1u64], encoded[start + 2u64], encoded[start + 3u64])
             }
         },
         _ -> ReadU32Result { ok: false, value: 0u32 }
@@ -167,15 +161,21 @@ public machine cursor_u64(
     cursor: @mutable Cursor
 ) -> ReadU64Result {
     let start: u64 = cursor.offset;
-    match encoded.length >= 8 && start <= encoded.length - 8 {
+    match encoded.length >= 8u64 && start <= encoded.length - 8u64 {
         true -> {
-            let r: |cb|::OptU64 = |cb|::u64_at(encoded, start);
-            match r.some {
-                true -> {
-                    cursor.offset = start + 8;
-                    ReadU64Result { ok: true, value: r.value }
-                },
-                _ -> ReadU64Result { ok: false, value: 0u64 }
+            cursor.offset = start + 8u64;
+            ReadU64Result {
+                ok: true,
+                value: |cb|::u64_from_le_bytes(
+                    encoded[start],
+                    encoded[start + 1u64],
+                    encoded[start + 2u64],
+                    encoded[start + 3u64],
+                    encoded[start + 4u64],
+                    encoded[start + 5u64],
+                    encoded[start + 6u64],
+                    encoded[start + 7u64]
+                )
             }
         },
         _ -> ReadU64Result { ok: false, value: 0u64 }
@@ -189,14 +189,28 @@ public machine cursor_u128(
     let start: u64 = cursor.offset;
     match encoded.length >= 16u64 && start <= encoded.length - 16u64 {
         true -> {
-            let r: |cb|::OptU128 = |cb|::u128_at(encoded, start);
-            match r.some {
-                true -> {
-                    cursor.offset = start + 16u64;
-                    ReadU128Result { ok: true, lo: r.lo, hi: r.hi }
-                },
-                _ -> ReadU128Result { ok: false, lo: 0u64, hi: 0u64 }
-            }
+            cursor.offset = start + 16u64;
+            let lo: u64 = |cb|::u64_from_le_bytes(
+                encoded[start],
+                encoded[start + 1u64],
+                encoded[start + 2u64],
+                encoded[start + 3u64],
+                encoded[start + 4u64],
+                encoded[start + 5u64],
+                encoded[start + 6u64],
+                encoded[start + 7u64]
+            );
+            let hi: u64 = |cb|::u64_from_le_bytes(
+                encoded[start + 8u64],
+                encoded[start + 9u64],
+                encoded[start + 10u64],
+                encoded[start + 11u64],
+                encoded[start + 12u64],
+                encoded[start + 13u64],
+                encoded[start + 14u64],
+                encoded[start + 15u64]
+            );
+            ReadU128Result { ok: true, lo: lo, hi: hi }
         },
         _ -> ReadU128Result { ok: false, lo: 0u64, hi: 0u64 }
     }
@@ -231,8 +245,8 @@ public machine cursor_counted(
     cursor: @mutable Cursor,
     width: u64
 ) -> ReadU64Result {
-    match width == 0 {
-        true -> ReadU64Result { ok: false, value: 0 },
+    match width == 0u64 {
+        true -> ReadU64Result { ok: false, value: 0u64 },
         _ -> read_checked(encoded, cursor, width)
     }
 
@@ -241,19 +255,32 @@ public machine cursor_counted(
         cursor: @mutable Cursor,
         width: u64
     ) -> ReadU64Result
-        requires width > 0
+        requires width > 0u64
     {
         let r: ReadU32Result = cursor_u32(encoded, cursor);
         match r.ok {
             true -> {
                 let count: u64 = r.value as u64;
-                let max_count: u64 = cursor_remaining(encoded, cursor) / width;
-                match count <= max_count {
-                    true -> ReadU64Result { ok: true, value: count },
-                    _ -> ReadU64Result { ok: false, value: 0 }
+                match count == 0u64 {
+                    true -> ReadU64Result { ok: true, value: 0u64 },
+                    _ ->
+                        match width == 1u64 {
+                            true ->
+                                match count <= cursor_remaining(encoded, cursor) {
+                                    true -> ReadU64Result { ok: true, value: count },
+                                    _ -> ReadU64Result { ok: false, value: 0u64 }
+                                },
+                            _ -> {
+                                let max_count: u64 = cursor_remaining(encoded, cursor) / width;
+                                match count <= max_count {
+                                    true -> ReadU64Result { ok: true, value: count },
+                                    _ -> ReadU64Result { ok: false, value: 0u64 }
+                                }
+                            }
+                        }
                 }
             },
-            _ -> ReadU64Result { ok: false, value: 0 }
+            _ -> ReadU64Result { ok: false, value: 0u64 }
         }
     }
 }
