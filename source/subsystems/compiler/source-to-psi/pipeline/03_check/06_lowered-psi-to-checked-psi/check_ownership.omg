@@ -2916,12 +2916,28 @@ machine bump_call_arg_uses(
 public machine compute_nll_uses(
     program: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
+    formation: bool,
     uses: @mutable |cst|::NllUses
 ) {
     clr_p(uses, 1, ir.place_count);
     clr_v(uses, 1, ir.val_count);
-    fwd_walk(ir, 1, uses);
-    rev_walk(program, ir, ir.inst_count, uses);
+    // Formation follows the entry assumptions directly into the erased
+    // clauses. The executable body and this proof have disjoint last uses.
+    let entry_end: u64 = ir.formation.entry_end as u64;
+    let first: u64 = ir.formation.first_clause as u64;
+    let end: u64 = ir.formation.clause_end as u64;
+    match formation && entry_end > 0 && entry_end <= first && first < end && end <= |psi|::MAX_INSTS {
+        true -> {
+            fwd_walk(ir, 1, entry_end - 1, uses);
+            fwd_walk(ir, first, end - 1, uses);
+            rev_walk(program, ir, first, end - 1, uses);
+            rev_walk(program, ir, 1, entry_end - 1, uses);
+        },
+        _ -> {
+            fwd_walk(ir, 1, ir.inst_count, uses);
+            rev_walk(program, ir, 1, ir.inst_count, uses);
+        }
+    };
 
     machine clr_p(
         uses: @mutable |cst|::NllUses,
@@ -2959,15 +2975,16 @@ public machine compute_nll_uses(
     machine fwd_walk(
         ir: @|psi|::TerminalMachine,
         idx: u64,
+        last: u64,
         uses: @mutable |cst|::NllUses
     )
         requires idx <= |psi|::MAX_INSTS
         terminates by |psi|::MAX_INSTS - idx
     {
-        transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
+        transition idx <= last && idx < |psi|::MAX_INSTS {
             true -> {
                 record_inst_uses(ir, ir.insts[idx], idx, uses);
-                fwd_walk(ir, idx + 1, uses)
+                fwd_walk(ir, idx + 1, last, uses)
             },
             _ -> {}
         }
@@ -3181,15 +3198,16 @@ public machine compute_nll_uses(
     machine rev_walk(
         program: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        first: u64,
         idx: u64,
         uses: @mutable |cst|::NllUses
     )
         terminates by idx
     {
-        transition idx > 0 && idx < |psi|::MAX_INSTS {
+        transition idx >= first && idx > 0 && idx < |psi|::MAX_INSTS {
             true -> {
                 propagate_rev(program, ir, idx, uses);
-                rev_walk(program, ir, idx - 1, uses)
+                rev_walk(program, ir, first, idx - 1, uses)
             },
             _ -> {}
         }

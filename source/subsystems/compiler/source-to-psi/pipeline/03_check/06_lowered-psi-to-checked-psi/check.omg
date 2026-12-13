@@ -2705,6 +2705,7 @@ machine prepare_machine_check(
     ir: @|psi|::TerminalMachine,
     prov_unsafe: u64,
     prov_edge_ceil: u64,
+    formation: bool,
     cs: @mutable |cst|::CheckState
 ) {
     |cint|::reset_check_state(cs);
@@ -2743,7 +2744,7 @@ machine prepare_machine_check(
     cs.edge_unsafe_ceiling = prov_edge_ceil;
     seed_effect_ceilings(prog, ir.decl_id, cs);
     match ir.has_borrow != 0 {
-        true -> |cown|::compute_nll_uses(prog, ir, @mutable cs.nll_uses),
+        true -> |cown|::compute_nll_uses(prog, ir, formation, @mutable cs.nll_uses),
         _ -> {}
     };
 }
@@ -2773,7 +2774,7 @@ machine check_contract_formation(
                     let formed: |cdom|::BlockOutcome = check_instruction_range(prog, ir, first, end, cs);
                     transition formed.ok {
                         true -> {
-                            prepare_machine_check(prog, ir, prov_unsafe, prov_edge_ceil, cs);
+                            prepare_machine_check(prog, ir, prov_unsafe, prov_edge_ceil, false, cs);
                             true
                         },
                         _ -> false
@@ -2797,7 +2798,7 @@ machine check_machine_body(
     ir: @|psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool {
-    prepare_machine_check(prog, ir, prov_unsafe, prov_edge_ceil, cs);
+    prepare_machine_check(prog, ir, prov_unsafe, prov_edge_ceil, ir.formation.result_value != 0, cs);
     let ok0: bool = match !prov_ok {
         true ->
             |cint|::reject(

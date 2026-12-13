@@ -1292,7 +1292,7 @@ machine test_wave8b_contracts_and_indexing(
         prog,
         ir,
         @mutable cs
-    );
+    ) && cs.err_kind == |cst|::CHK_POSTCOND;
 
     // 2. Parameterized domain membership `b in Mark<Tag>` in contract (positive + negative twin).
     let dm_pos: [u8; 127] = "data Tag {} data Box { x: u64; } domain<T> Box::Mark<T>; machine ok(b: Box in Mark<Tag>) -> u64 requires b in Mark<Tag> { b.x }";
