@@ -452,7 +452,7 @@ impl Coverage {
             let operands = fields.next().expect("missing operand stream");
             if let Some(calls) = &mut self.calls {
                 assert!(fields.next().is_none(), "trailing visit fields");
-                calls.bind(serial, machine, sites, operands);
+                calls.bind(serial, machine, TARGETS[architecture], sites, operands);
             }
 
             let arguments = self
