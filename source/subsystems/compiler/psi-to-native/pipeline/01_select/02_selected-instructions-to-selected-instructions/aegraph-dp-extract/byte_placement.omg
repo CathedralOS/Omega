@@ -1,0 +1,3207 @@
+// Independent placement proof and search over recorded scalar and SIMD alternatives.
+// Mirrors `aegraph/byte_placement.rs` 1:1.
+
+use byte_oracle.omg as bo;
+
+public const PLACEMENT_MAX_CLASSES: u64 = 64u64;
+public const PLACEMENT_MAX_OPTIONAL_READS: u64 = 256u64;
+public const PLACEMENT_MAX_STEPS: u64 = 2000000u64;
+public const PLACEMENT_MAX_U64: u64 = 18446744073709551615u64;
+
+public const PLACEMENT_NONE: u8 = 0u8;
+public const PLACEMENT_FOUND: u8 = 1u8;
+public const PLACEMENT_ERR_INVALID_PLAN: u8 = 2u8;
+public const PLACEMENT_ERR_UNPROVED: u8 = 3u8;
+public const PLACEMENT_ERR_ORACLE: u8 = 4u8;
+public const PLACEMENT_ERR_CHECK_FAILED: u8 = 5u8;
+
+public data CopyBytes [copy] {
+    scalar: u32;
+    has_vector: bool;
+    vector: u32;
+}
+
+public data CopyPrice [copy] {
+    found: bool;
+    bytes: u32;
+}
+
+public data PlacementChoiceMeta [copy] {
+    is_vector: bool;
+    is_input: bool;
+    is_scalar_input: bool;
+    is_const: bool;
+    has_cutoff: bool;
+    cutoff: u64;
+}
+
+public data PlacementOutcome [copy] {
+    status: u8;
+    bytes: u64;
+    saved_count: u64;
+    raw_count: u64;
+    order_len: u64;
+}
+
+data SearchFrame [copy] {
+    next_choice: u64;
+    checkpoint: u64;
+    lower_bound: u64;
+}
+
+data CheapestResult [copy] {
+    status: u8;
+    found: bool;
+    premium: u64;
+}
+
+public data PlacementWorkspace {
+    // Lifetimes
+    vectors_mask: u64;
+    first_has: [bool; 64];
+    first_pos: [u64; 64];
+    // Actions
+    pending_mask: u64;
+    inputs_mask: u64;
+    candidates_mask: u64;
+    dependencies: [u64; 64];
+    readers: [u64; 64];
+    threatened: [u64; 64];
+    literal_has: [bool; 64];
+    literal_source: [u64; 64];
+    literal_cutoff: [u64; 64];
+    optional_consumer: [u64; 256];
+    optional_source: [u64; 256];
+    optional_len: u64;
+    // Candidate / combination buffers for `cheapest`
+    candidates: [u64; 64];
+    positions: [u64; 64];
+    scratch_order: [u64; 64];
+    scratch_order_len: u64;
+    // Best placement for current plan (`cheapest` output)
+    cur_saved: [u64; 64];
+    cur_saved_len: u64;
+    cur_raw_class: [u64; 64];
+    cur_raw_source: [u64; 64];
+    cur_raw_len: u64;
+    cur_order: [u64; 64];
+    cur_order_len: u64;
+    // Global winning solution and placement (`minimum` / `best_at_minimum` output)
+    best_plan_has: [bool; 64];
+    best_plan_choice: [u64; 64];
+    best_saved: [u64; 64];
+    best_saved_len: u64;
+    best_raw_class: [u64; 64];
+    best_raw_source: [u64; 64];
+    best_raw_len: u64;
+    best_order: [u64; 64];
+    best_order_len: u64;
+    // Independent replay verifier (`check`) buffers
+    chk_written: [bool; 64];
+    chk_saved: [bool; 64];
+    chk_raw_has: [bool; 64];
+    chk_raw_cutoff: [u64; 64];
+    // Branch-and-bound DAG search buffers
+    minimum_cost: [u32; 64];
+    reached: [bool; 64];
+    incoming: [u64; 64];
+    bfs_pending: [u64; 256];
+    demanded: [bool; 64];
+    demand_order: [u64; 64];
+    plan_has: [bool; 64];
+    plan_choice: [u64; 64];
+    frames: [SearchFrame; 65];
+    oracle_ws: |bo|::OracleWorkspace;
+}
+
+machine sat_add_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left > PLACEMENT_MAX_U64 - right {
+        true -> PLACEMENT_MAX_U64,
+        _ -> left + right
+    }
+}
+
+machine index_in_bounds(
+    start: u64,
+    offset: u64,
+    limit: u64
+) -> u64
+    ensures result <= limit
+{
+    match start <= limit {
+        true ->
+            match offset < limit - start {
+                true -> start + offset,
+                _ -> limit
+            },
+        _ -> limit
+    }
+}
+
+machine bit_for_class(
+    class_index: u64
+) -> u64
+    requires class_index < 64u64
+{
+    1u64 << class_index
+}
+
+public machine copy_bytes_for_class(
+    copy: CopyBytes,
+    is_vector: bool
+) -> CopyPrice {
+    match is_vector {
+        true ->
+            match copy.has_vector && copy.vector != 0u32 {
+                true -> CopyPrice { found: true, bytes: copy.vector },
+                _ -> CopyPrice { found: false, bytes: 0u32 }
+            },
+        _ ->
+            match copy.scalar != 0u32 {
+                true -> CopyPrice { found: true, bytes: copy.scalar },
+                _ -> CopyPrice { found: false, bytes: 0u32 }
+            }
+    }
+}
+
+machine clear_lifetimes_loop(
+    ws: @mutable PlacementWorkspace,
+    idx: u64
+)
+    requires idx <= 64u64
+    terminates by 64u64 - idx
+{
+    transition idx < 64u64 {
+        true -> {
+            ws.first_has[idx] = false;
+            ws.first_pos[idx] = 0u64;
+            clear_lifetimes_loop(ws, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine record_first_roots_loop(
+    roots: @[u32],
+    class_count: u64,
+    ws: @mutable PlacementWorkspace,
+    root_pos: u64
+) -> bool
+    requires class_count <= 64u64 && root_pos <= roots.length
+    terminates by roots.length - root_pos
+{
+    transition root_pos < roots.length {
+        true -> {
+            let root: u64 = roots[root_pos] as u64;
+            match root < class_count && root < 64u64 {
+                true -> {
+                    match !ws.first_has[root] {
+                        true -> {
+                            ws.first_has[root] = true;
+                            ws.first_pos[root] = root_pos;
+                        },
+                        _ -> {}
+                    };
+                    record_first_roots_loop(roots, class_count, ws, root_pos + 1u64)
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine validate_class_meta_loop(
+    choices: @[|bo|::OracleChoice],
+    choice_meta: @[PlacementChoiceMeta],
+    cstart: u64,
+    clen: u64,
+    expected_vector: bool,
+    roots_len: u64,
+    offset: u64
+) -> bool
+    requires choices.length == choice_meta.length && offset <= clen
+    terminates by clen - offset
+{
+    transition offset < clen {
+        true -> {
+            let pos: u64 = index_in_bounds(cstart, offset, choices.length);
+            match pos < choices.length {
+                true -> {
+                    let ch: |bo|::OracleChoice = choices[pos];
+                    let meta: PlacementChoiceMeta = choice_meta[pos];
+                    match meta.is_vector != expected_vector {
+                        true -> false,
+                        _ ->
+                            match meta.is_input {
+                                true ->
+                                    match !meta.has_cutoff || meta.cutoff > roots_len || ch.children_len != 0u32 {
+                                        true -> false,
+                                        _ -> validate_class_meta_loop(choices, choice_meta, cstart, clen, expected_vector, roots_len, offset + 1u64)
+                                    },
+                                _ ->
+                                    match meta.has_cutoff {
+                                        true -> false,
+                                        _ -> validate_class_meta_loop(choices, choice_meta, cstart, clen, expected_vector, roots_len, offset + 1u64)
+                                    }
+                            }
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine build_lifetimes_classes_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    choice_meta: @[PlacementChoiceMeta],
+    roots_len: u64,
+    ws: @mutable PlacementWorkspace,
+    class_index: u64
+) -> bool
+    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
+    requires class_index <= class_count
+    terminates by class_count - class_index
+{
+    transition class_index < class_count {
+        true -> {
+            let span: |bo|::OracleClassSpan = classes[class_index];
+            let cstart: u64 = span.choices_start as u64;
+            let clen: u64 = span.choices_len as u64;
+            let is_vec: bool = match clen > 0u64 && cstart < choice_meta.length {
+                true -> choice_meta[cstart].is_vector,
+                _ -> false
+            };
+            match validate_class_meta_loop(choices, choice_meta, cstart, clen, is_vec, roots_len, 0u64) {
+                true -> {
+                    match is_vec {
+                        true -> {
+                            ws.vectors_mask = ws.vectors_mask | bit_for_class(class_index);
+                        },
+                        _ -> {}
+                    };
+                    build_lifetimes_classes_loop(class_count, classes, choices, choice_meta, roots_len, ws, class_index + 1u64)
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+// Mirrors `Lifetimes::read` 1:1.
+public machine lifetimes_build(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    choice_meta: @[PlacementChoiceMeta],
+    roots: @[u32],
+    ws: @mutable PlacementWorkspace
+) -> bool {
+    match class_count > PLACEMENT_MAX_CLASSES || class_count > classes.length || choices.length != choice_meta.length {
+        true -> false,
+        _ -> {
+            ws.vectors_mask = 0u64;
+            clear_lifetimes_loop(ws, 0u64);
+            match record_first_roots_loop(roots, class_count, ws, 0u64) {
+                true -> build_lifetimes_classes_loop(class_count, classes, choices, choice_meta, roots.length, ws, 0u64),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine class_is_vector(
+    vectors_mask: u64,
+    class_index: u64
+) -> bool
+    requires class_index < 64u64
+{
+    (vectors_mask & bit_for_class(class_index)) != 0u64
+}
+
+data InputCutoff [copy] {
+    found: bool;
+    cutoff: u64;
+}
+
+machine plan_input_cutoff(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choice_meta: @[PlacementChoiceMeta],
+    plan_has: @[bool],
+    plan_choice: @[u64],
+    class_index: u64
+) -> InputCutoff
+    requires class_count <= 64u64 && class_count <= classes.length && class_count <= plan_has.length && class_count <= plan_choice.length
+{
+    match class_index < class_count && plan_has[class_index] {
+        true -> {
+            let span: |bo|::OracleClassSpan = classes[class_index];
+            let clen: u64 = span.choices_len as u64;
+            let chosen: u64 = plan_choice[class_index];
+            let pos: u64 = index_in_bounds(span.choices_start as u64, chosen, choice_meta.length);
+            match chosen < clen && pos < choice_meta.length {
+                true -> {
+                    let meta: PlacementChoiceMeta = choice_meta[pos];
+                    match meta.has_cutoff {
+                        true -> InputCutoff { found: true, cutoff: meta.cutoff },
+                        _ -> InputCutoff { found: false, cutoff: 0u64 }
+                    }
+                },
+                _ -> InputCutoff { found: false, cutoff: 0u64 }
+            }
+        },
+        _ -> InputCutoff { found: false, cutoff: 0u64 }
+    }
+}
+
+machine clear_actions_loop(
+    ws: @mutable PlacementWorkspace,
+    idx: u64
+)
+    requires idx <= 64u64
+    terminates by 64u64 - idx
+{
+    transition idx < 64u64 {
+        true -> {
+            ws.dependencies[idx] = 0u64;
+            ws.readers[idx] = 0u64;
+            ws.threatened[idx] = 0u64;
+            ws.literal_has[idx] = false;
+            ws.literal_source[idx] = 0u64;
+            ws.literal_cutoff[idx] = 0u64;
+            clear_actions_loop(ws, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+data LiteralSourcePick [copy] {
+    found: bool;
+    source_choice: u64;
+    cutoff: u64;
+}
+
+machine best_literal_source_loop(
+    choice_meta: @[PlacementChoiceMeta],
+    cstart: u64,
+    clen: u64,
+    offset: u64,
+    best: LiteralSourcePick
+) -> LiteralSourcePick
+    requires offset <= clen
+    terminates by clen - offset
+{
+    transition offset < clen {
+        true -> {
+            let pos: u64 = index_in_bounds(cstart, offset, choice_meta.length);
+            match pos < choice_meta.length {
+                true -> {
+                    let meta: PlacementChoiceMeta = choice_meta[pos];
+                    let next_best: LiteralSourcePick = match meta.has_cutoff {
+                        true ->
+                            match !best.found || meta.cutoff >= best.cutoff {
+                                true -> LiteralSourcePick { found: true, source_choice: offset, cutoff: meta.cutoff },
+                                _ -> best
+                            },
+                        _ -> best
+                    };
+                    best_literal_source_loop(choice_meta, cstart, clen, offset + 1u64, next_best)
+                },
+                _ -> best
+            }
+        },
+        _ -> best
+    }
+}
+
+machine init_actions_literals_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    choice_meta: @[PlacementChoiceMeta],
+    ws: @mutable PlacementWorkspace,
+    class_index: u64
+)
+    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
+    requires class_index <= class_count
+    terminates by class_count - class_index
+{
+    transition class_index < class_count {
+        true -> {
+            match ws.plan_has[class_index] && ws.first_has[class_index] {
+                true -> {
+                    let span: |bo|::OracleClassSpan = classes[class_index];
+                    let cstart: u64 = span.choices_start as u64;
+                    let clen: u64 = span.choices_len as u64;
+                    let chosen: u64 = ws.plan_choice[class_index];
+                    let pos: u64 = index_in_bounds(cstart, chosen, choices.length);
+                    match chosen < clen && pos < choices.length {
+                        true -> {
+                            let ch: |bo|::OracleChoice = choices[pos];
+                            let meta: PlacementChoiceMeta = choice_meta[pos];
+                            match ch.children_len == 0u32 && meta.is_const {
+                                true -> {
+                                    let pick: LiteralSourcePick = best_literal_source_loop(
+                                        choice_meta,
+                                        cstart,
+                                        clen,
+                                        0u64,
+                                        LiteralSourcePick { found: false, source_choice: 0u64, cutoff: 0u64 }
+                                    );
+                                    match pick.found {
+                                        true -> {
+                                            ws.literal_has[class_index] = true;
+                                            ws.literal_source[class_index] = pick.source_choice;
+                                            ws.literal_cutoff[class_index] = pick.cutoff;
+                                        },
+                                        _ -> {}
+                                    };
+                                },
+                                _ -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            init_actions_literals_loop(class_count, classes, choices, choice_meta, ws, class_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine wire_action_children_loop(
+    class_index: u64,
+    class_bit: u64,
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choice_meta: @[PlacementChoiceMeta],
+    child_edges: @[u32],
+    children_start: u64,
+    children_len: u64,
+    ws: @mutable PlacementWorkspace,
+    offset: u64
+)
+    requires class_index < 64u64 && class_count <= 64u64 && class_count <= classes.length
+    requires offset <= children_len
+    terminates by children_len - offset
+{
+    transition offset < children_len {
+        true -> {
+            let pos: u64 = index_in_bounds(children_start, offset, child_edges.length);
+            match pos < child_edges.length {
+                true -> {
+                    let child: u64 = child_edges[pos] as u64;
+                    match child < class_count && child < 64u64 {
+                        true -> {
+                            let child_in: InputCutoff = plan_input_cutoff(class_count, classes, choice_meta, @ws.plan_has[..], @ws.plan_choice[..], child);
+                            match !child_in.found {
+                                true -> {
+                                    ws.dependencies[class_index] = ws.dependencies[class_index] | bit_for_class(child);
+                                },
+                                _ ->
+                                    match !ws.first_has[child] {
+                                        true -> {
+                                            ws.readers[child] = ws.readers[child] | class_bit;
+                                        },
+                                        _ -> {}
+                                    }
+                            };
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            wire_action_children_loop(class_index, class_bit, class_count, classes, choice_meta, child_edges, children_start, children_len, ws, offset + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine record_optional_reads_loop(
+    consumer: u64,
+    dep_mask: u64,
+    ws: @mutable PlacementWorkspace,
+    source: u64
+)
+    requires consumer < 64u64 && source <= 64u64
+    terminates by 64u64 - source
+{
+    transition source < 64u64 {
+        true -> {
+            match (dep_mask & bit_for_class(source)) != 0u64 && ws.literal_has[source] && ws.optional_len < PLACEMENT_MAX_OPTIONAL_READS {
+                true -> {
+                    ws.optional_consumer[ws.optional_len] = consumer;
+                    ws.optional_source[ws.optional_len] = source;
+                    ws.optional_len = ws.optional_len + 1u64;
+                },
+                _ -> {}
+            };
+            record_optional_reads_loop(consumer, dep_mask, ws, source + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine mark_threatened_sources_loop(
+    class_index: u64,
+    position: u64,
+    class_vec: bool,
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choice_meta: @[PlacementChoiceMeta],
+    ws: @mutable PlacementWorkspace,
+    source: u64
+)
+    requires class_index < 64u64 && class_count <= 64u64 && class_count <= classes.length
+    requires source <= class_count
+    terminates by class_count - source
+{
+    transition source < class_count {
+        true -> {
+            match class_is_vector(ws.vectors_mask, source) == class_vec {
+                true -> {
+                    let src_in: InputCutoff = plan_input_cutoff(class_count, classes, choice_meta, @ws.plan_has[..], @ws.plan_choice[..], source);
+                    let has_limit: bool = src_in.found || ws.literal_has[source];
+                    let limit_val: u64 = match src_in.found {
+                        true -> src_in.cutoff,
+                        _ -> ws.literal_cutoff[source]
+                    };
+                    match has_limit && limit_val <= position {
+                        true -> {
+                            let sbit: u64 = bit_for_class(source);
+                            ws.threatened[class_index] = ws.threatened[class_index] | sbit;
+                            ws.candidates_mask = ws.candidates_mask | sbit;
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            mark_threatened_sources_loop(class_index, position, class_vec, class_count, classes, choice_meta, ws, source + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine init_actions_classes_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    choice_meta: @[PlacementChoiceMeta],
+    child_edges: @[u32],
+    ws: @mutable PlacementWorkspace,
+    class_index: u64
+)
+    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
+    requires class_index <= class_count
+    terminates by class_count - class_index
+{
+    transition class_index < class_count {
+        true -> {
+            match ws.plan_has[class_index] {
+                true -> {
+                    let bit: u64 = bit_for_class(class_index);
+                    let self_in: InputCutoff = plan_input_cutoff(class_count, classes, choice_meta, @ws.plan_has[..], @ws.plan_choice[..], class_index);
+                    let skip_unrooted_input: bool = match self_in.found {
+                        true -> {
+                            ws.inputs_mask = ws.inputs_mask | bit;
+                            match !ws.first_has[class_index] {
+                                true -> true,
+                                _ -> {
+                                    ws.readers[class_index] = bit;
+                                    false
+                                }
+                            }
+                        },
+                        _ -> false
+                    };
+                    match skip_unrooted_input {
+                        true -> {},
+                        _ -> {
+                            ws.pending_mask = ws.pending_mask | bit;
+                            let span: |bo|::OracleClassSpan = classes[class_index];
+                            let chosen: u64 = ws.plan_choice[class_index];
+                            let pos: u64 = index_in_bounds(span.choices_start as u64, chosen, choices.length);
+                            match chosen < (span.choices_len as u64) && pos < choices.length {
+                                true -> {
+                                    let ch: |bo|::OracleChoice = choices[pos];
+                                    wire_action_children_loop(
+                                        class_index,
+                                        bit,
+                                        class_count,
+                                        classes,
+                                        choice_meta,
+                                        child_edges,
+                                        ch.children_start as u64,
+                                        ch.children_len as u64,
+                                        ws,
+                                        0u64
+                                    );
+                                },
+                                _ -> {}
+                            };
+                            let dep_mask: u64 = ws.dependencies[class_index];
+                            record_optional_reads_loop(class_index, dep_mask, ws, 0u64);
+                            match ws.first_has[class_index] {
+                                true -> {
+                                    ws.candidates_mask = ws.candidates_mask | bit;
+                                    mark_threatened_sources_loop(
+                                        class_index,
+                                        ws.first_pos[class_index],
+                                        class_is_vector(ws.vectors_mask, class_index),
+                                        class_count,
+                                        classes,
+                                        choice_meta,
+                                        ws,
+                                        0u64
+                                    );
+                                },
+                                _ -> {}
+                            };
+                        }
+                    };
+                },
+                _ -> {}
+            };
+            init_actions_classes_loop(class_count, classes, choices, choice_meta, child_edges, ws, class_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine actions_build(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    choice_meta: @[PlacementChoiceMeta],
+    child_edges: @[u32],
+    ws: @mutable PlacementWorkspace
+)
+    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
+{
+    ws.pending_mask = 0u64;
+    ws.inputs_mask = 0u64;
+    ws.candidates_mask = 0u64;
+    ws.optional_len = 0u64;
+    clear_actions_loop(ws, 0u64);
+    init_actions_literals_loop(class_count, classes, choices, choice_meta, ws, 0u64);
+    init_actions_classes_loop(class_count, classes, choices, choice_meta, child_edges, ws, 0u64);
+}
+
+machine actions_next_reads_loop(
+    opt_len: u64,
+    ws: @mutable PlacementWorkspace,
+    opt_idx: u64
+) -> bool
+    requires opt_len <= PLACEMENT_MAX_OPTIONAL_READS && opt_idx <= opt_len
+    terminates by opt_len - opt_idx
+{
+    transition opt_idx < opt_len {
+        true -> {
+            let consumer: u64 = ws.optional_consumer[opt_idx];
+            let source: u64 = ws.optional_source[opt_idx];
+            match consumer < 64u64 && source < 64u64 {
+                true -> {
+                    let sbit: u64 = bit_for_class(source);
+                    let cbit: u64 = bit_for_class(consumer);
+                    ws.dependencies[consumer] = ws.dependencies[consumer] ^ sbit;
+                    ws.readers[source] = ws.readers[source] ^ cbit;
+                    match (ws.readers[source] & cbit) != 0u64 {
+                        true -> true,
+                        _ -> actions_next_reads_loop(opt_len, ws, opt_idx + 1u64)
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine restore_optional_reads_loop(
+    opt_len: u64,
+    ws: @mutable PlacementWorkspace,
+    opt_idx: u64
+)
+    requires opt_len <= PLACEMENT_MAX_OPTIONAL_READS && opt_idx <= opt_len
+    terminates by opt_len - opt_idx
+{
+    transition opt_idx < opt_len {
+        true -> {
+            let consumer: u64 = ws.optional_consumer[opt_idx];
+            let source: u64 = ws.optional_source[opt_idx];
+            match consumer < 64u64 && source < 64u64 {
+                true -> {
+                    ws.dependencies[consumer] = ws.dependencies[consumer] | bit_for_class(source);
+                    ws.readers[source] = ws.readers[source] & (PLACEMENT_MAX_U64 ^ bit_for_class(consumer));
+                },
+                _ -> {}
+            };
+            restore_optional_reads_loop(opt_len, ws, opt_idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine threatened_all_clear_loop(
+    threat_mask: u64,
+    pending_other: u64,
+    readers: @[u64],
+    source: u64
+) -> bool
+    requires readers.length == 64u64 && source <= 64u64
+    terminates by 64u64 - source
+{
+    transition source < 64u64 {
+        true ->
+            match (threat_mask & bit_for_class(source)) != 0u64 {
+                true ->
+                    match (readers[source] & pending_other) != 0u64 {
+                        true -> false,
+                        _ -> threatened_all_clear_loop(threat_mask, pending_other, readers, source + 1u64)
+                    },
+                _ -> threatened_all_clear_loop(threat_mask, pending_other, readers, source + 1u64)
+            },
+        _ -> true
+    }
+}
+
+machine find_ready_action_loop(
+    pending: u64,
+    saved: u64,
+    unsaved_inputs_mask: u64,
+    dependencies: @[u64],
+    threatened: @[u64],
+    readers: @[u64],
+    class_index: u64
+) -> u64
+    requires dependencies.length == 64u64 && threatened.length == 64u64 && readers.length == 64u64 && class_index <= 64u64
+    terminates by 64u64 - class_index
+{
+    transition class_index < 64u64 {
+        true -> {
+            let bit: u64 = bit_for_class(class_index);
+            match (pending & bit) != 0u64 && (dependencies[class_index] & pending) == 0u64 {
+                true -> {
+                    let ok: bool = (saved & bit) != 0u64 || threatened_all_clear_loop(
+                        threatened[class_index] & unsaved_inputs_mask,
+                        pending & (PLACEMENT_MAX_U64 ^ bit),
+                        readers,
+                        0u64
+                    );
+                    match ok {
+                        true -> class_index,
+                        _ -> find_ready_action_loop(pending, saved, unsaved_inputs_mask, dependencies, threatened, readers, class_index + 1u64)
+                    }
+                },
+                _ -> find_ready_action_loop(pending, saved, unsaved_inputs_mask, dependencies, threatened, readers, class_index + 1u64)
+            }
+        },
+        _ -> 64u64
+    }
+}
+
+machine actions_order_loop(
+    pending: u64,
+    saved: u64,
+    unsaved_inputs_mask: u64,
+    ws: @mutable PlacementWorkspace,
+    steps_left: u64
+) -> bool
+    requires ws.scratch_order_len <= 64u64
+    terminates by steps_left
+{
+    transition pending != 0u64 && steps_left > 0u64 {
+        true -> {
+            let next_class: u64 = find_ready_action_loop(pending, saved, unsaved_inputs_mask, @ws.dependencies[..], @ws.threatened[..], @ws.readers[..], 0u64);
+            match next_class < 64u64 && ws.scratch_order_len < 64u64 {
+                true -> {
+                    ws.scratch_order[ws.scratch_order_len] = next_class;
+                    ws.scratch_order_len = ws.scratch_order_len + 1u64;
+                    actions_order_loop(pending & (PLACEMENT_MAX_U64 ^ bit_for_class(next_class)), saved, unsaved_inputs_mask, ws, steps_left - 1u64)
+                },
+                _ -> false
+            }
+        },
+        _ -> {
+            pending == 0u64
+        }
+    }
+}
+
+machine actions_order(
+    saved: u64,
+    ws: @mutable PlacementWorkspace
+) -> bool {
+    ws.scratch_order_len = 0u64;
+    let saved_inputs: u64 = saved & ws.inputs_mask;
+    let unsaved_inputs_mask: u64 = PLACEMENT_MAX_U64 ^ saved_inputs;
+    let init_pending: u64 = ws.pending_mask & unsaved_inputs_mask;
+    actions_order_loop(init_pending, saved, unsaved_inputs_mask, ws, 64u64)
+}
+
+machine collect_candidates_loop(
+    mask: u64,
+    candidates: @mutable [u64],
+    cand_len: @mutable u64,
+    class_index: u64
+)
+    requires candidates.length == 64u64 && class_index <= 64u64
+    terminates by 64u64 - class_index
+{
+    transition class_index < 64u64 {
+        true -> {
+            match (mask & bit_for_class(class_index)) != 0u64 && $cand_len < 64u64 {
+                true -> {
+                    candidates[$cand_len] = class_index;
+                    $cand_len = $cand_len + 1u64;
+                },
+                _ -> {}
+            };
+            collect_candidates_loop(mask, candidates, cand_len, class_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine cheapest_copy_price_loop(
+    candidates: @[u64],
+    cand_len: u64,
+    vectors_mask: u64,
+    copy: CopyBytes,
+    idx: u64,
+    has_min: bool,
+    min_price: u64
+) -> u64
+    requires candidates.length == 64u64 && cand_len <= 64u64 && idx <= cand_len
+    terminates by cand_len - idx
+{
+    transition idx < cand_len {
+        true -> {
+            let cls: u64 = candidates[idx];
+            let price_u64: u64 = match cls < 64u64 {
+                true -> {
+                    let cp: CopyPrice = copy_bytes_for_class(copy, class_is_vector(vectors_mask, cls));
+                    match cp.found {
+                        true -> cp.bytes as u64,
+                        _ -> 1u64
+                    }
+                },
+                _ -> 1u64
+            };
+            let next_min: u64 = match !has_min || price_u64 < min_price {
+                true -> price_u64,
+                _ -> min_price
+            };
+            cheapest_copy_price_loop(candidates, cand_len, vectors_mask, copy, idx + 1u64, true, next_min)
+        },
+        _ ->
+            match has_min {
+                true -> min_price,
+                _ -> 1u64
+            }
+    }
+}
+
+machine init_positions_loop(
+    positions: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires positions.length == 64u64 && count <= 64u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            positions[idx] = idx;
+            init_positions_loop(positions, count, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+data SavedPricing [copy] {
+    ok: bool;
+    saved_mask: u64;
+    premium: u64;
+}
+
+machine build_saved_pricing_loop(
+    positions: @[u64],
+    candidates: @[u64],
+    count: u64,
+    vectors_mask: u64,
+    copy: CopyBytes,
+    idx: u64,
+    mask: u64,
+    total: u64
+) -> SavedPricing
+    requires positions.length == 64u64 && candidates.length == 64u64 && count <= 64u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            let p: u64 = positions[idx];
+            match p < 64u64 {
+                true -> {
+                    let cls: u64 = candidates[p];
+                    match cls < 64u64 {
+                        true -> {
+                            let cp: CopyPrice = copy_bytes_for_class(copy, class_is_vector(vectors_mask, cls));
+                            match cp.found {
+                                true ->
+                                    build_saved_pricing_loop(
+                                        positions,
+                                        candidates,
+                                        count,
+                                        vectors_mask,
+                                        copy,
+                                        idx + 1u64,
+                                        mask | bit_for_class(cls),
+                                        sat_add_u64(total, cp.bytes as u64)
+                                    ),
+                                _ -> SavedPricing { ok: false, saved_mask: 0u64, premium: 0u64 }
+                            }
+                        },
+                        _ -> SavedPricing { ok: false, saved_mask: 0u64, premium: 0u64 }
+                    }
+                },
+                _ -> SavedPricing { ok: false, saved_mask: 0u64, premium: 0u64 }
+            }
+        },
+        _ -> SavedPricing { ok: true, saved_mask: mask, premium: total }
+    }
+}
+
+machine save_mask_to_cur_saved_loop(
+    saved_mask: u64,
+    ws: @mutable PlacementWorkspace,
+    class_index: u64
+)
+    requires class_index <= 64u64
+    terminates by 64u64 - class_index
+{
+    transition class_index < 64u64 {
+        true -> {
+            match (saved_mask & bit_for_class(class_index)) != 0u64 && ws.cur_saved_len < 64u64 {
+                true -> {
+                    ws.cur_saved[ws.cur_saved_len] = class_index;
+                    ws.cur_saved_len = ws.cur_saved_len + 1u64;
+                },
+                _ -> {}
+            };
+            save_mask_to_cur_saved_loop(saved_mask, ws, class_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine save_raw_reads_to_cur_loop(
+    class_count: u64,
+    ws: @mutable PlacementWorkspace,
+    class_index: u64
+)
+    requires class_count <= 64u64 && class_index <= class_count
+    terminates by class_count - class_index
+{
+    transition class_index < class_count {
+        true -> {
+            match ws.readers[class_index] != 0u64 && ws.literal_has[class_index] && ws.cur_raw_len < 64u64 {
+                true -> {
+                    ws.cur_raw_class[ws.cur_raw_len] = class_index;
+                    ws.cur_raw_source[ws.cur_raw_len] = ws.literal_source[class_index];
+                    ws.cur_raw_len = ws.cur_raw_len + 1u64;
+                },
+                _ -> {}
+            };
+            save_raw_reads_to_cur_loop(class_count, ws, class_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine copy_u64_slice_loop(
+    src: @[u64],
+    dst: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= src.length && count <= dst.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            dst[idx] = src[idx];
+            copy_u64_slice_loop(src, dst, count, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine copy_bool_slice_loop(
+    src: @[bool],
+    dst: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    requires count <= src.length && count <= dst.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            dst[idx] = src[idx];
+            copy_bool_slice_loop(src, dst, count, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine find_comb_pivot_loop(
+    positions: @[u64],
+    cand_len: u64,
+    count: u64,
+    rev_idx: u64
+) -> u64
+    requires positions.length == 64u64 && count <= cand_len && cand_len <= 64u64 && rev_idx <= count
+    terminates by rev_idx
+{
+    transition rev_idx > 0u64 {
+        true -> {
+            let idx: u64 = rev_idx - 1u64;
+            match positions[idx] < cand_len - count + idx {
+                true -> idx,
+                _ -> find_comb_pivot_loop(positions, cand_len, count, idx)
+            }
+        },
+        _ -> 64u64
+    }
+}
+
+machine fill_comb_tail_loop(
+    positions: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires positions.length == 64u64 && count <= 64u64 && idx > 0u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            let prev: u64 = positions[idx - 1u64];
+            match prev < 64u64 {
+                true -> {
+                    positions[idx] = prev + 1u64;
+                    fill_comb_tail_loop(positions, count, idx + 1u64)
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine try_reads_for_subset_loop(
+    class_count: u64,
+    opt_len: u64,
+    saved_mask: u64,
+    premium: u64,
+    floor_val: u64,
+    ceiling: @mutable u64,
+    remaining_budget: @mutable u64,
+    found_best: @mutable bool,
+    best_premium: @mutable u64,
+    hit_floor: @mutable bool,
+    ws: @mutable PlacementWorkspace,
+    steps_left: u64
+) -> u8
+    requires class_count <= 64u64 && opt_len <= PLACEMENT_MAX_OPTIONAL_READS
+    terminates by steps_left
+{
+    transition steps_left > 0u64 {
+        true ->
+            match $remaining_budget == 0u64 {
+                true -> PLACEMENT_ERR_UNPROVED,
+                _ -> {
+                    $remaining_budget = $remaining_budget - 1u64;
+                    match premium >= $ceiling {
+                        true -> PLACEMENT_NONE,
+                        _ ->
+                            match actions_order(saved_mask, ws) {
+                                true -> {
+                                    ws.cur_saved_len = 0u64;
+                                    save_mask_to_cur_saved_loop(saved_mask, ws, 0u64);
+                                    ws.cur_raw_len = 0u64;
+                                    save_raw_reads_to_cur_loop(class_count, ws, 0u64);
+                                    ws.cur_order_len = ws.scratch_order_len;
+                                    match ws.scratch_order_len <= 64u64 {
+                                        true -> {
+                                            copy_u64_slice_loop(@ws.scratch_order[..], @mutable ws.cur_order[..], ws.scratch_order_len, 0u64);
+                                        },
+                                        _ -> {}
+                                    };
+                                    $found_best = true;
+                                    $best_premium = premium;
+                                    match premium == floor_val {
+                                        true -> {
+                                            $hit_floor = true;
+                                            PLACEMENT_FOUND
+                                        },
+                                        _ -> {
+                                            $ceiling = premium;
+                                            restore_optional_reads_loop(opt_len, ws, 0u64);
+                                            PLACEMENT_FOUND
+                                        }
+                                    }
+                                },
+                                _ ->
+                                    match actions_next_reads_loop(opt_len, ws, 0u64) {
+                                        true ->
+                                            try_reads_for_subset_loop(
+                                                class_count,
+                                                opt_len,
+                                                saved_mask,
+                                                premium,
+                                                floor_val,
+                                                ceiling,
+                                                remaining_budget,
+                                                found_best,
+                                                best_premium,
+                                                hit_floor,
+                                                ws,
+                                                steps_left - 1u64
+                                            ),
+                                        _ -> PLACEMENT_NONE
+                                    }
+                            }
+                    }
+                }
+            },
+        _ -> PLACEMENT_ERR_UNPROVED
+    }
+}
+
+machine enumerate_combinations_loop(
+    class_count: u64,
+    opt_len: u64,
+    cand_len: u64,
+    count: u64,
+    copy: CopyBytes,
+    floor_val: u64,
+    ceiling: @mutable u64,
+    remaining_budget: @mutable u64,
+    found_best: @mutable bool,
+    best_premium: @mutable u64,
+    hit_floor: @mutable bool,
+    ws: @mutable PlacementWorkspace,
+    steps_left: u64
+) -> u8
+    requires class_count <= 64u64 && count <= cand_len && cand_len <= 64u64 && opt_len <= PLACEMENT_MAX_OPTIONAL_READS
+    terminates by steps_left
+{
+    transition steps_left > 0u64 {
+        true -> {
+            let sp: SavedPricing = build_saved_pricing_loop(@ws.positions[..], @ws.candidates[..], count, ws.vectors_mask, copy, 0u64, 0u64, 0u64);
+            match !sp.ok {
+                true -> PLACEMENT_ERR_UNPROVED,
+                _ -> {
+                    let read_status: u8 = try_reads_for_subset_loop(
+                        class_count,
+                        opt_len,
+                        sp.saved_mask,
+                        sp.premium,
+                        floor_val,
+                        ceiling,
+                        remaining_budget,
+                        found_best,
+                        best_premium,
+                        hit_floor,
+                        ws,
+                        PLACEMENT_MAX_STEPS
+                    );
+                    match read_status == PLACEMENT_ERR_UNPROVED {
+                        true -> PLACEMENT_ERR_UNPROVED,
+                        _ ->
+                            match $hit_floor {
+                                true -> PLACEMENT_FOUND,
+                                _ -> {
+                                    let pivot: u64 = find_comb_pivot_loop(@ws.positions[..], cand_len, count, count);
+                                    match pivot < count && pivot < 64u64 {
+                                        true -> {
+                                            let next_val: u64 = ws.positions[pivot];
+                                            match next_val < 64u64 {
+                                                true -> {
+                                                    ws.positions[pivot] = next_val + 1u64;
+                                                    fill_comb_tail_loop(@mutable ws.positions[..], count, pivot + 1u64);
+                                                    enumerate_combinations_loop(
+                                                        class_count,
+                                                        opt_len,
+                                                        cand_len,
+                                                        count,
+                                                        copy,
+                                                        floor_val,
+                                                        ceiling,
+                                                        remaining_budget,
+                                                        found_best,
+                                                        best_premium,
+                                                        hit_floor,
+                                                        ws,
+                                                        steps_left - 1u64
+                                                    )
+                                                },
+                                                _ -> PLACEMENT_NONE
+                                            }
+                                        },
+                                        _ -> PLACEMENT_NONE
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        },
+        _ -> PLACEMENT_ERR_UNPROVED
+    }
+}
+
+machine cheapest_cardinality_loop(
+    class_count: u64,
+    opt_len: u64,
+    cand_len: u64,
+    cheapest_copy: u64,
+    copy: CopyBytes,
+    ceiling: @mutable u64,
+    remaining_budget: @mutable u64,
+    found_best: @mutable bool,
+    best_premium: @mutable u64,
+    ws: @mutable PlacementWorkspace,
+    count: u64
+) -> u8
+    requires class_count <= 64u64 && cand_len <= 64u64 && count <= cand_len + 1u64 && opt_len <= PLACEMENT_MAX_OPTIONAL_READS
+    requires cheapest_copy <= 4294967295u64
+    terminates by cand_len + 1u64 - count
+{
+    transition count <= cand_len {
+        true -> {
+            let floor_val: u64 = count * cheapest_copy;
+            match floor_val >= $ceiling {
+                true -> PLACEMENT_NONE,
+                _ -> {
+                    init_positions_loop(@mutable ws.positions[..], count, 0u64);
+                    mutable hit_floor: bool = false;
+                    let comb_status: u8 = enumerate_combinations_loop(
+                        class_count,
+                        opt_len,
+                        cand_len,
+                        count,
+                        copy,
+                        floor_val,
+                        ceiling,
+                        remaining_budget,
+                        found_best,
+                        best_premium,
+                        @mutable hit_floor,
+                        ws,
+                        PLACEMENT_MAX_STEPS
+                    );
+                    match comb_status == PLACEMENT_ERR_UNPROVED {
+                        true -> PLACEMENT_ERR_UNPROVED,
+                        _ ->
+                            match hit_floor {
+                                true -> PLACEMENT_FOUND,
+                                _ ->
+                                    cheapest_cardinality_loop(
+                                        class_count,
+                                        opt_len,
+                                        cand_len,
+                                        cheapest_copy,
+                                        copy,
+                                        ceiling,
+                                        remaining_budget,
+                                        found_best,
+                                        best_premium,
+                                        ws,
+                                        count + 1u64
+                                    )
+                            }
+                    }
+                }
+            }
+        },
+        _ -> PLACEMENT_NONE
+    }
+}
+
+// Mirrors `cheapest` 1:1.
+machine placement_cheapest(
+    class_count: u64,
+    copy: CopyBytes,
+    ceiling_init: u64,
+    remaining_budget: @mutable u64,
+    ws: @mutable PlacementWorkspace
+) -> CheapestResult
+    requires class_count <= 64u64 && ws.optional_len <= PLACEMENT_MAX_OPTIONAL_READS
+{
+    let opt_len: u64 = ws.optional_len;
+    mutable cand_len: u64 = 0u64;
+    collect_candidates_loop(ws.candidates_mask, @mutable ws.candidates[..], @mutable cand_len, 0u64);
+    match cand_len <= 64u64 {
+        true -> {
+            let cheapest_copy: u64 = cheapest_copy_price_loop(@ws.candidates[..], cand_len, ws.vectors_mask, copy, 0u64, false, 1u64);
+            match cheapest_copy <= 4294967295u64 {
+                true -> {
+                    mutable ceiling: u64 = ceiling_init;
+                    mutable found_best: bool = false;
+                    mutable best_premium: u64 = 0u64;
+                    let st: u8 = cheapest_cardinality_loop(
+                        class_count,
+                        opt_len,
+                        cand_len,
+                        cheapest_copy,
+                        copy,
+                        @mutable ceiling,
+                        remaining_budget,
+                        @mutable found_best,
+                        @mutable best_premium,
+                        ws,
+                        0u64
+                    );
+                    match st == PLACEMENT_ERR_UNPROVED {
+                        true -> CheapestResult { status: PLACEMENT_ERR_UNPROVED, found: false, premium: 0u64 },
+                        _ -> CheapestResult {
+                                status: PLACEMENT_FOUND,
+                                found: found_best,
+                                premium: best_premium
+                            }
+                    }
+                },
+                _ -> CheapestResult { status: PLACEMENT_ERR_UNPROVED, found: false, premium: 0u64 }
+            }
+        },
+        _ -> CheapestResult { status: PLACEMENT_ERR_UNPROVED, found: false, premium: 0u64 }
+    }
+}
+
+machine init_check_state_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choice_meta: @[PlacementChoiceMeta],
+    plan_has: @[bool],
+    plan_choice: @[u64],
+    chk_written: @mutable [bool],
+    chk_saved: @mutable [bool],
+    chk_raw_has: @mutable [bool],
+    chk_raw_cutoff: @mutable [u64],
+    class_index: u64
+)
+    requires class_count <= 64u64 && class_count <= classes.length && class_count <= plan_has.length && class_count <= plan_choice.length
+    requires chk_written.length == 64u64 && chk_saved.length == 64u64 && chk_raw_has.length == 64u64 && chk_raw_cutoff.length == 64u64
+    requires class_index <= class_count
+    terminates by class_count - class_index
+{
+    transition class_index < class_count {
+        true -> {
+            chk_written[class_index] = false;
+            chk_saved[class_index] = false;
+            let inp: InputCutoff = plan_input_cutoff(class_count, classes, choice_meta, plan_has, plan_choice, class_index);
+            chk_raw_has[class_index] = inp.found;
+            chk_raw_cutoff[class_index] = inp.cutoff;
+            init_check_state_loop(
+                class_count,
+                classes,
+                choice_meta,
+                plan_has,
+                plan_choice,
+                chk_written,
+                chk_saved,
+                chk_raw_has,
+                chk_raw_cutoff,
+                class_index + 1u64
+            )
+        },
+        _ -> {}
+    }
+}
+
+machine check_raw_entries_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    choice_meta: @[PlacementChoiceMeta],
+    plan_has: @[bool],
+    plan_choice: @[u64],
+    first_has: @[bool],
+    raw_class: @[u64],
+    raw_source: @[u64],
+    raw_len: u64,
+    chk_raw_has: @mutable [bool],
+    chk_raw_cutoff: @mutable [u64],
+    idx: u64
+) -> bool
+    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
+    requires class_count <= plan_has.length && class_count <= plan_choice.length && first_has.length == 64u64
+    requires chk_raw_has.length == 64u64 && chk_raw_cutoff.length == 64u64
+    requires raw_len <= raw_class.length && raw_len <= raw_source.length && idx <= raw_len
+    terminates by raw_len - idx
+{
+    transition idx < raw_len {
+        true -> {
+            let cls: u64 = raw_class[idx];
+            let src: u64 = raw_source[idx];
+            match cls < class_count && cls < 64u64 && cls < classes.length && cls < plan_has.length && cls < plan_choice.length && plan_has[cls]
+                    && first_has[cls] && !chk_raw_has[cls] {
+                true -> {
+                    let span: |bo|::OracleClassSpan = classes[cls];
+                    let cstart: u64 = span.choices_start as u64;
+                    let clen: u64 = span.choices_len as u64;
+                    let chosen: u64 = plan_choice[cls];
+                    let lit_pos: u64 = index_in_bounds(cstart, chosen, choices.length);
+                    let src_pos: u64 = index_in_bounds(cstart, src, choices.length);
+                    match chosen < clen && src < clen && lit_pos < choices.length && src_pos < choices.length {
+                        true -> {
+                            let lit_ch: |bo|::OracleChoice = choices[lit_pos];
+                            let lit_meta: PlacementChoiceMeta = choice_meta[lit_pos];
+                            let src_meta: PlacementChoiceMeta = choice_meta[src_pos];
+                            match lit_meta.is_const && lit_ch.children_len == 0u32 && src_meta.is_scalar_input && src_meta.has_cutoff {
+                                true -> {
+                                    chk_raw_has[cls] = true;
+                                    chk_raw_cutoff[cls] = src_meta.cutoff;
+                                    check_raw_entries_loop(
+                                        class_count,
+                                        classes,
+                                        choices,
+                                        choice_meta,
+                                        plan_has,
+                                        plan_choice,
+                                        first_has,
+                                        raw_class,
+                                        raw_source,
+                                        raw_len,
+                                        chk_raw_has,
+                                        chk_raw_cutoff,
+                                        idx + 1u64
+                                    )
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine check_saved_entries_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choice_meta: @[PlacementChoiceMeta],
+    copy: CopyBytes,
+    vectors_mask: u64,
+    first_has: @[bool],
+    plan_has: @[bool],
+    plan_choice: @[u64],
+    saved_list: @[u64],
+    saved_len: u64,
+    actual_bytes: @mutable u64,
+    chk_saved: @mutable [bool],
+    chk_written: @mutable [bool],
+    idx: u64
+) -> bool
+    requires class_count <= 64u64 && class_count <= classes.length && class_count <= plan_has.length && class_count <= plan_choice.length
+    requires first_has.length == 64u64 && chk_saved.length == 64u64 && chk_written.length == 64u64
+    requires saved_len <= saved_list.length && idx <= saved_len
+    terminates by saved_len - idx
+{
+    transition idx < saved_len {
+        true -> {
+            let cls: u64 = saved_list[idx];
+            match cls < class_count && cls < 64u64 && cls < plan_has.length && plan_has[cls] && !chk_saved[cls] {
+                true -> {
+                    chk_saved[cls] = true;
+                    let cp: CopyPrice = copy_bytes_for_class(copy, class_is_vector(vectors_mask, cls));
+                    match !cp.found {
+                        true -> false,
+                        _ -> {
+                            $actual_bytes = sat_add_u64($actual_bytes, cp.bytes as u64);
+                            let inp: InputCutoff = plan_input_cutoff(class_count, classes, choice_meta, plan_has, plan_choice, cls);
+                            match inp.found {
+                                true -> {
+                                    chk_written[cls] = true;
+                                    check_saved_entries_loop(
+                                        class_count,
+                                        classes,
+                                        choice_meta,
+                                        copy,
+                                        vectors_mask,
+                                        first_has,
+                                        plan_has,
+                                        plan_choice,
+                                        saved_list,
+                                        saved_len,
+                                        actual_bytes,
+                                        chk_saved,
+                                        chk_written,
+                                        idx + 1u64
+                                    )
+                                },
+                                _ ->
+                                    match first_has[cls] {
+                                        true ->
+                                            check_saved_entries_loop(
+                                                class_count,
+                                                classes,
+                                                choice_meta,
+                                                copy,
+                                                vectors_mask,
+                                                first_has,
+                                                plan_has,
+                                                plan_choice,
+                                                saved_list,
+                                                saved_len,
+                                                actual_bytes,
+                                                chk_saved,
+                                                chk_written,
+                                                idx + 1u64
+                                            ),
+                                        _ -> false
+                                    }
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine check_children_live_loop(
+    child_edges: @[u32],
+    children_start: u64,
+    children_len: u64,
+    class_count: u64,
+    written: @[bool],
+    raw_has: @[bool],
+    offset: u64
+) -> bool
+    requires class_count <= 64u64 && written.length == 64u64 && raw_has.length == 64u64 && offset <= children_len
+    terminates by children_len - offset
+{
+    transition offset < children_len {
+        true -> {
+            let pos: u64 = index_in_bounds(children_start, offset, child_edges.length);
+            match pos < child_edges.length {
+                true -> {
+                    let src: u64 = child_edges[pos] as u64;
+                    match src < class_count && src < 64u64 && (written[src] || raw_has[src]) {
+                        true -> check_children_live_loop(child_edges, children_start, children_len, class_count, written, raw_has, offset + 1u64),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine kill_threatened_raw_loop(
+    class_count: u64,
+    writer_is_vec: bool,
+    position: u64,
+    vectors_mask: u64,
+    raw_has: @mutable [bool],
+    raw_cutoff: @[u64],
+    source: u64
+)
+    requires class_count <= 64u64 && raw_has.length == 64u64 && raw_cutoff.length == 64u64 && source <= class_count
+    terminates by class_count - source
+{
+    transition source < class_count {
+        true -> {
+            match class_is_vector(vectors_mask, source) == writer_is_vec && raw_has[source] && raw_cutoff[source] <= position {
+                true -> {
+                    raw_has[source] = false;
+                },
+                _ -> {}
+            };
+            kill_threatened_raw_loop(class_count, writer_is_vec, position, vectors_mask, raw_has, raw_cutoff, source + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine check_replay_order_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    choice_meta: @[PlacementChoiceMeta],
+    child_edges: @[u32],
+    vectors_mask: u64,
+    first_has: @[bool],
+    first_pos: @[u64],
+    plan_has: @[bool],
+    plan_choice: @[u64],
+    order_list: @[u64],
+    order_len: u64,
+    chk_written: @mutable [bool],
+    chk_saved: @[bool],
+    chk_raw_has: @mutable [bool],
+    chk_raw_cutoff: @[u64],
+    idx: u64
+) -> bool
+    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
+    requires class_count <= plan_has.length && class_count <= plan_choice.length
+    requires first_has.length == 64u64 && first_pos.length == 64u64
+    requires chk_written.length == 64u64 && chk_saved.length == 64u64 && chk_raw_has.length == 64u64 && chk_raw_cutoff.length == 64u64
+    requires order_len <= order_list.length && idx <= order_len
+    terminates by order_len - idx
+{
+    transition idx < order_len {
+        true -> {
+            let cls: u64 = order_list[idx];
+            match cls < class_count && cls < 64u64 && cls < classes.length && cls < plan_has.length && cls < plan_choice.length && plan_has[cls]
+                    && !chk_written[cls] {
+                true -> {
+                    let inp: InputCutoff = plan_input_cutoff(class_count, classes, choice_meta, plan_has, plan_choice, cls);
+                    let step_ok: bool = match inp.found {
+                        true -> chk_raw_has[cls] && first_has[cls],
+                        _ -> {
+                            let span: |bo|::OracleClassSpan = classes[cls];
+                            let chosen: u64 = plan_choice[cls];
+                            let pos: u64 = index_in_bounds(span.choices_start as u64, chosen, choices.length);
+                            match chosen < (span.choices_len as u64) && pos < choices.length {
+                                true -> {
+                                    let ch: |bo|::OracleChoice = choices[pos];
+                                    check_children_live_loop(
+                                        child_edges,
+                                        ch.children_start as u64,
+                                        ch.children_len as u64,
+                                        class_count,
+                                        chk_written,
+                                        chk_raw_has,
+                                        0u64
+                                    )
+                                },
+                                _ -> false
+                            }
+                        }
+                    };
+                    match !step_ok {
+                        true -> false,
+                        _ -> {
+                            chk_written[cls] = true;
+                            match !chk_saved[cls] && first_has[cls] {
+                                true -> {
+                                    kill_threatened_raw_loop(
+                                        class_count,
+                                        class_is_vector(vectors_mask, cls),
+                                        first_pos[cls],
+                                        vectors_mask,
+                                        chk_raw_has,
+                                        chk_raw_cutoff,
+                                        0u64
+                                    );
+                                },
+                                _ -> {}
+                            };
+                            check_replay_order_loop(
+                                class_count,
+                                classes,
+                                choices,
+                                choice_meta,
+                                child_edges,
+                                vectors_mask,
+                                first_has,
+                                first_pos,
+                                plan_has,
+                                plan_choice,
+                                order_list,
+                                order_len,
+                                chk_written,
+                                chk_saved,
+                                chk_raw_has,
+                                chk_raw_cutoff,
+                                idx + 1u64
+                            )
+                        }
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine check_all_covered_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choice_meta: @[PlacementChoiceMeta],
+    first_has: @[bool],
+    plan_has: @[bool],
+    plan_choice: @[u64],
+    chk_written: @[bool],
+    class_index: u64
+) -> bool
+    requires class_count <= 64u64 && class_count <= classes.length && class_count <= plan_has.length && class_count <= plan_choice.length
+    requires first_has.length == 64u64 && chk_written.length == 64u64 && class_index <= class_count
+    terminates by class_count - class_index
+{
+    transition class_index < class_count {
+        true -> {
+            let ok: bool = match !plan_has[class_index] || chk_written[class_index] {
+                true -> true,
+                _ -> {
+                    let inp: InputCutoff = plan_input_cutoff(class_count, classes, choice_meta, plan_has, plan_choice, class_index);
+                    inp.found && !first_has[class_index]
+                }
+            };
+            match ok {
+                true -> check_all_covered_loop(class_count, classes, choice_meta, first_has, plan_has, plan_choice, chk_written, class_index + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine check_placement_slices(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    choice_meta: @[PlacementChoiceMeta],
+    child_edges: @[u32],
+    roots: @[u32],
+    copy: CopyBytes,
+    answer_bytes: u64,
+    vectors_mask: u64,
+    first_has: @[bool],
+    first_pos: @[u64],
+    plan_has: @[bool],
+    plan_choice: @[u64],
+    saved_list: @[u64],
+    saved_len: u64,
+    raw_class: @[u64],
+    raw_source: @[u64],
+    raw_len: u64,
+    order_list: @[u64],
+    order_len: u64,
+    chk_written: @mutable [bool],
+    chk_saved: @mutable [bool],
+    chk_raw_has: @mutable [bool],
+    chk_raw_cutoff: @mutable [u64],
+    oracle_ws: @mutable |bo|::OracleWorkspace
+) -> bool
+    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
+    requires first_has.length == 64u64 && first_pos.length == 64u64
+    requires plan_has.length == class_count && plan_choice.length == class_count
+    requires saved_len <= saved_list.length && raw_len <= raw_class.length && raw_len <= raw_source.length && order_len <= order_list.length
+    requires chk_written.length == 64u64 && chk_saved.length == 64u64 && chk_raw_has.length == 64u64 && chk_raw_cutoff.length == 64u64
+{
+    let ver: |bo|::OracleOutcome = |bo|::oracle_verify(class_count, classes, choices, child_edges, roots, plan_has, plan_choice, oracle_ws);
+    match ver.status != |bo|::ORACLE_OK {
+        true -> false,
+        _ -> {
+            mutable actual_bytes: u64 = ver.bytes;
+            init_check_state_loop(class_count, classes, choice_meta, plan_has, plan_choice, chk_written, chk_saved, chk_raw_has, chk_raw_cutoff, 0u64);
+            match !check_raw_entries_loop(
+                    class_count,
+                    classes,
+                    choices,
+                    choice_meta,
+                    plan_has,
+                    plan_choice,
+                    first_has,
+                    raw_class,
+                    raw_source,
+                    raw_len,
+                    chk_raw_has,
+                    chk_raw_cutoff,
+                    0u64
+                ) {
+                true -> false,
+                _ ->
+                    match !check_saved_entries_loop(
+                            class_count,
+                            classes,
+                            choice_meta,
+                            copy,
+                            vectors_mask,
+                            first_has,
+                            plan_has,
+                            plan_choice,
+                            saved_list,
+                            saved_len,
+                            @mutable actual_bytes,
+                            chk_saved,
+                            chk_written,
+                            0u64
+                        ) {
+                        true -> false,
+                        _ ->
+                            match actual_bytes != answer_bytes {
+                                true -> false,
+                                _ ->
+                                    match !check_replay_order_loop(
+                                            class_count,
+                                            classes,
+                                            choices,
+                                            choice_meta,
+                                            child_edges,
+                                            vectors_mask,
+                                            first_has,
+                                            first_pos,
+                                            plan_has,
+                                            plan_choice,
+                                            order_list,
+                                            order_len,
+                                            chk_written,
+                                            chk_saved,
+                                            chk_raw_has,
+                                            chk_raw_cutoff,
+                                            0u64
+                                        ) {
+                                        true -> false,
+                                        _ -> check_all_covered_loop(class_count, classes, choice_meta, first_has, plan_has, plan_choice, chk_written, 0u64)
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `check` 1:1 (assumes `lifetimes_build` already populated `ws.vectors_mask`/`ws.first_*`).
+public machine placement_check(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    choice_meta: @[PlacementChoiceMeta],
+    child_edges: @[u32],
+    roots: @[u32],
+    copy: CopyBytes,
+    answer_bytes: u64,
+    plan_has: @[bool],
+    plan_choice: @[u64],
+    saved_list: @[u64],
+    saved_len: u64,
+    raw_class: @[u64],
+    raw_source: @[u64],
+    raw_len: u64,
+    order_list: @[u64],
+    order_len: u64,
+    ws: @mutable PlacementWorkspace
+) -> bool {
+    match class_count > PLACEMENT_MAX_CLASSES || class_count > classes.length || choices.length != choice_meta.length {
+        true -> false,
+        _ ->
+            match plan_has.length != class_count || plan_choice.length != class_count {
+                true -> false,
+                _ ->
+                    match saved_len > saved_list.length || raw_len > raw_class.length || raw_len > raw_source.length || order_len > order_list.length {
+                        true -> false,
+                        _ ->
+                            check_placement_slices(
+                                class_count,
+                                classes,
+                                choices,
+                                choice_meta,
+                                child_edges,
+                                roots,
+                                copy,
+                                answer_bytes,
+                                ws.vectors_mask,
+                                @ws.first_has[..],
+                                @ws.first_pos[..],
+                                plan_has,
+                                plan_choice,
+                                saved_list,
+                                saved_len,
+                                raw_class,
+                                raw_source,
+                                raw_len,
+                                order_list,
+                                order_len,
+                                @mutable ws.chk_written[..],
+                                @mutable ws.chk_saved[..],
+                                @mutable ws.chk_raw_has[..],
+                                @mutable ws.chk_raw_cutoff[..],
+                                @mutable ws.oracle_ws
+                            )
+                    }
+            }
+    }
+}
+
+// ---------- Branch-and-bound search over DAG covers (mirrors `byte_oracle::search`) ----------
+
+machine init_search_arrays_loop(
+    ws: @mutable PlacementWorkspace,
+    idx: u64
+)
+    requires idx <= 64u64
+    terminates by 64u64 - idx
+{
+    transition idx < 64u64 {
+        true -> {
+            ws.minimum_cost[idx] = 0u32;
+            ws.reached[idx] = false;
+            ws.incoming[idx] = 0u64;
+            ws.demanded[idx] = false;
+            ws.plan_has[idx] = false;
+            ws.plan_choice[idx] = 0u64;
+            ws.best_plan_has[idx] = false;
+            ws.best_plan_choice[idx] = 0u64;
+            init_search_arrays_loop(ws, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine push_roots_bfs_loop(
+    roots: @[u32],
+    bfs_pending: @mutable [u64],
+    bfs_len: @mutable u64,
+    idx: u64
+) -> bool
+    requires bfs_pending.length == 256u64 && idx <= roots.length
+    terminates by roots.length - idx
+{
+    transition idx < roots.length {
+        true ->
+            match $bfs_len < 256u64 {
+                true -> {
+                    bfs_pending[$bfs_len] = roots[idx] as u64;
+                    $bfs_len = $bfs_len + 1u64;
+                    push_roots_bfs_loop(roots, bfs_pending, bfs_len, idx + 1u64)
+                },
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine scan_choice_children_bfs_loop(
+    child_edges: @[u32],
+    children_start: u64,
+    children_len: u64,
+    class_count: u64,
+    incoming: @mutable [u64],
+    bfs_pending: @mutable [u64],
+    bfs_len: @mutable u64,
+    offset: u64
+) -> bool
+    requires class_count <= 64u64 && incoming.length == 64u64 && bfs_pending.length == 256u64 && offset <= children_len
+    terminates by children_len - offset
+{
+    transition offset < children_len {
+        true -> {
+            let pos: u64 = index_in_bounds(children_start, offset, child_edges.length);
+            match pos < child_edges.length {
+                true -> {
+                    let child: u64 = child_edges[pos] as u64;
+                    match child < class_count && child < 64u64 && $bfs_len < 256u64 && incoming[child] < PLACEMENT_MAX_U64 {
+                        true -> {
+                            incoming[child] = incoming[child] + 1u64;
+                            bfs_pending[$bfs_len] = child;
+                            $bfs_len = $bfs_len + 1u64;
+                            scan_choice_children_bfs_loop(child_edges, children_start, children_len, class_count, incoming, bfs_pending, bfs_len, offset + 1u64)
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine scan_class_choices_bfs_loop(
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    cstart: u64,
+    clen: u64,
+    class_count: u64,
+    incoming: @mutable [u64],
+    bfs_pending: @mutable [u64],
+    bfs_len: @mutable u64,
+    min_bytes: @mutable u32,
+    offset: u64
+) -> bool
+    requires class_count <= 64u64 && incoming.length == 64u64 && bfs_pending.length == 256u64 && offset <= clen
+    terminates by clen - offset
+{
+    transition offset < clen {
+        true -> {
+            let pos: u64 = index_in_bounds(cstart, offset, choices.length);
+            match pos < choices.length {
+                true -> {
+                    let ch: |bo|::OracleChoice = choices[pos];
+                    match !ch.has_bytes {
+                        true -> false,
+                        _ -> {
+                            match ch.bytes < $min_bytes {
+                                true -> {
+                                    $min_bytes = ch.bytes;
+                                },
+                                _ -> {}
+                            };
+                            match scan_choice_children_bfs_loop(
+                                    child_edges,
+                                    ch.children_start as u64,
+                                    ch.children_len as u64,
+                                    class_count,
+                                    incoming,
+                                    bfs_pending,
+                                    bfs_len,
+                                    0u64
+                                ) {
+                                true ->
+                                    scan_class_choices_bfs_loop(
+                                        choices,
+                                        child_edges,
+                                        cstart,
+                                        clen,
+                                        class_count,
+                                        incoming,
+                                        bfs_pending,
+                                        bfs_len,
+                                        min_bytes,
+                                        offset + 1u64
+                                    ),
+                                _ -> false
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine collect_reachable_bfs_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    ws: @mutable PlacementWorkspace,
+    bfs_len: @mutable u64,
+    reached_count: @mutable u64,
+    steps_left: u64
+) -> bool
+    requires class_count <= 64u64 && class_count <= classes.length
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && $bfs_len > 0u64 && $bfs_len <= 256u64 {
+        true -> {
+            $bfs_len = $bfs_len - 1u64;
+            let cls: u64 = ws.bfs_pending[$bfs_len];
+            match cls < class_count && cls < 64u64 {
+                true ->
+                    match ws.reached[cls] {
+                        true -> collect_reachable_bfs_loop(class_count, classes, choices, child_edges, ws, bfs_len, reached_count, steps_left - 1u64),
+                        _ -> {
+                            ws.reached[cls] = true;
+                            match $reached_count < 64u64 {
+                                true -> {
+                                    $reached_count = $reached_count + 1u64;
+                                    let span: |bo|::OracleClassSpan = classes[cls];
+                                    let clen: u64 = span.choices_len as u64;
+                                    match clen == 0u64 {
+                                        true -> false,
+                                        _ -> {
+                                            mutable min_b: u32 = 4294967295u32;
+                                            match scan_class_choices_bfs_loop(
+                                                    choices,
+                                                    child_edges,
+                                                    span.choices_start as u64,
+                                                    clen,
+                                                    class_count,
+                                                    @mutable ws.incoming[..],
+                                                    @mutable ws.bfs_pending[..],
+                                                    bfs_len,
+                                                    @mutable min_b,
+                                                    0u64
+                                                ) {
+                                                true -> {
+                                                    ws.minimum_cost[cls] = min_b;
+                                                    collect_reachable_bfs_loop(
+                                                        class_count,
+                                                        classes,
+                                                        choices,
+                                                        child_edges,
+                                                        ws,
+                                                        bfs_len,
+                                                        reached_count,
+                                                        steps_left - 1u64
+                                                    )
+                                                },
+                                                _ -> false
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> false
+                            }
+                        }
+                    },
+                _ -> false
+            }
+        },
+        _ -> {
+            $bfs_len == 0u64
+        }
+    }
+}
+
+machine seed_zero_incoming_loop(
+    class_count: u64,
+    reached: @[bool],
+    incoming: @[u64],
+    bfs_pending: @mutable [u64],
+    bfs_len: @mutable u64,
+    cls: u64
+)
+    requires class_count <= 64u64 && reached.length == 64u64 && incoming.length == 64u64 && bfs_pending.length == 256u64 && cls <= class_count
+    terminates by class_count - cls
+{
+    transition cls < class_count {
+        true -> {
+            match reached[cls] && incoming[cls] == 0u64 && $bfs_len < 256u64 {
+                true -> {
+                    bfs_pending[$bfs_len] = cls;
+                    $bfs_len = $bfs_len + 1u64;
+                },
+                _ -> {}
+            };
+            seed_zero_incoming_loop(class_count, reached, incoming, bfs_pending, bfs_len, cls + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine dec_children_kahn_loop(
+    child_edges: @[u32],
+    children_start: u64,
+    children_len: u64,
+    class_count: u64,
+    incoming: @mutable [u64],
+    bfs_pending: @mutable [u64],
+    bfs_len: @mutable u64,
+    offset: u64
+)
+    requires class_count <= 64u64 && incoming.length == 64u64 && bfs_pending.length == 256u64 && offset <= children_len
+    terminates by children_len - offset
+{
+    transition offset < children_len {
+        true -> {
+            let pos: u64 = index_in_bounds(children_start, offset, child_edges.length);
+            match pos < child_edges.length {
+                true -> {
+                    let child: u64 = child_edges[pos] as u64;
+                    match child < class_count && child < 64u64 && incoming[child] > 0u64 {
+                        true -> {
+                            incoming[child] = incoming[child] - 1u64;
+                            match incoming[child] == 0u64 && $bfs_len < 256u64 {
+                                true -> {
+                                    bfs_pending[$bfs_len] = child;
+                                    $bfs_len = $bfs_len + 1u64;
+                                },
+                                _ -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            dec_children_kahn_loop(child_edges, children_start, children_len, class_count, incoming, bfs_pending, bfs_len, offset + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine dec_class_choices_kahn_loop(
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    cstart: u64,
+    clen: u64,
+    class_count: u64,
+    incoming: @mutable [u64],
+    bfs_pending: @mutable [u64],
+    bfs_len: @mutable u64,
+    offset: u64
+)
+    requires class_count <= 64u64 && incoming.length == 64u64 && bfs_pending.length == 256u64 && offset <= clen
+    terminates by clen - offset
+{
+    transition offset < clen {
+        true -> {
+            let pos: u64 = index_in_bounds(cstart, offset, choices.length);
+            match pos < choices.length {
+                true -> {
+                    let ch: |bo|::OracleChoice = choices[pos];
+                    dec_children_kahn_loop(child_edges, ch.children_start as u64, ch.children_len as u64, class_count, incoming, bfs_pending, bfs_len, 0u64);
+                },
+                _ -> {}
+            };
+            dec_class_choices_kahn_loop(choices, child_edges, cstart, clen, class_count, incoming, bfs_pending, bfs_len, offset + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine peel_kahn_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    ws: @mutable PlacementWorkspace,
+    bfs_len: @mutable u64,
+    peeled: @mutable u64,
+    steps_left: u64
+)
+    requires class_count <= 64u64 && class_count <= classes.length
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && $bfs_len > 0u64 && $bfs_len <= 256u64 {
+        true -> {
+            $bfs_len = $bfs_len - 1u64;
+            let cls: u64 = ws.bfs_pending[$bfs_len];
+            match cls < class_count && cls < 64u64 {
+                true -> {
+                    match $peeled < 64u64 {
+                        true -> {
+                            $peeled = $peeled + 1u64;
+                        },
+                        _ -> {}
+                    };
+                    let span: |bo|::OracleClassSpan = classes[cls];
+                    dec_class_choices_kahn_loop(
+                        choices,
+                        child_edges,
+                        span.choices_start as u64,
+                        span.choices_len as u64,
+                        class_count,
+                        @mutable ws.incoming[..],
+                        @mutable ws.bfs_pending[..],
+                        bfs_len,
+                        0u64
+                    );
+                },
+                _ -> {}
+            };
+            peel_kahn_loop(class_count, classes, choices, child_edges, ws, bfs_len, peeled, steps_left - 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine seed_initial_demands_loop(
+    roots: @[u32],
+    class_count: u64,
+    ws: @mutable PlacementWorkspace,
+    demand_len: @mutable u64,
+    init_lb: @mutable u64,
+    idx: u64
+) -> bool
+    requires class_count <= 64u64 && idx <= roots.length
+    terminates by roots.length - idx
+{
+    transition idx < roots.length {
+        true -> {
+            let r: u64 = roots[idx] as u64;
+            match r < class_count && r < 64u64 {
+                true -> {
+                    match !ws.demanded[r] && $demand_len < 64u64 {
+                        true -> {
+                            ws.demanded[r] = true;
+                            ws.demand_order[$demand_len] = r;
+                            $demand_len = $demand_len + 1u64;
+                            $init_lb = sat_add_u64($init_lb, ws.minimum_cost[r] as u64);
+                        },
+                        _ -> {}
+                    };
+                    seed_initial_demands_loop(roots, class_count, ws, demand_len, init_lb, idx + 1u64)
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine rollback_demands_loop(
+    ws: @mutable PlacementWorkspace,
+    demand_len: @mutable u64,
+    checkpoint: u64,
+    steps_left: u64
+)
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && $demand_len > checkpoint && $demand_len <= 64u64 {
+        true -> {
+            $demand_len = $demand_len - 1u64;
+            let cls: u64 = ws.demand_order[$demand_len];
+            match cls < 64u64 {
+                true -> {
+                    ws.demanded[cls] = false;
+                },
+                _ -> {}
+            };
+            rollback_demands_loop(ws, demand_len, checkpoint, steps_left - 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine push_choice_demands_loop(
+    child_edges: @[u32],
+    children_start: u64,
+    children_len: u64,
+    class_count: u64,
+    ws: @mutable PlacementWorkspace,
+    demand_len: @mutable u64,
+    lower_bound: @mutable u64,
+    offset: u64
+) -> bool
+    requires class_count <= 64u64 && offset <= children_len
+    terminates by children_len - offset
+{
+    transition offset < children_len {
+        true -> {
+            let pos: u64 = index_in_bounds(children_start, offset, child_edges.length);
+            match pos < child_edges.length {
+                true -> {
+                    let child: u64 = child_edges[pos] as u64;
+                    match child < class_count && child < 64u64 {
+                        true -> {
+                            match !ws.demanded[child] {
+                                true ->
+                                    match $demand_len < 64u64 {
+                                        true -> {
+                                            ws.demanded[child] = true;
+                                            ws.demand_order[$demand_len] = child;
+                                            $demand_len = $demand_len + 1u64;
+                                            $lower_bound = sat_add_u64($lower_bound, ws.minimum_cost[child] as u64);
+                                        },
+                                        _ -> {}
+                                    },
+                                _ -> {}
+                            };
+                            push_choice_demands_loop(child_edges, children_start, children_len, class_count, ws, demand_len, lower_bound, offset + 1u64)
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine commit_cur_as_best_placement(
+    class_count: u64,
+    ws: @mutable PlacementWorkspace
+)
+    requires class_count <= 64u64
+{
+    copy_bool_slice_loop(@ws.plan_has[..], @mutable ws.best_plan_has[..], class_count, 0u64);
+    copy_u64_slice_loop(@ws.plan_choice[..], @mutable ws.best_plan_choice[..], class_count, 0u64);
+    ws.best_saved_len = ws.cur_saved_len;
+    match ws.cur_saved_len <= 64u64 {
+        true -> {
+            copy_u64_slice_loop(@ws.cur_saved[..], @mutable ws.best_saved[..], ws.cur_saved_len, 0u64);
+        },
+        _ -> {}
+    };
+    ws.best_raw_len = ws.cur_raw_len;
+    match ws.cur_raw_len <= 64u64 {
+        true -> {
+            copy_u64_slice_loop(@ws.cur_raw_class[..], @mutable ws.best_raw_class[..], ws.cur_raw_len, 0u64);
+            copy_u64_slice_loop(@ws.cur_raw_source[..], @mutable ws.best_raw_source[..], ws.cur_raw_len, 0u64);
+        },
+        _ -> {}
+    };
+    ws.best_order_len = ws.cur_order_len;
+    match ws.cur_order_len <= 64u64 {
+        true -> {
+            copy_u64_slice_loop(@ws.cur_order[..], @mutable ws.best_order[..], ws.cur_order_len, 0u64);
+        },
+        _ -> {}
+    };
+}
+
+machine placement_search_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    choice_meta: @[PlacementChoiceMeta],
+    child_edges: @[u32],
+    roots: @[u32],
+    has_uncharged_filter: bool,
+    uncharged_classes: @[|bo|::OracleClassSpan],
+    uncharged_choices: @[|bo|::OracleChoice],
+    uncharged_child_edges: @[u32],
+    uncharged_min_bytes: u64,
+    copy: CopyBytes,
+    ws: @mutable PlacementWorkspace,
+    depth: @mutable u64,
+    demand_len: @mutable u64,
+    search_budget: @mutable u64,
+    placement_budget: @mutable u64,
+    best_found: @mutable bool,
+    best_bytes: @mutable u64,
+    steps_left: u64
+) -> u8
+    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && $depth <= 64u64 {
+        true -> {
+            let cur_depth: u64 = $depth;
+            let frame: SearchFrame = ws.frames[cur_depth];
+            match frame.lower_bound >= $best_bytes {
+                true ->
+                    match cur_depth == 0u64 {
+                        true -> PLACEMENT_NONE,
+                        _ -> {
+                            $depth = cur_depth - 1u64;
+                            let parent_cls: u64 = ws.demand_order[$depth];
+                            match parent_cls < 64u64 {
+                                true -> {
+                                    ws.plan_has[parent_cls] = false;
+                                },
+                                _ -> {}
+                            };
+                            let parent_ckpt: u64 = ws.frames[$depth].checkpoint;
+                            rollback_demands_loop(ws, demand_len, parent_ckpt, 64u64);
+                            placement_search_loop(
+                                class_count,
+                                classes,
+                                choices,
+                                choice_meta,
+                                child_edges,
+                                roots,
+                                has_uncharged_filter,
+                                uncharged_classes,
+                                uncharged_choices,
+                                uncharged_child_edges,
+                                uncharged_min_bytes,
+                                copy,
+                                ws,
+                                depth,
+                                demand_len,
+                                search_budget,
+                                placement_budget,
+                                best_found,
+                                best_bytes,
+                                steps_left - 1u64
+                            )
+                        }
+                    },
+                _ ->
+                    match cur_depth == $demand_len {
+                        true -> {
+                            // Leaf cover found: price with optional uncharged filter + `cheapest`.
+                            let filter_ok: bool = match has_uncharged_filter {
+                                true -> {
+                                    let uv: |bo|::OracleOutcome = |bo|::oracle_verify(
+                                        class_count,
+                                        uncharged_classes,
+                                        uncharged_choices,
+                                        uncharged_child_edges,
+                                        roots,
+                                        @ws.plan_has[0u64..class_count],
+                                        @ws.plan_choice[0u64..class_count],
+                                        @mutable ws.oracle_ws
+                                    );
+                                    uv.status == |bo|::ORACLE_OK && uv.bytes == uncharged_min_bytes
+                                },
+                                _ -> true
+                            };
+                            let leaf_err: u8 = match filter_ok {
+                                true -> {
+                                    actions_build(class_count, classes, choices, choice_meta, child_edges, ws);
+                                    match ws.optional_len <= PLACEMENT_MAX_OPTIONAL_READS {
+                                        true -> {
+                                            let rem_ceiling: u64 = $best_bytes - frame.lower_bound;
+                                            let ch_res: CheapestResult = placement_cheapest(class_count, copy, rem_ceiling, placement_budget, ws);
+                                            match ch_res.status == PLACEMENT_ERR_UNPROVED {
+                                                true -> PLACEMENT_ERR_UNPROVED,
+                                                _ -> {
+                                                    match ch_res.found {
+                                                        true -> {
+                                                            let total: u64 = sat_add_u64(frame.lower_bound, ch_res.premium);
+                                                            match total < $best_bytes {
+                                                                true -> {
+                                                                    $best_found = true;
+                                                                    $best_bytes = total;
+                                                                    commit_cur_as_best_placement(class_count, ws);
+                                                                },
+                                                                _ -> {}
+                                                            };
+                                                        },
+                                                        _ -> {}
+                                                    };
+                                                    PLACEMENT_NONE
+                                                }
+                                            }
+                                        },
+                                        _ -> PLACEMENT_ERR_UNPROVED
+                                    }
+                                },
+                                _ -> PLACEMENT_NONE
+                            };
+                            match leaf_err != PLACEMENT_NONE {
+                                true -> leaf_err,
+                                _ ->
+                                    match cur_depth == 0u64 {
+                                        true -> PLACEMENT_NONE,
+                                        _ -> {
+                                            $depth = cur_depth - 1u64;
+                                            let parent_cls: u64 = ws.demand_order[$depth];
+                                            match parent_cls < 64u64 {
+                                                true -> {
+                                                    ws.plan_has[parent_cls] = false;
+                                                },
+                                                _ -> {}
+                                            };
+                                            let parent_ckpt: u64 = ws.frames[$depth].checkpoint;
+                                            rollback_demands_loop(ws, demand_len, parent_ckpt, 64u64);
+                                            placement_search_loop(
+                                                class_count,
+                                                classes,
+                                                choices,
+                                                choice_meta,
+                                                child_edges,
+                                                roots,
+                                                has_uncharged_filter,
+                                                uncharged_classes,
+                                                uncharged_choices,
+                                                uncharged_child_edges,
+                                                uncharged_min_bytes,
+                                                copy,
+                                                ws,
+                                                depth,
+                                                demand_len,
+                                                search_budget,
+                                                placement_budget,
+                                                best_found,
+                                                best_bytes,
+                                                steps_left - 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                        },
+                        _ ->
+                            match cur_depth < 64u64 {
+                                true -> {
+                                    let cls: u64 = ws.demand_order[cur_depth];
+                                    match cls < class_count && cls < 64u64 {
+                                        true -> {
+                                            let span: |bo|::OracleClassSpan = classes[cls];
+                                            let cstart: u64 = span.choices_start as u64;
+                                            let clen: u64 = span.choices_len as u64;
+                                            match frame.next_choice < clen {
+                                                true ->
+                                                    match $search_budget == 0u64 {
+                                                        true -> PLACEMENT_ERR_ORACLE,
+                                                        _ -> {
+                                                            $search_budget = $search_budget - 1u64;
+                                                            let choice_idx: u64 = frame.next_choice;
+                                                            ws.frames[cur_depth] = SearchFrame {
+                                                                next_choice: choice_idx + 1u64,
+                                                                checkpoint: $demand_len,
+                                                                lower_bound: frame.lower_bound
+                                                            };
+                                                            let pos: u64 = index_in_bounds(cstart, choice_idx, choices.length);
+                                                            match pos < choices.length {
+                                                                true -> {
+                                                                    let ch: |bo|::OracleChoice = choices[pos];
+                                                                    let min_b: u64 = ws.minimum_cost[cls] as u64;
+                                                                    let extra: u64 = match (ch.bytes as u64) >= min_b {
+                                                                        true -> (ch.bytes as u64) - min_b,
+                                                                        _ -> 0u64
+                                                                    };
+                                                                    mutable next_lb: u64 = sat_add_u64(frame.lower_bound, extra);
+                                                                    let ckpt: u64 = $demand_len;
+                                                                    let pushed: bool = push_choice_demands_loop(
+                                                                        child_edges,
+                                                                        ch.children_start as u64,
+                                                                        ch.children_len as u64,
+                                                                        class_count,
+                                                                        ws,
+                                                                        demand_len,
+                                                                        @mutable next_lb,
+                                                                        0u64
+                                                                    );
+                                                                    match !pushed {
+                                                                        true -> PLACEMENT_ERR_ORACLE,
+                                                                        _ ->
+                                                                            match next_lb < $best_bytes {
+                                                                                true -> {
+                                                                                    ws.plan_has[cls] = true;
+                                                                                    ws.plan_choice[cls] = choice_idx;
+                                                                                    let next_depth: u64 = cur_depth + 1u64;
+                                                                                    ws.frames[next_depth] = SearchFrame {
+                                                                                        next_choice: 0u64,
+                                                                                        checkpoint: $demand_len,
+                                                                                        lower_bound: next_lb
+                                                                                    };
+                                                                                    $depth = next_depth;
+                                                                                    placement_search_loop(
+                                                                                        class_count,
+                                                                                        classes,
+                                                                                        choices,
+                                                                                        choice_meta,
+                                                                                        child_edges,
+                                                                                        roots,
+                                                                                        has_uncharged_filter,
+                                                                                        uncharged_classes,
+                                                                                        uncharged_choices,
+                                                                                        uncharged_child_edges,
+                                                                                        uncharged_min_bytes,
+                                                                                        copy,
+                                                                                        ws,
+                                                                                        depth,
+                                                                                        demand_len,
+                                                                                        search_budget,
+                                                                                        placement_budget,
+                                                                                        best_found,
+                                                                                        best_bytes,
+                                                                                        steps_left - 1u64
+                                                                                    )
+                                                                                },
+                                                                                _ -> {
+                                                                                    rollback_demands_loop(ws, demand_len, ckpt, 64u64);
+                                                                                    placement_search_loop(
+                                                                                        class_count,
+                                                                                        classes,
+                                                                                        choices,
+                                                                                        choice_meta,
+                                                                                        child_edges,
+                                                                                        roots,
+                                                                                        has_uncharged_filter,
+                                                                                        uncharged_classes,
+                                                                                        uncharged_choices,
+                                                                                        uncharged_child_edges,
+                                                                                        uncharged_min_bytes,
+                                                                                        copy,
+                                                                                        ws,
+                                                                                        depth,
+                                                                                        demand_len,
+                                                                                        search_budget,
+                                                                                        placement_budget,
+                                                                                        best_found,
+                                                                                        best_bytes,
+                                                                                        steps_left - 1u64
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    }
+                                                                },
+                                                                _ -> PLACEMENT_ERR_ORACLE
+                                                            }
+                                                        }
+                                                    },
+                                                _ ->
+                                                    match cur_depth == 0u64 {
+                                                        true -> PLACEMENT_NONE,
+                                                        _ -> {
+                                                            $depth = cur_depth - 1u64;
+                                                            let parent_cls: u64 = ws.demand_order[$depth];
+                                                            match parent_cls < 64u64 {
+                                                                true -> {
+                                                                    ws.plan_has[parent_cls] = false;
+                                                                },
+                                                                _ -> {}
+                                                            };
+                                                            let parent_ckpt: u64 = ws.frames[$depth].checkpoint;
+                                                            rollback_demands_loop(ws, demand_len, parent_ckpt, 64u64);
+                                                            placement_search_loop(
+                                                                class_count,
+                                                                classes,
+                                                                choices,
+                                                                choice_meta,
+                                                                child_edges,
+                                                                roots,
+                                                                has_uncharged_filter,
+                                                                uncharged_classes,
+                                                                uncharged_choices,
+                                                                uncharged_child_edges,
+                                                                uncharged_min_bytes,
+                                                                copy,
+                                                                ws,
+                                                                depth,
+                                                                demand_len,
+                                                                search_budget,
+                                                                placement_budget,
+                                                                best_found,
+                                                                best_bytes,
+                                                                steps_left - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                        },
+                                        _ -> PLACEMENT_ERR_ORACLE
+                                    }
+                                },
+                                _ -> PLACEMENT_ERR_ORACLE
+                            }
+                    }
+            }
+        },
+        _ -> PLACEMENT_ERR_ORACLE
+    }
+}
+
+machine run_placement_search(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    choice_meta: @[PlacementChoiceMeta],
+    child_edges: @[u32],
+    roots: @[u32],
+    has_uncharged_filter: bool,
+    uncharged_classes: @[|bo|::OracleClassSpan],
+    uncharged_choices: @[|bo|::OracleChoice],
+    uncharged_child_edges: @[u32],
+    uncharged_min_bytes: u64,
+    copy: CopyBytes,
+    original_bytes: u64,
+    search_limit: u64,
+    placement_limit: u64,
+    ws: @mutable PlacementWorkspace
+) -> PlacementOutcome
+    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
+{
+    init_search_arrays_loop(ws, 0u64);
+    mutable bfs_len: u64 = 0u64;
+    match !push_roots_bfs_loop(roots, @mutable ws.bfs_pending[..], @mutable bfs_len, 0u64) {
+        true -> PlacementOutcome {
+                status: PLACEMENT_ERR_ORACLE,
+                bytes: 0u64,
+                saved_count: 0u64,
+                raw_count: 0u64,
+                order_len: 0u64
+            },
+        _ -> {
+            mutable reached_count: u64 = 0u64;
+            match !collect_reachable_bfs_loop(class_count, classes, choices, child_edges, ws, @mutable bfs_len, @mutable reached_count, 2048u64) {
+                true -> PlacementOutcome {
+                        status: PLACEMENT_ERR_ORACLE,
+                        bytes: 0u64,
+                        saved_count: 0u64,
+                        raw_count: 0u64,
+                        order_len: 0u64
+                    },
+                _ -> {
+                    bfs_len = 0u64;
+                    seed_zero_incoming_loop(class_count, @ws.reached[..], @ws.incoming[..], @mutable ws.bfs_pending[..], @mutable bfs_len, 0u64);
+                    mutable peeled: u64 = 0u64;
+                    peel_kahn_loop(class_count, classes, choices, child_edges, ws, @mutable bfs_len, @mutable peeled, 2048u64);
+                    match peeled != reached_count {
+                        true -> PlacementOutcome {
+                                status: PLACEMENT_ERR_ORACLE,
+                                bytes: 0u64,
+                                saved_count: 0u64,
+                                raw_count: 0u64,
+                                order_len: 0u64
+                            },
+                        _ -> {
+                            mutable demand_len: u64 = 0u64;
+                            mutable init_lb: u64 = 0u64;
+                            match !seed_initial_demands_loop(roots, class_count, ws, @mutable demand_len, @mutable init_lb, 0u64) {
+                                true -> PlacementOutcome {
+                                        status: PLACEMENT_ERR_ORACLE,
+                                        bytes: 0u64,
+                                        saved_count: 0u64,
+                                        raw_count: 0u64,
+                                        order_len: 0u64
+                                    },
+                                _ -> {
+                                    ws.frames[0u64] = SearchFrame {
+                                        next_choice: 0u64,
+                                        checkpoint: demand_len,
+                                        lower_bound: init_lb
+                                    };
+                                    mutable depth: u64 = 0u64;
+                                    mutable search_budget: u64 = search_limit;
+                                    mutable placement_budget: u64 = placement_limit;
+                                    mutable best_found: bool = false;
+                                    mutable best_bytes: u64 = original_bytes;
+                                    let st: u8 = placement_search_loop(
+                                        class_count,
+                                        classes,
+                                        choices,
+                                        choice_meta,
+                                        child_edges,
+                                        roots,
+                                        has_uncharged_filter,
+                                        uncharged_classes,
+                                        uncharged_choices,
+                                        uncharged_child_edges,
+                                        uncharged_min_bytes,
+                                        copy,
+                                        ws,
+                                        @mutable depth,
+                                        @mutable demand_len,
+                                        @mutable search_budget,
+                                        @mutable placement_budget,
+                                        @mutable best_found,
+                                        @mutable best_bytes,
+                                        PLACEMENT_MAX_STEPS
+                                    );
+                                    match st != PLACEMENT_NONE {
+                                        true -> PlacementOutcome {
+                                                status: st,
+                                                bytes: 0u64,
+                                                saved_count: 0u64,
+                                                raw_count: 0u64,
+                                                order_len: 0u64
+                                            },
+                                        _ ->
+                                            match !best_found {
+                                                true ->
+                                                    PlacementOutcome {
+                                                        status: PLACEMENT_NONE,
+                                                        bytes: original_bytes,
+                                                        saved_count: 0u64,
+                                                        raw_count: 0u64,
+                                                        order_len: 0u64
+                                                    },
+                                                _ -> {
+                                                    let saved_len: u64 = ws.best_saved_len;
+                                                    let raw_len: u64 = ws.best_raw_len;
+                                                    let ord_len: u64 = ws.best_order_len;
+                                                    // Copy into scratch/cur slices to avoid aliasing `ws` during `placement_check`.
+                                                    match saved_len <= 64u64 && raw_len <= 64u64 && ord_len <= 64u64 {
+                                                        true -> {
+                                                            // Independent verification via `placement_check` on `ws.best_*`.
+                                                            let verified: bool = verify_best_in_workspace(
+                                                                class_count,
+                                                                classes,
+                                                                choices,
+                                                                choice_meta,
+                                                                child_edges,
+                                                                roots,
+                                                                copy,
+                                                                best_bytes,
+                                                                ws
+                                                            );
+                                                            match !verified {
+                                                                true ->
+                                                                    PlacementOutcome {
+                                                                        status: PLACEMENT_ERR_CHECK_FAILED,
+                                                                        bytes: 0u64,
+                                                                        saved_count: 0u64,
+                                                                        raw_count: 0u64,
+                                                                        order_len: 0u64
+                                                                    },
+                                                                _ ->
+                                                                    PlacementOutcome {
+                                                                        status: PLACEMENT_FOUND,
+                                                                        bytes: best_bytes,
+                                                                        saved_count: saved_len,
+                                                                        raw_count: raw_len,
+                                                                        order_len: ord_len
+                                                                    }
+                                                            }
+                                                        },
+                                                        _ ->
+                                                            PlacementOutcome {
+                                                                status: PLACEMENT_ERR_CHECK_FAILED,
+                                                                bytes: 0u64,
+                                                                saved_count: 0u64,
+                                                                raw_count: 0u64,
+                                                                order_len: 0u64
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_best_in_workspace(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    choice_meta: @[PlacementChoiceMeta],
+    child_edges: @[u32],
+    roots: @[u32],
+    copy: CopyBytes,
+    answer_bytes: u64,
+    ws: @mutable PlacementWorkspace
+) -> bool
+    requires class_count <= 64u64 && class_count <= classes.length && choices.length == choice_meta.length
+{
+    let saved_len: u64 = ws.best_saved_len;
+    let raw_len: u64 = ws.best_raw_len;
+    let ord_len: u64 = ws.best_order_len;
+    match saved_len <= 64u64 && raw_len <= 64u64 && ord_len <= 64u64 {
+        true ->
+            check_placement_slices(
+                class_count,
+                classes,
+                choices,
+                choice_meta,
+                child_edges,
+                roots,
+                copy,
+                answer_bytes,
+                ws.vectors_mask,
+                @ws.first_has[..],
+                @ws.first_pos[..],
+                @ws.best_plan_has[0u64..class_count],
+                @ws.best_plan_choice[0u64..class_count],
+                @ws.best_saved[..],
+                saved_len,
+                @ws.best_raw_class[..],
+                @ws.best_raw_source[..],
+                raw_len,
+                @ws.best_order[..],
+                ord_len,
+                @mutable ws.chk_written[..],
+                @mutable ws.chk_saved[..],
+                @mutable ws.chk_raw_has[..],
+                @mutable ws.chk_raw_cutoff[..],
+                @mutable ws.oracle_ws
+            ),
+        _ -> false
+    }
+}
+
+// Mirrors `minimum` 1:1.
+public machine placement_minimum(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    choice_meta: @[PlacementChoiceMeta],
+    child_edges: @[u32],
+    roots: @[u32],
+    relaxed_bytes: u64,
+    relaxed_has: @[bool],
+    relaxed_choice: @[u64],
+    copy: CopyBytes,
+    original_bytes: u64,
+    remaining_budget: u64,
+    ws: @mutable PlacementWorkspace
+) -> PlacementOutcome {
+    match !lifetimes_build(class_count, classes, choices, choice_meta, roots, ws) {
+        true -> PlacementOutcome {
+                status: PLACEMENT_ERR_UNPROVED,
+                bytes: 0u64,
+                saved_count: 0u64,
+                raw_count: 0u64,
+                order_len: 0u64
+            },
+        _ ->
+            match copy.scalar == 0u32 || class_count > PLACEMENT_MAX_CLASSES || class_count > classes.length || choices.length != choice_meta.length {
+                true -> PlacementOutcome {
+                        status: PLACEMENT_ERR_INVALID_PLAN,
+                        bytes: 0u64,
+                        saved_count: 0u64,
+                        raw_count: 0u64,
+                        order_len: 0u64
+                    },
+                _ ->
+                    match relaxed_has.length != class_count || relaxed_choice.length != class_count {
+                        true -> PlacementOutcome {
+                                status: PLACEMENT_ERR_INVALID_PLAN,
+                                bytes: 0u64,
+                                saved_count: 0u64,
+                                raw_count: 0u64,
+                                order_len: 0u64
+                            },
+                        _ -> {
+                            let ver: |bo|::OracleOutcome = |bo|::oracle_verify(
+                                class_count,
+                                classes,
+                                choices,
+                                child_edges,
+                                roots,
+                                relaxed_has,
+                                relaxed_choice,
+                                @mutable ws.oracle_ws
+                            );
+                            match ver.status != |bo|::ORACLE_OK || ver.bytes != relaxed_bytes {
+                                true ->
+                                    PlacementOutcome {
+                                        status: PLACEMENT_ERR_INVALID_PLAN,
+                                        bytes: 0u64,
+                                        saved_count: 0u64,
+                                        raw_count: 0u64,
+                                        order_len: 0u64
+                                    },
+                                _ ->
+                                    match relaxed_bytes >= original_bytes {
+                                        true ->
+                                            PlacementOutcome {
+                                                status: PLACEMENT_NONE,
+                                                bytes: original_bytes,
+                                                saved_count: 0u64,
+                                                raw_count: 0u64,
+                                                order_len: 0u64
+                                            },
+                                        _ -> {
+                                            copy_bool_slice_loop(relaxed_has, @mutable ws.plan_has[..], class_count, 0u64);
+                                            copy_u64_slice_loop(relaxed_choice, @mutable ws.plan_choice[..], class_count, 0u64);
+                                            actions_build(class_count, classes, choices, choice_meta, child_edges, ws);
+                                            match actions_order(0u64, ws) {
+                                                true -> {
+                                                    copy_bool_slice_loop(relaxed_has, @mutable ws.best_plan_has[..], class_count, 0u64);
+                                                    copy_u64_slice_loop(relaxed_choice, @mutable ws.best_plan_choice[..], class_count, 0u64);
+                                                    ws.best_saved_len = 0u64;
+                                                    ws.best_raw_len = 0u64;
+                                                    ws.best_order_len = ws.scratch_order_len;
+                                                    match ws.scratch_order_len <= 64u64 {
+                                                        true -> {
+                                                            copy_u64_slice_loop(@ws.scratch_order[..], @mutable ws.best_order[..], ws.scratch_order_len, 0u64);
+                                                        },
+                                                        _ -> {}
+                                                    };
+                                                    match !verify_best_in_workspace(
+                                                            class_count,
+                                                            classes,
+                                                            choices,
+                                                            choice_meta,
+                                                            child_edges,
+                                                            roots,
+                                                            copy,
+                                                            relaxed_bytes,
+                                                            ws
+                                                        ) {
+                                                        true ->
+                                                            PlacementOutcome {
+                                                                status: PLACEMENT_ERR_CHECK_FAILED,
+                                                                bytes: 0u64,
+                                                                saved_count: 0u64,
+                                                                raw_count: 0u64,
+                                                                order_len: 0u64
+                                                            },
+                                                        _ ->
+                                                            PlacementOutcome {
+                                                                status: PLACEMENT_FOUND,
+                                                                bytes: relaxed_bytes,
+                                                                saved_count: 0u64,
+                                                                raw_count: 0u64,
+                                                                order_len: ws.best_order_len
+                                                            }
+                                                    }
+                                                },
+                                                _ ->
+                                                    run_placement_search(
+                                                        class_count,
+                                                        classes,
+                                                        choices,
+                                                        choice_meta,
+                                                        child_edges,
+                                                        roots,
+                                                        false,
+                                                        classes,
+                                                        choices,
+                                                        child_edges,
+                                                        0u64,
+                                                        copy,
+                                                        original_bytes,
+                                                        100000u64,
+                                                        remaining_budget,
+                                                        ws
+                                                    )
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `best_at_minimum` 1:1.
+public machine placement_best_at_minimum(
+    class_count: u64,
+    uncharged_classes: @[|bo|::OracleClassSpan],
+    uncharged_choices: @[|bo|::OracleChoice],
+    uncharged_child_edges: @[u32],
+    minimum_bytes: u64,
+    charged_classes: @[|bo|::OracleClassSpan],
+    charged_choices: @[|bo|::OracleChoice],
+    charged_meta: @[PlacementChoiceMeta],
+    charged_child_edges: @[u32],
+    roots: @[u32],
+    copy: CopyBytes,
+    original_bytes: u64,
+    ws: @mutable PlacementWorkspace
+) -> PlacementOutcome {
+    match !lifetimes_build(class_count, charged_classes, charged_choices, charged_meta, roots, ws) {
+        true -> PlacementOutcome {
+                status: PLACEMENT_ERR_UNPROVED,
+                bytes: 0u64,
+                saved_count: 0u64,
+                raw_count: 0u64,
+                order_len: 0u64
+            },
+        _ ->
+            match class_count > PLACEMENT_MAX_CLASSES || class_count > charged_classes.length || charged_choices.length != charged_meta.length {
+                true -> PlacementOutcome {
+                        status: PLACEMENT_ERR_UNPROVED,
+                        bytes: 0u64,
+                        saved_count: 0u64,
+                        raw_count: 0u64,
+                        order_len: 0u64
+                    },
+                _ ->
+                    run_placement_search(
+                        class_count,
+                        charged_classes,
+                        charged_choices,
+                        charged_meta,
+                        charged_child_edges,
+                        roots,
+                        true,
+                        uncharged_classes,
+                        uncharged_choices,
+                        uncharged_child_edges,
+                        minimum_bytes,
+                        copy,
+                        original_bytes,
+                        100000u64,
+                        1000000u64,
+                        ws
+                    )
+            }
+    }
+}
