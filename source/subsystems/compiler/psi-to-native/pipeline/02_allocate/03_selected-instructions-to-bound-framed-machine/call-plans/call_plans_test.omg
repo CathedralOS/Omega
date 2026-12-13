@@ -17,8 +17,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -702,4 +701,588 @@ public machine test_descriptor_input_guard_validation()
         call_instruction_id: 0u32
     };
     assert_true(|di|::validate_descriptor_input_guard(no_guard, @scalar_args[..], @block_ok[..], @vregs[..]) == |di|::DI_OK);
+}
+
+public machine test_hosted_floating_spill_reloads_and_stack_argument_reloads()
+    satisfies CallPlansTests::run
+    crashes? Trap
+{
+    let empty_op: |fc|::TransportOperand = |fc|::empty_transport_operand();
+    let slots: [|fc|::SpillSlotRecord; 1] = [|fc|::SpillSlotRecord { spill_register: 0u64, byte_size: 8u64, alignment: 8u64 }];
+
+    // 1. Mirrors `hosted_argument_reload_requires_the_exact_source_and_type` (`#15816`):
+    let word_row: |fc|::SpillRowSpec = |fc|::SpillRowSpec {
+        present: true,
+        constraint_key: 7u64,
+        implicit_uses_hash: 101u64,
+        implicit_defs_empty: true,
+        clobbers_hash: 202u64,
+        operand_count: 1u64,
+        op0_slot: 0u64,
+        op0_access: |fc|::RT_ACCESS_DEF,
+        op0_class: 1u64,
+        op0_has_fixed_view: false,
+        op0_has_tied_to: false,
+        op0_early_clobber: false,
+        op1_slot: 1u64,
+        op1_access: |fc|::RT_ACCESS_DEF,
+        op1_class: 0u64,
+        op1_has_fixed_view: false,
+        op1_has_tied_to: false,
+        op1_early_clobber: false
+    };
+    let word_rows: |fc|::SpillRows = |fc|::SpillRows {
+        word: word_row,
+        float_load: |fc|::empty_spill_row_spec(),
+        float_store: |fc|::empty_spill_row_spec()
+    };
+    let vregs_word: [|fc|::TransportVReg; 2] = [
+        |fc|::TransportVReg {
+            id: 0u64,
+            reg_class: 1u64,
+            scalar_kind: |fc|::RT_SCALAR_INT,
+            scalar_width_bits: 64u64,
+            definition_site: 10u64,
+            has_entry_fixed_view: false,
+            origin_kind: |fc|::RT_ORIGIN_ENTRY_PARAM,
+            origin_inst_id: 0u64,
+            origin_operand: 0u64,
+            origin_source_value: 17u64,
+            origin_place: 0u64,
+            origin_byte_offset: 0u64
+        },
+        |fc|::TransportVReg {
+            id: 1u64,
+            reg_class: 1u64,
+            scalar_kind: |fc|::RT_SCALAR_INT,
+            scalar_width_bits: 64u64,
+            definition_site: 10u64,
+            has_entry_fixed_view: false,
+            origin_kind: |fc|::RT_ORIGIN_INST_RESULT,
+            origin_inst_id: 2u64,
+            origin_operand: 0u64,
+            origin_source_value: 17u64,
+            origin_place: 0u64,
+            origin_byte_offset: 0u64
+        }
+    ];
+    let save_inst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+        id: 1u64,
+        kind: |fc|::RT_KIND_SAVE_FLOAT_CTRL,
+        constraint_key: 0u64,
+        slot_spill_register: 0u64,
+        slot_boundary_operation: 77u64,
+        byte_offset: 0u64,
+        writes_spill_slot: false,
+        prov_op_count: 1u64,
+        prov_first_op: 77u64,
+        prov_edges_empty: true,
+        prov_obligations_empty: true,
+        prov_work_empty: true,
+        prov_values_empty: true,
+        implicit_uses_empty: true,
+        implicit_uses_hash: 0u64,
+        implicit_defs_empty: true,
+        clobbers_empty: true,
+        clobbers_hash: 0u64,
+        has_memory_access: false,
+        operand_count: 0u64,
+        op0: empty_op,
+        op1: empty_op
+    };
+    let reload_inst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+        id: 2u64,
+        kind: |fc|::RT_KIND_LOAD64_FRAME_SPILL,
+        constraint_key: 7u64,
+        slot_spill_register: 0u64,
+        slot_boundary_operation: 0u64,
+        byte_offset: 0u64,
+        writes_spill_slot: false,
+        prov_op_count: 0u64,
+        prov_first_op: 0u64,
+        prov_edges_empty: true,
+        prov_obligations_empty: true,
+        prov_work_empty: true,
+        prov_values_empty: true,
+        implicit_uses_empty: false,
+        implicit_uses_hash: 101u64,
+        implicit_defs_empty: true,
+        clobbers_empty: false,
+        clobbers_hash: 202u64,
+        has_memory_access: false,
+        operand_count: 1u64,
+        op0: |fc|::TransportOperand {
+            operand_slot: 0u64,
+            virtual_register: 1u64,
+            access: |fc|::RT_ACCESS_DEF,
+            reg_class: 1u64,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false
+        },
+        op1: empty_op
+    };
+    let call_inst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+        id: 3u64,
+        kind: |fc|::RT_KIND_OTHER,
+        constraint_key: 0u64,
+        slot_spill_register: 0u64,
+        slot_boundary_operation: 0u64,
+        byte_offset: 0u64,
+        writes_spill_slot: false,
+        prov_op_count: 1u64,
+        prov_first_op: 77u64,
+        prov_edges_empty: true,
+        prov_obligations_empty: true,
+        prov_work_empty: true,
+        prov_values_empty: true,
+        implicit_uses_empty: true,
+        implicit_uses_hash: 0u64,
+        implicit_defs_empty: true,
+        clobbers_empty: true,
+        clobbers_hash: 0u64,
+        has_memory_access: false,
+        operand_count: 0u64,
+        op0: empty_op,
+        op1: empty_op
+    };
+    mutable word_block: [|fc|::TransportBlockInst; 3] = [save_inst, reload_inst, call_inst];
+    assert_true(|fc|::reloads_stack_argument(@vregs_word[..], 2u64, @slots[..], 1u64, @word_block[..], 3u64, 1u64, word_rows, 17u64, |fc|::RT_SCALAR_INT, 64u64));
+    assert_true(!|fc|::reloads_stack_argument(
+        @vregs_word[..],
+        2u64,
+        @slots[..],
+        1u64,
+        @word_block[..],
+        3u64,
+        1u64,
+        word_rows,
+        18u64,
+        |fc|::RT_SCALAR_INT,
+        64u64
+    ));
+    assert_true(!|fc|::reloads_stack_argument(
+        @vregs_word[..],
+        2u64,
+        @slots[..],
+        1u64,
+        @word_block[..],
+        3u64,
+        1u64,
+        word_rows,
+        17u64,
+        |fc|::RT_SCALAR_INT,
+        32u64
+    ));
+    // Clearing implicit_uses breaks target row check:
+    word_block[1u64].implicit_uses_hash = 0u64;
+    assert_true(!|fc|::reloads_stack_argument(
+        @vregs_word[..],
+        2u64,
+        @slots[..],
+        1u64,
+        @word_block[..],
+        3u64,
+        1u64,
+        word_rows,
+        17u64,
+        |fc|::RT_SCALAR_INT,
+        64u64
+    ));
+    word_block[1u64].implicit_uses_hash = 101u64;
+
+    // Integrate into `derive_scalar_argument_span_with_reloads` (address + reload + store):
+    let call_ops: [|fc|::CallOperandMeta; 1] = [|fc|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: true }];
+    let arg_vregs: [|fc|::ArgVirtualRegMeta; 2] = [
+        |fc|::ArgVirtualRegMeta {
+            origin_kind: |fc|::VREG_SCALAR_ABI_ADDRESS,
+            origin_inst_id: 1u64,
+            origin_source_value: 17u64
+        },
+        |fc|::ArgVirtualRegMeta {
+            origin_kind: |fc|::VREG_INSTRUCTION_RESULT,
+            origin_inst_id: 2u64,
+            origin_source_value: 17u64
+        }
+    ];
+    let outgoing: [|fc|::OutgoingArgSlotMeta; 1] = [|fc|::OutgoingArgSlotMeta { invocation_site: 9u64, argument_index: 1u64, is_argument_role: true, abi_stack_byte_offset: 32u64, byte_size: 8u64, alignment: 8u64 }];
+    let arg_block: [|fc|::ArgBlockInst; 3] = [
+        |fc|::ArgBlockInst {
+            id: 1u64,
+            kind: |fc|::INST_FRAME_ADDR_OUTGOING,
+            outgoing_invocation_site: 9u64,
+            outgoing_argument_index: 1u64,
+            outgoing_is_argument_role: true,
+            byte_offset: 0u64,
+            byte_size: 8u64,
+            invocation_prov_matches: true,
+            single_prov_value_matches: true,
+            single_prov_value: 17u64,
+            has_op0: true,
+            op0_vreg: 0u64,
+            has_op1: false,
+            op1_vreg: 0u64,
+            rematerializes_expected_arg: false
+        },
+        |fc|::ArgBlockInst {
+            id: 2u64,
+            kind: |fc|::INST_OTHER,
+            outgoing_invocation_site: 0u64,
+            outgoing_argument_index: 0u64,
+            outgoing_is_argument_role: false,
+            byte_offset: 0u64,
+            byte_size: 8u64,
+            invocation_prov_matches: false,
+            single_prov_value_matches: false,
+            single_prov_value: 0u64,
+            has_op0: true,
+            op0_vreg: 1u64,
+            has_op1: false,
+            op1_vreg: 0u64,
+            rematerializes_expected_arg: false
+        },
+        |fc|::ArgBlockInst {
+            id: 3u64,
+            kind: |fc|::INST_STORE,
+            outgoing_invocation_site: 0u64,
+            outgoing_argument_index: 0u64,
+            outgoing_is_argument_role: false,
+            byte_offset: 0u64,
+            byte_size: 8u64,
+            invocation_prov_matches: true,
+            single_prov_value_matches: true,
+            single_prov_value: 17u64,
+            has_op0: true,
+            op0_vreg: 0u64,
+            has_op1: true,
+            op1_vreg: 1u64,
+            rematerializes_expected_arg: false
+        }
+    ];
+    let stack_arg: |fc|::ScalarArgSpec = |fc|::ScalarArgSpec {
+        invocation_site: 9u64,
+        parameter_index: 1u64,
+        source_value: 17u64,
+        location_kind: |fc|::LOC_STACK,
+        value_byte_offset: 0u64,
+        location_byte_size: 8u64,
+        shape_byte_size: 8u64,
+        stack_byte_offset: 32u64,
+        alignment: 8u64,
+        register_operand_index: 0u64
+    };
+    mutable out_ids: [u64; 4];
+    let reload_span: |fc|::ArgSpanResult = |fc|::derive_scalar_argument_span_with_reloads(
+        stack_arg,
+        true,
+        |fc|::RT_SCALAR_INT,
+        64u64,
+        @call_ops[..],
+        1u64,
+        @arg_vregs[..],
+        2u64,
+        @outgoing[..],
+        1u64,
+        @arg_block[..],
+        @word_block[..],
+        3u64,
+        @vregs_word[..],
+        2u64,
+        @slots[..],
+        1u64,
+        word_rows,
+        @mutable out_ids[..]
+    );
+    assert_true(reload_span.valid && reload_span.span_len == 3u64 && out_ids[0u64] == 1u64 && out_ids[1u64] == 2u64 && out_ids[2u64] == 3u64);
+    // Reject when source is NOT a Home argument:
+    let non_home_span: |fc|::ArgSpanResult = |fc|::derive_scalar_argument_span_with_reloads(
+        stack_arg,
+        false,
+        |fc|::RT_SCALAR_INT,
+        64u64,
+        @call_ops[..],
+        1u64,
+        @arg_vregs[..],
+        2u64,
+        @outgoing[..],
+        1u64,
+        @arg_block[..],
+        @word_block[..],
+        3u64,
+        @vregs_word[..],
+        2u64,
+        @slots[..],
+        1u64,
+        word_rows,
+        @mutable out_ids[..]
+    );
+    assert_true(!non_home_span.valid);
+
+    // 2. Mirrors `hosted_float_reload_requires_matching_target_rows_scratch_and_last_writer` (`#15816`):
+    let fl_load_row: |fc|::SpillRowSpec = |fc|::SpillRowSpec {
+        present: true,
+        constraint_key: 7u64,
+        implicit_uses_hash: 101u64,
+        implicit_defs_empty: true,
+        clobbers_hash: 202u64,
+        operand_count: 2u64,
+        op0_slot: 0u64,
+        op0_access: |fc|::RT_ACCESS_DEF,
+        op0_class: 5u64,
+        op0_has_fixed_view: false,
+        op0_has_tied_to: false,
+        op0_early_clobber: false,
+        op1_slot: 1u64,
+        op1_access: |fc|::RT_ACCESS_DEF,
+        op1_class: 1u64,
+        op1_has_fixed_view: false,
+        op1_has_tied_to: false,
+        op1_early_clobber: false
+    };
+    let fl_store_row: |fc|::SpillRowSpec = |fc|::SpillRowSpec {
+        present: true,
+        constraint_key: 8u64,
+        implicit_uses_hash: 101u64,
+        implicit_defs_empty: true,
+        clobbers_hash: 202u64,
+        operand_count: 2u64,
+        op0_slot: 0u64,
+        op0_access: |fc|::RT_ACCESS_USE,
+        op0_class: 5u64,
+        op0_has_fixed_view: false,
+        op0_has_tied_to: false,
+        op0_early_clobber: false,
+        op1_slot: 1u64,
+        op1_access: |fc|::RT_ACCESS_DEF,
+        op1_class: 1u64,
+        op1_has_fixed_view: false,
+        op1_has_tied_to: false,
+        op1_early_clobber: false
+    };
+    let fl_rows: |fc|::SpillRows = |fc|::SpillRows {
+        word: |fc|::empty_spill_row_spec(),
+        float_load: fl_load_row,
+        float_store: fl_store_row
+    };
+    let vregs_fl: [|fc|::TransportVReg; 4] = [
+        |fc|::TransportVReg {
+            id: 0u64,
+            reg_class: 5u64,
+            scalar_kind: |fc|::RT_SCALAR_FLOAT32,
+            scalar_width_bits: 32u64,
+            definition_site: 10u64,
+            has_entry_fixed_view: false,
+            origin_kind: |fc|::RT_ORIGIN_ENTRY_PARAM,
+            origin_inst_id: 0u64,
+            origin_operand: 0u64,
+            origin_source_value: 17u64,
+            origin_place: 0u64,
+            origin_byte_offset: 0u64
+        },
+        |fc|::TransportVReg {
+            id: 1u64,
+            reg_class: 5u64,
+            scalar_kind: |fc|::RT_SCALAR_FLOAT32,
+            scalar_width_bits: 32u64,
+            definition_site: 10u64,
+            has_entry_fixed_view: false,
+            origin_kind: |fc|::RT_ORIGIN_INST_RESULT,
+            origin_inst_id: 2u64,
+            origin_operand: 0u64,
+            origin_source_value: 17u64,
+            origin_place: 0u64,
+            origin_byte_offset: 0u64
+        },
+        |fc|::TransportVReg {
+            id: 2u64,
+            reg_class: 1u64,
+            scalar_kind: |fc|::RT_SCALAR_INT,
+            scalar_width_bits: 64u64,
+            definition_site: 11u64,
+            has_entry_fixed_view: false,
+            origin_kind: |fc|::RT_ORIGIN_INST_SCRATCH,
+            origin_inst_id: 2u64,
+            origin_operand: 1u64,
+            origin_source_value: 0u64,
+            origin_place: 0u64,
+            origin_byte_offset: 0u64
+        },
+        |fc|::TransportVReg {
+            id: 3u64,
+            reg_class: 1u64,
+            scalar_kind: |fc|::RT_SCALAR_INT,
+            scalar_width_bits: 64u64,
+            definition_site: 12u64,
+            has_entry_fixed_view: false,
+            origin_kind: |fc|::RT_ORIGIN_INST_SCRATCH,
+            origin_inst_id: 5u64,
+            origin_operand: 1u64,
+            origin_source_value: 0u64,
+            origin_place: 0u64,
+            origin_byte_offset: 0u64
+        }
+    ];
+    let fl_store_inst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+        id: 5u64,
+        kind: |fc|::RT_KIND_STORE_FLOAT64_FRAME_SPILL,
+        constraint_key: 8u64,
+        slot_spill_register: 0u64,
+        slot_boundary_operation: 0u64,
+        byte_offset: 0u64,
+        writes_spill_slot: true,
+        prov_op_count: 0u64,
+        prov_first_op: 0u64,
+        prov_edges_empty: true,
+        prov_obligations_empty: true,
+        prov_work_empty: true,
+        prov_values_empty: true,
+        implicit_uses_empty: false,
+        implicit_uses_hash: 101u64,
+        implicit_defs_empty: true,
+        clobbers_empty: false,
+        clobbers_hash: 202u64,
+        has_memory_access: false,
+        operand_count: 2u64,
+        op0: |fc|::TransportOperand {
+            operand_slot: 0u64,
+            virtual_register: 0u64,
+            access: |fc|::RT_ACCESS_USE,
+            reg_class: 5u64,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false
+        },
+        op1: |fc|::TransportOperand {
+            operand_slot: 1u64,
+            virtual_register: 3u64,
+            access: |fc|::RT_ACCESS_DEF,
+            reg_class: 1u64,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false
+        }
+    };
+    let fl_load_inst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+        id: 2u64,
+        kind: |fc|::RT_KIND_LOAD_FLOAT64_FRAME_SPILL,
+        constraint_key: 7u64,
+        slot_spill_register: 0u64,
+        slot_boundary_operation: 0u64,
+        byte_offset: 0u64,
+        writes_spill_slot: false,
+        prov_op_count: 0u64,
+        prov_first_op: 0u64,
+        prov_edges_empty: true,
+        prov_obligations_empty: true,
+        prov_work_empty: true,
+        prov_values_empty: true,
+        implicit_uses_empty: false,
+        implicit_uses_hash: 101u64,
+        implicit_defs_empty: true,
+        clobbers_empty: false,
+        clobbers_hash: 202u64,
+        has_memory_access: false,
+        operand_count: 2u64,
+        op0: |fc|::TransportOperand {
+            operand_slot: 0u64,
+            virtual_register: 1u64,
+            access: |fc|::RT_ACCESS_DEF,
+            reg_class: 5u64,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false
+        },
+        op1: |fc|::TransportOperand {
+            operand_slot: 1u64,
+            virtual_register: 2u64,
+            access: |fc|::RT_ACCESS_DEF,
+            reg_class: 1u64,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false
+        }
+    };
+    mutable fl_block: [|fc|::TransportBlockInst; 4] = [fl_store_inst, save_inst, fl_load_inst, call_inst];
+    let sp_ok: |fc|::SavePositionResult = |fc|::validate_save_position(@vregs_fl[..], 4u64, @slots[..], 1u64, @fl_block[..], 4u64, 3u64, 77u64, fl_rows);
+    assert_true(sp_ok.found && sp_ok.position == 1u64);
+
+    // Missing float_store or float_load row -> rejected!
+    let no_store_rows: |fc|::SpillRows = |fc|::SpillRows {
+        word: |fc|::empty_spill_row_spec(),
+        float_load: fl_load_row,
+        float_store: |fc|::empty_spill_row_spec()
+    };
+    let sp_no_store: |fc|::SavePositionResult = |fc|::validate_save_position(
+        @vregs_fl[..],
+        4u64,
+        @slots[..],
+        1u64,
+        @fl_block[..],
+        4u64,
+        3u64,
+        77u64,
+        no_store_rows
+    );
+    assert_true(!sp_no_store.found);
+    let no_load_rows: |fc|::SpillRows = |fc|::SpillRows {
+        word: |fc|::empty_spill_row_spec(),
+        float_load: |fc|::empty_spill_row_spec(),
+        float_store: fl_store_row
+    };
+    let sp_no_load: |fc|::SavePositionResult = |fc|::validate_save_position(
+        @vregs_fl[..],
+        4u64,
+        @slots[..],
+        1u64,
+        @fl_block[..],
+        4u64,
+        3u64,
+        77u64,
+        no_load_rows
+    );
+    assert_true(!sp_no_load.found);
+
+    // Wrong scratch owner on load -> rejected!
+    fl_block[2u64].op1.virtual_register = 0u64;
+    assert_true(!|fc|::validate_save_position(@vregs_fl[..], 4u64, @slots[..], 1u64, @fl_block[..], 4u64, 3u64, 77u64, fl_rows).found);
+    fl_block[2u64].op1.virtual_register = 2u64;
+
+    // Missing clobber on store -> rejected!
+    fl_block[0u64].clobbers_hash = 0u64;
+    assert_true(!|fc|::validate_save_position(@vregs_fl[..], 4u64, @slots[..], 1u64, @fl_block[..], 4u64, 3u64, 77u64, fl_rows).found);
+    fl_block[0u64].clobbers_hash = 202u64;
+
+    // Intervening integer Store64 overwrite of float spill slot -> rejected (no mixed int/float transfer)!
+    let overwrite_inst: |fc|::TransportBlockInst = |fc|::TransportBlockInst {
+        id: 6u64,
+        kind: |fc|::RT_KIND_STORE64_SPILL,
+        constraint_key: 8u64,
+        slot_spill_register: 0u64,
+        slot_boundary_operation: 0u64,
+        byte_offset: 0u64,
+        writes_spill_slot: true,
+        prov_op_count: 0u64,
+        prov_first_op: 0u64,
+        prov_edges_empty: true,
+        prov_obligations_empty: true,
+        prov_work_empty: true,
+        prov_values_empty: true,
+        implicit_uses_empty: false,
+        implicit_uses_hash: 101u64,
+        implicit_defs_empty: true,
+        clobbers_empty: false,
+        clobbers_hash: 202u64,
+        has_memory_access: false,
+        operand_count: 2u64,
+        op0: fl_store_inst.op0,
+        op1: fl_store_inst.op1
+    };
+    let fl_block_mixed: [|fc|::TransportBlockInst; 5] = [
+        fl_store_inst,
+        overwrite_inst,
+        save_inst,
+        fl_load_inst,
+        call_inst
+    ];
+    assert_true(!|fc|::validate_save_position(@vregs_fl[..], 4u64, @slots[..], 1u64, @fl_block_mixed[..], 5u64, 4u64, 77u64, fl_rows).found);
 }
