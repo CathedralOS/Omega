@@ -201,7 +201,7 @@ fn summarize_inputs(mut inputs: Inputs) {
 }
 
 #[test]
-fn overlapping_judgments_discard_both_input_sets_and_recover() {
+fn nested_judgments_discard_both_input_sets_and_recover() {
     let mut ledger = Ledger::default();
     ledger.begin();
     ledger.inputs.as_mut().unwrap().keys.push(1);
