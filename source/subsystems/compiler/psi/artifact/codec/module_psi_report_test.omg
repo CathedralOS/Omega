@@ -1,0 +1,823 @@
+// End-to-end positive and negative-twin tests for `module_psi_report.omg`:
+// 1. Populated non-scalar v4 published artifact -> exact byte-for-byte
+//    verification of every emitted summary line (`entry`, `type`, `domain`,
+//    `service` with parent inheritance, `machine`, and 64-hex fingerprint).
+// 2. Proof-sealed non-scalar v4 artifact (tag-22 safety obligation site +
+//    intact `PSIOEVD\0` seal) -> exact byte-for-byte report verification.
+// 3. Negative twins: fail-closed buffer truncation (`0`, `32`, `written - 1`)
+//    plus exact-fit boundary (`written`), and invalid `IdentitySlot` spans
+//    (`end > semantic.length`, `start > end`, short `identities` slice).
+
+use {wire}/codec_bytes.omg as bytes;
+use {wire}/digest_encoder.omg as de;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/module_catalog.omg as catalog;
+use {psi_artifact_wire}/callable_and_contract_catalog.omg as callable_contract;
+use {psi_publication_records}/published_entry.omg as publication;
+use {psi_publication_records}/machine_provenance.omg as mp;
+use {omega_record_storage}/limits.omg as rlim;
+use {omega_record_storage}/writer.omg as rw;
+use {omega_source_text}/source_text.omg as st;
+use closed_module.omg as cm;
+use envelope.omg as env;
+use module_inspection.omg as mi;
+use module_psi_report.omg as report;
+
+public data ModuleReportTestBufs {
+    semantic: [u8; 4096];
+    pub_meta_buf: [u8; 1024];
+    evidence_buf: [u8; 512];
+    pub_sec_buf: [u8; 2048];
+    artifact: [u8; 8192];
+    declaration_scratch: [u8; 2048];
+    identities: [|prefix|::IdentitySlot; 64];
+    metadata: |publication|::PublishedEntryMetadata;
+    tables: |catalog|::ModuleCatalogTables;
+    enc: |de|::DomainDigestEncoder;
+    report: [u8; 4096];
+}
+
+public data ModuleReportTestFn = machine(bufs: @mutable ModuleReportTestBufs) crashes? Trap;
+
+public machine with_module_report_bufs<const Test: ModuleReportTestFn>()
+    crashes? Trap
+{
+    mutable bufs: ModuleReportTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait ModuleReportTests {
+    machine run(
+        bufs: @mutable ModuleReportTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fill_digest(
+    fill: u8
+) -> [u8; 32] {
+    [
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill
+    ]
+}
+
+machine put_u8(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    value: u8
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_u8(writer, target, value) == |codec|::CODEC_OK);
+}
+
+machine put_bool(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    value: bool
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_bool(writer, target, value) == |codec|::CODEC_OK);
+}
+
+machine put_u32(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    value: u32
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_u32(writer, target, value) == |codec|::CODEC_OK);
+}
+
+machine put_id(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    value: u64
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_id(writer, target, value) == |codec|::CODEC_OK);
+}
+
+machine put_bytes(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    raw: @[u8]
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_bytes(writer, target, raw) == |codec|::CODEC_OK);
+}
+
+machine put_string(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    text: @[u8]
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_string(writer, target, text) == |codec|::CODEC_OK);
+}
+
+machine put_zero_u32_list(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    remaining_lists: u64
+)
+    terminates by remaining_lists
+    crashes? Trap
+{
+    transition remaining_lists == 0u64 {
+        true -> {},
+        false -> {
+            put_u32(writer, target, 0u32);
+            put_zero_u32_list(writer, target, remaining_lists - 1u64)
+        }
+    }
+}
+
+machine put_domain(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    id: u64,
+    identity: u32
+)
+    crashes? Trap
+{
+    put_id(writer, target, id);
+    put_id(writer, target, id);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_u32(writer, target, identity);
+    put_id(writer, target, 1u64);
+    put_u32(writer, target, 3u32);
+    put_bytes(writer, target, "\0\0\0\0\0");
+}
+
+machine put_minimal_machine_contract(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    contract_id: u64,
+    with_declaration: bool
+)
+    crashes? Trap
+{
+    put_id(writer, target, contract_id);
+    put_bool(writer, target, with_declaration);
+    match with_declaration {
+        true -> {
+            put_u32(writer, target, 1u32);
+            put_u32(writer, target, 0u32);
+            put_u32(writer, target, 1u32);
+            put_u32(writer, target, 0u32);
+            put_u32(writer, target, 1u32);
+            put_u32(writer, target, 0u32);
+            let decl_digest: [u8; 32] = fill_digest(0x33u8);
+            put_bytes(writer, target, @decl_digest[..]);
+            put_bool(writer, target, false);
+            put_bool(writer, target, false);
+            put_u8(writer, target, 0u8);
+        },
+        false -> {}
+    };
+    put_bool(writer, target, false);
+    put_zero_u32_list(writer, target, 3u64);
+    put_u8(writer, target, |callable_contract|::MACHINE_RESULT_UNIT);
+    put_bool(writer, target, false);
+    put_u32(writer, target, 0u32);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_zero_u32_list(writer, target, 2u64);
+    put_bool(writer, target, false);
+    put_u8(writer, target, |callable_contract|::TERMINATION_NO_GUARANTEE);
+    put_zero_u32_list(writer, target, 11u64);
+}
+
+machine put_safety_op(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    op_id: u64,
+    result_value_id: u64,
+    obligation_id: u64
+)
+    crashes? Trap
+{
+    put_id(writer, target, op_id);
+    put_u8(writer, target, 0u8);
+    put_u8(writer, target, 0u8);
+    put_u8(writer, target, 1u8);
+    put_id(writer, target, result_value_id);
+    put_bytes(writer, target, "\x02\x02\x20\0\0\0\0\0\0\0\0\0");
+    put_u8(writer, target, 22u8);
+    put_id(writer, target, 1u64);
+    put_id(writer, target, 3u64);
+    put_id(writer, target, obligation_id);
+    put_u8(writer, target, 0u8);
+}
+
+machine put_machine_body(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    machine_id: u64,
+    with_safety_op: bool
+)
+    crashes? Trap
+{
+    put_id(writer, target, machine_id);
+    put_bytes(
+        writer,
+        target,
+        "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    );
+    put_u32(writer, target, 2u32);
+    put_bytes(writer, target, "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
+    match with_safety_op {
+        false ->
+            put_bytes(writer, target, "\x02\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0"),
+        true -> put_safety_op(writer, target, 2u64, 4u64, 101u64)
+    };
+    put_bytes(writer, target, "\x02\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0");
+}
+
+machine build_populated_semantic(
+    target: @mutable [u8],
+    with_safety_op: bool
+) -> u64
+    ensures result <= 4096u64
+    crashes? Trap
+{
+    let identity_text: @[u8] = "mainServiceAAddressBorrowEntryDeclEntryApp";
+    mutable live_identities: [|prefix|::IdentitySlot; 6];
+    live_identities[0u64] = |prefix|::IdentitySlot { start: 0u64, end: 4u64 }; // 1: "main"
+    live_identities[1u64] = |prefix|::IdentitySlot { start: 4u64, end: 12u64 }; // 2: "ServiceA"
+    live_identities[2u64] = |prefix|::IdentitySlot { start: 12u64, end: 19u64 }; // 3: "Address"
+    live_identities[3u64] = |prefix|::IdentitySlot { start: 19u64, end: 25u64 }; // 4: "Borrow"
+    live_identities[4u64] = |prefix|::IdentitySlot { start: 25u64, end: 34u64 }; // 5: "EntryDecl"
+    live_identities[5u64] = |prefix|::IdentitySlot { start: 34u64, end: 42u64 }; // 6: "EntryApp"
+    let prefix_write: |bytes|::WriteResult = |prefix|::encode_semantic_prefix(
+        target,
+        |prefix|::CallableEntry::Machine { id: 1u64 },
+        identity_text,
+        @live_identities[..]
+    );
+    require_ok(prefix_write.ok);
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    writer.offset = prefix_write.next_pos;
+
+    // Stage 2: prelude_and_proof_scope
+    put_zero_u32_list(@mutable writer, target, 5u64);
+    put_zero_u32_list(@mutable writer, target, 2u64);
+    put_zero_u32_list(@mutable writer, target, 8u64);
+    put_zero_u32_list(@mutable writer, target, 3u64);
+    put_bool(@mutable writer, target, true);
+    put_string(@mutable writer, target, "linux_x86_64");
+    put_u32(@mutable writer, target, 0u32);
+    put_zero_u32_list(@mutable writer, target, 7u64);
+    put_bool(@mutable writer, target, false);
+    put_bool(@mutable writer, target, false);
+    put_zero_u32_list(@mutable writer, target, 8u64);
+
+    // Stage 3: structural_types (record + primitive_scalar Address(64) + shared borrow ref)
+    put_u32(@mutable writer, target, 3u32);
+    put_bytes(
+        @mutable writer,
+        target,
+        "\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x11\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0"
+    );
+    put_bytes(@mutable writer, target, "\0\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x07");
+    put_id(@mutable writer, target, 7u64);
+    put_u8(@mutable writer, target, 2u8);
+
+    // Stage 4: structural_referents (id=7, identity=1)
+    put_u32(@mutable writer, target, 1u32);
+    put_id(@mutable writer, target, 7u64);
+    put_u32(@mutable writer, target, 1u32);
+    put_bool(@mutable writer, target, false);
+    put_bool(@mutable writer, target, false);
+
+    // Stage 5: structural_domains
+    put_u32(@mutable writer, target, 2u32);
+    put_domain(@mutable writer, target, 1u64, 4u32);
+    put_domain(@mutable writer, target, 2u64, 2u32);
+
+    // Stage 6: post_domain_service_reach (service 3 inherits from service 1)
+    put_u32(@mutable writer, target, 0u32);
+    put_u32(@mutable writer, target, 2u32);
+    put_id(@mutable writer, target, 1u64);
+    put_u32(@mutable writer, target, 4u32);
+    put_u32(@mutable writer, target, 0u32);
+    put_id(@mutable writer, target, 3u64);
+    put_u32(@mutable writer, target, 2u32);
+    put_u32(@mutable writer, target, 1u32);
+    put_id(@mutable writer, target, 1u64);
+    put_u32(@mutable writer, target, 1u32);
+    put_id(@mutable writer, target, 3u64);
+    put_u32(@mutable writer, target, 0u32);
+
+    // Stage 7: access_and_calling (8 empty lists)
+    put_zero_u32_list(@mutable writer, target, 8u64);
+
+    // Stage 8: provider_and_schema (1 service_schema + 1 program_entry_contract + 7 empty lists)
+    put_u32(@mutable writer, target, 1u32);
+    put_u32(@mutable writer, target, 5u32);
+    put_u32(@mutable writer, target, 6u32);
+    put_u32(@mutable writer, target, 2u32);
+    put_u32(@mutable writer, target, 1u32);
+    put_string(@mutable writer, target, "EntryApp");
+    put_bool(@mutable writer, target, false);
+    put_u32(@mutable writer, target, 1u32);
+    put_u32(@mutable writer, target, 1u32);
+    put_u32(@mutable writer, target, 1u32);
+    put_bool(@mutable writer, target, false);
+    put_zero_u32_list(@mutable writer, target, 3u64);
+    put_u32(@mutable writer, target, 0u32);
+
+    put_u32(@mutable writer, target, 1u32);
+    put_string(@mutable writer, target, "linux_x86_64");
+    put_id(@mutable writer, target, 1u64);
+    put_u32(@mutable writer, target, 5u32);
+    put_u32(@mutable writer, target, 6u32);
+    let entry_digest: [u8; 32] = fill_digest(0x42u8);
+    put_bytes(@mutable writer, target, @entry_digest[..]);
+    put_zero_u32_list(@mutable writer, target, 7u64);
+
+    // Stage 9: callables + Stage 10: proof_and_crash
+    put_zero_u32_list(@mutable writer, target, 5u64);
+    put_zero_u32_list(@mutable writer, target, 15u64);
+
+    // Stage 11: declaration_contracts
+    put_u32(@mutable writer, target, 1u32);
+    put_minimal_machine_contract(@mutable writer, target, 10u64, false);
+
+    // Stage 12: machines (machine 1 + machine 2)
+    put_u32(@mutable writer, target, 2u32);
+    put_machine_body(@mutable writer, target, 1u64, with_safety_op);
+    put_minimal_machine_contract(@mutable writer, target, 100u64, true);
+    put_machine_body(@mutable writer, target, 2u64, false);
+    put_minimal_machine_contract(@mutable writer, target, 200u64, false);
+
+    // Stage 13: layouts + Stage 14: tail_applications
+    put_zero_u32_list(@mutable writer, target, 2u64);
+    put_zero_u32_list(@mutable writer, target, 8u64);
+    put_u32(@mutable writer, target, 1u32);
+    put_id(@mutable writer, target, 1u64);
+    put_id(@mutable writer, target, 5u64);
+
+    transition writer.offset <= 4096u64 {
+        true -> writer.offset,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine build_publication_metadata(
+    bufs: @mutable ModuleReportTestBufs
+) -> u64
+    ensures result <= 1024u64
+    crashes? Trap
+{
+    |publication|::pub_init(@mutable bufs.metadata, false);
+    let zero_span: |st|::SourceSpan = |st|::SourceSpan {
+        source_id: |st|::source_id_new(0u64),
+        span: |st|::span_new(0u64, 0u64)
+    };
+    require_ok(|mp|::prov_name(@mutable bufs.metadata.provenance, 1u64, "main", false, zero_span));
+    require_ok(|mp|::prov_name(@mutable bufs.metadata.provenance, 2u64, "helper", false, zero_span));
+    let row: |publication|::DeclarationOwnerRow = |publication|::DeclarationOwnerRow {
+        declaration: 5u32,
+        is_ok: true,
+        custody: |publication|::custody_simple(|publication|::CUSTODY_TOOLCHAIN),
+        err_msg: |mp|::text_span_empty()
+    };
+    require_ok(|publication|::pub_push_entry_custody(@mutable bufs.metadata, row));
+    |publication|::pub_canonicalize(@mutable bufs.metadata);
+    mutable writer: |rw|::RecordWriter;
+    |rw|::rw_init(@mutable writer, |rlim|::record_limits_default());
+    let status: |rlim|::RecordStatus = |publication|::pub_write(@bufs.metadata, @mutable writer, @mutable bufs.pub_meta_buf[..]);
+    transition status.code == |rlim|::REC_OK && writer.pos <= 1024u64 {
+        true -> writer.pos,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine build_evidence_section(
+    bufs: @mutable ModuleReportTestBufs,
+    fp: [u8; 32],
+    with_seal: bool
+) -> u64
+    ensures result <= 512u64
+    crashes? Trap
+{
+    require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 0u64, "PSIOEVD\0\x01\0\x8f\0").ok);
+    require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 12u64, @fp[..]).ok);
+    match with_seal {
+        false -> {
+            require_ok(|bytes|::write_u32(@mutable bufs.evidence_buf[..], 44u64, 0u32).ok);
+            48u64
+        },
+        true -> {
+            require_ok(|bytes|::write_u32(@mutable bufs.evidence_buf[..], 44u64, 1u32).ok);
+            require_ok(|bytes|::write_u64(@mutable bufs.evidence_buf[..], 48u64, 1u64).ok);
+            require_ok(|bytes|::write_u64(@mutable bufs.evidence_buf[..], 56u64, 101u64).ok);
+            require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 64u64, "\x01\0\0\0\x01\0\0\0\0\0\0\0\0").ok);
+            require_ok(|bytes|::write_u64(@mutable bufs.evidence_buf[..], 77u64, 3u64).ok);
+            require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 85u64, "\x0b\0\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
+            |de|::dde_init(@mutable bufs.enc, "psi-obligation-evidence-fingerprint\0");
+            |de|::dde_bytes(@mutable bufs.enc, @bufs.evidence_buf[48u64..98u64]);
+            let digest: [u8; 32] = |de|::dde_finish(@bufs.enc);
+            require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 98u64, @digest[..]).ok);
+            130u64
+        }
+    }
+}
+
+machine wrap_v4_artifact(
+    bufs: @mutable ModuleReportTestBufs,
+    sem_len: u64,
+    with_seal: bool
+) -> u64
+    requires sem_len <= 4096u64
+    ensures result <= 8192u64
+    crashes? Trap
+{
+    |de|::dde_init(@mutable bufs.enc, "psi-terminal-semantic-fingerprint\0");
+    |de|::dde_bytes(@mutable bufs.enc, @bufs.semantic[0u64..sem_len]);
+    let fp: [u8; 32] = |de|::dde_finish(@bufs.enc);
+    let identity: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: fp };
+    mutable opt: |loading|::PsiOptimizationExecutionRecord = |loading|::opt_exec_record_empty();
+    opt.input_semantic = identity;
+    opt.output_semantic = identity;
+    let encoded_opt: |loading|::OptExecEncodeResult = |loading|::opt_exec_record_encode(opt);
+
+    let meta_len: u64 = build_publication_metadata(bufs);
+    let ev_len: u64 = build_evidence_section(bufs, fp, with_seal);
+    let pub_enc: |env|::EnvelopeEncodeResult = |env|::encode_publication_section(
+        @bufs.pub_meta_buf[0u64..meta_len],
+        true,
+        @bufs.evidence_buf[0u64..ev_len],
+        @mutable bufs.pub_sec_buf[..]
+    );
+    let pub_len: u64 = match pub_enc.status == |env|::ENV_OK && pub_enc.written <= 2048u64 {
+        true -> pub_enc.written,
+        false -> {
+            crash Trap;
+        }
+    };
+    let empty_dbg: [u8; 1] = "\0";
+    transition encoded_opt.len <= 111u64 && encoded_opt.len <= encoded_opt.bytes.length && pub_len <= 2048u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let art: |env|::EnvelopeEncodeResult = |env|::envelope_encode(
+                @bufs.semantic[0u64..sem_len],
+                @encoded_opt.bytes[0u64..encoded_opt.len],
+                false,
+                @empty_dbg[0u64..0u64],
+                true,
+                @bufs.pub_sec_buf[0u64..pub_len],
+                @mutable bufs.artifact[..]
+            );
+            transition art.status == |env|::ENV_OK && art.written <= 8192u64 {
+                true -> art.written,
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+machine slices_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    match left.length == right.length {
+        false -> false,
+        true -> eq_loop(left, right, 0u64)
+    }
+
+    machine eq_loop(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length && idx <= a.length
+        terminates by a.length - idx
+    {
+        transition {
+            idx == a.length -> true,
+            a[idx] != b[idx] -> false,
+            _ -> eq_loop(a, b, idx + 1u64)
+        }
+    }
+}
+
+machine expect_segment(
+    actual: @[u8],
+    pos: @mutable u64,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    let start: u64 = $pos;
+    match start <= actual.length && expected.length <= actual.length - start {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let end: u64 = start + expected.length;
+            require_ok(slices_equal(@actual[start..end], expected));
+            $pos = end;
+        }
+    }
+}
+
+// Verify every single emitted line of the populated module report byte-for-byte.
+machine verify_populated_report(
+    actual: @[u8],
+    fingerprint: @[u8; 32]
+)
+    crashes? Trap
+{
+    mutable pos: u64 = 0u64;
+    expect_segment(actual, @mutable pos, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
+    expect_segment(actual, @mutable pos, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
+    expect_segment(
+        actual,
+        @mutable pos,
+        "type id=type:2 identity=Address shape=primitive_scalar(Integer(IntegerType { kind: Address(64), sign: Unsigned })) copyable=true\n"
+    );
+    expect_segment(actual, @mutable pos, "type id=type:3 identity=Borrow shape=reference(referent=type:7,access=SharedBorrow) copyable=true\n");
+    expect_segment(actual, @mutable pos, "domain id=domain:1 identity=Borrow carrier=type:1 content_projection=None\n");
+    expect_segment(actual, @mutable pos, "domain id=domain:2 identity=ServiceA carrier=type:1 content_projection=None\n");
+    expect_segment(actual, @mutable pos, "service id=service:1 identity=Borrow parents=[]\n");
+    expect_segment(actual, @mutable pos, "service id=service:3 identity=ServiceA parents=[service:1]\n");
+    expect_segment(actual, @mutable pos, "machine id=machine:1 attachment=none result=unit services=[]\n");
+    expect_segment(actual, @mutable pos, "machine id=machine:2 attachment=none result=unit services=[]\n");
+    expect_segment(actual, @mutable pos, "psi program_fingerprint=");
+    mutable hex: [u8; 64];
+    let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
+    require_ok(enc.ok && enc.out_len == 64u64);
+    expect_segment(actual, @mutable pos, @hex[..]);
+    expect_segment(actual, @mutable pos, "\n");
+    require_ok(pos == actual.length);
+}
+
+public machine test_module_report_populated_and_fail_closed(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap
+{
+    let sem_len: u64 = build_populated_semantic(@mutable bufs.semantic[..], false);
+    let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
+    match |mi|::read(
+            @bufs.artifact[0u64..art_len],
+            |cm|::default_load_limits(),
+            @mutable bufs.identities[..],
+            @mutable bufs.declaration_scratch[..],
+            @mutable bufs.metadata,
+            @mutable bufs.tables
+        ) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            let s_start: u64 = summary.sections.semantic_start;
+            let s_len: u64 = summary.sections.semantic_len;
+            match s_start <= art_len && s_len <= art_len - s_start && s_len <= 4096u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let s_end: u64 = s_start + s_len;
+                    // Positive twin: full populated v4 report matches every line byte-for-byte.
+                    let full: |report|::ReportWriteResult = |report|::format_module_summary(
+                        @bufs.artifact[s_start..s_end],
+                        @bufs.identities[..],
+                        @summary,
+                        @bufs.tables,
+                        @mutable bufs.report[..]
+                    );
+                    let written: u64 = full.written;
+                    match full.ok && written > 64u64 && written <= 4096u64 {
+                        false -> {
+                            crash Trap;
+                        },
+                        true -> {
+                            let fp: [u8; 32] = summary.identity.program_fingerprint;
+                            verify_populated_report(@bufs.report[0u64..written], @fp);
+
+                            // Positive boundary: exact-sized output buffer succeeds.
+                            let exact: |report|::ReportWriteResult = |report|::format_module_summary(
+                                @bufs.artifact[s_start..s_end],
+                                @bufs.identities[..],
+                                @summary,
+                                @bufs.tables,
+                                @mutable bufs.report[0u64..written]
+                            );
+                            require_ok(exact.ok && exact.written == written);
+
+                            // Negative twins: fail-closed on undersized output buffers.
+                            let trunc0: |report|::ReportWriteResult = |report|::format_module_summary(
+                                @bufs.artifact[s_start..s_end],
+                                @bufs.identities[..],
+                                @summary,
+                                @bufs.tables,
+                                @mutable bufs.report[0u64..0u64]
+                            );
+                            require_ok(!trunc0.ok && trunc0.written == 0u64);
+
+                            let trunc32: |report|::ReportWriteResult = |report|::format_module_summary(
+                                @bufs.artifact[s_start..s_end],
+                                @bufs.identities[..],
+                                @summary,
+                                @bufs.tables,
+                                @mutable bufs.report[0u64..32u64]
+                            );
+                            require_ok(!trunc32.ok && trunc32.written == 0u64);
+
+                            let short_len: u64 = written - 1u64;
+                            let trunc_edge: |report|::ReportWriteResult = |report|::format_module_summary(
+                                @bufs.artifact[s_start..s_end],
+                                @bufs.identities[..],
+                                @summary,
+                                @bufs.tables,
+                                @mutable bufs.report[0u64..short_len]
+                            );
+                            require_ok(!trunc_edge.ok && trunc_edge.written == 0u64);
+                        }
+                    };
+
+                    // Negative twin: mutated referenced IdentitySlot with `end > semantic.length`.
+                    let saved2: |prefix|::IdentitySlot = bufs.identities[2u64];
+                    bufs.identities[2u64] = |prefix|::IdentitySlot { start: saved2.start, end: s_len + 1u64 };
+                    let bad_ref: |report|::ReportWriteResult = |report|::format_module_summary(
+                        @bufs.artifact[s_start..s_end],
+                        @bufs.identities[..],
+                        @summary,
+                        @bufs.tables,
+                        @mutable bufs.report[..]
+                    );
+                    require_ok(!bad_ref.ok && bad_ref.written == 0u64);
+
+                    // Negative twin: inverted IdentitySlot (`start > end`).
+                    bufs.identities[2u64] = |prefix|::IdentitySlot { start: 20u64, end: 10u64 };
+                    let bad_inv: |report|::ReportWriteResult = |report|::format_module_summary(
+                        @bufs.artifact[s_start..s_end],
+                        @bufs.identities[..],
+                        @summary,
+                        @bufs.tables,
+                        @mutable bufs.report[..]
+                    );
+                    require_ok(!bad_inv.ok && bad_inv.written == 0u64);
+                    bufs.identities[2u64] = saved2;
+
+                    // Negative twin: mutated unreferenced live IdentitySlot with `end > semantic.length`.
+                    let saved1: |prefix|::IdentitySlot = bufs.identities[1u64];
+                    bufs.identities[1u64] = |prefix|::IdentitySlot { start: saved1.start, end: s_len + 1u64 };
+                    let bad_live: |report|::ReportWriteResult = |report|::format_module_summary(
+                        @bufs.artifact[s_start..s_end],
+                        @bufs.identities[..],
+                        @summary,
+                        @bufs.tables,
+                        @mutable bufs.report[..]
+                    );
+                    require_ok(!bad_live.ok && bad_live.written == 0u64);
+                    bufs.identities[1u64] = saved1;
+
+                    // Negative twin: `identities` slice shorter than `summary.identity_count`.
+                    let short_ids: |report|::ReportWriteResult = |report|::format_module_summary(
+                        @bufs.artifact[s_start..s_end],
+                        @bufs.identities[0u64..2u64],
+                        @summary,
+                        @bufs.tables,
+                        @mutable bufs.report[..]
+                    );
+                    require_ok(!short_ids.ok && short_ids.written == 0u64);
+                }
+            };
+        },
+        _ -> require_ok(false)
+    };
+}
+
+public machine test_module_report_proof_sealed(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap
+{
+    let sem_len: u64 = build_populated_semantic(@mutable bufs.semantic[..], true);
+    let art_len: u64 = wrap_v4_artifact(bufs, sem_len, true);
+    match |mi|::read(
+            @bufs.artifact[0u64..art_len],
+            |cm|::default_load_limits(),
+            @mutable bufs.identities[..],
+            @mutable bufs.declaration_scratch[..],
+            @mutable bufs.metadata,
+            @mutable bufs.tables
+        ) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            require_ok(summary.seal_count == 1u64 && summary.matched_seal_count == 1u64);
+            let s_start: u64 = summary.sections.semantic_start;
+            let s_len: u64 = summary.sections.semantic_len;
+            match s_start <= art_len && s_len <= art_len - s_start {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let s_end: u64 = s_start + s_len;
+                    let res: |report|::ReportWriteResult = |report|::format_module_summary(
+                        @bufs.artifact[s_start..s_end],
+                        @bufs.identities[..],
+                        @summary,
+                        @bufs.tables,
+                        @mutable bufs.report[..]
+                    );
+                    let written: u64 = res.written;
+                    match res.ok && written > 64u64 && written <= 4096u64 {
+                        false -> {
+                            crash Trap;
+                        },
+                        true -> {
+                            let fp: [u8; 32] = summary.identity.program_fingerprint;
+                            verify_populated_report(@bufs.report[0u64..written], @fp);
+
+                            let short_len: u64 = written - 1u64;
+                            let trunc: |report|::ReportWriteResult = |report|::format_module_summary(
+                                @bufs.artifact[s_start..s_end],
+                                @bufs.identities[..],
+                                @summary,
+                                @bufs.tables,
+                                @mutable bufs.report[0u64..short_len]
+                            );
+                            require_ok(!trunc.ok && trunc.written == 0u64);
+                        }
+                    };
+                }
+            };
+        },
+        _ -> require_ok(false)
+    };
+}
