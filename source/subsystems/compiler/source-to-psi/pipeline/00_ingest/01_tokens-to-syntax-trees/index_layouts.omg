@@ -6168,7 +6168,8 @@ public machine validate_stream_sat_sidx(
                 transition member > 0 && member < |arena|::MAX_DECLS {
                     true -> {
                         prog.decls[impl].const_val = member;
-                        chk_sigs(src, prog, sidx, impl, 0, prog.decls[impl].file_id, op, is_gen, target.owner.args_s, target.owner.args_l)
+                        let file: u64 = prog.decls[impl].file_id;
+                        chk_sigs(src, prog, sidx, impl, 0, file, op, is_gen, target.owner.args_s, target.owner.args_l)
                     },
                     _ -> |arena|::fail_program(prog, pos)
                 }

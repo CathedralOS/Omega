@@ -2080,7 +2080,10 @@ public machine restore_stream_operation(
     name_len: u64
 ) -> u64 {
     transition owner > 0 && owner <= prog.decl_count && owner < |ptab|::MAX_DECLS && name_len > 0 {
-        true -> restore_callable(src, prog, sidx, prog.decls[owner].file_id, owner, op, name_start, name_len),
+        true -> {
+            let file: u64 = prog.decls[owner].file_id;
+            restore_callable(src, prog, sidx, file, owner, op, name_start, name_len)
+        },
         _ -> 0
     }
 }
