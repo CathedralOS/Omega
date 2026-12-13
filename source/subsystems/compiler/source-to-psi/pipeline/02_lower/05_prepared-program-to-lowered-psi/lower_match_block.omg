@@ -5328,7 +5328,7 @@ public machine lower_one_match_arm(
             _ -> |lcor|::ExprResult { .. }
         };
         let payload_branch: u64 = match test.val_id > 0 {
-            true -> open_match_arm(ir, test.val_id, true, pos),
+            true -> |lcor|::open_match_arm(ir, test.val_id, true, pos),
             _ -> 0
         };
         let after_pat: u64 = match {
@@ -5346,7 +5346,7 @@ public machine lower_one_match_arm(
             _ -> err_arm()
         };
         let continuation: u64 = ir.cur_blk;
-        transition !has_literal || (arm.ok && patch_remaining_edge(ir, payload_branch, continuation)) {
+        transition !has_literal || (arm.ok && |lcor|::patch_remaining_edge(ir, payload_branch, continuation)) {
             true -> arm,
             _ -> err_arm()
         }
