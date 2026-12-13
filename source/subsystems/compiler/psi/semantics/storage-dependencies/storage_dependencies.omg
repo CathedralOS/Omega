@@ -168,8 +168,7 @@ machine clear_links(
     terminates by links.length - index
 {
     match index == links.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             links[index] = 0u64;
             clear_links(links, index + 1u64)

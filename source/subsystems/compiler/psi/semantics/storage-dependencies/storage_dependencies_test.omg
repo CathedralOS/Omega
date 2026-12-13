@@ -12,8 +12,7 @@ machine expect(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -386,8 +385,7 @@ machine last_field_after_repeated_edges_test()
         terminates by fields.length - index
     {
         match index < fields.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 roots[index] = 1;
                 fields[index].is_structural = true;
@@ -426,8 +424,7 @@ machine long_extent_cycle_and_output_capacity_test()
         terminates by types.length - index
     {
         match index < types.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 types[index].id = index + 1u64;
                 types[index].shape_kind = |sd|::SHAPE_FIXED_ARRAY;
