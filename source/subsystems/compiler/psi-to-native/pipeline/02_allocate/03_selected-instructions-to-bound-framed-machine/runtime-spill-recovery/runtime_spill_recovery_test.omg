@@ -2,6 +2,7 @@ use {wire}/codec_bytes.omg as cb;
 use candidates.omg as cand;
 use frontier.omg as fr;
 use next_use.omg as nu;
+use traffic.omg as tr;
 use uses.omg as u;
 
 public trait RuntimeSpillRecoveryTests {
@@ -469,4 +470,288 @@ public machine test_frontier_clique_witness_certify_and_route_choice()
     let c_pred_fail: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_PREDICT, dup_cert, sc_none, sc_none, sc_none);
     require_true(c_pred_fail.winning_route == |fr|::ROUTE_ORDINARY && c_pred_fail.attempts == 2u64 && c_pred_fail.attempted_routes[0u64] == |fr|::ROUTE_OBSTRUCTION
         && c_pred_fail.attempted_routes[1u64] == |fr|::ROUTE_ORDINARY);
+}
+
+machine pick_min_traffic(
+    left: |tr|::TrafficOptimumResult,
+    right: |tr|::TrafficOptimumResult
+) -> |tr|::TrafficOptimumResult {
+    let left_total: u64 = left.stores +% left.reloads;
+    let right_total: u64 = right.stores +% right.reloads;
+    match left_total < right_total || (left_total == right_total && left.stores <= right.stores) {
+        true -> left,
+        _ -> right
+    }
+}
+
+// Brute-force oracle matching `traffic/schedule.rs::tests::exhaustive`:
+// enumerates all 3^4 = 81 (retain / flush / bypass) action sequences iteratively.
+machine simulate_strategy_4(
+    requests: @[|tr|::SpillRequest],
+    action_code: u64,
+    pos: u64,
+    has_carried: bool,
+    carried_slot: u32,
+    carried_dirty: bool,
+    stores: u64,
+    reloads: u64
+) -> |tr|::TrafficOptimumResult
+    requires requests.length == 4u64 && pos <= 4u64
+    terminates by 4u64 - pos
+{
+    let dirty: u64 = match has_carried && carried_dirty {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    transition pos >= 4u64 {
+        true -> |tr|::TrafficOptimumResult { supported: true, stores: stores +% dirty, reloads: reloads },
+        _ -> {
+            let req: |tr|::SpillRequest = requests[pos];
+            let action: u64 = action_code % 3u64;
+            let next_code: u64 = action_code / 3u64;
+            let hit: bool = has_carried && carried_slot == req.slot;
+            let read_add: u64 = match !req.writes && !hit {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            let evict_add: u64 = match !hit {
+                true -> dirty,
+                _ -> 0u64
+            };
+            let op_dirty: bool = req.writes || (hit && dirty != 0u64);
+            let op_write_add: u64 = match op_dirty {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            match action == 0u64 {
+                true -> simulate_strategy_4(requests, next_code, pos + 1u64, true, req.slot, op_dirty, stores +% evict_add, reloads +% read_add),
+                _ ->
+                    match action == 1u64 {
+                        true ->
+                            simulate_strategy_4(requests, next_code, pos + 1u64, false, 0u32, false, stores +% evict_add +% op_write_add, reloads +% read_add),
+                        _ ->
+                            match hit {
+                                true -> simulate_strategy_4(requests, next_code, pos + 1u64, false, 0u32, false, stores +% op_write_add, reloads +% read_add),
+                                _ ->
+                                    simulate_strategy_4(
+                                        requests,
+                                        next_code,
+                                        pos + 1u64,
+                                        has_carried,
+                                        carried_slot,
+                                        carried_dirty,
+                                        stores +% op_write_add,
+                                        reloads +% read_add
+                                    )
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine exhaustive_4_loop(
+    requests: @[|tr|::SpillRequest],
+    action_code: u64,
+    best: |tr|::TrafficOptimumResult
+) -> |tr|::TrafficOptimumResult
+    requires requests.length == 4u64 && action_code <= 81u64
+    terminates by 81u64 - action_code
+{
+    transition action_code < 81u64 {
+        true -> {
+            let cand: |tr|::TrafficOptimumResult = simulate_strategy_4(requests, action_code, 0u64, false, 0u32, false, 0u64, 0u64);
+            let next_best: |tr|::TrafficOptimumResult = match !best.supported {
+                true -> cand,
+                _ -> pick_min_traffic(cand, best)
+            };
+            exhaustive_4_loop(requests, action_code + 1u64, next_best)
+        },
+        _ -> best
+    }
+}
+
+machine verify_all_4_request_patterns_loop(
+    ws: @mutable |tr|::TrafficDpWorkspace,
+    pattern: u64
+) -> bool
+    requires pattern <= 256u64
+    terminates by 256u64 - pattern
+{
+    transition pattern < 256u64 {
+        true -> {
+            let reqs: [|tr|::SpillRequest; 4] = [
+                |tr|::SpillRequest {
+                    slot: (pattern & 1u64) as u32,
+                    writes: (pattern & 2u64) != 0u64
+                },
+                |tr|::SpillRequest {
+                    slot: ((pattern >> 2u64) & 1u64) as u32,
+                    writes: ((pattern >> 2u64) & 2u64) != 0u64
+                },
+                |tr|::SpillRequest {
+                    slot: ((pattern >> 4u64) & 1u64) as u32,
+                    writes: ((pattern >> 4u64) & 2u64) != 0u64
+                },
+                |tr|::SpillRequest {
+                    slot: ((pattern >> 6u64) & 1u64) as u32,
+                    writes: ((pattern >> 6u64) & 2u64) != 0u64
+                }
+            ];
+            let dp_res: |tr|::TrafficOptimumResult = |tr|::minimum_spill_traffic(@reqs[..], 4u64, ws);
+            let ex_res: |tr|::TrafficOptimumResult = exhaustive_4_loop(
+                @reqs[..],
+                0u64,
+                |tr|::TrafficOptimumResult { supported: false, stores: 0u64, reloads: 0u64 }
+            );
+            match dp_res.supported && dp_res.stores == ex_res.stores && dp_res.reloads == ex_res.reloads {
+                true -> verify_all_4_request_patterns_loop(ws, pattern + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine fill_read_requests_loop(
+    reqs: @mutable [|tr|::SpillRequest],
+    idx: u64
+)
+    requires idx <= reqs.length
+    terminates by reqs.length - idx
+{
+    transition idx < reqs.length {
+        true -> {
+            reqs[idx] = |tr|::SpillRequest { slot: 0u32, writes: false };
+            fill_read_requests_loop(reqs, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_traffic_dp_writeback_and_block_measurement()
+    satisfies RuntimeSpillRecoveryTests::run
+    crashes? Trap
+{
+    mutable ws: |tr|::TrafficDpWorkspace;
+
+    // 1. Exhaustive verification of DP against brute-force oracle on all 256 2-slot 4-request traces.
+    require_true(verify_all_4_request_patterns_loop(@mutable ws, 0u64));
+
+    // 2. Oversized 257-request window is rejected; 256-request window succeeds (1 reload, 0 stores).
+    mutable big_reqs: [|tr|::SpillRequest; 257];
+    fill_read_requests_loop(@mutable big_reqs[..], 0u64);
+    let ok256: |tr|::TrafficOptimumResult = |tr|::minimum_spill_traffic(@big_reqs[0u64..256u64], 256u64, @mutable ws);
+    require_true(ok256.supported && ok256.stores == 0u64 && ok256.reloads == 1u64);
+    let bad257: |tr|::TrafficOptimumResult = |tr|::minimum_spill_traffic(@big_reqs[..], 257u64, @mutable ws);
+    require_true(!bad257.supported);
+
+    // 3. `calls_break_carry_and_nonspill_slots_only_contribute_frame_bytes`
+    let block1: [|tr|::TrafficInstruction; 4] = [
+        |tr|::TrafficInstruction {
+            kind: |tr|::TRAFFIC_INST_DIRECT_FRAME,
+            slot: 4u32,
+            writes: true,
+            is_spill_slot: true,
+            is_direct_i64_window: true,
+            byte_offset: 0u64,
+            bytes: 8u64,
+            has_def: false,
+            def_vreg: 0u32,
+            has_use: false,
+            use_vreg: 0u32
+        },
+        |tr|::TrafficInstruction {
+            kind: |tr|::TRAFFIC_INST_CALL,
+            slot: 0u32,
+            writes: false,
+            is_spill_slot: false,
+            is_direct_i64_window: false,
+            byte_offset: 0u64,
+            bytes: 0u64,
+            has_def: false,
+            def_vreg: 0u32,
+            has_use: false,
+            use_vreg: 0u32
+        },
+        |tr|::TrafficInstruction {
+            kind: |tr|::TRAFFIC_INST_DIRECT_FRAME,
+            slot: 4u32,
+            writes: false,
+            is_spill_slot: true,
+            is_direct_i64_window: true,
+            byte_offset: 0u64,
+            bytes: 8u64,
+            has_def: false,
+            def_vreg: 0u32,
+            has_use: false,
+            use_vreg: 0u32
+        },
+        |tr|::TrafficInstruction {
+            kind: |tr|::TRAFFIC_INST_DIRECT_FRAME,
+            slot: 0u32,
+            writes: false,
+            is_spill_slot: false,
+            is_direct_i64_window: false,
+            byte_offset: 0u64,
+            bytes: 4u64,
+            has_def: false,
+            def_vreg: 0u32,
+            has_use: false,
+            use_vreg: 0u32
+        }
+    ];
+    mutable totals1: |tr|::TrafficTotals = |tr|::zero_traffic_totals();
+    |tr|::measure_block_traffic(@block1[..], 4u64, false, @mutable totals1, @mutable ws);
+    require_true(totals1.spill_bytes == 16u64 && totals1.frame_bytes == 20u64 && totals1.windows == 2u64);
+    require_true(totals1.model_stores == 1u64 && totals1.model_reloads == 1u64);
+    require_true(totals1.opt_stores == 1u64 && totals1.opt_reloads == 1u64);
+    let cand1: |tr|::CandidateBytesResult = |tr|::candidate_spill_bytes(totals1);
+    require_true(cand1.valid && cand1.bytes == 16u64);
+
+    // 4. `indirect_spill_requires_matching_address_operand`
+    let addr_inst: |tr|::TrafficInstruction = |tr|::TrafficInstruction {
+        kind: |tr|::TRAFFIC_INST_SPILL_FRAME_ADDR,
+        slot: 3u32,
+        writes: false,
+        is_spill_slot: true,
+        is_direct_i64_window: false,
+        byte_offset: 0u64,
+        bytes: 0u64,
+        has_def: true,
+        def_vreg: 1u32,
+        has_use: false,
+        use_vreg: 0u32
+    };
+    let packed_match: |tr|::TrafficInstruction = |tr|::TrafficInstruction {
+        kind: |tr|::TRAFFIC_INST_INDIRECT_LOAD256,
+        slot: 0u32,
+        writes: false,
+        is_spill_slot: false,
+        is_direct_i64_window: false,
+        byte_offset: 0u64,
+        bytes: 0u64,
+        has_def: false,
+        def_vreg: 0u32,
+        has_use: true,
+        use_vreg: 1u32
+    };
+    let packed_mismatch: |tr|::TrafficInstruction = |tr|::TrafficInstruction {
+        kind: |tr|::TRAFFIC_INST_INDIRECT_LOAD256,
+        slot: 0u32,
+        writes: false,
+        is_spill_slot: false,
+        is_direct_i64_window: false,
+        byte_offset: 0u64,
+        bytes: 0u64,
+        has_def: false,
+        def_vreg: 0u32,
+        has_use: true,
+        use_vreg: 2u32
+    };
+    let block2: [|tr|::TrafficInstruction; 4] = [addr_inst, packed_match, addr_inst, packed_mismatch];
+    mutable totals2: |tr|::TrafficTotals = |tr|::zero_traffic_totals();
+    |tr|::measure_block_traffic(@block2[..], 4u64, false, @mutable totals2, @mutable ws);
+    require_true(totals2.unresolved == 1u64 && totals2.spill_bytes == 32u64 && totals2.spill_reloads == 1u64 && totals2.windows == 0u64);
+    require_true(!|tr|::candidate_spill_bytes(totals2).valid);
 }
