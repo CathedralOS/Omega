@@ -279,3 +279,56 @@ public machine test_worker_protocol_composition_and_held_lock_deadlocks()
     ];
     require_true(|loc|::check_worker_protocols(2u64, @held_safe[..], @empty_stores[..]) == |loc|::PROTO_OK);
 }
+
+public machine test_interleaved_waiters_hold_independent_locks()
+    satisfies LockOrderChecksTests::run
+    crashes? Trap
+{
+    let empty: [|loc|::InitialStoreRow; 0] = [];
+    let acquire: u8 = |loc|::EV_ACQUIRE_LOCK;
+    let wait: u8 = |loc|::EV_WAIT_SIGNAL;
+    let write: u8 = |loc|::EV_WRITE_SIGNAL;
+    let independent: [|loc|::ProtocolEventRow; 8] = [
+        event(0, acquire, 1, 0),
+        event(1, acquire, 2, 0),
+        event(0, wait, 10, 0),
+        event(1, wait, 11, 0),
+        event(2, write, 10, 1),
+        event(0, write, 1, 0),
+        event(2, write, 11, 1),
+        event(1, write, 2, 0)
+    ];
+    require_true(|loc|::check_worker_protocols(3, @independent[..], @empty[..]) == |loc|::PROTO_OK);
+
+    // Publishing signal 11 now requires the lock its waiter holds.
+    let blocked: [|loc|::ProtocolEventRow; 10] = [
+        independent[0],
+        independent[1],
+        independent[2],
+        independent[3],
+        independent[4],
+        independent[5],
+        event(2, acquire, 2, 0),
+        independent[6],
+        event(2, write, 2, 0),
+        independent[7]
+    ];
+    require_true(|loc|::check_worker_protocols(3, @blocked[..], @empty[..]) == |loc|::FAIL_DEADLOCK);
+
+    machine event(
+        worker: u64,
+        kind: u8,
+        resource: u64,
+        value: u64
+    ) -> |loc|::ProtocolEventRow {
+        |loc|::ProtocolEventRow {
+            worker: worker,
+            kind: kind,
+            resource: resource,
+            is_local: true,
+            cond: |loc|::SpinCond { positive: kind != |loc|::EV_ACQUIRE_LOCK, target: 0 },
+            value: value,
+            guaranteed: true
+        }
+    }
+}

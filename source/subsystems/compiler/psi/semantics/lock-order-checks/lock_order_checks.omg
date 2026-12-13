@@ -203,7 +203,8 @@ public machine check_worker_protocols(
                                             );
                                             match !base_ok {
                                                 true -> FAIL_DEADLOCK,
-                                                _ ->
+                                                _ -> {
+                                                    mutable held_by_worker: [u64; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
                                                     match check_held_lock_waits(
                                                             worker_count,
                                                             events,
@@ -214,11 +215,13 @@ public machine check_worker_protocols(
                                                             reset_mask,
                                                             init_sig_mask,
                                                             init_free_locks,
+                                                            @mutable held_by_worker[..],
                                                             0u64
                                                         ) {
                                                         true -> PROTO_OK,
                                                         _ -> FAIL_DEADLOCK
                                                     }
+                                                }
                                             }
                                         }
                                     }
@@ -1025,199 +1028,95 @@ public machine check_worker_protocols(
         }
     }
 
-    /// Scheduler-adversarial held-lock-wait check for every worker `w`.
+    // Events can interleave workers. Each mask follows just its worker's
+    // acquisitions and releases as we visit the event stream once.
     machine check_held_lock_waits(
         worker_count: u64,
         events: @[ProtocolEventRow],
         signals: @[SignalEntry],
-        sig_count: u64,
+        signal_count: u64,
         locks: @[LockEntry],
         lock_count: u64,
         reset_mask: u64,
-        init_sig_mask: u64,
-        init_free_locks: u64,
-        w: u64
+        initial_signals: u64,
+        initial_free_locks: u64,
+        held_by_worker: @mutable [u64],
+        event_index: u64
     ) -> bool
         requires worker_count <= MAX_WORKERS
-        requires sig_count <= MAX_SIGNALS
+        requires signal_count <= MAX_SIGNALS
         requires signals.length == MAX_SIGNALS
         requires lock_count <= MAX_LOCKS
         requires locks.length == MAX_LOCKS
-        requires w <= worker_count
-        terminates by worker_count - w
+        requires held_by_worker.length == MAX_WORKERS
+        requires event_index <= events.length
+        terminates by events.length - event_index
     {
-        transition w < worker_count {
+        transition event_index < events.length {
             false -> true,
-            true ->
-                match scan_worker_waits(worker_count, events, signals, sig_count, locks, lock_count, reset_mask, init_sig_mask, init_free_locks, w, 0u64, 0u64) {
-                    true ->
-                        check_held_lock_waits(worker_count, events, signals, sig_count, locks, lock_count, reset_mask, init_sig_mask, init_free_locks, w + 1u64),
-                    _ -> false
-                }
-        }
-
-        machine scan_worker_waits(
-            worker_count: u64,
-            events: @[ProtocolEventRow],
-            signals: @[SignalEntry],
-            sig_count: u64,
-            locks: @[LockEntry],
-            lock_count: u64,
-            reset_mask: u64,
-            init_sig_mask: u64,
-            init_free_locks: u64,
-            worker: u64,
-            ei: u64,
-            held_mask: u64
-        ) -> bool
-            requires worker_count <= MAX_WORKERS
-            requires worker < worker_count
-            requires sig_count <= MAX_SIGNALS
-            requires signals.length == MAX_SIGNALS
-            requires lock_count <= MAX_LOCKS
-            requires locks.length == MAX_LOCKS
-            requires ei <= events.length
-            terminates by events.length - ei
-        {
-            transition ei < events.length {
-                false -> true,
-                true -> {
-                    let ev: ProtocolEventRow = events[ei];
-                    match ev.worker != worker {
-                        true ->
-                            scan_worker_waits(
-                                worker_count,
-                                events,
-                                signals,
-                                sig_count,
-                                locks,
-                                lock_count,
-                                reset_mask,
-                                init_sig_mask,
-                                init_free_locks,
-                                worker,
-                                ei + 1u64,
-                                held_mask
-                            ),
-                        _ ->
-                            match ev.kind == EV_ACQUIRE_LOCK {
-                                true -> {
-                                    let f: FindRes = find_lock(locks, lock_count, ev.resource, 0u64);
-                                    let next_held: u64 = match f.found {
-                                        true -> held_mask | bit_u64(f.index),
-                                        _ -> held_mask
-                                    };
-                                    scan_worker_waits(
-                                        worker_count,
-                                        events,
-                                        signals,
-                                        sig_count,
-                                        locks,
-                                        lock_count,
-                                        reset_mask,
-                                        init_sig_mask,
-                                        init_free_locks,
-                                        worker,
-                                        ei + 1u64,
-                                        next_held
-                                    )
-                                },
-                                _ ->
-                                    match ev.kind == EV_WRITE_SIGNAL {
-                                        true -> {
-                                            let rel: u64 = release_locks_for_write(ev, locks, lock_count, held_mask, 0u64, 0u64);
-                                            let next_held: u64 = held_mask & (0xFFFF_FFFF_FFFF_FFFFu64 ^ rel);
-                                            scan_worker_waits(
-                                                worker_count,
-                                                events,
-                                                signals,
-                                                sig_count,
-                                                locks,
-                                                lock_count,
-                                                reset_mask,
-                                                init_sig_mask,
-                                                init_free_locks,
-                                                worker,
-                                                ei + 1u64,
-                                                next_held
-                                            )
-                                        },
-                                        _ ->
-                                            match ev.kind == EV_WAIT_SIGNAL {
-                                                true -> {
-                                                    let f: FindRes = find_signal(signals, sig_count, ev.resource, ev.cond, 0u64);
-                                                    let needs_check: bool = f.found && held_mask != 0u64 && (init_sig_mask & bit_u64(f.index)) == 0u64;
-                                                    match needs_check {
-                                                        true -> {
-                                                            let restricted_free: u64 = init_free_locks & (0xFFFF_FFFF_FFFF_FFFFu64 ^ held_mask);
-                                                            let ok: bool = simulate_progress(
-                                                                worker_count,
-                                                                events,
-                                                                signals,
-                                                                sig_count,
-                                                                locks,
-                                                                lock_count,
-                                                                reset_mask,
-                                                                init_sig_mask,
-                                                                restricted_free,
-                                                                worker,
-                                                                f.index
-                                                            );
-                                                            match !ok {
-                                                                true -> false,
-                                                                _ ->
-                                                                    scan_worker_waits(
-                                                                        worker_count,
-                                                                        events,
-                                                                        signals,
-                                                                        sig_count,
-                                                                        locks,
-                                                                        lock_count,
-                                                                        reset_mask,
-                                                                        init_sig_mask,
-                                                                        init_free_locks,
-                                                                        worker,
-                                                                        ei + 1u64,
-                                                                        held_mask
-                                                                    )
-                                                            }
-                                                        },
-                                                        _ ->
-                                                            scan_worker_waits(
-                                                                worker_count,
-                                                                events,
-                                                                signals,
-                                                                sig_count,
-                                                                locks,
-                                                                lock_count,
-                                                                reset_mask,
-                                                                init_sig_mask,
-                                                                init_free_locks,
-                                                                worker,
-                                                                ei + 1u64,
-                                                                held_mask
-                                                            )
-                                                    }
-                                                },
-                                                _ ->
-                                                    scan_worker_waits(
-                                                        worker_count,
-                                                        events,
-                                                        signals,
-                                                        sig_count,
-                                                        locks,
-                                                        lock_count,
-                                                        reset_mask,
-                                                        init_sig_mask,
-                                                        init_free_locks,
-                                                        worker,
-                                                        ei + 1u64,
-                                                        held_mask
-                                                    )
-                                            }
-                                    }
-                            }
+            true -> {
+                let event: ProtocolEventRow = events[event_index];
+                let worker: u64 = event.worker;
+                let can_continue: bool = match worker < held_by_worker.length {
+                    false -> false,
+                    true -> {
+                        let held: u64 = held_by_worker[worker];
+                        match {
+                            event.kind == EV_ACQUIRE_LOCK -> {
+                                let lock: FindRes = find_lock(locks, lock_count, event.resource, 0);
+                                match lock.found {
+                                    true -> {
+                                        held_by_worker[worker] = held | bit_u64(lock.index);
+                                    },
+                                    false -> {}
+                                };
+                                true
+                            },
+                            event.kind == EV_WRITE_SIGNAL && held != 0 -> {
+                                let released: u64 = release_locks_for_write(event, locks, lock_count, held, 0, 0);
+                                held_by_worker[worker] = held & (0xFFFF_FFFF_FFFF_FFFFu64 ^ released);
+                                true
+                            },
+                            event.kind == EV_WAIT_SIGNAL && held != 0 -> {
+                                let signal: FindRes = find_signal(signals, signal_count, event.resource, event.cond, 0);
+                                match signal.found && (initial_signals & bit_u64(signal.index)) == 0 {
+                                    false -> true,
+                                    true ->
+                                        simulate_progress(
+                                            worker_count,
+                                            events,
+                                            signals,
+                                            signal_count,
+                                            locks,
+                                            lock_count,
+                                            reset_mask,
+                                            initial_signals,
+                                            initial_free_locks & (0xFFFF_FFFF_FFFF_FFFFu64 ^ held),
+                                            worker,
+                                            signal.index
+                                        )
+                                }
+                            },
+                            _ -> true
+                        }
                     }
+                };
+                match can_continue {
+                    false -> false,
+                    true ->
+                        check_held_lock_waits(
+                            worker_count,
+                            events,
+                            signals,
+                            signal_count,
+                            locks,
+                            lock_count,
+                            reset_mask,
+                            initial_signals,
+                            initial_free_locks,
+                            held_by_worker,
+                            event_index + 1
+                        )
                 }
             }
         }
