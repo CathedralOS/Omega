@@ -147,50 +147,91 @@ machine transition_loc_eq(
 
 // --- Sort & dedup: CompletedOperatorRead ---
 
-machine insert_read_loop(
+machine sift_down_reads(
     rows: @mutable [CompletedOperatorRead],
-    key: CompletedOperatorRead,
-    pos: u64
-) -> u64
-    requires pos < rows.length
-    terminates by pos
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= rows.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            rows[0u64] = key;
-            0u64
-        },
-        false -> {
-            let prev: CompletedOperatorRead = rows[pos - 1u64];
-            match read_lt(key, prev) {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < rows.length {
                 true -> {
-                    rows[pos] = prev;
-                    insert_read_loop(rows, key, pos - 1u64)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < rows.length && read_lt(rows[left_child], rows[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < rows.length && read_lt(rows[root_index], rows[largest_child]) {
+                        true -> {
+                            let tmp: CompletedOperatorRead = rows[root_index];
+                            rows[root_index] = rows[largest_child];
+                            rows[largest_child] = tmp;
+                            sift_down_reads(rows, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                    rows[pos] = key;
-                    pos
-                }
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine sort_reads_loop(
+machine build_reads_heap(
     rows: @mutable [CompletedOperatorRead],
     count: u64,
-    pos: u64
-) -> u64
-    requires count <= rows.length
-    requires pos <= count
-    terminates by count - pos
+    remaining: u64
+)
+    requires count <= rows.length && remaining <= count
+    terminates by remaining
 {
-    match pos >= count {
-        true -> count,
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_reads(rows, count, node_index, count);
+            build_reads_heap(rows, count, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_reads_heap(
+    rows: @mutable [CompletedOperatorRead],
+    heap_len: u64
+)
+    requires heap_len <= rows.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_row: CompletedOperatorRead = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_reads(rows, last_index, 0u64, last_index);
+            extract_reads_heap(rows, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_reads_heapsort(
+    rows: @mutable [CompletedOperatorRead],
+    count: u64
+)
+    requires count <= rows.length
+{
+    match count <= 1u64 {
+        true -> {},
         false -> {
-            let key: CompletedOperatorRead = rows[pos];
-            let _p: u64 = insert_read_loop(rows, key, pos);
-            sort_reads_loop(rows, count, pos + 1u64)
+            build_reads_heap(rows, count, count / 2u64);
+            extract_reads_heap(rows, count)
         }
     }
 }
@@ -232,7 +273,7 @@ public machine finish_reads(
     match count <= 1u64 {
         true -> count,
         false -> {
-            let _s: u64 = sort_reads_loop(rows, count, 1u64);
+            sort_reads_heapsort(rows, count);
             dedup_reads_loop(rows, count, 0u64, 0u64)
         }
     }
@@ -287,50 +328,91 @@ public machine contains_read(
 
 // --- Sort, dedup & O(log N) range query: CompletedCall ---
 
-machine insert_call_loop(
+machine sift_down_calls(
     calls: @mutable [CompletedCall],
-    key: CompletedCall,
-    pos: u64
-) -> u64
-    requires pos < calls.length
-    terminates by pos
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= calls.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            calls[0u64] = key;
-            0u64
-        },
-        false -> {
-            let prev: CompletedCall = calls[pos - 1u64];
-            match call_lt(key, prev) {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < calls.length {
                 true -> {
-                    calls[pos] = prev;
-                    insert_call_loop(calls, key, pos - 1u64)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < calls.length && call_lt(calls[left_child], calls[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < calls.length && call_lt(calls[root_index], calls[largest_child]) {
+                        true -> {
+                            let tmp: CompletedCall = calls[root_index];
+                            calls[root_index] = calls[largest_child];
+                            calls[largest_child] = tmp;
+                            sift_down_calls(calls, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                    calls[pos] = key;
-                    pos
-                }
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine sort_calls_loop(
+machine build_calls_heap(
     calls: @mutable [CompletedCall],
     count: u64,
-    pos: u64
-) -> u64
-    requires count <= calls.length
-    requires pos <= count
-    terminates by count - pos
+    remaining: u64
+)
+    requires count <= calls.length && remaining <= count
+    terminates by remaining
 {
-    match pos >= count {
-        true -> count,
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_calls(calls, count, node_index, count);
+            build_calls_heap(calls, count, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_calls_heap(
+    calls: @mutable [CompletedCall],
+    heap_len: u64
+)
+    requires heap_len <= calls.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_call: CompletedCall = calls[0u64];
+            calls[0u64] = calls[last_index];
+            calls[last_index] = top_call;
+            sift_down_calls(calls, last_index, 0u64, last_index);
+            extract_calls_heap(calls, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_calls_heapsort(
+    calls: @mutable [CompletedCall],
+    count: u64
+)
+    requires count <= calls.length
+{
+    match count <= 1u64 {
+        true -> {},
         false -> {
-            let key: CompletedCall = calls[pos];
-            let _p: u64 = insert_call_loop(calls, key, pos);
-            sort_calls_loop(calls, count, pos + 1u64)
+            build_calls_heap(calls, count, count / 2u64);
+            extract_calls_heap(calls, count)
         }
     }
 }
@@ -372,7 +454,7 @@ public machine finish_calls(
     match count <= 1u64 {
         true -> count,
         false -> {
-            let _s: u64 = sort_calls_loop(calls, count, 1u64);
+            sort_calls_heapsort(calls, count);
             dedup_calls_loop(calls, count, 0u64, 0u64)
         }
     }
@@ -480,50 +562,91 @@ machine any_non_full_transition_loop(
     }
 }
 
-machine insert_transition_loop(
+machine sift_down_transitions(
     rows: @mutable [TransitionReadRow],
-    key: TransitionReadRow,
-    pos: u64
-) -> u64
-    requires pos < rows.length
-    terminates by pos
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= rows.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            rows[0u64] = key;
-            0u64
-        },
-        false -> {
-            let prev: TransitionReadRow = rows[pos - 1u64];
-            match transition_lt(key, prev) {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < rows.length {
                 true -> {
-                    rows[pos] = prev;
-                    insert_transition_loop(rows, key, pos - 1u64)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < rows.length && transition_lt(rows[left_child], rows[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < rows.length && transition_lt(rows[root_index], rows[largest_child]) {
+                        true -> {
+                            let tmp: TransitionReadRow = rows[root_index];
+                            rows[root_index] = rows[largest_child];
+                            rows[largest_child] = tmp;
+                            sift_down_transitions(rows, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                    rows[pos] = key;
-                    pos
-                }
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine sort_transitions_loop(
+machine build_transitions_heap(
     rows: @mutable [TransitionReadRow],
     count: u64,
-    pos: u64
-) -> u64
-    requires count <= rows.length
-    requires pos <= count
-    terminates by count - pos
+    remaining: u64
+)
+    requires count <= rows.length && remaining <= count
+    terminates by remaining
 {
-    match pos >= count {
-        true -> count,
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_transitions(rows, count, node_index, count);
+            build_transitions_heap(rows, count, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_transitions_heap(
+    rows: @mutable [TransitionReadRow],
+    heap_len: u64
+)
+    requires heap_len <= rows.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_row: TransitionReadRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_transitions(rows, last_index, 0u64, last_index);
+            extract_transitions_heap(rows, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_transitions_heapsort(
+    rows: @mutable [TransitionReadRow],
+    count: u64
+)
+    requires count <= rows.length
+{
+    match count <= 1u64 {
+        true -> {},
         false -> {
-            let key: TransitionReadRow = rows[pos];
-            let _p: u64 = insert_transition_loop(rows, key, pos);
-            sort_transitions_loop(rows, count, pos + 1u64)
+            build_transitions_heap(rows, count, count / 2u64);
+            extract_transitions_heap(rows, count)
         }
     }
 }
@@ -576,9 +699,9 @@ public machine finish_transition_reads(
             match any_non_full_transition_loop(@rows[..], count, 0u64) {
                 false -> 0u64,
                 true -> {
-                    let _s: u64 = match count > 1u64 {
-                        true -> sort_transitions_loop(rows, count, 1u64),
-                        false -> count
+                    match count > 1u64 {
+                        true -> sort_transitions_heapsort(rows, count),
+                        false -> {}
                     };
                     let zero_row: TransitionReadRow = TransitionReadRow { owner_id: 0u64, statement_id: 0u64, read: 0u8 };
                     compact_transitions_loop(rows, count, 0u64, 0u64, false, zero_row)
@@ -636,50 +759,91 @@ public machine transition_read_level(
 
 // --- Sort, dedup & lookup: VacuousRow ---
 
-machine insert_vacuous_loop(
+machine sift_down_vacuous(
     rows: @mutable [VacuousRow],
-    key: VacuousRow,
-    pos: u64
-) -> u64
-    requires pos < rows.length
-    terminates by pos
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= rows.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            rows[0u64] = key;
-            0u64
-        },
-        false -> {
-            let prev: VacuousRow = rows[pos - 1u64];
-            match vacuous_lt(key, prev) {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < rows.length {
                 true -> {
-                    rows[pos] = prev;
-                    insert_vacuous_loop(rows, key, pos - 1u64)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < rows.length && vacuous_lt(rows[left_child], rows[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < rows.length && vacuous_lt(rows[root_index], rows[largest_child]) {
+                        true -> {
+                            let tmp: VacuousRow = rows[root_index];
+                            rows[root_index] = rows[largest_child];
+                            rows[largest_child] = tmp;
+                            sift_down_vacuous(rows, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                    rows[pos] = key;
-                    pos
-                }
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine sort_vacuous_loop(
+machine build_vacuous_heap(
     rows: @mutable [VacuousRow],
     count: u64,
-    pos: u64
-) -> u64
-    requires count <= rows.length
-    requires pos <= count
-    terminates by count - pos
+    remaining: u64
+)
+    requires count <= rows.length && remaining <= count
+    terminates by remaining
 {
-    match pos >= count {
-        true -> count,
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_vacuous(rows, count, node_index, count);
+            build_vacuous_heap(rows, count, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_vacuous_heap(
+    rows: @mutable [VacuousRow],
+    heap_len: u64
+)
+    requires heap_len <= rows.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_row: VacuousRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_vacuous(rows, last_index, 0u64, last_index);
+            extract_vacuous_heap(rows, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_vacuous_heapsort(
+    rows: @mutable [VacuousRow],
+    count: u64
+)
+    requires count <= rows.length
+{
+    match count <= 1u64 {
+        true -> {},
         false -> {
-            let key: VacuousRow = rows[pos];
-            let _p: u64 = insert_vacuous_loop(rows, key, pos);
-            sort_vacuous_loop(rows, count, pos + 1u64)
+            build_vacuous_heap(rows, count, count / 2u64);
+            extract_vacuous_heap(rows, count)
         }
     }
 }
@@ -721,7 +885,7 @@ public machine finish_vacuous(
     match count <= 1u64 {
         true -> count,
         false -> {
-            let _s: u64 = sort_vacuous_loop(rows, count, 1u64);
+            sort_vacuous_heapsort(rows, count);
             dedup_vacuous_loop(rows, count, 0u64, 0u64)
         }
     }
