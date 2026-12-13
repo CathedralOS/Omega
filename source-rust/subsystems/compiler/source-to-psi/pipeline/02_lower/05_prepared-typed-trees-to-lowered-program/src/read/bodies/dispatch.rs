@@ -93,7 +93,7 @@ impl Program<'_> {
         let mut default = None;
         let mut result = ArmsDeliver::expected(expected);
         let mut wildcard = None;
-        let mut full_cases: Vec<(usize, source_text::SourceSpan)> = Vec::new();
+        let mut full_cases = FullCaseTable::default();
         for row in rows {
             let patterns = table.match_patterns(row.patterns);
             if !patterns.is_empty() && patterns.len() != subjects.len() {
@@ -229,14 +229,8 @@ impl Program<'_> {
             let value = self.arm_value(id, slots, row.value, &mut result)?;
             self.label_match_row(id, &value, patterns, row.guard);
             let case = selector.as_ref().and_then(Selector::case);
-            if let Some(earlier) = wildcard.or_else(|| {
-                case.and_then(|index| {
-                    full_cases
-                        .binary_search_by_key(&index, |(existing, _)| *existing)
-                        .ok()
-                        .map(|position| full_cases[position].1)
-                })
-            }) {
+            if let Some(earlier) = wildcard.or_else(|| case.and_then(|index| full_cases.get(index)))
+            {
                 if let Some(names) = self.machine_names_mut(id) {
                     names.shadowed_patterns.push((row.source_span, earlier));
                 }
@@ -246,10 +240,7 @@ impl Program<'_> {
                 if let Selector::Case(case) = &selector
                     && case.condition.is_none()
                 {
-                    match full_cases.binary_search_by_key(&case.case, |(existing, _)| *existing) {
-                        Ok(position) => full_cases[position].1 = row.source_span,
-                        Err(position) => full_cases.insert(position, (case.case, row.source_span)),
-                    }
+                    full_cases.record(case.case, row.source_span);
                 }
                 arms.push((selector, value));
             } else {
@@ -775,6 +766,95 @@ pub(in crate::read) fn case_condition(subject: &Expression, case: usize) -> Expr
     }
 }
 
+#[derive(Default)]
+struct FullCaseTable {
+    entries: Vec<(usize, source_text::SourceSpan)>,
+    slots: Vec<Option<usize>>,
+}
+
+impl FullCaseTable {
+    const INLINE_LIMIT: usize = 16;
+
+    fn key_hash(case_index: usize) -> usize {
+        let raw = case_index as u64;
+        let mut mixed = raw ^ (raw >> 30);
+        mixed ^= (mixed & 0xFFFF_FFFF) << 27;
+        mixed ^= mixed >> 31;
+        mixed as usize
+    }
+
+    fn rebuild_slots(&mut self, slot_capacity: usize) {
+        let mut next_slots = vec![None; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        for (entry_index, &(case_index, _)) in self.entries.iter().enumerate() {
+            let mut slot_index = Self::key_hash(case_index) & slot_mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & slot_mask;
+            }
+            next_slots[slot_index] = Some(entry_index);
+        }
+        self.slots = next_slots;
+    }
+
+    fn get(&self, case_index: usize) -> Option<source_text::SourceSpan> {
+        if self.slots.is_empty() {
+            return self
+                .entries
+                .iter()
+                .find_map(|&(existing, span)| (existing == case_index).then_some(span));
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = Self::key_hash(case_index) & slot_mask;
+        loop {
+            let entry_index = self.slots[slot_index]?;
+            if self.entries[entry_index].0 == case_index {
+                return Some(self.entries[entry_index].1);
+            }
+            slot_index = (slot_index + 1) & slot_mask;
+        }
+    }
+
+    fn record(&mut self, case_index: usize, span: source_text::SourceSpan) {
+        if self.slots.is_empty() {
+            if let Some((_, existing_span)) = self
+                .entries
+                .iter_mut()
+                .find(|(existing, _)| *existing == case_index)
+            {
+                *existing_span = span;
+                return;
+            }
+            self.entries.push((case_index, span));
+            if self.entries.len() > Self::INLINE_LIMIT {
+                self.rebuild_slots(64);
+            }
+            return;
+        }
+        if (self.entries.len() + 1) * 10 >= self.slots.len() * 7 {
+            self.rebuild_slots(self.slots.len() * 2);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = Self::key_hash(case_index) & slot_mask;
+        loop {
+            match self.slots[slot_index] {
+                Some(entry_index) => {
+                    if self.entries[entry_index].0 == case_index {
+                        self.entries[entry_index].1 = span;
+                        return;
+                    }
+                    slot_index = (slot_index + 1) & slot_mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((case_index, span));
+                    self.slots[slot_index] = Some(entry_index);
+                    return;
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1147,5 +1227,35 @@ mod tests {
             )
             .expect("match returning a rigid type parameter must lower");
         assert_eq!(rigid_res.result, Some(ValueType::Rigid(RigidType(0))));
+    }
+
+    #[test]
+    fn full_case_table_handles_inline_overwrite_and_open_spill() {
+        let mut table = FullCaseTable::default();
+        let span_of = |offset: usize| {
+            source_text::SourceSpan::new(
+                source_text::SourceId::default(),
+                source_text::Span::new(offset, offset + 1),
+            )
+        };
+        table.record(5, span_of(50));
+        table.record(2, span_of(20));
+        table.record(5, span_of(55));
+        assert!(table.slots.is_empty());
+        assert_eq!(table.get(5), Some(span_of(55)));
+        assert_eq!(table.get(2), Some(span_of(20)));
+        assert_eq!(table.get(3), None);
+
+        // Spill past 16 cases in descending order and trigger growth.
+        for case_index in (10usize..=90usize).rev() {
+            table.record(case_index, span_of(case_index * 10));
+        }
+        assert!(!table.slots.is_empty());
+        table.record(42, span_of(999));
+        assert_eq!(table.get(2), Some(span_of(20)));
+        assert_eq!(table.get(5), Some(span_of(55)));
+        assert_eq!(table.get(42), Some(span_of(999)));
+        assert_eq!(table.get(77), Some(span_of(770)));
+        assert_eq!(table.get(999), None);
     }
 }
