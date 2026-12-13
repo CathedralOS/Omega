@@ -1051,6 +1051,18 @@ public machine find_contract_end_ex(
     find_clause_end(ts, start_i, allow_semi, false)
 }
 
+// A clause can follow a complete expression. At the start of an operand or
+// after a selector the same word is a name, as in idx <= blocks.length.
+machine clause_after_expression(
+    kind: u16,
+    previous: u16,
+    type_equality: bool
+) -> bool {
+    is_header_clause_kw(kind) && (is_name_tok(previous) || previous == |lex|::TOK_INT || previous == |lex|::TOK_FLOAT || previous == |lex|::TOK_STRING
+        || previous == |lex|::TOK_TICK_IDENT || previous == |lex|::TOK_RPAREN || previous == |lex|::TOK_RBRACKET || previous == |lex|::TOK_RBRACE
+        || (type_equality && (previous == |lex|::TOK_GT || previous == |lex|::TOK_SHR)))
+}
+
 // Keep the commas in applied types inside a static type equality.
 // Value predicates can use '<' and '>' for comparison.
 public machine find_clause_end(
@@ -1060,12 +1072,13 @@ public machine find_clause_end(
     type_equality: bool
 ) -> u64 {
     transition start_i <= |lex|::TOK_LAST {
-        true -> walk(ts, start_i, 0, allow_semi, type_equality, 0),
+        true -> walk(ts, start_i, |lex|::TOK_EOF, 0, allow_semi, type_equality, 0),
         _ -> 0
     }
     machine walk(
         ts: @|lex|::TokenStream,
         cur: u64,
+        previous: u16,
         depth: u64,
         allow_semi: bool,
         type_equality: bool,
@@ -1077,31 +1090,26 @@ public machine find_clause_end(
         transition cur <= ts.count && cur < |lex|::TOK_LAST {
             true -> {
                 let k: u16 = ts.tokens[cur].kind;
-                let previous_kind: u16 = match cur > 0 {
-                    true -> tok_kind(ts, cur - 1),
-                    _ -> |lex|::TOK_EOF
-                };
-                let is_selection_segment: bool = previous_kind == |lex|::TOK_COLON2;
-                let is_clause_kw: bool = is_header_clause_kw(k) && !is_selection_segment;
-                let is_ev_brace: bool = k == |lex|::TOK_LBRACE && previous_kind == |lex|::TOK_ARROW;
+                let is_clause_kw: bool = clause_after_expression(k, previous, type_equality);
+                let is_ev_brace: bool = k == |lex|::TOK_LBRACE && previous == |lex|::TOK_ARROW;
                 transition {
-                    type_equality && depth == 0 && angles == 0 && k == |lex|::TOK_AMP2 -> walk(ts, cur + 1, depth, allow_semi, false, 0),
-                    type_equality && depth == 0 && k == |lex|::TOK_LT && angles < 8 -> walk(ts, cur + 1, depth, allow_semi, type_equality, angles + 1),
-                    depth == 0 && k == |lex|::TOK_GT && angles > 0 -> walk(ts, cur + 1, depth, allow_semi, type_equality, angles - 1),
-                    depth == 0 && k == |lex|::TOK_SHR && angles >= 2 -> walk(ts, cur + 1, depth, allow_semi, type_equality, angles - 2),
+                    type_equality && depth == 0 && angles == 0 && k == |lex|::TOK_AMP2 -> walk(ts, cur + 1, k, depth, allow_semi, false, 0),
+                    type_equality && depth == 0 && k == |lex|::TOK_LT && angles < 8 -> walk(ts, cur + 1, k, depth, allow_semi, type_equality, angles + 1),
+                    depth == 0 && k == |lex|::TOK_GT && angles > 0 -> walk(ts, cur + 1, k, depth, allow_semi, type_equality, angles - 1),
+                    depth == 0 && k == |lex|::TOK_SHR && angles >= 2 -> walk(ts, cur + 1, k, depth, allow_semi, type_equality, angles - 2),
                     type_equality && depth == 0 && (k == |lex|::TOK_LT || k == |lex|::TOK_GT || k == |lex|::TOK_SHR) -> 0,
                     depth == 0 && angles > 0 && (k == |lex|::TOK_LBRACE || k == |lex|::TOK_SEMI || is_clause_kw) -> 0,
-                    depth == 0 && angles > 0 && k == |lex|::TOK_COMMA -> walk(ts, cur + 1, depth, allow_semi, type_equality, angles),
-                    depth == 0 && is_ev_brace -> walk(ts, cur + 1, 1, allow_semi, type_equality, angles),
+                    depth == 0 && angles > 0 && k == |lex|::TOK_COMMA -> walk(ts, cur + 1, k, depth, allow_semi, type_equality, angles),
+                    depth == 0 && is_ev_brace -> walk(ts, cur + 1, k, 1, allow_semi, type_equality, angles),
                     depth == 0 && (k == |lex|::TOK_COMMA || k == |lex|::TOK_LBRACE || is_clause_kw) -> cur,
                     depth == 0 && k == |lex|::TOK_SEMI && allow_semi -> cur,
                     depth == 0 && k == |lex|::TOK_SEMI -> 0,
                     (k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LBRACE) && depth < 16 ->
-                        walk(ts, cur + 1, depth + 1, allow_semi, type_equality, angles),
+                        walk(ts, cur + 1, k, depth + 1, allow_semi, type_equality, angles),
                     (k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACKET || k == |lex|::TOK_RBRACE) && depth > 0 ->
-                        walk(ts, cur + 1, depth - 1, allow_semi, type_equality, angles),
+                        walk(ts, cur + 1, k, depth - 1, allow_semi, type_equality, angles),
                     k == |lex|::TOK_EOF -> 0,
-                    _ -> walk(ts, cur + 1, depth, allow_semi, type_equality, angles)
+                    _ -> walk(ts, cur + 1, k, depth, allow_semi, type_equality, angles)
                 }
             },
             _ -> 0
@@ -1270,12 +1278,13 @@ public machine scan_rank_expr_end(
     allow_semi: bool
 ) -> u64 {
     transition start_i <= |lex|::TOK_LAST {
-        true -> walk(ts, start_i, 0, in_tuple, allow_semi),
+        true -> walk(ts, start_i, |lex|::TOK_EOF, 0, in_tuple, allow_semi),
         _ -> 0
     }
     machine walk(
         ts: @|lex|::TokenStream,
         cur: u64,
+        previous: u16,
         depth: u64,
         in_tuple: bool,
         allow_semi: bool
@@ -1286,16 +1295,19 @@ public machine scan_rank_expr_end(
         transition cur <= ts.count && cur < |lex|::TOK_LAST {
             true -> {
                 let k: u16 = ts.tokens[cur].kind;
-                let stop_plain: bool = !in_tuple && (k == |lex|::TOK_ARROW || k == |lex|::TOK_IN || k == |lex|::TOK_LBRACE || is_header_clause_kw(k)
-                    || (allow_semi && k == |lex|::TOK_SEMI));
+                let stop_plain: bool = !in_tuple && (k == |lex|::TOK_ARROW || k == |lex|::TOK_IN || k == |lex|::TOK_LBRACE || clause_after_expression(
+                    k,
+                    previous,
+                    false
+                ) || (allow_semi && k == |lex|::TOK_SEMI));
                 let stop_tup: bool = in_tuple && (k == |lex|::TOK_COMMA || k == |lex|::TOK_RPAREN);
                 transition {
                     depth == 0 && (stop_plain || stop_tup) -> cur,
                     depth == 0 && k == |lex|::TOK_SEMI -> 0,
-                    (k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACKET) && depth < 16 -> walk(ts, cur + 1, depth + 1, in_tuple, allow_semi),
-                    (k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACKET) && depth > 0 -> walk(ts, cur + 1, depth - 1, in_tuple, allow_semi),
+                    (k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACKET) && depth < 16 -> walk(ts, cur + 1, k, depth + 1, in_tuple, allow_semi),
+                    (k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACKET) && depth > 0 -> walk(ts, cur + 1, k, depth - 1, in_tuple, allow_semi),
                     k == |lex|::TOK_EOF -> 0,
-                    _ -> walk(ts, cur + 1, depth, in_tuple, allow_semi)
+                    _ -> walk(ts, cur + 1, k, depth, in_tuple, allow_semi)
                 }
             },
             _ -> 0

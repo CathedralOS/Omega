@@ -2640,7 +2640,11 @@ machine step_contract_token(
         true -> |icor|::is_ctx_clause_ident(src, ts, cur),
         _ -> 0
     };
+    // A pending predicate consumes a value even when its first word can
+    // also introduce a clause. Only a comma continues the predicate list.
     transition {
+        cur_kind == |arena|::CONTRACT_REQUIRES && k == |lex|::TOK_MACHINE -> do_req_machine(ts, cur, eff, term, se_s, se_l),
+        cur_kind != |arena|::CONTRACT_NONE -> do_expr(src, ts, cur, cur_kind, true, first_p, p_cnt, fgp, gpc, grp, eff, term, se_s, se_l, prog),
         k == |lex|::TOK_REQUIRES ->
             |icor|::ContractStepRes {
                 next_tok: cur + 1,
@@ -2657,18 +2661,6 @@ machine step_contract_token(
             |icor|::ContractStepRes {
                 next_tok: cur + 1,
                 next_kind: |arena|::CONTRACT_ENSURES,
-                add_req: 0,
-                add_con: 0,
-                add_grp: 0,
-                eff: eff,
-                term: term,
-                se_s: se_s,
-                se_l: se_l
-            },
-        k == |lex|::TOK_COMMA && cur_kind != |arena|::CONTRACT_NONE ->
-            |icor|::ContractStepRes {
-                next_tok: cur + 1,
-                next_kind: cur_kind,
                 add_req: 0,
                 add_con: 0,
                 add_grp: 0,
@@ -2707,8 +2699,6 @@ machine step_contract_token(
                 se_s: se_s,
                 se_l: se_l
             },
-        cur_kind == |arena|::CONTRACT_REQUIRES && k == |lex|::TOK_MACHINE -> do_req_machine(ts, cur, eff, term, se_s, se_l),
-        cur_kind != |arena|::CONTRACT_NONE -> do_expr(src, ts, cur, cur_kind, true, first_p, p_cnt, fgp, gpc, grp, eff, term, se_s, se_l, prog),
         _ -> |icor|::ContractStepRes {
                 next_tok: 0,
                 next_kind: 0,
@@ -3392,13 +3382,20 @@ machine step_contract_token(
         terminates?
     {
         let oc: |icor|::OneClauseRes = |ilay|::scan_one_contract_clause(src, ts, cur, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, grp, prog);
+        let more: bool = oc.next_tok > 0 && oc.next_tok < |lex|::TOK_LAST && |icor|::tok_kind(ts, oc.next_tok) == |lex|::TOK_COMMA;
         let ag: u64 = match oc.added_req > 0 && oc.added_contract == 0 {
             true -> 1,
             _ -> 0
         };
         |icor|::ContractStepRes {
-            next_tok: oc.next_tok,
-            next_kind: cur_kind,
+            next_tok: match more {
+                true -> oc.next_tok + 1,
+                _ -> oc.next_tok
+            },
+            next_kind: match more {
+                true -> cur_kind,
+                _ -> |arena|::CONTRACT_NONE
+            },
             add_req: oc.added_req,
             add_con: oc.added_contract,
             add_grp: ag,
