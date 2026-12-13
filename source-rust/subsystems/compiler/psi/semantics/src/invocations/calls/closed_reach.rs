@@ -227,6 +227,75 @@ fn validate_write_frame_body(
     Ok(())
 }
 
+// Direct and forwarded calls both establish the same structural occurrence.
+// Keep the common word inline and reuse the remaining words across machines.
+#[derive(Default)]
+struct BinderOccurrences {
+    first_word: u64,
+    additional_words: Vec<u64>,
+}
+
+impl BinderOccurrences {
+    fn reset(&mut self, parameter_count: usize) {
+        self.first_word = 0;
+        self.additional_words.clear();
+        let word_count = parameter_count.saturating_sub(64).div_ceil(64);
+        self.additional_words.resize(word_count, 0);
+    }
+
+    fn record(&mut self, binder: u32) {
+        let bit = 1u64 << (binder % 64);
+        match (binder / 64) as usize {
+            0 => self.first_word |= bit,
+            word => {
+                // Direct call positions are checked later against their exact
+                // invocation. Never grow scratch from an unchecked position.
+                if let Some(bits) = self.additional_words.get_mut(word - 1) {
+                    *bits |= bit;
+                }
+            }
+        }
+    }
+
+    fn contains(&self, binder: u32) -> bool {
+        let bits = match (binder / 64) as usize {
+            0 => self.first_word,
+            word => self
+                .additional_words
+                .get(word - 1)
+                .copied()
+                .unwrap_or_default(),
+        };
+        bits & (1u64 << (binder % 64)) != 0
+    }
+}
+
+#[test]
+fn binder_occurrences_share_words_and_reset_between_applications() {
+    let mut occurrences = BinderOccurrences::default();
+    occurrences.reset(64);
+    for binder in [63, 0, 63, 0, u32::MAX] {
+        occurrences.record(binder);
+    }
+    assert!(occurrences.contains(0) && occurrences.contains(63));
+    assert!(!occurrences.contains(1) && !occurrences.contains(64));
+    assert_eq!(occurrences.additional_words.capacity(), 0);
+
+    occurrences.reset(129);
+    assert!(!occurrences.contains(0) && !occurrences.contains(63));
+    for binder in [128, 64, 127, 64] {
+        occurrences.record(binder);
+    }
+    assert_eq!(occurrences.additional_words.len(), 2);
+    assert!(occurrences.contains(64) && occurrences.contains(127) && occurrences.contains(128));
+    assert!(!occurrences.contains(0) && !occurrences.contains(63));
+    let storage = occurrences.additional_words.as_ptr();
+    occurrences.reset(1);
+    occurrences.reset(129);
+    assert_eq!(occurrences.additional_words.as_ptr(), storage);
+    assert!((0..129).all(|binder| !occurrences.contains(binder)));
+}
+
 pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(), &'static str> {
     use terminal_psi::{ClosedReachArgument, TerminalIdentityIndex};
 
@@ -290,6 +359,7 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
         Ok(())
     };
     let mut invocations = Vec::new();
+    let mut occurrences = BinderOccurrences::default();
     let mut seen_operations = arena::IdSet::<semantic_vocabulary::OperationId>::new();
     for machine in &module.machines {
         seen_operations.clear();
@@ -567,7 +637,14 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
         {
             return Err("closed forwarded call occurrences are not strictly ordered");
         }
-        let mut forwarded_binders = Vec::new();
+        // The sorted dependency row bounds every lookup. Cap its last
+        // position by the actual telescope before sizing scratch.
+        let dependency_limit = application
+            .reach_dependency
+            .parameters
+            .last()
+            .map_or(0, |&binder| (binder as usize).saturating_add(1));
+        occurrences.reset(dependency_limit.min(parameters.len()));
         for call in &application.forwarded_calls {
             if call.bindings.is_empty()
                 || call.bindings.windows(2).any(|pair| pair[0].0 >= pair[1].0)
@@ -618,29 +695,18 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                 {
                     return Err("closed forwarded call changed its selected callback contract");
                 }
-                forwarded_binders.push(caller_binder);
+                occurrences.record(caller_binder);
             }
         }
-        if forwarded_binders.len() > 1
-            && forwarded_binders.windows(2).any(|pair| pair[0] >= pair[1])
-        {
-            forwarded_binders.sort_unstable();
-            forwarded_binders.dedup();
-        }
-        let mut called_binders: Vec<_> = application.calls.iter().map(|call| call.binder).collect();
-        if called_binders.len() > 1 && called_binders.windows(2).any(|pair| pair[0] >= pair[1]) {
-            called_binders.sort_unstable();
-            called_binders.dedup();
+        for call in &application.calls {
+            occurrences.record(call.binder);
         }
         let union = application.reach_dependency.evaluate(|dependency| {
             let Some(ClosedReachParameter::Machine(binding)) = application.parameter(dependency)
             else {
                 return Err("closed reach dependency is outside its machine telescope");
             };
-            if binding.nominal_requirement.is_none()
-                && called_binders.binary_search(&dependency).is_err()
-                && forwarded_binders.binary_search(&dependency).is_err()
-            {
+            if binding.nominal_requirement.is_none() && !occurrences.contains(dependency) {
                 return Err("closed reach structural dependency has no exact call occurrence");
             }
             Ok(binding.selected_reach.as_slice())

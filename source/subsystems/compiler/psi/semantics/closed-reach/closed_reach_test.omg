@@ -99,6 +99,29 @@ public machine test_telescope_rows_and_bindings()
     require_true(u_miss.status == |cr|::CR_MISSING_OCCURRENCE);
 }
 
+public machine test_packed_binder_occurrences()
+    satisfies ClosedReachTests::run
+    crashes? Trap
+{
+    mutable bindings: [|cr|::CallbackBinding; 66];
+    bindings[0u64] = |cr|::CallbackBinding { selected_reach_mask: 1u64, .. };
+    bindings[63u64] = |cr|::CallbackBinding { selected_reach_mask: 2u64, .. };
+    bindings[64u64] = |cr|::CallbackBinding { selected_reach_mask: 4u64, .. };
+    bindings[65u64] = |cr|::CallbackBinding { has_nominal_requirement: true, selected_reach_mask: 8u64, .. };
+    let dependencies: [u64; 4] = [0u64, 63u64, 64u64, 65u64];
+    let occurrences: [u64; 2] = [1u64 | (1u64 << 63u64), 1u64];
+    let complete: |cr|::ReachUnionResult = |cr|::evaluate_reach_union_with_occurrences(16u64, @dependencies[..], @bindings[..], @occurrences[..], 31u64);
+    require_true(complete.status == |cr|::CR_OK && complete.union_mask == 31u64);
+    let missing: |cr|::ReachUnionResult = |cr|::evaluate_reach_union_with_occurrences(16u64, @dependencies[..], @bindings[..], @occurrences[..1u64], 31u64);
+    require_true(missing.status == |cr|::CR_MISSING_OCCURRENCE && missing.union_mask == 19u64);
+    let outside: |cr|::ReachUnionResult = |cr|::evaluate_reach_union_with_occurrences(16u64, @dependencies[..], @bindings[..64u64], @occurrences[..], 31u64);
+    require_true(outside.status == |cr|::CR_TELESCOPE_MISMATCH && outside.union_mask == 19u64);
+    let mismatch: |cr|::ReachUnionResult = |cr|::evaluate_reach_union_with_occurrences(16u64, @dependencies[..], @bindings[..], @occurrences[..], 19u64);
+    require_true(mismatch.status == |cr|::CR_UNION_MISMATCH && mismatch.union_mask == 31u64);
+    let mixed: |cr|::ReachUnionResult = |cr|::evaluate_reach_union(0u64, @dependencies[..2u64], @bindings[..], 1u64, 1u64 << 63u64, 3u64);
+    require_true(mixed.status == |cr|::CR_OK && mixed.union_mask == 3u64)
+}
+
 public machine test_external_completion_passthrough()
     satisfies ClosedReachTests::run
     crashes? Trap

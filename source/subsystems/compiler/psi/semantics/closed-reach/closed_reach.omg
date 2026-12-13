@@ -96,13 +96,12 @@ public data LookupU64 [copy] {
     value: u64;
 }
 
-machine bit_for(
-    idx: u64
-) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
-        false -> 0u64
-    }
+machine has_binder_occurrence(
+    occurrences: @[u64],
+    binder: u64
+) -> bool {
+    let word: u64 = binder / 64u64;
+    word < occurrences.length && (occurrences[word] & (1u64 << (binder % 64u64))) != 0u64
 }
 
 machine validate_telescope_loop(
@@ -299,53 +298,55 @@ public machine validate_callback_binding(
 }
 
 machine evaluate_reach_union_loop(
-    dep_binders: @[u64],
+    dependencies: @[u64],
     bindings: @[CallbackBinding],
-    called_mask: u64,
-    forwarded_mask: u64,
-    idx: u64,
-    acc_mask: u64
+    occurrences: @[u64],
+    position: u64,
+    services: u64
 ) -> ReachUnionResult
-    requires idx <= dep_binders.length
-    terminates by dep_binders.length - idx
+    requires position <= dependencies.length
+    terminates by dependencies.length - position
 {
-    match idx < dep_binders.length {
-        false -> ReachUnionResult { status: CR_OK, union_mask: acc_mask },
-        true -> {
-            let dep: u64 = dep_binders[idx];
-            match dep < bindings.length {
-                false -> ReachUnionResult { status: CR_TELESCOPE_MISMATCH, union_mask: acc_mask },
-                true -> {
-                    let b: CallbackBinding = bindings[dep];
-                    let bit: u64 = bit_for(dep);
-                    let missing_occ: bool = !b.has_nominal_requirement && (called_mask & bit) == 0u64 && (forwarded_mask & bit) == 0u64;
-                    match missing_occ {
-                        true -> ReachUnionResult { status: CR_MISSING_OCCURRENCE, union_mask: acc_mask },
-                        false -> evaluate_reach_union_loop(dep_binders, bindings, called_mask, forwarded_mask, idx + 1u64, acc_mask | b.selected_reach_mask)
-                    }
-                }
+    transition position == dependencies.length {
+        true -> ReachUnionResult { status: CR_OK, union_mask: services },
+        false -> {
+            let binder: u64 = dependencies[position];
+            transition {
+                binder >= bindings.length -> ReachUnionResult { status: CR_TELESCOPE_MISMATCH, union_mask: services },
+                !bindings[binder].has_nominal_requirement && !has_binder_occurrence(occurrences, binder) ->
+                    ReachUnionResult { status: CR_MISSING_OCCURRENCE, union_mask: services },
+                _ -> evaluate_reach_union_loop(dependencies, bindings, occurrences, position + 1u64, services | bindings[binder].selected_reach_mask)
             }
         }
     }
 }
 
+// Each word covers 64 consecutive binder positions. A direct or forwarded
+// call sets the same bit. Missing words contribute no occurrences.
+public machine evaluate_reach_union_with_occurrences(
+    concrete_mask: u64,
+    dependencies: @[u64],
+    bindings: @[CallbackBinding],
+    occurrences: @[u64],
+    published_ceiling_mask: u64
+) -> ReachUnionResult {
+    let evaluated: ReachUnionResult = evaluate_reach_union_loop(dependencies, bindings, occurrences, 0u64, concrete_mask);
+    transition evaluated.status == CR_OK && evaluated.union_mask != published_ceiling_mask {
+        true -> ReachUnionResult { status: CR_UNION_MISMATCH, union_mask: evaluated.union_mask },
+        false -> evaluated
+    }
+}
+
 public machine evaluate_reach_union(
     concrete_mask: u64,
-    dep_binders: @[u64],
+    dependencies: @[u64],
     bindings: @[CallbackBinding],
     called_mask: u64,
     forwarded_mask: u64,
     published_ceiling_mask: u64
 ) -> ReachUnionResult {
-    let res: ReachUnionResult = evaluate_reach_union_loop(dep_binders, bindings, called_mask, forwarded_mask, 0u64, concrete_mask);
-    match res.status == CR_OK {
-        false -> res,
-        true ->
-            match res.union_mask == published_ceiling_mask {
-                true -> res,
-                false -> ReachUnionResult { status: CR_UNION_MISMATCH, union_mask: res.union_mask }
-            }
-    }
+    let occurrences: [u64; 1] = [called_mask | forwarded_mask];
+    evaluate_reach_union_with_occurrences(concrete_mask, dependencies, bindings, @occurrences[..], published_ceiling_mask)
 }
 
 machine is_formal_value_loop(
