@@ -234,7 +234,8 @@ public machine scan_one_contract_clause(
                 prefix > i && prefix < end_i && prefix + 1 < end_i -> {
                     let equations: u64 = |ityp|::try_record_type_eq_req(src, ts, i, prefix, fgp, gpc, grp_id, prog);
                     transition equations == 1 {
-                        true -> |icor|::OneClauseRes { next_tok: prefix + 1, added_req: 1, added_contract: 0 },
+                        // Leave the separator for the header reader, as for a comma.
+                        true -> |icor|::OneClauseRes { next_tok: prefix, added_req: 1, added_contract: 0 },
                         _ -> err_oc(prog, |icor|::tok_start(ts, i))
                     }
                 },

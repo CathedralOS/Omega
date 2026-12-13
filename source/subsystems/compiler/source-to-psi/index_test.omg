@@ -893,6 +893,30 @@ machine index_quotient_selection(
     require_true(!|index|::scan_file("data Q = u64 % same requires same satisfies MereEquivalence<u64, same> as ;", tokens, program));
 }
 
+machine index_contextual_contract_names(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let rank: @[u8] = "machine f(blocks: @[u8], idx: u64) -> bool requires idx <= blocks.length terminates by blocks.length - idx { true }";
+    require_true(|index|::scan_file(rank, ts, prog));
+    require_true(prog.contract_count == 1 && prog.contracts[1].len == 20 && prog.term.rank_len[1] == 19 && (prog.effects.decl_op_flags[1] & |arena|::EFF_HAS_BLOCKS) == 0);
+    let effect: @[u8] = "machine f(blocks: bool, x: bool) -> bool requires x && blocks, blocks blocks? ensures result { true }";
+    require_true(|index|::scan_file(effect, ts, prog));
+    require_true(prog.contract_count == 3 && prog.contracts[1].len == 11 && prog.contracts[2].len == 6 && prog.contracts[3].kind == |arena|::CONTRACT_ENSURES);
+    require_true((prog.effects.decl_op_flags[1] & |arena|::EFF_HAS_BLOCKS) != 0);
+    let field: @[u8] = "data Row [copy] { blocks: bool; } machine f(row: Row) -> bool requires row.blocks ensures result { true }";
+    require_true(|index|::scan_file(field, ts, prog) && prog.contract_count == 2 && prog.contracts[1].len == 10);
+    let split: @[u8] = "machine f<Kind>(blocks: bool) -> bool requires Kind == u8 && blocks ensures result { true }";
+    require_true(|index|::scan_file(split, ts, prog));
+    require_true(prog.decls[1].req_count == 1 && prog.contract_count == 2 && prog.contracts[1].len == 6 && prog.contracts[1].kind == |arena|::CONTRACT_REQUIRES
+        && prog.contracts[2].kind == |arena|::CONTRACT_ENSURES);
+    require_true(!|index|::scan_file("machine f(x: bool) requires x blocks false {}", ts, prog));
+}
+
 machine index_contextual_import_names(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
