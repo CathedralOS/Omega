@@ -2913,3 +2913,32 @@ machine lower_literal_constant_casts(
     require_true(!|driver|::check_source("const A = 300u16 as u64; machine get() -> u16 { A }", tokens, program, body, @mutable state));
     require_true(!|driver|::check_source("const A: u16 = 300u16 as u64; machine get() -> u16 { A }", tokens, program, body, @mutable state));
 }
+
+machine lower_final_transition_comma(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable state: |cst|::CheckState;
+    require_true(|driver|::check_source(
+        "machine main() { transition true { true -> done(), false -> done(), } machine done() {} }",
+        tokens,
+        program,
+        body,
+        @mutable state
+    ));
+    require_true(|driver|::check_source("machine choose(x: bool) -> u8 { transition x { true -> 1, false -> 0, } }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("machine choose(x: bool) -> u8 { transition { x -> 1, _ -> 0, } }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("machine choose(x: bool) -> u8 { transition x { true -> 1, false -> { 0 }, } }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("machine choose(x: bool) -> u8 { transition { x -> 1, _ -> { 0 }, } }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("machine choose(x: bool) -> u8 { transition x { true -> 1, _ -> 0 } }", tokens, program, body, @mutable state));
+    require_true(|driver|::check_source("machine choose(x: bool) -> u8 { transition { x -> 1, _ -> 0 } }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("machine choose(x: bool) -> u8 { transition x { true -> 1, false -> 0,, } }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("machine choose(x: bool) -> u8 { transition { x -> 1, _ -> 0,, } }", tokens, program, body, @mutable state));
+    require_true(!|driver|::check_source("machine choose(x: bool) -> u8 { transition x { true -> 1, false -> 0, } 2 }", tokens, program, body, @mutable state));
+}
