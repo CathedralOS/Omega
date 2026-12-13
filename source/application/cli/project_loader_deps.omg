@@ -1749,6 +1749,12 @@ data FieldSelection [copy] {
     case Mentioned(bloom: |pl_pool|::DotBloom);
 }
 
+public data StreamDemand [copy] {
+    case DomainCarriers;
+    case Signatures;
+    case Bodies;
+}
+
 public machine materialize_stream_stubs_for_file_ex(
     pool: @|pl_pool|::ProjectPool,
     src: @[u8],
@@ -1757,18 +1763,52 @@ public machine materialize_stream_stubs_for_file_ex(
     ts: @mutable |lex|::TokenStream,
     cur_pkg: u16,
     cur_fhash: u32,
-    scan_bodies: bool
+    demand: StreamDemand
 )
     terminates?
 {
     let orig_decls: u64 = prog.decl_count;
+    let domain_count: u64 = prog.domain_count;
     let cur_fid: u64 = match orig_decls > 0 && prog.decls[1].file_id > 0 && prog.decls[1].file_id < |arena|::MAX_FILES {
         true -> prog.decls[1].file_id,
         _ -> prog.file_count
     };
     transition sidx.active != 0 && sidx.count > 0 && cur_fid > 0 && cur_fid < |arena|::MAX_FILES {
-        true -> run_mat(pool, src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, orig_decls, scan_bodies),
+        true ->
+            match demand {
+                StreamDemand::DomainCarriers -> carriers(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, domain_count),
+                _ -> {
+                    let bodies: bool = match demand {
+                        StreamDemand::Bodies -> true,
+                        _ -> false
+                    };
+                    run_mat(pool, src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, orig_decls, bodies);
+                }
+            },
         _ -> {}
+    }
+
+    // A carrier belongs to the declaration header, even when no
+    // parameter, field or body mentions the imported type.
+    machine carriers(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        cur_fid: u64,
+        cur_pkg: u16,
+        cur_fhash: u32,
+        bit: u64
+    )
+        terminates?
+    {
+        transition bit >= 4 && bit < 64 {
+            true -> {
+                let domain_entry: |ptab|::DomainEntry = prog.domains[bit];
+                scan_type_span(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, domain_entry.carrier_start, domain_entry.carrier_len, true);
+                carriers(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, bit - 1)
+            },
+            _ -> {}
+        }
     }
 
     machine run_mat(

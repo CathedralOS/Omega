@@ -3579,6 +3579,14 @@ public machine omega_rel_fhash32(
         let p_sys: [u8; 7] = "system/";
         let p_bld: [u8; 6] = "build/";
         let p_core: [u8; 14] = "language/core/";
+        // The loader can replace a relative import with its package path
+        // before the declaration index is queried. Prefix only raw paths.
+        let rooted: bool = starts_with(src, rel_s, rel_l, @p_core[..]) || starts_with(src, rel_s, rel_l, @p_sys[..]) || starts_with(
+            src,
+            rel_s,
+            rel_l,
+            @p_bld[..]
+        );
         let is_sys: bool = starts_with(src, cf.path_start, cf.path_len, @p_sys[..]);
         let is_bld: bool = !is_sys && starts_with(src, cf.path_start, cf.path_len, @p_bld[..]);
         let pfx: @[u8] = match is_sys {
@@ -3589,7 +3597,10 @@ public machine omega_rel_fhash32(
                     _ -> @p_core[..]
                 }
         };
-        let h0: u64 = canon_fnv1a_slice(pfx, 0, pfx.length, 14695981039346656037u64);
+        let h0: u64 = match rooted {
+            true -> 14695981039346656037u64,
+            _ -> canon_fnv1a_slice(pfx, 0, pfx.length, 14695981039346656037u64)
+        };
         let h1: u64 = canon_fnv1a_slice(src, rel_s, rel_l, h0);
         (h1 & 4294967295u64) as u32
     }

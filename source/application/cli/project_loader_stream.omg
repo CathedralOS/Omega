@@ -1681,7 +1681,12 @@ public machine finish_and_validate_stream_batch(
 {
     canonicalize_batch_imports(pool, fidx, prog);
     |pl_pool|::materialize_stream_boundaries(src, prog, sidx);
-    |index|::finish_indexed_stream_file_batch(src, fid, ts, prog, do_term, sidx, index_complete) && (!index_complete || pkg_id == |arena|::PKG_OMEGA
+    let registered: bool = |index|::register_stream_declarations(src, fid, prog);
+    match registered && index_complete && prog.domain_count > 3 {
+        true -> |pl_deps|::materialize_stream_stubs_for_file_ex(pool, src, prog, sidx, ts, pkg_id, sidx.cur_file_hash, |pl_deps|::StreamDemand::DomainCarriers),
+        _ -> {}
+    };
+    registered && |index|::finish_indexed_stream_file_batch(src, ts, prog, do_term, sidx, index_complete) && (!index_complete || pkg_id == |arena|::PKG_OMEGA
         || |index|::validate_stream_sat_sidx(src, prog, sidx))
 }
 
@@ -2139,5 +2144,5 @@ public machine materialize_stream_stubs_for_file(
 )
     terminates?
 {
-    |pl_deps|::materialize_stream_stubs_for_file_ex(pool, src, prog, sidx, ts, cur_pkg, cur_fhash, true);
+    |pl_deps|::materialize_stream_stubs_for_file_ex(pool, src, prog, sidx, ts, cur_pkg, cur_fhash, |pl_deps|::StreamDemand::Bodies);
 }
