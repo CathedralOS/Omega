@@ -3,6 +3,7 @@ use dp_extract.omg as dp;
 use bounded.omg as bd;
 use byte_oracle.omg as bo;
 use noltis_cover.omg as nc;
+use byte_placement.omg as bp;
 
 public data TestBufs {
     topo: [u32; 8];
@@ -15,6 +16,7 @@ public data TestBufs {
     bytes_ws: |bd|::BytesSolveWorkspace;
     oracle_ws: |bo|::OracleWorkspace;
     noltis_ws: |nc|::NoltisCoverWorkspace;
+    placement_ws: |bp|::PlacementWorkspace;
 }
 
 public trait AegraphDpExtractTests {
@@ -1413,4 +1415,227 @@ public machine test_noltis_and_bipartite_cover_certificate(
     require_true(cov.valid && cov.kind == |nc|::COVER_KIND_BIPARTITE && cov.edge_count == 2u64);
     require_true(oracle_ref.status == |bo|::ORACLE_OK && cov.exact_bytes == oracle_ref.bytes && cov.exact_bytes == 14u64);
     require_true(cov.dual_packed == cov.dual_paid && cov.dual_packed > 0i64);
+}
+
+public machine test_byte_placement_minimum_and_replay_verifier(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    // 1. Mirrors Rust `byte_placement::computed_outputs_still_need_their_producers_when_deferred`.
+    // c0: Const(1) 5B, c1: Add(c0, c2) 4B, c2: input~0 0B (cutoff 0). Roots: [0, 1].
+    let edges: [u32; 2] = [0u32, 2u32];
+    let choices: [|bo|::OracleChoice; 3] = [
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 5u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 2u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 0u32,
+            children_start: 0u32,
+            children_len: 0u32
+        }
+    ];
+    let meta: [|bp|::PlacementChoiceMeta; 3] = [
+        |bp|::PlacementChoiceMeta {
+            is_vector: false,
+            is_input: false,
+            is_scalar_input: false,
+            is_const: true,
+            has_cutoff: false,
+            cutoff: 0u64
+        },
+        |bp|::PlacementChoiceMeta {
+            is_vector: false,
+            is_input: false,
+            is_scalar_input: false,
+            is_const: false,
+            has_cutoff: false,
+            cutoff: 0u64
+        },
+        |bp|::PlacementChoiceMeta {
+            is_vector: false,
+            is_input: true,
+            is_scalar_input: true,
+            is_const: false,
+            has_cutoff: true,
+            cutoff: 0u64
+        }
+    ];
+    let classes: [|bo|::OracleClassSpan; 3] = [
+        |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 1u32 },
+        |bo|::OracleClassSpan { choices_start: 1u32, choices_len: 1u32 },
+        |bo|::OracleClassSpan { choices_start: 2u32, choices_len: 1u32 }
+    ];
+    let roots: [u32; 2] = [0u32, 1u32];
+
+    let relaxed: |bo|::OracleOutcome = |bo|::oracle_solve(3u64, @classes[..], @choices[..], @edges[..], @roots[..], 10u64, @mutable bufs.oracle_ws);
+    require_true(relaxed.status == |bo|::ORACLE_OK && relaxed.bytes == 9u64);
+
+    let copy: |bp|::CopyBytes = |bp|::CopyBytes { scalar: 3u32, has_vector: false, vector: 0u32 };
+    let ans: |bp|::PlacementOutcome = |bp|::placement_minimum(
+        3u64,
+        @classes[..],
+        @choices[..],
+        @meta[..],
+        @edges[..],
+        @roots[..],
+        relaxed.bytes,
+        @bufs.oracle_ws.best_has[0u64..3u64],
+        @bufs.oracle_ws.best_choice[0u64..3u64],
+        copy,
+        20u64,
+        100u64,
+        @mutable bufs.placement_ws
+    );
+    require_true(ans.status == |bp|::PLACEMENT_FOUND && ans.bytes == 12u64);
+    require_true(ans.saved_count == 1u64 && ans.raw_count == 0u64 && ans.order_len == 2u64);
+
+    // Independent replay checks matching the Rust test:
+    let plan_has: [bool; 3] = [true, true, true];
+    let plan_choice: [u64; 3] = [0u64, 0u64, 0u64];
+    let saved_prod: [u64; 1] = [0u64];
+    let saved_cons: [u64; 1] = [1u64];
+    let empty_u64: [u64; 1] = [0u64];
+    let order_ok: [u64; 2] = [0u64, 1u64];
+    let order_rev: [u64; 2] = [1u64, 0u64];
+    require_true(|bp|::lifetimes_build(3u64, @classes[..], @choices[..], @meta[..], @roots[..], @mutable bufs.placement_ws));
+    // Defer producer (c0) until after consumer reads raw input (c2): legal!
+    require_true(|bp|::placement_check(
+        3u64,
+        @classes[..],
+        @choices[..],
+        @meta[..],
+        @edges[..],
+        @roots[..],
+        copy,
+        12u64,
+        @plan_has[..],
+        @plan_choice[..],
+        @saved_prod[..],
+        1u64,
+        @empty_u64[..],
+        @empty_u64[..],
+        0u64,
+        @order_ok[..],
+        2u64,
+        @mutable bufs.placement_ws
+    ));
+    // Reversed order [1, 0] uses producer c0 before it is computed: illegal!
+    require_true(!|bp|::placement_check(
+        3u64,
+        @classes[..],
+        @choices[..],
+        @meta[..],
+        @edges[..],
+        @roots[..],
+        copy,
+        12u64,
+        @plan_has[..],
+        @plan_choice[..],
+        @saved_prod[..],
+        1u64,
+        @empty_u64[..],
+        @empty_u64[..],
+        0u64,
+        @order_rev[..],
+        2u64,
+        @mutable bufs.placement_ws
+    ));
+    // Deferring consumer (c1) instead loses raw input c2 when c0 writes root 0: illegal!
+    require_true(!|bp|::placement_check(
+        3u64,
+        @classes[..],
+        @choices[..],
+        @meta[..],
+        @edges[..],
+        @roots[..],
+        copy,
+        12u64,
+        @plan_has[..],
+        @plan_choice[..],
+        @saved_cons[..],
+        1u64,
+        @empty_u64[..],
+        @empty_u64[..],
+        0u64,
+        @order_ok[..],
+        2u64,
+        @mutable bufs.placement_ws
+    ));
+
+    // 2. Vector vs scalar bank independence + `placement_best_at_minimum`:
+    // c0: Const(1) scalar 5B (root 0), c1: VecAdd(c0_vec, c2_vec) — make c2 vector input cutoff 0, c0 scalar root 0, c1 vector root 1.
+    // Writing scalar root 0 does NOT clobber vector input c2 (cutoff 0), so 0 saves needed -> relaxed 9B attains minimum!
+    let meta_vec: [|bp|::PlacementChoiceMeta; 3] = [
+        |bp|::PlacementChoiceMeta {
+            is_vector: false,
+            is_input: false,
+            is_scalar_input: false,
+            is_const: true,
+            has_cutoff: false,
+            cutoff: 0u64
+        },
+        |bp|::PlacementChoiceMeta {
+            is_vector: true,
+            is_input: false,
+            is_scalar_input: false,
+            is_const: false,
+            has_cutoff: false,
+            cutoff: 0u64
+        },
+        |bp|::PlacementChoiceMeta {
+            is_vector: true,
+            is_input: true,
+            is_scalar_input: false,
+            is_const: false,
+            has_cutoff: true,
+            cutoff: 0u64
+        }
+    ];
+    let copy_vec: |bp|::CopyBytes = |bp|::CopyBytes { scalar: 3u32, has_vector: true, vector: 4u32 };
+    let ans_vec: |bp|::PlacementOutcome = |bp|::placement_minimum(
+        3u64,
+        @classes[..],
+        @choices[..],
+        @meta_vec[..],
+        @edges[..],
+        @roots[..],
+        relaxed.bytes,
+        @bufs.oracle_ws.best_has[0u64..3u64],
+        @bufs.oracle_ws.best_choice[0u64..3u64],
+        copy_vec,
+        20u64,
+        100u64,
+        @mutable bufs.placement_ws
+    );
+    require_true(ans_vec.status == |bp|::PLACEMENT_FOUND && ans_vec.bytes == 9u64 && ans_vec.saved_count == 0u64);
+
+    // `placement_best_at_minimum` on the scalar graph finds 12B at uncharged minimum 9B.
+    let best_min: |bp|::PlacementOutcome = |bp|::placement_best_at_minimum(
+        3u64,
+        @classes[..],
+        @choices[..],
+        @edges[..],
+        9u64,
+        @classes[..],
+        @choices[..],
+        @meta[..],
+        @edges[..],
+        @roots[..],
+        copy,
+        20u64,
+        @mutable bufs.placement_ws
+    );
+    require_true(best_min.status == |bp|::PLACEMENT_FOUND && best_min.bytes == 12u64);
 }
