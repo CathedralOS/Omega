@@ -1,0 +1,1264 @@
+use atomics_and_memory64.omg as am;
+use simd_emit.omg as se;
+use simd_v128.omg as simd;
+
+public data SimdEmitTestBufs {
+    output_bytes: [u8; 2048];
+    local_types: [u8; 32];
+}
+
+public data SimdEmitTestFn = machine(bufs: @mutable SimdEmitTestBufs) crashes? Trap;
+
+public machine with_simd_emit_bufs<const Test: SimdEmitTestFn>()
+    crashes? Trap
+{
+    mutable bufs: SimdEmitTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait WasmSimdEmitTests {
+    machine run(
+        bufs: @mutable SimdEmitTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine bytes_equal_loop(
+    actual_bytes: @[u8],
+    start_offset: u64,
+    expected_bytes: @[u8],
+    byte_index: u64
+) -> bool
+    requires start_offset <= actual_bytes.length
+    requires expected_bytes.length <= actual_bytes.length - start_offset
+    requires byte_index <= expected_bytes.length
+    terminates by expected_bytes.length - byte_index
+{
+    transition byte_index < expected_bytes.length {
+        false -> true,
+        _ ->
+            match actual_bytes[start_offset + byte_index] == expected_bytes[byte_index] {
+                false -> false,
+                _ -> bytes_equal_loop(actual_bytes, start_offset, expected_bytes, byte_index + 1u64)
+            }
+    }
+}
+
+machine require_bytes_match(
+    actual_bytes: @[u8],
+    actual_len: u64,
+    expected_bytes: @[u8]
+)
+    crashes? Trap
+{
+    require_true(actual_len == expected_bytes.length);
+    require_true(actual_len <= actual_bytes.length);
+    match expected_bytes.length <= actual_bytes.length {
+        true -> {
+            require_true(bytes_equal_loop(actual_bytes, 0u64, expected_bytes, 0u64));
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine require_bytes_slice_at(
+    actual_bytes: @[u8],
+    actual_len: u64,
+    start_offset: u64,
+    expected_bytes: @[u8]
+)
+    crashes? Trap
+{
+    match (actual_len <= actual_bytes.length) && (start_offset <= actual_len) && (expected_bytes.length <= actual_len - start_offset) && (start_offset <= actual_bytes.length)
+            && (expected_bytes.length <= actual_bytes.length - start_offset) {
+        true -> {
+            require_true(bytes_equal_loop(actual_bytes, start_offset, expected_bytes, 0u64));
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_packed_integer_unary_exact_bytecode(
+    bufs: @mutable SimdEmitTestBufs
+)
+    satisfies WasmSimdEmitTests::run
+    crashes? Trap
+{
+    let initial_scratch: |se|::SimdScratchState = |se|::simd_scratch_init(2u32, false);
+
+    // 1. ShiftRightArithmeticI16x8 { count: 3 } (src=0, dst=1): 17 exact bytes.
+    let shift_result: |se|::SimdEmitResult = |se|::emit_packed_integer_unary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_unary_imm(|se|::OP_INT_UNARY_SHIFT_RIGHT_ARITHMETIC_I16X8, 3u8),
+        0u32,
+        1u32
+    );
+    require_true(shift_result.status == |se|::SIMD_STATUS_OK);
+    require_true(shift_result.allocated_local_count == 0u64);
+    let expected_shr_i16x8: [u8; 17] = [
+        0x20u8,
+        0x01u8,
+        0x20u8,
+        0x00u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x41u8,
+        0x03u8,
+        0xFDu8,
+        0x8Cu8,
+        0x01u8,
+        0xFDu8,
+        0x0Bu8,
+        0x00u8,
+        0x00u8
+    ];
+    require_bytes_match(@bufs.output_bytes[..], shift_result.next_cursor, @expected_shr_i16x8[..]);
+
+    // 2. NarrowI16x8ToU8x8Saturating (src=0, dst=1): allocates 1 v128 local (index 2), 19 exact bytes.
+    let narrow_result: |se|::SimdEmitResult = |se|::emit_packed_integer_unary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_unary(|se|::OP_INT_UNARY_NARROW_I16X8_TO_U8X8_SATURATING),
+        0u32,
+        1u32
+    );
+    require_true(narrow_result.status == |se|::SIMD_STATUS_OK);
+    require_true(narrow_result.allocated_local_count == 1u64);
+    require_true(narrow_result.next_local_index == 3u32);
+    require_true(bufs.local_types[0u64] == |simd|::VALTYPE_V128);
+    let expected_narrow: [u8; 19] = [
+        0x20u8,
+        0x01u8,
+        0x20u8,
+        0x00u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x22u8,
+        0x02u8,
+        0x20u8,
+        0x02u8,
+        0xFDu8,
+        0x66u8,
+        0xFDu8,
+        0x5Bu8,
+        0x00u8,
+        0x00u8,
+        0x00u8
+    ];
+    require_bytes_match(@bufs.output_bytes[..], narrow_result.next_cursor, @expected_narrow[..]);
+
+    // 3. MovemaskU8x16 (src=0, dst=1): i8x16.bitmask + i32.store align=0 off=0 (13 bytes).
+    let movemask_result: |se|::SimdEmitResult = |se|::emit_packed_integer_unary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_unary(|se|::OP_INT_UNARY_MOVEMASK_U8X16),
+        0u32,
+        1u32
+    );
+    require_true(movemask_result.status == |se|::SIMD_STATUS_OK);
+    let expected_movemask: [u8; 13] = [
+        0x20u8,
+        0x01u8,
+        0x20u8,
+        0x00u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0xFDu8,
+        0x64u8,
+        0x36u8,
+        0x00u8,
+        0x00u8
+    ];
+    require_bytes_match(@bufs.output_bytes[..], movemask_result.next_cursor, @expected_movemask[..]);
+
+    // 4. RoundingShiftRightArithmeticI32x4 { count: 4 } (src=0, dst=1): 34 exact bytes.
+    let rounding_shr_result: |se|::SimdEmitResult = |se|::emit_packed_integer_unary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_unary_imm(|se|::OP_INT_UNARY_ROUNDING_SHIFT_RIGHT_ARITHMETIC_I32X4, 4u8),
+        0u32,
+        1u32
+    );
+    require_true(rounding_shr_result.status == |se|::SIMD_STATUS_OK);
+    require_true(rounding_shr_result.allocated_local_count == 1u64);
+    let expected_rounding_shr: [u8; 34] = [
+        0x20u8,
+        0x01u8,
+        0x20u8,
+        0x00u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x22u8,
+        0x02u8,
+        0x41u8,
+        0x04u8,
+        0xFDu8,
+        0xACu8,
+        0x01u8,
+        0x20u8,
+        0x02u8,
+        0x41u8,
+        0x1Cu8,
+        0xFDu8,
+        0xABu8,
+        0x01u8,
+        0x41u8,
+        0x1Fu8,
+        0xFDu8,
+        0xADu8,
+        0x01u8,
+        0xFDu8,
+        0xAEu8,
+        0x01u8,
+        0xFDu8,
+        0x0Bu8,
+        0x00u8,
+        0x00u8
+    ];
+    require_bytes_match(@bufs.output_bytes[..], rounding_shr_result.next_cursor, @expected_rounding_shr[..]);
+
+    // 5. ShiftLeftBytesU8x16 { count: 2 }: 48 bytes with shuffle mask [16,16,0..13].
+    let shift_bytes_result: |se|::SimdEmitResult = |se|::emit_packed_integer_unary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_unary_imm(|se|::OP_INT_UNARY_SHIFT_LEFT_BYTES_U8X16, 2u8),
+        0u32,
+        1u32
+    );
+    require_true(shift_bytes_result.status == |se|::SIMD_STATUS_OK);
+    require_true(shift_bytes_result.next_cursor == 48u64);
+    let expected_shift_mask: [u8; 18] = [
+        0xFDu8,
+        0x0Du8,
+        16u8,
+        16u8,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8
+    ];
+    require_bytes_slice_at(@bufs.output_bytes[..], shift_bytes_result.next_cursor, 26u64, @expected_shift_mask[..]);
+
+    // 6. ShuffleU32x4 { control: 0x1B } reverses 4 lanes: [12..15, 8..11, 4..7, 0..3].
+    let shuffle_result: |se|::SimdEmitResult = |se|::emit_packed_integer_unary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_unary_imm(|se|::OP_INT_UNARY_SHUFFLE_U32X4, 0x1Bu8),
+        0u32,
+        1u32
+    );
+    require_true(shuffle_result.status == |se|::SIMD_STATUS_OK);
+    require_true(shuffle_result.next_cursor == 36u64);
+    let expected_rev_mask: [u8; 18] = [
+        0xFDu8,
+        0x0Du8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        0u8,
+        1u8,
+        2u8,
+        3u8
+    ];
+    require_bytes_slice_at(@bufs.output_bytes[..], shuffle_result.next_cursor, 14u64, @expected_rev_mask[..]);
+
+    // 7. RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { count: 0 } clamps at 255 (`0x41, 0xFF, 0x01`).
+    let rshr_zero_result: |se|::SimdEmitResult = |se|::emit_packed_integer_unary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_unary_imm(|se|::OP_INT_UNARY_ROUNDING_SHIFT_RIGHT_NARROW_U16X8_TO_U8X8_UNSIGNED_SATURATING, 0u8),
+        0u32,
+        1u32
+    );
+    require_true(rshr_zero_result.status == |se|::SIMD_STATUS_OK);
+    require_true(rshr_zero_result.next_cursor == 29u64);
+    let expected_clamp_255: [u8; 8] = [0x41u8, 0xFFu8, 0x01u8, 0xFDu8, 0x10u8, 0xFDu8, 0x97u8, 0x01u8];
+    require_bytes_slice_at(@bufs.output_bytes[..], rshr_zero_result.next_cursor, 6u64, @expected_clamp_255[..]);
+}
+
+public machine test_packed_integer_binary_and_ternary_exact_bytecode(
+    bufs: @mutable SimdEmitTestBufs
+)
+    satisfies WasmSimdEmitTests::run
+    crashes? Trap
+{
+    let initial_scratch: |se|::SimdScratchState = |se|::simd_scratch_init(4u32, false);
+
+    // 1. WrappingAddI16x8 (left=0, right=1, dst=2): 21 exact bytes.
+    let add_result: |se|::SimdEmitResult = |se|::emit_packed_integer_binary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_binary(|se|::OP_INT_BINARY_WRAPPING_ADD_I16X8),
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(add_result.status == |se|::SIMD_STATUS_OK);
+    let expected_add_i16x8: [u8; 21] = [
+        0x20u8,
+        0x02u8,
+        0x20u8,
+        0x00u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x20u8,
+        0x01u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0xFDu8,
+        0x8Eu8,
+        0x01u8,
+        0xFDu8,
+        0x0Bu8,
+        0x00u8,
+        0x00u8
+    ];
+    require_bytes_match(@bufs.output_bytes[..], add_result.next_cursor, @expected_add_i16x8[..]);
+
+    // 2. BitAndNotI16x8 (left=0, right=1, dst=2): !left & right == v128.andnot(right, left).
+    let andnot_result: |se|::SimdEmitResult = |se|::emit_packed_integer_binary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_binary(|se|::OP_INT_BINARY_BIT_AND_NOT_I16X8),
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(andnot_result.status == |se|::SIMD_STATUS_OK);
+    let expected_andnot: [u8; 20] = [
+        0x20u8,
+        0x02u8,
+        0x20u8,
+        0x01u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x20u8,
+        0x00u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0xFDu8,
+        0x4Fu8,
+        0xFDu8,
+        0x0Bu8,
+        0x00u8,
+        0x00u8
+    ];
+    require_bytes_match(@bufs.output_bytes[..], andnot_result.next_cursor, @expected_andnot[..]);
+
+    // 3. WrappingAddI32x8 (256-bit chunked): 42 bytes (two 16-byte chunks at offsets 0 and 16).
+    let add_256_result: |se|::SimdEmitResult = |se|::emit_packed_integer_binary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_binary(|se|::OP_INT_BINARY_WRAPPING_ADD_I32X8),
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(add_256_result.status == |se|::SIMD_STATUS_OK);
+    require_true(add_256_result.next_cursor == 42u64);
+    let expected_second_chunk_head: [u8; 8] = [0x20u8, 0x02u8, 0x20u8, 0x00u8, 0xFDu8, 0x00u8, 0x00u8, 0x10u8];
+    require_bytes_slice_at(@bufs.output_bytes[..], add_256_result.next_cursor, 21u64, @expected_second_chunk_head[..]);
+
+    // 4. ShuffleI16x8 interleaving low 4 lanes of left and right: 36 bytes.
+    let shuffle_lanes: [u8; 8] = [0u8, 8u8, 1u8, 9u8, 2u8, 10u8, 3u8, 11u8];
+    let shuffle_i16_result: |se|::SimdEmitResult = |se|::emit_packed_integer_binary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_binary_shuffle_i16x8(shuffle_lanes),
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(shuffle_i16_result.status == |se|::SIMD_STATUS_OK);
+    require_true(shuffle_i16_result.next_cursor == 36u64);
+    let expected_i16_mask: [u8; 18] = [
+        0xFDu8,
+        0x0Du8,
+        0u8,
+        1u8,
+        16u8,
+        17u8,
+        2u8,
+        3u8,
+        18u8,
+        19u8,
+        4u8,
+        5u8,
+        20u8,
+        21u8,
+        6u8,
+        7u8,
+        22u8,
+        23u8
+    ];
+    require_bytes_slice_at(@bufs.output_bytes[..], shuffle_i16_result.next_cursor, 14u64, @expected_i16_mask[..]);
+
+    // 5. PermuteVarI32x8: wasm32 (176 bytes, i32.add) vs wasm64 (184 bytes, i64.extend_i32_u + i64.add).
+    let permute_32_result: |se|::SimdEmitResult = |se|::emit_packed_integer_binary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_binary(|se|::OP_INT_BINARY_PERMUTE_VAR_I32X8),
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(permute_32_result.status == |se|::SIMD_STATUS_OK);
+    require_true(permute_32_result.next_cursor == 176u64);
+    let expected_permute_32_lane0: [u8; 22] = [
+        0x20u8,
+        0x02u8,
+        0x20u8,
+        0x00u8,
+        0x20u8,
+        0x01u8,
+        0x28u8,
+        0x01u8,
+        0x00u8,
+        0x41u8,
+        0x07u8,
+        0x71u8,
+        0x41u8,
+        0x02u8,
+        0x74u8,
+        0x6Au8,
+        0x28u8,
+        0x01u8,
+        0x00u8,
+        0x36u8,
+        0x01u8,
+        0x00u8
+    ];
+    require_bytes_slice_at(@bufs.output_bytes[..], permute_32_result.next_cursor, 0u64, @expected_permute_32_lane0[..]);
+
+    let scratch_mem64: |se|::SimdScratchState = |se|::simd_scratch_init(4u32, true);
+    let permute_64_result: |se|::SimdEmitResult = |se|::emit_packed_integer_binary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        scratch_mem64,
+        |se|::packed_int_binary(|se|::OP_INT_BINARY_PERMUTE_VAR_I32X8),
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(permute_64_result.status == |se|::SIMD_STATUS_OK);
+    require_true(permute_64_result.next_cursor == 184u64);
+    let expected_mem64_add: [u8; 2] = [0xADu8, 0x7Cu8];
+    require_bytes_slice_at(@bufs.output_bytes[..], permute_64_result.next_cursor, 15u64, @expected_mem64_add[..]);
+
+    // 6. Permute2x128I16x16 { imm: 0x83 }: lo = right + 16, hi = zero vector.
+    let permute2x128_result: |se|::SimdEmitResult = |se|::emit_packed_integer_binary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_binary_imm(|se|::OP_INT_BINARY_PERMUTE_2X128_I16X16, 0x83u8),
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(permute2x128_result.status == |se|::SIMD_STATUS_OK);
+    require_true(permute2x128_result.allocated_local_count == 2u64);
+    let expected_p2x128_head: [u8; 10] = [
+        0x20u8,
+        0x01u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x10u8,
+        0x21u8,
+        0x04u8,
+        0xFDu8,
+        0x0Cu8
+    ];
+    require_bytes_slice_at(@bufs.output_bytes[..], permute2x128_result.next_cursor, 0u64, @expected_p2x128_head[..]);
+
+    // 7. Ternary MulAddI16x8 (a=0, b=1, c=2, dst=3): 30 exact bytes.
+    let mul_add_result: |se|::SimdEmitResult = |se|::emit_packed_integer_ternary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::OP_INT_TERNARY_MUL_ADD_I16X8,
+        0u32,
+        1u32,
+        2u32,
+        3u32
+    );
+    require_true(mul_add_result.status == |se|::SIMD_STATUS_OK);
+    let expected_mul_add: [u8; 30] = [
+        0x20u8,
+        0x03u8,
+        0x20u8,
+        0x02u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x20u8,
+        0x00u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x20u8,
+        0x01u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0xFDu8,
+        0x95u8,
+        0x01u8,
+        0xFDu8,
+        0x8Eu8,
+        0x01u8,
+        0xFDu8,
+        0x0Bu8,
+        0x00u8,
+        0x00u8
+    ];
+    require_bytes_match(@bufs.output_bytes[..], mul_add_result.next_cursor, @expected_mul_add[..]);
+
+    // 8. Ternary UsdotAddU8I8x64ToI32x16 (4 chunks, allocates 4 v128 locals).
+    let usdot64_result: |se|::SimdEmitResult = |se|::emit_packed_integer_ternary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::OP_INT_TERNARY_USDOT_ADD_U8_I8X64_TO_I32X16,
+        0u32,
+        1u32,
+        2u32,
+        3u32
+    );
+    require_true(usdot64_result.status == |se|::SIMD_STATUS_OK);
+    require_true(usdot64_result.allocated_local_count == 4u64);
+    require_true(usdot64_result.next_cursor == 432u64);
+}
+
+public machine test_packed_float_unary_binary_ternary_exact_bytecode(
+    bufs: @mutable SimdEmitTestBufs
+)
+    satisfies WasmSimdEmitTests::run
+    crashes? Trap
+{
+    let initial_scratch: |se|::SimdScratchState = |se|::simd_scratch_init(4u32, false);
+
+    // 1. SqrtF32x4 (src=0, dst=1): 15 exact bytes.
+    let sqrt_result: |se|::SimdEmitResult = |se|::emit_packed_float_unary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_float_unary(|se|::OP_FLOAT_UNARY_SQRT_F32X4),
+        0u32,
+        1u32
+    );
+    require_true(sqrt_result.status == |se|::SIMD_STATUS_OK);
+    let expected_sqrt: [u8; 15] = [
+        0x20u8,
+        0x01u8,
+        0x20u8,
+        0x00u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0xFDu8,
+        0xE3u8,
+        0x01u8,
+        0xFDu8,
+        0x0Bu8,
+        0x00u8,
+        0x00u8
+    ];
+    require_bytes_match(@bufs.output_bytes[..], sqrt_result.next_cursor, @expected_sqrt[..]);
+
+    // 2. AddF32x16 (4 chunks of 21 bytes = 84 bytes).
+    let add_f32x16_result: |se|::SimdEmitResult = |se|::emit_packed_float_binary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::OP_FLOAT_BINARY_ADD_F32X16,
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(add_f32x16_result.status == |se|::SIMD_STATUS_OK);
+    require_true(add_f32x16_result.next_cursor == 84u64);
+    let expected_chunk3_store: [u8; 4] = [0xFDu8, 0x0Bu8, 0x00u8, 0x30u8];
+    require_bytes_slice_at(@bufs.output_bytes[..], add_f32x16_result.next_cursor, 80u64, @expected_chunk3_store[..]);
+
+    // 3. MinF32x4 IEEE-754 minNum bitselect sequence (allocates 2 v128 locals).
+    let min_f32_result: |se|::SimdEmitResult = |se|::emit_packed_float_binary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::OP_FLOAT_BINARY_MIN_F32X4,
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(min_f32_result.status == |se|::SIMD_STATUS_OK);
+    require_true(min_f32_result.allocated_local_count == 2u64);
+    require_true(min_f32_result.next_cursor == 49u64);
+    let expected_min_tail: [u8; 10] = [
+        0x20u8,
+        0x04u8,
+        0xFDu8,
+        0x41u8,
+        0xFDu8,
+        0x52u8,
+        0xFDu8,
+        0x0Bu8,
+        0x00u8,
+        0x00u8
+    ];
+    require_bytes_slice_at(@bufs.output_bytes[..], min_f32_result.next_cursor, 39u64, @expected_min_tail[..]);
+
+    // 4. FmaF32x4 (a=0, b=1, c=2, dst=3 -> a * b + c): 30 exact bytes.
+    let fma4_result: |se|::SimdEmitResult = |se|::emit_packed_float_ternary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::OP_FLOAT_TERNARY_FMA_F32X4,
+        0u32,
+        1u32,
+        2u32,
+        3u32
+    );
+    require_true(fma4_result.status == |se|::SIMD_STATUS_OK);
+    let expected_fma4: [u8; 30] = [
+        0x20u8,
+        0x03u8,
+        0x20u8,
+        0x00u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x20u8,
+        0x01u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0xFDu8,
+        0xE6u8,
+        0x01u8,
+        0x20u8,
+        0x02u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0xFDu8,
+        0xE4u8,
+        0x01u8,
+        0xFDu8,
+        0x0Bu8,
+        0x00u8,
+        0x00u8
+    ];
+    require_bytes_match(@bufs.output_bytes[..], fma4_result.next_cursor, @expected_fma4[..]);
+
+    // 5. FmaF32x8 (a=0 accumulator, b=1, c=2 -> b * c + a across 2 chunks = 60 bytes).
+    let fma8_result: |se|::SimdEmitResult = |se|::emit_packed_float_ternary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::OP_FLOAT_TERNARY_FMA_F32X8,
+        0u32,
+        1u32,
+        2u32,
+        3u32
+    );
+    require_true(fma8_result.status == |se|::SIMD_STATUS_OK);
+    require_true(fma8_result.next_cursor == 60u64);
+    // Verify operand order: dst(3), b(1), c(2), mul, a(0), add, store.
+    require_true(bufs.output_bytes[3u64] == 0x01u8 && bufs.output_bytes[9u64] == 0x02u8 && bufs.output_bytes[18u64] == 0x00u8);
+
+    // 6. BitSelectF32x4 (a=0 mask, b=1 true, c=2 false, dst=3): 26 exact bytes.
+    let bitselect_result: |se|::SimdEmitResult = |se|::emit_packed_float_ternary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::OP_FLOAT_TERNARY_BIT_SELECT_F32X4,
+        0u32,
+        1u32,
+        2u32,
+        3u32
+    );
+    require_true(bitselect_result.status == |se|::SIMD_STATUS_OK);
+    let expected_bitselect: [u8; 26] = [
+        0x20u8,
+        0x03u8,
+        0x20u8,
+        0x01u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x20u8,
+        0x02u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x20u8,
+        0x00u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0xFDu8,
+        0x52u8,
+        0xFDu8,
+        0x0Bu8,
+        0x00u8,
+        0x00u8
+    ];
+    require_bytes_match(@bufs.output_bytes[..], bitselect_result.next_cursor, @expected_bitselect[..]);
+}
+
+public machine test_planar_clmul_shift_lanes_and_reductions_exact_bytecode(
+    bufs: @mutable SimdEmitTestBufs
+)
+    satisfies WasmSimdEmitTests::run
+    crashes? Trap
+{
+    let initial_scratch: |se|::SimdScratchState = |se|::simd_scratch_init(3u32, false);
+
+    // 1. Planar Deinterleave3 / Interleave3 / Deinterleave4 / Interleave4 / Interleave4U8x8.
+    let de3_result: |se|::SimdEmitResult = |se|::emit_deinterleave3_u8x16(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        0u32,
+        1u32
+    );
+    require_true(de3_result.status == |se|::SIMD_STATUS_OK);
+    require_true(de3_result.allocated_local_count == 3u64);
+    require_true(de3_result.next_cursor == 168u64);
+    let expected_de3_ch0_mask: [u8; 18] = [
+        0xFDu8,
+        0x0Du8,
+        0u8,
+        3u8,
+        6u8,
+        9u8,
+        12u8,
+        15u8,
+        18u8,
+        21u8,
+        24u8,
+        27u8,
+        30u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    require_bytes_slice_at(@bufs.output_bytes[..], de3_result.next_cursor, 30u64, @expected_de3_ch0_mask[..]);
+
+    let in3_result: |se|::SimdEmitResult = |se|::emit_interleave3_u8x16(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        0u32,
+        1u32
+    );
+    require_true(in3_result.status == |se|::SIMD_STATUS_OK);
+    require_true(in3_result.allocated_local_count == 3u64);
+    require_true(in3_result.next_cursor == 168u64);
+
+    let de4_result: |se|::SimdEmitResult = |se|::emit_deinterleave4_u8x16(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        0u32,
+        1u32
+    );
+    require_true(de4_result.status == |se|::SIMD_STATUS_OK);
+    require_true(de4_result.allocated_local_count == 4u64);
+    require_true(de4_result.next_cursor == 304u64);
+
+    let in4_result: |se|::SimdEmitResult = |se|::emit_interleave4_u8x16(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        0u32,
+        1u32
+    );
+    require_true(in4_result.status == |se|::SIMD_STATUS_OK);
+    require_true(in4_result.allocated_local_count == 8u64);
+    require_true(in4_result.next_cursor == 240u64);
+
+    let in4_u8x8_result: |se|::SimdEmitResult = |se|::emit_interleave4_u8x8(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        0u32,
+        1u32
+    );
+    require_true(in4_u8x8_result.status == |se|::SIMD_STATUS_OK);
+    require_true(in4_u8x8_result.allocated_local_count == 2u64);
+    require_true(in4_u8x8_result.next_cursor == 120u64);
+
+    // 2. Carryless multiply `emit_clmul_step_u64x2`: allocates 5 i64 locals.
+    let clmul_result: |se|::SimdEmitResult = |se|::emit_clmul_step_u64x2(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(clmul_result.status == |se|::SIMD_STATUS_OK);
+    require_true(clmul_result.allocated_local_count == 5u64);
+    require_true(bufs.local_types[0u64] == |am|::VALTYPE_I64 && bufs.local_types[4u64] == |am|::VALTYPE_I64);
+    let expected_clmul_head: [u8; 8] = [0x42u8, 0x00u8, 0x21u8, 0x05u8, 0x42u8, 0x00u8, 0x21u8, 0x06u8];
+    require_bytes_slice_at(@bufs.output_bytes[..], clmul_result.next_cursor, 0u64, @expected_clmul_head[..]);
+    let expected_clmul_tail: [u8; 14] = [
+        0x20u8,
+        0x02u8,
+        0x20u8,
+        0x05u8,
+        0x37u8,
+        0x00u8,
+        0x00u8,
+        0x20u8,
+        0x02u8,
+        0x20u8,
+        0x06u8,
+        0x37u8,
+        0x00u8,
+        0x08u8
+    ];
+    match clmul_result.next_cursor >= 14u64 {
+        true -> {
+            require_bytes_slice_at(@bufs.output_bytes[..], clmul_result.next_cursor, clmul_result.next_cursor - 14u64, @expected_clmul_tail[..]);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 3. Per-lane shift `emit_shift_lanes_16x8_wasm` (signed & unsigned): allocates 3 v128 + 3 i32 locals.
+    let shift_signed_result: |se|::SimdEmitResult = |se|::emit_shift_lanes_16x8_wasm(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        true,
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(shift_signed_result.status == |se|::SIMD_STATUS_OK);
+    require_true(shift_signed_result.allocated_local_count == 6u64);
+    require_true(bufs.local_types[0u64] == |simd|::VALTYPE_V128 && bufs.local_types[2u64] == |simd|::VALTYPE_V128);
+    require_true(bufs.local_types[3u64] == |am|::VALTYPE_I32 && bufs.local_types[5u64] == |am|::VALTYPE_I32);
+
+    let shift_unsigned_result: |se|::SimdEmitResult = |se|::emit_shift_lanes_16x8_wasm(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        false,
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(shift_unsigned_result.status == |se|::SIMD_STATUS_OK);
+    require_true(shift_unsigned_result.next_cursor < shift_signed_result.next_cursor);
+
+    // 4. Horizontal integer reduction `ReduceAddU8x16`: 4 shuffle steps + mask 0xFF + i32.store align=1 off=0.
+    let reduce_u8_result: |se|::SimdEmitResult = |se|::emit_reduce_int_wasm(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::OP_INT_UNARY_REDUCE_ADD_U8X16,
+        0u32,
+        1u32
+    );
+    require_true(reduce_u8_result.status == |se|::SIMD_STATUS_OK);
+    require_true(reduce_u8_result.allocated_local_count == 1u64);
+    let expected_reduce_u8_tail: [u8; 14] = [
+        0x20u8,
+        0x01u8,
+        0x20u8,
+        0x03u8,
+        0xFDu8,
+        0x16u8,
+        0x00u8,
+        0x41u8,
+        0xFFu8,
+        0x01u8,
+        0x71u8,
+        0x36u8,
+        0x01u8,
+        0x00u8
+    ];
+    match reduce_u8_result.next_cursor >= 14u64 {
+        true -> {
+            require_bytes_slice_at(@bufs.output_bytes[..], reduce_u8_result.next_cursor, reduce_u8_result.next_cursor - 14u64, @expected_reduce_u8_tail[..]);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 5. Horizontal float reduction `HsumF64x2` (exact 42 bytes).
+    let hsum_f64_result: |se|::SimdEmitResult = |se|::emit_reduce_float_wasm(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::OP_FLOAT_UNARY_HSUM_F64X2,
+        0u32,
+        1u32
+    );
+    require_true(hsum_f64_result.status == |se|::SIMD_STATUS_OK);
+    require_true(hsum_f64_result.allocated_local_count == 2u64);
+    let expected_hsum_f64: [u8; 42] = [
+        0x20u8,
+        0x00u8,
+        0xFDu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x21u8,
+        0x03u8,
+        0x20u8,
+        0x01u8,
+        0x20u8,
+        0x03u8,
+        0x20u8,
+        0x03u8,
+        0x20u8,
+        0x03u8,
+        0xFDu8,
+        0x0Du8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        0xFDu8,
+        0xF0u8,
+        0x01u8,
+        0xFDu8,
+        0x5Bu8,
+        0x00u8,
+        0x00u8,
+        0x00u8
+    ];
+    require_bytes_match(@bufs.output_bytes[..], hsum_f64_result.next_cursor, @expected_hsum_f64[..]);
+}
+
+public machine test_simd_emit_negative_refusals_fail_closed(
+    bufs: @mutable SimdEmitTestBufs
+)
+    satisfies WasmSimdEmitTests::run
+    crashes? Trap
+{
+    let initial_scratch: |se|::SimdScratchState = |se|::simd_scratch_init(4u32, false);
+
+    // 1. Buffer too small fails closed with SIMD_STATUS_BUFFER_TOO_SMALL.
+    let tiny_unary: |se|::SimdEmitResult = |se|::emit_packed_integer_unary(
+        @mutable bufs.output_bytes[0u64..8u64],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_unary(|se|::OP_INT_UNARY_ABS_I16X8),
+        0u32,
+        1u32
+    );
+    require_true(tiny_unary.status == |se|::SIMD_STATUS_BUFFER_TOO_SMALL);
+
+    let tiny_binary: |se|::SimdEmitResult = |se|::emit_packed_integer_binary(
+        @mutable bufs.output_bytes[0u64..10u64],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_binary(|se|::OP_INT_BINARY_WRAPPING_ADD_I16X8),
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(tiny_binary.status == |se|::SIMD_STATUS_BUFFER_TOO_SMALL);
+
+    let tiny_ternary: |se|::SimdEmitResult = |se|::emit_packed_float_ternary(
+        @mutable bufs.output_bytes[0u64..12u64],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::OP_FLOAT_TERNARY_FMA_F32X4,
+        0u32,
+        1u32,
+        2u32,
+        3u32
+    );
+    require_true(tiny_ternary.status == |se|::SIMD_STATUS_BUFFER_TOO_SMALL);
+
+    // 2. Local scratch table capacity exceeded fails closed without advancing cursor.
+    let small_locals_interleave4: |se|::SimdEmitResult = |se|::emit_interleave4_u8x16(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[0u64..4u64],
+        initial_scratch,
+        0u32,
+        1u32
+    );
+    require_true(small_locals_interleave4.status == |se|::SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED);
+    require_true(small_locals_interleave4.next_cursor == 0u64);
+
+    let small_locals_clmul: |se|::SimdEmitResult = |se|::emit_clmul_step_u64x2(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[0u64..4u64],
+        initial_scratch,
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(small_locals_clmul.status == |se|::SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED);
+    require_true(small_locals_clmul.next_cursor == 0u64);
+
+    // 3. Binary16 conversions fail closed with SIMD_STATUS_UNSUPPORTED_OPERATION.
+    let f16_to_f32: |se|::SimdEmitResult = |se|::emit_packed_float_unary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_float_unary(|se|::OP_FLOAT_UNARY_CONVERT_F16X4_TO_F32X4),
+        0u32,
+        1u32
+    );
+    require_true(f16_to_f32.status == |se|::SIMD_STATUS_UNSUPPORTED_OPERATION);
+    require_true(f16_to_f32.next_cursor == 0u64);
+
+    let f32_to_f16: |se|::SimdEmitResult = |se|::emit_packed_float_unary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_float_unary(|se|::OP_FLOAT_UNARY_CONVERT_F32X8_TO_F16X8),
+        0u32,
+        1u32
+    );
+    require_true(f32_to_f16.status == |se|::SIMD_STATUS_UNSUPPORTED_OPERATION);
+
+    // 4. Invalid immediates fail closed with SIMD_STATUS_INVALID_IMMEDIATE.
+    let bad_rshr32: |se|::SimdEmitResult = |se|::emit_packed_integer_unary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_unary_imm(|se|::OP_INT_UNARY_ROUNDING_SHIFT_RIGHT_ARITHMETIC_I32X4, 32u8),
+        0u32,
+        1u32
+    );
+    require_true(bad_rshr32.status == |se|::SIMD_STATUS_INVALID_IMMEDIATE);
+
+    let bad_rshr_narrow: |se|::SimdEmitResult = |se|::emit_packed_integer_unary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_unary_imm(|se|::OP_INT_UNARY_ROUNDING_SHIFT_RIGHT_NARROW_U16X8_TO_U8X8_UNSIGNED_SATURATING, 17u8),
+        0u32,
+        1u32
+    );
+    require_true(bad_rshr_narrow.status == |se|::SIMD_STATUS_INVALID_IMMEDIATE);
+
+    let invalid_lanes: [u8; 8] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 16u8];
+    let bad_shuffle_i16: |se|::SimdEmitResult = |se|::emit_packed_integer_binary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_binary_shuffle_i16x8(invalid_lanes),
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(bad_shuffle_i16.status == |se|::SIMD_STATUS_INVALID_IMMEDIATE);
+
+    // 5. Unknown operation tags fail closed across all dispatchers.
+    let unknown_int_unary: |se|::SimdEmitResult = |se|::emit_packed_integer_unary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_unary(9999u16),
+        0u32,
+        1u32
+    );
+    require_true(unknown_int_unary.status == |se|::SIMD_STATUS_UNKNOWN_OPERATION);
+
+    let unknown_int_binary: |se|::SimdEmitResult = |se|::emit_packed_integer_binary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_binary(9999u16),
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(unknown_int_binary.status == |se|::SIMD_STATUS_UNKNOWN_OPERATION);
+
+    let unknown_int_ternary: |se|::SimdEmitResult = |se|::emit_packed_integer_ternary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        9999u16,
+        0u32,
+        1u32,
+        2u32,
+        3u32
+    );
+    require_true(unknown_int_ternary.status == |se|::SIMD_STATUS_UNKNOWN_OPERATION);
+
+    let unknown_float_unary: |se|::SimdEmitResult = |se|::emit_packed_float_unary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_float_unary(9999u16),
+        0u32,
+        1u32
+    );
+    require_true(unknown_float_unary.status == |se|::SIMD_STATUS_UNKNOWN_OPERATION);
+
+    let unknown_float_binary: |se|::SimdEmitResult = |se|::emit_packed_float_binary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        9999u16,
+        0u32,
+        1u32,
+        2u32
+    );
+    require_true(unknown_float_binary.status == |se|::SIMD_STATUS_UNKNOWN_OPERATION);
+
+    let unknown_float_ternary: |se|::SimdEmitResult = |se|::emit_packed_float_ternary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        9999u16,
+        0u32,
+        1u32,
+        2u32,
+        3u32
+    );
+    require_true(unknown_float_ternary.status == |se|::SIMD_STATUS_UNKNOWN_OPERATION);
+}
