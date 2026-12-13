@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -80,6 +79,78 @@ public machine test_numeric_storage_and_opened_callbacks()
     let atomic_shared_args: [|bcf|::OpenedCallbackArgSpec; 1] = [|bcf|::OpenedCallbackArgSpec { access: |bcf|::ACCESS_SHARED_BORROW, home_is_parameter: false, home_path_static: true, concrete_is_numeric: true, concrete_shared_mut: |bcf|::SHARED_MUT_UNBOUNDED }];
     let bad_open: |bcf|::FrameWriteSummary = |bcf|::evaluate_local_opened_callback(true, closed_env, 0u64, 0u64, 1u64, @atomic_shared_args[..]);
     assert_true(!bad_open.ok);
+}
+
+public machine test_frame_rejects_partial_writes()
+    satisfies BorrowedCallFrameTests::run
+    crashes? Trap
+{
+    let envelope: |bcf|::CallableEnvelopeSpec = |bcf|::CallableEnvelopeSpec { .. };
+    let view: |bcf|::FrameArgumentSpec = |bcf|::FrameArgumentSpec {
+        access: |bcf|::ACCESS_MUTABLE_BORROW,
+        path_empty: true,
+        is_view_descriptor: true,
+        storage_origin_is_exact_self: true,
+        view_backings_valid: true,
+        view_backing_count: 2u64,
+        ..
+    };
+    let package_argument: |bcf|::FrameArgumentSpec = |bcf|::FrameArgumentSpec {
+        access: |bcf|::ACCESS_OWNED,
+        is_package_record: true,
+        storage_origin_is_exact_self: true,
+        fields_start: 1u64,
+        fields_end: 2u64,
+        ..
+    };
+    mutable fields: [|bcf|::PackageFieldSpec; 2] = [
+        |bcf|::PackageFieldSpec {
+            kind: |bcf|::FIELD_SCALAR,
+            scalar_kind: |bcf|::SCALAR_INT_ADDRESS,
+            ..
+        },
+        |bcf|::PackageFieldSpec {
+            kind: |bcf|::FIELD_MUTABLE_REF,
+            homes_found: true,
+            homes_all_static_path: true,
+            homes_all_numeric: true,
+            home_count: 2u64,
+            ..
+        }
+    ];
+    mutable arguments: [|bcf|::FrameArgumentSpec; 3] = [view, package_argument, view];
+    let complete: |bcf|::FrameWriteSummary = |bcf|::evaluate_borrowed_call_frame(envelope, @arguments[..], @fields[..]);
+    assert_true(complete.ok && complete.region_count == 8u64);
+    arguments[2u64].view_backings_valid = false;
+    let bad_view: |bcf|::FrameWriteSummary = |bcf|::evaluate_borrowed_call_frame(envelope, @arguments[..], @fields[..]);
+    assert_true(!bad_view.ok && bad_view.region_count == 0u64);
+    arguments[2u64] = package_argument;
+    arguments[2u64].access = |bcf|::ACCESS_MUTABLE_BORROW;
+    let mutable_package: |bcf|::FrameWriteSummary = |bcf|::evaluate_borrowed_call_frame(envelope, @arguments[..], @fields[..]);
+    assert_true(mutable_package.ok && mutable_package.region_count == 8u64);
+    arguments[2u64].fields_end = 3u64;
+    let truncated: |bcf|::FrameWriteSummary = |bcf|::evaluate_borrowed_call_frame(envelope, @arguments[..], @fields[..]);
+    assert_true(!truncated.ok && truncated.region_count == 0u64);
+    arguments[2u64].fields_end = 2u64;
+    arguments[2u64].access = |bcf|::ACCESS_WRITE_ONLY_BORROW;
+    let write_only: |bcf|::FrameWriteSummary = |bcf|::evaluate_borrowed_call_frame(envelope, @arguments[..], @fields[..]);
+    assert_true(!write_only.ok && write_only.region_count == 0u64);
+    arguments[2u64].access = 255u8;
+    let unknown: |bcf|::FrameWriteSummary = |bcf|::evaluate_borrowed_call_frame(envelope, @arguments[..], @fields[..]);
+    assert_true(!unknown.ok && unknown.region_count == 0u64);
+    arguments[2u64] = package_argument;
+    arguments[2u64].fields_start = 0u64;
+    fields[0u64].scalar_kind = 255u8;
+    let bad_scalar: |bcf|::FrameWriteSummary = |bcf|::evaluate_borrowed_call_frame(envelope, @arguments[..], @fields[..]);
+    assert_true(!bad_scalar.ok && bad_scalar.region_count == 0u64);
+    fields[0u64] = |bcf|::PackageFieldSpec {
+        kind: |bcf|::FIELD_STRUCTURAL_PLAIN,
+        structural_is_numeric: true,
+        shared_mutation_kind: 255u8,
+        ..
+    };
+    let bad_mutation: |bcf|::FrameWriteSummary = |bcf|::evaluate_borrowed_call_frame(envelope, @arguments[..], @fields[..]);
+    assert_true(!bad_mutation.ok && bad_mutation.region_count == 0u64)
 }
 
 public machine test_borrowed_call_frame_argument_writes()
