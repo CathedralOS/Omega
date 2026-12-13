@@ -144,6 +144,27 @@ machine test_abi_hosted_kernel_thunks_frames_and_msr(
     let eoi_r: |msr|::MsrStateEffectsResult = |msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_READ, true, |msr|::IA32_X2APIC_EOI);
     assert_true(eoi_r.error == |msr|::MSR_ERR_UNMODELED_READ);
 
+    // Architectural MTRR MSR reads model ControlState with empty clobbers while MTRR writes and 0x214 fail closed.
+    let mtrr_cap_r: |msr|::MsrStateEffectsResult = |msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_READ, true, |msr|::IA32_MTRRCAP);
+    let mtrr_phys0_r: |msr|::MsrStateEffectsResult = |msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_READ, true, |msr|::IA32_MTRR_PHYSBASE0);
+    let mtrr_phys9_r: |msr|::MsrStateEffectsResult = |msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_READ, true, |msr|::IA32_MTRR_PHYSMASK9);
+    let mtrr_fix64_r: |msr|::MsrStateEffectsResult = |msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_READ, true, |msr|::IA32_MTRR_FIX64K_00000);
+    let mtrr_fix16_r: |msr|::MsrStateEffectsResult = |msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_READ, true, |msr|::IA32_MTRR_FIX16K_A0000);
+    let mtrr_fix4_r: |msr|::MsrStateEffectsResult = |msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_READ, true, |msr|::IA32_MTRR_FIX4K_F8000);
+    let mtrr_def_r: |msr|::MsrStateEffectsResult = |msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_READ, true, |msr|::IA32_MTRR_DEF_TYPE);
+    let ctrl_bits: u16 = |voc|::mstate_bit(|voc|::MSTATE_CONTROL_STATE);
+    assert_true(mtrr_cap_r.error == |msr|::MSR_OK && mtrr_cap_r.machine_state.bits == ctrl_bits && mtrr_cap_r.clobbered_state.bits == 0u16);
+    assert_true(mtrr_phys0_r.error == |msr|::MSR_OK && mtrr_phys0_r.machine_state.bits == ctrl_bits && mtrr_phys0_r.clobbered_state.bits == 0u16);
+    assert_true(mtrr_phys9_r.error == |msr|::MSR_OK && mtrr_phys9_r.machine_state.bits == ctrl_bits && mtrr_phys9_r.clobbered_state.bits == 0u16);
+    assert_true(mtrr_fix64_r.error == |msr|::MSR_OK && mtrr_fix64_r.machine_state.bits == ctrl_bits && mtrr_fix64_r.clobbered_state.bits == 0u16);
+    assert_true(mtrr_fix16_r.error == |msr|::MSR_OK && mtrr_fix16_r.machine_state.bits == ctrl_bits && mtrr_fix16_r.clobbered_state.bits == 0u16);
+    assert_true(mtrr_fix4_r.error == |msr|::MSR_OK && mtrr_fix4_r.machine_state.bits == ctrl_bits && mtrr_fix4_r.clobbered_state.bits == 0u16);
+    assert_true(mtrr_def_r.error == |msr|::MSR_OK && mtrr_def_r.machine_state.bits == ctrl_bits && mtrr_def_r.clobbered_state.bits == 0u16);
+    assert_true(|msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_WRITE, true, |msr|::IA32_MTRRCAP).error == |msr|::MSR_ERR_UNMODELED_WRITE);
+    assert_true(|msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_WRITE, true, |msr|::IA32_MTRR_DEF_TYPE).error == |msr|::MSR_ERR_UNMODELED_WRITE);
+    assert_true(|msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_READ, true, 532u32).error == |msr|::MSR_ERR_UNMODELED_READ);
+    assert_true(|msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_READ, false, 0u32).error == |msr|::MSR_ERR_MISSING_READ_SELECTOR);
+
     // Float form byte bounds.
     let fp_t: |fs|::MachineSizeBounds = |fs|::float_result_policy_size(|fs|::FLOAT_POLICY_TRAPPING);
     let fp_s: |fs|::MachineSizeBounds = |fs|::float_result_policy_size(|fs|::FLOAT_POLICY_SATURATING);
@@ -1090,6 +1111,23 @@ machine test_catalog_and_machine_effects(
     assert_true(exact_product.ok && exact_product.min_bytes == 4u16 && exact_product.max_bytes == 7u16 && exact_product.clobbers_cond_flags);
     assert_true(wrapping_product.ok && wrapping_product.read_mask == 1u16 && wrapping_product.write_mask == 2u16 && wrapping_product.clobber_count == 1u8);
     assert_true(!|ce|::x86_64_machine_effect_decl(|ce|::MSEM_WRAPPING_MULTIPLY_I64_IMMEDIATE, 1u32).ok);
+
+    let ext_word: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_EXTEND_INTEGER_WORD, 0u32);
+    let shl_imm: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_SHIFT_LEFT_I64_IMMEDIATE, 0u32);
+    let shr_u_imm: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_SHIFT_RIGHT_U64_IMMEDIATE, 0u32);
+    let shr_i_imm: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_SHIFT_RIGHT_I64_IMMEDIATE, 0u32);
+    let ror64_imm: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_ROTATE_RIGHT_I64_IMMEDIATE, 0u32);
+    let ror32_imm: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_ROTATE_RIGHT_I32_IMMEDIATE, 0u32);
+    let and_mask: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_BITWISE_AND_I64_MASK, 0u32);
+    let and_imm: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_BITWISE_AND_I64_IMMEDIATE, 0u32);
+    let or_imm: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_BITWISE_OR_I64_IMMEDIATE, 0u32);
+    let xor_imm: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_BITWISE_XOR_I64_IMMEDIATE, 0u32);
+    assert_true(ext_word.ok && ext_word.min_bytes == 6u16 && ext_word.max_bytes == 11u16 && ext_word.clobbers_cond_flags);
+    assert_true(shl_imm.ok && shl_imm.min_bytes == 3u16 && shl_imm.max_bytes == 7u16 && shr_u_imm.ok && shr_u_imm.min_bytes == 3u16 && shr_i_imm.ok
+        && shr_i_imm.min_bytes == 3u16 && ror64_imm.ok && ror64_imm.min_bytes == 3u16 && ror32_imm.ok && ror32_imm.min_bytes == 2u16 && ror32_imm.max_bytes == 7u16);
+    assert_true(and_mask.ok && and_mask.min_bytes == 3u16 && and_mask.max_bytes == 10u16 && and_imm.ok && and_imm.min_bytes == 3u16 && and_imm.max_bytes == 10u16
+        && or_imm.ok && or_imm.min_bytes == 4u16 && or_imm.max_bytes == 10u16 && xor_imm.ok && xor_imm.min_bytes == 4u16 && xor_imm.max_bytes == 10u16);
+    assert_true(!|ce|::x86_64_machine_effect_decl(|ce|::MSEM_BITWISE_AND_I64_MASK, 1u32).ok);
 
     let divu: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_EXACT_DIVIDE_U64, 0u32);
     assert_true(divu.ok && divu.read_mask == 11u16 && divu.write_mask == 4u16 && divu.clobber_count == 5u8 && divu.trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT);

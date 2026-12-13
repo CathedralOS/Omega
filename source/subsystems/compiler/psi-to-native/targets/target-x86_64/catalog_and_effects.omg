@@ -190,6 +190,16 @@ public const MSEM_PACKED_LOAD_256: u16 = 44u16;
 public const MSEM_PACKED_STORE_256: u16 = 45u16;
 public const MSEM_EXACT_MULTIPLY_I64_IMMEDIATE: u16 = 46u16;
 public const MSEM_WRAPPING_MULTIPLY_I64_IMMEDIATE: u16 = 47u16;
+public const MSEM_EXTEND_INTEGER_WORD: u16 = 48u16;
+public const MSEM_SHIFT_LEFT_I64_IMMEDIATE: u16 = 49u16;
+public const MSEM_SHIFT_RIGHT_U64_IMMEDIATE: u16 = 50u16;
+public const MSEM_SHIFT_RIGHT_I64_IMMEDIATE: u16 = 51u16;
+public const MSEM_ROTATE_RIGHT_I64_IMMEDIATE: u16 = 52u16;
+public const MSEM_ROTATE_RIGHT_I32_IMMEDIATE: u16 = 53u16;
+public const MSEM_BITWISE_AND_I64_MASK: u16 = 54u16;
+public const MSEM_BITWISE_AND_I64_IMMEDIATE: u16 = 55u16;
+public const MSEM_BITWISE_OR_I64_IMMEDIATE: u16 = 56u16;
+public const MSEM_BITWISE_XOR_I64_IMMEDIATE: u16 = 57u16;
 
 // Core x86-64 RegisterConstraintKey instruction indices (`constraint_catalog.rs`).
 public const KEY_SYSTEM_V_RETURN_IDX: u32 = 0u32;
@@ -390,12 +400,10 @@ machine write_xmm_range_units(
                     unit_pool[dst + 1u64] = u_lo + 1u16;
                     write_xmm_range_units(unit_pool, base, xmm_index + 1u64, xmm_count)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -592,8 +600,7 @@ public machine append_packed_lane_row(
                 op_pool[base + operand_index] = alloc_op(operand_index as u16, acc, |pm|::CLASS_GPR64, false);
                 write_lane_ops(op_pool, base, operand_index + 1u64, operands, inputs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -840,8 +847,7 @@ public machine append_vzeroupper_row(
                 unit_pool[base + reg_index] = (65u64 + reg_index * 2u64) as u16;
                 write_ymm_high(unit_pool, base, reg_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -945,8 +951,7 @@ public machine append_core_instruction_row(
         let g: u16 = |pm|::CLASS_GPR64;
         let v: u16 = |pm|::CLASS_VECTOR128;
         match op_shape {
-            0u8 -> {
-            },
+            0u8 -> {},
             1u8 -> {
                 op_pool[b] = alloc_op(0u16, d, g, false);
             },
@@ -1008,8 +1013,7 @@ public machine append_core_instruction_row(
                 op_pool[b + 1u64] = fixed_op(1u16, u, g, |pm|::VIEW_RCX);
                 op_pool[b + 2u64] = fixed_op(2u16, d, g, |pm|::VIEW_R8);
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1588,19 +1592,31 @@ public machine x86_64_machine_effect_decl(
         43u16 -> make_decl(semantic, 0u32, 1u8, MEM_PACKED_VEC_STORE, tf, bn, su, cf, er, 4u16, true, 9u16, 3u16, 0u16, 0u8, 0u8, 0u8, false, false),
         44u16 -> make_decl(semantic, 0u32, 1u8, MEM_PACKED_VEC_LOAD, tf, bn, su, cf, er, 4u16, true, 10u16, 1u16, 2u16, 0u8, 0u8, 0u8, false, false),
         45u16 -> make_decl(semantic, 0u32, 1u8, MEM_PACKED_VEC_STORE, tf, bn, su, cf, er, 4u16, true, 10u16, 3u16, 0u16, 0u8, 0u8, 0u8, false, false),
-        46u16 -> immediate_product(semantic, variant),
-        47u16 -> immediate_product(semantic, variant),
+        46u16 -> clobber_flags_unary(semantic, variant, 4u16, 7u16),
+        47u16 -> clobber_flags_unary(semantic, variant, 4u16, 7u16),
+        48u16 -> clobber_flags_unary(semantic, variant, 6u16, 11u16),
+        49u16 -> clobber_flags_unary(semantic, variant, 3u16, 7u16),
+        50u16 -> clobber_flags_unary(semantic, variant, 3u16, 7u16),
+        51u16 -> clobber_flags_unary(semantic, variant, 3u16, 7u16),
+        52u16 -> clobber_flags_unary(semantic, variant, 3u16, 7u16),
+        53u16 -> clobber_flags_unary(semantic, variant, 2u16, 7u16),
+        54u16 -> clobber_flags_unary(semantic, variant, 3u16, 10u16),
+        55u16 -> clobber_flags_unary(semantic, variant, 3u16, 10u16),
+        56u16 -> clobber_flags_unary(semantic, variant, 4u16, 10u16),
+        57u16 -> clobber_flags_unary(semantic, variant, 4u16, 10u16),
         _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
     }
 
-    machine immediate_product(
-        product: u16,
-        alternative: u32
+    machine clobber_flags_unary(
+        semantic_kind: u16,
+        alternative: u32,
+        min_bytes: u16,
+        max_bytes: u16
     ) -> X86MachineEffectDecl {
         match alternative {
             0u32 ->
                 make_decl(
-                    product,
+                    semantic_kind,
                     0u32,
                     1u8,
                     |fe|::MEM_NONE,
@@ -1609,9 +1625,9 @@ public machine x86_64_machine_effect_decl(
                     STACK_UNCHANGED,
                     |fe|::CTRL_FALL_THROUGH,
                     |fe|::SIZE_ENCODER_RESOLVED,
-                    4u16,
+                    min_bytes,
                     true,
-                    7u16,
+                    max_bytes,
                     1u16,
                     2u16,
                     0u8,
@@ -1620,7 +1636,7 @@ public machine x86_64_machine_effect_decl(
                     true,
                     false
                 ),
-            _ -> fail_decl(product, alternative, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+            _ -> fail_decl(semantic_kind, alternative, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
         }
     }
 
