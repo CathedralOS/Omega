@@ -29,226 +29,125 @@ public data InlineTypeDecl [copy] {
     child_b: u64;
 }
 
-data IdStack [copy] {
-    len: u64;
-    items: [u64; 32];
-}
-
-machine empty_stack(
-) -> IdStack
-    ensures result.len <= 32u64
-{
-    mutable arr: [u64; 32];
-    arr[0u64] = 0u64;
-    arr[1u64] = 0u64;
-    arr[2u64] = 0u64;
-    arr[3u64] = 0u64;
-    arr[4u64] = 0u64;
-    arr[5u64] = 0u64;
-    arr[6u64] = 0u64;
-    arr[7u64] = 0u64;
-    arr[8u64] = 0u64;
-    arr[9u64] = 0u64;
-    arr[10u64] = 0u64;
-    arr[11u64] = 0u64;
-    arr[12u64] = 0u64;
-    arr[13u64] = 0u64;
-    arr[14u64] = 0u64;
-    arr[15u64] = 0u64;
-    arr[16u64] = 0u64;
-    arr[17u64] = 0u64;
-    arr[18u64] = 0u64;
-    arr[19u64] = 0u64;
-    arr[20u64] = 0u64;
-    arr[21u64] = 0u64;
-    arr[22u64] = 0u64;
-    arr[23u64] = 0u64;
-    arr[24u64] = 0u64;
-    arr[25u64] = 0u64;
-    arr[26u64] = 0u64;
-    arr[27u64] = 0u64;
-    arr[28u64] = 0u64;
-    arr[29u64] = 0u64;
-    arr[30u64] = 0u64;
-    arr[31u64] = 0u64;
-    IdStack { len: 0u64, items: arr }
-}
-
-machine stack_contains_loop(
-    st: IdStack,
-    target: u64,
-    idx: u64
-) -> bool
-    requires st.len <= 32u64
-    requires idx <= st.len
-    terminates by st.len - idx
-{
-    transition (idx >= st.len) {
-        true -> false,
-        false -> {
-            transition (st.items[idx] == target) {
-                true -> true,
-                false -> stack_contains_loop(st, target, idx + 1u64)
-            }
-        }
-    }
-}
-
-machine stack_push(
-    st: IdStack,
-    val: u64
-) -> IdStack
-    requires st.len <= 32u64
-    ensures result.len <= 32u64
-{
-    transition (st.len >= 32u64) {
-        true -> st,
-        false -> {
-            mutable arr: [u64; 32] = st.items;
-            arr[st.len] = val;
-            IdStack { len: st.len + 1u64, items: arr }
-        }
-    }
-}
-
-machine stack_push_nonzero(
-    st: IdStack,
-    val: u64
-) -> IdStack
-    requires st.len <= 32u64
-    ensures result.len <= 32u64
-{
-    transition (val == 0u64) {
-        true -> st,
-        false -> stack_push(st, val)
-    }
-}
-
-machine find_decl_loop(
-    decls: @[InlineTypeDecl],
-    target_id: u64,
-    idx: u64
+// A one-based handle keeps missing declarations distinct from every row.
+machine inline_declaration_handle(
+    declarations: @[InlineTypeDecl],
+    identity: u64,
+    index: u64
 ) -> u64
-    requires idx <= decls.length
-    terminates by decls.length - idx
+    requires index <= declarations.length
+    terminates by declarations.length - index
 {
-    transition (idx >= decls.length) {
-        true -> 999u64,
-        false -> {
-            transition (decls[idx].type_id == target_id) {
-                true -> idx,
-                false -> find_decl_loop(decls, target_id, idx + 1u64)
-            }
+    match {
+        index == declarations.length -> 0u64,
+        declarations[index].type_id == identity -> index + 1u64,
+        _ -> inline_declaration_handle(declarations, identity, index + 1u64)
+    }
+}
+
+machine includes_identity(
+    scheduled: @[u64],
+    identity: u64,
+    count: u64
+) -> bool
+    requires count <= scheduled.length
+    terminates by count
+{
+    match {
+        count == 0u64 -> false,
+        scheduled[count - 1u64] == identity -> true,
+        _ -> includes_identity(scheduled, identity, count - 1u64)
+    }
+}
+
+// The queue retains completed entries as its visited set. A live queue
+// always contains the root, so a zero count signals insufficient scratch.
+machine enqueue_child(
+    scheduled: @mutable [u64],
+    count: u64,
+    identity: u64
+) -> u64
+    requires count <= scheduled.length
+    ensures result <= scheduled.length
+{
+    match {
+        count == 0u64 || identity == 0u64 -> count,
+        includes_identity(@scheduled[..], identity, count) -> count,
+        count == scheduled.length -> 0u64,
+        _ -> {
+            scheduled[count] = identity;
+            count + 1u64
         }
     }
 }
 
-machine inline_data_loop(
-    decls: @[InlineTypeDecl],
-    pending: IdStack,
-    visited: IdStack,
-    rem_vis: u64
-) -> bool
-    requires pending.len <= 32u64
-    requires visited.len <= 32u64
-    requires rem_vis <= 32u64
-    terminates by 33u64 * rem_vis + pending.len
+machine inline_children(
+    declaration: InlineTypeDecl,
+    scheduled: @mutable [u64],
+    count: u64
+) -> u64
+    requires count <= scheduled.length
+    ensures result <= scheduled.length
 {
-    transition (pending.len == 0u64) {
-        true -> true,
-        false -> {
-            transition (rem_vis == 0u64 || visited.len >= 32u64) {
-                true -> false,
-                false -> {
-                    let top_idx: u64 = pending.len - 1u64;
-                    let id: u64 = pending.items[top_idx];
-                    let popped: IdStack = IdStack { len: top_idx, items: pending.items };
-                    transition (stack_contains_loop(visited, id, 0u64)) {
-                        true -> inline_data_loop(decls, popped, visited, rem_vis),
-                        false -> {
-                            let next_visited: IdStack = stack_push(visited, id);
-                            let next_rem: u64 = rem_vis - 1u64;
-                            let pos: u64 = find_decl_loop(decls, id, 0u64);
-                            transition (pos < decls.length) {
-                                false -> false,
-                                true -> {
-                                    let ty: InlineTypeDecl = decls[pos];
-                                    transition (ty.has_erased_lifetimes) {
-                                        true -> false,
-                                        false -> {
-                                            transition (ty.shape_kind) {
-                                                0u64 -> {
-                                                    transition (non_address_scalar(ty.scalar_kind)) {
-                                                        true -> inline_data_loop(decls, popped, next_visited, next_rem),
-                                                        false -> false
-                                                    }
-                                                },
-                                                1u64 -> {
-                                                    transition (non_address_scalar(ty.scalar_kind)) {
-                                                        true -> inline_data_loop(decls, popped, next_visited, next_rem),
-                                                        false -> false
-                                                    }
-                                                },
-                                                2u64 -> inline_data_loop(decls, popped, next_visited, next_rem),
-                                                3u64 -> {
-                                                    let s1: IdStack = stack_push_nonzero(popped, ty.child_a);
-                                                    transition (33u64 * next_rem + s1.len < 33u64 * rem_vis + pending.len) {
-                                                        true -> inline_data_loop(decls, s1, next_visited, next_rem),
-                                                        false -> false
-                                                    }
-                                                },
-                                                4u64 -> {
-                                                    transition (ty.has_custom_storage || (!ty.leaf_fields_inline_ok)) {
-                                                        true -> false,
-                                                        false -> {
-                                                            let s1: IdStack = stack_push_nonzero(popped, ty.child_a);
-                                                            let s2: IdStack = stack_push_nonzero(s1, ty.child_b);
-                                                            transition (33u64 * next_rem + s2.len < 33u64 * rem_vis + pending.len) {
-                                                                true -> inline_data_loop(decls, s2, next_visited, next_rem),
-                                                                false -> false
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                _ -> false
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+    match {
+        declaration.has_erased_lifetimes -> 0u64,
+        declaration.shape_kind <= 1u64 && non_address_scalar(declaration.scalar_kind) -> count,
+        declaration.shape_kind == 2u64 -> count,
+        declaration.shape_kind == 3u64 && declaration.child_a != 0u64 -> enqueue_child(scheduled, count, declaration.child_a),
+        declaration.shape_kind == 4u64 && !declaration.has_custom_storage && declaration.leaf_fields_inline_ok -> {
+            let first: u64 = enqueue_child(scheduled, count, declaration.child_a);
+            enqueue_child(scheduled, first, declaration.child_b)
+        },
+        _ -> 0u64
+    }
+}
+
+machine check_scheduled_types(
+    declarations: @[InlineTypeDecl],
+    scheduled: @mutable [u64],
+    cursor: u64,
+    count: u64
+) -> bool
+    requires cursor <= scheduled.length && count <= scheduled.length
+    terminates by scheduled.length - cursor
+{
+    match {
+        count == 0u64 -> false,
+        cursor >= count -> true,
+        _ -> {
+            let handle: u64 = inline_declaration_handle(declarations, scheduled[cursor], 0u64);
+            match handle > 0u64 && handle <= declarations.length {
+                false -> false,
+                true -> {
+                    let next: u64 = inline_children(declarations[handle - 1u64], scheduled, count);
+                    check_scheduled_types(declarations, scheduled, cursor + 1u64, next)
                 }
             }
         }
     }
 }
 
-// Mirrors `boundary_accesses::inline_data` with root leaf fast-path.
+// One entry per reachable identity suffices, including on cycles.
+public machine inline_data_with_scratch(
+    declarations: @[InlineTypeDecl],
+    root: u64,
+    scheduled: @mutable [u64]
+) -> bool {
+    match root == 0u64 || scheduled.length == 0u64 {
+        true -> false,
+        false -> {
+            scheduled[0] = root;
+            check_scheduled_types(declarations, scheduled, 0u64, 1u64)
+        }
+    }
+}
+
 public machine inline_data_is_pure(
     decls: @[InlineTypeDecl],
     root: u64
 ) -> bool {
-    let pos: u64 = find_decl_loop(decls, root, 0u64);
-    transition (pos < decls.length) {
-        false -> false,
-        true -> {
-            let ty: InlineTypeDecl = decls[pos];
-            transition (ty.has_erased_lifetimes) {
-                true -> false,
-                false -> {
-                    transition (ty.shape_kind) {
-                        0u64 -> non_address_scalar(ty.scalar_kind),
-                        1u64 -> non_address_scalar(ty.scalar_kind),
-                        2u64 -> true,
-                        3u64 -> inline_data_loop(decls, stack_push(empty_stack(), root), empty_stack(), 32u64),
-                        4u64 -> inline_data_loop(decls, stack_push(empty_stack(), root), empty_stack(), 32u64),
-                        _ -> false
-                    }
-                }
-            }
-        }
-    }
+    mutable scheduled: [u64; 32];
+    inline_data_with_scratch(decls, root, @mutable scheduled[..])
 }
 
 // AccessOperation: 0 = Read, 1 = Write, 2 = CompoundMutation
