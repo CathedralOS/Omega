@@ -358,13 +358,11 @@ impl Program<'_> {
                 return Ok(Some((root, path, value_type)));
             }
             ExpressionNode::Cast(cast) if cast.form.entry().is_some() => {
-                let entry = cast.form.entry().expect("checked above");
                 let run = self.read_domain_cast(
                     id,
                     crate::read::casts::CastContext::Clause,
                     expression,
-                    cast,
-                    entry,
+                    origin(),
                 )?;
                 if !matches!(run.result, ValueType::Record(..)) {
                     return Ok(None);

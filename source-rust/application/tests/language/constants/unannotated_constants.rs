@@ -123,6 +123,23 @@ fn unannotated_constants_inferred_by_typing_agree_natively_and_in_psi() {
 }
 
 #[test]
+fn a_materialized_constant_keeps_its_domain_until_explicit_removal() {
+    let source = "domain u32::Metres requires self > 0;
+const DISTANCE = 5u32 as +Metres;
+machine raw() -> u32 { DISTANCE as -Metres }";
+    let (output, report) = invoke(source, &["--check"]);
+    assert!(output.status.success(), "{report}");
+
+    let twin = source.replace("DISTANCE as -Metres", "DISTANCE");
+    let (output, report) = invoke(&twin, &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("Metres") && report.contains("domain"),
+        "{report}"
+    );
+}
+
+#[test]
 fn later_use_cannot_change_an_inferred_constant_type() {
     let twin = TYPING_INFERRED_PROGRAM.replace("let ok: bool = first;", "let ok: u8 = first;");
     assert_ne!(twin, TYPING_INFERRED_PROGRAM);
