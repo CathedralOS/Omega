@@ -23,6 +23,7 @@ public const ERR_PROVIDER_OBLIGATION_OWNER: u32 = 13u32;
 public const ERR_PROVIDER_OBLIGATION_REALIZATION: u32 = 14u32;
 public const ERR_PROVIDER_OBLIGATION_RECEIVING: u32 = 15u32;
 public const ERR_CAPACITY: u32 = 16u32;
+public const ERR_SERVICE_PARENT: u32 = 17u32;
 
 public data OpEntry [copy] {
     machine_id: u64;
@@ -224,8 +225,7 @@ public machine validate_boundary_application_operations(
         terminates by len - idx
     {
         match idx >= len {
-            true -> {
-            },
+            true -> {},
             false -> {
                 flags[idx] = false;
                 clear_flags(flags, len, idx + 1u64)
@@ -381,8 +381,7 @@ public machine validate_callback_registrars(
         terminates by len - idx
     {
         match idx >= len {
-            true -> {
-            },
+            true -> {},
             false -> {
                 flags[idx] = false;
                 clear_flags(flags, len, idx + 1u64)
@@ -518,63 +517,114 @@ public machine validate_callback_registrars(
     }
 }
 
-// 1:1 with optimized `validate_service_parent_graph`:
-// fast-paths when no service declares parents; otherwise validates acyclicity (3-color DFS)
-// and transitive parent closure. Services are assumed sorted strictly increasing by `id`.
+// A service can be active only once. Index both the color and the suspended
+// cursor by service slot. The root returns to the services.length sentinel.
+public data ServiceVisit [copy] {
+    color: u8;
+    caller: u64;
+    next_parent: u64;
+}
+
+data ServiceGraph [copy] {
+    status: u32;
+    descending: bool;
+    steps: u64;
+}
+
+// Services are sorted strictly by ID. Parent lists need not be sorted.
+// Resolve every target before looking for cycles, then check closure even
+// when strictly decreasing IDs already prove the graph acyclic.
 public machine validate_service_parent_graph(
     sorted_services: @[ServiceNode],
     parents_pool: @[u64],
-    states_scratch: @mutable [u8]
+    visits: @mutable [ServiceVisit]
 ) -> u32 {
-    match !any_has_parents(sorted_services, 0u64) {
-        true -> ERR_OK,
-        false ->
-            match sorted_services.length > states_scratch.length {
-                true -> ERR_CAPACITY,
-                false -> {
-                    clear_states(states_scratch, sorted_services.length, 0u64);
-                    let dfs_res: u32 = check_all_dfs(sorted_services, parents_pool, states_scratch, 0u64);
-                    match dfs_res != ERR_OK {
-                        true -> dfs_res,
-                        false -> check_all_closure(sorted_services, parents_pool, 0u64)
-                    }
-                }
+    let graph: ServiceGraph = check_targets(sorted_services, parents_pool, 0u64, sorted_services.length, true);
+    transition {
+        graph.status != ERR_OK -> graph.status,
+        graph.steps == sorted_services.length -> ERR_OK,
+        graph.descending -> check_all_closure(sorted_services, parents_pool, 0u64),
+        sorted_services.length > visits.length -> ERR_CAPACITY,
+        _ -> {
+            clear_visits(visits, sorted_services.length);
+            let status: u32 = check_cycles(sorted_services, parents_pool, visits, 0u64, graph.steps);
+            transition status == ERR_OK {
+                true -> check_all_closure(sorted_services, parents_pool, 0u64),
+                false -> status
             }
-    }
-
-    machine any_has_parents(
-        services: @[ServiceNode],
-        idx: u64
-    ) -> bool
-        requires idx <= services.length
-        terminates by services.length - idx
-    {
-        match idx >= services.length {
-            true -> false,
-            false ->
-                match services[idx].parent_count > 0u64 {
-                    true -> true,
-                    false -> any_has_parents(services, idx + 1u64)
-                }
         }
     }
 
-    machine clear_states(
-        states: @mutable [u8],
-        len: u64,
-        idx: u64
-    )
-        requires len <= states.length
-        requires idx <= len
-        terminates by len - idx
+    // Count one step per edge and one return per service once for the whole
+    // graph. Count even overlapping parent spans by their declared lengths.
+    machine check_targets(
+        services: @[ServiceNode],
+        pool: @[u64],
+        slot: u64,
+        steps: u64,
+        descending: bool
+    ) -> ServiceGraph
+        requires slot <= services.length
+        terminates by services.length - slot
     {
-        match idx >= len {
+        transition slot < services.length {
+            false -> ServiceGraph { status: ERR_OK, descending: descending, steps: steps },
             true -> {
-            },
-            false -> {
-                states[idx] = 0u8;
-                clear_states(states, len, idx + 1u64)
+                let node: ServiceNode = services[slot];
+                let start: u64 = node.parent_start;
+                let count: u64 = node.parent_count;
+                transition {
+                    start > pool.length || count > pool.length - start -> ServiceGraph { status: ERR_SERVICE_PARENT, descending: false, steps: 0u64 },
+                    count > 18446744073709551615u64 - steps -> ServiceGraph { status: ERR_CAPACITY, descending: false, steps: 0u64 },
+                    _ -> {
+                        let row: ServiceGraph = check_row(services, pool, node.id, start, start + count, descending, steps + count);
+                        transition row.status == ERR_OK {
+                            true -> check_targets(services, pool, slot + 1u64, row.steps, row.descending),
+                            false -> row
+                        }
+                    }
+                }
             }
+        }
+    }
+
+    machine check_row(
+        services: @[ServiceNode],
+        pool: @[u64],
+        id: u64,
+        start: u64,
+        end: u64,
+        descending: bool,
+        steps: u64
+    ) -> ServiceGraph
+        requires start <= end && end <= pool.length
+        terminates by end - start
+    {
+        transition start < end {
+            false -> ServiceGraph { status: ERR_OK, descending: descending, steps: steps },
+            true -> {
+                let parent: u64 = pool[start];
+                transition parent == id || lookup_service(services, parent) == services.length {
+                    true -> ServiceGraph { status: ERR_SERVICE_PARENT, descending: false, steps: 0u64 },
+                    false -> check_row(services, pool, id, start + 1u64, end, descending && parent < id, steps)
+                }
+            }
+        }
+    }
+
+    machine clear_visits(
+        visits: @mutable [ServiceVisit],
+        count: u64
+    )
+        requires count <= visits.length
+        terminates by count
+    {
+        transition count > 0u64 {
+            true -> {
+                visits[count - 1u64].color = 0u8;
+                clear_visits(visits, count - 1u64)
+            },
+            false -> {}
         }
     }
 
@@ -649,215 +699,70 @@ public machine validate_service_parent_graph(
         }
     }
 
-    machine run_dfs(
+    machine check_cycles(
         services: @[ServiceNode],
-        parents_pool: @[u64],
-        states: @mutable [u8],
-        start_slot: u64
+        pool: @[u64],
+        visits: @mutable [ServiceVisit],
+        slot: u64,
+        steps: u64
     ) -> u32
-        requires services.length <= states.length
-        requires start_slot < services.length
+        requires services.length <= visits.length && slot <= services.length
+        terminates by services.length - slot
     {
-        match states[start_slot] == 2u8 {
-            true -> ERR_OK,
-            false -> {
-                mutable stack_slot: [u64; 64];
-                mutable stack_edge: [u64; 64];
-                stack_slot[0u64] = start_slot;
-                stack_edge[0u64] = 0u64;
-                states[start_slot] = 1u8;
-                let init_edges: u64 = count_pending_edges(services, parents_pool, states, 0u64, 0u64);
-                let init_unvisited: u64 = count_unvisited_services(services, states, 0u64, 0u64);
-                match init_edges <= 1000000000u64 && init_unvisited <= 1000000000u64 {
-                    false -> ERR_CAPACITY,
-                    true -> step(services, parents_pool, states, @mutable stack_slot[..], @mutable stack_edge[..], 1u64, init_edges, init_unvisited)
-                }
-            }
-        }
-
-        machine count_pending_edges(
-            services: @[ServiceNode],
-            parents_pool: @[u64],
-            states: @mutable [u8],
-            idx: u64,
-            acc: u64
-        ) -> u64
-            requires services.length <= states.length
-            requires idx <= services.length
-            terminates by services.length - idx
-        {
-            match idx >= services.length {
-                true -> acc,
-                false -> {
-                    let add: u64 = match states[idx] == 2u8 {
-                        true -> 0u64,
-                        false -> {
-                            let node: ServiceNode = services[idx];
-                            match node.parent_start <= parents_pool.length && node.parent_count <= parents_pool.length - node.parent_start {
-                                true -> node.parent_count,
-                                false -> 0u64
-                            }
-                        }
-                    };
-                    let next_acc: u64 = match acc <= 1000000000u64 && add <= 1000000000u64 - acc {
-                        true -> acc + add,
-                        false -> 1000000001u64
-                    };
-                    count_pending_edges(services, parents_pool, states, idx + 1u64, next_acc)
-                }
-            }
-        }
-
-        machine count_unvisited_services(
-            services: @[ServiceNode],
-            states: @mutable [u8],
-            idx: u64,
-            acc: u64
-        ) -> u64
-            requires services.length <= states.length
-            requires idx <= services.length
-            terminates by services.length - idx
-        {
-            match idx >= services.length {
-                true -> acc,
-                false -> {
-                    let next_acc: u64 = match states[idx] == 0u8 && acc <= 1000000000u64 {
-                        true -> acc + 1u64,
-                        false -> acc
-                    };
-                    count_unvisited_services(services, states, idx + 1u64, next_acc)
-                }
-            }
-        }
-
-        machine step(
-            services: @[ServiceNode],
-            parents_pool: @[u64],
-            states: @mutable [u8],
-            stack_slot: @mutable [u64],
-            stack_edge: @mutable [u64],
-            sp: u64,
-            rem_edges: u64,
-            rem_unvisited: u64
-        ) -> u32
-            requires services.length <= states.length
-            requires stack_slot.length == stack_edge.length
-            requires stack_slot.length <= 64u64
-            requires sp <= stack_slot.length
-            requires rem_edges <= 1000000000u64
-            requires rem_unvisited <= 1000000000u64
-            terminates by rem_edges + 2u64 * rem_unvisited + sp
-        {
-            match sp == 0u64 {
-                true -> ERR_OK,
-                false -> {
-                    let top: u64 = sp - 1u64;
-                    let cur_slot: u64 = stack_slot[top];
-                    let edge_idx: u64 = stack_edge[top];
-                    match cur_slot >= services.length {
-                        true -> step(services, parents_pool, states, stack_slot, stack_edge, top, rem_edges, rem_unvisited),
-                        false -> {
-                            let node: ServiceNode = services[cur_slot];
-                            let has_edge: bool = match node.parent_start > parents_pool.length {
-                                true -> false,
-                                false ->
-                                    match node.parent_count > parents_pool.length - node.parent_start {
-                                        true -> false,
-                                        false -> edge_idx < node.parent_count
-                                    }
-                            };
-                            match !has_edge {
-                                true -> {
-                                    states[cur_slot] = 2u8;
-                                    step(services, parents_pool, states, stack_slot, stack_edge, top, rem_edges, rem_unvisited)
-                                },
-                                false ->
-                                    match rem_edges == 0u64 {
-                                        true -> ERR_SERVICE_CYCLE,
-                                        false -> {
-                                            let next_edges: u64 = rem_edges - 1u64;
-                                            stack_edge[top] = edge_idx +% 1u64;
-                                            let p_pos: u64 = node.parent_start +% edge_idx;
-                                            match p_pos >= parents_pool.length {
-                                                true -> step(services, parents_pool, states, stack_slot, stack_edge, sp, next_edges, rem_unvisited),
-                                                false -> {
-                                                    let parent_id: u64 = parents_pool[p_pos];
-                                                    let parent_slot: u64 = lookup_service(services, parent_id);
-                                                    match parent_slot >= services.length {
-                                                        true -> step(services, parents_pool, states, stack_slot, stack_edge, sp, next_edges, rem_unvisited),
-                                                        false -> {
-                                                            let pst: u8 = states[parent_slot];
-                                                            match pst == 1u8 {
-                                                                true -> ERR_SERVICE_CYCLE,
-                                                                false ->
-                                                                    match pst == 2u8 {
-                                                                        true ->
-                                                                            step(
-                                                                                services,
-                                                                                parents_pool,
-                                                                                states,
-                                                                                stack_slot,
-                                                                                stack_edge,
-                                                                                sp,
-                                                                                next_edges,
-                                                                                rem_unvisited
-                                                                            ),
-                                                                        false ->
-                                                                            match sp >= stack_slot.length {
-                                                                                true -> ERR_CAPACITY,
-                                                                                false ->
-                                                                                    match rem_unvisited == 0u64 {
-                                                                                        true -> ERR_SERVICE_CYCLE,
-                                                                                        false -> {
-                                                                                            states[parent_slot] = 1u8;
-                                                                                            stack_slot[sp] = parent_slot;
-                                                                                            stack_edge[sp] = 0u64;
-                                                                                            step(
-                                                                                                services,
-                                                                                                parents_pool,
-                                                                                                states,
-                                                                                                stack_slot,
-                                                                                                stack_edge,
-                                                                                                sp + 1u64,
-                                                                                                next_edges,
-                                                                                                rem_unvisited - 1u64
-                                                                                            )
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
+        transition slot < services.length {
+            false -> ERR_OK,
+            true -> {
+                let status: u32 = match visits[slot].color == 0u8 {
+                    false -> ERR_OK,
+                    true -> {
+                        visits[slot] = ServiceVisit { color: 1u8, caller: services.length, next_parent: 0u64 };
+                        walk(services, pool, visits, slot, steps)
                     }
+                };
+                transition status == ERR_OK {
+                    true -> check_cycles(services, pool, visits, slot + 1u64, steps),
+                    false -> status
                 }
             }
         }
     }
 
-    machine check_all_dfs(
+    machine walk(
         services: @[ServiceNode],
-        parents_pool: @[u64],
-        states: @mutable [u8],
-        idx: u64
+        pool: @[u64],
+        visits: @mutable [ServiceVisit],
+        slot: u64,
+        remaining: u64
     ) -> u32
-        requires services.length <= states.length
-        requires idx <= services.length
-        terminates by services.length - idx
+        requires services.length <= visits.length
+        terminates by remaining
     {
-        match idx >= services.length {
-            true -> ERR_OK,
-            false -> {
-                let res: u32 = run_dfs(services, parents_pool, states, idx);
-                match res != ERR_OK {
-                    true -> res,
-                    false -> check_all_dfs(services, parents_pool, states, idx + 1u64)
+        transition {
+            slot == services.length -> ERR_OK,
+            slot > services.length || remaining == 0u64 -> ERR_CAPACITY,
+            _ -> {
+                let node: ServiceNode = services[slot];
+                let frame: ServiceVisit = visits[slot];
+                let edge: u64 = frame.next_parent;
+                transition {
+                    edge == node.parent_count -> {
+                        visits[slot].color = 2u8;
+                        walk(services, pool, visits, frame.caller, remaining - 1u64)
+                    },
+                    node.parent_start > pool.length || edge >= pool.length - node.parent_start -> ERR_SERVICE_PARENT,
+                    _ -> {
+                        let parent: u64 = lookup_service(services, pool[node.parent_start + edge]);
+                        visits[slot].next_parent = edge + 1u64;
+                        transition {
+                            parent >= services.length -> ERR_SERVICE_PARENT,
+                            visits[parent].color == 1u8 -> ERR_SERVICE_CYCLE,
+                            visits[parent].color == 2u8 -> walk(services, pool, visits, slot, remaining - 1u64),
+                            _ -> {
+                                visits[parent] = ServiceVisit { color: 1u8, caller: slot, next_parent: 0u64 };
+                                walk(services, pool, visits, parent, remaining - 1u64)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -927,25 +832,16 @@ public machine validate_service_parent_graph(
             false -> {
                 let parent_id: u64 = pool[decl_start + idx];
                 let parent_slot: u64 = lookup_service(services, parent_id);
-                match parent_slot >= services.length {
-                    true -> check_node_closure(services, pool, decl_start, decl_count, idx + 1u64),
-                    false -> {
-                        let parent_node: ServiceNode = services[parent_slot];
-                        let ok: bool = match parent_node.parent_count == 0u64 {
-                            true -> true,
-                            false ->
-                                match parent_node.parent_start > pool.length {
-                                    true -> true,
-                                    false ->
-                                        match parent_node.parent_count > pool.length - parent_node.parent_start {
-                                            true -> true,
-                                            false -> ancestors_included(pool, decl_start, decl_count, parent_node.parent_start, parent_node.parent_count, 0u64)
-                                        }
-                                }
-                        };
-                        match ok {
-                            false -> ERR_SERVICE_CLOSURE_INCOMPLETE,
-                            true -> check_node_closure(services, pool, decl_start, decl_count, idx + 1u64)
+                transition parent_slot < services.length {
+                    false -> ERR_SERVICE_PARENT,
+                    true -> {
+                        let parent: ServiceNode = services[parent_slot];
+                        let start: u64 = parent.parent_start;
+                        let count: u64 = parent.parent_count;
+                        transition {
+                            start > pool.length || count > pool.length - start -> ERR_SERVICE_PARENT,
+                            !ancestors_included(pool, decl_start, decl_count, start, count, 0u64) -> ERR_SERVICE_CLOSURE_INCOMPLETE,
+                            _ -> check_node_closure(services, pool, decl_start, decl_count, idx + 1u64)
                         }
                     }
                 }
@@ -965,21 +861,17 @@ public machine validate_service_parent_graph(
             true -> ERR_OK,
             false -> {
                 let node: ServiceNode = services[idx];
-                let res: u32 = match node.parent_count == 0u64 {
-                    true -> ERR_OK,
-                    false ->
-                        match node.parent_start > pool.length {
-                            true -> ERR_OK,
-                            false ->
-                                match node.parent_count > pool.length - node.parent_start {
-                                    true -> ERR_OK,
-                                    false -> check_node_closure(services, pool, node.parent_start, node.parent_count, 0u64)
-                                }
+                let start: u64 = node.parent_start;
+                let count: u64 = node.parent_count;
+                transition {
+                    start > pool.length || count > pool.length - start -> ERR_SERVICE_PARENT,
+                    _ -> {
+                        let status: u32 = check_node_closure(services, pool, start, count, 0u64);
+                        transition status == ERR_OK {
+                            true -> check_all_closure(services, pool, idx + 1u64),
+                            false -> status
                         }
-                };
-                match res != ERR_OK {
-                    true -> res,
-                    false -> check_all_closure(services, pool, idx + 1u64)
+                    }
                 }
             }
         }
