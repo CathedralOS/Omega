@@ -723,6 +723,48 @@ fn dependency_join_matches_every_pair_of_small_sets() {
 }
 
 #[test]
+fn set_evaluation_keeps_only_distinct_entries() {
+    use super::ContractDependency;
+
+    let selected = [0u32, 1, 2, 3, 4, 5, 6, 7];
+    let dependency = ContractDependency {
+        concrete: selected.to_vec(),
+        parameters: (0u32..64).collect::<Vec<_>>(),
+    };
+    let result = dependency.evaluate(|_| Ok::<_, ()>(&selected[..])).unwrap();
+    assert_eq!(result, selected);
+    assert_eq!(result.capacity(), dependency.concrete.capacity());
+}
+
+#[test]
+fn set_evaluation_preserves_selection_order_and_errors() {
+    use super::ContractDependency;
+
+    let dependency = ContractDependency {
+        concrete: vec![3u32, 1, 3],
+        parameters: vec![2u32, 0, 2, 1],
+    };
+    let selections: [&[u32]; 3] = [&[3, 2, 2], &[], &[0, 3]];
+    let mut visited = Vec::new();
+    let result = dependency
+        .evaluate(|binder| {
+            visited.push(binder);
+            Ok::<_, ()>(selections[binder as usize])
+        })
+        .unwrap();
+    assert_eq!(result, [0, 1, 2, 3]);
+    assert_eq!(visited, dependency.parameters);
+
+    let missing = dependency.evaluate(|binder| {
+        if binder == 1 {
+            return Err(binder);
+        }
+        Ok(selections[binder as usize])
+    });
+    assert_eq!(missing, Err(1));
+}
+
+#[test]
 fn set_dependency_join_and_substitution_normalize() {
     use super::ContractDependency;
 
