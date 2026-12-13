@@ -248,6 +248,76 @@ public machine test_trace_local_opaque_offset_separation()
     require_true(r_cyc.opaque && r_cyc.param_count == 1u64);
 }
 
+public machine test_returned_storage_follows_high_slots_and_stops_at_cycles()
+    satisfies NativeBorrowsTests::run
+    crashes? Trap
+{
+    let path: [|nb|::SegmentRow; 1] = [|nb|::SegmentRow { kind: |nb|::SEG_REFERENT,.. }];
+    mutable homes: [|nb|::HomeRow; 65] = zero_value::<[|nb|::HomeRow; 65]>();
+    homes[64u64] = |nb|::HomeRow { kind: |nb|::HOME_FRESH_REF, parent_path_len: 1u64, .. };
+    homes[0u64] = |nb|::HomeRow { kind: |nb|::HOME_FRESH_REF, parent_place: 1u64, .. };
+    homes[1u64] = |nb|::HomeRow { kind: |nb|::HOME_FORMAL_BORROWED, ordinal: 7u64, .. };
+    let whole: |nb|::ClassifyStorageResult = |nb|::classify_returned_storage(@homes[..], @path[..], 64u64, 0u64, 1u64);
+    require_true(whole.kind == |nb|::RET_BORROWED && whole.ordinal == 7u64 && whole.portable_len == 0u64 && whole.exact);
+
+    homes[0u64] = |nb|::HomeRow {
+        kind: |nb|::HOME_FRESH_REF,
+        parent_place: 64u64,
+        parent_path_len: 1u64,
+        ..
+    };
+    require_true(|nb|::classify_returned_storage(@homes[..], @path[..], 64u64, 0u64, 1u64).kind == |nb|::RET_OPAQUE);
+}
+
+public machine test_returned_storage_preserves_nested_projections()
+    satisfies NativeBorrowsTests::run
+    crashes? Trap
+{
+    let segments: [|nb|::SegmentRow; 5] = [
+        |nb|::SegmentRow { kind: |nb|::SEG_REFERENT, .. },
+        |nb|::SegmentRow { kind: |nb|::SEG_REFERENT, .. },
+        |nb|::SegmentRow { kind: |nb|::SEG_FIELD, value: 7u64 },
+        |nb|::SegmentRow { kind: |nb|::SEG_RUNTIME_INDEX, .. },
+        |nb|::SegmentRow { kind: |nb|::SEG_FIXED_INDEX, value: 2u64 }
+    ];
+    mutable homes: [|nb|::HomeRow; 3] = [
+        |nb|::HomeRow { kind: |nb|::HOME_FRESH_REF, parent_place: 1u64, .. },
+        |nb|::HomeRow {
+            kind: |nb|::HOME_FRESH_REF,
+            parent_place: 2u64,
+            parent_path_start: 4u64,
+            parent_path_len: 1u64,
+            ..
+        },
+        |nb|::HomeRow {
+            kind: |nb|::HOME_FORMAL_BORROWED,
+            ordinal: 5u64,
+            path_is_inline: true,
+            ..
+        }
+    ];
+    // An empty parent path leaves the next referent at the front of the suffix.
+    let field: |nb|::ClassifyStorageResult = |nb|::classify_returned_storage(@homes[..], @segments[..], 0u64, 0u64, 3u64);
+    require_true(field.kind == |nb|::RET_BORROWED && field.ordinal == 5u64 && field.portable_len == 2u64 && field.exact);
+    let indexed: |nb|::ClassifyStorageResult = |nb|::classify_returned_storage(@homes[..], @segments[..], 0u64, 0u64, 4u64);
+    require_true(indexed.kind == |nb|::RET_BORROWED && indexed.portable_len == 2u64 && !indexed.exact);
+    // A parent field belongs before the source field. A referent after a
+    // fixed index, however, stops the portable prefix at that index.
+    homes[0u64].parent_path_start = 1u64;
+    homes[0u64].parent_path_len = 2u64;
+    let joined: |nb|::ClassifyStorageResult = |nb|::classify_returned_storage(@homes[..], @segments[..], 0u64, 1u64, 2u64);
+    require_true(joined.kind == |nb|::RET_BORROWED && joined.portable_len == 3u64 && joined.exact);
+    let interior: |nb|::ClassifyStorageResult = |nb|::classify_returned_storage(@homes[..], @segments[..], 1u64, 0u64, 3u64);
+    require_true(interior.kind == |nb|::RET_BORROWED && interior.portable_len == 1u64 && !interior.exact);
+    homes[0u64].parent_path_len = 0u64;
+    homes[1u64].parent_path_len = 2u64;
+    require_true(|nb|::classify_returned_storage(@homes[..], @segments[..], 0u64, 0u64, 3u64).kind == |nb|::RET_OPAQUE);
+    require_true(|nb|::classify_returned_storage(@homes[..], @segments[..], 2u64, 4u64, 2u64).kind == |nb|::RET_OPAQUE);
+    homes[1u64].parent_path_len = 0u64;
+    homes[2u64].path_is_inline = false;
+    require_true(|nb|::classify_returned_storage(@homes[..], @segments[..], 0u64, 0u64, 3u64).kind == |nb|::RET_OPAQUE);
+}
+
 public machine test_returned_storage_necessary_block_and_authority()
     satisfies NativeBorrowsTests::run
     crashes? Trap
