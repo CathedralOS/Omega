@@ -4555,6 +4555,85 @@ machine check_polynomial_rank_progress(
     require_true(!compile_and_check_mono(unchanged, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
 }
 
+machine check_callable_scalar_signatures(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(verdict(
+        "data Read = machine(value: i32) -> i32 reaches none; machine read(value: i32) -> i32 { value } machine main() { let f: Read = read; let v: i32 = f(2); }",
+        |cst|::CHK_OK,
+        ts,
+        prog,
+        mono,
+        ir,
+        cs
+    ));
+    require_true(verdict(
+        "data Read = machine(value: i32) -> i32 reaches none; machine read(value: u64) -> i32 { 3 } machine main() { let f: Read = read; let v: i32 = f(2); }",
+        |cst|::CHK_CALLABLE_REFINE,
+        ts,
+        prog,
+        mono,
+        ir,
+        cs
+    ));
+    require_true(verdict(
+        "data Read = machine(value: i32) -> i32 reaches none; machine read(value: i32) -> u64 { 3 } machine main() { let f: Read = read; let v: i32 = f(2); }",
+        |cst|::CHK_CALLABLE_REFINE,
+        ts,
+        prog,
+        mono,
+        ir,
+        cs
+    ));
+    require_true(verdict(
+        "data Read = machine(value: i32) -> i32 reaches none; machine read(value: i32) -> i32 { value } machine main() { let f: Read = read; let v: i32 = f(); }",
+        |cst|::CHK_CALLABLE_REFINE,
+        ts,
+        prog,
+        mono,
+        ir,
+        cs
+    ));
+    require_true(verdict(
+        "data Read = machine(value: i32) -> i32 reaches none; machine read(value: i32) -> i32 { value } machine main() { let f: Read = read; let v: i32 = f(2, 3); }",
+        |cst|::CHK_CALLABLE_REFINE,
+        ts,
+        prog,
+        mono,
+        ir,
+        cs
+    ));
+    // A mismatched suffix or local fails during contextual argument
+    // lowering, before there is an indirect instruction to check.
+    let literal: @[u8] = "data Read = machine(value: i32) -> i32 reaches none; machine read(value: i32) -> i32 { value } machine main() { let f: Read = read; let v: i32 = f(3u64); }";
+    require_true(|index|::scan_file(literal, ts, prog) && !lower_plain(literal, prog, mono, 3, ts, ir) && ir.err_diag == 215);
+    let local: @[u8] = "data Read = machine(value: i32) -> i32 reaches none; machine read(value: i32) -> i32 { value } machine main() { let f: Read = read; let x: u64 = 3; let v: i32 = f(x); }";
+    require_true(|index|::scan_file(local, ts, prog) && !lower_plain(local, prog, mono, 3, ts, ir) && ir.err_diag == 215);
+    machine verdict(
+        src: @[u8],
+        expected: u8,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState
+    ) -> bool
+        terminates?
+    {
+        let lowered: bool = |index|::scan_file(src, ts, prog) && lower_plain(src, prog, mono, 3, ts, ir);
+        let accepted: bool = lowered && |chk|::check_machine(prog, ir, cs);
+        lowered && accepted == (expected == |cst|::CHK_OK) && cs.err_kind == expected
+    }
+}
+
 machine check_named_callable_factory(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

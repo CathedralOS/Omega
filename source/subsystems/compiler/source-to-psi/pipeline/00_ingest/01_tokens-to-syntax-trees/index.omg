@@ -1125,7 +1125,7 @@ machine resolve_layouts_ex(
         let is_tpl: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
         let ok: bool = match {
             d.kind == |arena|::DECL_DATA && !is_tpl -> |idcl|::layout_one_data(src, prog, did),
-            d.kind == |arena|::DECL_CALLABLE_ALIAS -> resolve_callable_sig(src, prog, did, d.ret_type_start, d.ret_type_len),
+            d.kind == |arena|::DECL_CALLABLE_ALIAS -> resolve_signature(src, prog, did, d.ret_type_start, d.ret_type_len),
             d.kind == |arena|::DECL_MACHINE -> resolve_mach_decl_layout(src, prog, did, d, is_tpl),
             _ -> true
         };
@@ -1157,10 +1157,10 @@ machine resolve_layouts_ex(
             true -> record_arr_ret_sz(src, prog, did, d.ret_type_start, d.ret_type_len),
             _ -> {}
         };
-        // A native requirement needs the same resolved type IDs as a callable
-        // alias. Keep the original lifetime links for retained arguments.
+        // Machine selection compares the same indexed signature used by
+        // the alias. Template types still need substitution at the use site.
         transition {
-            !is_template && (d.flags & |arena|::FLAG_BOUNDARY_OP) != 0 -> resolve_callable_sig(src, prog, did, d.ret_type_start, d.ret_type_len),
+            !is_template -> resolve_signature(src, prog, did, d.ret_type_start, d.ret_type_len),
             d.param_count > 0 || (d.ret_type_len > 0 && d.ret_type_start < src.length && src[d.ret_type_start] == 64) ->
                 |ityp|::resolve_machine_lifetimes(src, prog, did),
             _ -> true
@@ -1198,7 +1198,26 @@ machine resolve_layouts_ex(
             };
         }
     }
-    machine resolve_callable_sig(
+    // Ordinary machines retain the scalar types already fixed by the
+    // declaration. Resolving composite types here would force layouts
+    // before the declaring file and all substitutions are available.
+    machine signature_type(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        did: u64,
+        start: u64,
+        len: u64
+    ) -> u16
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
+        let d: |ptab|::Decl = prog.decls[did];
+        transition d.kind == |arena|::DECL_CALLABLE_ALIAS || (d.flags & |arena|::FLAG_BOUNDARY_OP) != 0 {
+            true -> |ilay|::resolve_field_tid(src, prog, start, len, did),
+            _ -> |icor|::resolve_scalar_tid(src, start, len)
+        }
+    }
+    machine resolve_signature(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         did: u64,
@@ -1210,7 +1229,7 @@ machine resolve_layouts_ex(
     {
         let d: |ptab|::Decl = prog.decls[did];
         let rty: u16 = match rl > 0 {
-            true -> |ilay|::resolve_field_tid(src, prog, rs, rl, did),
+            true -> signature_type(src, prog, did, rs, rl),
             _ -> 1
         };
         match rty > 0 {
@@ -1224,7 +1243,7 @@ machine resolve_layouts_ex(
             true -> walk_ca_params(src, prog, did, d.first_param, d.param_count, 0),
             _ -> true
         };
-        match ok_p && (d.lifetime_count > 0 || (rl > 0 && rs < src.length && src[rs] == 64)) {
+        match ok_p && (d.lifetime_count > 0 || (d.kind == |arena|::DECL_MACHINE && d.param_count > 0) || (rl > 0 && rs < src.length && src[rs] == 64)) {
             true -> |ityp|::resolve_machine_lifetimes(src, prog, did),
             _ -> ok_p
         }
@@ -1259,7 +1278,7 @@ machine resolve_layouts_ex(
         {
             let p: |ptab|::Param = prog.params[slot];
             let pty: u16 = match p.type_len > 0 {
-                true -> |ilay|::resolve_field_tid(src, prog, p.type_start, p.type_len, did),
+                true -> signature_type(src, prog, did, p.type_start, p.type_len),
                 _ -> 0
             };
             match pty > 0 {

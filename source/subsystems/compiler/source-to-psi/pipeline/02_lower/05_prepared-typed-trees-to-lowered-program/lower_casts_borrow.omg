@@ -8198,11 +8198,16 @@ public machine lower_indirect_val_call(
             true -> signature.first_param + cnt,
             _ -> 0
         };
-        let parameter: u64 = match slot > 0 && slot < |arena|::MAX_PARAMS && prog.callables.ret_ty[cdid] == |psi|::TY_UNIT {
-            true -> prog.params[slot].type_id as u64,
-            _ -> 0
+        let formal: u16 = match slot > 0 && slot < |arena|::MAX_PARAMS {
+            true -> prog.params[slot].type_id,
+            _ -> |psi|::TY_NONE
         };
-        let loan: bool = parameter > 0 && parameter < |arena|::MAX_TYPES && prog.types[parameter].kind == |arena|::TYK_BORROW;
+        let parameter: u64 = formal as u64;
+        let loan: bool = prog.callables.ret_ty[cdid] == |psi|::TY_UNIT && parameter > 0 && parameter < |arena|::MAX_TYPES && prog.types[parameter].kind == |arena|::TYK_BORROW;
+        let expected: u16 = match |psi|::int_bit_width(formal) > 0 || |psi|::is_float_type(formal) {
+            true -> formal,
+            _ -> |psi|::TY_NONE
+        };
         let bare: bool = cur < 4093 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && (|lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COMMA || |lcor|::tok_kind(
             ts,
             cur + 1
@@ -8212,7 +8217,7 @@ public machine lower_indirect_val_call(
             is_at -> lower_borrow_expr(src, prog, ts, cur, base, |psi|::TY_NONE, ir),
             is_fld -> lower_field_read_ex(src, prog, ts, cur, base, |psi|::TY_NONE, false, ir),
             is_arr -> |lidx|::lower_index_read(src, prog, ts, cur, base, |psi|::TY_NONE, ir),
-            _ -> |llfp|::lower_arg_expr(src, ts, cur, base, |psi|::TY_NONE, ir)
+            _ -> |llfp|::lower_arg_expr(src, ts, cur, base, expected, ir)
         };
         let ca: u64 = match ar.val_id > 0 {
             true -> |psi|::push_call_arg(ir, ar.val_id, pos),
