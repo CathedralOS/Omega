@@ -123,40 +123,26 @@ pub fn compute_function_units_filtered(
                     });
                 }
             } else {
-                let mut live = state.unit_exit.clone();
+                let mut live = UnitLiveSet::from_sorted_slice(&state.unit_exit);
                 for instruction in block_instructions(block).rev() {
-                    let unit_live_out = live.clone();
+                    let unit_live_out = live.to_sorted_vec();
                     for killed in instruction
                         .implicit_defs
                         .iter()
                         .chain(&instruction.clobbers)
                     {
-                        if unit_filter.contains(killed)
-                            && let Ok(pos) = live.binary_search(killed)
-                        {
-                            live.remove(pos);
+                        if unit_filter.contains(killed) {
+                            live.remove(*killed);
                         }
                     }
                     for used in &instruction.implicit_uses {
                         if unit_filter.contains(used) {
-                            if let Some(last_unit) = live.last() {
-                                match last_unit.cmp(used) {
-                                    std::cmp::Ordering::Less => {
-                                        live.push(*used);
-                                        continue;
-                                    }
-                                    std::cmp::Ordering::Equal => continue,
-                                    std::cmp::Ordering::Greater => {}
-                                }
-                            }
-                            if let Err(pos) = live.binary_search(used) {
-                                live.insert(pos, *used);
-                            }
+                            live.insert(*used);
                         }
                     }
                     instructions.push(UnitInstructionLiveness {
                         instruction: instruction.id,
-                        unit_live_in: live.clone(),
+                        unit_live_in: live.to_sorted_vec(),
                         unit_live_out,
                     });
                 }
@@ -544,4 +530,93 @@ fn block_instructions(
     block.instructions.iter().chain(std::iter::once(
         selected_instructions::terminator_instruction(&block.terminator),
     ))
+}
+
+/// Multi-word bitset for `RegisterUnitId` (`u16`) liveness when register unit
+/// IDs exceed the single-`u128` fast path (`>= 128`).
+#[derive(Default)]
+struct UnitLiveSet {
+    dense_words: Vec<u64>,
+}
+
+impl UnitLiveSet {
+    fn from_sorted_slice(units: &[RegisterUnitId]) -> Self {
+        let mut set = Self::default();
+        if let Some(&max_unit) = units.last() {
+            set.dense_words
+                .resize((usize::from(max_unit.0) >> 6) + 1, 0);
+        }
+        for &unit in units {
+            set.insert(unit);
+        }
+        set
+    }
+
+    fn insert(&mut self, unit: RegisterUnitId) {
+        let word_index = usize::from(unit.0) >> 6;
+        if word_index >= self.dense_words.len() {
+            self.dense_words.resize(word_index + 1, 0);
+        }
+        self.dense_words[word_index] |= 1u64 << (unit.0 & 63);
+    }
+
+    fn remove(&mut self, unit: RegisterUnitId) {
+        let word_index = usize::from(unit.0) >> 6;
+        if let Some(word) = self.dense_words.get_mut(word_index) {
+            *word &= !(1u64 << (unit.0 & 63));
+        }
+    }
+
+    fn to_sorted_vec(&self) -> Vec<RegisterUnitId> {
+        let mut out = Vec::new();
+        for (word_index, &word) in self.dense_words.iter().enumerate() {
+            let mut remaining = word;
+            let base = (word_index as u16) << 6;
+            while remaining != 0 {
+                let bit = remaining.trailing_zeros() as u16;
+                out.push(RegisterUnitId(base + bit));
+                remaining &= remaining - 1;
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod unit_live_set_tests {
+    use super::*;
+
+    #[test]
+    fn unit_live_set_handles_low_high_and_max_u16_units_in_order() {
+        let mut set = UnitLiveSet::from_sorted_slice(&[
+            RegisterUnitId(3),
+            RegisterUnitId(130),
+            RegisterUnitId(u16::MAX),
+        ]);
+        set.insert(RegisterUnitId(256));
+        set.insert(RegisterUnitId(64));
+        set.insert(RegisterUnitId(u16::MAX));
+        set.remove(RegisterUnitId(130));
+        set.insert(RegisterUnitId(1024));
+        assert_eq!(
+            set.to_sorted_vec(),
+            vec![
+                RegisterUnitId(3),
+                RegisterUnitId(64),
+                RegisterUnitId(256),
+                RegisterUnitId(1024),
+                RegisterUnitId(u16::MAX),
+            ]
+        );
+        set.remove(RegisterUnitId(u16::MAX));
+        assert_eq!(
+            set.to_sorted_vec(),
+            vec![
+                RegisterUnitId(3),
+                RegisterUnitId(64),
+                RegisterUnitId(256),
+                RegisterUnitId(1024),
+            ]
+        );
+    }
 }

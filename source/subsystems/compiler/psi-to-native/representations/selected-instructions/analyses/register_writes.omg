@@ -70,44 +70,118 @@ public machine zero_traversal_counters(
     }
 }
 
-machine insert_home_step(
-    homes: @mutable [HomeAssignment],
-    pos: u64
-)
-    requires pos < homes.length
-    terminates by pos
+machine homes_non_decreasing(
+    homes: @[HomeAssignment],
+    len: u64,
+    home_index: u64
+) -> bool
+    requires len <= homes.length && home_index >= 1u64 && home_index <= len
+    terminates by len - home_index
 {
-    transition (pos == 0u64) {
-        true -> {},
-        false -> {
-            let prev: HomeAssignment = homes[pos - 1u64];
-            let cur: HomeAssignment = homes[pos];
-            transition (cur.virtual_register < prev.virtual_register) {
+    match home_index < len {
+        false -> true,
+        true ->
+            match homes[home_index - 1u64].virtual_register <= homes[home_index].virtual_register {
+                true -> homes_non_decreasing(homes, len, home_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine home_heap_sift_down(
+    homes: @mutable [HomeAssignment],
+    root_index: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= homes.length && root_index < heap_len
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < homes.length {
+                false -> {},
                 true -> {
-                    homes[pos - 1u64] = cur;
-                    homes[pos] = prev;
-                    insert_home_step(homes, pos - 1u64)
-                },
-                false -> {}
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_len && right_child < homes.length {
+                        true ->
+                            match homes[left_child].virtual_register < homes[right_child].virtual_register {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match homes[root_index].virtual_register < homes[best_child].virtual_register {
+                        true -> {
+                            let tmp: HomeAssignment = homes[root_index];
+                            homes[root_index] = homes[best_child];
+                            homes[best_child] = tmp;
+                            home_heap_sift_down(homes, best_child, heap_len, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
             }
         }
     }
 }
 
-machine sort_homes_loop(
+machine home_heap_build(
     homes: @mutable [HomeAssignment],
     len: u64,
-    idx: u64
+    remaining_parents: u64
 )
-    requires len <= homes.length && idx <= len
-    terminates by len - idx
+    requires len <= homes.length && remaining_parents <= len
+    terminates by remaining_parents
 {
-    transition (idx >= len) {
+    match remaining_parents == 0u64 {
         true -> {},
         false -> {
-            insert_home_step(homes, idx);
-            sort_homes_loop(homes, len, idx + 1u64)
+            let parent_index: u64 = remaining_parents - 1u64;
+            home_heap_sift_down(homes, parent_index, len, len);
+            home_heap_build(homes, len, parent_index)
         }
+    }
+}
+
+machine home_heap_extract(
+    homes: @mutable [HomeAssignment],
+    heap_len: u64
+)
+    requires heap_len <= homes.length
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_home: HomeAssignment = homes[0u64];
+            homes[0u64] = homes[last_index];
+            homes[last_index] = max_home;
+            home_heap_sift_down(homes, 0u64, last_index, last_index);
+            home_heap_extract(homes, last_index)
+        }
+    }
+}
+
+machine sort_homes_heapsort(
+    homes: @mutable [HomeAssignment],
+    len: u64
+)
+    requires len <= homes.length
+{
+    match len <= 1u64 {
+        true -> {},
+        false ->
+            match homes_non_decreasing(@homes[..], len, 1u64) {
+                true -> {},
+                false -> {
+                    home_heap_build(homes, len, len / 2u64);
+                    home_heap_extract(homes, len);
+                }
+            }
     }
 }
 
@@ -139,7 +213,7 @@ public machine build_sorted_home_index(
     transition (len <= 1u64) {
         true -> RW_OK,
         false -> {
-            sort_homes_loop(homes, len, 1u64);
+            sort_homes_heapsort(homes, len);
             transition (has_duplicate_home_loop(homes, len, 1u64)) {
                 true -> RW_ERR_DUPLICATE_HOME,
                 false -> RW_OK
@@ -204,7 +278,11 @@ public machine find_home_sorted(
     requires home_count <= homes.length
     ensures result <= home_count
 {
-    find_home_sorted_span(homes, home_count, virtual_register, 0u64, home_count)
+    let dense_index: u64 = virtual_register as u64;
+    match dense_index < home_count && homes[dense_index].virtual_register == virtual_register {
+        true -> dense_index,
+        false -> find_home_sorted_span(homes, home_count, virtual_register, 0u64, home_count)
+    }
 }
 
 machine lower_bound_unit_span(
