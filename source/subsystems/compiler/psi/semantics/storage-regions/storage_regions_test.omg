@@ -108,6 +108,53 @@ public machine test_write_region_prefixes()
     }
 }
 
+public machine test_declared_reference_regions()
+    satisfies StorageRegionsTests::run
+    crashes? Trap
+{
+    let field: |sr|::StorageStep = |sr|::StorageStep::Field;
+    let referent: |sr|::StorageStep = |sr|::StorageStep::Referent;
+    let direct: [|sr|::StorageStep; 4] = [
+        field,
+        |sr|::StorageStep::Case,
+        |sr|::StorageStep::FixedIndex,
+        |sr|::StorageStep::RepresentationView
+    ];
+    let range: [|sr|::StorageStep; 3] = [field, |sr|::StorageStep::FixedRange, field];
+    let indexed: [|sr|::StorageStep; 4] = [field, |sr|::StorageStep::RuntimeIndex, field, referent];
+    let elements: [|sr|::StorageStep; 3] = [field, |sr|::StorageStep::AllElements, referent];
+    let nested: [|sr|::StorageStep; 3] = [referent, field, referent];
+    let invalid: [|sr|::StorageStep; 2] = [|sr|::StorageStep::FixedRange, |sr|::StorageStep::Invalid];
+    require_true(matches_declaration(@direct[..0u64], 0u64, false));
+    require_true(matches_declaration(@direct[..], 4u64, false));
+    require_true(matches_declaration(@range[..2u64], 2u64, false));
+    require_true(matches_declaration(@range[..], 2u64, false));
+    require_true(matches_declaration(@indexed[..3u64], 2u64, false));
+    require_true(matches_declaration(@indexed[..], 2u64, true));
+    require_true(matches_declaration(@elements[..], 1u64, true));
+    require_true(matches_declaration(@nested[..2u64], 0u64, false));
+    require_true(matches_declaration(@nested[..], 0u64, true));
+    require_true(matches_declaration(@nested[1u64..], 1u64, true));
+    require_true(
+        match |sr|::declared_reference_region(@invalid[..]) {
+            |sr|::DeclaredRegion::Unavailable -> true,
+            _ -> false
+        }
+    )
+
+    machine matches_declaration(
+        path: @[|sr|::StorageStep],
+        expected_count: u64,
+        expected_indirect: bool
+    ) -> bool {
+        match |sr|::declared_reference_region(path) {
+            |sr|::DeclaredRegion::Ready { storage_count, descriptor_count, indirect } ->
+                storage_count == expected_count && descriptor_count == path.length && indirect == expected_indirect,
+            _ -> false
+        }
+    }
+}
+
 public machine test_foreign_extents_and_callback_slots()
     satisfies StorageRegionsTests::run
     crashes? Trap
