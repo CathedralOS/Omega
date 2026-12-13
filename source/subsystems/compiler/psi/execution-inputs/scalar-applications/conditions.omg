@@ -674,3 +674,196 @@ public machine admits_machine(
             }
     }
 }
+
+// Inline-16-to-bitset/open-addressed insertion-ordered unique ID list mirroring
+// `conditions.rs::{UniqueScalarApplications, UniqueProofDeclarations}`.
+public const UNIQUE_ID_INLINE_LIMIT: u64 = 16u64;
+
+public data UniqueIdListState [copy] {
+    written_count: u64;
+    using_seen_table: bool;
+    dense_words: [u64; 4];
+    has_overflow: bool;
+}
+
+public machine unique_id_list_new(
+) -> UniqueIdListState {
+    UniqueIdListState {
+        written_count: 0u64,
+        using_seen_table: false,
+        dense_words: [0u64, 0u64, 0u64, 0u64],
+        has_overflow: false
+    }
+}
+
+machine hash_overflow_u64_id(
+    value: u64
+) -> u64 {
+    let folded: u64 = (value ^ (value >> 32u64)) & 4294967295u64;
+    folded * 16777619u64
+}
+
+machine linear_contains_u64(
+    items: @[u64],
+    count: u64,
+    needle: u64,
+    cursor_index: u64
+) -> bool
+    requires count <= items.length
+    requires cursor_index <= count
+    terminates by count - cursor_index
+{
+    match cursor_index == count {
+        true -> false,
+        false ->
+            match items[cursor_index] == needle {
+                true -> true,
+                false -> linear_contains_u64(items, count, needle, cursor_index + 1u64)
+            }
+    }
+}
+
+machine clear_overflow_u64_slots(
+    overflow_slots: @mutable [u64],
+    slot_index: u64
+)
+    requires slot_index <= overflow_slots.length
+    terminates by overflow_slots.length - slot_index
+{
+    match slot_index < overflow_slots.length {
+        false -> {},
+        true -> {
+            overflow_slots[slot_index] = 0u64;
+            clear_overflow_u64_slots(overflow_slots, slot_index + 1u64)
+        }
+    }
+}
+
+machine probe_overflow_u64_insert(
+    overflow_slots: @mutable [u64],
+    value: u64,
+    start_slot: u64,
+    probe_step: u64
+) -> bool
+    requires value >= 256u64
+    requires overflow_slots.length > 0u64
+    requires start_slot < overflow_slots.length
+    requires probe_step <= overflow_slots.length
+    terminates by overflow_slots.length - probe_step
+{
+    match probe_step == overflow_slots.length {
+        true -> false,
+        false -> {
+            let slot_count: u64 = overflow_slots.length;
+            let remaining_to_end: u64 = slot_count - start_slot;
+            let slot_position: u64 = match probe_step < remaining_to_end {
+                true -> start_slot + probe_step,
+                false -> probe_step - remaining_to_end
+            };
+            let existing: u64 = overflow_slots[slot_position];
+            match existing == 0u64 {
+                true -> {
+                    overflow_slots[slot_position] = value;
+                    true
+                },
+                false ->
+                    match existing == value {
+                        true -> false,
+                        false -> probe_overflow_u64_insert(overflow_slots, value, start_slot, probe_step + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine mark_seen_u64_table(
+    state: @mutable UniqueIdListState,
+    overflow_slots: @mutable [u64],
+    value: u64
+) -> bool {
+    match value < 256u64 {
+        true -> {
+            let word_index: u64 = value >> 6u64;
+            let bit_mask: u64 = 1u64 << (value & 63u64);
+            let existing_word: u64 = state.dense_words[word_index];
+            match (existing_word & bit_mask) != 0u64 {
+                true -> false,
+                false -> {
+                    state.dense_words[word_index] = existing_word | bit_mask;
+                    true
+                }
+            }
+        },
+        false ->
+            match overflow_slots.length == 0u64 {
+                true -> false,
+                false -> {
+                    match !state.has_overflow {
+                        true -> {
+                            clear_overflow_u64_slots(overflow_slots, 0u64);
+                            state.has_overflow = true;
+                        },
+                        false -> {}
+                    };
+                    let start_slot: u64 = hash_overflow_u64_id(value) % overflow_slots.length;
+                    probe_overflow_u64_insert(overflow_slots, value, start_slot, 0u64)
+                }
+            }
+    }
+}
+
+machine seed_seen_table_from_items(
+    state: @mutable UniqueIdListState,
+    items: @[u64],
+    count: u64,
+    overflow_slots: @mutable [u64],
+    item_index: u64
+)
+    requires count <= items.length
+    requires item_index <= count
+    terminates by count - item_index
+{
+    match item_index < count {
+        false -> {},
+        true -> {
+            _ = mark_seen_u64_table(state, overflow_slots, items[item_index]);
+            seed_seen_table_from_items(state, items, count, overflow_slots, item_index + 1u64)
+        }
+    }
+}
+
+public machine unique_id_list_push(
+    state: @mutable UniqueIdListState,
+    items: @mutable [u64],
+    overflow_slots: @mutable [u64],
+    candidate: u64
+) -> bool {
+    let count: u64 = state.written_count;
+    match count <= items.length {
+        false -> false,
+        true -> {
+            let is_new: bool = match !
+            state.using_seen_table && count < UNIQUE_ID_INLINE_LIMIT {
+                true -> !linear_contains_u64(@items[..], count, candidate, 0u64), false -> {
+                    match !state.using_seen_table {
+                        true -> {
+                            seed_seen_table_from_items(state, @items[..], count, overflow_slots, 0u64);
+                            state.using_seen_table = true;
+                        },
+                        false -> {}
+                    };
+                    mark_seen_u64_table(state, overflow_slots, candidate)
+                }
+            }
+            ;
+            match is_new && count < items.length {
+                true -> {
+                    items[count] = candidate;
+                    state.written_count = count + 1u64;
+                    true
+                },
+                false -> false
+            }
+        }
+    }
+}

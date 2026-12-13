@@ -328,23 +328,13 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
     }
 
     pub fn applications(&self) -> Result<Vec<ScalarApplicationId>, String> {
-        const DENSE_LIMIT: usize = 65_536;
-        let mut applications = Vec::new();
-        let mut dense_seen: Vec<bool> = Vec::new();
-        let mut sparse_seen: Vec<ScalarApplicationId> = Vec::new();
+        let mut unique = UniqueScalarApplications::default();
         for row in self.rows() {
             visit_condition_applications(self.conditions, row, |application| {
-                if mark_seen_application(
-                    application,
-                    DENSE_LIMIT,
-                    &mut dense_seen,
-                    &mut sparse_seen,
-                ) {
-                    applications.push(application);
-                }
+                unique.push(application);
             })?;
         }
-        Ok(applications)
+        Ok(unique.into_vec())
     }
 }
 
@@ -389,37 +379,116 @@ pub(crate) fn sorted_position_contains(positions: &[usize], position: usize) -> 
     positions[1..last_index].binary_search(&position).is_ok()
 }
 
-fn insert_sorted_unique<T: Copy + Ord>(sparse_seen: &mut Vec<T>, item: T) -> bool {
-    let Some(&last) = sparse_seen.last() else {
-        sparse_seen.push(item);
-        return true;
-    };
-    if item >= last {
-        if item == last {
-            return false;
-        }
-        sparse_seen.push(item);
-        return true;
+#[derive(Default)]
+struct DenseOrOpenU64Set {
+    dense_words: Vec<u64>,
+    overflow_slots: Option<Box<[Option<u64>]>>,
+    overflow_count: usize,
+}
+
+impl DenseOrOpenU64Set {
+    const DENSE_LIMIT: usize = 65_536;
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.dense_words.is_empty() && self.overflow_slots.is_none()
     }
-    let first = sparse_seen[0];
-    if item <= first {
-        if item == first {
-            return false;
+
+    #[inline]
+    fn insert(&mut self, value: u64) -> bool {
+        if let Ok(slot_index) = usize::try_from(value)
+            && slot_index < Self::DENSE_LIMIT
+        {
+            let word_index = slot_index >> 6;
+            let bit_mask = 1u64 << (slot_index & 63);
+            if word_index >= self.dense_words.len() {
+                self.dense_words.resize(word_index + 1, 0);
+            }
+            if (self.dense_words[word_index] & bit_mask) != 0 {
+                return false;
+            }
+            self.dense_words[word_index] |= bit_mask;
+            return true;
         }
-        sparse_seen.insert(0, item);
-        return true;
+        self.insert_overflow(value)
     }
-    let last_index = sparse_seen.len() - 1;
-    if last_index <= 1 {
-        sparse_seen.insert(1, item);
-        return true;
-    }
-    match sparse_seen[1..last_index].binary_search(&item) {
-        Ok(_) => false,
-        Err(offset) => {
-            sparse_seen.insert(1 + offset, item);
-            true
+
+    fn insert_overflow(&mut self, value: u64) -> bool {
+        let capacity = self.overflow_slots.as_ref().map_or(0, |slots| slots.len());
+        if capacity == 0 {
+            self.grow_overflow(32);
+        } else if (self.overflow_count + 1) * 4 >= capacity * 3 {
+            self.grow_overflow(capacity * 2);
         }
+        let slots = self
+            .overflow_slots
+            .as_mut()
+            .expect("overflow u64 table initialized");
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (mix_u64_id(value) as usize) & slot_mask;
+        loop {
+            match slots[slot_position] {
+                None => {
+                    slots[slot_position] = Some(value);
+                    self.overflow_count += 1;
+                    return true;
+                }
+                Some(existing) if existing == value => return false,
+                Some(_) => slot_position = (slot_position + 1) & slot_mask,
+            }
+        }
+    }
+
+    fn grow_overflow(&mut self, next_capacity: usize) {
+        let mut next_slots = vec![None; next_capacity].into_boxed_slice();
+        let slot_mask = next_capacity - 1;
+        if let Some(previous_slots) = self.overflow_slots.take() {
+            for existing in previous_slots.iter().flatten().copied() {
+                let mut slot_position = (mix_u64_id(existing) as usize) & slot_mask;
+                while next_slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                next_slots[slot_position] = Some(existing);
+            }
+        }
+        self.overflow_slots = Some(next_slots);
+    }
+}
+
+#[inline]
+fn mix_u64_id(mut value: u64) -> u64 {
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xbf58476d1ce4e5b9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94d049bb133111eb);
+    value ^ (value >> 31)
+}
+
+#[derive(Default)]
+pub(crate) struct UniqueScalarApplications {
+    applications: Vec<ScalarApplicationId>,
+    seen: DenseOrOpenU64Set,
+}
+
+impl UniqueScalarApplications {
+    pub(crate) fn push(&mut self, application: ScalarApplicationId) {
+        let inserted = if self.applications.len() < LINEAR_LOOKUP_LIMIT && self.seen.is_empty() {
+            !self.applications.contains(&application)
+        } else {
+            if self.seen.is_empty() {
+                for &existing in &self.applications {
+                    self.seen.insert(existing.get() - 1);
+                }
+            }
+            self.seen.insert(application.get() - 1)
+        };
+        if inserted {
+            self.applications.push(application);
+        }
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<ScalarApplicationId> {
+        self.applications
     }
 }
 
@@ -452,83 +521,32 @@ impl<'slice, T: Copy + Ord> LookupSlice<'slice, T> {
     }
 }
 
-pub(crate) fn mark_seen_application(
-    application: ScalarApplicationId,
-    dense_limit: usize,
-    dense_seen: &mut Vec<bool>,
-    sparse_seen: &mut Vec<ScalarApplicationId>,
-) -> bool {
-    let raw_slot = application.get() - 1;
-    if raw_slot < dense_limit as u64 {
-        let slot_index = raw_slot as usize;
-        if slot_index >= dense_seen.len() {
-            dense_seen.resize(slot_index + 1, false);
-        }
-        if dense_seen[slot_index] {
-            false
-        } else {
-            dense_seen[slot_index] = true;
-            true
-        }
-    } else {
-        insert_sorted_unique(sparse_seen, application)
-    }
-}
-
 pub(crate) struct UniqueProofDeclarations {
     declarations: Vec<ProofDeclarationId>,
-    dense_seen: Vec<bool>,
-    sparse_seen: Vec<ProofDeclarationId>,
+    seen: DenseOrOpenU64Set,
 }
 
 impl UniqueProofDeclarations {
-    const DENSE_LIMIT: usize = 65_536;
-
     pub(crate) fn with_capacity(capacity: usize) -> Self {
         Self {
             declarations: Vec::with_capacity(capacity),
-            dense_seen: Vec::new(),
-            sparse_seen: Vec::new(),
+            seen: DenseOrOpenU64Set::default(),
         }
     }
 
     pub(crate) fn push(&mut self, declaration: ProofDeclarationId) {
-        let inserted = if self.declarations.len() < LINEAR_LOOKUP_LIMIT
-            && self.dense_seen.is_empty()
-            && self.sparse_seen.is_empty()
-        {
+        let inserted = if self.declarations.len() < LINEAR_LOOKUP_LIMIT && self.seen.is_empty() {
             !self.declarations.contains(&declaration)
         } else {
-            if self.dense_seen.is_empty() && self.sparse_seen.is_empty() {
+            if self.seen.is_empty() {
                 for &existing in &self.declarations {
-                    Self::mark_seen(existing, &mut self.dense_seen, &mut self.sparse_seen);
+                    self.seen.insert(u64::from(existing.0));
                 }
             }
-            Self::mark_seen(declaration, &mut self.dense_seen, &mut self.sparse_seen)
+            self.seen.insert(u64::from(declaration.0))
         };
         if inserted {
             self.declarations.push(declaration);
-        }
-    }
-
-    fn mark_seen(
-        declaration: ProofDeclarationId,
-        dense_seen: &mut Vec<bool>,
-        sparse_seen: &mut Vec<ProofDeclarationId>,
-    ) -> bool {
-        let slot_index = declaration.0 as usize;
-        if slot_index < Self::DENSE_LIMIT {
-            if slot_index >= dense_seen.len() {
-                dense_seen.resize(slot_index + 1, false);
-            }
-            if dense_seen[slot_index] {
-                false
-            } else {
-                dense_seen[slot_index] = true;
-                true
-            }
-        } else {
-            insert_sorted_unique(sparse_seen, declaration)
         }
     }
 

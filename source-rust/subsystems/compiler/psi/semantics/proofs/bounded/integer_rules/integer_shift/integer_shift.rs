@@ -14,7 +14,8 @@ enum SeenValueIds {
     },
     Dense {
         words: Vec<u64>,
-        overflow: Vec<ValueId>,
+        overflow_slots: Option<Box<[Option<u64>]>>,
+        overflow_count: usize,
     },
 }
 
@@ -28,7 +29,8 @@ impl SeenValueIds {
         } else {
             Self::Dense {
                 words: Vec::new(),
-                overflow: Vec::new(),
+                overflow_slots: None,
+                overflow_count: 0,
             }
         };
         let inserted = seen.insert(root);
@@ -48,8 +50,13 @@ impl SeenValueIds {
                     true
                 }
             }
-            Self::Dense { words, overflow } => {
-                if let Ok(slot) = usize::try_from(id.get())
+            Self::Dense {
+                words,
+                overflow_slots,
+                overflow_count,
+            } => {
+                let raw = id.get();
+                if let Ok(slot) = usize::try_from(raw)
                     && slot < DENSE_VALUE_ID_BITSET_LIMIT
                 {
                     let word_index = slot / 64;
@@ -63,41 +70,64 @@ impl SeenValueIds {
                     words[word_index] |= mask;
                     true
                 } else {
-                    let Some(&last_id) = overflow.last() else {
-                        overflow.push(id);
-                        return true;
-                    };
-                    if id >= last_id {
-                        if id == last_id {
-                            return false;
-                        }
-                        overflow.push(id);
-                        return true;
-                    }
-                    let first_id = overflow[0];
-                    if id <= first_id {
-                        if id == first_id {
-                            return false;
-                        }
-                        overflow.insert(0, id);
-                        return true;
-                    }
-                    let last_index = overflow.len() - 1;
-                    if last_index <= 1 {
-                        overflow.insert(1, id);
-                        return true;
-                    }
-                    match overflow[1..last_index].binary_search(&id) {
-                        Ok(_) => false,
-                        Err(offset) => {
-                            overflow.insert(1 + offset, id);
-                            true
-                        }
-                    }
+                    insert_open_u64(overflow_slots, overflow_count, raw)
                 }
             }
         }
     }
+}
+
+fn insert_open_u64(
+    overflow_slots: &mut Option<Box<[Option<u64>]>>,
+    overflow_count: &mut usize,
+    raw: u64,
+) -> bool {
+    let capacity = overflow_slots.as_ref().map_or(0, |slots| slots.len());
+    if capacity == 0 {
+        grow_open_u64(overflow_slots, 32);
+    } else if (*overflow_count + 1) * 4 >= capacity * 3 {
+        grow_open_u64(overflow_slots, capacity * 2);
+    }
+    let slots = overflow_slots
+        .as_mut()
+        .expect("overflow value id table initialized");
+    let slot_mask = slots.len() - 1;
+    let mut slot_position = (mix_value_id_raw(raw) as usize) & slot_mask;
+    loop {
+        match slots[slot_position] {
+            None => {
+                slots[slot_position] = Some(raw);
+                *overflow_count += 1;
+                return true;
+            }
+            Some(existing) if existing == raw => return false,
+            Some(_) => slot_position = (slot_position + 1) & slot_mask,
+        }
+    }
+}
+
+fn grow_open_u64(overflow_slots: &mut Option<Box<[Option<u64>]>>, next_capacity: usize) {
+    let mut next_slots = vec![None; next_capacity].into_boxed_slice();
+    let slot_mask = next_capacity - 1;
+    if let Some(previous_slots) = overflow_slots.take() {
+        for existing in previous_slots.iter().flatten().copied() {
+            let mut slot_position = (mix_value_id_raw(existing) as usize) & slot_mask;
+            while next_slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            next_slots[slot_position] = Some(existing);
+        }
+    }
+    *overflow_slots = Some(next_slots);
+}
+
+#[inline]
+fn mix_value_id_raw(mut value: u64) -> u64 {
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xbf58476d1ce4e5b9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94d049bb133111eb);
+    value ^ (value >> 31)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -420,3 +450,23 @@ impl std::error::Error for IntegerShiftChainWitnessError {}
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod seen_value_ids_tests {
+    use super::SeenValueIds;
+    use semantic_vocabulary::ValueId;
+
+    #[test]
+    fn seen_value_ids_handles_dense_and_sparse_overflow() {
+        let mut seen = SeenValueIds::with_root(32, ValueId::new(1).unwrap());
+        assert!(!seen.insert(ValueId::new(1).unwrap()));
+        for raw in [2u64, 64, 4095] {
+            assert!(seen.insert(ValueId::new(raw).unwrap()));
+        }
+        assert!(!seen.insert(ValueId::new(4095).unwrap()));
+        for step in (0..40u64).rev() {
+            assert!(seen.insert(ValueId::new(50_000 + step * 7).unwrap()));
+        }
+        assert!(!seen.insert(ValueId::new(50_000 + 18 * 7).unwrap()));
+    }
+}
