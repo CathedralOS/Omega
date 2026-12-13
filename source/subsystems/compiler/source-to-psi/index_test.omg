@@ -729,6 +729,23 @@ public machine test_transparent_refinement_axes(
     named_allowed_ok && wildcard_allowed_ok && named_block_widens_ok && named_suspend_widens_ok && wildcard_widens_ok
 }
 
+machine index_contextual_binding(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let ordinary: @[u8] = "data Route [copy] { via:u64; } machine route(via:u64)->Route requires via < 10 { Route { via:via } } machine read(r:Route)->u64 {r.via}";
+    require_true(|index|::scan_file(ordinary, ts, prog));
+    require_true(|index|::scan_file("data via {} machine make()->via {via {}}", ts, prog));
+    require_true(!|index|::scan_file("machine f() via c_lib { 0 }", ts, prog) && prog.err_kind == |arena|::CHK_FOREIGN_RETIRED_VIA && prog.err_pos == 12);
+    require_true(!|index|::scan_file("machine f() -> u64 via c_lib { 0 }", ts, prog) && prog.err_kind == |arena|::CHK_FOREIGN_RETIRED_VIA);
+    require_true(!|index|::scan_file("machine f() satisfies T::f via c_lib {}", ts, prog) && prog.err_kind == |arena|::CHK_FOREIGN_RETIRED_VIA);
+    require_true(!|index|::scan_file("data Bad { x: ExternalBinding; }", ts, prog) && prog.err_kind == |arena|::CHK_FOREIGN_RETIRED_VIA);
+}
+
 machine index_cleanup_parameter(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena

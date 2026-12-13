@@ -3347,6 +3347,10 @@ machine scan_contracts_ex(
     {
         let k: u16 = |icor|::tok_kind(ts, cur);
         transition {
+            se_l > 0 && cur_kind == |arena|::CONTRACT_NONE && |ityp|::retired_binding_suffix(src, ts, cur) -> {
+                _ = |arena|::fail_program_kind(prog, |arena|::CHK_FOREIGN_RETIRED_VIA, |icor|::tok_start(ts, cur));
+                |icor|::ContractScanResult { .. }
+            },
             k == |lex|::TOK_LBRACE || k == |lex|::TOK_SEMI ->
                 |icor|::ContractScanResult {
                     next_tok: cur,
@@ -3607,7 +3611,7 @@ public machine scan_machine(
     {
         let k: u16 = |icor|::tok_kind(ts, cur);
         let is_stop: bool = k == |lex|::TOK_LBRACE || k == |lex|::TOK_SEMI || |icor|::is_header_clause_kw(k) || k == |lex|::TOK_EOF || (depth == 0
-            && |icor|::is_ctx_clause_ident(src, ts, cur) != 0);
+            && (|icor|::is_ctx_clause_ident(src, ts, cur) != 0 || |ityp|::retired_binding_suffix(src, ts, cur)));
         transition {
             k == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cur)),
             depth == 0 && is_stop && cur > start_i -> ret_span(src, ts, start_i, cur, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
@@ -3669,6 +3673,7 @@ public machine scan_machine(
     {
         let k: u16 = |icor|::tok_kind(ts, i);
         transition {
+            |ityp|::retired_binding_suffix(src, ts, i) -> |icor|::fail_zero_kind(prog, |arena|::CHK_FOREIGN_RETIRED_VIA, |icor|::tok_start(ts, i)),
             i < |lex|::TOK_LAST && k == |lex|::TOK_LBRACE ->
                 do_skip(
                     ts,
