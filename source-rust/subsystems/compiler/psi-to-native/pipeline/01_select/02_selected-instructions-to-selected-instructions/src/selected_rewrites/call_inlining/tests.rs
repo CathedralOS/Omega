@@ -1678,9 +1678,17 @@ fn inlines_stack_passed_argument_between_outgoing_and_incoming_and_refuses_unmat
 
 #[test]
 fn inlines_float32_and_float64_parameter_and_return_via_bit_transfers() {
-    let environment =
-        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
-            .unwrap();
+    check_float_inline(NativeTarget::macos_arm64(), false);
+}
+
+#[test]
+fn verifies_x86_float_arguments_in_their_direct_register_class() {
+    check_float_inline(NativeTarget::linux_x64(), true);
+    check_float_inline(NativeTarget::windows_x64(), true);
+}
+
+fn check_float_inline(target: NativeTarget, direct: bool) {
+    let environment = register_environment::baseline_target_register_environment(target).unwrap();
     let keys = environment.selected_keys();
     for (format, to_bits_key) in [
         (
@@ -1758,6 +1766,16 @@ fn inlines_float32_and_float64_parameter_and_return_via_bit_transfers() {
             instruction.operands[0].fixed_view = Some(ret_view);
         }
 
+        if direct {
+            let mut other = caller.virtual_registers[0].clone();
+            other.id = VirtualRegisterId(2);
+            other.origin = VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(3).unwrap(),
+                parameter_index: 1,
+            };
+            other.entry_fixed_view = None;
+            caller.virtual_registers.push(other);
+        }
         let mut expanded = caller.clone();
         let site = super::CallSitePosition::Body(0);
         let witness = super::copied_calls::Source::capture(&caller, 0, site).unwrap();
@@ -1766,24 +1784,6 @@ fn inlines_float32_and_float64_parameter_and_return_via_bit_transfers() {
             super::try_inline_call_site(&mut expanded, &callee, 0, site, 1, &mut 0, &inline_env)
                 .unwrap()
         );
-        assert_eq!(witness.check(&expanded, &callee, &environment), Ok(()));
-        let mut changed = expanded.clone();
-        changed.blocks[0].instructions[1].operands[0].virtual_register = VirtualRegisterId(0);
-        assert_eq!(
-            witness.check(&changed, &callee, &environment),
-            Err("changed parameter source")
-        );
-        let scratch = expanded.blocks[0].instructions[0].operands[1].virtual_register;
-        expanded.virtual_registers[scratch.0 as usize].entry_fixed_view = Some(arg_view);
-        assert_eq!(
-            witness.check(&expanded, &callee, &environment),
-            Err("changed bit transfer")
-        );
-
-        let mut functions = vec![caller, callee];
-        inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
-        assert!(functions[0].calls.is_empty());
-        assert!(functions[0].ids_are_positions());
         let expected_to_bits = match format {
             selected_instructions::IeeeFloatFormat::Binary32 => {
                 SelectedInstructionKind::Float32ToBits
@@ -1792,10 +1792,59 @@ fn inlines_float32_and_float64_parameter_and_return_via_bit_transfers() {
                 SelectedInstructionKind::Float64ToBits
             }
         };
+        if direct {
+            let copy = &expanded.blocks[0].instructions[0];
+            assert_eq!(copy.kind, SelectedInstructionKind::PackedCopy128Reg);
+            assert_eq!(Some(copy.constraint), keys.packed_copy_128_reg);
+            assert_eq!(copy.operands[1].virtual_register, VirtualRegisterId(3));
+        }
+        assert_eq!(witness.check(&expanded, &callee, &environment), Ok(()));
+        if direct {
+            let verify = |body: &SelectedFunction| witness.check(body, &callee, &environment);
+            let mut changed = expanded.clone();
+            changed.blocks[0].instructions[0].operands[0].virtual_register = VirtualRegisterId(2);
+            assert_eq!(verify(&changed), Err("changed parameter source"));
+            let mut changed = expanded.clone();
+            let copy = &mut changed.blocks[0].instructions[0];
+            copy.kind = expected_to_bits;
+            copy.constraint = to_bits_key;
+            assert_eq!(verify(&changed), Err("changed parameter instruction"));
+            expanded.virtual_registers[3].scalar_type = ScalarType::IeeeFloat(match format {
+                selected_instructions::IeeeFloatFormat::Binary32 => {
+                    selected_instructions::IeeeFloatFormat::Binary64
+                }
+                selected_instructions::IeeeFloatFormat::Binary64 => {
+                    selected_instructions::IeeeFloatFormat::Binary32
+                }
+            });
+            assert_eq!(verify(&expanded), Err("changed parameter receiver"));
+        } else {
+            let mut changed = expanded.clone();
+            changed.blocks[0].instructions[1].operands[0].virtual_register = VirtualRegisterId(0);
+            assert_eq!(
+                witness.check(&changed, &callee, &environment),
+                Err("changed parameter source")
+            );
+            let scratch = expanded.blocks[0].instructions[0].operands[1].virtual_register;
+            expanded.virtual_registers[scratch.0 as usize].entry_fixed_view = Some(arg_view);
+            assert_eq!(
+                witness.check(&expanded, &callee, &environment),
+                Err("changed bit transfer")
+            );
+        }
+        let mut functions = vec![caller, callee];
+        inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+        assert!(functions[0].calls.is_empty());
+        assert!(functions[0].ids_are_positions());
         assert!(
             functions[0]
                 .instructions()
-                .any(|i| i.kind == expected_to_bits)
+                .any(|instruction| instruction.kind
+                    == if direct {
+                        SelectedInstructionKind::PackedCopy128Reg
+                    } else {
+                        expected_to_bits
+                    })
         );
     }
 }
