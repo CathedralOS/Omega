@@ -1,6 +1,7 @@
 //! 128-bit value proofs. Both 64-bit lanes of a packed
 //! XOR independently apply XOR at every bit. No carry can cross a lane.
 //! Check the graph, instruction and ordered register bindings separately.
+pub(super) mod isolated;
 mod regions;
 use super::{Check, Invalid, Unsupported, graph, rows};
 
@@ -49,6 +50,9 @@ pub(super) fn verify(
     let (operation, children): (&str, &[usize]) = match (row.kind, row.reads.as_slice()) {
         ("PackedMaterializeZero", []) => ("VecZero", &[]),
         ("PackedCopy128Reg", [_]) => ("vector", &[]),
+        ("PackedBitAndU32x4Reg", [first, second]) if first != second => {
+            ("VecAndU32x4(_,_)", &[1, 2])
+        }
         ("PackedBitOrU32x4Reg", [first, second]) if first == second => ("vector", &[]),
         ("PackedBitOrU32x4Reg", [_, _]) => ("VecOrU32x4(_,_)", &[1, 2]),
         ("PackedAddU32x4Reg", [first, second]) => (
@@ -141,4 +145,20 @@ pub(super) fn verify(
         }
     }
     Ok([0; 3])
+}
+
+#[test]
+fn packed_and_checks_both_input_bindings_and_the_lane_operation() {
+    let witness = "0![RegisterUnitId(30),RegisterUnitId(31)]!!81~PackedBitAndU32x4Reg~89.2.Use,90.2.Use,91.2.Def,~1~4~[]~[]~[]~58,;!89,90,!=";
+    let graph = "keep 4 4 0,0,0/,0,0 0 VecAndU32x4(_,_)~2@4,1,2|vector~0@0|vector~0@0";
+    verify(2, witness, 1, graph).unwrap();
+    for altered in [
+        graph.replace("VecAnd", "VecOr"),
+        graph.replace("U32x4", "U64x2"),
+        graph.replace("4,1,2", "4,1,1"),
+        graph.replace("~2@4", "~1@4"),
+    ] {
+        assert!(verify(2, witness, 1, &altered).is_err());
+    }
+    assert!(verify(2, &witness.replace("89,90,", "90,89,"), 1, graph).is_err());
 }

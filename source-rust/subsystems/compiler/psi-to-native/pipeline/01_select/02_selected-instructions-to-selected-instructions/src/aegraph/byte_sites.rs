@@ -32,6 +32,7 @@ fn bindings(
     ranges: Option<&super::MachineValueRanges>,
 ) -> String {
     use super::{EdgeRegister, successor_registers, terminator_successors};
+    let control = std::env::var_os("OMEGA_DAG_CONTROL_FLOW").is_some();
     let mut result = String::new();
     for register in &function.virtual_registers {
         let interval = if let Some(ranges) = ranges
@@ -64,7 +65,15 @@ fn bindings(
             .chain([terminator_instruction(&block.terminator)])
         {
             let site = roster.next().unwrap();
-            if record_opcode(site.as_bytes()[0], &instruction.kind) {
+            if record_opcode(site.as_bytes()[0], &instruction.kind)
+                || matches!(
+                    instruction.kind,
+                    super::SelectedInstructionKind::CompareI64Zero
+                        | super::SelectedInstructionKind::CompareI64Immediate { .. }
+                        | super::SelectedInstructionKind::ConditionalBranchI64LessThan
+                        | super::SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual
+                ) && control
+            {
                 write!(result, "{:?}", instruction.kind).unwrap();
             }
             result.push('~');
@@ -95,6 +104,121 @@ fn bindings(
                 };
                 write!(result, "{access}{},", register.0).unwrap();
             });
+        }
+    }
+    // Optional control-flow evidence is independent of region admission.
+    // Emit all successors, including edges through settled blocks. A
+    // conditional branch's first successor is its taken edge.
+    if control {
+        use selected_instructions::SelectedTerminator as End;
+        write!(
+            result,
+            "!flow2~{};",
+            function.block_index(function.entry_block).unwrap()
+        )
+        .unwrap();
+        for block in &function.blocks {
+            let branch = terminator_instruction(&block.terminator);
+            // Read the terminator itself independently of the successor
+            // walker. Keep signed targets in semantic (less, other) order.
+            let shape = match &block.terminator {
+                End::ConditionalBranchI64LessThan {
+                    when_less,
+                    when_not_less,
+                    ..
+                }
+                | End::ConditionalBranchI64GreaterOrEqual {
+                    when_less,
+                    when_not_less,
+                    ..
+                } => {
+                    let test =
+                        if matches!(block.terminator, End::ConditionalBranchI64LessThan { .. }) {
+                            "lt"
+                        } else {
+                            "ge"
+                        };
+                    format!(
+                        "{test},{},{}",
+                        function.block_index(when_less.block).unwrap(),
+                        function.block_index(when_not_less.block).unwrap()
+                    )
+                }
+                End::Jump { successor, .. } => {
+                    format!("jump,{}", function.block_index(successor.block).unwrap())
+                }
+                End::ConditionalBranch {
+                    when_nonzero: first,
+                    when_zero: second,
+                    ..
+                }
+                | End::ConditionalBranchZero {
+                    when_zero: first,
+                    when_nonzero: second,
+                    ..
+                }
+                | End::ConditionalBranchU64LessThan {
+                    when_less: first,
+                    when_not_less: second,
+                    ..
+                }
+                | End::ConditionalBranchU64GreaterOrEqual {
+                    when_not_less: first,
+                    when_less: second,
+                    ..
+                }
+                | End::ConditionalBranchU64LessOrEqual {
+                    when_less_or_equal: first,
+                    when_greater: second,
+                    ..
+                }
+                | End::ConditionalBranchU64GreaterThan {
+                    when_greater: first,
+                    when_less_or_equal: second,
+                    ..
+                } => format!(
+                    "pair,{},{}",
+                    function.block_index(first.block).unwrap(),
+                    function.block_index(second.block).unwrap()
+                ),
+                End::EliminateEmpty { .. }
+                | End::InvokeNoNormal { .. }
+                | End::OperationInvokeNoNormal { .. }
+                | End::OperationTrap { .. }
+                | End::Crash { .. }
+                | End::PrivilegeExit { .. }
+                | End::HostedExitProcess { .. }
+                | End::Return { .. }
+                | End::TailCall { .. } => "stop".into(),
+            };
+            write!(result, "{}~{shape}~", branch.id.0).unwrap();
+            for successor in terminator_successors(&block.terminator) {
+                write!(
+                    result,
+                    "{},",
+                    function.block_index(successor.block).unwrap()
+                )
+                .unwrap();
+            }
+            if let Some(previous) = block.instructions.last() {
+                write!(
+                    result,
+                    "~{}~{:?}~{:?}~{:?}",
+                    previous.id.0,
+                    previous.implicit_uses,
+                    previous.implicit_defs,
+                    previous.clobbers
+                )
+                .unwrap();
+            } else {
+                result.push_str("~~[]~[]~[]");
+            }
+            write!(
+                result,
+                "~{:?}~{:?}~{:?};",
+                branch.implicit_uses, branch.implicit_defs, branch.clobbers
+            )
+            .unwrap();
         }
     }
     result.replace(' ', "")
