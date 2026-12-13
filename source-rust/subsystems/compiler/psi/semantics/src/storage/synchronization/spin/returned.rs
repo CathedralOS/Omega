@@ -65,14 +65,17 @@ fn structural_type_may_contain_atomic(
     module: &TerminalModule,
     root: semantic_vocabulary::StructuralTypeId,
 ) -> bool {
+    use crate::storage::synchronization::type_worklist::TypeWorklist;
     use terminal_psi::{StructuralFieldType, StructuralTypeShape};
-    let Some(root_decl) = module.structural_type(root) else {
+    let catalog = &module.types.structural_types;
+    let Some(root_slot) = terminal_psi::types::structural_type_position(catalog, root) else {
         return true;
     };
-    if root_decl.has_erased_lifetimes {
+    let root_declaration = &catalog[root_slot];
+    if root_declaration.has_erased_lifetimes {
         return true;
     }
-    match &root_decl.shape {
+    match &root_declaration.shape {
         StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::ByteSequence(_) => {
             return false;
         }
@@ -82,21 +85,14 @@ fn structural_type_may_contain_atomic(
         | StructuralTypeShape::TypeParameter => return true,
         _ => {}
     }
-    let mut pending = vec![root];
-    let mut visited = Facts::<semantic_vocabulary::StructuralTypeId, ()>::default();
-    while let Some(current) = pending.pop() {
-        if visited.insert(current, ()).is_some() {
-            continue;
-        }
-        let Some(declaration) = module.structural_type(current) else {
-            return true;
-        };
+    let mut worklist = TypeWorklist::default();
+    worklist.enqueue_slot(root_slot);
+    while let Some(slot) = worklist.pop() {
+        let declaration = &catalog[slot];
         if declaration.has_erased_lifetimes {
             return true;
         }
-        let inspect_fields = |fields: &[terminal_psi::StructuralFieldDeclaration],
-                              pending: &mut Vec<semantic_vocabulary::StructuralTypeId>|
-         -> bool {
+        let mut inspect_fields = |fields: &[terminal_psi::StructuralFieldDeclaration]| -> bool {
             for field in fields {
                 if field.relevance.is_erased() {
                     continue;
@@ -111,36 +107,39 @@ fn structural_type_may_contain_atomic(
                     | StructuralFieldType::Erased { .. } => {}
                     StructuralFieldType::Atomic(_)
                     | StructuralFieldType::AtomicBoundedInteger(_) => return true,
-                    StructuralFieldType::Structural(nested) => pending.push(*nested),
+                    StructuralFieldType::Structural(nested) => {
+                        if !worklist.enqueue(catalog, *nested) {
+                            return true;
+                        }
+                    }
                 }
             }
             false
         };
         match &declaration.shape {
             StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::ByteSequence(_) => {}
-            StructuralTypeShape::Reference { referent, .. } => pending.push(*referent),
-            StructuralTypeShape::ElementView { element, .. }
-            | StructuralTypeShape::FixedArray { element, .. } => pending.push(*element),
+            StructuralTypeShape::Reference {
+                referent: child, ..
+            }
+            | StructuralTypeShape::ElementView { element: child, .. }
+            | StructuralTypeShape::FixedArray { element: child, .. } => {
+                if !worklist.enqueue(catalog, *child) {
+                    return true;
+                }
+            }
             StructuralTypeShape::Record { fields, .. } => {
-                if inspect_fields(fields, &mut pending) {
+                if inspect_fields(fields) {
                     return true;
                 }
             }
             StructuralTypeShape::Sum { cases } => {
-                if cases
-                    .iter()
-                    .any(|case| inspect_fields(&case.fields, &mut pending))
-                {
+                if cases.iter().any(|case| inspect_fields(&case.fields)) {
                     return true;
                 }
             }
             StructuralTypeShape::Mixed { fields, cases }
             | StructuralTypeShape::TargetSum { fields, cases, .. } => {
-                if inspect_fields(fields, &mut pending)
-                    || cases
-                        .iter()
-                        .any(|case| inspect_fields(&case.fields, &mut pending))
-                {
+                if inspect_fields(fields) || cases.iter().any(|case| inspect_fields(&case.fields)) {
                     return true;
                 }
             }
@@ -861,6 +860,59 @@ mod tests {
             ));
             assert!(!may_observe(&module, TargetMachineCallable::Boundary(id)));
         }
+    }
+
+    #[test]
+    fn atomic_type_walk_checks_the_last_child_after_repeated_back_edges() {
+        use semantic_vocabulary::StructuralFieldId;
+        use terminal_psi::{
+            BindingRelevance, StructuralFieldDeclaration, StructuralFieldType,
+            StructuralRecordStorage,
+        };
+
+        let identity = |index| StructuralTypeId::new(index).unwrap();
+        let root = identity(1);
+        let field = |ordinal: u32, target| StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(u64::from(ordinal)).unwrap(),
+            identity: TerminalIdentityIndex(ordinal),
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Structural(target),
+            storage: None,
+        };
+        let mut module = TerminalModule::declarations();
+        module
+            .types
+            .structural_types
+            .extend((1..=32).map(|index| StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: identity(index),
+                identity: TerminalIdentityIndex::ABSENT,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                requires: Vec::new(),
+                scalar_restriction: None,
+                shape: StructuralTypeShape::Record {
+                    fields: vec![field(1, root), field(2, identity(index + 1))],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            }));
+        // The missing declaration must keep this input observable.
+        assert!(structural_type_may_contain_atomic(&module, root));
+        let mut last = module.types.structural_types[0].clone();
+        last.id = identity(33);
+        last.shape = StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean);
+        module.types.structural_types.push(last);
+        assert!(!structural_type_may_contain_atomic(&module, root));
+        module.types.structural_types[32].shape =
+            StructuralTypeShape::AtomicCell(AtomicCellType::Boolean);
+        assert!(structural_type_may_contain_atomic(&module, root));
     }
 
     #[test]

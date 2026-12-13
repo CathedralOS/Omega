@@ -2,6 +2,8 @@
 // O(V + E) spin reachability & call-graph cycle detection
 // (source-rust/.../storage/synchronization/spin/returned.rs).
 
+use {omega}/language/core/numeric/integer.omg;
+
 public const SHAPE_SCALAR: u64 = 0u64;
 public const SHAPE_ATOMIC_CELL: u64 = 1u64;
 public const SHAPE_OPAQUE: u64 = 2u64;
@@ -49,11 +51,6 @@ public data MachineNode [copy] {
 public data CallEdge [copy] {
     caller_slot: u64;
     callee_slot: u64;
-}
-
-data U64Stack [copy] {
-    items: [u64; 32];
-    len: u64;
 }
 
 data DfsFrame [copy] {
@@ -105,68 +102,6 @@ machine color_set(
     let old_bits: u64 = (colors >> shift) & 3u64;
     let new_bits: u64 = c & 3u64;
     (colors ^ (old_bits << shift)) ^ (new_bits << shift)
-}
-
-machine zero_u64s32(
-) -> [u64; 32] {
-    [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ]
-}
-
-machine empty_stack(
-) -> U64Stack
-    ensures result.len <= 32u64
-{
-    U64Stack { items: zero_u64s32(), len: 0u64 }
-}
-
-machine stack_push(
-    s: U64Stack,
-    v: u64
-) -> U64Stack
-    requires s.len <= 32u64
-    ensures result.len <= 32u64
-{
-    transition (s.len < 32u64) {
-        true -> {
-            mutable next: [u64; 32] = s.items;
-            next[s.len] = v;
-            U64Stack { items: next, len: s.len + 1u64 }
-        },
-        false -> s
-    }
 }
 
 machine empty_dfs_stack(
@@ -286,28 +221,20 @@ public machine is_inert_compiler_boundary(
     }
 }
 
-/// 1:1 port of `structural_type_may_contain_atomic` with leaf fast path + cycle-safe DFS.
+/// Classify the root directly for scalar inputs. Composite types use one
+/// pending bit per catalog row, independent of the number of child edges.
 public machine structural_type_may_contain_atomic(
     types: @[TypeNode],
     root_id: u64
 ) -> bool {
-    let root_idx: u64 = find_type_index(types, 0u64, root_id);
-    transition (root_idx < types.length) {
-        false -> true,
-        true -> {
-            let root: TypeNode = types[root_idx];
-            transition (root.has_erased_lifetimes || root.shape == SHAPE_ATOMIC_CELL || root.shape == SHAPE_OPAQUE) {
-                true -> true,
-                false -> {
-                    transition (root.shape == SHAPE_SCALAR) {
-                        true -> false,
-                        false -> {
-                            let s0: U64Stack = stack_push(empty_stack(), root_id);
-                            type_atomic_walk(types, s0, 0u64, 32u64)
-                        }
-                    }
-                }
-            }
+    let slot: u64 = find_type_index(types, 0u64, root_id);
+    match {
+        slot >= types.length -> true,
+        types[slot].shape == SHAPE_SCALAR -> types[slot].has_erased_lifetimes || types[slot].has_atomic_field,
+        slot >= 32u64 -> true,
+        _ -> {
+            let root: u64 = 1u64 << slot;
+            type_atomic_walk(types, root, root, 32u64)
         }
     }
 }
@@ -355,45 +282,56 @@ machine count_white_nodes32(
     }
 }
 
+// Child ID zero means no edge. A present child without a catalog bit
+// prevents a proof that the boundary cannot observe atomic storage.
+machine child_type_bit(
+    types: @[TypeNode],
+    identity: u64
+) -> u64 {
+    match identity == 0u64 {
+        true -> 0u64,
+        false -> {
+            let slot: u64 = find_type_index(types, 0u64, identity);
+            match slot < types.length && slot < 32u64 {
+                true -> 1u64 << slot,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+// Only newly discovered rows enter pending. Repeated children and back
+// edges cannot consume capacity needed for a different declaration.
 machine type_atomic_walk(
     types: @[TypeNode],
-    stack: U64Stack,
-    visited_mask: u64,
-    unseen: u64
+    pending: u64,
+    seen: u64,
+    remaining: u64
 ) -> bool
-    requires stack.len <= 32u64 && unseen <= 32u64
-    terminates by 33u64 * unseen + stack.len
+    terminates by remaining
 {
-    transition (stack.len == 0u64) {
-        true -> false,
-        false -> {
-            let top_idx: u64 = stack.len - 1u64;
-            let cur_id: u64 = stack.items[top_idx];
-            let popped: U64Stack = U64Stack { items: stack.items, len: top_idx };
-            let tidx: u64 = find_type_index(types, 0u64, cur_id);
-            transition (tidx < types.length) {
+    match {
+        pending == 0u64 -> false,
+        remaining == 0u64 -> true,
+        _ -> {
+            let slot: u64 = |integer|::trailing_zeros_u64(pending);
+            match slot < types.length {
                 false -> true,
                 true -> {
-                    transition (tidx < 32u64) {
-                        false -> true,
-                        true -> {
-                            transition (bit_get(visited_mask, tidx)) {
-                                true -> type_atomic_walk(types, popped, visited_mask, unseen),
+                    let node: TypeNode = types[slot];
+                    match {
+                        node.has_erased_lifetimes || node.has_atomic_field -> true,
+                        node.shape != SHAPE_SCALAR && node.shape != SHAPE_REFERENCE && node.shape != SHAPE_RECORD -> true,
+                        _ -> {
+                            let first: u64 = child_type_bit(types, node.child_a);
+                            let second: u64 = child_type_bit(types, node.child_b);
+                            match (node.child_a != 0u64 && first == 0u64) || (node.child_b != 0u64 && second == 0u64) {
+                                true -> true,
                                 false -> {
-                                    let next_visited: u64 = bit_set(visited_mask, tidx);
-                                    let next_unseen: u64 = unseen32(next_visited);
-                                    let node: TypeNode = types[tidx];
-                                    transition (node.has_erased_lifetimes || node.shape == SHAPE_ATOMIC_CELL || node.shape == SHAPE_OPAQUE || node.has_atomic_field) {
-                                        true -> true,
-                                        false -> {
-                                            let s1: U64Stack = push_if_nonzero(popped, node.child_a);
-                                            let s2: U64Stack = push_if_nonzero(s1, node.child_b);
-                                            transition (next_unseen < unseen && 33u64 * next_unseen + s2.len < 33u64 * unseen + stack.len) {
-                                                true -> type_atomic_walk(types, s2, next_visited, next_unseen),
-                                                false -> true
-                                            }
-                                        }
-                                    }
+                                    let children: u64 = first | second;
+                                    let fresh: u64 = children & (children ^ seen);
+                                    let rest: u64 = pending & (pending - 1u64);
+                                    type_atomic_walk(types, rest | fresh, seen | fresh, remaining - 1u64)
                                 }
                             }
                         }
@@ -401,19 +339,6 @@ machine type_atomic_walk(
                 }
             }
         }
-    }
-}
-
-machine push_if_nonzero(
-    stack: U64Stack,
-    type_id: u64
-) -> U64Stack
-    requires stack.len <= 32u64
-    ensures result.len <= 32u64
-{
-    transition (type_id != 0u64) {
-        true -> stack_push(stack, type_id),
-        false -> stack
     }
 }
 

@@ -338,79 +338,15 @@ pub(super) fn apply_callee_summary(
     Ok(())
 }
 
-// One bit per catalog row. Only words with pending work are linked, so a
-// long chain never has to scan the catalog to find the next declaration.
-#[derive(Clone, Copy, Default)]
-struct OwnedTypeWord {
-    seen: u64,
-    pending: u64,
-    next: usize,
-}
-
-#[derive(Default)]
-struct OwnedTypeWorklist {
-    inline: [OwnedTypeWord; 4],
-    overflow: Vec<OwnedTypeWord>,
-    // One-based word handle. Zero ends the list.
-    head: usize,
-}
-
-impl OwnedTypeWorklist {
-    fn word(&mut self, index: usize) -> &mut OwnedTypeWord {
-        if index < self.inline.len() {
-            return &mut self.inline[index];
-        }
-        let offset = index - self.inline.len();
-        if offset >= self.overflow.len() {
-            self.overflow.resize(offset + 1, OwnedTypeWord::default());
-        }
-        &mut self.overflow[offset]
-    }
-
-    fn enqueue(&mut self, slot: usize) {
-        let index = slot / 64;
-        let bit = 1u64 << (slot % 64);
-        let head = self.head;
-        let word = self.word(index);
-        if word.seen & bit != 0 {
-            return;
-        }
-        word.seen |= bit;
-        let was_empty = word.pending == 0;
-        word.pending |= bit;
-        if was_empty {
-            word.next = head;
-            self.head = index + 1;
-        }
-    }
-
-    fn pop(&mut self) -> Option<usize> {
-        let index = self.head.checked_sub(1)?;
-        let word = self.word(index);
-        let slot = index * 64 + word.pending.trailing_zeros() as usize;
-        word.pending &= word.pending - 1;
-        if word.pending == 0 {
-            self.head = word.next;
-        }
-        Some(slot)
-    }
-}
-
 pub(super) fn structural_type_is_purely_owned(
     module: &TerminalModule,
     root: semantic_vocabulary::StructuralTypeId,
 ) -> bool {
+    use crate::storage::synchronization::type_worklist::TypeWorklist;
     use terminal_psi::{ByteSequenceCarrier, StructuralFieldType, StructuralTypeShape};
     let catalog = &module.types.structural_types;
-    let mut worklist = OwnedTypeWorklist::default();
-    let enqueue = |worklist: &mut OwnedTypeWorklist, identity| {
-        let Some(slot) = terminal_psi::types::structural_type_position(catalog, identity) else {
-            return false;
-        };
-        worklist.enqueue(slot);
-        true
-    };
-    if !enqueue(&mut worklist, root) {
+    let mut worklist = TypeWorklist::default();
+    if !worklist.enqueue(catalog, root) {
         return false;
     }
     while let Some(slot) = worklist.pop() {
@@ -425,7 +361,7 @@ pub(super) fn structural_type_is_purely_owned(
                 }
                 match &field.field_type {
                     StructuralFieldType::Structural(nested) => {
-                        if !enqueue(&mut worklist, *nested) {
+                        if !worklist.enqueue(catalog, *nested) {
                             return false;
                         }
                     }
@@ -449,7 +385,7 @@ pub(super) fn structural_type_is_purely_owned(
             | StructuralTypeShape::AtomicCell(_)
             | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. }) => {}
             StructuralTypeShape::FixedArray { element, .. } => {
-                if !enqueue(&mut worklist, *element) {
+                if !worklist.enqueue(catalog, *element) {
                     return false;
                 }
             }
@@ -480,24 +416,6 @@ pub(super) fn structural_type_is_purely_owned(
         }
     }
     true
-}
-
-#[test]
-fn owned_type_worklist_relinks_drained_words_and_suppresses_duplicates() {
-    let mut worklist = OwnedTypeWorklist::default();
-    for slot in [0, 63, 64, 255, 256, 512, 64, 0] {
-        worklist.enqueue(slot);
-    }
-    assert_eq!(worklist.pop(), Some(512));
-    worklist.enqueue(512);
-    worklist.enqueue(513);
-    assert_eq!(worklist.pop(), Some(513));
-    assert_eq!(worklist.pop(), Some(256));
-    assert_eq!(worklist.pop(), Some(255));
-    assert_eq!(worklist.pop(), Some(64));
-    assert_eq!(worklist.pop(), Some(0));
-    assert_eq!(worklist.pop(), Some(63));
-    assert_eq!(worklist.pop(), None);
 }
 
 #[test]
