@@ -383,7 +383,7 @@ pub(crate) fn require_owned_value_claims<'claims>(
         &claim_types,
         selected,
         &argument.path,
-        claims.map(|claim| claim.path.clone()),
+        claims.map(|claim| claim.path.as_slice()),
         selected_case,
     )
     .map_err(refusal)

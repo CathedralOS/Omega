@@ -517,11 +517,11 @@ pub fn validate_accounted_descendants(
     )
 }
 
-pub fn validate_owned_claim_frontier(
+pub fn validate_owned_claim_frontier<'claims>(
     possible: &ClaimTypes<'_>,
     selected_type: StructuralTypeId,
     path: &[StructuralPathSegment],
-    accounted: impl IntoIterator<Item = Vec<StructuralPathSegment>>,
+    accounted: impl IntoIterator<Item = &'claims [StructuralPathSegment]>,
     selected: &dyn Fn(&[StructuralPathSegment], StructuralCaseId) -> bool,
 ) -> Result<(), &'static str> {
     for (index, segment) in path.iter().enumerate() {
@@ -531,101 +531,123 @@ pub fn validate_owned_claim_frontier(
             return Err("owned value path has no established active case");
         }
     }
-    let mut remaining: Vec<Vec<StructuralPathSegment>> = Vec::new();
+    let mut claims = Vec::new();
     for claim in accounted {
         if !claim.starts_with(path) {
             return Err("owned value claims overlap an ancestor or repeat a path");
         }
-        remaining.push(claim);
+        claims.push(claim);
     }
-    if remaining.len() > 1 {
-        if !remaining.is_sorted() {
-            remaining.sort_unstable();
-        }
-        if remaining.windows(2).any(|w| w[0] == w[1]) {
-            return Err("owned value claims overlap an ancestor or repeat a path");
-        }
+    if !claims.is_sorted() {
+        claims.sort_unstable();
     }
-    let mut matched = vec![false; remaining.len()];
+    if claims.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err("owned value claims overlap an ancestor or repeat a path");
+    }
+
+    // The sorted slots stay fixed for the walk. Mark each slot at most once.
+    let mut inline = 0u64;
+    let mut wide;
+    let matched = if claims.len() <= 64 {
+        std::slice::from_mut(&mut inline)
+    } else {
+        wide = vec![0u64; claims.len().div_ceil(64)];
+        wide.as_mut_slice()
+    };
     let mut matched_count = 0usize;
-    enum Pending {
-        Value(Vec<StructuralPathSegment>, StructuralTypeId),
+
+    // Resume a field group or array at its path prefix. No pending child
+    // needs its own copy of the path.
+    enum Pending<'a> {
+        Root,
+        Fields {
+            depth: usize,
+            case: Option<StructuralCaseId>,
+            fields: std::slice::Iter<'a, terminal_psi::StructuralFieldDeclaration>,
+        },
         Array {
-            path: Vec<StructuralPathSegment>,
+            depth: usize,
             element: StructuralTypeId,
-            next: u64,
-            length: u64,
+            indices: std::ops::Range<u64>,
         },
     }
-    let mut pending = vec![Pending::Value(path.to_vec(), selected_type)];
-    while let Some(occurrence) = pending.pop() {
-        let (path, current) = match occurrence {
-            Pending::Value(path, current) => (path, current),
+    let mut path = path.to_vec();
+    let mut pending = vec![Pending::Root];
+    while let Some(occurrence) = pending.last_mut() {
+        let current = match occurrence {
+            Pending::Root => {
+                pending.pop();
+                selected_type
+            }
             Pending::Array {
-                path,
+                depth,
                 element,
-                next,
-                length,
+                indices,
             } => {
-                if next < length {
-                    let mut child = path.clone();
-                    child.push(StructuralPathSegment::FixedIndex(next));
-                    pending.push(Pending::Array {
-                        path,
-                        element,
-                        next: next + 1,
-                        length,
-                    });
-                    pending.push(Pending::Value(child, element));
+                let Some(index) = indices.next() else {
+                    pending.pop();
+                    continue;
+                };
+                path.truncate(*depth);
+                path.push(StructuralPathSegment::FixedIndex(index));
+                *element
+            }
+            Pending::Fields {
+                depth,
+                case,
+                fields,
+            } => {
+                let Some(field) = fields.next() else {
+                    pending.pop();
+                    continue;
+                };
+                if field.relevance.is_erased() {
+                    continue;
                 }
-                continue;
+                let Some(child) = field.field_type.as_structural() else {
+                    continue;
+                };
+                path.truncate(*depth);
+                if let Some(identity) = *case {
+                    path.push(StructuralPathSegment::Case(identity));
+                }
+                path.push(StructuralPathSegment::Field(field.identity));
+                child
             }
         };
-        let current_type = possible
-            .declaration(current)
-            .ok_or("owned value type is absent")?;
+        let (current_type, contains_child_claim) = possible
+            .claim_slot(current)
+            .and_then(|slot| possible.claim_at(slot))
+            .map_err(|_| "owned value type is absent")?;
         if current_type.owns_linear_claim || unknown_owned_claims(current_type) {
-            let Ok(index) = remaining.binary_search(&path) else {
+            let Ok(index) = claims.binary_search(&path.as_slice()) else {
                 return Err("owned value has no exact live nominal claim");
             };
-            if matched[index] {
+            let word = &mut matched[index / 64];
+            let bit = 1u64 << (index % 64);
+            if *word & bit != 0 {
                 return Err("owned value has no exact live nominal claim");
             }
-            matched[index] = true;
+            *word |= bit;
             matched_count += 1;
             continue;
         }
-        if !complete_claims::contains_claim(current, possible)? {
+        if !contains_child_claim {
             continue;
         }
-        if let StructuralTypeShape::FixedArray { element, length } = &current_type.shape {
-            pending.push(Pending::Array {
-                path,
-                element: *element,
-                next: 0,
-                length: length
-                    .literal()
-                    .ok_or("owned value array extent is not closed")?,
-            });
-            continue;
-        }
-        let mut fields =
-            |prefix: &[StructuralPathSegment],
-             fields: &[terminal_psi::StructuralFieldDeclaration]| {
-                for field in fields
-                    .iter()
-                    .rev()
-                    .filter(|field| !field.relevance.is_erased())
-                {
-                    if let Some(child) = field.field_type.as_structural() {
-                        let mut child_path = prefix.to_vec();
-                        child_path.push(StructuralPathSegment::Field(field.identity));
-                        pending.push(Pending::Value(child_path, child));
-                    }
-                }
-            };
+        let depth = path.len();
         match &current_type.shape {
-            StructuralTypeShape::Record { fields: common, .. } => fields(&path, common),
+            StructuralTypeShape::FixedArray { element, length } => {
+                let length = length
+                    .literal()
+                    .ok_or("owned value array extent is not closed")?;
+                pending.push(Pending::Array {
+                    depth,
+                    element: *element,
+                    indices: 0..length,
+                });
+            }
+            StructuralTypeShape::Record { .. } => {}
             terminal_psi::sum_or_mixed_shape_pattern!(cases) => {
                 let mut payload_required = false;
                 for child in cases
@@ -640,22 +662,33 @@ pub fn validate_owned_claim_frontier(
                     let mut admitted = false;
                     for case in cases.iter().filter(|case| selected(&path, case.id)) {
                         admitted = true;
-                        let mut payload_path = path.clone();
-                        payload_path.push(StructuralPathSegment::Case(case.id));
-                        fields(&payload_path, &case.fields);
+                        if !case.fields.is_empty() {
+                            pending.push(Pending::Fields {
+                                depth,
+                                case: Some(case.id),
+                                fields: case.fields.iter(),
+                            });
+                        }
                     }
                     if !admitted {
                         return Err("owned value has no admitted payload case");
                     }
                 }
-                if let Some(common) = current_type.shape.direct_fields() {
-                    fields(&path, common);
-                }
             }
             _ => return Err("owned value occurrence is unresolved"),
         }
+        // Common fields are visited before the admitted payloads.
+        if let Some(common) = current_type.shape.direct_fields()
+            && !common.is_empty()
+        {
+            pending.push(Pending::Fields {
+                depth,
+                case: None,
+                fields: common.iter(),
+            });
+        }
     }
-    if matched_count != remaining.len() {
+    if matched_count != claims.len() {
         return Err("owned value has claims outside its selected nominal frontier");
     }
     Ok(())
@@ -753,6 +786,59 @@ mod zero_claim_tests {
     }
 
     #[test]
+    fn live_frontier_tracks_borrowed_paths_across_word_boundaries() {
+        use StructuralPathSegment::FixedIndex;
+        let leaf = decl(
+            1,
+            true,
+            StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        for length in [64, 65, 129] {
+            let array = decl(
+                2,
+                false,
+                StructuralTypeShape::FixedArray {
+                    element: leaf.id,
+                    length: ArrayExtent::Literal(length),
+                },
+            );
+            let types = ClaimTypes::new([&array, &leaf]).unwrap();
+            let prefix = FixedIndex(7);
+            let mut paths = (0..length)
+                .rev()
+                .map(|index| [prefix.clone(), FixedIndex(index)])
+                .collect::<Vec<_>>();
+            let validate = |claims: &[[StructuralPathSegment; 2]]| {
+                validate_owned_claim_frontier(
+                    &types,
+                    array.id,
+                    std::slice::from_ref(&prefix),
+                    claims.iter().map(<[_; 2]>::as_slice),
+                    &|_, _| false,
+                )
+            };
+            assert_eq!(validate(&paths), Ok(()));
+            assert_eq!(
+                validate(&paths[1..]),
+                Err("owned value has no exact live nominal claim")
+            );
+            paths.push([prefix.clone(), FixedIndex(length)]);
+            assert_eq!(
+                validate(&paths),
+                Err("owned value has claims outside its selected nominal frontier")
+            );
+            paths.push(paths[0].clone());
+            assert_eq!(
+                validate(&paths),
+                Err("owned value claims overlap an ancestor or repeat a path")
+            );
+        }
+    }
+
+    #[test]
     fn claim_roster_walks_deep_arrays_and_rejects_back_edges() {
         let array = |id, element| {
             decl(
@@ -785,6 +871,15 @@ mod zero_claim_tests {
                 .iter()
                 .all(|step| *step == StructuralPathSegment::FixedIndex(0))
         );
+
+        validate_owned_claim_frontier(
+            &types,
+            declarations[0].id,
+            &[],
+            paths.iter().map(Vec::as_slice),
+            &|_, _| false,
+        )
+        .unwrap();
 
         *declarations.last_mut().unwrap() = array(depth, 1);
         assert_eq!(
@@ -919,6 +1014,24 @@ mod zero_claim_tests {
             );
         }
         assert!(claim_catalogue(&inactive_types, array_id, 3).is_err());
+        validate_owned_claim_frontier(
+            &inactive_types,
+            array_id,
+            &[],
+            paths.iter().map(Vec::as_slice),
+            &|_, case| case == held.id,
+        )
+        .unwrap();
+        assert_eq!(
+            validate_owned_claim_frontier(
+                &inactive_types,
+                array_id,
+                &[],
+                paths.iter().map(Vec::as_slice),
+                &|_, case| case == empty.id,
+            ),
+            Err("owned value has claims outside its selected nominal frontier")
+        );
 
         // Negative twin: putting `Held` first makes zero-initialization try to
         // establish its linear leaf, which must return true (refused).
