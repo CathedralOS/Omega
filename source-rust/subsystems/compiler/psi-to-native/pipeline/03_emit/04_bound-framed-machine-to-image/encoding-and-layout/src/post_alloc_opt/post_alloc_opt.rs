@@ -25,6 +25,24 @@ use target::Architecture;
 use x86_decode::decode_x86_64;
 use x86_peephole::{decode_vex_simd_gpr_reads, is_partial_gpr_write, optimize_x86_64_region};
 
+/// Join the selected spill ledger to bytes by machine and instruction ID.
+/// Offsets are relative to the function and are final only after layout.
+#[cfg(feature = "recovery-trace")]
+fn trace_spans(fragment: &FunctionFragment, stage: &str) {
+    if std::env::var_os("OMEGA_RECOVERY_TRACE").is_none() {
+        return;
+    }
+    for span in fragment.instructions() {
+        eprintln!(
+            "span {stage} {} {} {} {:02x?}",
+            fragment.machine.get(),
+            span.instruction.0,
+            span.offset,
+            span.bytes
+        );
+    }
+}
+
 /// Optimize a framed `FunctionFragment` in place (AArch64 `ldp`/`stp` pairing +
 /// post-index addressing, or x86-64 peepholes, fallthrough jump elision, short
 /// conditional branch relaxation, and local basic-block latency scheduling).
@@ -40,9 +58,13 @@ pub(crate) fn optimize_function_fragment(
         return Ok(());
     }
 
+    #[cfg(feature = "recovery-trace")]
+    trace_spans(fragment, "framed");
     let mut changed = false;
     changed |=
         spill_reload::eliminate_redundant_spill_reloads(fragment, architecture, frame_layout);
+    #[cfg(feature = "recovery-trace")]
+    trace_spans(fragment, "forwarded");
     let live_out = if architecture == Architecture::X86_64 {
         compute_x86_64_live_out(fragment)
     } else {
@@ -71,11 +93,12 @@ pub(crate) fn optimize_function_fragment(
             changed |= shorten_x86_64_conditional_branches(fragment, controls);
         }
     }
-    if !changed {
-        return Ok(());
+    if changed {
+        rebuild_fragment_layout(fragment, epilogues)?;
     }
-
-    rebuild_fragment_layout(fragment, epilogues)
+    #[cfg(feature = "recovery-trace")]
+    trace_spans(fragment, "layout");
+    Ok(())
 }
 
 /// Deterministic replay of `optimize_function_fragment` on an unframed source

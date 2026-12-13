@@ -35,6 +35,13 @@ pub(crate) fn compute_function_with_avoided_views(
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(1);
         let attempt = NEXT_ATTEMPT.fetch_add(1, Ordering::Relaxed);
+        if std::env::var_os("OMEGA_RECOVERY_TRACE").is_some() {
+            eprintln!(
+                "recovery attempt={attempt} machine={} error={:?}",
+                ranges.machine.get(),
+                result.as_ref().err()
+            );
+        }
         let status = match &result {
             Ok(_) => "assigned",
             Err(RegisterHomeError::NoCompatibleHome { .. }) => "pressure",

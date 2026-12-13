@@ -230,7 +230,12 @@ pub(super) fn recover_with_callees(
     // Rewriting neighbors of several failed homes can leave every original
     // failure in place. Try splitting or rematerializing their members first.
     // If that attempt fails, the full search starts from the original facts.
+    #[cfg(feature = "allocation-research")]
+    let try_local = !(super::trace::enabled() && std::env::var_os("OMEGA_RECOVERY_WIDE").is_some());
+    #[cfg(not(feature = "allocation-research"))]
+    let try_local = true;
     if !pending_pressure.is_empty()
+        && try_local
         && let (Ok(recovered), _) = try_shared(RewriteScope::FailedDomain)
     {
         return Ok(recovered);
@@ -357,6 +362,11 @@ fn recover_single_function_pass(
     allow_shared: bool,
     performed_spill: &mut bool,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
+    #[cfg(feature = "allocation-research")]
+    super::trace::event(format_args!(
+        "pass function={func_idx} local={} shared={allow_shared}",
+        matches!(scope, RewriteScope::FailedDomain)
+    ));
     let mut home_reuse = FunctionHomeReuse::default();
     let mut recorded = Vec::new();
     let mut failure = initial_failure;
@@ -502,6 +512,14 @@ fn recover_single_function_pass(
                 environment.target().architecture,
             )
         });
+        #[cfg(feature = "allocation-research")]
+        super::trace::event(format_args!(
+            "focus function={func_idx} virtuals={old_vreg_len} shared={allow_shared} recorded={} failure={failure:?} pending={} queued={} members={:?}",
+            recorded.len(),
+            pending_pressure.len(),
+            pending_spills.len(),
+            domain.as_ref().map(|domain| &domain.members)
+        ));
         let batch = if recorded.is_empty()
             && pending_pressure.len() >= 8
             && matches!(scope, RewriteScope::FailedDomain)
@@ -618,6 +636,15 @@ fn recover_single_function_pass(
         } else {
             None
         };
+        #[cfg(feature = "allocation-research")]
+        super::trace::event(format_args!(
+            "alternatives batch={:?} split={:?} before_use={} remat={:?} cold={:?}",
+            batch.as_ref().map(|(_, victims)| victims),
+            split.as_ref().map(|(candidate, _)| candidate.1),
+            before_use.is_some(),
+            remat.as_ref().map(|(candidate, _)| candidate.1),
+            cold_split.as_ref().map(|(reg, _)| reg)
+        ));
         if (batch.is_some()
             || split.is_some()
             || before_use.is_some()
@@ -933,6 +960,14 @@ fn recover_single_function_pass(
                             Err(error) if inadmissible(&error) => continue,
                             Err(error) => return Err(RuntimeSpillAllocationError::Rewrite(error)),
                         };
+                    #[cfg(feature = "allocation-research")]
+                    super::trace::event(format_args!(
+                        "plan victim={} private={} elided_stores={:?} elided_instructions={:?}",
+                        register.0,
+                        admitted.assignment.declares_private,
+                        admitted.assignment.elided_stores,
+                        admitted.assignment.elided_instructions
+                    ));
                     let batchable = selected_for_spill
                         .plan()
                         .functions
@@ -946,6 +981,8 @@ fn recover_single_function_pass(
                     if batchable && (!pending_pressure.is_empty() || !pending_spills.is_empty()) {
                         record_claimed_shared_slots(&admitted, &mut claimed_shared_slots);
                         pending_spills_function = Some(function);
+                        #[cfg(feature = "allocation-research")]
+                        super::trace::event(format_args!("enqueue victim={}", register.0));
                         pending_spills.push((register, admitted));
                         *performed_spill = true;
                         batch_spills += 1;
@@ -1020,6 +1057,12 @@ fn recover_single_function_pass(
                 }
             }
         };
+        #[cfg(feature = "allocation-research")]
+        super::trace::event(format_args!(
+            "step victim={} kind={step_transformation:?} queued={}",
+            rewritten_candidate.1.0,
+            pending_spills.len()
+        ));
         if pending_spills.is_empty() {
             if matches!(
                 step_transformation,
@@ -1117,6 +1160,8 @@ fn recover_single_function_pass(
                         Err(error) if inadmissible(&error) => continue,
                         Err(error) => return Err(RuntimeSpillAllocationError::Rewrite(error)),
                     };
+                #[cfg(feature = "allocation-research")]
+                super::trace::event(format_args!("headroom victim={}", register.0));
                 let (plan, optimization_unit, work_schedule) = take_owned_selected_plan(rewrite);
                 let transformed =
                     match crate::allocation::rewrites::runtime_spill::rewrite::apply_runtime_spill(
@@ -1143,6 +1188,15 @@ fn recover_single_function_pass(
             }
             _ => None,
         };
+        #[cfg(feature = "allocation-research")]
+        super::trace::event(format_args!(
+            "probe function={func_idx} virtuals={} recorded={} reused={}",
+            rewrite.selected().selected_plan().functions[pressured]
+                .virtual_registers
+                .len(),
+            recorded.len(),
+            reused_pressure.is_some()
+        ));
         let (unsealed, probe_result) = if let Some((unsealed, pressure)) = reused_pressure {
             (unsealed, Err(pressure))
         } else {
