@@ -165,8 +165,93 @@ fn hosted_import_return_requires_its_exact_control_restore() {
     assert!(resolve(&function, &block, &record).is_none());
 }
 
+// The slot name identifies the first register assigned to that storage.
+// A later store can make it the home of a different value.
 #[test]
-fn hosted_save_accepts_only_a_private_direct_spill_reload() {
+fn hosted_save_checks_the_last_store_before_a_direct_spill_reload() {
+    let (mut function, mut block, record, row) = hosted_spill_reload();
+    let operation = record.invocation_site.operation().unwrap();
+    let slot = LocalStorageSlotId::Spill {
+        register: VirtualRegisterId(0),
+    };
+    let source_value = ValueId::new(18).unwrap();
+    let mut store = control_instruction(
+        5,
+        SelectedInstructionKind::Store64 {
+            slot: Local(slot),
+            byte_offset: 0,
+        },
+        operation,
+    );
+    store.provenance = Default::default();
+    let registers = &mut std::sync::Arc::make_mut(&mut function.contracts).virtual_registers;
+    let value = VirtualRegisterId(2);
+    let scratch = VirtualRegisterId(3);
+    registers.push(VirtualRegister {
+        id: value,
+        origin: VirtualRegisterOrigin::EntryParameter {
+            source_value,
+            parameter_index: 1,
+        },
+        ..registers[0].clone()
+    });
+    registers.push(VirtualRegister {
+        id: scratch,
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction: store.id,
+            operand: 1,
+        },
+        ..registers[0].clone()
+    });
+    let output = block.instructions[1].operands[0];
+    store.operands = vec![
+        SelectedOperand {
+            virtual_register: value,
+            access: RegisterOperandAccess::Use,
+            ..output
+        },
+        SelectedOperand {
+            operand: 1,
+            virtual_register: scratch,
+            early_clobber: true,
+            ..output
+        },
+    ];
+    let mut first = store.clone();
+    first.id = SelectedInstructionId(6);
+    first.operands[0].virtual_register = VirtualRegisterId(0);
+    block.instructions.insert(0, first);
+    block.instructions.insert(1, store.clone());
+    let position = |function: &SelectedFunction, block: &SelectedBlock| {
+        save_position(function, block, &record, 4, Some(&row))
+    };
+    // The original value has already been overwritten.
+    assert_eq!(position(&function, &block), None);
+    std::sync::Arc::make_mut(&mut function.contracts).virtual_registers[1].origin =
+        VirtualRegisterOrigin::InstructionResult {
+            instruction: block.instructions[3].id,
+            source_value,
+        };
+    assert_eq!(position(&function, &block), Some(2));
+    block.instructions.swap(0, 1);
+    assert_eq!(position(&function, &block), None);
+    block.instructions.swap(0, 1);
+    block.instructions[1].provenance.operations.push(operation);
+    assert_eq!(position(&function, &block), None);
+    block.instructions[1] = store;
+    block.instructions[1].kind = SelectedInstructionKind::Store64 {
+        slot: Local(slot),
+        byte_offset: 1,
+    };
+    assert_eq!(position(&function, &block), None);
+}
+
+fn hosted_spill_reload() -> (
+    SelectedFunction,
+    SelectedBlock,
+    SelectedNormalizedForeignCall,
+    register_model::RegisterInstructionConstraint,
+) {
     let (mut function, mut block, record) = hosted_return();
     let operation = record.invocation_site.operation().unwrap();
     let victim = VirtualRegisterId(0);
@@ -237,7 +322,19 @@ fn hosted_save_accepts_only_a_private_direct_spill_reload() {
             byte_size: 8,
             alignment: 8,
         });
-    block.instructions.insert(1, load.clone());
+    block.instructions.insert(1, load);
+    (function, block, record, row)
+}
+
+#[test]
+fn hosted_save_accepts_only_a_private_direct_spill_reload() {
+    let (mut function, mut block, record, row) = hosted_spill_reload();
+    let operation = record.invocation_site.operation().unwrap();
+    let reload = VirtualRegisterId(1);
+    let slot = LocalStorageSlotId::Spill {
+        register: VirtualRegisterId(0),
+    };
+    let load = block.instructions[1].clone();
     let position = |function: &SelectedFunction, block: &SelectedBlock| {
         save_position(function, block, &record, 2, Some(&row))
     };
