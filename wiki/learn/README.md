@@ -1,6 +1,6 @@
 # Learn Omega
 
-The public, single-page introduction to Omega. The 11 chapters explain how
+The public, single-page introduction to Omega. The 12 chapters explain how
 to read a machine, reason about its contracts and test its behavior.
 The [language guide](../language_guide/language_guide.md) and
 [specification](../spec/) are separate references.
@@ -18,7 +18,7 @@ bun serve.ts
 
 - `src/chapters.ts` contains the lessons, code and numbered notes. The
   greeting in Chapter I and the build in Chapter VII form one application.
-  The digit counter in Chapter XI uses the same build with a different
+  The digit counter in Chapter XII uses the same build with a different
   `main.omg`. It declares entry bindings for six hosted targets.
 - `tools/verify.ts` checks each code figure with `omega --check` and validates
   note and highlight positions. Chapter V includes a deliberate rejection.

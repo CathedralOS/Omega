@@ -10,11 +10,20 @@ export interface Staff {
   figure:
     | { kind: "code"; code: string; highlight?: number[]; reject?: string; filename?: string; companion?: string }
     | { kind: "table"; head: string[]; rows: string[][] }
+    | { kind: "vector"; steps: VectorStep[] }
     | { kind: "prose"; text: string };
   notes: Note[];
 }
 
+export interface VectorStep {
+  action: string;
+  block: string;
+  values: number[];
+  capacity: number;
+}
+
 export interface Chapter {
+  vignette?: string;
   id: string;
   num: string;
   title: string;
@@ -464,8 +473,83 @@ machine main() {
     ],
   },
   {
-    id: "ch-7",
+    id: "ch-memory",
+    vignette: "ch-3",
     num: "IX",
+    title: "Memory and allocation",
+    standfirst: "How can a list grow when stack space is limited? A vector is a list that keeps its elements together in a separate block of memory. A local vector can keep a fixed-size description of that block on the stack. When the block fills up, the program can move the elements to a larger one.",
+    staves: [
+      {
+        title: "Where memory comes from",
+        figure: {
+          kind: "table",
+          head: ["Storage", "When you use it"],
+          rows: [
+            ["Stack", "A machine needs space for local work during a call. Omega checks how much stack the program can need at once."],
+            ["Static", "A table of constants can stay in place for the life of the program. Its space is set aside at installation."],
+            ["Allocated", "You find out how many items to store as input arrives. An allocator hands out blocks of memory on request."],
+          ],
+        },
+        notes: [
+          { text: "Omega has no default heap that every machine can use. A caller can give a machine an allocator that manages a specific region of memory." },
+          { text: "That lets the caller set a limit. An allocator with a 64-byte region can hand out blocks within those 64 bytes. Getting more memory from the host requires access to a boundary service that provides it." },
+        ],
+      },
+      {
+        title: "Growing a vector from three items to five",
+        figure: {
+          kind: "vector",
+          steps: [
+            { action: "Start with three values", block: "A", values: [10, 20, 30], capacity: 4 },
+            { action: "Push 40", block: "A", values: [10, 20, 30, 40], capacity: 4 },
+            { action: "Move the four values into a larger block", block: "B", values: [10, 20, 30, 40], capacity: 8 },
+            { action: "Push 50", block: "B", values: [10, 20, 30, 40, 50], capacity: 8 },
+          ],
+        },
+        notes: [
+          { text: "Length counts the values present. Capacity counts all the slots, including the empty ones. Each `u32` takes four bytes, so block A holds four values in 16 bytes." },
+          { text: "The core `push` operation uses an empty slot. If you try to push 50 into the full block, it returns the unchanged vector and the value 50." },
+          { text: "Here the caller chooses to double capacity and asks for 32 bytes. Both blocks must fit during the move. Together they take 48 bytes of the original 64." },
+          { text: "The caller passes B to `grow`, which moves the values and returns the updated vector and the empty block A on success. The caller can return A to its allocator and retry the push." },
+        ],
+      },
+      {
+        title: "Checking for a free slot",
+        figure: {
+          kind: "code",
+          code: `use {omega}/language/core/collections/vec.omg;
+
+machine has_room(values: @|vec|::Vec<u32>) -> bool
+reaches none
+{
+    let used: u64 = |vec|::length::<u32>(values);
+    let slots: u64 = |vec|::capacity::<u32>(values);
+    used < slots
+}`,
+          highlight: [6, 7, 8],
+        },
+        notes: [
+          { for: 3, text: "`Vec<u32>` is a vector of unsigned 32-bit integers. The `@` lets this machine inspect the vector while its caller keeps ownership." },
+          { for: 4, text: "Reading the length and capacity needs no external service." },
+          { for: 6, text: "Both calls use `::<u32>` to specify the element type. The capacity calculation uses the size of each element." },
+          { for: 8, text: "At the start, `3 < 4` is true. After pushing 40, `4 < 4` is false. Moving to B makes `4 < 8` true before the fifth value is added." },
+        ],
+      },
+      {
+        title: "When the allocator runs out of space",
+        figure: {
+          kind: "prose",
+          text: "Suppose another request used 24 bytes after you obtained A. Now only 24 of the 64 bytes remain, and B needs 32. The library’s `try_grow_with_bump` returns `Exhausted` with the original vector. You still have 10, 20, 30 and 40 in A. The caller can process those four values now or report that it needs more space.",
+        },
+        notes: [
+          { text: "A bump allocator hands out blocks in order by advancing a position in its region. A failed request leaves that position unchanged. Returning a block makes its space available again only after the allocator resets." },
+        ],
+      },
+    ],
+  },
+  {
+    id: "ch-7",
+    num: "X",
     title: "What omega --check verifies",
     standfirst: "The compiler checks the rules of the language and the contracts you write. Tests compare the program’s behavior with the result you intended. A useful example needs both.",
     staves: [
@@ -503,7 +587,7 @@ machine main() {
   },
   {
     id: "ch-8",
-    num: "X",
+    num: "XI",
     title: "Reviewing generated code",
     standfirst: "When you ask an agent to write a machine, tell it which results matter, which data it may change and which services it needs. Use those same decisions to review the code.",
     staves: [
@@ -540,7 +624,7 @@ machine main() {
   },
   {
     id: "ch-capstone",
-    num: "XI",
+    num: "XII",
     title: "Counting decimal digits",
     standfirst: "To count the digits of a positive integer, divide by ten until one digit remains. Start the count at one so that zero, too, has one digit. This program reports the count as its exit status.",
     staves: [
