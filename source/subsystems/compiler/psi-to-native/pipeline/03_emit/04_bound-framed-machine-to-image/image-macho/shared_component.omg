@@ -257,8 +257,7 @@ machine copy_slice_at(
                 dst[dst_pos] = src[i];
                 loop (src, dst, dst_pos + 1u64, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -287,8 +286,7 @@ machine zero_range(
                 dst[i] = 0u8;
                 loop (dst, i + 1u64, end)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -360,6 +358,34 @@ machine bytes_eq_at(
     }
 }
 
+machine commit_lt(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool
+    reaches none
+{
+    cmp(a, b, 0u64)
+
+    machine cmp(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= 32u64
+        reaches none
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            false -> false,
+            true ->
+                match a[byte_index] != b[byte_index] {
+                    true -> a[byte_index] < b[byte_index],
+                    false -> cmp(a, b, byte_index + 1u64)
+                }
+        }
+    }
+}
+
 // Validates selected component exports (non-empty, NUL-free, non-zero unique
 // slot commitments, unique names, complete emitted `.text` functions).
 // Mirrors `validate_component_exports` in `shared_component.rs`.
@@ -372,57 +398,126 @@ public machine validate_component_exports(
 {
     match exports.length == 0u64 {
         true -> SC_ERR_INVALID,
-        false -> check_each(pool, exports, text_len, 0u64)
+        false -> check_each(pool, exports, text_len, 0u64, true, true)
     }
 
     machine check_each(
         pool: @[u8],
         exports: @[MachoComponentExportInput],
         text_len: u64,
-        idx: u64
+        idx: u64,
+        names_strict: bool,
+        commits_strict: bool
     ) -> u8
         requires idx <= exports.length
         reaches none
         terminates by exports.length - idx
     {
         transition idx < exports.length {
-            false -> SC_OK,
+            false ->
+                match (!names_strict && has_dup_name(pool, exports, 0u64)) || (!commits_strict && has_dup_commit(exports, 0u64)) {
+                    true -> SC_ERR_INVALID,
+                    false -> SC_OK
+                },
             true -> {
                 let e: MachoComponentExportInput = exports[idx];
-                match e.name.len == 0u64 || span_contains_zero(pool, e.name) || commit_is_zero(@e.slot_commitment) || !e.is_function || e.section != |mreb|::SECTION_TEXT
-                        || e.symbol_size == 0u64 || e.symbol_size > text_len || e.symbol_offset > text_len - e.symbol_size || has_prior_dup(
-                        pool,
-                        exports,
-                        idx,
-                        0u64
-                    ) {
+                let invalid_entry: bool = e.name.len == 0u64 || span_contains_zero(pool, e.name) || commit_is_zero(@e.slot_commitment) || !e.is_function
+                    || e.section != |mreb|::SECTION_TEXT || e.symbol_size == 0u64 || e.symbol_size > text_len || e.symbol_offset > text_len - e.symbol_size;
+                match invalid_entry {
                     true -> SC_ERR_INVALID,
-                    false -> check_each(pool, exports, text_len, idx + 1u64)
+                    false ->
+                        match idx == 0u64 {
+                            true -> check_each(pool, exports, text_len, 1u64, names_strict, commits_strict),
+                            false -> {
+                                let previous: MachoComponentExportInput = exports[idx - 1u64];
+                                match span_eq(pool, previous.name, e.name) || commit_eq(@previous.slot_commitment, @e.slot_commitment) {
+                                    true -> SC_ERR_INVALID,
+                                    false -> {
+                                        let next_names_strict: bool = names_strict && span_lt(pool, previous.name, e.name);
+                                        let next_commits_strict: bool = commits_strict && commit_lt(@previous.slot_commitment, @e.slot_commitment);
+                                        check_each(pool, exports, text_len, idx + 1u64, next_names_strict, next_commits_strict)
+                                    }
+                                }
+                            }
+                        }
                 }
             }
         }
     }
 
-    machine has_prior_dup(
+    machine has_dup_name(
         pool: @[u8],
         exports: @[MachoComponentExportInput],
-        cur: u64,
-        j: u64
+        export_index: u64
     ) -> bool
-        requires cur < exports.length && j <= cur
+        requires export_index <= exports.length
         reaches none
-        terminates by cur - j
+        terminates by exports.length - export_index
     {
-        transition j < cur {
+        transition export_index < exports.length {
             false -> false,
-            true -> {
-                let prior: MachoComponentExportInput = exports[j];
-                let e: MachoComponentExportInput = exports[cur];
-                match span_eq(pool, prior.name, e.name) || commit_eq(@prior.slot_commitment, @e.slot_commitment) {
+            true ->
+                match has_dup_name_after(pool, exports, exports[export_index].name, export_index + 1u64) {
                     true -> true,
-                    false -> has_prior_dup(pool, exports, cur, j + 1u64)
+                    false -> has_dup_name(pool, exports, export_index + 1u64)
                 }
-            }
+        }
+    }
+
+    machine has_dup_name_after(
+        pool: @[u8],
+        exports: @[MachoComponentExportInput],
+        target_name: |mimp|::TextSpan,
+        scan_index: u64
+    ) -> bool
+        requires scan_index <= exports.length
+        reaches none
+        terminates by exports.length - scan_index
+    {
+        transition scan_index < exports.length {
+            false -> false,
+            true ->
+                match span_eq(pool, target_name, exports[scan_index].name) {
+                    true -> true,
+                    false -> has_dup_name_after(pool, exports, target_name, scan_index + 1u64)
+                }
+        }
+    }
+
+    machine has_dup_commit(
+        exports: @[MachoComponentExportInput],
+        export_index: u64
+    ) -> bool
+        requires export_index <= exports.length
+        reaches none
+        terminates by exports.length - export_index
+    {
+        transition export_index < exports.length {
+            false -> false,
+            true ->
+                match has_dup_commit_after(exports, export_index, export_index + 1u64) {
+                    true -> true,
+                    false -> has_dup_commit(exports, export_index + 1u64)
+                }
+        }
+    }
+
+    machine has_dup_commit_after(
+        exports: @[MachoComponentExportInput],
+        target_index: u64,
+        scan_index: u64
+    ) -> bool
+        requires target_index < exports.length && scan_index <= exports.length
+        reaches none
+        terminates by exports.length - scan_index
+    {
+        transition scan_index < exports.length {
+            false -> false,
+            true ->
+                match commit_eq(@exports[target_index].slot_commitment, @exports[scan_index].slot_commitment) {
+                    true -> true,
+                    false -> has_dup_commit_after(exports, target_index, scan_index + 1u64)
+                }
         }
     }
 }
@@ -510,8 +605,7 @@ public machine compute_shared_component_identity(
         terminates by exports.length - export_index
     {
         transition export_index < exports.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let e: MachoComponentExportInput = exports[export_index];
                 match e.name.len <= pool.length && e.name.start <= pool.length - e.name.len {
@@ -519,8 +613,7 @@ public machine compute_shared_component_identity(
                         |dde|::dde_bytes(enc, @pool[e.name.start..e.name.start + e.name.len]);
                         |dde|::dde_raw(enc, @e.slot_commitment[..]);
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 hash_direct(enc, pool, exports, export_index + 1u64)
             }
@@ -537,8 +630,7 @@ public machine compute_shared_component_identity(
         terminates by n - i
     {
         transition i < n {
-            false -> {
-            },
+            false -> {},
             true -> {
                 order[i] = i;
                 init_order(order, n, i + 1u64)
@@ -558,11 +650,25 @@ public machine compute_shared_component_identity(
         terminates by n - i
     {
         transition i < n {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let key: u64 = order[i];
-                insert_key(pool, exports, order, key, i);
+                let needs_shift: bool = match i > 0u64 {
+                    true -> {
+                        let previous_idx: u64 = order[i - 1u64];
+                        match key < exports.length && previous_idx < exports.length {
+                            true -> span_lt(pool, exports[key].name, exports[previous_idx].name),
+                            false -> false
+                        }
+                    },
+                    false -> false
+                };
+                match needs_shift {
+                    true -> {
+                        insert_key(pool, exports, order, key, i);
+                    },
+                    false -> {}
+                };
                 sort_order(pool, exports, order, n, i + 1u64)
             }
         }
@@ -614,8 +720,7 @@ public machine compute_shared_component_identity(
         terminates by export_count - export_index
     {
         transition export_index < export_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let idx: u64 = order[export_index];
                 match idx < exports.length {
@@ -626,12 +731,10 @@ public machine compute_shared_component_identity(
                                 |dde|::dde_bytes(enc, @pool[e.name.start..e.name.start + e.name.len]);
                                 |dde|::dde_raw(enc, @e.slot_commitment[..]);
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 hash_ordered(enc, pool, exports, order, export_count, export_index + 1u64)
             }
@@ -775,8 +878,7 @@ public machine emit_macho_dylib_image(
                                 true -> {
                                     _ = copy_slice_at(data_bytes, out, p.data_offset);
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             _ = copy_slice_at(rebase_bytes, out, p.rebase_offset);
                             _ = copy_slice_at(bind_bytes, out, p.bind_offset);

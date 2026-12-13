@@ -255,47 +255,51 @@ public machine build_macho_rebase_info(
 
     machine shift_down(
         sites: @mutable [MachoRebaseSite],
-        j: u64
-    )
-        requires j < sites.length
+        hole_index: u64,
+        candidate: MachoRebaseSite
+    ) -> u64
+        requires hole_index < sites.length
+        ensures result <= hole_index
         reaches none
-        terminates by j
+        terminates by hole_index
     {
-        transition j > 0u64 {
+        transition hole_index > 0u64 {
             true -> {
-                let prev: u64 = j - 1u64;
-                let left: MachoRebaseSite = sites[prev];
-                let right: MachoRebaseSite = sites[j];
-                match left.offset > right.offset {
+                let previous_index: u64 = hole_index - 1u64;
+                let previous_site: MachoRebaseSite = sites[previous_index];
+                match previous_site.offset > candidate.offset {
                     true -> {
-                        sites[prev] = right;
-                        sites[j] = left;
-                        shift_down(sites, prev)
+                        sites[hole_index] = previous_site;
+                        shift_down(sites, previous_index, candidate)
                     },
-                    _ -> {
-                    }
+                    _ -> hole_index
                 }
             },
-            _ -> {
-            }
+            _ -> 0u64
         }
     }
 
     machine sort_sites(
         sites: @mutable [MachoRebaseSite],
-        i: u64
+        site_index: u64
     )
-        requires i <= sites.length
+        requires site_index <= sites.length
         reaches none
-        terminates by sites.length - i
+        terminates by sites.length - site_index
     {
-        transition i < sites.length {
+        transition site_index < sites.length {
             true -> {
-                shift_down(sites, i);
-                sort_sites(sites, i + 1u64)
+                let candidate: MachoRebaseSite = sites[site_index];
+                match site_index > 0u64 && sites[site_index - 1u64].offset > candidate.offset {
+                    true -> {
+                        let destination_index: u64 = shift_down(sites, site_index, candidate);
+                        sites[destination_index] = candidate;
+                    },
+                    _ -> {}
+                };
+                sort_sites(sites, site_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

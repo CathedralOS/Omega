@@ -163,17 +163,33 @@ pub(crate) fn macho_rebase_info_for_segment(
         });
     }
     if !strictly_increasing {
-        if !sites.is_sorted_by_key(|site| site.offset) {
-            sites.sort_unstable_by_key(|site| site.offset);
+        let mut unsorted = false;
+        for pair in sites.windows(2) {
+            match pair[0].offset.cmp(&pair[1].offset) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => {
+                    return Err(Diagnostic::error(
+                        "Mach-O internal pointer relocations contain a duplicate data site",
+                    )
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+                }
+                std::cmp::Ordering::Greater => {
+                    unsorted = true;
+                    break;
+                }
+            }
         }
-        if sites
-            .windows(2)
-            .any(|pair| pair[0].offset == pair[1].offset)
-        {
-            return Err(Diagnostic::error(
-                "Mach-O internal pointer relocations contain a duplicate data site",
-            )
-            .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+        if unsorted {
+            sites.sort_unstable_by_key(|site| site.offset);
+            if sites
+                .windows(2)
+                .any(|pair| pair[0].offset == pair[1].offset)
+            {
+                return Err(Diagnostic::error(
+                    "Mach-O internal pointer relocations contain a duplicate data site",
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+            }
         }
     }
 
