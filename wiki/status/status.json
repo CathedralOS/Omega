@@ -398,19 +398,19 @@
     },
     {
       "target": "windows_x86_64",
-      "status": "not_run",
-      "mode": null,
+      "status": "partial",
+      "mode": "full gate",
       "dirty": false,
-      "report_sha256": null,
+      "report_sha256": "3b18d19614862ddb1d0ca838e5d4f321861188c9807eb4ebb532736bbc923c0e",
       "counts": {
-        "total": 0,
-        "pass": 0,
-        "rejected": 0,
-        "incomplete": 0,
-        "checked": 0,
-        "no_oracle": 0,
-        "not_host_runnable": 0,
-        "fail": 0
+        "total": 2033,
+        "pass": 1120,
+        "rejected": 747,
+        "incomplete": 2,
+        "checked": 83,
+        "no_oracle": 70,
+        "not_host_runnable": 6,
+        "fail": 5
       }
     },
     {
@@ -456,7 +456,7 @@
         "macos_arm64": "open",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "not_run"
+        "windows_x86_64": "open"
       },
       "note": "Requires both sample-gate and full workspace nextest integration suites."
     },
@@ -470,7 +470,7 @@
         "macos_arm64": "partial",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "not_run"
+        "windows_x86_64": "partial"
       },
       "note": "Requires build-declarations and source-acquisition nextest + doctest runs."
     },
@@ -484,7 +484,7 @@
         "macos_arm64": "open",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "not_run"
+        "windows_x86_64": "open"
       },
       "note": "Matching-host native execution agreeing with Psi; cross-target bytes do not close this gate."
     },
@@ -498,7 +498,7 @@
         "macos_arm64": "open",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "not_run"
+        "windows_x86_64": "open"
       },
       "note": "Intended-invalid samples must fail at their expected compile-time error."
     },
@@ -512,7 +512,7 @@
         "macos_arm64": "open",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "not_run"
+        "windows_x86_64": "open"
       },
       "note": "Unfiltered sample-gate on each required host with result categories inspected."
     }
@@ -1143,6 +1143,319 @@
           }
         }
       ]
+    },
+    {
+      "target": "windows_x86_64",
+      "categories": [
+        {
+          "category": "programs/algorithms",
+          "group": "programs",
+          "counts": {
+            "total": 13,
+            "pass": 11,
+            "rejected": 2,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/arithmetic",
+          "group": "programs",
+          "counts": {
+            "total": 25,
+            "pass": 24,
+            "rejected": 1,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/audio",
+          "group": "programs",
+          "counts": {
+            "total": 6,
+            "pass": 1,
+            "rejected": 0,
+            "incomplete": 0,
+            "checked": 2,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 3
+          }
+        },
+        {
+          "category": "programs/basics",
+          "group": "programs",
+          "counts": {
+            "total": 11,
+            "pass": 11,
+            "rejected": 0,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/collections",
+          "group": "programs",
+          "counts": {
+            "total": 19,
+            "pass": 17,
+            "rejected": 2,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/games",
+          "group": "programs",
+          "counts": {
+            "total": 9,
+            "pass": 9,
+            "rejected": 0,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/gui",
+          "group": "programs",
+          "counts": {
+            "total": 8,
+            "pass": 3,
+            "rejected": 0,
+            "incomplete": 0,
+            "checked": 1,
+            "no_oracle": 3,
+            "not_host_runnable": 0,
+            "fail": 1
+          }
+        },
+        {
+          "category": "programs/interpreters",
+          "group": "programs",
+          "counts": {
+            "total": 9,
+            "pass": 8,
+            "rejected": 1,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/rendering",
+          "group": "programs",
+          "counts": {
+            "total": 11,
+            "pass": 11,
+            "rejected": 0,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/scientific",
+          "group": "programs",
+          "counts": {
+            "total": 231,
+            "pass": 96,
+            "rejected": 96,
+            "incomplete": 0,
+            "checked": 1,
+            "no_oracle": 38,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/simulation",
+          "group": "programs",
+          "counts": {
+            "total": 19,
+            "pass": 19,
+            "rejected": 0,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/systems",
+          "group": "programs",
+          "counts": {
+            "total": 14,
+            "pass": 14,
+            "rejected": 0,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/text",
+          "group": "programs",
+          "counts": {
+            "total": 20,
+            "pass": 19,
+            "rejected": 1,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/uefi",
+          "group": "programs",
+          "counts": {
+            "total": 1,
+            "pass": 0,
+            "rejected": 0,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 1,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/verification",
+          "group": "programs",
+          "counts": {
+            "total": 8,
+            "pass": 6,
+            "rejected": 1,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 1,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "spec/build",
+          "group": "spec",
+          "counts": {
+            "total": 193,
+            "pass": 94,
+            "rejected": 88,
+            "incomplete": 1,
+            "checked": 3,
+            "no_oracle": 4,
+            "not_host_runnable": 3,
+            "fail": 0
+          }
+        },
+        {
+          "category": "spec/language",
+          "group": "spec",
+          "counts": {
+            "total": 888,
+            "pass": 483,
+            "rejected": 351,
+            "incomplete": 0,
+            "checked": 41,
+            "no_oracle": 12,
+            "not_host_runnable": 1,
+            "fail": 0
+          }
+        },
+        {
+          "category": "spec/layouts",
+          "group": "spec",
+          "counts": {
+            "total": 135,
+            "pass": 79,
+            "rejected": 56,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "spec/packages",
+          "group": "spec",
+          "counts": {
+            "total": 78,
+            "pass": 21,
+            "rejected": 27,
+            "incomplete": 0,
+            "checked": 27,
+            "no_oracle": 2,
+            "not_host_runnable": 0,
+            "fail": 1
+          }
+        },
+        {
+          "category": "spec/resources",
+          "group": "spec",
+          "counts": {
+            "total": 260,
+            "pass": 159,
+            "rejected": 97,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 3,
+            "not_host_runnable": 1,
+            "fail": 0
+          }
+        },
+        {
+          "category": "spec/support",
+          "group": "spec",
+          "counts": {
+            "total": 7,
+            "pass": 0,
+            "rejected": 0,
+            "incomplete": 0,
+            "checked": 7,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "spec/verification",
+          "group": "spec",
+          "counts": {
+            "total": 68,
+            "pass": 35,
+            "rejected": 24,
+            "incomplete": 1,
+            "checked": 1,
+            "no_oracle": 7,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        }
+      ]
     }
   ],
   "failure_clusters": [
@@ -1157,6 +1470,36 @@
       "count": 1,
       "diagnostic": "Psi execution: command exit status: 200: unavailable runtime-host-import-bindings: no trusted host implementation matches boundary BoundaryMachineId(28) <name> with mechanism BuildImport { stack: Hosted, locator: NormalizedForeignLocator { target: MacosArm64, locator: MachODylibSymbol { install_name: [47, 1",
       "example": "samples/programs/gui/window_demo"
+    },
+    {
+      "target": "windows_x86_64",
+      "count": 1,
+      "diagnostic": "boundary requirement <name> has no provider on target <name>: the Build selects none and the target package declares no default",
+      "example": "samples/programs/gui/image_viewer"
+    },
+    {
+      "target": "windows_x86_64",
+      "count": 1,
+      "diagnostic": "hash C:\\Users\\jarod\\omega-agent\\worktrees\\orchestrator\\build/sample-gate-runs\\7092-1797149667830651800\\samples/spec/packages/opaque_closed_carrier_exchange/independent_qualified/result/refinement/controls/component_launders_raw_result/producer\\accepted-inputs\\omega.lock failed",
+      "example": "samples/spec/packages/opaque_closed_carrier_exchange/independent_qualified/result/refinement/controls/component_launders_raw_result/producer"
+    },
+    {
+      "target": "windows_x86_64",
+      "count": 1,
+      "diagnostic": "native expectation: expected stdout containing \"scale_melody: played scale_melody.wav\"; Psi execution: command exit code: 200: unavailable runtime-host-import-bindings: no trusted host implementation matches boundary BoundaryMachineId(89) <name>",
+      "example": "samples/programs/audio/scale_melody"
+    },
+    {
+      "target": "windows_x86_64",
+      "count": 1,
+      "diagnostic": "native expectation: expected stdout containing \"sine_tone: played sine_tone.wav\"; Psi execution: command exit code: 200: unavailable runtime-host-import-bindings: no trusted host implementation matches boundary BoundaryMachineId(89) <name>",
+      "example": "samples/programs/audio/sine_tone"
+    },
+    {
+      "target": "windows_x86_64",
+      "count": 1,
+      "diagnostic": "native expectation: expected stdout containing \"square_tone: played square_tone.wav\"; Psi execution: command exit code: 200: unavailable runtime-host-import-bindings: no trusted host implementation matches boundary BoundaryMachineId(89) <name>",
+      "example": "samples/programs/audio/square_tone"
     }
   ],
   "flagship_programs": [
@@ -1170,7 +1513,7 @@
         "macos_arm64": "fail",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "not_run"
+        "windows_x86_64": "pass"
       }
     },
     {
@@ -1183,7 +1526,7 @@
         "macos_arm64": "checked",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "not_run"
+        "windows_x86_64": "checked"
       }
     },
     {
@@ -1196,7 +1539,7 @@
         "macos_arm64": "no-oracle",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "not_run"
+        "windows_x86_64": "no-oracle"
       }
     },
     {
@@ -1209,7 +1552,7 @@
         "macos_arm64": "no-oracle",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "not_run"
+        "windows_x86_64": "fail"
       }
     },
     {
@@ -1222,7 +1565,7 @@
         "macos_arm64": "not-host-runnable",
         "macos_x86_64": "not_run",
         "windows_arm64": "not_run",
-        "windows_x86_64": "not_run"
+        "windows_x86_64": "not-host-runnable"
       }
     },
     {
