@@ -140,7 +140,14 @@ impl Algebra {
             Symbol::Unary("logical", count, inner) => {
                 Some((0, i128::from(self.unsigned_limit(inner) >> count)))
             }
-            Symbol::Select(..) | Symbol::Unary(..) | Symbol::Binary(..) => None,
+            // Either arm may be chosen. Bound the carrier without rewriting
+            // the condition or replacing either operand. unsigned_limit only
+            // inspects leaves and masks, so nested selects stop here.
+            Symbol::Select(_, left, right) => {
+                let maximum = self.unsigned_limit(left).max(self.unsigned_limit(right));
+                (maximum < u64::MAX).then_some((0, i128::from(maximum)))
+            }
+            Symbol::Unary(..) | Symbol::Binary(..) => None,
         }
     }
 
