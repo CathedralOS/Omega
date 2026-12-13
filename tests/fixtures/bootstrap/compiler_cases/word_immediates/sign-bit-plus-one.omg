@@ -1,0 +1,4 @@
+machine main() -> u8 {
+    let value: u64 = 9223372036854775809;
+    transition value == 1 { true -> 0, _ -> 42 }
+}
