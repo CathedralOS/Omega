@@ -90,6 +90,77 @@ public machine test_handle_map_tail_fast_path_and_compaction(
     require_true(c3.found && c3.value == 200u64);
 }
 
+machine insert_reverse_handles_step(
+    map: @mutable |hm|::HandleMap,
+    remaining: u64
+)
+    requires remaining <= 40u64
+    terminates by remaining
+    crashes? Trap
+{
+    transition remaining == 0u64 {
+        true -> {},
+        false -> {
+            let item_index: u64 = remaining - 1u64;
+            let key: |hm|::HandleKey = |hm|::HandleKey { arena_index: item_index as u32, generation: 1u32 };
+            let res: |hm|::HandleMapInsertResult = |hm|::hm_insert(map, key, item_index * 10u64);
+            require_true(res.ok && !res.replaced);
+            insert_reverse_handles_step(map, item_index)
+        }
+    }
+}
+
+machine verify_handles_step(
+    map: @|hm|::HandleMap,
+    item_index: u64,
+    limit: u64
+)
+    requires limit <= 40u64
+    requires item_index <= limit
+    terminates by limit - item_index
+    crashes? Trap
+{
+    transition item_index == limit {
+        true -> {},
+        false -> {
+            let key_gen1: |hm|::HandleKey = |hm|::HandleKey { arena_index: item_index as u32, generation: 1u32 };
+            let key_gen2: |hm|::HandleKey = |hm|::HandleKey { arena_index: item_index as u32, generation: 2u32 };
+            let hit: |hm|::HandleMapLookup = |hm|::hm_get(map, key_gen1);
+            let miss: |hm|::HandleMapLookup = |hm|::hm_get(map, key_gen2);
+            require_true(hit.found && hit.value == item_index * 10u64);
+            require_true(!miss.found);
+            verify_handles_step(map, item_index + 1u64, limit)
+        }
+    }
+}
+
+public machine test_handle_map_open_table_promotion(
+    bufs: @mutable Stage02TablesBufs
+)
+    satisfies Stage02TablesTests::run
+    crashes? Trap
+{
+    |hm|::hm_init(@mutable bufs.map);
+    insert_reverse_handles_step(@mutable bufs.map, 32u64);
+    require_true(bufs.map.len == 32u64);
+    require_true(bufs.map.using_open_slots);
+    verify_handles_step(@bufs.map, 0u64, 32u64);
+
+    // Replace existing key and insert distinct generation at same arena_index.
+    let key7_g1: |hm|::HandleKey = |hm|::HandleKey { arena_index: 7u32, generation: 1u32 };
+    let key7_g2: |hm|::HandleKey = |hm|::HandleKey { arena_index: 7u32, generation: 2u32 };
+    let rep: |hm|::HandleMapInsertResult = |hm|::hm_insert(@mutable bufs.map, key7_g1, 777u64);
+    let ins_g2: |hm|::HandleMapInsertResult = |hm|::hm_insert(@mutable bufs.map, key7_g2, 778u64);
+    require_true(rep.ok && rep.replaced && rep.previous == 70u64);
+    require_true(ins_g2.ok && !ins_g2.replaced);
+    require_true(bufs.map.len == 33u64);
+
+    let look1: |hm|::HandleMapLookup = |hm|::hm_get(@bufs.map, key7_g1);
+    let look2: |hm|::HandleMapLookup = |hm|::hm_get(@bufs.map, key7_g2);
+    require_true(look1.found && look1.value == 777u64);
+    require_true(look2.found && look2.value == 778u64);
+}
+
 public machine test_spelled_integers_parsing_and_dedup(
     bufs: @mutable Stage02TablesBufs
 )

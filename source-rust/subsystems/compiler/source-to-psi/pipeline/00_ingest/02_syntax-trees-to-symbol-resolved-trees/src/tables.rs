@@ -59,14 +59,23 @@ pub(crate) fn syntax_expressions(syntax: &SyntaxTrees) -> &SyntaxExpressionTable
 
 pub(crate) use arena::HandleSet;
 
+const HANDLE_MAP_INLINE_LIMIT: usize = 16;
+
 #[inline]
 fn handle_key<T>(handle: arena::Handle<T>) -> (u32, u32) {
     (handle.arena_index(), handle.generation())
 }
 
-/// Flat sorted map keyed by `(arena_index, generation)` handle coordinates.
+#[inline]
+fn handle_key_hash<T>(handle: arena::Handle<T>) -> u64 {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(handle_key(handle))
+}
+
+/// Flat inline-16-to-open-addressed map keyed by `(arena_index, generation)` handle coordinates.
 pub(crate) struct HandleMap<T, V> {
     rows: Vec<(arena::Handle<T>, V)>,
+    slots: Option<Box<[Option<usize>]>>,
 }
 
 impl<T, V> Default for HandleMap<T, V> {
@@ -79,7 +88,10 @@ impl<T, V> Default for HandleMap<T, V> {
 impl<T, V> HandleMap<T, V> {
     #[inline]
     pub(crate) const fn new() -> Self {
-        Self { rows: Vec::new() }
+        Self {
+            rows: Vec::new(),
+            slots: None,
+        }
     }
 
     #[inline]
@@ -88,40 +100,71 @@ impl<T, V> HandleMap<T, V> {
     }
 
     #[inline]
+    fn find_row_position(&self, handle: arena::Handle<T>) -> Option<usize> {
+        if let Some(slots) = &self.slots {
+            let mask = slots.len() - 1;
+            let mut slot_position = (handle_key_hash(handle) as usize) & mask;
+            loop {
+                let row_position = slots[slot_position]?;
+                if self.rows[row_position].0 == handle {
+                    return Some(row_position);
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        } else {
+            self.rows
+                .iter()
+                .position(|(candidate, _)| *candidate == handle)
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (row_position, (candidate, _)) in self.rows.iter().enumerate() {
+            let mut slot_position = (handle_key_hash(*candidate) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn index_new_row(&mut self, row_position: usize) {
+        if let Some(slots) = &mut self.slots {
+            if self.rows.len() * 2 >= slots.len() {
+                let next_slot_count = slots.len() * 2;
+                self.rebuild_slots(next_slot_count);
+                return;
+            }
+            let mask = slots.len() - 1;
+            let mut slot_position = (handle_key_hash(self.rows[row_position].0) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        } else if self.rows.len() > HANDLE_MAP_INLINE_LIMIT {
+            let initial_slot_count = (self.rows.len() * 2).next_power_of_two().max(64);
+            self.rebuild_slots(initial_slot_count);
+        }
+    }
+
+    #[inline]
     pub(crate) fn get(&self, handle: &arena::Handle<T>) -> Option<&V> {
-        let target = handle_key(*handle);
-        self.rows
-            .binary_search_by_key(&target, |(candidate, _)| handle_key(*candidate))
-            .ok()
-            .map(|position| &self.rows[position].1)
+        let row_position = self.find_row_position(*handle)?;
+        Some(&self.rows[row_position].1)
     }
 
     #[inline]
     pub(crate) fn insert(&mut self, handle: arena::Handle<T>, value: V) -> Option<V> {
-        let target = handle_key(handle);
-        if let Some(last) = self.rows.last_mut() {
-            let last_key = handle_key(last.0);
-            if target > last_key {
-                self.rows.push((handle, value));
-                return None;
-            }
-            if target == last_key {
-                return Some(std::mem::replace(&mut last.1, value));
-            }
-        } else {
-            self.rows.push((handle, value));
-            return None;
+        if let Some(row_position) = self.find_row_position(handle) {
+            return Some(std::mem::replace(&mut self.rows[row_position].1, value));
         }
-        match self
-            .rows
-            .binary_search_by_key(&target, |(candidate, _)| handle_key(*candidate))
-        {
-            Ok(position) => Some(std::mem::replace(&mut self.rows[position].1, value)),
-            Err(position) => {
-                self.rows.insert(position, (handle, value));
-                None
-            }
-        }
+        let row_position = self.rows.len();
+        self.rows.push((handle, value));
+        self.index_new_row(row_position);
+        None
     }
 
     #[inline]
@@ -129,33 +172,15 @@ impl<T, V> HandleMap<T, V> {
     where
         V: Default,
     {
-        let target = handle_key(handle);
-        let at_tail = match self.rows.last() {
-            None => Some(None),
-            Some((last, _)) => match target.cmp(&handle_key(*last)) {
-                std::cmp::Ordering::Greater => Some(None),
-                std::cmp::Ordering::Equal => Some(Some(self.rows.len() - 1)),
-                std::cmp::Ordering::Less => None,
-            },
+        let row_position = if let Some(existing_position) = self.find_row_position(handle) {
+            existing_position
+        } else {
+            let next_position = self.rows.len();
+            self.rows.push((handle, V::default()));
+            self.index_new_row(next_position);
+            next_position
         };
-        let position = match at_tail {
-            Some(Some(last)) => last,
-            Some(None) => {
-                self.rows.push((handle, V::default()));
-                self.rows.len() - 1
-            }
-            None => match self
-                .rows
-                .binary_search_by_key(&target, |(candidate, _)| handle_key(*candidate))
-            {
-                Ok(position) => position,
-                Err(position) => {
-                    self.rows.insert(position, (handle, V::default()));
-                    position
-                }
-            },
-        };
-        &mut self.rows[position].1
+        &mut self.rows[row_position].1
     }
 }
 
@@ -169,28 +194,16 @@ impl<T, V> std::ops::Index<&arena::Handle<T>> for HandleMap<T, V> {
 
 impl<T, V> FromIterator<(arena::Handle<T>, V)> for HandleMap<T, V> {
     fn from_iter<I: IntoIterator<Item = (arena::Handle<T>, V)>>(iter: I) -> Self {
-        let mut rows: Vec<(arena::Handle<T>, V)> = iter.into_iter().collect();
-        if rows.len() <= 1
-            || rows
-                .windows(2)
-                .all(|pair| handle_key(pair[0].0) < handle_key(pair[1].0))
-        {
-            return Self { rows };
+        let iter = iter.into_iter();
+        let (lower_bound, _) = iter.size_hint();
+        let mut map = Self {
+            rows: Vec::with_capacity(lower_bound),
+            slots: None,
+        };
+        for (handle, value) in iter {
+            map.insert(handle, value);
         }
-        rows.sort_by_key(|(handle, _)| handle_key(*handle));
-        let mut write = 0usize;
-        for read in 0..rows.len() {
-            if write > 0 && rows[write - 1].0 == rows[read].0 {
-                rows.swap(write - 1, read);
-            } else {
-                if write != read {
-                    rows.swap(write, read);
-                }
-                write += 1;
-            }
-        }
-        rows.truncate(write);
-        Self { rows }
+        map
     }
 }
 
@@ -220,5 +233,35 @@ mod tests {
         assert_eq!(compacted.get(&h(1, 1)), Some(&11));
         assert_eq!(compacted.get(&h(3, 1)), Some(&200));
         assert_eq!(compacted.get(&h(2, 1)), None);
+    }
+
+    #[test]
+    fn handle_map_promotes_to_open_table_past_inline_threshold() {
+        let h = |idx, generation| arena::Handle::<()>::from_parts(idx, generation);
+        let mut map = HandleMap::new();
+        for idx in (0u32..40u32).rev() {
+            assert_eq!(map.insert(h(idx, 1), u64::from(idx) * 10), None);
+        }
+        assert!(map.slots.is_some());
+        for idx in 0u32..40u32 {
+            assert_eq!(map.get(&h(idx, 1)), Some(&(u64::from(idx) * 10)));
+            assert_eq!(map.get(&h(idx, 2)), None);
+        }
+        assert_eq!(map.insert(h(7, 1), 777), Some(70));
+        assert_eq!(map.insert(h(7, 2), 778), None);
+        *map.entry_or_default(h(50, 3)) = 503;
+        *map.entry_or_default(h(7, 1)) = 779;
+        assert_eq!(map.get(&h(7, 1)), Some(&779));
+        assert_eq!(map.get(&h(7, 2)), Some(&778));
+        assert_eq!(map.get(&h(50, 3)), Some(&503));
+
+        let collected: HandleMap<(), u64> = (0u32..25u32)
+            .map(|idx| (h(idx, 1), u64::from(idx)))
+            .chain((0u32..25u32).map(|idx| (h(idx, 1), u64::from(idx) + 1000)))
+            .collect();
+        assert!(collected.slots.is_some());
+        for idx in 0u32..25u32 {
+            assert_eq!(collected.get(&h(idx, 1)), Some(&(u64::from(idx) + 1000)));
+        }
     }
 }
