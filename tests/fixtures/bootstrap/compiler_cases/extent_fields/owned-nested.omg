@@ -1,0 +1,19 @@
+data Region [copy] { base: address; length: u64; spare: u64; }
+
+machine use_range(base: address, length: u64) -> u8
+requires embed(base) + embed(length) <= address::Bound
+{
+    42
+}
+
+machine check(r: Region) -> u8
+requires embed(r.base) + embed(r.length) <= address::Bound
+{ use_range(r.base, r.length) }
+
+data Double [copy] { first: Region; second: Region; }
+
+machine relay(s: Double) -> u8
+requires embed(s.first.base) + embed(s.first.length) <= address::Bound
+{ check(s.first) }
+
+machine main() -> u8 { 42 }

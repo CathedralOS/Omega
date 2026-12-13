@@ -89,14 +89,13 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine predicate_call(call: OmegaCallExpressionSyntax, index: i32) {
         transition (index >= 0) && (self.const_states[index] == 3) && (self.bound_total < 16384) &&
             (self.plain_math_call(source, state_index, call) == 1) {
-            true -> extent(self.extent_formal(source, state_index, self.parser.call_arguments[call.first_argument], omega_address_carrier()),
-                self.extent_formal(source, state_index, self.parser.call_arguments[call.first_argument + 1], 64))
+            true -> extent(self.parser.call_arguments[call.first_argument], self.parser.call_arguments[call.first_argument + 1])
             _ -> unsupported()
         }
     }
     machine extent(base: i32, length: i32) {
-        transition (base >= 0) && (length >= 0) {
-            true -> retain_order(base, 0, length, 0, -1, OmegaEntryBoundKind::AddressExtent)
+        transition self.retain_address_extent(source, state_index, base, length) {
+            1 -> return 1
             _ -> unsupported()
         }
     }
@@ -1222,7 +1221,8 @@ machine OmegaScalarCompiler::prove_call_bounds(
     machine prove_sum(index: i32, bound: OmegaEntryBound, argument: i32, other: i32) {
         transition bound.kind {
             OmegaEntryBoundKind::AddressExtent -> proved_order(index, self.prove_address_extent(state_index,
-                self.immutable_value_source(argument), self.immutable_value_source(other)))
+                self.extent_operand(argument, bound.offset, bound.field),
+                self.extent_operand(other, bound.right_offset, bound.right_field)))
             _ -> proved_order(index, self.prove_sum_ceiling_at(source, state_index, before,
                 argument, bound.offset, bound.field, other, bound.right_offset, bound.right_field,
                 bound.maximum, bound.ceiling_high, guard, truth))

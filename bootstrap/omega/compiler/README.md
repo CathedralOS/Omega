@@ -684,6 +684,15 @@ The predicate has no runtime value. Other formulas, boundary declarations
 and storage permissions remain outside this rule.
 [Named predicate checks](../../../tests/fixtures/bootstrap/compiler_cases/extent_predicates/cases.tsv)
 
+Each operand may also select a field of an immutable record parameter
+or shared borrow. The proof retains the root parameter, full byte offset
+and final field declaration. Passing the second of two adjacent regions
+cannot reuse facts about the first, even when both have the same type.
+For a record literal the checker uses the checked initializer for each
+field, regardless of source order. Missing initializers and mutable
+projections supply no evidence.
+[Field checks](../../../tests/fixtures/bootstrap/compiler_cases/extent_fields/cases.tsv)
+
 The emitted subset retains a nullary `u8` program entry. Free and nested
 machines may use plain unsigned `u1` through `u32`, `i32`, `i64`, `u64`, `bool`, `address`, `u32 in Trapping`,
 `u64 in Trapping`, `u64 in Wrapping`, copy records, copy sums with supported payloads,

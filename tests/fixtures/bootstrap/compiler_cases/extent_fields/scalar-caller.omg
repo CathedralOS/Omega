@@ -1,0 +1,11 @@
+data Region [copy] { base: address; length: u64; spare: u64; }
+
+machine check(r: Region) -> u8
+requires embed(r.base) + embed(r.length) <= address::Bound
+{ 42 }
+
+machine use_range(base: address, length: u64) -> u8
+requires embed(base) + embed(length) <= address::Bound
+{ check(Region { base: base, length: length, spare: 0u64 }) }
+
+machine main() -> u8 { use_range(1u64 as address, 18446744073709551615u64) }

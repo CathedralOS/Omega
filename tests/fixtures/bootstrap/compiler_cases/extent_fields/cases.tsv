@@ -1,0 +1,46 @@
+base	exit	42
+forward	exit	42
+chain	exit	42
+borrow	exit	42
+shared	exit	42
+nested	exit	42
+fields-copy	exit	42
+mixed	exit	42
+renamed	exit	42
+field-zero	exit	42
+record-local	exit	42
+reordered	exit	42
+switch-offset	exit	42
+owned-nested	exit	42
+borrow-only	exit	42
+reconstruct	exit	42
+scalar-caller	exit	42
+overflow	refuse	2	0	check(Region { base: 2u64
+changed	refuse	2	0	use_range(r.base, r.spare)
+via-wrong	refuse	2	0	check(s)
+stale	refuse	2	0	check(@s)
+shared-changed	refuse	2	0	use_range(r.base, r.spare)
+nested-changed	refuse	2	0	check(@s.second)
+dual	refuse	2	0	use_range(r.base, s.length)
+mutable	refuse	2	0	<= address::Bound
+reordered-overflow	refuse	2	0	check(Region { length:
+nested-count	refuse	2	0	check(@s.first)
+unknown-field	refuse	1	0	limit)
+shadow	refuse	2	0	use_range(r.base, 1u64)
+swapped	refuse	2	0	<= address::Bound
+omitted	refuse	2	0	check(Region { length:
+unproved	refuse	2	0	use_range(r.base, r.length)
+other-receiver	refuse	2	0	check(Region { base: s
+local-mutable	refuse	2	0	check(s)
+named-forward	exit	42
+named-chain	exit	42
+named-borrow	exit	42
+named-shared	exit	42
+named-nested	exit	42
+named-changed	refuse	2	0	use_range(r.base, r.spare)
+named-via-wrong	refuse	2	0	check(s)
+named-nested-changed	refuse	2	0	check(@s.second)
+named-dual	refuse	2	0	use_range(r.base, s.length)
+named-overflow	refuse	2	0	check(Region { base: 2u64
+named-stale	refuse	2	0	check(@s)
+named-mutable	refuse	2	0	requires fits
