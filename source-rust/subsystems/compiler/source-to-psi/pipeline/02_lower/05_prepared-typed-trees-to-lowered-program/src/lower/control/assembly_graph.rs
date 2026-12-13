@@ -346,8 +346,15 @@ impl Lowering<'_> {
             }
             sorted_scratch.dedup();
         }
+        let slot_count = self.slots.len();
         let word_count = sorted_scratch.len().div_ceil(64);
-        let scratch_index = |slot: usize| sorted_scratch.binary_search(&slot).ok();
+        let mut scratch_bit_by_slot = vec![None::<usize>; slot_count];
+        for (bit, &slot) in sorted_scratch.iter().enumerate() {
+            if let Some(entry) = scratch_bit_by_slot.get_mut(slot) {
+                *entry = Some(bit);
+            }
+        }
+        let scratch_index = |slot: usize| scratch_bit_by_slot.get(slot).copied().flatten();
         let in_init = if word_count > 0 {
             let mut all_scratch = vec![0u64; word_count];
             for bit in 0..sorted_scratch.len() {
@@ -399,6 +406,7 @@ impl Lowering<'_> {
         // 3. Collect outer scalar slots written inside any reachable block.
         let entry_slots = self.slots.clone();
         let mut written_outer_scalars = Vec::new();
+        let mut written_outer_seen = vec![false; slot_count];
         for (index, block) in blocks.iter().enumerate() {
             if !reachable[index] {
                 continue;
@@ -407,8 +415,10 @@ impl Lowering<'_> {
                 if let Statement::Bind { slot, .. } = statement
                     && scratch_index(*slot).is_none()
                     && matches!(entry_slots.get(*slot), Some(Some(Bound::Scalar(_))))
-                    && !written_outer_scalars.contains(slot)
+                    && let Some(seen) = written_outer_seen.get_mut(*slot)
+                    && !*seen
                 {
+                    *seen = true;
                     written_outer_scalars.push(*slot);
                 }
             }
@@ -420,6 +430,8 @@ impl Lowering<'_> {
         let mut block_params = vec![Vec::<(usize, ValueId)>::new(); count];
         let mut block_field_param_specs = vec![Vec::<AssemblyFieldParam>::new(); count];
         let mut block_field_params = vec![Vec::<(AssemblyFieldParam, ValueId)>::new(); count];
+        let mut param_slot_stamp = vec![0u32; slot_count];
+        let mut param_slot_epoch = 0u32;
 
         for (index, block) in blocks.iter().enumerate() {
             if !reachable[index] {
@@ -428,12 +440,25 @@ impl Lowering<'_> {
             let block_id = self.block(block.source);
             block_ids[index] = Some(block_id);
 
+            param_slot_epoch = param_slot_epoch.wrapping_add(1);
+            if param_slot_epoch == 0 {
+                param_slot_stamp.fill(0);
+                param_slot_epoch = 1;
+            }
             let mut param_slots = written_outer_scalars.clone();
+            for &slot in &param_slots {
+                if let Some(stamp) = param_slot_stamp.get_mut(slot) {
+                    *stamp = param_slot_epoch;
+                }
+            }
             let base = index * word_count;
             for (bit, &slot) in sorted_scratch.iter().enumerate() {
                 if (in_init[base + bit / 64] & (1u64 << (bit % 64))) != 0
-                    && !param_slots.contains(&slot)
+                    && param_slot_stamp.get(slot).copied() != Some(param_slot_epoch)
                 {
+                    if let Some(stamp) = param_slot_stamp.get_mut(slot) {
+                        *stamp = param_slot_epoch;
+                    }
                     param_slots.push(slot);
                 }
             }
@@ -447,7 +472,7 @@ impl Lowering<'_> {
                     block.source,
                 )?;
                 for &slot in &referenced {
-                    if param_slots.contains(&slot) {
+                    if param_slot_stamp.get(slot).copied() == Some(param_slot_epoch) {
                         continue;
                     }
                     if scratch_index(slot).is_some() {
@@ -458,6 +483,9 @@ impl Lowering<'_> {
                         ));
                     }
                     if !self.is_immutable_machine_parameter(&entry_slots, slot) {
+                        if let Some(stamp) = param_slot_stamp.get_mut(slot) {
+                            *stamp = param_slot_epoch;
+                        }
                         param_slots.push(slot);
                     }
                 }
@@ -465,7 +493,10 @@ impl Lowering<'_> {
                 // entering a block with a `ScalarBlockInvariant`.
                 if param_slots.is_empty() && field_specs.is_empty() {
                     for &slot in &referenced {
-                        if !param_slots.contains(&slot) {
+                        if param_slot_stamp.get(slot).copied() != Some(param_slot_epoch) {
+                            if let Some(stamp) = param_slot_stamp.get_mut(slot) {
+                                *stamp = param_slot_epoch;
+                            }
                             param_slots.push(slot);
                         }
                     }
@@ -474,7 +505,7 @@ impl Lowering<'_> {
             // A ranked block observes its rank register on entry, so every
             // incoming edge passes that register's current value.
             if let Some(slot) = block.ranking
-                && !param_slots.contains(&slot)
+                && param_slot_stamp.get(slot).copied() != Some(param_slot_epoch)
             {
                 if let Some(bit) = scratch_index(slot)
                     && (in_init[base + bit / 64] & (1u64 << (bit % 64))) == 0
@@ -484,6 +515,9 @@ impl Lowering<'_> {
                         block.source,
                         "an assembly loop rank register must be initialized on every edge into its block",
                     ));
+                }
+                if let Some(stamp) = param_slot_stamp.get_mut(slot) {
+                    *stamp = param_slot_epoch;
                 }
                 param_slots.push(slot);
             }
@@ -569,7 +603,7 @@ impl Lowering<'_> {
                 }
                 let block_id = block_ids[index].expect("reachable block has an id");
                 self.enter(block_id);
-                self.slots = entry_slots.clone();
+                self.slots.clone_from(&entry_slots);
                 for &slot in scratch_slots {
                     *self.slot_mut(slot)? = Some(Bound::UninitializedRegister);
                 }
@@ -605,20 +639,14 @@ impl Lowering<'_> {
                         structural_clause_slots,
                         block.source,
                     )?;
-                    let mut ensures_param_slots = Vec::new();
+                    let mut ensures_param_slots = Vec::with_capacity(referenced.len());
                     for &slot in &referenced {
-                        if !self.is_immutable_machine_parameter(&self.slots, slot)
-                            && !ensures_param_slots.contains(&slot)
-                        {
+                        if !self.is_immutable_machine_parameter(&self.slots, slot) {
                             ensures_param_slots.push(slot);
                         }
                     }
                     if ensures_param_slots.is_empty() && ensures_field_specs.is_empty() {
-                        for &slot in &referenced {
-                            if !ensures_param_slots.contains(&slot) {
-                                ensures_param_slots.push(slot);
-                            }
-                        }
+                        ensures_param_slots.extend_from_slice(&referenced);
                     }
                     let mut ensures_params = Vec::with_capacity(ensures_param_slots.len());
                     for &slot in &ensures_param_slots {
@@ -755,18 +783,22 @@ impl Lowering<'_> {
                     }
                     AssemblyGraphExit::Return => {
                         if let Some(expected_result) = result_type {
-                            let initialized: Vec<_> = hardware_registers
-                                .iter()
-                                .copied()
-                                .filter(|(slot, _)| {
-                                    matches!(self.slots.get(*slot), Some(Some(Bound::Scalar(_))))
-                                })
-                                .collect();
-                            let chosen = initialized
-                                .iter()
-                                .copied()
-                                .find(|(_, view)| matches!(view.name(), "eax" | "w0"))
-                                .or_else(|| (initialized.len() == 1).then_some(initialized[0]));
+                            let mut preferred = None;
+                            let mut single = None;
+                            let mut initialized_count = 0usize;
+                            for &(slot, view) in hardware_registers {
+                                if matches!(self.slots.get(slot), Some(Some(Bound::Scalar(_)))) {
+                                    initialized_count += 1;
+                                    if initialized_count == 1 {
+                                        single = Some((slot, view));
+                                    }
+                                    if preferred.is_none() && matches!(view.name(), "eax" | "w0") {
+                                        preferred = Some((slot, view));
+                                    }
+                                }
+                            }
+                            let chosen =
+                                preferred.or(if initialized_count == 1 { single } else { None });
                             let Some((slot, _view)) = chosen else {
                                 return Err(crate::reject(
                                     self.id,
@@ -849,15 +881,21 @@ impl Lowering<'_> {
         target_slots: &[usize],
         arguments: &[ValueId],
     ) -> Checked<()> {
-        let rank = self.assembly_rank_value(
-            slot,
-            &target_slots
-                .iter()
-                .copied()
-                .zip(arguments.iter().copied())
-                .collect::<Vec<_>>(),
-        )?;
-        self.rank_assembly_transfer(target, rank)
+        let Some(ScalarType::Integer(integer_type)) = self.slot_type(slot)?.scalar() else {
+            return Err(self.internal("assembly rank register is not an integer"));
+        };
+        let value = target_slots
+            .iter()
+            .position(|&param| param == slot)
+            .and_then(|param_index| arguments.get(param_index).copied())
+            .ok_or_else(|| self.internal("assembly rank register is not a block parameter"))?;
+        self.rank_assembly_transfer(
+            target,
+            terminal_psi::TerminalIntegerRankValue {
+                integer_type,
+                value,
+            },
+        )
     }
 
     fn is_immutable_machine_parameter(&self, slots: &[Option<Bound>], slot: usize) -> bool {
@@ -906,12 +944,18 @@ impl Lowering<'_> {
         source: SourceOrigin,
     ) -> Checked<Vec<usize>> {
         let mut referenced = Vec::new();
+        let mut seen = vec![false; self.slots.len()];
         for clause in clauses {
             let mut missing = false;
             clause.visit_value_ids(|value| {
                 let index = usize::try_from(value.get() - 1).ok();
                 if let Some(slot) = index.and_then(|i| scalar_clause_slots.get(i).copied()) {
-                    if !referenced.contains(&slot) {
+                    if let Some(flag) = seen.get_mut(slot) {
+                        if !*flag {
+                            *flag = true;
+                            referenced.push(slot);
+                        }
+                    } else if !referenced.contains(&slot) {
                         referenced.push(slot);
                     }
                 } else {
@@ -998,11 +1042,19 @@ impl Lowering<'_> {
         slots: &[Option<Bound>],
         source: SourceOrigin,
     ) -> Checked<Proposition> {
+        let mut param_by_slot = vec![None::<ValueId>; slots.len()];
+        for &(slot, param_val) in block_params {
+            if let Some(entry) = param_by_slot.get_mut(slot)
+                && entry.is_none()
+            {
+                *entry = Some(param_val);
+            }
+        }
         let placeholder = ValueId::new(1).expect("nonzero value id");
         let mut actuals = vec![placeholder; scalar_clause_slots.len()];
         for (index, &slot) in scalar_clause_slots.iter().enumerate() {
-            if let Some((_, param_val)) = block_params.iter().find(|(s, _)| *s == slot) {
-                actuals[index] = *param_val;
+            if let Some(param_val) = param_by_slot.get(slot).copied().flatten() {
+                actuals[index] = param_val;
             } else if let Some(Some(Bound::Scalar(value))) = slots.get(slot)
                 && matches!(
                     self.tables.values.get(*value).map(|row| row.origin),
@@ -1021,7 +1073,7 @@ impl Lowering<'_> {
                     valid = false;
                     return;
                 };
-                valid &= block_params.iter().any(|(s, _)| *s == slot)
+                valid &= param_by_slot.get(slot).copied().flatten().is_some()
                     || self.is_immutable_machine_parameter(slots, slot);
             });
             if !valid {
