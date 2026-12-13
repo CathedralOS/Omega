@@ -177,14 +177,20 @@ public machine select_float_result_policy(
     is_f64: bool,
     policy_kind: u64,
     result_type_tag: u64,
-    operand_types_valid: bool
+    operand_type_tags: @[u64]
 ) -> FloatPolicySelection {
     let expected_tag: u64 = match is_f64 {
         true -> SCALAR_F64,
         false -> SCALAR_F32
     };
-    let valid_policy: bool = policy_kind == FLOAT_POLICY_TRAPPING || policy_kind == FLOAT_POLICY_SATURATING;
-    match result_type_tag == expected_tag && operand_types_valid && valid_policy {
+    // Psi operand order is [raw_result] or [eligible, raw_result].
+    let operands_valid: bool = match {
+        policy_kind == FLOAT_POLICY_TRAPPING && operand_type_tags.length == 1u64 -> operand_type_tags[0u64] == expected_tag,
+        policy_kind == FLOAT_POLICY_SATURATING && operand_type_tags.length == 2u64 ->
+            operand_type_tags[0u64] == SCALAR_BOOL && operand_type_tags[1u64] == expected_tag,
+        _ -> false
+    };
+    match result_type_tag == expected_tag && operands_valid {
         true -> FloatPolicySelection { ok: true, is_f64: is_f64, policy_kind: policy_kind },
         false -> FloatPolicySelection { ok: false, is_f64: false, policy_kind: 0u64 }
     }

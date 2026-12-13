@@ -31,8 +31,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -146,26 +145,32 @@ public machine float_and_trapping_int_test(
 
     mutable trap_f: |fp|::FloatResultPolicy = |fp|::FloatResultPolicy {
         kind: |fp|::FLOAT_POLICY_TRAPPING,
-        raw_result: 10u64,
+        raw_result: 1u64,
         eligible: 0u64
     };
     require_true(|fp|::float_policy_can_trap(trap_f));
-    require_true(|fp|::float_policy_raw_result(trap_f) == 10u64);
-    require_true(|fp|::float_policy_operands(trap_f).len == 1u64);
+    let replacements: [u64; 4] = [0u64, 2u64, 1000001u64, 0u64];
+    |fp|::float_policy_map_operands(@mutable trap_f, @replacements[..]);
+    require_true(|fp|::float_policy_raw_result(trap_f) == 2u64 && trap_f.eligible == 0u64);
+    let trap_ops: |fp|::FloatOperands2 = |fp|::float_policy_operands(trap_f);
+    require_true(trap_ops.len == 1u64 && trap_ops.v0 == 2u64 && trap_ops.v1 == 0u64);
     require_true(|fp|::float_policy_accepts_operand_types(trap_f, |fp|::SCALAR_F64, |fp|::SCALAR_F64, 0u8));
     require_true(!|fp|::float_policy_accepts_operand_types(trap_f, |fp|::SCALAR_F64, |fp|::SCALAR_F32, 0u8));
 
     mutable sat_f: |fp|::FloatResultPolicy = |fp|::FloatResultPolicy {
         kind: |fp|::FLOAT_POLICY_SATURATING,
-        raw_result: 20u64,
-        eligible: 21u64
+        raw_result: 1u64,
+        eligible: 2u64
     };
     require_true(!|fp|::float_policy_can_trap(sat_f));
     require_true(|fp|::float_policy_accepts_operand_types(sat_f, |fp|::SCALAR_F32, |fp|::SCALAR_F32, |fp|::SCALAR_BOOLEAN));
     require_true(!|fp|::float_policy_accepts_operand_types(sat_f, |fp|::SCALAR_F32, |fp|::SCALAR_F32, |fp|::SCALAR_F32));
-    |fp|::float_policy_map_operands_add(@mutable sat_f, 7u64);
+    |fp|::float_policy_map_operands(@mutable sat_f, @replacements[..]);
     let sf_ops: |fp|::FloatOperands2 = |fp|::float_policy_operands(sat_f);
-    require_true(sf_ops.len == 2u64 && sf_ops.v0 == 28u64 && sf_ops.v1 == 27u64);
+    require_true(sf_ops.len == 2u64 && sf_ops.v0 == 1000001u64 && sf_ops.v1 == 2u64);
+    sat_f.raw_result = 3u64;
+    |fp|::float_policy_map_operands(@mutable sat_f, @replacements[..]);
+    require_true(sat_f.raw_result == 3u64 && sat_f.eligible == 1000001u64);
 
     mutable add_op: |ti|::TrappingIntegerOperation = |ti|::TrappingIntegerOperation { kind: |ti|::TRAP_INT_ADD, op0: 100u64, op1: 200u64 };
     require_true(|ti|::trapping_int_primitive(add_op) == |ti|::TRAP_INT_ADD);

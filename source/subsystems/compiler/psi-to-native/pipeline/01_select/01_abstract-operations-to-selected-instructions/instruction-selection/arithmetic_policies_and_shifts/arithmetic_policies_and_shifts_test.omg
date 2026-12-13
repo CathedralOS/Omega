@@ -13,8 +13,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -47,10 +46,19 @@ public machine test_conversion_and_float_result_policies()
     assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, t_u8, t_i32) == |aps|::NORM_NONE);
 
     // Float result policy admission.
-    let fp_ok: |aps|::FloatPolicySelection = |aps|::select_float_result_policy(true, |aps|::FLOAT_POLICY_SATURATING, |aps|::SCALAR_F64, true);
+    let saturation: [u64; 2] = [|aps|::SCALAR_BOOL, |aps|::SCALAR_F64];
+    let reversed: [u64; 2] = [|aps|::SCALAR_F64, |aps|::SCALAR_BOOL];
+    let trapping: [u64; 1] = [|aps|::SCALAR_F32];
+    let fp_ok: |aps|::FloatPolicySelection = |aps|::select_float_result_policy(true, |aps|::FLOAT_POLICY_SATURATING, |aps|::SCALAR_F64, @saturation[..]);
     assert_true(fp_ok.ok && fp_ok.is_f64 && fp_ok.policy_kind == |aps|::FLOAT_POLICY_SATURATING);
-    assert_true(!|aps|::select_float_result_policy(true, |aps|::FLOAT_POLICY_TRAPPING, |aps|::SCALAR_F32, true).ok);
-    assert_true(!|aps|::select_float_result_policy(false, |aps|::FLOAT_POLICY_TRAPPING, |aps|::SCALAR_F32, false).ok);
+    assert_true(!|aps|::select_float_result_policy(true, |aps|::FLOAT_POLICY_SATURATING, |aps|::SCALAR_F64, @reversed[..]).ok);
+    assert_true(!|aps|::select_float_result_policy(true, |aps|::FLOAT_POLICY_SATURATING, |aps|::SCALAR_F64, @saturation[1u64..]).ok);
+    assert_true(!|aps|::select_float_result_policy(false, |aps|::FLOAT_POLICY_SATURATING, |aps|::SCALAR_F32, @saturation[..]).ok);
+    assert_true(|aps|::select_float_result_policy(false, |aps|::FLOAT_POLICY_TRAPPING, |aps|::SCALAR_F32, @trapping[..]).ok);
+    assert_true(!|aps|::select_float_result_policy(false, |aps|::FLOAT_POLICY_TRAPPING, |aps|::SCALAR_F64, @trapping[..]).ok);
+    assert_true(!|aps|::select_float_result_policy(true, |aps|::FLOAT_POLICY_TRAPPING, |aps|::SCALAR_F64, @trapping[..]).ok);
+    assert_true(!|aps|::select_float_result_policy(true, |aps|::FLOAT_POLICY_TRAPPING, |aps|::SCALAR_F64, @saturation[..]).ok);
+    assert_true(!|aps|::select_float_result_policy(false, 7u64, |aps|::SCALAR_F32, @trapping[..]).ok);
 }
 
 public machine test_saturation_clamp()
