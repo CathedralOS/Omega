@@ -91,31 +91,15 @@ impl ReviewedHostPackages {
             ProductDeclarationScope::from_direct_dependencies(&packages, dependencies);
         let root_grants =
             root_grants.ok_or_else(|| PackageLockError::OccurrenceCoverage.to_string())?;
-        let mut previous_role = None;
-        let mut seen_roles = Vec::new();
-        for (grant_index, binding) in root_grants.iter().enumerate() {
+        let mut seen_roles = SeenRoleBitset::default();
+        for binding in root_grants {
             if !declarations.allows_declaration_selection(binding.package(), binding.package()) {
                 return Err(
                     "host semantic role names a package outside its Product dependencies".into(),
                 );
             }
-            let role = binding.role();
-            if !seen_roles.is_empty() {
-                if !insert_sorted_unique_role(&mut seen_roles, role) {
-                    return Err("host application supplies a semantic role more than once".into());
-                }
-            } else if previous_role.is_none_or(|previous| previous < role) {
-                previous_role = Some(role);
-            } else if previous_role == Some(role) {
+            if !seen_roles.insert_tag(binding.role().canonical_tag()) {
                 return Err("host application supplies a semantic role more than once".into());
-            } else {
-                // Prior roles were strictly ascending, so extending directly seeds
-                // a strictly sorted table without re-sorting.
-                seen_roles.reserve(root_grants.len());
-                seen_roles.extend(root_grants[..grant_index].iter().map(|prior| prior.role()));
-                if !insert_sorted_unique_role(&mut seen_roles, role) {
-                    return Err("host application supplies a semantic role more than once".into());
-                }
             }
         }
         Ok(host_provider_inputs::InstalledPackageProviders::new(
@@ -127,42 +111,22 @@ impl ReviewedHostPackages {
     }
 }
 
-fn insert_sorted_unique_role<T: Ord>(seen_roles: &mut Vec<T>, role: T) -> bool {
-    let Some(last) = seen_roles.last() else {
-        seen_roles.push(role);
-        return true;
-    };
-    let last_index = seen_roles.len() - 1;
-    match last.cmp(&role) {
-        std::cmp::Ordering::Less => {
-            seen_roles.push(role);
-            return true;
+#[derive(Default)]
+struct SeenRoleBitset {
+    words: [u64; 4],
+}
+
+impl SeenRoleBitset {
+    #[inline]
+    fn insert_tag(&mut self, canonical_tag: u8) -> bool {
+        let word_index = usize::from(canonical_tag >> 6);
+        let bit_mask = 1u64 << (canonical_tag & 63);
+        let word = &mut self.words[word_index];
+        if (*word & bit_mask) != 0 {
+            return false;
         }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Greater => {}
-    }
-    if last_index == 0 {
-        seen_roles.insert(0, role);
-        return true;
-    }
-    match seen_roles[0].cmp(&role) {
-        std::cmp::Ordering::Greater => {
-            seen_roles.insert(0, role);
-            return true;
-        }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Less => {}
-    }
-    if last_index == 1 {
-        seen_roles.insert(1, role);
-        return true;
-    }
-    match seen_roles[1..last_index].binary_search(&role) {
-        Ok(_) => false,
-        Err(offset) => {
-            seen_roles.insert(offset + 1, role);
-            true
-        }
+        *word |= bit_mask;
+        true
     }
 }
 
@@ -187,5 +151,22 @@ fn ascii_hex_nibble(byte: u8) -> Option<u8> {
         b'a'..=b'f' => Some(byte - b'a' + 10),
         b'A'..=b'F' => Some(byte - b'A' + 10),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SeenRoleBitset;
+
+    #[test]
+    fn seen_role_bitset_tracks_unsorted_tags_and_rejects_duplicates() {
+        let mut seen_roles = SeenRoleBitset::default();
+        for tag in [255u8, 10, 64, 1, 191, 63, 128, 0, 2, 3] {
+            assert!(seen_roles.insert_tag(tag));
+        }
+        for duplicate in [0u8, 1, 10, 63, 64, 128, 191, 255] {
+            assert!(!seen_roles.insert_tag(duplicate));
+        }
+        assert!(seen_roles.insert_tag(127));
     }
 }

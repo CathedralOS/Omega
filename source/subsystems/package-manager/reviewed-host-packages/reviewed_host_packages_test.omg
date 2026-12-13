@@ -12,8 +12,7 @@ machine assert_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -28,8 +27,7 @@ machine fill_hex_pattern(
     terminates by 32u64 - pair_index
 {
     match pair_index < 32u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             let offset: u64 = pair_index * 2u64;
             // Alternating lowercase/uppercase hex: "aF" -> 0xAF, "09" -> 0x09.
@@ -128,7 +126,7 @@ public machine test_root_role_and_occurrence_coverage()
     assert_true(app_outcome.product_package_count == 2u64);
     assert_true(app_outcome.native_binding_total == 5u64);
     assert_true(app_outcome.root_grant_count == 1u64);
-    assert_true(!app_outcome.used_sorted_fallback);
+    assert_true(!app_outcome.used_overflow_table);
 
     let shared_outcome: |reviewed_host|::HostProvidersValidationOutcome = |reviewed_host|::validate_host_providers(
         true,
@@ -214,15 +212,15 @@ public machine test_sorted_and_unsorted_semantic_role_dedup()
         @mutable role_scratch[..]
     );
     assert_true(fast_outcome.status == |reviewed_host|::PROVIDER_STATUS_OK);
-    assert_true(!fast_outcome.used_sorted_fallback);
+    assert_true(!fast_outcome.used_overflow_table);
 
-    // Unsorted unique roles switch to the flat sorted buffer and succeed.
+    // Unsorted canonical (< 256) roles stay entirely in the 256-bit inline bitset.
     mutable unsorted_grants: [|reviewed_host|::SemanticGrantRow; 4];
-    unsorted_grants[0u64] = |reviewed_host|::SemanticGrantRow { package_identity: 1u64, semantic_role: 30u64 };
+    unsorted_grants[0u64] = |reviewed_host|::SemanticGrantRow { package_identity: 1u64, semantic_role: 255u64 };
     unsorted_grants[1u64] = |reviewed_host|::SemanticGrantRow { package_identity: 2u64, semantic_role: 10u64 };
-    unsorted_grants[2u64] = |reviewed_host|::SemanticGrantRow { package_identity: 1u64, semantic_role: 40u64 };
-    unsorted_grants[3u64] = |reviewed_host|::SemanticGrantRow { package_identity: 2u64, semantic_role: 20u64 };
-    let fallback_outcome: |reviewed_host|::HostProvidersValidationOutcome = |reviewed_host|::validate_host_providers(
+    unsorted_grants[2u64] = |reviewed_host|::SemanticGrantRow { package_identity: 1u64, semantic_role: 128u64 };
+    unsorted_grants[3u64] = |reviewed_host|::SemanticGrantRow { package_identity: 2u64, semantic_role: 64u64 };
+    let bitset_outcome: |reviewed_host|::HostProvidersValidationOutcome = |reviewed_host|::validate_host_providers(
         true,
         |reviewed_host|::ROOT_ROLE_APPLICATION,
         1u64,
@@ -231,10 +229,10 @@ public machine test_sorted_and_unsorted_semantic_role_dedup()
         @mutable pkg_scratch[..],
         @mutable role_scratch[..]
     );
-    assert_true(fallback_outcome.status == |reviewed_host|::PROVIDER_STATUS_OK);
-    assert_true(fallback_outcome.used_sorted_fallback);
+    assert_true(bitset_outcome.status == |reviewed_host|::PROVIDER_STATUS_OK);
+    assert_true(!bitset_outcome.used_overflow_table);
 
-    // Adjacent duplicate rejected on fast path without fallback.
+    // Adjacent duplicate rejected in the inline bitset.
     mutable adjacent_dup: [|reviewed_host|::SemanticGrantRow; 4] = sorted_grants;
     adjacent_dup[2u64].semantic_role = 20u64;
     let adj_outcome: |reviewed_host|::HostProvidersValidationOutcome = |reviewed_host|::validate_host_providers(
@@ -247,11 +245,11 @@ public machine test_sorted_and_unsorted_semantic_role_dedup()
         @mutable role_scratch[..]
     );
     assert_true(adj_outcome.status == |reviewed_host|::PROVIDER_STATUS_DUPLICATE_SEMANTIC_ROLE);
-    assert_true(!adj_outcome.used_sorted_fallback);
+    assert_true(!adj_outcome.used_overflow_table);
 
-    // Non-adjacent duplicate rejected in flat sorted buffer.
+    // Non-adjacent duplicate rejected in the inline bitset.
     mutable far_dup: [|reviewed_host|::SemanticGrantRow; 4] = unsorted_grants;
-    far_dup[3u64].semantic_role = 30u64;
+    far_dup[3u64].semantic_role = 255u64;
     let far_outcome: |reviewed_host|::HostProvidersValidationOutcome = |reviewed_host|::validate_host_providers(
         true,
         |reviewed_host|::ROOT_ROLE_APPLICATION,
@@ -262,18 +260,17 @@ public machine test_sorted_and_unsorted_semantic_role_dedup()
         @mutable role_scratch[..]
     );
     assert_true(far_outcome.status == |reviewed_host|::PROVIDER_STATUS_DUPLICATE_SEMANTIC_ROLE);
-    assert_true(far_outcome.used_sorted_fallback);
+    assert_true(!far_outcome.used_overflow_table);
 
-    // Larger unsorted set exercising head prepend, tail append, 2-elem middle insert,
-    // narrowed interior insert, and head/tail/interior duplicate rejections.
+    // Larger unsorted set spanning all 4 bitset words plus open-addressed overflow (>= 256).
     occurrences[0u64].semantic_grant_count = 6u64;
     mutable wide_unique: [|reviewed_host|::SemanticGrantRow; 6];
-    wide_unique[0u64] = |reviewed_host|::SemanticGrantRow { package_identity: 1u64, semantic_role: 40u64 };
+    wide_unique[0u64] = |reviewed_host|::SemanticGrantRow { package_identity: 1u64, semantic_role: 400u64 };
     wide_unique[1u64] = |reviewed_host|::SemanticGrantRow { package_identity: 2u64, semantic_role: 20u64 };
-    wide_unique[2u64] = |reviewed_host|::SemanticGrantRow { package_identity: 1u64, semantic_role: 30u64 };
+    wide_unique[2u64] = |reviewed_host|::SemanticGrantRow { package_identity: 1u64, semantic_role: 300u64 };
     wide_unique[3u64] = |reviewed_host|::SemanticGrantRow { package_identity: 2u64, semantic_role: 10u64 };
-    wide_unique[4u64] = |reviewed_host|::SemanticGrantRow { package_identity: 1u64, semantic_role: 60u64 };
-    wide_unique[5u64] = |reviewed_host|::SemanticGrantRow { package_identity: 2u64, semantic_role: 50u64 };
+    wide_unique[4u64] = |reviewed_host|::SemanticGrantRow { package_identity: 1u64, semantic_role: 600u64 };
+    wide_unique[5u64] = |reviewed_host|::SemanticGrantRow { package_identity: 2u64, semantic_role: 500u64 };
     let wide_ok: |reviewed_host|::HostProvidersValidationOutcome = |reviewed_host|::validate_host_providers(
         true,
         |reviewed_host|::ROOT_ROLE_APPLICATION,
@@ -284,7 +281,7 @@ public machine test_sorted_and_unsorted_semantic_role_dedup()
         @mutable role_scratch[..]
     );
     assert_true(wide_ok.status == |reviewed_host|::PROVIDER_STATUS_OK);
-    assert_true(wide_ok.used_sorted_fallback);
+    assert_true(wide_ok.used_overflow_table);
 
     mutable head_dup: [|reviewed_host|::SemanticGrantRow; 6] = wide_unique;
     head_dup[5u64].semantic_role = 10u64;
@@ -299,7 +296,7 @@ public machine test_sorted_and_unsorted_semantic_role_dedup()
     ).status == |reviewed_host|::PROVIDER_STATUS_DUPLICATE_SEMANTIC_ROLE);
 
     mutable tail_dup: [|reviewed_host|::SemanticGrantRow; 6] = wide_unique;
-    tail_dup[5u64].semantic_role = 60u64;
+    tail_dup[5u64].semantic_role = 600u64;
     assert_true(|reviewed_host|::validate_host_providers(
         true,
         |reviewed_host|::ROOT_ROLE_APPLICATION,
@@ -311,7 +308,7 @@ public machine test_sorted_and_unsorted_semantic_role_dedup()
     ).status == |reviewed_host|::PROVIDER_STATUS_DUPLICATE_SEMANTIC_ROLE);
 
     mutable mid_dup: [|reviewed_host|::SemanticGrantRow; 6] = wide_unique;
-    mid_dup[5u64].semantic_role = 30u64;
+    mid_dup[5u64].semantic_role = 300u64;
     assert_true(|reviewed_host|::validate_host_providers(
         true,
         |reviewed_host|::ROOT_ROLE_APPLICATION,
@@ -321,6 +318,18 @@ public machine test_sorted_and_unsorted_semantic_role_dedup()
         @mutable pkg_scratch[..],
         @mutable role_scratch[..]
     ).status == |reviewed_host|::PROVIDER_STATUS_DUPLICATE_SEMANTIC_ROLE);
+
+    // Exhausting overflow scratch table cleanly reports CAPACITY_EXCEEDED.
+    mutable tiny_overflow: [u64; 2];
+    assert_true(|reviewed_host|::validate_host_providers(
+        true,
+        |reviewed_host|::ROOT_ROLE_APPLICATION,
+        1u64,
+        @occurrences[..],
+        @wide_unique[..],
+        @mutable pkg_scratch[..],
+        @mutable tiny_overflow[..]
+    ).status == |reviewed_host|::PROVIDER_STATUS_CAPACITY_EXCEEDED);
 }
 
 public machine test_foreign_grant_package_refused()

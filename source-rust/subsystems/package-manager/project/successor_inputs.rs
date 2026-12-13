@@ -57,48 +57,96 @@ fn lookup_prepared_request(
         .map(|offset| offset + 1)
 }
 
-fn insert_unique_alias<'a>(
-    seen: &mut Vec<AliasRef<'a>>,
-    alias_ref: AliasRef<'a>,
-    name: &str,
-    settled: &[super::SettledSource],
-) -> bool {
-    let Some(&last) = seen.last() else {
-        seen.push(alias_ref);
-        return true;
-    };
-    let last_index = seen.len() - 1;
-    match last.as_str(settled).cmp(name) {
-        std::cmp::Ordering::Less => {
-            seen.push(alias_ref);
-            return true;
-        }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Greater => {}
-    }
-    if last_index == 0 {
-        seen.insert(0, alias_ref);
-        return true;
-    }
-    match seen[0].as_str(settled).cmp(name) {
-        std::cmp::Ordering::Greater => {
-            seen.insert(0, alias_ref);
-            return true;
-        }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Less => {}
-    }
-    if last_index == 1 {
-        seen.insert(1, alias_ref);
-        return true;
-    }
-    match seen[1..last_index].binary_search_by(|existing| existing.as_str(settled).cmp(name)) {
-        Ok(_) => false,
-        Err(offset) => {
-            seen.insert(offset + 1, alias_ref);
-            true
+const UNIQUE_ALIAS_INLINE_LIMIT: usize = 16;
+
+struct UniqueAliasSet<'a> {
+    entries: Vec<(u64, AliasRef<'a>)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl<'a> UniqueAliasSet<'a> {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: None,
         }
     }
+
+    fn insert(
+        &mut self,
+        alias_ref: AliasRef<'a>,
+        name: &str,
+        settled: &[super::SettledSource],
+    ) -> bool {
+        let name_hash = hash_alias_name(name);
+        if self.slots.is_none() {
+            if self.entries.iter().any(|&(entry_hash, existing)| {
+                entry_hash == name_hash && existing.as_str(settled) == name
+            }) {
+                return false;
+            }
+            if self.entries.len() < UNIQUE_ALIAS_INLINE_LIMIT {
+                self.entries.push((name_hash, alias_ref));
+                return true;
+            }
+            self.rebuild_slots(64);
+        } else if (self.entries.len() + 1) * 4
+            >= self.slots.as_ref().map_or(0, |table| table.len()) * 3
+        {
+            let next_capacity = self.slots.as_ref().map_or(64, |table| table.len() * 2);
+            self.rebuild_slots(next_capacity);
+        }
+
+        let slots = self
+            .slots
+            .as_mut()
+            .expect("open-addressed alias table initialized");
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (name_hash as usize) & slot_mask;
+        loop {
+            match slots[slot_position] {
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((name_hash, alias_ref));
+                    slots[slot_position] = Some(entry_index);
+                    return true;
+                }
+                Some(existing_index) => {
+                    let (existing_hash, existing_ref) = self.entries[existing_index];
+                    if existing_hash == name_hash && existing_ref.as_str(settled) == name {
+                        return false;
+                    }
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_capacity: usize) {
+        let mut slots = vec![None; slot_capacity].into_boxed_slice();
+        let slot_mask = slot_capacity - 1;
+        for (entry_index, &(entry_hash, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (entry_hash as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
+
+#[inline]
+fn hash_alias_name(name: &str) -> u64 {
+    let mut state = 0xcbf29ce484222325u64;
+    for &byte in name.as_bytes() {
+        state ^= u64::from(byte);
+        state = state.wrapping_mul(0x100000001b3);
+    }
+    state ^= state >> 33;
+    state = state.wrapping_mul(0xff51afd7ed558ccd);
+    state ^= state >> 33;
+    state
 }
 
 /// Keep the acquisition made at this exact registration. Another Git selector
@@ -140,7 +188,8 @@ impl SourceHost<'_, '_> {
         };
         let mut libraries = Vec::new();
         let mut ordinals = [0usize; 2];
-        let mut seen_aliases: [Vec<AliasRef<'_>>; 2] = [Vec::new(), Vec::new()];
+        let mut seen_aliases: [UniqueAliasSet<'_>; 2] =
+            [UniqueAliasSet::new(), UniqueAliasSet::new()];
         let mut issued_count = 0;
         for issued in returned.requests() {
             let BuildRequest::Dependency {
@@ -162,12 +211,7 @@ impl SourceHost<'_, '_> {
                 None => AliasRef::Settled(index),
             };
             let name = alias_ref.as_str(&services.host.settled);
-            if !insert_unique_alias(
-                &mut seen_aliases[purpose_slot],
-                alias_ref,
-                name,
-                &services.host.settled,
-            ) {
+            if !seen_aliases[purpose_slot].insert(alias_ref, name, &services.host.settled) {
                 return Err(format!(
                     "duplicate {} dependency alias `{name}` in staged Build",
                     purpose.name()
@@ -220,5 +264,26 @@ impl SourceHost<'_, '_> {
             }
         }
         Ok((libraries, inputs))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AliasRef, UniqueAliasSet};
+
+    #[test]
+    fn unique_alias_set_rehashes_and_rejects_duplicates() {
+        let names: Vec<String> = (0..64)
+            .map(|alias_index| format!("dep_{alias_index:03}"))
+            .collect();
+        let mut seen_aliases = UniqueAliasSet::new();
+        for name in names.iter().rev() {
+            assert!(seen_aliases.insert(AliasRef::Explicit(name.as_str()), name.as_str(), &[]));
+        }
+        assert!(seen_aliases.slots.is_some());
+        for duplicate_index in [0, 15, 16, 31, 48, 63] {
+            let duplicate_name = names[duplicate_index].as_str();
+            assert!(!seen_aliases.insert(AliasRef::Explicit(duplicate_name), duplicate_name, &[]));
+        }
     }
 }
