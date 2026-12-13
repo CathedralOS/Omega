@@ -1,0 +1,3 @@
+machine ready(n: u8) -> bool { n == 42 }
+
+machine main() -> u8 { let flag: bool = ready(42); transition flag { true -> 42, _ -> 0 } }

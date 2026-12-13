@@ -1,0 +1,3 @@
+machine empty() {}
+
+machine main() -> u8 { let flag: bool = empty(); 42 }

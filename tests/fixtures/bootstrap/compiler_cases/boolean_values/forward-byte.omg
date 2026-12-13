@@ -1,0 +1,3 @@
+machine main() -> u8 { let flag: bool = ready(); 42 }
+
+machine ready() -> u8 { 1 }
