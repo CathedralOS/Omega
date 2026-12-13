@@ -1368,3 +1368,95 @@ public machine soundness_case_payload_backing_loan(
         }
     );
 }
+
+public machine soundness_recast_projected_alignment_and_endpoints(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let aligned_dynamic: bool = |drv|::check_source(
+        "data Word [copy] { v: u64; } data AlignedBuf [copy] { pad: u64; bytes: [u8; 32]; } machine read_word(buf: @AlignedBuf, index: u32) -> u64 requires index < 3u32 { let off: u32 = index * 8u32; let word: @Word = @buf.bytes[(off as u64)..((off + 8u32) as u64)] as @Word; word.v }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let unaligned_field: bool = !|drv|::check_source(
+        "data Word [copy] { v: u64; } data UnalignedBuf [copy] { tag: u8; bytes: [u8; 32]; pad: u64; } machine read_word(buf: @UnalignedBuf, index: u32) -> u64 requires index < 3u32 { let off: u32 = index * 8u32; let word: @Word = @buf.bytes[(off as u64)..((off + 8u32) as u64)] as @Word; word.v }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_RECAST_GEOMETRY;
+    let slice_field_in_aligned_record: bool = !|drv|::check_source(
+        "data Word [copy] { v: u64; } data AlignedBuf [copy] { pad: u64; bytes: [u8; 32]; } machine read_word(buf: @AlignedBuf) -> u64 { let sub: @[u8] = @buf.bytes[1..17]; let word: @Word = @sub[0..8] as @Word; word.v }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_RECAST_GEOMETRY;
+    let unaligned_offset: bool = !|drv|::check_source(
+        "data Word [copy] { v: u64; } data AlignedBuf [copy] { pad: u64; bytes: [u8; 32]; } machine read_word(buf: @AlignedBuf, index: u32) -> u64 requires index < 3u32 { let off: u32 = index * 4u32; let word: @Word = @buf.bytes[(off as u64)..((off + 8u32) as u64)] as @Word; word.v }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_RECAST_GEOMETRY;
+    let short_window: bool = !|drv|::check_source(
+        "data Word [copy] { v: u64; } data AlignedBuf [copy] { pad: u64; bytes: [u8; 32]; } machine read_word(buf: @AlignedBuf, index: u32) -> u64 requires index < 3u32 { let off: u32 = index * 8u32; let word: @Word = @buf.bytes[(off as u64)..((off + 4u32) as u64)] as @Word; word.v }",
+        ts,
+        prog,
+        ir,
+        cs
+    ) && ir.ok && cs.err_kind == |cst|::CHK_RECAST_GEOMETRY;
+    require_zero(
+        match aligned_dynamic && unaligned_field && slice_field_in_aligned_record && unaligned_offset && short_window {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}
+
+public machine soundness_shared_slice_origin_and_scalar_args(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies SoundnessTests::run
+    crashes? Trap
+    terminates?
+{
+    let shared_slice_ok: bool = |drv|::check_source(
+        "data ViewHolder<'a> { bytes: @'a [u8]; } machine get_bytes<'a>(holder: @'a ViewHolder<'a>) -> @'a [u8] { holder.bytes } machine main() -> u64 { let buf: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let holder: ViewHolder = ViewHolder { bytes: @buf[..] }; let out: @[u8] = get_bytes(@holder); out.length }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let dangling_slice_rejected: bool = !|drv|::check_source(
+        "data ViewHolder<'a> { bytes: @'a [u8]; } machine get_local() -> @[u8] { let buf: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; let holder: ViewHolder = ViewHolder { bytes: @buf[..] }; holder.bytes }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    let scalar_bool_u64_ok: bool = |drv|::check_source(
+        "data Flagged [copy] { case Ready(value: u64); case Empty; } machine helper(flag: bool, n: u64) -> u64 { match flag { true -> n, false -> 0u64 } } machine touch(state: @mutable Flagged, flag: bool, n: u64) -> u64 { helper(flag, n) } machine main() -> u64 { mutable item: Flagged = Flagged::Ready { value: 7u64 }; let x: u64 = touch(@mutable item, true, 1u64); match item { Flagged::Ready { value } -> value, Flagged::Empty -> 0u64 } }",
+        ts,
+        prog,
+        ir,
+        cs
+    );
+    require_zero(
+        match shared_slice_ok && dangling_slice_rejected && scalar_bool_u64_ok {
+            true -> 0u64,
+            _ -> 1u64
+        }
+    );
+}
