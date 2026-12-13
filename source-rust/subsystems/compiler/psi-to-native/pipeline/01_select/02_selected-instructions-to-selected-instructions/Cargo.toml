@@ -9,6 +9,7 @@ path = "optimize_selected_instructions.rs"
 
 [features]
 dag-bytes = []
+pressure-order-research = []
 dag-profile = []
 region-lookback = []
 
