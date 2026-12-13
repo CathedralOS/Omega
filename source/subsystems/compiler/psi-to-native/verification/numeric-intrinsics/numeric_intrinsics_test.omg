@@ -506,3 +506,81 @@ machine test_sorted_admission_selection_and_schema_lookups()
     let dup_p_rows: [|sig|::PlanRowContract; 2] = [sorted_p_rows[1u64], sorted_p_rows[1u64]];
     require_true(!|sig|::boundary_contract_matches_selected_schema_sorted(|sig|::COMPLETION_NORMAL_RETURN, true, @dup_p_rows[..], @sorted_s_methods[..], 100u64));
 }
+
+machine test_realization_signature_matches_all_operations()
+    satisfies NumericIntrinsicsTests::run
+    crashes? Trap
+{
+    let f64_s: |sc|::ScalarTypeDesc = |cat|::scalar_float(|sc|::IEEE_FMT_BINARY64);
+    let f32_s: |sc|::ScalarTypeDesc = |cat|::scalar_float(|sc|::IEEE_FMT_BINARY32);
+    let bool_s: |sc|::ScalarTypeDesc = |cat|::scalar_bool();
+    let i32_s: |sc|::ScalarTypeDesc = |cat|::carrier_to_scalar(|cat|::CARRIER_I32);
+
+    let p1_f64: [|sc|::ScalarTypeDesc; 1] = [f64_s];
+    let p1_f32: [|sc|::ScalarTypeDesc; 1] = [f32_s];
+    let p1_i32: [|sc|::ScalarTypeDesc; 1] = [i32_s];
+    let p2_f64: [|sc|::ScalarTypeDesc; 2] = [f64_s, f64_s];
+    let p3_f64: [|sc|::ScalarTypeDesc; 3] = [f64_s, f64_s, f64_s];
+
+    mutable r: |cat|::NearestIeeeFloatArithmeticRealization = |cat|::empty_realization();
+    r.format = |sc|::IEEE_FMT_BINARY64;
+    r.carrier = |cat|::CARRIER_I32;
+
+    // Binary float -> float ops: ADD, SUBTRACT, MULTIPLY, DIVIDE, MINIMUM, MAXIMUM, DIRECTED_BINARY
+    r.operation = |cat|::OP_ADD;
+    require_true(|cat|::realization_signature_matches(r, @p2_f64[..], f64_s) && !|cat|::realization_signature_matches(r, @p1_f64[..], f64_s));
+    r.operation = |cat|::OP_SUBTRACT;
+    require_true(|cat|::realization_signature_matches(r, @p2_f64[..], f64_s));
+    r.operation = |cat|::OP_MULTIPLY;
+    require_true(|cat|::realization_signature_matches(r, @p2_f64[..], f64_s));
+    r.operation = |cat|::OP_DIVIDE;
+    require_true(|cat|::realization_signature_matches(r, @p2_f64[..], f64_s));
+    r.operation = |cat|::OP_MINIMUM;
+    require_true(|cat|::realization_signature_matches(r, @p2_f64[..], f64_s));
+    r.operation = |cat|::OP_MAXIMUM;
+    require_true(|cat|::realization_signature_matches(r, @p2_f64[..], f64_s));
+    r.operation = |cat|::OP_DIRECTED_BINARY;
+    require_true(|cat|::realization_signature_matches(r, @p2_f64[..], f64_s));
+
+    // Compare: (f64, f64) -> bool
+    r.operation = |cat|::OP_COMPARE;
+    require_true(|cat|::realization_signature_matches(r, @p2_f64[..], bool_s) && !|cat|::realization_signature_matches(r, @p2_f64[..], f64_s));
+
+    // Unary float -> float ops: SQUARE_ROOT, DIRECTED_SQUARE_ROOT, NEGATE
+    r.operation = |cat|::OP_SQUARE_ROOT;
+    require_true(|cat|::realization_signature_matches(r, @p1_f64[..], f64_s));
+    r.operation = |cat|::OP_DIRECTED_SQUARE_ROOT;
+    require_true(|cat|::realization_signature_matches(r, @p1_f64[..], f64_s));
+    r.operation = |cat|::OP_NEGATE;
+    require_true(|cat|::realization_signature_matches(r, @p1_f64[..], f64_s));
+
+    // Unary float -> bool predicates: IS_NAN, IS_INFINITE, IS_FINITE, IS_NORMAL, IS_SUBNORMAL
+    r.operation = |cat|::OP_IS_NAN;
+    require_true(|cat|::realization_signature_matches(r, @p1_f64[..], bool_s));
+    r.operation = |cat|::OP_IS_INFINITE;
+    require_true(|cat|::realization_signature_matches(r, @p1_f64[..], bool_s));
+    r.operation = |cat|::OP_IS_FINITE;
+    require_true(|cat|::realization_signature_matches(r, @p1_f64[..], bool_s));
+    r.operation = |cat|::OP_IS_NORMAL;
+    require_true(|cat|::realization_signature_matches(r, @p1_f64[..], bool_s));
+    r.operation = |cat|::OP_IS_SUBNORMAL;
+    require_true(|cat|::realization_signature_matches(r, @p1_f64[..], bool_s));
+
+    // Ternary float -> float ops: FMA, MULTIPLY_THEN_ADD, DIRECTED_FMA
+    r.operation = |cat|::OP_FUSED_MULTIPLY_ADD;
+    require_true(|cat|::realization_signature_matches(r, @p3_f64[..], f64_s));
+    r.operation = |cat|::OP_MULTIPLY_THEN_ADD;
+    require_true(|cat|::realization_signature_matches(r, @p3_f64[..], f64_s));
+    r.operation = |cat|::OP_DIRECTED_FMA;
+    require_true(|cat|::realization_signature_matches(r, @p3_f64[..], f64_s));
+
+    // Conversions: CONVERT_FORMAT, FROM_INTEGER, TRUNCATE_TO_INTEGER, and CLASSIFY rejected as scalar
+    r.operation = |cat|::OP_CONVERT_FORMAT;
+    require_true(|cat|::realization_signature_matches(r, @p1_f32[..], f64_s) && !|cat|::realization_signature_matches(r, @p1_f64[..], f64_s));
+    r.operation = |cat|::OP_FROM_INTEGER;
+    require_true(|cat|::realization_signature_matches(r, @p1_i32[..], f64_s) && !|cat|::realization_signature_matches(r, @p1_f64[..], f64_s));
+    r.operation = |cat|::OP_TRUNCATE_TO_INTEGER;
+    require_true(|cat|::realization_signature_matches(r, @p1_f64[..], i32_s) && !|cat|::realization_signature_matches(r, @p1_i32[..], f64_s));
+    r.operation = |cat|::OP_CLASSIFY;
+    require_true(!|cat|::realization_signature_matches(r, @p1_f64[..], f64_s));
+}
