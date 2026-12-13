@@ -882,7 +882,22 @@ impl Projection {
     }
 
     fn from_storage_path(path: Vec<StructuralPathSegment>) -> Self {
-        let length = path
+        let mut projection = Self::storage_bound(&path);
+        if projection.exact {
+            projection.descriptor = DescriptorPrefix::Open(path.clone());
+        }
+        projection.address = Some(if path.is_empty() {
+            Vec::new()
+        } else {
+            vec![AddressStep::Path(path, None)]
+        });
+        projection
+    }
+
+    // A selector can bound the storage without determining its address.
+    // The caller supplies either a capture or a declared descriptor.
+    fn storage_bound(path: &[StructuralPathSegment]) -> Self {
+        let static_length = path
             .iter()
             .position(|segment| {
                 !matches!(
@@ -894,9 +909,9 @@ impl Projection {
                 )
             })
             .unwrap_or(path.len());
-        let bounded_length = length
+        let bounded_length = static_length
             + usize::from(matches!(
-                path.get(length),
+                path.get(static_length),
                 Some(
                     StructuralPathSegment::FixedRange { .. }
                         | StructuralPathSegment::RuntimeIndex { .. }
@@ -907,19 +922,11 @@ impl Projection {
             native_enclosing_storage: false,
             within_region_enclosing_storage: false,
             resident_extent_view: false,
-            descriptor: if length == path.len() {
-                DescriptorPrefix::Open(path.clone())
-            } else {
-                DescriptorPrefix::Unknown
-            },
+            descriptor: DescriptorPrefix::Unknown,
             path: path[..bounded_length].to_vec(),
-            exact: length == path.len(),
-            indirect: crate::crosses_unaliased_reference(&path),
-            address: Some(if path.is_empty() {
-                Vec::new()
-            } else {
-                vec![AddressStep::Path(path, None)]
-            }),
+            exact: static_length == path.len(),
+            indirect: static_length < path.len() && crate::crosses_unaliased_reference(path),
+            address: None,
             window: None,
             captured_at: None,
         }
@@ -953,10 +960,11 @@ impl Projection {
     /// The selected address within an admitted invocation's region is unknown,
     /// while the typed path named by the public header is retained in full.
     pub(crate) fn declared_reference_region(path: &[StructuralPathSegment]) -> Self {
-        let mut projection = Self::new(path);
-        projection.forget_address();
-        projection.descriptor = DescriptorPrefix::Closed(path.to_vec());
-        projection
+        Self {
+            descriptor: DescriptorPrefix::Closed(path.to_vec()),
+            exact: false,
+            ..Self::storage_bound(path)
+        }
     }
 
     pub(crate) fn declared_reference_path(&self) -> Option<&[StructuralPathSegment]> {
@@ -2503,6 +2511,71 @@ impl Projection {
             }
         }
         Some(steps)
+    }
+}
+
+#[test]
+fn declared_regions_retain_the_full_descriptor_without_a_captured_address() {
+    use semantic_vocabulary::{ObligationId, StructuralCaseId, StructuralTypeId};
+    use terminal_psi::StructuralPathSegment::{
+        AllElements, Case, Field, FixedIndex, FixedRange, Referent, RepresentationView,
+        RuntimeIndex,
+    };
+
+    let direct = [
+        Field(terminal_psi::TerminalIdentityIndex(1)),
+        Case(StructuralCaseId::new(1).unwrap()),
+        FixedIndex(3),
+        RepresentationView {
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            stored_scalar: None,
+        },
+    ];
+    let selectors = [
+        (FixedRange { start: 1, end: 4 }, true),
+        (
+            RuntimeIndex {
+                index: ValueId::new(1).unwrap(),
+                obligation: ObligationId::new(1).unwrap(),
+            },
+            true,
+        ),
+        (AllElements, false),
+        (Referent, false),
+    ];
+    for length in 0..=direct.len() {
+        let prefix = &direct[..length];
+        check(prefix, length, false, true);
+        for (selector, retained) in &selectors {
+            let mut path = prefix.to_vec();
+            path.push(selector.clone());
+            let bound = length + usize::from(*retained);
+            let indirect = length > 0 && *selector == Referent;
+            check(&path, bound, indirect, false);
+            path.push(FixedIndex(5));
+            check(&path, bound, indirect, false);
+            path.push(Referent);
+            check(&path, bound, true, false);
+        }
+    }
+
+    fn check(path: &[StructuralPathSegment], bound: usize, indirect: bool, exact: bool) {
+        let selected = Projection::new(path);
+        assert_eq!(selected.path, path[..bound]);
+        assert_eq!(selected.indirect, indirect);
+        assert_eq!(selected.exact, exact);
+        assert_eq!(selected.original_descriptor_path(), exact.then_some(path));
+        let mut declared = Projection::declared_reference_region(path);
+        assert_eq!(declared.path, path[..bound]);
+        assert_eq!(declared.indirect, indirect);
+        assert!(!declared.exact);
+        assert!(declared.captured_storage_path().is_none());
+        assert_eq!(
+            declared.original_descriptor_path(),
+            (bound == path.len() && !indirect).then_some(path)
+        );
+        declared.path.clear();
+        assert_eq!(declared.declared_reference_path(), Some(path));
     }
 }
 

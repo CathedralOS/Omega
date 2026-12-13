@@ -1,5 +1,5 @@
-// Storage path analysis mirrors storage_regions.rs. Foreign extents and
-// callback slots follow calling_storage.rs.
+// Storage path analysis mirrors storage_regions.rs and borrowed_storage.rs.
+// Foreign extents and callback slots follow calling_storage.rs.
 public const MAX_TYPES: u64 = 64u64;
 
 public data StorageStep [copy] {
@@ -23,6 +23,13 @@ public data StoragePath [copy] {
 public data WriteRegion [copy] {
     case Unavailable;
     case Ready(actual_count: u64, relative_count: u64);
+}
+
+// Both counts start at the same step of the immutable declaration.
+// A declared region carries no captured address, even for a direct path.
+public data DeclaredRegion [copy] {
+    case Unavailable;
+    case Ready(storage_count: u64, descriptor_count: u64, indirect: bool);
 }
 
 public const FSHAPE_LEAF: u32 = 0u32;
@@ -123,6 +130,44 @@ public machine projected_storage_region(
                 actual_count: caller.static_length,
                 relative_count: callee.static_length
             }
+    }
+}
+
+// A range or runtime selector bounds storage through the selector itself.
+// Keep the entire descriptor for forwarding and check later crossings.
+public machine declared_reference_region(
+    path: @[StorageStep]
+) -> DeclaredRegion {
+    scan(path, 0u64, 0u64, false, false)
+
+    machine scan(
+        path: @[StorageStep],
+        position: u64,
+        storage_count: u64,
+        bounded: bool,
+        indirect: bool
+    ) -> DeclaredRegion
+        requires storage_count <= position && position <= path.length
+        terminates by path.length - position
+    {
+        transition position == path.length {
+            true -> DeclaredRegion::Ready {
+                    storage_count: storage_count,
+                    descriptor_count: path.length,
+                    indirect: indirect
+                },
+            false -> {
+                let step: StorageStep = path[position];
+                let next: u64 = position + 1u64;
+                transition {
+                    step == StorageStep::Invalid -> DeclaredRegion::Unavailable,
+                    step == StorageStep::Referent -> scan(path, next, storage_count, true, indirect || position > 0u64),
+                    bounded || step == StorageStep::AllElements -> scan(path, next, storage_count, true, indirect),
+                    step == StorageStep::FixedRange || step == StorageStep::RuntimeIndex -> scan(path, next, next, true, indirect),
+                    _ -> scan(path, next, next, false, indirect)
+                }
+            }
+        }
     }
 }
 
