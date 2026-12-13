@@ -1,13 +1,14 @@
 /*
     1:1 Omega port of `terminal_flow.rs`:
-    `BlockLookup` (linear <= 8 with duplicate detection, zero-alloc dense 1..=N,
-    and sorted flat pairs with neighbor duplicate rejection), `RowPurpose`, and
+    `BlockLookup` (short scans, direct offsets, borrowed ordered rows,
+    and sorted pairs for unordered or repeated IDs), `RowPurpose`, and
     machine privacy flags (`typed_memory` & `no_native_write_reach`).
 */
 
 public const LOOKUP_MODE_LINEAR: u32 = 0u32;
 public const LOOKUP_MODE_DENSE: u32 = 1u32;
 public const LOOKUP_MODE_SORTED: u32 = 2u32;
+public const LOOKUP_MODE_ORDERED: u32 = 3u32;
 
 public const PURPOSE_ANALYSIS: u32 = 0u32;
 public const PURPOSE_WRITE_FRAME: u32 = 1u32;
@@ -52,34 +53,31 @@ public machine derive_row_purpose(
     }
 }
 
-machine check_dense_block_ids_loop(
-    block_ids: @[u64],
-    base_block_id: u64,
-    block_index: u64
-) -> bool
-    requires block_index <= block_ids.length
-    terminates by block_ids.length - block_index
-{
-    match block_index < block_ids.length {
-        false -> true,
-        true ->
-            match block_ids[block_index] >= base_block_id && block_ids[block_index] - base_block_id == block_index {
-                true -> check_dense_block_ids_loop(block_ids, base_block_id, block_index + 1u64),
-                false -> false
-            }
-    }
-}
-
 public machine classify_block_lookup_mode(
     block_ids: @[u64]
 ) -> u32 {
-    match block_ids.length <= 8u64 {
+    transition block_ids.length <= 8u64 {
         true -> LOOKUP_MODE_LINEAR,
-        false ->
-            match check_dense_block_ids_loop(block_ids, block_ids[0u64], 0u64) {
-                true -> LOOKUP_MODE_DENSE,
-                false -> LOOKUP_MODE_SORTED
+        false -> classify_order(block_ids, 1u64, true)
+    }
+
+    machine classify_order(
+        block_ids: @[u64],
+        position: u64,
+        dense: bool
+    ) -> u32
+        requires position > 0u64 && position <= block_ids.length
+        terminates by block_ids.length - position
+    {
+        transition {
+            position == block_ids.length && dense -> LOOKUP_MODE_DENSE,
+            position == block_ids.length -> LOOKUP_MODE_ORDERED,
+            block_ids[position] <= block_ids[position - 1u64] -> LOOKUP_MODE_SORTED,
+            _ -> {
+                let gap: u64 = block_ids[position] - block_ids[position - 1u64];
+                classify_order(block_ids, position + 1u64, dense && gap == 1u64)
             }
+        }
     }
 }
 
@@ -107,39 +105,48 @@ machine linear_unique_block_loop(
     }
 }
 
-machine sorted_binary_search_loop(
+// The mode is computed once for the same block rows. Only unordered
+// or repeated IDs need the caller's sorted pairs.
+machine search_blocks(
+    block_ids: @[u64],
     sorted_pairs: @[BlockIndexPair],
-    target_block_id: u64,
-    low_index: u64,
-    high_index: u64
-) -> u64
-    requires low_index <= high_index
-    requires high_index <= sorted_pairs.length
-    ensures result <= sorted_pairs.length
-    terminates by high_index - low_index
+    ordered: bool,
+    target: u64,
+    start: u64,
+    span: u64
+) -> BlockLookupResult
+    requires start <= block_ids.length && span <= block_ids.length - start
+    requires ordered || sorted_pairs.length == block_ids.length
+    terminates by span
 {
-    match low_index == high_index {
-        true -> sorted_pairs.length,
+    transition span == 0u64 {
+        true -> BlockLookupResult { .. },
         false -> {
-            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
-            let candidate_id: u64 = sorted_pairs[middle_index].block_id;
-            match candidate_id == target_block_id {
-                true -> middle_index,
-                false ->
-                    match candidate_id < target_block_id {
-                        true -> {
-                            let next_low_index: u64 = middle_index + 1u64;
-                            match high_index - next_low_index < high_index - low_index {
-                                true -> sorted_binary_search_loop(sorted_pairs, target_block_id, next_low_index, high_index),
-                                false -> sorted_pairs.length
+            let half: u64 = span / 2u64;
+            let remaining: u64 = span - half;
+            transition half < span && half <= block_ids.length - start && remaining > 0u64 {
+                false -> BlockLookupResult { .. },
+                true -> {
+                    let middle: u64 = start + half;
+                    let candidate: u64 = match ordered {
+                        true -> block_ids[middle],
+                        false -> sorted_pairs[middle].block_id
+                    };
+                    transition {
+                        candidate < target -> search_blocks(block_ids, sorted_pairs, ordered, target, middle + 1u64, remaining - 1u64),
+                        candidate > target -> search_blocks(block_ids, sorted_pairs, ordered, target, start, half),
+                        ordered -> BlockLookupResult { found: true, slot_index: middle },
+                        middle > 0u64 && sorted_pairs[middle - 1u64].block_id == target -> BlockLookupResult { .. },
+                        middle + 1u64 < sorted_pairs.length && sorted_pairs[middle + 1u64].block_id == target -> BlockLookupResult { .. },
+                        _ -> {
+                            let slot: u64 = sorted_pairs[middle].slot_index;
+                            transition slot < block_ids.length && block_ids[slot] == target {
+                                true -> BlockLookupResult { found: true, slot_index: slot },
+                                false -> BlockLookupResult { .. }
                             }
-                        },
-                        false ->
-                            match middle_index - low_index < high_index - low_index {
-                                true -> sorted_binary_search_loop(sorted_pairs, target_block_id, low_index, middle_index),
-                                false -> sorted_pairs.length
-                            }
+                        }
                     }
+                }
             }
         }
     }
@@ -151,47 +158,25 @@ public machine lookup_unique_block(
     sorted_pairs: @[BlockIndexPair],
     target_block_id: u64
 ) -> BlockLookupResult {
-    match lookup_mode == LOOKUP_MODE_LINEAR {
-        true -> linear_unique_block_loop(block_ids, target_block_id, 0u64, false, 0u64),
-        false ->
-            match lookup_mode == LOOKUP_MODE_DENSE {
-                true ->
-                    match block_ids.length == 0u64 {
-                        true -> BlockLookupResult { found: false, slot_index: 0u64 },
-                        false -> {
-                            let base_block_id: u64 = block_ids[0u64];
-                            match target_block_id >= base_block_id && target_block_id - base_block_id < block_ids.length {
-                                true -> BlockLookupResult { found: true, slot_index: target_block_id - base_block_id },
-                                false -> BlockLookupResult { found: false, slot_index: 0u64 }
-                            }
-                        }
-                    },
-                false ->
-                    match sorted_pairs.length == 0u64 {
-                        true -> BlockLookupResult { found: false, slot_index: 0u64 },
-                        false ->
-                            match target_block_id < sorted_pairs[0u64].block_id || target_block_id > sorted_pairs[sorted_pairs.length - 1u64].block_id {
-                                true -> BlockLookupResult { found: false, slot_index: 0u64 },
-                                false -> {
-                                    let found_position: u64 = sorted_binary_search_loop(sorted_pairs, target_block_id, 0u64, sorted_pairs.length);
-                                    match found_position < sorted_pairs.length {
-                                        false -> BlockLookupResult { found: false, slot_index: 0u64 },
-                                        true -> {
-                                            let duplicate_left: bool = found_position > 0u64 && sorted_pairs[found_position - 1u64].block_id == target_block_id;
-                                            let duplicate_right: bool = found_position + 1u64 < sorted_pairs.length && sorted_pairs[found_position + 1u64].block_id == target_block_id;
-                                            match duplicate_left || duplicate_right {
-                                                true -> BlockLookupResult { found: false, slot_index: 0u64 },
-                                                false -> BlockLookupResult {
-                                                        found: true,
-                                                        slot_index: sorted_pairs[found_position].slot_index
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+    transition {
+        target_block_id == 0u64 || block_ids.length == 0u64 -> BlockLookupResult { .. },
+        lookup_mode == LOOKUP_MODE_LINEAR -> linear_unique_block_loop(block_ids, target_block_id, 0u64, false, 0u64),
+        lookup_mode == LOOKUP_MODE_DENSE -> {
+            transition target_block_id >= block_ids[0u64] {
+                false -> BlockLookupResult { .. },
+                true -> {
+                    let slot: u64 = target_block_id - block_ids[0u64];
+                    transition slot < block_ids.length && block_ids[slot] == target_block_id {
+                        true -> BlockLookupResult { found: true, slot_index: slot },
+                        false -> BlockLookupResult { .. }
                     }
+                }
             }
+        },
+        lookup_mode == LOOKUP_MODE_ORDERED -> search_blocks(block_ids, sorted_pairs, true, target_block_id, 0u64, block_ids.length),
+        lookup_mode == LOOKUP_MODE_SORTED && sorted_pairs.length == block_ids.length ->
+            search_blocks(block_ids, sorted_pairs, false, target_block_id, 0u64, block_ids.length),
+        _ -> BlockLookupResult { .. }
     }
 }
 

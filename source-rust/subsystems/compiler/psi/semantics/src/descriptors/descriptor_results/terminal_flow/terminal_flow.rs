@@ -13,7 +13,8 @@ mod storage_and_writes;
 mod terminators;
 
 use super::*;
-use semantic_vocabulary::{ScalarTerm, StructuralFieldId};
+use semantic_vocabulary::{BlockId, ScalarTerm, StructuralFieldId};
+use terminal_psi::Block;
 
 pub(crate) use native_borrows::{
     CapturedBacking, captured_storage_source_indexed, residence_rules,
@@ -67,68 +68,107 @@ pub(crate) fn adapt(
     .ok_or(failure)
 }
 
-enum BlockLookup {
-    /// Small machines (<= 8 blocks): linear scan preserves duplicate detection with zero allocation.
-    Linear,
-    /// Contiguous `base..base+N` block IDs in slot order: O(1) direct index with zero heap allocation.
-    Dense(u64),
-    /// Sparse or reordered block IDs: sorted flat pairs; duplicates are detected via neighbors.
-    Sorted(Vec<(semantic_vocabulary::BlockId, usize)>),
+/// Descriptor flow and callback write refinement must agree on the
+/// unique block at a program position. Only unordered rows need an index.
+pub(crate) enum BlockLookup<'machine> {
+    Linear(&'machine [Block]),
+    Dense(&'machine [Block]),
+    Ordered(&'machine [Block]),
+    Sorted(Box<[&'machine Block]>),
 }
 
-impl BlockLookup {
-    fn new(blocks: &[terminal_psi::Block]) -> Self {
+impl<'machine> BlockLookup<'machine> {
+    pub(crate) fn new(blocks: &'machine [Block]) -> Self {
         if blocks.len() <= 8 {
-            return Self::Linear;
+            return Self::Linear(blocks);
         }
-        let base = blocks[0].id.get();
-        if base.checked_add((blocks.len() - 1) as u64).is_some()
-            && blocks
-                .iter()
-                .enumerate()
-                .all(|(index, block)| block.id.get() == base + index as u64)
-        {
-            return Self::Dense(base);
+        let mut dense = true;
+        for pair in blocks.windows(2) {
+            if pair[0].id >= pair[1].id {
+                let mut sorted: Box<[_]> = blocks.iter().collect();
+                sorted.sort_unstable_by_key(|block| block.id);
+                return Self::Sorted(sorted);
+            }
+            dense &= pair[1].id.get() - pair[0].id.get() == 1;
         }
-        let mut entries: Vec<(semantic_vocabulary::BlockId, usize)> = blocks
-            .iter()
-            .enumerate()
-            .map(|(index, block)| (block.id, index))
-            .collect();
-        if !entries.is_sorted_by_key(|&(id, _)| id) {
-            entries.sort_unstable_by_key(|&(id, _)| id);
+        if dense {
+            Self::Dense(blocks)
+        } else {
+            Self::Ordered(blocks)
         }
-        Self::Sorted(entries)
     }
 
-    fn unique<'a>(
-        &self,
-        blocks: &'a [terminal_psi::Block],
-        target: semantic_vocabulary::BlockId,
-    ) -> Option<&'a terminal_psi::Block> {
+    pub(crate) fn unique(&self, target: BlockId) -> Option<&'machine Block> {
         match self {
-            Self::Linear => exactly_one(blocks.iter(), |block| block.id == target),
-            Self::Dense(base) => {
-                let offset = target.get().checked_sub(*base)?;
-                let index = usize::try_from(offset).ok()?;
-                blocks.get(index)
+            Self::Linear(blocks) => exactly_one(blocks.iter(), |block| block.id == target),
+            Self::Dense(blocks) => {
+                let offset = target.get().checked_sub(blocks.first()?.id.get())?;
+                blocks.get(usize::try_from(offset).ok()?)
             }
-            Self::Sorted(entries) => {
-                let first = entries.first()?.0;
-                let last = entries.last()?.0;
-                if target < first || target > last {
-                    return None;
-                }
-                let pos = entries.binary_search_by_key(&target, |&(id, _)| id).ok()?;
-                if (pos > 0 && entries[pos - 1].0 == target)
-                    || (pos + 1 < entries.len() && entries[pos + 1].0 == target)
-                {
-                    return None;
-                }
-                blocks.get(entries[pos].1)
+            Self::Ordered(blocks) => {
+                let position = blocks
+                    .binary_search_by_key(&target, |block| block.id)
+                    .ok()?;
+                Some(&blocks[position])
+            }
+            Self::Sorted(blocks) => {
+                let position = blocks.partition_point(|block| block.id < target);
+                let block = *blocks.get(position)?;
+                (block.id == target
+                    && blocks
+                        .get(position + 1)
+                        .is_none_or(|next| next.id != target))
+                .then_some(block)
             }
         }
     }
+}
+
+#[test]
+fn block_lookup_borrows_ordered_rows_and_refuses_ambiguous_blocks() {
+    use semantic_vocabulary::EdgeId;
+    use terminal_psi::Terminator;
+
+    let identity = |number| BlockId::new(number).unwrap();
+    let mut blocks = std::array::from_fn::<_, 9, _>(|position| {
+        Block::plain(
+            identity(20 + position as u64),
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(1).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        )
+    });
+    let dense = BlockLookup::new(&blocks);
+    assert!(matches!(dense, BlockLookup::Dense(_)));
+    assert!(std::ptr::eq(
+        dense.unique(identity(28)).unwrap(),
+        &blocks[8]
+    ));
+    assert!(dense.unique(identity(19)).is_none());
+    blocks[8].id = identity(u64::MAX);
+    let ordered = BlockLookup::new(&blocks);
+    assert!(matches!(ordered, BlockLookup::Ordered(_)));
+    assert!(std::ptr::eq(
+        ordered.unique(identity(u64::MAX)).unwrap(),
+        &blocks[8]
+    ));
+    assert!(ordered.unique(identity(28)).is_none());
+    blocks.swap(0, 8);
+    blocks[2].id = identity(20);
+    let shuffled = BlockLookup::new(&blocks);
+    assert!(shuffled.unique(identity(20)).is_none());
+    assert!(std::ptr::eq(
+        shuffled.unique(identity(u64::MAX)).unwrap(),
+        &blocks[0]
+    ));
+    blocks[1].id = identity(20);
+    assert!(
+        BlockLookup::new(&blocks[..8])
+            .unique(identity(20))
+            .is_none()
+    );
 }
 
 struct FlowAdapter<'a> {
@@ -142,7 +182,7 @@ struct FlowAdapter<'a> {
     generic_calls: super::GenericCallInputs<'a>,
     zeroed_cases: &'a crate::module_analyses::ZeroedCases<'a>,
     machine_slots: Option<&'a crate::module_analyses::MachineSlots>,
-    blocks_by_id: BlockLookup,
+    blocks_by_id: BlockLookup<'a>,
     scalar_expressions:
         std::cell::OnceCell<super::payload_predicates::TerminalScalarExpressions<'a>>,
     scalar_value_types: std::cell::OnceCell<super::scalar_contracts::MachineScalarValueTypes>,
@@ -168,7 +208,7 @@ impl<'a> FlowAdapter<'a> {
         &self,
         target: semantic_vocabulary::BlockId,
     ) -> Option<&'a terminal_psi::Block> {
-        self.blocks_by_id.unique(&self.machine.blocks, target)
+        self.blocks_by_id.unique(target)
     }
 
     fn scalar_expressions(&self) -> &super::payload_predicates::TerminalScalarExpressions<'a> {

@@ -267,33 +267,28 @@ public data OpenedCallbackArgSpec [copy] {
     concrete_shared_mut: u8;
 }
 
-machine eval_opened_args_loop(
-    args: @[OpenedCallbackArgSpec],
-    idx: u64,
+// Each checked mutable borrow adds exactly one write. Shared inputs
+// must be read-only and contribute no entries to the write list.
+machine count_opened_writes(
+    arguments: @[OpenedCallbackArgSpec],
+    position: u64,
     writes: u64
 ) -> FrameWriteSummary
-    requires idx <= args.length
-    requires writes <= idx
-    terminates by args.length - idx
+    requires position <= arguments.length
+    requires writes <= position
+    terminates by arguments.length - position
 {
-    match idx < args.length {
+    transition position < arguments.length {
         false -> FrameWriteSummary { ok: true, region_count: writes },
         true -> {
-            let a: OpenedCallbackArgSpec = args[idx];
-            match a.access {
-                1u8 -> {
-                    match a.concrete_is_numeric && a.concrete_shared_mut == SHARED_MUT_NONE {
-                        true -> eval_opened_args_loop(args, idx + 1u64, writes),
-                        false -> FrameWriteSummary { ok: false, region_count: 0u64 }
-                    }
-                },
-                2u8 -> {
-                    match !a.home_is_parameter && a.home_path_static && a.concrete_is_numeric {
-                        true -> eval_opened_args_loop(args, idx + 1u64, writes + 1u64),
-                        false -> FrameWriteSummary { ok: false, region_count: 0u64 }
-                    }
-                },
-                _ -> FrameWriteSummary { ok: false, region_count: 0u64 }
+            let argument: OpenedCallbackArgSpec = arguments[position];
+            transition {
+                !argument.concrete_is_numeric -> FrameWriteSummary { .. },
+                argument.access == ACCESS_SHARED_BORROW && argument.concrete_shared_mut == SHARED_MUT_NONE ->
+                    count_opened_writes(arguments, position + 1u64, writes),
+                argument.access == ACCESS_MUTABLE_BORROW && !argument.home_is_parameter && argument.home_path_static ->
+                    count_opened_writes(arguments, position + 1u64, writes + 1u64),
+                _ -> FrameWriteSummary { .. }
             }
         }
     }
@@ -308,10 +303,10 @@ public machine evaluate_local_opened_callback(
     homes_len: u64,
     args: @[OpenedCallbackArgSpec]
 ) -> FrameWriteSummary {
-    let header_ok: bool = contract_matches && closed_callback(contract_env) && scalar_arg_count == 0u64 && claim_transfer_count == 0u64 && args.length > 0u64
-        && homes_len == args.length;
-    match header_ok {
-        false -> FrameWriteSummary { ok: false, region_count: 0u64 },
-        true -> eval_opened_args_loop(args, 0u64, 0u64)
+    transition {
+        !contract_matches || !closed_callback(contract_env) -> FrameWriteSummary { .. },
+        scalar_arg_count != 0u64 || claim_transfer_count != 0u64 -> FrameWriteSummary { .. },
+        args.length == 0u64 || homes_len != args.length -> FrameWriteSummary { .. },
+        _ -> count_opened_writes(args, 0u64, 0u64)
     }
 }

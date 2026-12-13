@@ -28,6 +28,29 @@ machine require_true(
     }
 }
 
+public machine test_borrowed_block_rows()
+    satisfies PsiSemanticsDescriptorTerminalFlowTests::run
+    crashes? Trap
+{
+    let no_pairs: [|flow_core|::BlockIndexPair; 0] = [];
+    mutable blocks: [u64; 9] = [20u64, 21u64, 22u64, 23u64, 24u64, 25u64, 26u64, 27u64, 28u64];
+    let dense: u32 = |flow_core|::classify_block_lookup_mode(@blocks[..]);
+    require_true(dense == |flow_core|::LOOKUP_MODE_DENSE);
+    let last: |flow_core|::BlockLookupResult = |flow_core|::lookup_unique_block(dense, @blocks[..], @no_pairs[..], 28u64);
+    require_true(last.found && last.slot_index == 8u64);
+    require_true(!|flow_core|::lookup_unique_block(dense, @blocks[..], @no_pairs[..], 19u64).found);
+    blocks[8u64] = 18446744073709551615u64;
+    let ordered: u32 = |flow_core|::classify_block_lookup_mode(@blocks[..]);
+    require_true(ordered == |flow_core|::LOOKUP_MODE_ORDERED);
+    let sparse: |flow_core|::BlockLookupResult = |flow_core|::lookup_unique_block(ordered, @blocks[..], @no_pairs[..], 18446744073709551615u64);
+    require_true(sparse.found && sparse.slot_index == 8u64);
+    require_true(!|flow_core|::lookup_unique_block(ordered, @blocks[..], @no_pairs[..], 28u64).found);
+    blocks[8u64] = 27u64;
+    require_true(|flow_core|::classify_block_lookup_mode(@blocks[..]) == |flow_core|::LOOKUP_MODE_SORTED);
+    blocks[0u64] = 0u64;
+    require_true(!|flow_core|::lookup_unique_block(|flow_core|::LOOKUP_MODE_LINEAR, @blocks[..2u64], @no_pairs[..], 0u64).found)
+}
+
 public machine test_block_lookup_modes_duplicates_and_privacy_flags()
     satisfies PsiSemanticsDescriptorTerminalFlowTests::run
     crashes? Trap
@@ -63,7 +86,7 @@ public machine test_block_lookup_modes_duplicates_and_privacy_flags()
     // Sorted mode (sparse/reordered > 8 blocks) with neighbor duplicate rejection.
     let sparse_ids: [u64; 9] = [50u64, 10u64, 30u64, 20u64, 40u64, 60u64, 30u64, 80u64, 90u64];
     require_true(|flow_core|::classify_block_lookup_mode(@sparse_ids[..]) == |flow_core|::LOOKUP_MODE_SORTED);
-    let sorted_pairs: [|flow_core|::BlockIndexPair; 9] = [
+    mutable sorted_pairs: [|flow_core|::BlockIndexPair; 9] = [
         |flow_core|::BlockIndexPair { block_id: 10u64, slot_index: 1u64 },
         |flow_core|::BlockIndexPair { block_id: 20u64, slot_index: 3u64 },
         |flow_core|::BlockIndexPair { block_id: 30u64, slot_index: 2u64 },
@@ -82,6 +105,10 @@ public machine test_block_lookup_modes_duplicates_and_privacy_flags()
     );
     require_true(sorted_hit.found && sorted_hit.slot_index == 0u64);
     require_true(!|flow_core|::lookup_unique_block(|flow_core|::LOOKUP_MODE_SORTED, @sparse_ids[..], @sorted_pairs[..], 30u64).found);
+    require_true(!|flow_core|::lookup_unique_block(|flow_core|::LOOKUP_MODE_SORTED, @sparse_ids[..], @sorted_pairs[..8u64], 50u64).found);
+    require_true(!|flow_core|::lookup_unique_block(255u32, @sparse_ids[..], @sorted_pairs[..], 50u64).found);
+    sorted_pairs[5u64].slot_index = 1u64;
+    require_true(!|flow_core|::lookup_unique_block(|flow_core|::LOOKUP_MODE_SORTED, @sparse_ids[..], @sorted_pairs[..], 50u64).found);
 
     // Privacy flags: typed_memory and no_native_write_reach.
     let clean_ops: [|flow_core|::OperationPrivacySample; 2] = [
