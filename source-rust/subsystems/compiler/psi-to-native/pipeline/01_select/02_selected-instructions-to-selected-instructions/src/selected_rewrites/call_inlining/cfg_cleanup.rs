@@ -1529,71 +1529,93 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
     if !function.normalized_foreign_calls.is_empty() {
         return;
     }
-    let has_float_bit_xfer = function.blocks.iter().any(|block| {
-        block.instructions.iter().any(|inst| {
-            matches!(
-                inst.kind,
-                SelectedInstructionKind::Float32ToBits
-                    | SelectedInstructionKind::BitsToFloat32
-                    | SelectedInstructionKind::Float64ToBits
-                    | SelectedInstructionKind::BitsToFloat64
-            )
+    let is_float_bit_xfer = |kind: SelectedInstructionKind| {
+        matches!(
+            kind,
+            SelectedInstructionKind::Float32ToBits
+                | SelectedInstructionKind::BitsToFloat32
+                | SelectedInstructionKind::Float64ToBits
+                | SelectedInstructionKind::BitsToFloat64
+        )
+    };
+    let mut candidate_blocks: Vec<usize> = function
+        .blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(block_index, block)| {
+            block
+                .instructions
+                .iter()
+                .any(|inst| is_float_bit_xfer(inst.kind))
+                .then_some(block_index)
         })
-    });
-    if !has_float_bit_xfer {
+        .collect();
+    if candidate_blocks.is_empty() {
         return;
     }
+    // Hoist loop-invariant `reg_class`, `origin_refs`, and initial `def_counts`
+    // (updated incrementally when dead transfers are deleted) outside the round loop.
     let mut def_counts: StampMap<usize> = StampMap::new();
     let mut reg_class: StampMap<RegisterClassId> = StampMap::new();
+    // `Some(v)` if all `InstructionScratch` vregs referencing an instruction equal `v`,
+    // `None` if two or more distinct scratch vregs reference that instruction.
+    let mut origin_refs: StampMap<Option<VirtualRegisterId>> = StampMap::new();
+    for reg in &function.virtual_registers {
+        reg_class.insert(reg.id.0, reg.class);
+        if matches!(
+            reg.origin,
+            VirtualRegisterOrigin::EntryParameter { .. }
+                | VirtualRegisterOrigin::StructuralParameter { .. }
+                | VirtualRegisterOrigin::BlockParameter { .. }
+        ) {
+            *def_counts.get_or_insert_with(reg.id.0, || 0) += 1;
+        } else if let VirtualRegisterOrigin::InstructionScratch { instruction, .. } = reg.origin {
+            if let Some(slot) = origin_refs.get_mut(instruction.0) {
+                if slot.is_some_and(|existing| existing != reg.id) {
+                    *slot = None;
+                }
+            } else {
+                origin_refs.insert(instruction.0, Some(reg.id));
+            }
+        }
+    }
+    for block in &function.blocks {
+        for inst in block
+            .instructions
+            .iter()
+            .chain(std::iter::once(terminator_instruction(&block.terminator)))
+        {
+            for op in &inst.operands {
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                ) {
+                    *def_counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
+                }
+            }
+        }
+    }
+
     let mut aliases: StampMap<VirtualRegisterId> = StampMap::new();
     let mut f32_to_bits: StampMap<VirtualRegisterId> = StampMap::new();
     let mut bits_to_f32: StampMap<VirtualRegisterId> = StampMap::new();
     let mut f64_to_bits: StampMap<VirtualRegisterId> = StampMap::new();
     let mut bits_to_f64: StampMap<VirtualRegisterId> = StampMap::new();
     let mut used = StampSet::new();
-    // `Some(v)` if all `InstructionScratch` vregs referencing an instruction equal `v`,
-    // `None` if two or more distinct scratch vregs reference that instruction.
-    let mut origin_refs: StampMap<Option<VirtualRegisterId>> = StampMap::new();
     let mut settlement_blocks = StampSet::new();
     for s in &function.boundary_settlements {
         settlement_blocks.insert(s.block.0);
     }
     let mut deleted_insts = StampSet::new();
-    let mut referenced_vregs = StampSet::new();
+    let mut any_deleted_total = false;
     for _ in 0..16 {
-        def_counts.clear();
-        reg_class.clear();
-        for reg in &function.virtual_registers {
-            reg_class.insert(reg.id.0, reg.class);
-            if matches!(
-                reg.origin,
-                VirtualRegisterOrigin::EntryParameter { .. }
-                    | VirtualRegisterOrigin::StructuralParameter { .. }
-                    | VirtualRegisterOrigin::BlockParameter { .. }
-            ) {
-                *def_counts.get_or_insert_with(reg.id.0, || 0) += 1;
-            }
+        if candidate_blocks.is_empty() {
+            break;
         }
-        for block in &function.blocks {
-            for inst in block
-                .instructions
-                .iter()
-                .chain(std::iter::once(terminator_instruction(&block.terminator)))
-            {
-                for op in &inst.operands {
-                    if matches!(
-                        op.access,
-                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                    ) {
-                        *def_counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
-                    }
-                }
-            }
-        }
-
         aliases.clear();
         let mut any_alias = false;
-        for block in &function.blocks {
+        for &block_index in &candidate_blocks {
+            let block = &function.blocks[block_index];
             f32_to_bits.clear();
             bits_to_f32.clear();
             f64_to_bits.clear();
@@ -1689,26 +1711,43 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
             v
         };
 
+        // Fused pass: rewrite `Use` operands through `aliases` while collecting
+        // post-rewrite `used` virtual registers in a single walk of the CFG.
+        used.clear();
         let mut changed = false;
         for block in &mut function.blocks {
             for inst in &mut block.instructions {
                 for op in &mut inst.operands {
-                    if op.access == RegisterOperandAccess::Use {
+                    match op.access {
+                        RegisterOperandAccess::Use => {
+                            let r = resolve(op.virtual_register);
+                            if r != op.virtual_register {
+                                op.virtual_register = r;
+                                changed = true;
+                            }
+                            used.insert(op.virtual_register.0);
+                        }
+                        RegisterOperandAccess::UseDef => {
+                            used.insert(op.virtual_register.0);
+                        }
+                        RegisterOperandAccess::Def => {}
+                    }
+                }
+            }
+            for op in &mut terminator_instruction_mut(&mut block.terminator).operands {
+                match op.access {
+                    RegisterOperandAccess::Use => {
                         let r = resolve(op.virtual_register);
                         if r != op.virtual_register {
                             op.virtual_register = r;
                             changed = true;
                         }
+                        used.insert(op.virtual_register.0);
                     }
-                }
-            }
-            for op in &mut terminator_instruction_mut(&mut block.terminator).operands {
-                if op.access == RegisterOperandAccess::Use {
-                    let r = resolve(op.virtual_register);
-                    if r != op.virtual_register {
-                        op.virtual_register = r;
-                        changed = true;
+                    RegisterOperandAccess::UseDef => {
+                        used.insert(op.virtual_register.0);
                     }
+                    RegisterOperandAccess::Def => {}
                 }
             }
             for succ in terminator_successors_mut(&mut block.terminator) {
@@ -1721,68 +1760,28 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
                             *argument = r;
                             changed = true;
                         }
-                    }
-                }
-            }
-        }
-
-        used.clear();
-        for block in &function.blocks {
-            for inst in block
-                .instructions
-                .iter()
-                .chain(std::iter::once(terminator_instruction(&block.terminator)))
-            {
-                for op in &inst.operands {
-                    if matches!(
-                        op.access,
-                        RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                    ) {
-                        used.insert(op.virtual_register.0);
-                    }
-                }
-            }
-            for succ in terminator_successors(&block.terminator) {
-                for binding in &succ.bindings {
-                    if let SelectedValueTransport::Registers { argument, .. } = binding.transport {
                         used.insert(argument.0);
                     }
                 }
             }
         }
 
-        origin_refs.clear();
-        for reg in &function.virtual_registers {
-            if let VirtualRegisterOrigin::InstructionScratch { instruction, .. } = reg.origin {
-                if let Some(slot) = origin_refs.get_mut(instruction.0) {
-                    if slot.is_some_and(|existing| existing != reg.id) {
-                        *slot = None;
-                    }
-                } else {
-                    origin_refs.insert(instruction.0, Some(reg.id));
-                }
-            }
-        }
-        deleted_insts.clear();
-        let mut any_deleted = false;
-        for block in &mut function.blocks {
+        candidate_blocks.retain(|&block_index| {
+            let block = &mut function.blocks[block_index];
             if settlement_blocks.contains(block.id.0) {
-                continue;
+                return true;
             }
+            let mut still_has_xfer = false;
             block.instructions.retain(|inst| {
+                let is_xfer = is_float_bit_xfer(inst.kind);
                 let dst = inst.operands.get(1).map(|o| o.virtual_register);
                 let origin_ok = dst.is_some_and(|d| {
                     origin_refs
                         .get(inst.id.0)
                         .is_none_or(|only| *only == Some(d))
                 });
-                let is_dead_xfer = matches!(
-                    inst.kind,
-                    SelectedInstructionKind::Float32ToBits
-                        | SelectedInstructionKind::BitsToFloat32
-                        | SelectedInstructionKind::Float64ToBits
-                        | SelectedInstructionKind::BitsToFloat64
-                ) && inst.operands.len() == 2
+                let is_dead_xfer = is_xfer
+                    && inst.operands.len() == 2
                     && inst.operands[0].fixed_view.is_none()
                     && inst.operands[1].fixed_view.is_none()
                     && origin_ok
@@ -1793,55 +1792,60 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
                         == 1
                     && !used.contains(inst.operands[1].virtual_register.0);
                 if is_dead_xfer {
+                    if let Some(count) = def_counts.get_mut(inst.operands[1].virtual_register.0) {
+                        *count = count.saturating_sub(1);
+                    }
                     deleted_insts.insert(inst.id.0);
-                    any_deleted = true;
+                    any_deleted_total = true;
                     changed = true;
                     false
                 } else {
+                    still_has_xfer |= is_xfer;
                     true
                 }
             });
-        }
-
-        if any_deleted {
-            referenced_vregs.clear();
-            for block in &function.blocks {
-                for inst in block
-                    .instructions
-                    .iter()
-                    .chain(std::iter::once(terminator_instruction(&block.terminator)))
-                {
-                    for op in &inst.operands {
-                        referenced_vregs.insert(op.virtual_register.0);
-                    }
-                }
-                for succ in terminator_successors(&block.terminator) {
-                    for binding in &succ.bindings {
-                        if let SelectedValueTransport::Registers {
-                            argument,
-                            parameter,
-                        } = binding.transport
-                        {
-                            referenced_vregs.insert(argument.0);
-                            referenced_vregs.insert(parameter.0);
-                        }
-                    }
-                }
-            }
-            function.virtual_registers.retain(|r| {
-                if referenced_vregs.contains(r.id.0) {
-                    return true;
-                }
-                !matches!(
-                    r.origin,
-                    VirtualRegisterOrigin::InstructionScratch { instruction, .. }
-                        if deleted_insts.contains(instruction.0)
-                )
-            });
-        }
+            still_has_xfer
+        });
 
         if !changed {
             break;
         }
+    }
+
+    if any_deleted_total {
+        let mut referenced_vregs = StampSet::new();
+        for block in &function.blocks {
+            for inst in block
+                .instructions
+                .iter()
+                .chain(std::iter::once(terminator_instruction(&block.terminator)))
+            {
+                for op in &inst.operands {
+                    referenced_vregs.insert(op.virtual_register.0);
+                }
+            }
+            for succ in terminator_successors(&block.terminator) {
+                for binding in &succ.bindings {
+                    if let SelectedValueTransport::Registers {
+                        argument,
+                        parameter,
+                    } = binding.transport
+                    {
+                        referenced_vregs.insert(argument.0);
+                        referenced_vregs.insert(parameter.0);
+                    }
+                }
+            }
+        }
+        function.virtual_registers.retain(|r| {
+            if referenced_vregs.contains(r.id.0) {
+                return true;
+            }
+            !matches!(
+                r.origin,
+                VirtualRegisterOrigin::InstructionScratch { instruction, .. }
+                    if deleted_insts.contains(instruction.0)
+            )
+        });
     }
 }

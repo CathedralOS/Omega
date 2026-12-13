@@ -790,3 +790,56 @@ public machine cancel_float_bit_roundtrips_block(
     );
     out
 }
+
+// Mirrors `cfg_cleanup.rs::cancel_float_bit_roundtrips` candidate-block filtering
+// and incremental `def_counts` updates when dead float-bit transfers are removed.
+public data RoundtripRetainOutcome [copy] {
+    deleted_count: u64;
+    still_has_xfer: bool;
+}
+
+public machine retain_roundtrip_block_and_decrement_defs(
+    insts: @[RoundtripInstRow; 16],
+    inst_count: u64,
+    in_settlement_block: bool,
+    def_counts: @mutable [u64; 32]
+) -> RoundtripRetainOutcome
+    requires inst_count <= MAX_INSTS
+{
+    match in_settlement_block {
+        true -> RoundtripRetainOutcome { deleted_count: 0u64, still_has_xfer: true },
+        false -> retain_step(insts, inst_count, 0u64, def_counts, 0u64, false)
+    }
+
+    machine retain_step(
+        insts: @[RoundtripInstRow; 16],
+        inst_count: u64,
+        inst_index: u64,
+        def_counts: @mutable [u64; 32],
+        deleted_count: u64,
+        still_has_xfer: bool
+    ) -> RoundtripRetainOutcome
+        requires inst_count <= MAX_INSTS
+        requires inst_index <= inst_count
+        requires deleted_count <= inst_index
+        terminates by inst_count - inst_index
+    {
+        match inst_index < inst_count {
+            false -> RoundtripRetainOutcome { deleted_count: deleted_count, still_has_xfer: still_has_xfer },
+            true -> {
+                let row: RoundtripInstRow = insts[inst_index];
+                let is_xfer: bool = is_float_bit_xfer_kind(row.kind);
+                let valid_dst: bool = row.dst_vreg < MAX_VREGS;
+                let is_dead_xfer: bool = is_xfer && valid_dst && !row.has_fixed_or_early_clobber && !row.has_distinct_other_scratch && def_counts[row.dst_vreg] == 1u64
+                    && !row.dst_used_after_rewrite;
+                match is_dead_xfer {
+                    true -> {
+                        def_counts[row.dst_vreg] = 0u64;
+                        retain_step(insts, inst_count, inst_index + 1u64, def_counts, deleted_count + 1u64, still_has_xfer)
+                    },
+                    false -> retain_step(insts, inst_count, inst_index + 1u64, def_counts, deleted_count, still_has_xfer || is_xfer)
+                }
+            }
+        }
+    }
+}

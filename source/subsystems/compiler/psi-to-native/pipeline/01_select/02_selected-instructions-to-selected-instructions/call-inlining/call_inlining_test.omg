@@ -415,6 +415,17 @@ public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
     // Settlement block preserves dead transfer instructions.
     let rt_settled: |cfg|::RoundtripBlockResult = |cfg|::cancel_float_bit_roundtrips_block(@insts, 3, @defs, @classes, true);
     require_true(rt_settled.alias_count == 1 && rt_settled.deleted_count == 0);
+
+    // Incremental retain + def_counts decrement removes both dead xfers and clears candidate block.
+    mutable inc_defs: [u64; 32] = defs;
+    let inc_out: |cfg|::RoundtripRetainOutcome = |cfg|::retain_roundtrip_block_and_decrement_defs(@insts, 3, false, @mutable inc_defs);
+    require_true(inc_out.deleted_count == 2 && !inc_out.still_has_xfer);
+    require_true(inc_defs[1] == 0 && inc_defs[3] == 0 && inc_defs[2] == 1);
+
+    // Settlement block keeps candidate block active without decrementing def_counts.
+    mutable settled_defs: [u64; 32] = defs;
+    let settled_out: |cfg|::RoundtripRetainOutcome = |cfg|::retain_roundtrip_block_and_decrement_defs(@insts, 3, true, @mutable settled_defs);
+    require_true(settled_out.deleted_count == 0 && settled_out.still_has_xfer && settled_defs[1] == 1);
 }
 
 public machine test_eligibility_incoming_slots_and_byte_literal_budget()
