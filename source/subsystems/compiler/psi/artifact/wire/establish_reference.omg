@@ -1,0 +1,161 @@
+// EstablishReference in block_wire/storage_operations.rs.
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/wire.omg;
+use structural_place_wire/structural_place_wire.omg as operands;
+use storage_operations/storage_operations.omg as storage;
+
+public data ReferenceStorageView [copy] {
+    byte_offset: u64;
+    has_scalar: bool;
+    stored_scalar: |places|::ScalarTypeWire;
+    has_window: bool;
+    window_end: u64;
+    window_obligation: u64;
+}
+
+public data EstablishReference [copy] {
+    source: |operands|::StructuralArgument;
+    has_storage: bool;
+    storage_view: ReferenceStorageView;
+}
+
+// Check incompatible forms before writing even the opcode. A byte window
+// carries an exclusive end and an obligation instead of a scalar type.
+machine validate_view(
+    view: @ReferenceStorageView
+) -> u8 {
+    transition {
+        view.has_window && view.has_scalar -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        view.byte_offset == 0 || (view.has_window && (view.window_end == 0 || view.window_obligation == 0)) -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        _ -> |codec|::CODEC_OK
+    }
+}
+
+machine encode_view(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    view: @ReferenceStorageView
+) -> u8 {
+    let form: u8 = match {
+        view.has_scalar -> |storage|::STORAGE_VIEW_SCALAR,
+        view.has_window -> |storage|::STORAGE_VIEW_WINDOW,
+        _ -> |storage|::STORAGE_VIEW_PLAIN
+    };
+    let offset: u8 = |wire|::write_id(writer, bytes, view.byte_offset);
+    let tag: u8 = match offset == |codec|::CODEC_OK {
+        true -> |wire|::write_u8(writer, bytes, form),
+        false -> offset
+    };
+    transition {
+        tag != |codec|::CODEC_OK -> tag,
+        view.has_scalar -> |places|::encode_scalar_type_wire(writer, bytes, view.stored_scalar),
+        view.has_window -> {
+            let end: u8 = |wire|::write_id(writer, bytes, view.window_end);
+            match end == |codec|::CODEC_OK {
+                false -> end,
+                true -> |wire|::write_id(writer, bytes, view.window_obligation)
+            }
+        },
+        _ -> |codec|::CODEC_OK
+    }
+}
+
+public machine encode_establish_reference(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    operation: @EstablishReference
+) -> u8 {
+    let valid: u8 = match operation.has_storage {
+        false -> |codec|::CODEC_OK,
+        true -> validate_view(@operation.storage_view)
+    };
+    match valid == |codec|::CODEC_OK {
+        false -> valid,
+        true -> {
+            let opcode: u8 = match operation.has_storage {
+                false -> |storage|::OP_ESTABLISH_REFERENCE,
+                true -> |storage|::OP_ESTABLISH_REFERENCE_WITH_STORAGE
+            };
+            let tag: u8 = |wire|::write_u8(writer, bytes, opcode);
+            let source: u8 = match tag == |codec|::CODEC_OK {
+                true -> |operands|::encode_structural_argument(writer, bytes, @operation.source),
+                false -> tag
+            };
+            match source == |codec|::CODEC_OK && operation.has_storage {
+                true -> encode_view(writer, bytes, @operation.storage_view),
+                false -> source
+            }
+        }
+    }
+}
+
+machine decode_view(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    view: @mutable ReferenceStorageView
+) -> u8 {
+    let offset: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    match offset.status == |codec|::CODEC_OK {
+        false -> offset.status,
+        true -> {
+            view.byte_offset = offset.value;
+            let form: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            transition {
+                form.status != |codec|::CODEC_OK -> form.status,
+                form.value == |storage|::STORAGE_VIEW_PLAIN -> |codec|::CODEC_OK,
+                form.value == |storage|::STORAGE_VIEW_SCALAR -> {
+                    let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
+                    view.has_scalar = true;
+                    view.stored_scalar = scalar.value;
+                    scalar.status
+                },
+                form.value == |storage|::STORAGE_VIEW_WINDOW -> {
+                    let end: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                    match end.status == |codec|::CODEC_OK {
+                        false -> end.status,
+                        true -> {
+                            let obligation: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                            view.has_window = true;
+                            view.window_end = end.value;
+                            view.window_obligation = obligation.value;
+                            obligation.status
+                        }
+                    }
+                },
+                _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+            }
+        }
+    }
+}
+
+// A truncated path, scalar or window must leave both caller outputs intact.
+public machine decode_establish_reference(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    operation: @mutable EstablishReference
+) -> u8 {
+    mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable cursor, bytes);
+    transition {
+        tag.status != |codec|::CODEC_OK -> tag.status,
+        tag.value != |storage|::OP_ESTABLISH_REFERENCE && tag.value != |storage|::OP_ESTABLISH_REFERENCE_WITH_STORAGE -> |codec|::CODEC_ERR_INVALID_TAG,
+        _ -> {
+            mutable decoded: EstablishReference;
+            decoded.has_storage = tag.value == |storage|::OP_ESTABLISH_REFERENCE_WITH_STORAGE;
+            let source: u8 = |operands|::decode_structural_argument(@mutable cursor, bytes, @mutable decoded.source);
+            let status: u8 = match source == |codec|::CODEC_OK && decoded.has_storage {
+                true -> decode_view(@mutable cursor, bytes, @mutable decoded.storage_view),
+                false -> source
+            };
+            match status == |codec|::CODEC_OK {
+                false -> status,
+                true -> {
+                    $operation = decoded;
+                    reader.offset = cursor.offset;
+                    |codec|::CODEC_OK
+                }
+            }
+        }
+    }
+}

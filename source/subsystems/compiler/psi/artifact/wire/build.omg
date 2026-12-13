@@ -12,6 +12,7 @@ use target_layouts_test.omg as tltest;
 use math_proof_slots_test.omg as mptest;
 use structural_stores_test.omg as store_tests;
 use element_view_reads_test.omg as view_read_tests;
+use establish_reference_test.omg as reference_tests;
 use provider_and_schema_catalog_test.omg as provider_schema_tests;
 use tail_application_catalog_test.omg as tail_catalog_tests;
 use proof_and_crash_catalog_test.omg as proof_crash_tests;
@@ -41,6 +42,7 @@ machine build(
     _ = builder.tests.group::<|mptest|::MathProofSlotsTests::run, |mptest|::with_math_proof_slots_bufs>();
     _ = builder.tests.group::<|store_tests|::StructuralStoreTests::run>();
     _ = builder.tests.group::<|view_read_tests|::ElementViewReadTests::run>();
+    _ = builder.tests.group::<|reference_tests|::EstablishReferenceTests::run>();
     _ = builder.tests.group::<|provider_schema_tests|::ProviderAndSchemaCatalogTests::run, |provider_schema_tests|::with_provider_and_schema_catalog_bufs>();
     _ = builder.tests.group::<|tail_catalog_tests|::TailApplicationCatalogTests::run>();
     _ = builder.tests.group::<|proof_crash_tests|::ProofAndCrashCatalogTests::run>();
