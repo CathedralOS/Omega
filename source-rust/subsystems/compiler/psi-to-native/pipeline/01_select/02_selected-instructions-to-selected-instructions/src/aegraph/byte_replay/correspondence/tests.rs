@@ -410,6 +410,94 @@ fn exact_proofs_require_the_same_token_and_subjects() {
 }
 
 #[test]
+fn equal_addends_do_not_authorize_discarding_a_second_proof() {
+    // The three Omega windows share an immediate, a copied literal, and
+    // two demanded sums. Check both the arithmetic and the proof inventory.
+    let evidence = |obligation, seed: u8| {
+        let digest = [seed; 32].map(|byte| byte.to_string()).join(",");
+        format!(
+            "obligation:ObligationId({obligation}),accepted_fact:AcceptedObligationFactIdentity([{digest}])"
+        )
+    };
+    let first = evidence(1, 53);
+    let second = evidence(2, 110);
+    let separate = "rewrite 11 8 0,0,0,1/,1,1 0,1 Add(_,_)~1@4,2,3;AddImm(_,65536)~1@7,2|Add(_,_)~1@4,2,3|input~0@0|Const(65536)~1@5;input~0@0";
+    let shared = "rewrite 11 7 0,0,1/,1,1 0,0 Add(_,_)~1@4,1,2;AddImm(_,65536)~1@7,1|input~0@0|Const(65536)~1@5;input~0@0";
+    for (producer, copied, base) in [(55, 119, 121), (17, 60, 62), (43, 102, 104)] {
+        let left = base + 1;
+        let right = base + 2;
+        let original = format!(
+            "0~ExactAddI64Immediate{{immediate:Unsigned(65536),{first}}}~{base}.0.Use,{left}.0.Def,~1~7~[]~[]~[]~;\
+             1~ExactAddI64{{{second}}}~{copied}.0.Use,{base}.0.Use,{right}.0.Def,~1~4~[]~[]~[]~;"
+        );
+        let addition = |id, token: &str, output| {
+            format!(
+                "{id}~ExactAddI64{{{token}}}~{base}.0.Use,{copied}.0.Use,{output}.0.Def,~0~4~[]~[]~[]~;"
+            )
+        };
+        let sum = addition(0, &first, left);
+        let pair = format!("{sum}{}", addition(1, &second, right));
+        let copied_sum = format!("{sum}1~CopyI64~{left}.0.Use,{right}.0.Def,~0~3~[]~[]~[]~;");
+        let verify = |rows: &str, graph, bits| {
+            let premises = super::Premises {
+                literals: vec![(copied, bits, producer)],
+                ..Default::default()
+            };
+            super::verify(
+                &format!("0![]!!{original}!{base},{copied},!{rows}"),
+                2,
+                graph,
+                &premises,
+                false,
+            )
+        };
+        assert_eq!(verify(&pair, separate, 65536), Ok([2, 2, 1]));
+        // Both outputs still agree, but the copy has no second accepted fact.
+        assert_eq!(verify(&copied_sum, shared, 65536), Ok([2, 1, 0]));
+        for changed in [
+            pair.replace(&second, &first),
+            pair.replace(&second, &evidence(2, 53)),
+            pair.replace(&second, &evidence(1, 110)),
+            pair.replace(&format!("{right}.0.Def"), &format!("{left}.0.Def")),
+        ] {
+            assert!(verify(&changed, separate, 65536).is_err());
+        }
+        assert!(verify(&pair, separate, 65535).is_err());
+        assert!(verify(&copied_sum, shared, 65535).is_err());
+        let wrong_copy = copied_sum.replace(&format!("{left}.0.Use"), &format!("{base}.0.Use"));
+        assert!(verify(&wrong_copy, shared, 65536).is_err());
+    }
+}
+
+#[test]
+fn equally_priced_negative_add_loses_the_subtraction_evidence() {
+    // The pressure frontier picked the first of two seven-byte spellings
+    // in thirteen Omega windows. Only the subtraction carries its proof.
+    let digest = [19u8; 32].map(|byte| byte.to_string()).join(",");
+    let token = format!(
+        "obligation:ObligationId(6),accepted_fact:AcceptedObligationFactIdentity([{digest}])"
+    );
+    let exact = format!("ExactSubtractI64Immediate{{immediate:Unsigned(1023),{token}}}");
+    let row = |kind: &str| format!("0~{kind}~1.0.Use,2.0.Def,~1~7~[]~[]~[]~;");
+    let graph = "rewrite 7 7 0,0/,0 0 AddImm(_,-1023)~1@7,1;SubImm(_,1023)~1@7,1|input~0@0";
+    let verify = |kind: &str| {
+        super::check_evidence(&format!("0![]!!{}!1,!{}", row(&exact), row(kind)), 1, graph)
+    };
+    assert_eq!(verify(&exact), Ok([1, 1, 0]));
+    assert_eq!(
+        verify("WrappingAddI64Immediate{offset:-1023}"),
+        Ok([1, 0, 0])
+    );
+    // Transplanting the same digest onto an addition does not authorize
+    // the new mathematical subject, even if the low word agrees.
+    let forged = format!("ExactAddI64Immediate{{immediate:Signed(-1023),{token}}}");
+    assert_eq!(
+        verify(&forged),
+        Err(Invalid("proof token or subjects differ"))
+    );
+}
+
+#[test]
 fn inventory_rejects_a_wrong_operand_operation_use_or_scratch_destination() {
     let registers = "0~3~u64~ActivationOwner~None~None~;1~3~u64~ActivationOwner~None~None~;2~3~u64~ActivationOwner~None~None~;";
     let witness = "3![]!!1~CopyI64~0.3.Use,1.3.Def,~1~3~[]~[]~[]~9,;!0,!1~CopyI64~0.3.Use,1.3.Def,~0~3~[]~[]~[]~9,;";
