@@ -2,6 +2,7 @@
 //! definitions before grouping, independently of graph construction or DP.
 //! Inputs and use counts are premises, not derived from the graph being tested.
 mod facts;
+mod groups;
 mod packed;
 #[cfg(test)]
 mod tests;
@@ -619,14 +620,28 @@ pub(crate) fn verify(
     premises: &Premises,
     use_parameter_ranges: bool,
 ) -> Check<[usize; 3]> {
-    verify_with_transfers(
+    let result = verify_with_transfers(
         witness,
         width,
         observation,
         premises,
         use_parameter_ranges,
-        &[],
-    )
+        None,
+    );
+    if !use_parameter_ranges
+        && result == Err(Invalid("distinct external operands"))
+        && let Some((bits, sources)) = groups::prove(witness, width, observation, premises)?
+    {
+        return verify_with_transfers(
+            witness,
+            width,
+            observation,
+            premises,
+            false,
+            Some((bits, &sources)),
+        );
+    }
+    result
 }
 
 fn verify_with_transfers(
@@ -635,7 +650,7 @@ fn verify_with_transfers(
     observation: &str,
     premises: &Premises,
     use_parameter_ranges: bool,
-    authorized_zeros: &[u32],
+    authorized: Option<(u64, &[u32])>,
 ) -> Check<[usize; 3]> {
     let fields = witness.split('!').collect::<Vec<_>>();
     let [class, live, constants, incoming, external, emitted] = fields.as_slice() else {
@@ -728,7 +743,7 @@ fn verify_with_transfers(
         }
     }
     for &(source, bits, producer) in &known {
-        if !(bits == 0 && authorized_zeros.contains(&source))
+        if !authorized.is_some_and(|(word, sources)| word == bits && sources.contains(&source))
             && known.iter().any(|&(other, value, origin)| {
                 other != source && value == bits && (producer.is_none() || origin != producer)
             })
