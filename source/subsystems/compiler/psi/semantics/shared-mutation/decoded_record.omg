@@ -40,33 +40,59 @@ data ResolvedVal [copy] {
     value: i64;
 }
 
-machine insert_field_sorted_step(
-    rows: @mutable [DecodedFieldRow],
-    pos: u64,
-    key: DecodedFieldRow
+machine is_strictly_ascending_fields(
+    rows: @[DecodedFieldRow],
+    row_count: u64,
+    row_index: u64
 ) -> bool
-    requires pos < rows.length
-    terminates by pos
+    requires row_count <= rows.length
+    requires row_index >= 1u64 && row_index <= row_count
+    terminates by row_count - row_index
 {
-    transition pos == 0u64 {
+    match row_index < row_count {
+        false -> true,
+        true ->
+            match rows[row_index - 1u64].field_id < rows[row_index].field_id {
+                true -> is_strictly_ascending_fields(rows, row_count, row_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine sift_down_field_row(
+    rows: @mutable [DecodedFieldRow],
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_count <= rows.length
+    requires root_index < heap_count
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            rows[0u64] = key;
-            true
-        },
-        false -> {
-            let prev: DecodedFieldRow = rows[pos - 1u64];
-            transition prev.field_id == key.field_id {
-                true -> false,
-                false -> {
-                    transition prev.field_id < key.field_id {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < rows.length {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
+                        true ->
+                            match rows[left_child].field_id < rows[right_child].field_id {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match rows[root_index].field_id < rows[best_child].field_id {
                         true -> {
-                            rows[pos] = key;
-                            true
+                            let saved: DecodedFieldRow = rows[root_index];
+                            rows[root_index] = rows[best_child];
+                            rows[best_child] = saved;
+                            sift_down_field_row(rows, heap_count, best_child, steps_remaining - 1u64)
                         },
-                        false -> {
-                            rows[pos] = prev;
-                            insert_field_sorted_step(rows, pos - 1u64, key)
-                        }
+                        false -> {}
                     }
                 }
             }
@@ -74,24 +100,62 @@ machine insert_field_sorted_step(
     }
 }
 
-machine sort_unique_fields_step(
+machine heapify_field_rows(
     rows: @mutable [DecodedFieldRow],
-    idx: u64,
-    len: u64
-) -> bool
-    requires idx <= len
-    requires len <= rows.length
-    terminates by len - idx
+    row_count: u64,
+    next_cursor: u64
+)
+    requires row_count <= rows.length
+    requires next_cursor <= row_count
+    terminates by next_cursor
 {
-    transition idx == len {
-        true -> true,
+    match next_cursor == 0u64 {
+        true -> {},
         false -> {
-            let key: DecodedFieldRow = rows[idx];
-            transition insert_field_sorted_step(rows, idx, key) {
-                false -> false,
-                true -> sort_unique_fields_step(rows, idx + 1u64, len)
-            }
+            let root_index: u64 = next_cursor - 1u64;
+            sift_down_field_row(rows, row_count, root_index, 64u64);
+            heapify_field_rows(rows, row_count, root_index)
         }
+    }
+}
+
+machine extract_field_rows(
+    rows: @mutable [DecodedFieldRow],
+    heap_count: u64
+)
+    requires heap_count <= rows.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let saved: DecodedFieldRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = saved;
+            sift_down_field_row(rows, last_index, 0u64, 64u64);
+            extract_field_rows(rows, last_index)
+        }
+    }
+}
+
+machine sort_unique_fields_heapsort(
+    rows: @mutable [DecodedFieldRow],
+    row_count: u64
+) -> bool
+    requires row_count <= rows.length
+{
+    match row_count <= 1u64 {
+        true -> true,
+        false ->
+            match is_strictly_ascending_fields(@rows[..], row_count, 1u64) {
+                true -> true,
+                false -> {
+                    heapify_field_rows(rows, row_count, row_count / 2u64);
+                    extract_field_rows(rows, row_count);
+                    is_strictly_ascending_fields(@rows[..], row_count, 1u64)
+                }
+            }
     }
 }
 
@@ -287,7 +351,7 @@ public machine check_decoded_record_requirements(
             transition rows_len <= 1u64 {
                 true -> eval_requirements_step(reqs, 0u64, reqs_len, rows, rows_len),
                 false -> {
-                    transition sort_unique_fields_step(rows, 1u64, rows_len) {
+                    transition sort_unique_fields_heapsort(rows, rows_len) {
                         false -> DECODED_UNSUPPORTED,
                         true -> eval_requirements_step(reqs, 0u64, reqs_len, rows, rows_len)
                     }
