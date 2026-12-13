@@ -99,8 +99,7 @@ machine copy_bytes_at(
     {
         transition i < src.length {
             true -> step(dst, base, src, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -312,8 +311,7 @@ machine sort_and_dedup_files(
     {
         transition i < n {
             true -> insert_one(list, n, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine insert_one(
@@ -770,17 +768,17 @@ machine collect_cli_path(
 
 machine collect_all_paths(
     av: @|cli_spec|::CliArgv,
-    mask: u32,
+    paths: @|cli_spec|::ArgumentList,
     list: @mutable FormatFileList
 ) -> bool
     blocks?
     reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     terminates?
 {
-    blocks? walk(av, mask, 0, list)
+    blocks? walk(av, paths, 0, list)
     machine walk(
         av: @|cli_spec|::CliArgv,
-        mask: u32,
+        paths: @|cli_spec|::ArgumentList,
         i: u64,
         list: @mutable FormatFileList
     ) -> bool
@@ -788,46 +786,12 @@ machine collect_all_paths(
         reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
         terminates?
     {
-        transition i < av.argc && i < 32 {
-            true -> blocks? step(av, mask, i, list),
-            _ -> true
-        }
-    }
-    machine step(
-        av: @|cli_spec|::CliArgv,
-        mask: u32,
-        i: u64,
-        list: @mutable FormatFileList
-    ) -> bool
-        requires i < 32
-        blocks?
-        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
-        terminates?
-    {
-        let bit: u32 = 1u32 << (i as u32);
-        transition (mask & bit) != 0 {
-            true -> blocks? take_arg(av, mask, i, list),
-            _ -> blocks? walk(av, mask, i + 1, list)
-        }
-    }
-    machine take_arg(
-        av: @|cli_spec|::CliArgv,
-        mask: u32,
-        i: u64,
-        list: @mutable FormatFileList
-    ) -> bool
-        requires i < 32
-        blocks?
-        reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
-        terminates?
-    {
-        let s: u64 = av.arg_start[i] as u64;
-        let l: u64 = av.arg_len[i] as u64;
-        transition s <= 2048 && l <= 2048 - s {
-            true -> {
-                let ok: bool = blocks? collect_cli_path(@av.buf[s..s + l], list);
-                transition ok {
-                    true -> blocks? walk(av, mask, i + 1, list),
+        transition {
+            i == paths.count -> true,
+            i < |cli_spec|::ARG_CAP -> {
+                let path: @[u8] = |cli_spec|::argv_slice(av, paths.positions[i] as u64);
+                transition path.length > 0 && blocks? collect_cli_path(path, list) {
+                    true -> blocks? walk(av, paths, i + 1, list),
                     _ -> false
                 }
             },
@@ -1116,7 +1080,7 @@ public machine os_handle_source_format(
     {
         mutable list: FormatFileList;
         reset_file_list(@mutable list);
-        let collected: bool = blocks? collect_all_paths(av, plan.source_format_paths_mask, @mutable list);
+        let collected: bool = blocks? collect_all_paths(av, @plan.source_format_paths, @mutable list);
         transition !collected {
             true -> 1,
             _ -> {

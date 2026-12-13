@@ -1763,7 +1763,7 @@ public machine os_exec_psi_module_with_host(
         let start: u64 = plan.batch_outputs_start as u64;
         let size: u64 = plan.batch_outputs_len as u64;
         transition {
-            size > 0 && start <= 2048 && size <= 2048 - start -> {
+            size > 0 && start <= |cli_spec|::ARG_BYTES && size <= |cli_spec|::ARG_BYTES - start -> {
                 let dir: @[u8] = @av.buf[start..start + size];
                 match blocks? |outputs|::write(dir, res, trap, @env) {
                     |outputs|::Publication::Recorded { complete } ->
@@ -1861,11 +1861,11 @@ public machine os_exec_psi_module_with_host(
         mutable in_buf: [u8; 4096];
         let bi_s: u64 = plan.batch_inputs_start as u64;
         let bi_l: u64 = plan.batch_inputs_len as u64;
-        let bi_e: u64 = match bi_s <= 2048 && bi_l <= 2048 - bi_s {
+        let bi_e: u64 = match bi_s <= |cli_spec|::ARG_BYTES && bi_l <= |cli_spec|::ARG_BYTES - bi_s {
             true -> bi_s + bi_l,
             _ -> 0
         };
-        transition bi_l > 0 && bi_s <= bi_e && bi_e <= 2048 {
+        transition bi_l > 0 && bi_s <= bi_e && bi_e <= |cli_spec|::ARG_BYTES {
             true -> blocks? read_inputs_file(path, av, plan, cfg, pm, @av.buf[bi_s..bi_e], @mutable in_buf[..]),
             _ -> blocks? exec_batch(path, av, plan, cfg, pm, "")
         }
@@ -1970,11 +1970,11 @@ public machine os_exec_psi_module_with_host(
         };
         let bo_s: u64 = plan.batch_outputs_start as u64;
         let bo_l: u64 = plan.batch_outputs_len as u64;
-        let bo_e: u64 = match bo_s <= 2048 && bo_l <= 2048 - bo_s {
+        let bo_e: u64 = match bo_s <= |cli_spec|::ARG_BYTES && bo_l <= |cli_spec|::ARG_BYTES - bo_s {
             true -> bo_s + bo_l,
             _ -> 0
         };
-        transition bo_l > 0 && bo_s <= bo_e && bo_e <= 2048 {
+        transition bo_l > 0 && bo_s <= bo_e && bo_e <= |cli_spec|::ARG_BYTES {
             true -> blocks? write_batch_tsvs(@av.buf[bo_s..bo_e], @tsv, brc),
             _ -> {
                 match tsv.results_len <= 2048 {

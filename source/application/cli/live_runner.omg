@@ -211,7 +211,7 @@ public machine read_os_argv(
         reaches |process_authority|::ProcessArguments
         terminates?
     {
-        transition index <= 32 && length <= bytes.length {
+        transition index <= |cli_spec|::ARG_CAP && length <= bytes.length {
             true -> append(av, bytes, index, length),
             _ -> false
         }
@@ -223,7 +223,7 @@ public machine read_os_argv(
         index: u64,
         length: u64
     ) -> bool
-        requires index <= 32, length <= bytes.length
+        requires index <= |cli_spec|::ARG_CAP, length <= bytes.length
         reaches |process_authority|::ProcessArguments
         terminates?
     {
@@ -932,7 +932,7 @@ machine dispatch_project(
         let len: u64 = plan.report_len as u64;
         transition {
             len == 0 -> true,
-            start <= 2048 && len <= 2048 - start -> {
+            start <= |cli_spec|::ARG_BYTES && len <= |cli_spec|::ARG_BYTES - start -> {
                 mutable report: |build_report|::Report;
                 let ok: bool = |build_report|::render(
                     input,
@@ -1055,7 +1055,7 @@ machine dispatch_project(
     {
         let ms: u64 = plan.inspect_machine_start as u64;
         let ml: u64 = plan.inspect_machine_len as u64;
-        let me: u64 = match ms <= 2048 && ml <= 2048 - ms {
+        let me: u64 = match ms <= |cli_spec|::ARG_BYTES && ml <= |cli_spec|::ARG_BYTES - ms {
             true -> ms + ml,
             _ -> 0
         };
@@ -1174,7 +1174,7 @@ machine dispatch_project(
                     publication
                 )
             },
-            plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && ml > 0 && ms <= me && me <= 2048 ->
+            plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && ml > 0 && ms <= me && me <= |cli_spec|::ARG_BYTES ->
                 blocks? |lr_pol|::os_handle_psi_inspect_machine_loaded(path, out_path, pool, @av.buf[ms..me], pol, ts, prog),
             _ -> 64
         }
@@ -1280,7 +1280,7 @@ public machine run_os_argv(
         true ->
             match {
                 plan.cmd == |cli_spec|::SCMD_SOURCE_FORMAT -> fail_usage(parse_rc as i32, "usage: omega source format [--check] [--] <path>..."),
-                !plan.run_tests && !plan.compare_tests && (plan.test_groups_mask | plan.test_tags_mask | plan.excluded_test_tags_mask) != 0u32 ->
+                !plan.run_tests && !plan.compare_tests && |cli_spec|::has_test_selectors(@plan) ->
                     fail_usage(parse_rc as i32, "--group, --tag and --exclude-tag require --tests or --compare-tests"),
                 _ ->
                     fail_usage(
@@ -1307,7 +1307,7 @@ public machine run_os_argv(
         ) -> bool
             terminates?
         {
-            transition s <= 2048 && l <= 2048 - s {
+            transition s <= |cli_spec|::ARG_BYTES && l <= |cli_spec|::ARG_BYTES - s {
                 true -> |lr_hlp|::slice_eq(@av.buf[s..s + l], "scan"),
                 _ -> false
             }
@@ -1363,11 +1363,11 @@ public machine run_os_argv(
     {
         let in_s: u64 = plan.input_start as u64;
         let in_l: u64 = plan.input_len as u64;
-        let in_e: u64 = match in_s <= 2048 && in_l <= 2048 - in_s {
+        let in_e: u64 = match in_s <= |cli_spec|::ARG_BYTES && in_l <= |cli_spec|::ARG_BYTES - in_s {
             true -> in_s + in_l,
             _ -> 0
         };
-        transition in_l > 0 && in_s <= in_e && in_e <= 2048 {
+        transition in_l > 0 && in_s <= in_e && in_e <= |cli_spec|::ARG_BYTES {
             true -> blocks? finish(blocks? os_exec_with_file(av, plan, @av.buf[in_s..in_e], "")),
             _ -> fail_usage(64, "usage: omega batch-check <manifest.txt> | omega scan-list <manifest.txt>")
         }
@@ -1385,12 +1385,12 @@ public machine run_os_argv(
     {
         let art_s: u64 = plan.inspect_artifact_start as u64;
         let art_l: u64 = plan.inspect_artifact_len as u64;
-        let art_e: u64 = match art_s <= 2048 && art_l <= 2048 - art_s {
+        let art_e: u64 = match art_s <= |cli_spec|::ARG_BYTES && art_l <= |cli_spec|::ARG_BYTES - art_s {
             true -> art_s + art_l,
             _ -> 0
         };
         transition {
-            plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && art_l > 0 && art_s <= art_e && art_e <= 2048 ->
+            plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && art_l > 0 && art_s <= art_e && art_e <= |cli_spec|::ARG_BYTES ->
                 blocks? finish(blocks? |lr_pol|::os_handle_psi_inspect_artifact(@av.buf[art_s..art_e], av, plan)),
             plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && plan.inspect_machine_len == 0 ->
                 fail_usage(64, "usage: omega psi inspect --artifact <file.psi> | --machine <name> [--output <file>] <root.omg>"),
@@ -1490,11 +1490,11 @@ public machine run_os_argv(
         crashes? Abort
         reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     {
-        let in_e: u64 = match in_s <= 2048 && in_l <= 2048 - in_s {
+        let in_e: u64 = match in_s <= |cli_spec|::ARG_BYTES && in_l <= |cli_spec|::ARG_BYTES - in_s {
             true -> in_s + in_l,
             _ -> 0
         };
-        transition in_s <= in_e && in_e <= 2048 {
+        transition in_s <= in_e && in_e <= |cli_spec|::ARG_BYTES {
             true -> blocks? dispatch_with_in(av, plan, @av.buf[in_s..in_e], out_s, out_l),
             _ -> fail_usage(64, "error: invalid input path span")
         }
@@ -1531,13 +1531,13 @@ public machine run_os_argv(
         crashes? Abort
         reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     {
-        let out_e: u64 = match out_s <= 2048 && out_l <= 2048 - out_s {
+        let out_e: u64 = match out_s <= |cli_spec|::ARG_BYTES && out_l <= |cli_spec|::ARG_BYTES - out_s {
             true -> out_s + out_l,
             _ -> 0
         };
         let bd_s: u64 = plan.build_dir_start as u64;
         let bd_l: u64 = plan.build_dir_len as u64;
-        let bd_e: u64 = match bd_s <= 2048 && bd_l <= 2048 - bd_s {
+        let bd_e: u64 = match bd_s <= |cli_spec|::ARG_BYTES && bd_l <= |cli_spec|::ARG_BYTES - bd_s {
             true -> bd_s + bd_l,
             _ -> 0
         };
@@ -1549,9 +1549,9 @@ public machine run_os_argv(
                     plan,
                     |execution_policy|::resolve_run_work_budget(plan.has_psi_work_budget, plan.psi_work_budget, true)
                 )),
-            out_l > 0 && out_s <= out_e && out_e <= 2048 -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, @av.buf[out_s..out_e])),
+            out_l > 0 && out_s <= out_e && out_e <= |cli_spec|::ARG_BYTES -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, @av.buf[out_s..out_e])),
             plan.cmd == |cli_spec|::SCMD_PSI_INSPECT -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, "")),
-            bd_l > 0 && bd_s <= bd_e && bd_e <= 2048 -> blocks? dispatch_with_build_dir(av, plan, in_path, @av.buf[bd_s..bd_e]),
+            bd_l > 0 && bd_s <= bd_e && bd_e <= |cli_spec|::ARG_BYTES -> blocks? dispatch_with_build_dir(av, plan, in_path, @av.buf[bd_s..bd_e]),
             _ -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, "omega-out.exe"))
         }
     }

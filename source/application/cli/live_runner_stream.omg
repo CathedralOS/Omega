@@ -681,12 +681,12 @@ public machine os_handle_build_multi_target(
         pol.prov.active_target = tgt;
         let bd_s: u64 = plan.build_dir_start as u64;
         let bd_l: u64 = plan.build_dir_len as u64;
-        let bd_e: u64 = match bd_s <= 2048 && bd_l <= 2048 - bd_s {
+        let bd_e: u64 = match bd_s <= |cli_spec|::ARG_BYTES && bd_l <= |cli_spec|::ARG_BYTES - bd_s {
             true -> bd_s + bd_l,
             _ -> 0
         };
         mutable publication: |build_report|::NativePublication;
-        let rc: i32 = match bd_l > 0 && bd_s <= bd_e && bd_e <= 2048 {
+        let rc: i32 = match bd_l > 0 && bd_s <= bd_e && bd_e <= |cli_spec|::ARG_BYTES {
             true -> blocks? emit_in_dir(@av.buf[bd_s..bd_e], fname, path, pool, t_fid, t_ns, t_nl, tgt, disable_opt_mask, plan.validator_mask, pol, ts, prog),
             _ ->
                 blocks? |lr_pol|::os_handle_build_loaded(
@@ -1303,11 +1303,11 @@ public machine os_handle_stream_cmd(
             let fname: @[u8] = |lr_hlp|::target_default_filename(tgt);
             let bd_s: u64 = plan.build_dir_start as u64;
             let bd_l: u64 = plan.build_dir_len as u64;
-            let bd_e: u64 = match bd_s <= 2048 && bd_l <= 2048 - bd_s {
+            let bd_e: u64 = match bd_s <= |cli_spec|::ARG_BYTES && bd_l <= |cli_spec|::ARG_BYTES - bd_s {
                 true -> bd_s + bd_l,
                 _ -> 0
             };
-            let rc: i32 = match bd_l > 0 && bd_s <= bd_e && bd_e <= 2048 {
+            let rc: i32 = match bd_l > 0 && bd_s <= bd_e && bd_e <= |cli_spec|::ARG_BYTES {
                 true -> blocks? emit_mt_dir(@av.buf[bd_s..bd_e], fname, plan, tgt, path, pool, sidx, pol, ts, prog),
                 _ -> blocks? os_handle_stream_build_target(plan, tgt, path, fname, pool, sidx, pol, ts, prog)
             };
