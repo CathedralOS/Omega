@@ -16,6 +16,9 @@ use crate::PhysicalChildParent;
 use crate::PhysicalRelocationDisposition;
 use crate::digest_encoder::DomainDigestEncoder;
 use crate::native_artifact::boundary_application_coverage_identity;
+use crate::native_artifact::provider_execution::{
+    NativeForeignLookupIndex, SelectedPlanRequirementMatch, SelectedProviderPlanIndex,
+};
 use crate::physical::derivation::foreign_calls::derive_normalized_foreign_child;
 use crate::physical::derivation::hashing::{
     hash_callback_relocation, hash_machine_function_identity, hash_object_symbol,
@@ -347,6 +350,8 @@ fn derive_object_physical_evidence(
         image_text_offset,
         seal_digests,
     };
+    let plan_index = SelectedProviderPlanIndex::new(selected_provider_plans);
+    let native_index = NativeForeignLookupIndex::new(native_bindings, native_calling);
     let mut children = Vec::with_capacity(
         projection.boundary_occurrences().len() + projection.operator_occurrences().len(),
     );
@@ -383,11 +388,7 @@ fn derive_object_physical_evidence(
             .ok()
             .map(|index| boundary_identities[index].1)
             .ok_or("native physical evidence names an absent boundary requirement")?;
-        let mut matching_plans = selected_provider_plans.iter().filter(|plan| {
-            plan.requirement_identities()
-                .binary_search_by(|identity| identity.as_str().cmp(requirement))
-                .is_ok()
-        });
+        let plan_match = plan_index.find_unique_by_requirement(requirement);
         let native = foreign.is_some_and(|foreign| {
             matches!(
                 foreign.provider_execution,
@@ -396,12 +397,12 @@ fn derive_object_physical_evidence(
             )
         });
         let selected_plan = if native {
-            if matching_plans.next().is_some() {
+            if !matches!(plan_match, SelectedPlanRequirementMatch::Absent) {
                 return Err("native physical occurrence has competing checked supply");
             }
             None
         } else {
-            let Some(selected) = sole_match(matching_plans) else {
+            let SelectedPlanRequirementMatch::Unique(selected) = plan_match else {
                 return Err(
                     "native physical evidence cannot rejoin one exact selected provider plan",
                 );
@@ -454,12 +455,12 @@ fn derive_object_physical_evidence(
                     placement,
                     requirement,
                     selected_plan,
-                    native_bindings,
-                    native_calling,
+                    &native_index,
                     provider_executions,
                     target,
                     module,
                     object,
+                    &foreign_calls,
                     linked_object,
                     image,
                     final_image_symbol_digest,

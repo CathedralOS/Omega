@@ -22,6 +22,9 @@ use crate::NormalizedForeignCallbackRelocations;
 use crate::OptimizedBoundaryOccurrence;
 use crate::PhysicalChildParent;
 use crate::PhysicalRelocationDisposition;
+use crate::native_artifact::provider_execution::{
+    NativeForeignLookupIndex, rejoin_native_foreign_execution_indexed,
+};
 use crate::physical::derivation::evidence::{PhysicalChildPlacement, ranges_overlap, span};
 use crate::physical::derivation::fragment_custody::fragment_normalized_foreign_rejoin;
 use crate::physical::derivation::settlement_identity::admitted_provider_boundary_trait_settlement_identity;
@@ -30,6 +33,7 @@ use crate::physical::native_byte_span;
 use crate::physical::normalized_foreign_call_import_field;
 use crate::physical::normalized_foreign_call_relocation;
 use crate::physical::normalized_foreign_callback_relocation;
+use crate::physical::sole_terminal_operation;
 use calling_conventions::NativePlace;
 use calling_conventions::validate_boundary_entry_plan;
 use image_emission::{ObjectCodeAttribution, ObjectForeignCall, ObjectFunction};
@@ -51,12 +55,18 @@ pub(super) fn derive_normalized_foreign_child(
     placement: PhysicalChildPlacement,
     requirement_identity: &str,
     selected_plan: Option<&NativeSelectedProviderPlan>,
-    native_bindings: &native_binding_admission::RetainedNativeBindings,
-    native_calling: &[calling_conventions::BoundaryCallingApplication],
+    native_index: &NativeForeignLookupIndex<'_>,
     provider_executions: &[NativeProviderExecution],
     target: NativeTarget,
     module: &terminal_psi::TerminalModule,
     object: &image_emission::ObjectArtifact,
+    object_foreign_calls: &[(
+        (
+            semantic_vocabulary::MachineId,
+            semantic_vocabulary::InvocationSite,
+        ),
+        &ObjectForeignCall,
+    )],
     linked_object: &image_emission::ObjectArtifact,
     image: &[u8],
     final_image_symbol_digest: [u8; 32],
@@ -74,13 +84,9 @@ pub(super) fn derive_normalized_foreign_child(
                 return Err("owned module cleanup cannot acquire foreign-call authority");
             }
             semantic_vocabulary::InvocationSite::Operation(operation_id) => {
-                let mut operations = module
-                    .machines
-                    .iter()
-                    .filter(|machine| machine.id == occurrence.machine())
-                    .flat_map(|machine| machine.operations())
-                    .filter(|operation| operation.id == operation_id);
-                let (Some(operation), None) = (operations.next(), operations.next()) else {
+                let Some(operation) =
+                    sole_terminal_operation(module, occurrence.machine(), operation_id)
+                else {
                     return Err(
                         "normalized foreign occurrence does not rejoin one Terminal operation",
                     );
@@ -654,13 +660,7 @@ pub(super) fn derive_normalized_foreign_child(
                 return Err("native binding also names a selected provider plan");
             }
             let execution =
-                crate::native_artifact::provider_execution::rejoin_native_foreign_execution(
-                    module,
-                    *boundary,
-                    foreign,
-                    native_bindings,
-                    native_calling,
-                )?;
+                rejoin_native_foreign_execution_indexed(module, *boundary, foreign, native_index)?;
             (
                 crate::physical::NativeSelectedSupply::NativeBinding(execution.receipt()),
                 target_vocabulary::ExternalExecutionBinding::NativeBinding(execution),
@@ -668,13 +668,21 @@ pub(super) fn derive_normalized_foreign_child(
         }
     };
 
-    let mut matching_image_calls = object.foreign_calls().iter().filter(|candidate| {
-        candidate.machine == foreign.machine && candidate.owner == foreign.owner
-    });
-    let (Some(image_call), None) = (matching_image_calls.next(), matching_image_calls.next())
-    else {
-        return Err("normalized foreign D41 child does not rejoin one final-image call");
-    };
+    let foreign_key = (foreign.machine, invocation_site);
+    let foreign_pos =
+        object_foreign_calls.partition_point(|&(existing_key, _)| existing_key < foreign_key);
+    let image_call = object_foreign_calls
+        .get(foreign_pos)
+        .filter(|&&(matched_key, candidate)| {
+            matched_key == foreign_key && candidate.owner == foreign.owner
+        })
+        .filter(|_| {
+            object_foreign_calls
+                .get(foreign_pos + 1)
+                .is_none_or(|&(next_key, _)| next_key != foreign_key)
+        })
+        .map(|&(_, candidate)| candidate)
+        .ok_or("normalized foreign D41 child does not rejoin one final-image call")?;
     if image_call != foreign {
         return Err("normalized foreign D41 call custody changed before final-image emission");
     }
@@ -707,10 +715,7 @@ pub(super) fn derive_normalized_foreign_child(
         if fragment_rejoin.is_none_or(|rejoin| rejoin.import.is_some()) {
             return Err("kernel entry lacks independently replayed fragment custody");
         }
-        if object.relocations().records().any(|(_, relocation)| {
-            relocation.section == SectionKind::Text
-                && intervals.overlaps_object_span(relocation.offset, relocation.byte_width)
-        }) {
+        if intervals.has_text_relocation(object) {
             return Err("kernel entry contains an unexpected relocation");
         }
         (
@@ -1268,6 +1273,14 @@ impl CoveredInvocationIntervals {
                         .is_some_and(|span_end| end <= span_end)
                 })
             })
+    }
+
+    fn has_text_relocation(&self, object: &image_emission::ObjectArtifact) -> bool {
+        self.object.iter().any(|span| {
+            span.offset()
+                .checked_add(span.byte_count())
+                .is_some_and(|end| object.has_text_relocation_in_range(span.offset(), end))
+        })
     }
 
     fn overlaps_object_span(&self, offset: usize, count: usize) -> bool {
