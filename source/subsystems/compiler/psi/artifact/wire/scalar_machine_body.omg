@@ -10,6 +10,7 @@ use {psi_callable_encoding}/machine_declarations.omg as declaration;
 use {psi_callable_encoding}/contracts.omg as contract;
 use terminator_wire/terminator_wire.omg as terminator;
 use block_wire/block_wire.omg as blocks;
+use machine_wire/machine_wire.omg as formation;
 
 // Operation tags from the public BlockRow schema. Proof-bearing operations
 // need their obligations and cannot be encoded as ordinary scalar leaves.
@@ -1663,6 +1664,14 @@ public machine read(
     }
 }
 
+machine local_formation(
+    row: |formation|::CallFormationRecord
+) -> bool {
+    let ack: |formation|::CallAcknowledgementRecord = row.acknowledgement;
+    ack.origin == |formation|::TAG_CALL_ORIGIN_AUTHORED && !ack.acknowledges_suspend && !ack.acknowledges_block
+        && ack.suspend_modality == |formation|::TAG_MODALITY_NEVER && ack.block_modality == |formation|::TAG_MODALITY_NEVER
+}
+
 machine formations(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -1672,30 +1681,19 @@ machine formations(
     requires site_index <= sites.length
     terminates by sites.length - site_index
 {
-    transition {
-        site_index == sites.length -> true,
-        !byte_is(bytes, pos, 0) -> false,
+    transition site_index == sites.length {
+        true -> true,
         _ -> {
-            let op: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-            // Authored operation. No suspension/blocking acknowledgements,
-            // modalities both Never, boolean suspension position, no tail annotation.
-            transition op.ok && op.value != 0 && op.value == sites[site_index].operation && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 0) && byte_is(
-                    bytes,
-                    pos,
-                    0
-                ) && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 0) && read_bool(bytes, pos) && byte_is(bytes, pos, 0) {
+            let decoded: |formation|::DecodeCallFormation = |formation|::decode_call_formation(bytes, pos.offset);
+            let row: |formation|::CallFormationRecord = decoded.value;
+            pos.offset = decoded.offset;
+            transition decoded.code == |formation|::OK && local_formation(row) && row.site.tag == |formation|::TAG_CALL_SITE_OPERATION
+                    && row.site.id == sites[site_index].operation && !row.has_tail_callee {
                 true -> formations(bytes, pos, sites, site_index + 1),
                 _ -> false
             }
         }
     }
-}
-machine read_bool(
-    bytes: @[u8],
-    pos: @mutable |cursor|::Cursor
-) -> bool {
-    let field: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
-    field.ok && field.value <= 1
 }
 
 // Bind the runtime call's argument use sites and result to the callee's checked
