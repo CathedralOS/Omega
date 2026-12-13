@@ -1574,6 +1574,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "compiler_foundation",
             "compiler_math_kernel",
             "compiler_psi",
+            "sync_model",
             "omega_bignum",
             "source_admission",
             "source_declarations",
@@ -3431,6 +3432,18 @@ mod tests {
         fs::write(
             adapter.join("build.omg"),
             "let s = Source::Path { location: \"../sync-model\" };\n",
+        )
+        .unwrap();
+        let source_to_psi = dir.join("source/subsystems/compiler/source-to-psi");
+        fs::create_dir_all(&source_to_psi).unwrap();
+        fs::write(
+            source_to_psi.join("clean_sync.omg"),
+            "use {sync_model}/sync_model.omg as sm;\n",
+        )
+        .unwrap();
+        fs::write(
+            source_to_psi.join("build.omg"),
+            "let s = Source::Path { location: \"../psi/semantics/sync-model\" };\n",
         )
         .unwrap();
         let clean = source_subsystem_violations(&dir);
