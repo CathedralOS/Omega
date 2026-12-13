@@ -2632,6 +2632,15 @@ public data ContractConjunct [copy] {
     end_inst: u16; // Exclusive end InstId of this conjunct.
 }
 
+// A declaration checks its postconditions against an arbitrary result.
+// Replay the entry instructions up to entry_end, then the erased clauses
+// at the end of the instruction arena. Neither range includes body facts.
+public data ContractFormation [copy] {
+    entry_end: u16;
+    first_clause: u16;
+    result_value: u16;
+}
+
 public data ContractGroup [copy] {
     start_inst: u16; // First InstId of this group (== conjuncts[first_conj].start_inst).
     end_inst: u16; // Exclusive end InstId of this group.
@@ -2705,6 +2714,7 @@ public data TerminalMachine {
     crossings: [SuspensionCrossing; 16];
     crossing_count: u8;
     // Compact conjunctive contract groups for order-independent fixed-point formation in Pass 3 (O(1) reset):
+    formation: ContractFormation;
     contract_groups: [ContractGroup; 32];
     contract_group_count: u8;
     contract_conjuncts: [ContractConjunct; 128];
@@ -2985,6 +2995,7 @@ public machine reset_terminal_machine(
     body.has_proof_elide_op = 0;
     body.has_atomic_receiver = false;
     body.crossing_count = 0;
+    body.formation = ContractFormation { .. };
     body.contract_group_count = 0;
     body.contract_conjunct_count = 0;
     body.sequential_contract = false;

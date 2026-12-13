@@ -4341,6 +4341,27 @@ machine check_exact_unsigned_order(
     require_true(!compile_and_check_mono(reversed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
 }
 
+machine check_symbolic_postcondition_arithmetic(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let missing: @[u8] = "machine step(a:u64,n:u64) -> u64 requires a < n ensures n - result < n - a { a + 1 }";
+    require_true(!compile_and_check_mono(missing, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+    let guarded: @[u8] = "machine step(a:u64,n:u64) -> u64 requires a < n ensures n - result < n - a, result <= n { a + 1 }";
+    require_true(compile_and_check_mono(guarded, ts, prog, mono, ir, cs));
+    let division: @[u8] = "machine value() -> u64 ensures 10 / result > 0 { 1 }";
+    require_true(!compile_and_check_mono(division, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DIV_ZERO);
+    let unsupported: @[u8] = "machine value(n:u64) -> u64 ensures n > 0 { n }";
+    require_true(!compile_and_check_mono(unsupported, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+}
+
 machine check_polynomial_rank_progress(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
