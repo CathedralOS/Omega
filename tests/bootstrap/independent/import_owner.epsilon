@@ -1,0 +1,38 @@
+boundary trait Console {
+    machine exit_process(return_code: i32) -> never;
+    machine write_byte(value: i32);
+    machine read_byte() -> i32;
+    machine write_line(text: @[u8]);
+}
+
+data Main {
+    console: Console;
+    compiler: OmegaScalarCompiler;
+}
+
+machine Main::main(@mutable self) {
+    // The two owners import the same alias. The second import starts
+    // exactly where the first unit ends, after an empty middle unit.
+    let first: @[u8] = "use a.omg as local;";
+    let source: @[u8] = "use a.omg as local;use b.omg as local; use c.omg as other;";
+    self.compiler.parser.parse_view("");
+    self.compiler.parser.append_unit(first, 0);
+    self.compiler.parser.append_unit(source, first.len);
+    assert self.compiler.parser.use_count == 3;
+    self.compiler.parser.sources.unit_count = 3;
+    self.compiler.parser.sources.units[0].start = 0;
+    self.compiler.parser.sources.units[0].end = first.len;
+    self.compiler.parser.sources.units[1].start = first.len;
+    self.compiler.parser.sources.units[1].end = first.len;
+    self.compiler.parser.sources.units[2].start = first.len;
+    self.compiler.parser.sources.units[2].end = source.len;
+
+    let local: OmegaRelativeSpan = self.compiler.parser.members[self.compiler.parser.uses[0].first_member];
+    let other: OmegaRelativeSpan = self.compiler.parser.members[self.compiler.parser.uses[2].first_member];
+    assert self.compiler.file_import_named(source, 0, local) == 0;
+    assert self.compiler.file_import_named(source, 1, local) == -1;
+    assert self.compiler.file_import_named(source, 2, local) == 1;
+    assert self.compiler.file_import_named(source, 0, other) == -1;
+    assert self.compiler.file_import_named(source, 2, other) == 2;
+    self.console.exit_process(42);
+}

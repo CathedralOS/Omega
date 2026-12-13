@@ -82,21 +82,26 @@ machine OmegaScalarCompiler::package_file(@mutable self, source: @[u8], package:
 
 // A file alias is local to the source that imported it. Import validation
 // rejects duplicates in that source before any declaration is selected.
+// Validated unit intervals are disjoint. Test the known owner's half-open
+// interval directly, even when the parser pools imports from many files.
 machine OmegaScalarCompiler::file_import_named(
     @mutable self, source: @[u8], owner: i32, alias: OmegaRelativeSpan
 ) -> i32 {
-    transition true { true -> imports(0) }
-    machine imports(index: i32) {
+    transition (owner >= 0) && (owner < self.parser.sources.unit_count) {
+        true -> imports(0, self.parser.sources.units[owner].start, self.parser.sources.units[owner].end)
+        _ -> return -1
+    }
+    machine imports(index: i32, start: i32, end: i32) {
         transition index < self.parser.use_count {
-            true -> binding(index, self.parser.uses[index])
+            true -> binding(index, start, end, self.parser.uses[index])
             _ -> return -1
         }
     }
-    machine binding(index: i32, row: OmegaUseSyntax) {
-        transition (self.parser.sources.unit_at(row.start) == owner) &&
+    machine binding(index: i32, start: i32, end: i32, row: OmegaUseSyntax) {
+        transition (start <= row.start) && (row.start < end) &&
             (self.parser.sources.equal_name(source, alias, self.parser.members[row.first_member]) == 1) {
             true -> return index
-            _ -> imports(index + 1)
+            _ -> imports(index + 1, start, end)
         }
     }
 }
