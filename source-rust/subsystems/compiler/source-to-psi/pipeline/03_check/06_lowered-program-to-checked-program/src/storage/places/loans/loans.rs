@@ -263,7 +263,54 @@ struct CleanupEntry {
 }
 struct CleanupCohorts {
     by_loan: Vec<Vec<(usize, usize, EdgeId, u32, usize)>>,
-    by_action: Vec<((EdgeId, u32), Vec<CleanupEntry>)>,
+    action_keys: Vec<(EdgeId, u32)>,
+    action_offsets: Vec<u32>,
+    action_entries: Vec<CleanupEntry>,
+}
+
+impl CleanupCohorts {
+    fn from_action_entries(
+        by_loan: Vec<Vec<(usize, usize, EdgeId, u32, usize)>>,
+        mut raw_by_action: Vec<((EdgeId, u32), CleanupEntry)>,
+    ) -> Self {
+        if raw_by_action.is_empty() {
+            return Self {
+                by_loan,
+                action_keys: Vec::new(),
+                action_offsets: Vec::new(),
+                action_entries: Vec::new(),
+            };
+        }
+        if raw_by_action.len() > 1 && !raw_by_action.is_sorted_by_key(|(key, _)| *key) {
+            raw_by_action.sort_by_key(|(key, _)| *key);
+        }
+        let mut action_keys = Vec::new();
+        let mut action_offsets = Vec::new();
+        let mut action_entries = Vec::with_capacity(raw_by_action.len());
+        for (action_key, entry) in raw_by_action {
+            if action_keys.last() != Some(&action_key) {
+                action_keys.push(action_key);
+                action_offsets.push(action_entries.len() as u32);
+            }
+            action_entries.push(entry);
+        }
+        action_offsets.push(action_entries.len() as u32);
+        Self {
+            by_loan,
+            action_keys,
+            action_offsets,
+            action_entries,
+        }
+    }
+
+    fn entries_for_action(&self, action: (EdgeId, u32)) -> &[CleanupEntry] {
+        let Ok(pos) = self.action_keys.binary_search(&action) else {
+            return &[];
+        };
+        let start = self.action_offsets[pos] as usize;
+        let end = self.action_offsets[pos + 1] as usize;
+        &self.action_entries[start..end]
+    }
 }
 struct FormedLoans {
     loans: Vec<Formed>,

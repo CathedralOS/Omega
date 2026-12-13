@@ -1,0 +1,347 @@
+// Stage 06 (`06_lowered-program-to-checked-program`) flat CSR and sorted loan lookup tables.
+// Mirrors `storage/places/loans/{loans.rs, conflicts.rs, projected_callables.rs}` 1:1:
+// - `build_action_cohort_csr` + `lookup_action_cohort_range` (`CleanupCohorts`)
+// - `sort_call_arg_loans` + `lookup_call_arg_loan_range` (`call_arg_loans`)
+
+public data ActionCohortKey [copy] {
+    edge_id: u64;
+    action_ordinal: u32;
+}
+
+public data ActionCohortRow [copy] {
+    edge_id: u64;
+    action_ordinal: u32;
+    obligation_id: u64;
+}
+
+public data CallArgLoanRow [copy] {
+    block_id: u64;
+    op_ordinal: u32;
+    arg_position: u64;
+    loan_index: u64;
+}
+
+public data SliceRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+machine action_key_lt(
+    left_edge: u64,
+    left_ord: u32,
+    right_edge: u64,
+    right_ord: u32
+) -> bool {
+    left_edge < right_edge || (left_edge == right_edge && left_ord < right_ord)
+}
+
+machine insert_stable_action_row(
+    pos: u64,
+    value: ActionCohortRow,
+    rows: @mutable [ActionCohortRow]
+)
+    requires pos < rows.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            rows[0u64] = value;
+        },
+        false -> {
+            let prev: ActionCohortRow = rows[pos - 1u64];
+            match action_key_lt(value.edge_id, value.action_ordinal, prev.edge_id, prev.action_ordinal) {
+                true -> {
+                    rows[pos] = prev;
+                    insert_stable_action_row(pos - 1u64, value, rows)
+                },
+                false -> {
+                    rows[pos] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_action_rows_stable(
+    row_index: u64,
+    row_count: u64,
+    rows: @mutable [ActionCohortRow]
+)
+    requires row_index <= row_count && row_count <= rows.length
+    terminates by row_count - row_index
+{
+    match row_index >= row_count {
+        true -> {},
+        false -> {
+            let value: ActionCohortRow = rows[row_index];
+            insert_stable_action_row(row_index, value, rows);
+            sort_action_rows_stable(row_index + 1u64, row_count, rows)
+        }
+    }
+}
+
+machine compress_action_csr(
+    row_index: u64,
+    row_count: u64,
+    key_count: u64,
+    sorted_rows: @[ActionCohortRow],
+    action_keys: @mutable [ActionCohortKey],
+    action_offsets: @mutable [u64]
+) -> u64
+    requires row_index <= row_count && row_count <= sorted_rows.length
+    requires key_count <= action_keys.length
+    requires key_count < action_offsets.length
+    ensures result <= action_keys.length && result < action_offsets.length
+    terminates by row_count - row_index
+{
+    match row_index >= row_count {
+        true -> {
+            action_offsets[key_count] = row_count;
+            key_count
+        },
+        false -> {
+            let cur: ActionCohortRow = sorted_rows[row_index];
+            let starts_new_key: bool = match key_count == 0u64 {
+                true -> true,
+                false -> {
+                    let prev_key: ActionCohortKey = action_keys[key_count - 1u64];
+                    prev_key.edge_id != cur.edge_id || prev_key.action_ordinal != cur.action_ordinal
+                }
+            };
+            let next_key_count: u64 = match starts_new_key && key_count < action_keys.length && key_count + 1u64 < action_offsets.length {
+                true -> {
+                    action_keys[key_count] = ActionCohortKey { edge_id: cur.edge_id, action_ordinal: cur.action_ordinal };
+                    action_offsets[key_count] = row_index;
+                    key_count + 1u64
+                },
+                false -> key_count
+            };
+            compress_action_csr(row_index + 1u64, row_count, next_key_count, sorted_rows, action_keys, action_offsets)
+        }
+    }
+}
+
+// Stably sort cleanup cohort rows by `(edge_id, action_ordinal)` (preserving loan order)
+// and build flat CSR `action_keys`/`action_offsets` mirroring `CleanupCohorts::from_action_entries`.
+public machine build_action_cohort_csr(
+    rows: @mutable [ActionCohortRow],
+    row_count: u64,
+    action_keys: @mutable [ActionCohortKey],
+    action_offsets: @mutable [u64]
+) -> u64
+    requires row_count <= rows.length
+    requires action_offsets.length >= 1u64
+    ensures result <= action_keys.length && result < action_offsets.length
+{
+    match row_count == 0u64 {
+        true -> {
+            action_offsets[0u64] = 0u64;
+            0u64
+        },
+        false -> {
+            match row_count > 1u64 {
+                true -> sort_action_rows_stable(1u64, row_count, rows),
+                false -> {}
+            };
+            compress_action_csr(0u64, row_count, 0u64, rows, action_keys, action_offsets)
+        }
+    }
+}
+
+machine bsearch_action_key(
+    action_keys: @[ActionCohortKey],
+    target_edge: u64,
+    target_ord: u32,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index && high_index <= action_keys.length
+    ensures result >= low_index && result <= high_index
+    terminates by remaining_steps
+{
+    transition low_index < high_index && remaining_steps > 0u64 {
+        false -> low_index,
+        true -> {
+            let span: u64 = high_index - low_index;
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half;
+                    let mid_key: ActionCohortKey = action_keys[mid_index];
+                    match action_key_lt(mid_key.edge_id, mid_key.action_ordinal, target_edge, target_ord) {
+                        true -> bsearch_action_key(action_keys, target_edge, target_ord, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                        false -> bsearch_action_key(action_keys, target_edge, target_ord, low_index, mid_index, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(log A) CSR slice lookup mirroring `CleanupCohorts::entries_for_action`.
+public machine lookup_action_cohort_range(
+    action_keys: @[ActionCohortKey],
+    action_offsets: @[u64],
+    key_count: u64,
+    target_edge: u64,
+    target_ord: u32
+) -> SliceRange
+    requires key_count <= action_keys.length
+    requires key_count < action_offsets.length
+{
+    let pos: u64 = bsearch_action_key(action_keys, target_edge, target_ord, 0u64, key_count, key_count);
+    match pos < key_count && action_keys[pos].edge_id == target_edge && action_keys[pos].action_ordinal == target_ord {
+        true -> SliceRange { start: action_offsets[pos], end: action_offsets[pos + 1u64] },
+        false -> SliceRange { start: 0u64, end: 0u64 }
+    }
+}
+
+machine call_arg_key_lt(
+    left_block: u64,
+    left_op: u32,
+    left_arg: u64,
+    right_block: u64,
+    right_op: u32,
+    right_arg: u64
+) -> bool {
+    left_block < right_block || (left_block == right_block && left_op < right_op) || (left_block == right_block && left_op == right_op && left_arg < right_arg)
+}
+
+machine call_arg_row_lt(
+    left: CallArgLoanRow,
+    right: CallArgLoanRow
+) -> bool {
+    call_arg_key_lt(left.block_id, left.op_ordinal, left.arg_position, right.block_id, right.op_ordinal, right.arg_position) || (left.block_id == right.block_id
+        && left.op_ordinal == right.op_ordinal && left.arg_position == right.arg_position && left.loan_index < right.loan_index)
+}
+
+machine insert_sorted_call_arg_row(
+    pos: u64,
+    value: CallArgLoanRow,
+    rows: @mutable [CallArgLoanRow]
+)
+    requires pos < rows.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            rows[0u64] = value;
+        },
+        false -> {
+            let prev: CallArgLoanRow = rows[pos - 1u64];
+            match call_arg_row_lt(value, prev) {
+                true -> {
+                    rows[pos] = prev;
+                    insert_sorted_call_arg_row(pos - 1u64, value, rows)
+                },
+                false -> {
+                    rows[pos] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_call_arg_rows_loop(
+    row_index: u64,
+    row_count: u64,
+    rows: @mutable [CallArgLoanRow]
+)
+    requires row_index <= row_count && row_count <= rows.length
+    terminates by row_count - row_index
+{
+    match row_index >= row_count {
+        true -> {},
+        false -> {
+            let value: CallArgLoanRow = rows[row_index];
+            insert_sorted_call_arg_row(row_index, value, rows);
+            sort_call_arg_rows_loop(row_index + 1u64, row_count, rows)
+        }
+    }
+}
+
+public machine sort_call_arg_loans(
+    rows: @mutable [CallArgLoanRow],
+    row_count: u64
+)
+    requires row_count <= rows.length
+{
+    match row_count > 1u64 {
+        true -> sort_call_arg_rows_loop(1u64, row_count, rows),
+        false -> {}
+    }
+}
+
+machine bsearch_call_arg_start(
+    sorted_rows: @[CallArgLoanRow],
+    target_block: u64,
+    target_op: u32,
+    target_arg: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index && high_index <= sorted_rows.length
+    ensures result >= low_index && result <= high_index
+    terminates by remaining_steps
+{
+    transition low_index < high_index && remaining_steps > 0u64 {
+        false -> low_index,
+        true -> {
+            let span: u64 = high_index - low_index;
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half;
+                    let mid_row: CallArgLoanRow = sorted_rows[mid_index];
+                    match call_arg_key_lt(mid_row.block_id, mid_row.op_ordinal, mid_row.arg_position, target_block, target_op, target_arg) {
+                        true -> bsearch_call_arg_start(sorted_rows, target_block, target_op, target_arg, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                        false -> bsearch_call_arg_start(sorted_rows, target_block, target_op, target_arg, low_index, mid_index, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_call_arg_end(
+    sorted_rows: @[CallArgLoanRow],
+    row_count: u64,
+    pos: u64,
+    target_block: u64,
+    target_op: u32,
+    target_arg: u64
+) -> u64
+    requires pos <= row_count && row_count <= sorted_rows.length
+    ensures result >= pos && result <= row_count
+    terminates by row_count - pos
+{
+    match pos >= row_count {
+        true -> pos,
+        false -> {
+            let cur: CallArgLoanRow = sorted_rows[pos];
+            match cur.block_id == target_block && cur.op_ordinal == target_op && cur.arg_position == target_arg {
+                true -> scan_call_arg_end(sorted_rows, row_count, pos + 1u64, target_block, target_op, target_arg),
+                false -> pos
+            }
+        }
+    }
+}
+
+// Flat sorted range lookup mirroring `projected_callables.rs::call_arg_loan_slice`.
+public machine lookup_call_arg_loan_range(
+    sorted_rows: @[CallArgLoanRow],
+    row_count: u64,
+    target_block: u64,
+    target_op: u32,
+    target_arg: u64
+) -> SliceRange
+    requires row_count <= sorted_rows.length
+{
+    let start: u64 = bsearch_call_arg_start(sorted_rows, target_block, target_op, target_arg, 0u64, row_count, row_count);
+    let end: u64 = scan_call_arg_end(sorted_rows, row_count, start, target_block, target_op, target_arg);
+    SliceRange { start: start, end: end }
+}

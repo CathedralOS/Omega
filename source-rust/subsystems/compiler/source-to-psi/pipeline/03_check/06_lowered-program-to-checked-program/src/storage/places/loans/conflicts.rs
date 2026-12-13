@@ -416,15 +416,9 @@ impl<'a> super::super::Storage<'a> {
             return false;
         }
         cohorts
-            .by_action
-            .binary_search_by_key(&action, |(key, _)| *key)
-            .ok()
-            .and_then(|pos| {
-                cohorts.by_action[pos]
-                    .1
-                    .iter()
-                    .find(|entry| entry.obligation == loan.obligation)
-            })
+            .entries_for_action(action)
+            .iter()
+            .find(|entry| entry.obligation == loan.obligation)
             .is_some_and(|entry| {
                 !entry.cohort.surviving.is_empty()
                     && entry
@@ -468,7 +462,7 @@ impl<'a> super::super::Storage<'a> {
             }
         }
         let mut by_loan = vec![Vec::new(); formed.len()];
-        let mut by_action: Vec<((EdgeId, u32), Vec<CleanupEntry>)> = Vec::new();
+        let mut raw_by_action: Vec<((EdgeId, u32), CleanupEntry)> = Vec::new();
         for (block_idx, edge_pos, edge, at, killed) in &rosters {
             let ended = header_ends
                 .binary_search_by_key(edge, |end| end.edge)
@@ -478,8 +472,15 @@ impl<'a> super::super::Storage<'a> {
                 let Some(life) = &loan.lifetime else {
                     continue;
                 };
-                let mut surviving = life.surviving.get(at).cloned().unwrap_or_default();
-                let mut authorized = life.authorized.get(at).cloned().unwrap_or_default();
+                let surviving_at = life.surviving.get(at);
+                let authorized_at = life.authorized.get(at);
+                if surviving_at.is_none_or(|set| set.is_empty())
+                    && authorized_at.is_none_or(|set| set.is_empty())
+                {
+                    continue;
+                }
+                let mut surviving = surviving_at.cloned().unwrap_or_default();
+                let mut authorized = authorized_at.cloned().unwrap_or_default();
                 // Ancestor liveness already includes every surviving descendant.
                 if let Some(end) = ended.filter(|end| !holds(life, &end.target)) {
                     let live = |name: &DescriptorLocation| {
@@ -504,10 +505,7 @@ impl<'a> super::super::Storage<'a> {
                             authorized: authorized.clone(),
                         },
                     };
-                    match by_action.binary_search_by_key(&action_key, |(key, _)| *key) {
-                        Ok(pos) => by_action[pos].1.push(entry),
-                        Err(pos) => by_action.insert(pos, (action_key, vec![entry])),
-                    }
+                    raw_by_action.push((action_key, entry));
                     if let Ok(pos) = flow.binary_search_by_key(&action_key, |(key, _)| *key) {
                         let step = &flow[pos].1;
                         // A payload formation is not a carrier transfer. Both
@@ -521,7 +519,7 @@ impl<'a> super::super::Storage<'a> {
                 }
             }
         }
-        Ok(CleanupCohorts { by_loan, by_action })
+        Ok(CleanupCohorts::from_action_entries(by_loan, raw_by_action))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -549,13 +547,10 @@ impl<'a> super::super::Storage<'a> {
                     "cleanup access has no retained descriptor identity",
                 )
             })?;
-        let Ok(pos) = cohorts
-            .by_action
-            .binary_search_by_key(&(edge, ordinal), |(key, _)| *key)
-        else {
+        let entries = cohorts.entries_for_action((edge, ordinal));
+        if entries.is_empty() {
             return Ok(false);
-        };
-        let entries = &cohorts.by_action[pos].1;
+        }
         for entry in entries {
             if entry.cohort.surviving.is_empty() || !entry.cohort.authorized.contains(&descriptor) {
                 continue;
@@ -1277,5 +1272,50 @@ impl<'a> super::super::Storage<'a> {
             }
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod cohort_csr_tests {
+    use super::{CleanupCohort, CleanupCohorts, CleanupEntry};
+    use semantic_vocabulary::{EdgeId, ObligationId};
+
+    fn entry(raw_obligation: u64) -> CleanupEntry {
+        CleanupEntry {
+            obligation: ObligationId::new(raw_obligation).expect("non-zero obligation id"),
+            cohort: CleanupCohort::default(),
+        }
+    }
+
+    #[test]
+    fn cleanup_cohorts_csr_preserves_loan_order_per_action_and_handles_empty() {
+        let empty = CleanupCohorts::from_action_entries(Vec::new(), Vec::new());
+        let e2 = EdgeId::new(2).unwrap();
+        let e5 = EdgeId::new(5).unwrap();
+        let e9 = EdgeId::new(9).unwrap();
+        assert!(empty.entries_for_action((e2, 0)).is_empty());
+
+        let cohorts = CleanupCohorts::from_action_entries(
+            Vec::new(),
+            vec![
+                ((e5, 1), entry(100)),
+                ((e2, 0), entry(200)),
+                ((e5, 1), entry(101)),
+                ((e2, 0), entry(201)),
+            ],
+        );
+        let e2_obs: Vec<u64> = cohorts
+            .entries_for_action((e2, 0))
+            .iter()
+            .map(|row| row.obligation.get())
+            .collect();
+        let e5_obs: Vec<u64> = cohorts
+            .entries_for_action((e5, 1))
+            .iter()
+            .map(|row| row.obligation.get())
+            .collect();
+        assert_eq!(e2_obs, vec![200, 201]);
+        assert_eq!(e5_obs, vec![100, 101]);
+        assert!(cohorts.entries_for_action((e9, 0)).is_empty());
     }
 }
