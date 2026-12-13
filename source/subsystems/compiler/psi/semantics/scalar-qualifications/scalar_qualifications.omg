@@ -186,6 +186,88 @@ public machine domains_sorted_loop(
     }
 }
 
+// O(log N) binary search over strictly sorted `domains[0..count]` by `id`.
+// Returns `count` when absent.
+public machine find_domain_idx_sorted(
+    domains: @[ScalarDomainRow],
+    count: u64,
+    target_id: u64
+) -> u64 {
+    let limit: u64 = match count <= domains.length {
+        true -> count,
+        false -> domains.length
+    };
+    search(domains, count, target_id, 0u64, limit, 64u64)
+
+    machine search(
+        domains: @[ScalarDomainRow],
+        not_found: u64,
+        target_id: u64,
+        low_index: u64,
+        high_index: u64,
+        steps_remaining: u64
+    ) -> u64
+        requires low_index <= high_index && high_index <= domains.length
+        terminates by steps_remaining
+    {
+        transition low_index < high_index && steps_remaining > 0u64 {
+            true -> {
+                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+                let mid_id: u64 = domains[mid_index].id;
+                match mid_id == target_id {
+                    true -> mid_index,
+                    false ->
+                        match mid_id < target_id {
+                            true -> search(domains, not_found, target_id, mid_index + 1u64, high_index, steps_remaining - 1u64),
+                            false -> search(domains, not_found, target_id, low_index, mid_index, steps_remaining - 1u64)
+                        }
+                }
+            },
+            false -> not_found
+        }
+    }
+}
+
+// O(log N) binary search over strictly sorted `items[start..start + len]`.
+public machine u64_contains_sorted(
+    items: @[u64],
+    start: u64,
+    len: u64,
+    target: u64
+) -> bool {
+    match start <= items.length && len <= items.length - start {
+        true -> search(items, target, start, start + len, 64u64),
+        false -> false
+    }
+
+    machine search(
+        items: @[u64],
+        target: u64,
+        low_index: u64,
+        high_index: u64,
+        steps_remaining: u64
+    ) -> bool
+        requires low_index <= high_index && high_index <= items.length
+        terminates by steps_remaining
+    {
+        transition low_index < high_index && steps_remaining > 0u64 {
+            true -> {
+                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+                let mid_val: u64 = items[mid_index];
+                match mid_val == target {
+                    true -> true,
+                    false ->
+                        match mid_val < target {
+                            true -> search(items, target, mid_index + 1u64, high_index, steps_remaining - 1u64),
+                            false -> search(items, target, low_index, mid_index, steps_remaining - 1u64)
+                        }
+                }
+            },
+            false -> false
+        }
+    }
+}
+
 public machine find_domain_idx_loop(
     domains: @[ScalarDomainRow],
     count: u64,
@@ -269,7 +351,7 @@ public machine any_erased_loop(
     transition (idx >= src_len || src_start >= src_doms.length || src_len > src_doms.length - src_start) {
         true -> false,
         false -> {
-            transition (!u64_contains_loop(dst_doms, dst_start, dst_len, src_doms[src_start + idx], 0u64)) {
+            transition (!u64_contains_sorted(dst_doms, dst_start, dst_len, src_doms[src_start + idx])) {
                 true -> true,
                 false -> any_erased_loop(src_doms, src_start, src_len, dst_doms, dst_start, dst_len, idx + 1u64)
             }
@@ -295,9 +377,9 @@ public machine any_erased_access_rules_loop(
         true -> false,
         false -> {
             let dom_id: u64 = src_doms[src_start + idx];
-            transition (!u64_contains_loop(dst_doms, dst_start, dst_len, dom_id, 0u64)) {
+            transition (!u64_contains_sorted(dst_doms, dst_start, dst_len, dom_id)) {
                 true -> {
-                    let pos: u64 = find_domain_idx_loop(domains, domain_count, dom_id, 0u64);
+                    let pos: u64 = find_domain_idx_sorted(domains, domain_count, dom_id);
                     transition (pos < domain_count && pos < domains.length && domains[pos].has_access_rules) {
                         true -> true,
                         false -> any_erased_access_rules_loop(domains, domain_count, src_doms, src_start, src_len, dst_doms, dst_start, dst_len, idx + 1u64)
@@ -332,11 +414,11 @@ public machine validate_added_coercion_domains_loop(
         true -> COERCION_OK,
         false -> {
             let dom_id: u64 = dst_doms[dst_start + idx];
-            let pos: u64 = find_domain_idx_loop(domains, domain_count, dom_id, 0u64);
+            let pos: u64 = find_domain_idx_sorted(domains, domain_count, dom_id);
             transition (pos >= domain_count || pos >= domains.length) {
                 true -> COERCION_MISSING_DOMAIN,
                 false -> {
-                    transition (u64_contains_loop(src_doms, src_start, src_len, dom_id, 0u64)) {
+                    transition (u64_contains_sorted(src_doms, src_start, src_len, dom_id)) {
                         true ->
                             validate_added_coercion_domains_loop(
                                 domains,
