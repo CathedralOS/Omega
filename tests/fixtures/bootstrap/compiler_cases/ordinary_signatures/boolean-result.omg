@@ -1,0 +1,5 @@
+trait Pick { machine choose(label: u8, enabled: bool) -> bool; }
+machine pick(code: u8, yes: bool) -> bool satisfies Pick::choose {
+    yes
+}
+machine main() -> u8 { transition pick(42, true) { true -> 42, _ -> 7 } }

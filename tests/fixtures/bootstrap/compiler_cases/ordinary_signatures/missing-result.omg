@@ -1,0 +1,4 @@
+trait Pick { machine choose(label: u8, enabled: bool) -> u8; }
+machine pick(code: u8, yes: bool) satisfies Pick::choose {
+}
+machine main() -> u8 { pick(42, true); 42 }

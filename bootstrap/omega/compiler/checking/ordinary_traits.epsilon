@@ -1,22 +1,39 @@
-// A concrete Unit requirement has no static substitutions. Mutable arguments
-// retain their checked referent and position. The requirement permits an
-// unguarded Trap or divergence only when it declares that ceiling. A satisfier
-// still has its own checked body and effects.
+// A static callback is still a Unit operation over mutable fixtures. A
+// concrete trait requirement can also borrow shared inputs, receive plain
+// scalars and return a scalar. Check both against the same effect ceiling.
 machine OmegaScalarCompiler::concrete_unit_signature(@mutable self, source: @[u8], row: OmegaCallableSignatureSyntax) -> i32 {
-    return (row.static_parameter_count == 0) && (row.has_return_type == 0) &&
-        (row.callback_count == 0) && (row.predicate_count == 0) &&
-        (self.unit_requirement_effects(source, row.first_clause, row.clause_count) >= 0) &&
-        (self.mutable_signature_parameters(source, row.first_parameter, row.parameter_count) == 1);
+    return (row.has_return_type == 0) && (self.concrete_signature(source, row, 1) == 1);
 }
 
-machine OmegaScalarCompiler::check_unit_trait(@mutable self, source: @[u8], item: OmegaTraitSyntax) -> i32 {
+machine OmegaScalarCompiler::concrete_signature(@mutable self, source: @[u8],
+    row: OmegaCallableSignatureSyntax, mutable_only: i32) -> i32 {
+    return (row.static_parameter_count == 0) && (row.callback_count == 0) && (row.predicate_count == 0) &&
+        (self.requirement_effects(source, row.first_clause, row.clause_count) >= 0) &&
+        (self.signature_result(source, row) > 0) &&
+        (self.required_signature_parameters(source, row.first_parameter, row.parameter_count, mutable_only) == 1);
+}
+
+machine OmegaScalarCompiler::signature_result(@mutable self, source: @[u8], row: OmegaCallableSignatureSyntax) -> i32 {
+    transition row.has_return_type {
+        0 -> return 2
+        _ -> scalar(self.scalar_type(source, row.return_type))
+    }
+    machine scalar(kind: i32) {
+        transition (kind == 2) || (omega_plain_zero_scalar(kind) == 1) {
+            true -> return kind
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::check_ordinary_trait(@mutable self, source: @[u8], item: OmegaTraitSyntax) -> i32 {
     transition (item.static_parameter_count == 0) &&
         (item.parent_count == 0) && (item.requirement_count == 1) {
         true -> signature(self.parser.callable_signatures[item.first_requirement])
         _ -> unsupported()
     }
     machine signature(row: OmegaCallableSignatureSyntax) {
-        transition self.concrete_unit_signature(source, row) {
+        transition self.concrete_signature(source, row, 0) {
             true -> name(item.name)
             _ -> unsupported()
         }
@@ -38,7 +55,7 @@ machine OmegaScalarCompiler::check_unit_trait(@mutable self, source: @[u8], item
     machine unsupported() { self.record_incomplete(4, item.keyword.start); return 0; }
 }
 
-machine OmegaScalarCompiler::unit_requirement_effects(@mutable self, source: @[u8], first: i32, count: i32) -> i32 {
+machine OmegaScalarCompiler::requirement_effects(@mutable self, source: @[u8], first: i32, count: i32) -> i32 {
     transition true { true -> clauses(first, 0) }
     machine clauses(index: i32, flags: i32) {
         transition index < first + count {
@@ -70,7 +87,7 @@ machine OmegaScalarCompiler::unit_requirement_effects(@mutable self, source: @[u
     }
 }
 
-machine OmegaScalarCompiler::check_unit_satisfaction(@mutable self, source: @[u8], item: OmegaMachineSyntax, index: i32) -> i32 {
+machine OmegaScalarCompiler::check_ordinary_satisfaction(@mutable self, source: @[u8], item: OmegaMachineSyntax, index: i32) -> i32 {
     let clause: OmegaMachineClauseSyntax = self.parser.machine_clauses[index];
     transition (item.state_count > 0) && (clause.trait_type >= 0) &&
         (clause.member_count == 2) && (clause.has_external_binding == 0) && (clause.by_keyword.end == 0) &&
@@ -112,7 +129,7 @@ machine OmegaScalarCompiler::check_unit_satisfaction(@mutable self, source: @[u8
         }
     }
     machine checked(owner: OmegaTraitSyntax) {
-        transition self.check_unit_trait(source, owner) {
+        transition self.check_ordinary_trait(source, owner) {
             1 -> requirement(self.parser.callable_signatures[owner.first_requirement])
             _ -> return 0
         }
@@ -120,15 +137,18 @@ machine OmegaScalarCompiler::check_unit_satisfaction(@mutable self, source: @[u8
     // Resolve all types and effects before returning to the satisfying
     // machine. Only source spans and checked carriers cross this boundary.
     machine requirement(row: OmegaCallableSignatureSyntax) {
-        let effects: i32 = self.unit_requirement_effects(source, row.first_clause, row.clause_count);
+        let effects: i32 = self.requirement_effects(source, row.first_clause, row.clause_count);
+        transition true { true -> restore(row, effects, self.signature_result(source, row)) }
+    }
+    machine restore(row: OmegaCallableSignatureSyntax, effects: i32, output: i32) {
         transition self.select_construction_unit(source, self.parser.sources.unit_at(item.start)) {
-            1 -> member(row, effects, self.parser.members[self.parser.machine_clauses[index].first_member + 1])
+            1 -> member(row, effects, output, self.parser.members[self.parser.machine_clauses[index].first_member + 1])
             _ -> return 0
         }
     }
-    machine member(row: OmegaCallableSignatureSyntax, effects: i32, name: OmegaRelativeSpan) {
+    machine member(row: OmegaCallableSignatureSyntax, effects: i32, output: i32, name: OmegaRelativeSpan) {
         transition self.parser.sources.equal_name(source, row.name, name) {
-            1 -> return self.check_unit_implementation(source, item, index, row, effects)
+            1 -> return self.check_signature_implementation(source, item, index, row, effects, output)
             _ -> reject(name.start)
         }
     }
@@ -137,9 +157,9 @@ machine OmegaScalarCompiler::check_unit_satisfaction(@mutable self, source: @[u8
 }
 
 // Both a selected static callback and an ordinary trait member must implement
-// the entire Unit contract. Only a trait member has a satisfaction clause.
-machine OmegaScalarCompiler::check_unit_implementation(@mutable self, source: @[u8],
-    item: OmegaMachineSyntax, index: i32, required: OmegaCallableSignatureSyntax, ceiling: i32) -> i32 {
+// the entire contract. Only a trait member has a satisfaction clause.
+machine OmegaScalarCompiler::check_signature_implementation(@mutable self, source: @[u8],
+    item: OmegaMachineSyntax, index: i32, required: OmegaCallableSignatureSyntax, ceiling: i32, required_result: i32) -> i32 {
     transition true { true -> shape(self.parser.machine_states[self.local_state_row(item.first_state)], required, ceiling) }
     machine shape(state: OmegaMachineStateSyntax, row: OmegaCallableSignatureSyntax, effects: i32) {
         transition state.parameter_count == row.parameter_count {
@@ -148,20 +168,20 @@ machine OmegaScalarCompiler::check_unit_implementation(@mutable self, source: @[
         }
     }
     machine arguments(state: OmegaMachineStateSyntax, row: OmegaCallableSignatureSyntax, effects: i32) {
-        transition self.check_mutable_signature_arguments(source, row.first_parameter, state.first_parameter, row.parameter_count) {
+        transition self.check_signature_arguments(source, row.first_parameter, state.first_parameter, row.parameter_count) {
             1 -> result(state, effects)
             _ -> return 0
         }
     }
     machine result(state: OmegaMachineStateSyntax, effects: i32) {
         transition state.has_return_type {
-            0 -> conditions(state, effects)
+            0 -> result_type(state, effects, 2)
             _ -> result_type(state, effects, self.scalar_type(source, state.return_type))
         }
     }
     machine result_type(state: OmegaMachineStateSyntax, effects: i32, kind: i32) {
-        transition kind {
-            2 -> conditions(state, effects)
+        transition (kind > 0) && (kind == required_result) {
+            true -> conditions(state, effects)
             _ -> other_result(kind)
         }
     }

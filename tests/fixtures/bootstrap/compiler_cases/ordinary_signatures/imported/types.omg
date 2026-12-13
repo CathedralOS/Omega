@@ -1,0 +1,2 @@
+public data Queue { count: u64; }
+public data Batch { count: u64; }
