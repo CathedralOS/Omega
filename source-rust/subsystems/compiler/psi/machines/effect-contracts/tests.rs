@@ -324,6 +324,65 @@ fn boolean_dependency_join_is_associative_commutative_idempotent_and_absorbing()
 }
 
 #[test]
+fn dependency_joins_use_only_distinct_slots() {
+    use super::ContractDependency;
+
+    let mut left = ContractDependency {
+        concrete: false,
+        parameters: Vec::with_capacity(3),
+    };
+    left.parameters.extend([1u32, 3]);
+    let capacity = left.parameters.capacity();
+    left.join(&ContractDependency {
+        concrete: false,
+        parameters: vec![1, 2],
+    });
+    assert_eq!(left.parameters, [1, 2, 3]);
+    assert_eq!(left.parameters.capacity(), capacity);
+
+    let mut sets = ContractDependency {
+        concrete: Vec::with_capacity(5),
+        parameters: Vec::with_capacity(3),
+    };
+    sets.concrete.extend([1u32, 3, 5]);
+    sets.parameters.extend([2u32, 0, 2]);
+    let concrete_capacity = sets.concrete.capacity();
+    let parameter_capacity = sets.parameters.capacity();
+    sets.join(&ContractDependency {
+        concrete: vec![0, 1, 4, 5],
+        parameters: vec![2, 1, 1, 0],
+    });
+    assert_eq!(sets.concrete, [0, 1, 3, 4, 5]);
+    assert_eq!(sets.parameters, [0, 1, 2]);
+    assert_eq!(sets.concrete.capacity(), concrete_capacity);
+    assert_eq!(sets.parameters.capacity(), parameter_capacity);
+}
+
+#[test]
+fn dependency_join_matches_every_pair_of_small_sets() {
+    use super::ContractDependency;
+
+    let entries = |mask: u32| {
+        (0..6)
+            .filter(|bit| mask & (1 << bit) != 0)
+            .collect::<Vec<_>>()
+    };
+    for left in 0..64 {
+        for right in 0..64 {
+            let mut dependency = ContractDependency {
+                concrete: false,
+                parameters: entries(left),
+            };
+            dependency.join(&ContractDependency {
+                concrete: false,
+                parameters: entries(right),
+            });
+            assert_eq!(dependency.parameters, entries(left | right));
+        }
+    }
+}
+
+#[test]
 fn set_dependency_join_and_substitution_normalize() {
     use super::ContractDependency;
 

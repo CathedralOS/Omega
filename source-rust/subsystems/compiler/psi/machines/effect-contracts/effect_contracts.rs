@@ -136,33 +136,75 @@ fn insert_unique_sorted<T: Ord>(items: &mut Vec<T>, item: T) {
     }
 }
 
-fn extend_sorted_dedup<T: Ord + Copy>(dst: &mut Vec<T>, src: &[T]) {
-    if src.is_empty() {
-        return;
+/// Merge strictly increasing rows of service IDs or binder positions.
+/// Return whether the destination grew. Count only absent entries before
+/// growing, then merge backwards until the unread prefix is in place.
+pub fn union_sorted_dependencies<T: Ord + Copy>(target: &mut Vec<T>, source: &[T]) -> bool {
+    let Some(&first) = source.first() else {
+        return false;
+    };
+    if target.last().is_none_or(|&last| last < first) {
+        target.extend_from_slice(source);
+        return true;
     }
-    if dst.is_empty() {
-        dst.extend_from_slice(src);
-        sort_and_dedup(dst);
-        return;
-    }
-    if is_strictly_increasing(dst) {
-        if src.len() == 1 {
-            insert_unique_sorted(dst, src[0]);
-            return;
+
+    let mut target_index = 0;
+    let mut missing = 0;
+    for (source_index, &item) in source.iter().enumerate() {
+        while target_index < target.len() && target[target_index] < item {
+            target_index += 1;
         }
-        if dst[dst.len() - 1] < src[0] && is_strictly_increasing(src) {
-            dst.extend_from_slice(src);
-            return;
+        if target_index == target.len() {
+            if missing == 0 {
+                target.extend_from_slice(&source[source_index..]);
+                return true;
+            }
+            missing += source.len() - source_index;
+            break;
         }
-        if src.iter().all(|item| sorted_contains(dst, item)) {
-            return;
+        if target[target_index] == item {
+            target_index += 1;
+        } else {
+            missing += 1;
         }
     }
-    dst.extend_from_slice(src);
-    if !dst.is_sorted() {
-        dst.sort_unstable();
+    if missing == 0 {
+        return false;
     }
-    dst.dedup();
+
+    let mut target_end = target.len();
+    let mut source_end = source.len();
+    let mut output_end = target_end + missing;
+    target.resize(output_end, first);
+    while output_end > target_end {
+        let item = source[source_end - 1];
+        output_end -= 1;
+        if target_end > 0 && target[target_end - 1] > item {
+            target_end -= 1;
+            target[output_end] = target[target_end];
+        } else {
+            if target_end > 0 && target[target_end - 1] == item {
+                target_end -= 1;
+            }
+            source_end -= 1;
+            target[output_end] = item;
+        }
+    }
+    true
+}
+
+fn extend_sorted_dedup<T: Ord + Copy>(destination: &mut Vec<T>, source: &[T]) {
+    sort_and_dedup(destination);
+    if let &[item] = source {
+        insert_unique_sorted(destination, item);
+    } else if is_strictly_increasing(source) {
+        union_sorted_dependencies(destination, source);
+    } else {
+        // An unnormalized row can repeat a contribution within the same slice.
+        for &item in source {
+            insert_unique_sorted(destination, item);
+        }
+    }
 }
 
 impl<Parameter: Ord + Copy> ContractDependency<bool, Vec<Parameter>> {

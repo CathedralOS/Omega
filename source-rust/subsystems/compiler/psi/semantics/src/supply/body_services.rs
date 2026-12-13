@@ -4,6 +4,7 @@
 
 use crate::callable_values::{CallableInvocationTarget, CallableValueProgram, CallableValueView};
 use semantic_vocabulary::{MachineId, ServiceId};
+pub(crate) use terminal_psi::effect_contracts::union_sorted_dependencies as union_sorted_services;
 use terminal_psi::{ExternalReach, ServiceDeclaration, TerminalModule};
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -633,62 +634,6 @@ impl ServiceCallers {
             }
         }
     }
-}
-
-// Both rows are canonical. Count only absent IDs before growing the
-// destination, then merge from the back until the unread prefix is in place.
-pub(crate) fn union_sorted_services(target: &mut Vec<ServiceId>, source: &[ServiceId]) -> bool {
-    let Some(&first) = source.first() else {
-        return false;
-    };
-    if target.last().is_none_or(|&last| last < first) {
-        target.extend_from_slice(source);
-        return true;
-    }
-
-    let mut target_index = 0;
-    let mut missing = 0;
-    for (source_index, &service) in source.iter().enumerate() {
-        while target_index < target.len() && target[target_index] < service {
-            target_index += 1;
-        }
-        if target_index == target.len() {
-            if missing == 0 {
-                target.extend_from_slice(&source[source_index..]);
-                return true;
-            }
-            missing += source.len() - source_index;
-            break;
-        }
-        if target[target_index] == service {
-            target_index += 1;
-        } else {
-            missing += 1;
-        }
-    }
-    if missing == 0 {
-        return false;
-    }
-
-    let mut target_end = target.len();
-    let mut source_end = source.len();
-    let mut output_end = target_end + missing;
-    target.resize(output_end, first);
-    while output_end > target_end {
-        let service = source[source_end - 1];
-        output_end -= 1;
-        if target_end > 0 && target[target_end - 1] > service {
-            target_end -= 1;
-            target[output_end] = target[target_end];
-        } else {
-            if target_end > 0 && target[target_end - 1] == service {
-                target_end -= 1;
-            }
-            source_end -= 1;
-            target[output_end] = service;
-        }
-    }
-    true
 }
 
 #[cfg(test)]

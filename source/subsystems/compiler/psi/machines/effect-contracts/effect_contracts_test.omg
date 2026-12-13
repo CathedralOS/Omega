@@ -50,8 +50,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -85,6 +84,69 @@ machine mk_path2(
         f2: 0u32,
         f3: 0u32
     }
+}
+
+machine test_overlap_at_exact_capacity(
+    bufs: @mutable TestBufs
+)
+    satisfies EffectContractsTests::run
+    crashes? Trap
+{
+    bufs.p1[0u64] = 1u32;
+    bufs.p1[1u64] = 3u32;
+    bufs.p2[0u64] = 1u32;
+    bufs.p2[1u64] = 2u32;
+    let full: |ec|::BoolDepResult = |ec|::bool_dep_join(false, @mutable bufs.p1[..2u64], 2u64, false, @bufs.p2[..], 2u64);
+    require_true(full.overflow && bufs.p1[0u64] == 1u32 && bufs.p1[1u64] == 3u32);
+    let joined: |ec|::BoolDepResult = |ec|::bool_dep_join(false, @mutable bufs.p1[..3u64], 2u64, false, @bufs.p2[..], 2u64);
+    require_true(!joined.overflow && !joined.concrete && joined.param_count == 3u64);
+    require_true(bufs.p1[0u64] == 1u32 && bufs.p1[1u64] == 2u32 && bufs.p1[2u64] == 3u32);
+    let duplicate: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..3u64], 3u64, 2u32);
+    require_true(!duplicate.overflow && duplicate.param_count == 3u64);
+    let missing: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..3u64], 3u64, 0u32);
+    require_true(missing.overflow);
+    let absorbed: |ec|::BoolDepResult = |ec|::bool_dep_join(true, @mutable bufs.p1[..0u64], 0u64, false, @bufs.p2[..], 2u64);
+    require_true(!absorbed.overflow && absorbed.concrete && absorbed.param_count == 0u64)
+}
+
+machine test_set_join_reuses_duplicate_slots(
+    bufs: @mutable TestBufs
+)
+    satisfies EffectContractsTests::run
+    crashes? Trap
+{
+    bufs.c1[0u64] = 1u32;
+    bufs.c1[1u64] = 3u32;
+    bufs.c1[2u64] = 5u32;
+    bufs.p1[0u64] = 2u32;
+    bufs.p1[1u64] = 0u32;
+    bufs.p1[2u64] = 2u32;
+    let concrete: [u32; 4] = [0u32, 1u32, 4u32, 5u32];
+    let parameters: [u32; 4] = [2u32, 1u32, 1u32, 0u32];
+    let joined: |ec|::SetDepResult = |ec|::set_dep_join(
+        @mutable bufs.c1[..5u64],
+        3u64,
+        @mutable bufs.p1[..3u64],
+        3u64,
+        @concrete[..],
+        4u64,
+        @parameters[..],
+        4u64
+    );
+    require_true(!joined.overflow && joined.concrete_count == 5u64 && joined.param_count == 3u64);
+    require_true(bufs.c1[0u64] == 0u32 && bufs.c1[1u64] == 1u32 && bufs.c1[2u64] == 3u32 && bufs.c1[3u64] == 4u32 && bufs.c1[4u64] == 5u32);
+    require_true(bufs.p1[0u64] == 0u32 && bufs.p1[1u64] == 1u32 && bufs.p1[2u64] == 2u32);
+    let full: |ec|::SetDepResult = |ec|::set_dep_join(
+        @mutable bufs.c1[..5u64],
+        5u64,
+        @mutable bufs.p1[..2u64],
+        2u64,
+        @concrete[..],
+        4u64,
+        @parameters[..],
+        4u64
+    );
+    require_true(full.overflow)
 }
 
 // Test 1: Boolean & set dependency join, absorption, evaluation, and telescope validation.
