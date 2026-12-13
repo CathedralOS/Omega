@@ -216,41 +216,61 @@ impl ExactFactWork {
 }
 
 /// Flat two-pass CSR index mapping `ValueFamily` members (and rare overflow
-/// values) to strictly ascending fact ordinals. Mirrors `proofs/search/fact_tables.omg`
-/// so empty tables (such as `disjunctions_by_value` when no unanimous disjunctions
-/// exist) allocate zero bytes and non-empty tables avoid per-value heap `Vec`s.
+/// values via a flat sorted CSR) to strictly ascending fact ordinals. Mirrors
+/// `proofs/search/fact_tables.omg` so empty tables (such as `disjunctions_by_value`
+/// when no unanimous disjunctions exist) allocate zero bytes and non-empty tables
+/// avoid per-value heap `Vec`s.
 #[derive(Default)]
 pub(in crate::proofs::prove) struct ValueFactCsr {
     offsets: Vec<u32>,
     facts: Vec<usize>,
-    overflow: Vec<(ValueId, Vec<usize>)>,
+    overflow_keys: Vec<ValueId>,
+    overflow_offsets: Vec<u32>,
+    overflow_facts: Vec<usize>,
 }
 
 impl ValueFactCsr {
-    fn push_overflow(overflow: &mut Vec<(ValueId, Vec<usize>)>, value: ValueId, fact_index: usize) {
-        let pos = match overflow.binary_search_by_key(&value, |(id, _)| *id) {
-            Ok(pos) => pos,
-            Err(pos) => {
-                overflow.insert(pos, (value, Vec::new()));
-                pos
-            }
-        };
-        let indices = &mut overflow[pos].1;
-        if indices.last() != Some(&fact_index) {
-            indices.push(fact_index);
+    fn pack_overflow_pairs(
+        mut overflow_pairs: Vec<(ValueId, usize)>,
+    ) -> (Vec<ValueId>, Vec<u32>, Vec<usize>) {
+        if overflow_pairs.is_empty() {
+            return (Vec::new(), Vec::new(), Vec::new());
         }
+        if overflow_pairs.windows(2).any(|pair| pair[0] >= pair[1]) {
+            overflow_pairs.sort_unstable();
+            overflow_pairs.dedup();
+        }
+        let mut overflow_keys = Vec::new();
+        let mut overflow_offsets = Vec::new();
+        let mut overflow_facts = Vec::with_capacity(overflow_pairs.len());
+        overflow_offsets.push(0u32);
+        for (value, fact_index) in overflow_pairs {
+            if overflow_keys.last() != Some(&value) {
+                if !overflow_keys.is_empty() {
+                    overflow_offsets.push(overflow_facts.len() as u32);
+                }
+                overflow_keys.push(value);
+            }
+            overflow_facts.push(fact_index);
+        }
+        overflow_offsets.push(overflow_facts.len() as u32);
+        (overflow_keys, overflow_offsets, overflow_facts)
     }
 
     fn from_member_pairs(
         member_count: usize,
         pairs: &[(usize, usize)],
-        overflow: Vec<(ValueId, Vec<usize>)>,
+        overflow_pairs: Vec<(ValueId, usize)>,
     ) -> Self {
+        let (overflow_keys, overflow_offsets, overflow_facts) =
+            Self::pack_overflow_pairs(overflow_pairs);
         if pairs.is_empty() {
             return Self {
                 offsets: Vec::new(),
                 facts: Vec::new(),
-                overflow,
+                overflow_keys,
+                overflow_offsets,
+                overflow_facts,
             };
         }
         let mut offsets = vec![0u32; member_count + 1];
@@ -271,7 +291,9 @@ impl ValueFactCsr {
         Self {
             offsets,
             facts,
-            overflow,
+            overflow_keys,
+            overflow_offsets,
+            overflow_facts,
         }
     }
 
@@ -287,13 +309,17 @@ impl ValueFactCsr {
             let end = self.offsets[slot + 1] as usize;
             return &self.facts[start..end];
         }
-        if self.overflow.is_empty() {
+        if self.overflow_keys.is_empty() {
             return &[];
         }
-        self.overflow
-            .binary_search_by_key(&value, |(id, _)| *id)
+        self.overflow_keys
+            .binary_search(&value)
             .ok()
-            .map(|pos| self.overflow[pos].1.as_slice())
+            .map(|key_index| {
+                let start = self.overflow_offsets[key_index] as usize;
+                let end = self.overflow_offsets[key_index + 1] as usize;
+                &self.overflow_facts[start..end]
+            })
             .unwrap_or(&[])
     }
 }
@@ -324,9 +350,9 @@ impl BoundFacts {
         let member_count = family.len();
         let mut has_mixed_or_shifted_order = false;
         let mut by_value_pairs: Vec<(usize, usize)> = Vec::new();
-        let mut by_value_overflow: Vec<(ValueId, Vec<usize>)> = Vec::new();
+        let mut by_value_overflow: Vec<(ValueId, usize)> = Vec::new();
         let mut disjunction_pairs: Vec<(usize, usize)> = Vec::new();
-        let mut disjunction_overflow: Vec<(ValueId, Vec<usize>)> = Vec::new();
+        let mut disjunction_overflow: Vec<(ValueId, usize)> = Vec::new();
         let mut fallback = Vec::new();
         let mut seen_in_fact: Vec<usize> = Vec::new();
 
@@ -346,7 +372,7 @@ impl BoundFacts {
                             disjunction_pairs.push((slot, index));
                         }
                     } else {
-                        ValueFactCsr::push_overflow(&mut disjunction_overflow, value, index);
+                        disjunction_overflow.push((value, index));
                     }
                 }
                 continue;
@@ -391,7 +417,7 @@ impl BoundFacts {
                         by_value_pairs.push((slot, index));
                     }
                 } else {
-                    ValueFactCsr::push_overflow(&mut by_value_overflow, value, index);
+                    by_value_overflow.push((value, index));
                 }
             });
             if !complete {
@@ -779,22 +805,25 @@ mod csr_tests {
         let v1 = ValueId::new(1).unwrap();
         let v2 = ValueId::new(2).unwrap();
         let v3 = ValueId::new(3).unwrap();
+        let v5 = ValueId::new(5).unwrap();
+        let v6 = ValueId::new(6).unwrap();
         let out_of_ns = ValueId::new(99).unwrap();
 
         let empty = ValueFactCsr::from_member_pairs(family.len(), &[], Vec::new());
         assert!(empty.offsets.is_empty() && empty.facts.is_empty());
+        assert!(empty.overflow_keys.is_empty() && empty.overflow_offsets.is_empty());
         assert!(empty.get(&family, v1).is_empty());
 
-        let mut overflow = Vec::new();
-        ValueFactCsr::push_overflow(&mut overflow, v2, 2);
-        ValueFactCsr::push_overflow(&mut overflow, v2, 2);
-        ValueFactCsr::push_overflow(&mut overflow, v2, 6);
+        // Interleaved unsorted overflow pairs with duplicates across multiple values.
+        let overflow = vec![(v5, 8), (v2, 6), (v2, 2), (v5, 3), (v2, 2), (v5, 8)];
 
         let pairs = [(0, 0), (1, 1), (1, 4), (0, 5), (1, 7)];
         let csr = ValueFactCsr::from_member_pairs(family.len(), &pairs, overflow);
         assert_eq!(csr.get(&family, v1), &[0, 5]);
         assert_eq!(csr.get(&family, v3), &[1, 4, 7]);
         assert_eq!(csr.get(&family, v2), &[2, 6]);
+        assert_eq!(csr.get(&family, v5), &[3, 8]);
+        assert!(csr.get(&family, v6).is_empty());
         assert!(csr.get(&family, out_of_ns).is_empty());
     }
 }

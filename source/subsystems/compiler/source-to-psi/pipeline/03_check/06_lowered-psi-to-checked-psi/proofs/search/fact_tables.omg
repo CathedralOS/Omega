@@ -1368,3 +1368,268 @@ public machine build_bound_facts_csr(
     copy_bound_cursors(0u64, value_count, by_value_offsets, write_cursors);
     scatter_value_fact_pairs(0u64, pair_count, value_count, 0u64, pairs, write_cursors, by_value_facts)
 }
+
+/*
+    1:1 mirror of `ValueFactCsr::pack_overflow_pairs` and overflow CSR lookup
+    in `proofs/prove/search/fact_tables.rs`: sorts and deduplicates
+    `(value_id, fact_index)` pairs in place, then packs flat `overflow_keys`,
+    `overflow_offsets`, and `overflow_facts` with zero per-value vectors.
+*/
+public data OverflowCsrSummary [copy] {
+    key_count: u64;
+    fact_count: u64;
+}
+
+machine value_fact_pair_less(
+    left: ValueFactPair,
+    right: ValueFactPair
+) -> bool {
+    match left.value_id != right.value_id {
+        true -> left.value_id < right.value_id,
+        false -> left.fact_index < right.fact_index
+    }
+}
+
+machine value_fact_pair_equal(
+    left: ValueFactPair,
+    right: ValueFactPair
+) -> bool {
+    left.value_id == right.value_id && left.fact_index == right.fact_index
+}
+
+machine insert_value_fact_pair(
+    pairs: @mutable [ValueFactPair],
+    pair: ValueFactPair,
+    cursor: u64
+)
+    requires cursor < pairs.length
+    terminates by cursor
+{
+    match cursor == 0u64 {
+        true -> {
+            pairs[0u64] = pair;
+        },
+        false -> {
+            let prev: ValueFactPair = pairs[cursor - 1u64];
+            match value_fact_pair_less(pair, prev) {
+                false -> {
+                    pairs[cursor] = pair;
+                },
+                true -> {
+                    pairs[cursor] = prev;
+                    insert_value_fact_pair(pairs, pair, cursor - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_value_fact_pairs_loop(
+    pairs: @mutable [ValueFactPair],
+    pair_count: u64,
+    next_index: u64
+)
+    requires pair_count <= pairs.length
+    requires next_index <= pair_count
+    terminates by pair_count - next_index
+{
+    match next_index < pair_count {
+        false -> {},
+        true -> {
+            let current: ValueFactPair = pairs[next_index];
+            insert_value_fact_pair(pairs, current, next_index);
+            sort_value_fact_pairs_loop(pairs, pair_count, next_index + 1u64)
+        }
+    }
+}
+
+machine dedup_sorted_value_fact_pairs_loop(
+    pairs: @mutable [ValueFactPair],
+    pair_count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires pair_count <= pairs.length
+    requires read_index <= pair_count
+    requires write_index <= read_index
+    ensures result <= pair_count
+    ensures result <= pairs.length
+    terminates by pair_count - read_index
+{
+    match read_index < pair_count {
+        false -> write_index,
+        true -> {
+            let current: ValueFactPair = pairs[read_index];
+            let duplicate: bool = match write_index > 0u64 {
+                true -> value_fact_pair_equal(pairs[write_index - 1u64], current),
+                false -> false
+            };
+            match duplicate {
+                true -> dedup_sorted_value_fact_pairs_loop(pairs, pair_count, read_index + 1u64, write_index),
+                false -> {
+                    pairs[write_index] = current;
+                    dedup_sorted_value_fact_pairs_loop(pairs, pair_count, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine pack_sorted_overflow_pairs_loop(
+    pairs: @[ValueFactPair],
+    unique_count: u64,
+    pair_index: u64,
+    overflow_keys: @mutable [u64],
+    overflow_offsets: @mutable [u64],
+    overflow_facts: @mutable [u64],
+    key_count: u64,
+    fact_count: u64
+) -> OverflowCsrSummary
+    requires unique_count <= pairs.length
+    requires pair_index <= unique_count
+    requires key_count <= overflow_keys.length
+    requires key_count < overflow_offsets.length
+    requires fact_count <= overflow_facts.length
+    ensures result.key_count <= overflow_keys.length
+    ensures result.key_count < overflow_offsets.length
+    ensures result.fact_count <= overflow_facts.length
+    terminates by unique_count - pair_index
+{
+    match pair_index < unique_count {
+        false -> {
+            overflow_offsets[key_count] = fact_count;
+            OverflowCsrSummary { key_count: key_count, fact_count: fact_count }
+        },
+        true -> {
+            let pair: ValueFactPair = pairs[pair_index];
+            let same_key: bool = match key_count > 0u64 {
+                true -> overflow_keys[key_count - 1u64] == pair.value_id,
+                false -> false
+            };
+            match same_key {
+                true ->
+                    match fact_count < overflow_facts.length {
+                        true -> {
+                            overflow_facts[fact_count] = pair.fact_index;
+                            pack_sorted_overflow_pairs_loop(
+                                pairs,
+                                unique_count,
+                                pair_index + 1u64,
+                                overflow_keys,
+                                overflow_offsets,
+                                overflow_facts,
+                                key_count,
+                                fact_count + 1u64
+                            )
+                        },
+                        false -> {
+                            overflow_offsets[key_count] = fact_count;
+                            OverflowCsrSummary { key_count: key_count, fact_count: fact_count }
+                        }
+                    },
+                false ->
+                    match key_count < overflow_keys.length && key_count + 1u64 < overflow_offsets.length && fact_count < overflow_facts.length {
+                        true -> {
+                            overflow_offsets[key_count] = fact_count;
+                            overflow_keys[key_count] = pair.value_id;
+                            overflow_facts[fact_count] = pair.fact_index;
+                            pack_sorted_overflow_pairs_loop(
+                                pairs,
+                                unique_count,
+                                pair_index + 1u64,
+                                overflow_keys,
+                                overflow_offsets,
+                                overflow_facts,
+                                key_count + 1u64,
+                                fact_count + 1u64
+                            )
+                        },
+                        false -> {
+                            overflow_offsets[key_count] = fact_count;
+                            OverflowCsrSummary { key_count: key_count, fact_count: fact_count }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine build_overflow_value_facts_csr(
+    pairs: @mutable [ValueFactPair],
+    pair_count: u64,
+    overflow_keys: @mutable [u64],
+    overflow_offsets: @mutable [u64],
+    overflow_facts: @mutable [u64]
+) -> OverflowCsrSummary
+    requires pair_count <= pairs.length
+    requires overflow_offsets.length > 0u64
+    ensures result.key_count <= overflow_keys.length
+    ensures result.key_count < overflow_offsets.length
+    ensures result.fact_count <= overflow_facts.length
+{
+    match pair_count == 0u64 {
+        true -> {
+            overflow_offsets[0u64] = 0u64;
+            OverflowCsrSummary { key_count: 0u64, fact_count: 0u64 }
+        },
+        false -> {
+            match pair_count > 1u64 {
+                true -> {
+                    sort_value_fact_pairs_loop(pairs, pair_count, 1u64);
+                },
+                false -> {}
+            };
+            let unique_count: u64 = dedup_sorted_value_fact_pairs_loop(pairs, pair_count, 0u64, 0u64);
+            pack_sorted_overflow_pairs_loop(pairs, unique_count, 0u64, overflow_keys, overflow_offsets, overflow_facts, 0u64, 0u64)
+        }
+    }
+}
+
+machine find_overflow_key_loop(
+    overflow_keys: @[u64],
+    key_count: u64,
+    target_value: u64,
+    lo: u64,
+    hi: u64,
+    remaining: u64
+) -> u64
+    requires key_count <= overflow_keys.length
+    requires lo <= hi
+    requires hi <= key_count
+    ensures result <= key_count
+    terminates by remaining
+{
+    match remaining == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match overflow_keys[mid] < target_value {
+                        true -> find_overflow_key_loop(overflow_keys, key_count, target_value, mid + 1u64, hi, remaining - 1u64),
+                        false -> find_overflow_key_loop(overflow_keys, key_count, target_value, lo, mid, remaining - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_overflow_value_facts_range(
+    overflow_keys: @[u64],
+    overflow_offsets: @[u64],
+    key_count: u64,
+    target_value: u64
+) -> RangeU64
+    requires key_count <= overflow_keys.length
+    requires key_count < overflow_offsets.length
+{
+    let key_index: u64 = find_overflow_key_loop(overflow_keys, key_count, target_value, 0u64, key_count, key_count);
+    match key_index < key_count && overflow_keys[key_index] == target_value {
+        true -> RangeU64 {
+                start: overflow_offsets[key_index],
+                end: overflow_offsets[key_index + 1u64]
+            },
+        false -> RangeU64 { start: 0u64, end: 0u64 }
+    }
+}
