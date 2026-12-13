@@ -327,9 +327,10 @@ machine bodies(
                     transition {
                         !body.ok || body.next_offset != machine_row.decl.machine_end || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
                             false,
-                        // Only folded self calls may carry an owner in this
-                        // unranked, unsealed profile. They promise no progress.
-                        machine_row.owns_obligations != (body.tail_count != 0) -> false,
+                        // A declared effect alone does not create an obligation.
+                        // Older scalar writers omitted owners for crash exits.
+                        body.tail_count != 0 && !machine_row.owns_obligations -> false,
+                        machine_row.owns_obligations && body.tail_count == 0 && !body.has_crash_exit -> false,
                         _ -> {
                             summary.machines[machine_index] = MachineSummary {
                                 id: machine_row.decl.machine,

@@ -182,6 +182,7 @@ public const CRASH_MASK_ABORT: u8 = 2u8;
 public data ScalarBodyResult [copy] {
     ok: bool;
     tail_count: u64;
+    has_crash_exit: bool;
     cyclic: bool;
     termination_guaranteed: bool;
     crash_mask: u8;
@@ -956,6 +957,7 @@ machine read_exit(
             byte_is(bytes, pos, 0)
         },
         head.tag == |terminator|::TAG_CRASH -> {
+            body.has_crash_exit = true;
             row.exit = ScalarExit::Crash { edge: head.primary_id, cause: head.aux_tag };
             (head.aux_tag == 1u8 || head.aux_tag == 2u8) && byte_is(bytes, pos, 0)
         },
@@ -1708,6 +1710,7 @@ public machine read(
     mutable body: ScalarBodyResult = ScalarBodyResult {
         ok: false,
         tail_count: 0,
+        has_crash_exit: false,
         cyclic: false,
         termination_guaranteed: false,
         crash_mask: 0u8,
