@@ -1400,7 +1400,15 @@ pub(crate) fn finish_discharge<'m>(
                         tables.propositions = Default::default();
                         tables.places = Default::default();
                         tables.roots = Default::default();
-                        tables.values = Default::default();
+                        // The final effect check resolves each selected call through
+                        // its operand declaration, even after discharge succeeds.
+                        if !tables
+                            .invocations
+                            .values()
+                            .any(|call| matches!(call.callee, Callee::Selected { .. }))
+                        {
+                            tables.values = Default::default();
+                        }
                         tables.edges = Default::default();
                         tables.collection_contracts = Default::default();
                         tables.erased_field_terms = Vec::new();

@@ -1,6 +1,7 @@
 //! Source validity is decided before the rewrite. The artifact binds the
 //! selected pass and the evidence to the actual rechecked program.
 use optimization::{PsiOptimization, PsiOptimizationSelections};
+use terminal_check_tables::compilation::CompilationForPublication;
 use terminal_psi::OperationKind;
 
 fn publish(
@@ -14,6 +15,15 @@ fn publish_typed(
     typed: crate::source_state::TypedTrees,
     selections: PsiOptimizationSelections,
 ) -> Result<crate::RoutePublication, Vec<diagnostics::Diagnostic>> {
+    let input = lower_typed(typed)?;
+    let (judgment, _) = crate::judge_publication(input, selections, Default::default())?;
+    let (_, program, _) = judgment.into_source_and_program();
+    Ok(program.publish().unwrap())
+}
+
+fn lower_typed(
+    typed: crate::source_state::TypedTrees,
+) -> Result<impl CompilationForPublication, Vec<diagnostics::Diagnostic>> {
     let entry = typed
         .machines()
         .iter()
@@ -21,7 +31,7 @@ fn publish_typed(
         .unwrap_or_else(|| typed.machines().at(0))
         .symbol;
     let prepared = crate::prepare_fixture(typed);
-    let input = crate::lowering::lower(crate::lowering::CompilationLowering {
+    crate::lowering::lower(crate::lowering::CompilationLowering {
         owner: prepared,
         compilation: crate::lowering::Compilation {
             declaration_metadata: &[],
@@ -35,10 +45,49 @@ fn publish_typed(
             supplies: &[],
         },
         publication: terminal_codec::TerminalPublication::Portable,
-    })?;
-    let (judgment, _) = crate::judge_publication(input, selections, Default::default())?;
-    let (_, program, _) = judgment.into_source_and_program();
-    Ok(program.publish().unwrap())
+    })
+}
+
+#[test]
+fn selected_callable_identity_survives_early_table_release() {
+    let check = |source: &str, check_only: bool| {
+        let input = lower_typed(crate::tests::boundary_calls::typed(source)).unwrap();
+        if check_only {
+            crate::judge_publication_check_only(
+                input.into_program_and_source().0,
+                Default::default(),
+            )
+            .map(|_| ())
+        } else {
+            crate::judge_publication_with_retry_info_eager_advisories(
+                input,
+                Default::default(),
+                Default::default(),
+            )
+            .map(|_| ())
+            .map_err(|failure| failure.diagnostics)
+        }
+    };
+    let allowed = "data Callback = machine() -> u64 reaches none;
+        machine entry(first: Callback, second: Callback) -> u64 invokes first {
+            first()
+        }";
+    let wrong_ceiling = allowed.replace("invokes first", "invokes second");
+    let wrong_operand = allowed.replace("first()", "second()");
+    for check_only in [true, false] {
+        check(allowed, check_only).unwrap();
+        for forbidden in [&wrong_ceiling, &wrong_operand] {
+            let errors = check(forbidden, check_only).unwrap_err();
+            assert!(
+                !errors.is_empty()
+                    && errors.iter().all(|error| error.refusal_kind
+                        == Some(
+                            diagnostics::CheckingRefusalKind::ExceededSynchronousInvocation.into()
+                        )),
+                "{errors:?}"
+            );
+        }
+    }
 }
 
 #[test]
