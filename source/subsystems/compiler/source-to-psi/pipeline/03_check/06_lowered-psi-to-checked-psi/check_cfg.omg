@@ -2005,43 +2005,79 @@ machine merge_cfg_state(
                     i_pge > 0 && d_pv > 0 && (|crel|::same_leaf_source(ir, cs, i_pge, d_pv) || |crel|::same_val_cs(ir, cs, i_pge, d_pv)) -> i_bound,
                     d_pge > 0 && d_pge_hi_i.ok && |cint|::sm_le(d_pge_hi_i.val, i_lo) -> d_bound,
                     i_pge > 0 && i_pge_hi_d.ok && |cint|::sm_le(i_pge_hi_d.val, d_lo) -> i_bound,
-                    exact_add_lower_bound(ir, cs, d_pge, i_pv) -> (i_pv & 65535) as u16,
-                    exact_add_lower_bound(ir, cs, i_pge, d_pv) -> (d_pv & 65535) as u16,
-                    exact_add_lower_bound(ir, cs, d_pge, i_pge) -> i_bound,
-                    exact_add_lower_bound(ir, cs, i_pge, d_pge) -> d_bound,
-                    _ -> 0
+                    _ -> common_offset_bound(ir, cs, d_pge, d_pv, i_pge, i_pv, true)
                 },
             _ -> 0
         };
         cs.cfg.place_ge_val[idx] = pge_m;
     }
 
-    // If one edge stores the base and the other establishes base + offset as
-    // a lower bound, both edges establish the base. The offset must come
-    // from the instruction, since interval refinements can differ by edge.
-    machine exact_add_lower_bound(
+    // A lower bound of base + offset or an upper bound of base - offset
+    // implies a weak bound by base. The other edge may store base itself
+    // or establish it as a bound. Never import an edge-local interval.
+    machine common_offset_bound(
         ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        bound: u64,
-        base_value: u64
-    ) -> bool {
-        transition bound > 0 && bound < |psi|::MAX_VALS && base_value > 0 && base_value < |psi|::MAX_VALS {
-            true -> {
-                let definition: u64 = ir.vals[bound].def_inst;
-                transition definition > 0 && definition < |psi|::MAX_INSTS {
-                    true -> {
-                        let addition: |psi|::Inst = ir.insts[definition];
-                        addition.op == |psi|::OP_ADD_TRAP && addition.imm == |psi|::ARITH_EXACT && ((nonnegative_literal(ir, addition.arg1) && |crel|::same_leaf_source(
-                            ir,
-                            cs,
-                            addition.arg0,
-                            base_value
-                        )) || (nonnegative_literal(ir, addition.arg0) && |crel|::same_leaf_source(ir, cs, addition.arg1, base_value)))
-                    },
-                    _ -> false
-                }
-            },
-            _ -> false
+        state: @|cst|::CheckState,
+        left_bound: u64,
+        left_value: u64,
+        right_bound: u64,
+        right_value: u64,
+        lower: bool
+    ) -> u16 {
+        transition {
+            establishes(ir, state, left_bound, left_value, right_value, lower) -> (right_value & 32767) as u16,
+            establishes(ir, state, right_bound, right_value, left_value, lower) -> (left_value & 32767) as u16,
+            establishes(ir, state, left_bound, left_value, right_bound, lower) -> (right_bound & 32767) as u16,
+            establishes(ir, state, right_bound, right_value, left_bound, lower) -> (left_bound & 32767) as u16,
+            _ -> 0
+        }
+
+        machine establishes(
+            ir: @|psi|::TerminalMachine,
+            state: @|cst|::CheckState,
+            bound: u64,
+            stored: u64,
+            base_value: u64,
+            lower: bool
+        ) -> bool {
+            base_value > 0 && base_value < |psi|::MAX_VALS && (exact_offset(ir, state, bound, base_value, lower) || (stored != bound && exact_offset(
+                ir,
+                state,
+                stored,
+                base_value,
+                lower
+            )))
+        }
+
+        machine exact_offset(
+            ir: @|psi|::TerminalMachine,
+            state: @|cst|::CheckState,
+            value: u64,
+            base_value: u64,
+            lower: bool
+        ) -> bool {
+            transition value > 0 && value < |psi|::MAX_VALS && base_value < |psi|::MAX_VALS && ir.vals[value].type_id == ir.vals[base_value].type_id {
+                true -> {
+                    let definition: u64 = ir.vals[value].def_inst;
+                    transition definition > 0 && definition < |psi|::MAX_INSTS {
+                        true -> {
+                            let operation: |psi|::Inst = ir.insts[definition];
+                            let expected: u8 = match lower {
+                                true -> |psi|::OP_ADD_TRAP,
+                                _ -> |psi|::OP_SUB_TRAP
+                            };
+                            operation.op == expected && operation.imm == |psi|::ARITH_EXACT && ((nonnegative_literal(ir, operation.arg1) && |crel|::same_leaf_source(
+                                ir,
+                                state,
+                                operation.arg0,
+                                base_value
+                            )) || (lower && nonnegative_literal(ir, operation.arg0) && |crel|::same_leaf_source(ir, state, operation.arg1, base_value)))
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
         }
 
         machine nonnegative_literal(
@@ -2139,7 +2175,13 @@ machine merge_cfg_state(
                 i_ple > 0 && d_pv > 0 && (|crel|::same_leaf_source(ir, cs, i_ple, d_pv) || |crel|::same_val_cs(ir, cs, i_ple, d_pv)) -> i_u16,
                 d_ple > 0 && d_lo.ok && |cint|::sm_le(i_hi, d_lo.val) -> d_u16,
                 i_ple > 0 && i_lo.ok && |cint|::sm_le(d_hi, i_lo.val) -> i_u16,
-                true -> zero_cases(ir, d_u16, i_u16, d_ple, i_ple, d_pv, i_pv, d_hi, i_hi)
+                _ -> {
+                    let common: u16 = common_offset_bound(ir, cs, d_ple, d_pv, i_ple, i_pv, false);
+                    match common != 0 {
+                        true -> common,
+                        _ -> zero_cases(ir, d_u16, i_u16, d_ple, i_ple, d_pv, i_pv, d_hi, i_hi)
+                    }
+                }
             }
         }
         machine zero_cases(
