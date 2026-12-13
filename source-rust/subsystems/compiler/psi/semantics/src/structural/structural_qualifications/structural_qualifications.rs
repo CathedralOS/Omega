@@ -648,8 +648,17 @@ fn validate_shape_from_facts_all(
     let mut errors = Vec::new();
     #[cfg(feature = "publication-profile")]
     let declarations = crate::publication_profile::DECLARATIONS.start(module.machines.len());
+    let changes_index = machine_validation::MachineChangesIndex::new(
+        &module.types.structural_qualification_changes,
+    );
     for machine in &module.machines {
-        if let Err(error) = validate_machine(rows, machine, facts, None) {
+        if let Err(error) = validate_machine(
+            rows,
+            machine,
+            changes_index.for_machine(machine.id),
+            facts,
+            None,
+        ) {
             errors.push(error);
         }
     }
@@ -842,10 +851,19 @@ fn validate_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
             &graph,
         )
     };
+    let changes_index = machine_validation::MachineChangesIndex::new(
+        &module.types.structural_qualification_changes,
+    );
     for machine in &module.machines {
-        if validate_machine(rows, machine, &facts, Some(&mut analysis))?
-            .iter()
-            .any(|(_, established)| !established)
+        if validate_machine(
+            rows,
+            machine,
+            changes_index.for_machine(machine.id),
+            &facts,
+            Some(&mut analysis),
+        )?
+        .iter()
+        .any(|(_, established)| !established)
         {
             return malformed(
                 Some(machine.id),

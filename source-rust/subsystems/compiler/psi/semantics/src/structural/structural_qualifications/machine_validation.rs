@@ -424,9 +424,49 @@ pub(super) fn byte_change_judgment(
     Ok(byte_domain.then_some(established))
 }
 
+/// Pre-sorted per-machine view of `module.types.structural_qualification_changes`
+/// built once per module validation pass (zero allocation when empty).
+pub(super) struct MachineChangesIndex<'a> {
+    sorted: Vec<&'a terminal_psi::StructuralQualificationChange>,
+}
+
+impl<'a> MachineChangesIndex<'a> {
+    pub(super) fn new(changes: &'a [terminal_psi::StructuralQualificationChange]) -> Self {
+        if changes.is_empty() {
+            return Self { sorted: Vec::new() };
+        }
+        let mut sorted: Vec<&'a terminal_psi::StructuralQualificationChange> =
+            changes.iter().collect();
+        if sorted.len() > 1
+            && !sorted
+                .is_sorted_by_key(|change| (change.machine, change.edge, change.argument_ordinal))
+        {
+            // Stable sort preserves first-match order when duplicate `(edge, ordinal)` exist.
+            sorted.sort_by_key(|change| (change.machine, change.edge, change.argument_ordinal));
+        }
+        Self { sorted }
+    }
+
+    pub(super) fn for_machine(
+        &self,
+        machine: MachineId,
+    ) -> &[&'a terminal_psi::StructuralQualificationChange] {
+        if self.sorted.is_empty() {
+            return &[];
+        }
+        let start = self
+            .sorted
+            .partition_point(|change| change.machine < machine);
+        let tail = &self.sorted[start..];
+        let end = tail.partition_point(|change| change.machine == machine);
+        &tail[..end]
+    }
+}
+
 pub(super) fn validate_machine(
     rows: &DescriptorRowSource<'_, '_>,
     machine: &TerminalMachine,
+    changes: &[&terminal_psi::StructuralQualificationChange],
     facts: &crate::membership_facts::MembershipFacts,
     mut incoming: Option<&mut crate::descriptor_results::DescriptorAnalysis<'_>>,
 ) -> Judged<Vec<(EdgeId, bool)>> {
@@ -455,12 +495,6 @@ pub(super) fn validate_machine(
     let types = rows.type_index();
     let id = Some(machine.id);
     validate_declared(module, types, &places)?;
-    let changes: Vec<_> = module
-        .types
-        .structural_qualification_changes
-        .iter()
-        .filter(|change| change.machine == machine.id)
-        .collect();
     let mut used = vec![false; changes.len()];
     let mut byte_establishments = Vec::new();
     let mut provisional = Vec::new();
@@ -484,9 +518,19 @@ pub(super) fn validate_machine(
                     &parameter.qualifications,
                     &parameter.projected_qualifications,
                 );
-                let change = changes.iter().position(|change| {
-                    change.edge == edge && change.argument_ordinal as usize == ordinal
-                });
+                let change = if changes.is_empty() {
+                    None
+                } else {
+                    u32::try_from(ordinal).ok().and_then(|arg_ordinal| {
+                        let key = (edge, arg_ordinal);
+                        let pos =
+                            changes.partition_point(|row| (row.edge, row.argument_ordinal) < key);
+                        changes
+                            .get(pos)
+                            .is_some_and(|row| (row.edge, row.argument_ordinal) == key)
+                            .then_some(pos)
+                    })
+                };
                 match change {
                     Some(index) => {
                         used[index] = true;
