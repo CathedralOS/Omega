@@ -754,6 +754,9 @@ fn compare_production_traces() {
     for (file_index, path) in std::env::split_paths(&traces).enumerate() {
         let mut count = 0;
         let mut coverage = super::byte_site_replay::Coverage::default();
+        if std::env::var_os("OMEGA_DAG_REQUIRE_VISITS").is_some_and(|value| value == "1") {
+            coverage.require_call_rosters();
+        }
         if audit_shifts {
             coverage.shift_catalog = Some(Default::default());
         }

@@ -213,3 +213,20 @@ The [oracle](byte_oracle.rs) checks for cycles and searches combinations of alte
 Each `DAGBYTES4` record has the form `DAGBYTES4 architecture visit block start width witness outcome input_bytes retained_bytes choices/cutoffs roots classes`. A question mark marks unknown cost. Choices are zero-based positions, a dash means unused and an exclamation mark means the proposed plan used an ineligible alternative. An uncaptured region has the single field `uncaptured` after the two costs. Roots and choices are comma-separated. Classes use a vertical bar, alternatives a semicolon. Each alternative has the form `opcode~latency@bytes,child,...`. The latency annotation uses the standard target table and never drives the byte search.
 
 A `latency_tradeoff` proposal has lower summed latency than the reported byte witness. Other more expensive proposals are `selection_gap`. Region records identify retained originals, larger rewrites and remaining rewrite gaps. A lower bound alone cannot establish that an alternative schedule is legal. Missing patterns, lost facts and register-allocation regressions outside this region require separate evidence.
+
+### Replay visit calls
+
+With all three capture options above, set `OMEGA_DAG_REQUIRE_VISITS=1`
+when replaying. Each DAGPASS2 must have its own call and contract roster,
+even when empty. The replay matches call instructions in traversal order,
+pairs contracts by instruction ID and checks direct targets or indirect
+contract IDs. A selected indirect target omits the callee value. The reader
+can check its spelling in the contract but cannot verify its identity.
+
+For a full pass, replay checks opcode, ordered uses and definitions,
+declarations, and ordered operation, value and obligation references. The
+terminators determine block groups. The pass does not carry numeric selected
+block IDs or terminator source IDs. A bypass contributes to separate counts
+and checks the site and operation roster without claiming operand evidence.
+These checks do not verify ABI assignments, effects, argument bounds or the
+proofs named by the references. They never change the correspondence count.

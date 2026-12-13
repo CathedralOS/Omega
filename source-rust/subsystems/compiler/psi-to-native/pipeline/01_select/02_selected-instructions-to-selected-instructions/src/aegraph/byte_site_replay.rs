@@ -1,6 +1,7 @@
 //! Reconstruct maximal spans from the admission roster before considering
 //! costs. Never infer the population from the number of price observations.
 mod bindings;
+mod visits;
 
 type Audit<'line> = (&'line str, &'line str, Result<Evidence, String>);
 
@@ -52,6 +53,7 @@ impl std::fmt::Display for Evidence {
 
 #[derive(Default)]
 pub(super) struct Coverage {
+    calls: Option<visits::Visits>,
     pub(super) shift_catalog: Option<ShiftCatalog>,
     pending: Vec<bindings::Input>,
     pub(super) correspondence: [usize; 2],
@@ -225,6 +227,9 @@ fn instructions(sites: &str) -> impl Iterator<Item = (u8, impl Iterator<Item = u
 }
 
 impl Coverage {
+    pub(super) fn require_call_rosters(&mut self) {
+        self.calls = Some(Default::default());
+    }
     fn visit(&mut self, visit: usize, target: usize, machine: u64, sites: &str) {
         self.serials.push(visit);
         let totals = &mut self.totals[target];
@@ -304,6 +309,12 @@ impl Coverage {
     // Keep the cost problem even for a rejected expression. The aggregate
     // verifier must report and fail every such verdict after the census.
     pub(super) fn audit<'line>(&mut self, line: &'line str) -> Option<Audit<'line>> {
+        if line.starts_with("DAGVISIT") {
+            if let Some(calls) = &mut self.calls {
+                calls.record(line);
+            }
+            return None;
+        }
         if let Some(row) = line.strip_prefix("DAGBYTES4 ") {
             use super::byte_replay::correspondence::{Failure, Premises, transfers, verify};
             let mut fields = row.splitn(6, ' ');
@@ -423,6 +434,10 @@ impl Coverage {
             self.visit(serial, architecture, machine, sites);
             let remaining = self.expected.len() - start;
             let operands = fields.next().expect("missing operand stream");
+            if let Some(calls) = &mut self.calls {
+                assert!(fields.next().is_none(), "trailing visit fields");
+                calls.bind(serial, machine, sites, operands);
+            }
 
             let arguments = self
                 .plans
@@ -581,6 +596,9 @@ impl Coverage {
     }
 
     pub(super) fn finish(mut self) {
+        if let Some(calls) = self.calls.take() {
+            calls.finish();
+        }
         assert!(
             !(self.serials.is_empty() && self.observed.is_empty() && self.functions.is_empty()),
             "missing coverage inventory"
