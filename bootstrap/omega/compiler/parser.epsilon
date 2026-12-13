@@ -4285,6 +4285,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> body_token(1) }
     }
     machine body_token(depth: i32) {
+        self.cursor = omega_body_scan_start(source, self.cursor);
         transition self.scan_significant_token(source) {
             OmegaParserScanResult::Token -> body_delimiter(depth)
             OmegaParserScanResult::End -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineBodyEnd, source.len, source.len)
@@ -16925,6 +16926,26 @@ data OmegaParserScanResult {
     case Token;
     case End;
     case Internal;
+}
+
+// append_unit already admitted every token. While locating a deferred
+// body, only a brace changes depth. Resume the lexer at quotes and slashes
+// too, so it consumes escaped strings and whole comments before we look
+// for the next brace. No other admitted token contains these four bytes.
+machine omega_body_scan_start(source: @[u8], first: i32) -> i32 {
+    transition true { true -> scan(first) }
+    machine scan(index: i32) {
+        transition index < source.len { true -> byte(index) _ -> return index }
+    }
+    machine byte(index: i32) {
+        transition source[index] {
+            '{' -> return index
+            '}' -> return index
+            '\"' -> return index
+            '/' -> return index
+            _ -> scan(index + 1)
+        }
+    }
 }
 
 // append_unit has validated this source view. Advance the cursor past trivia
