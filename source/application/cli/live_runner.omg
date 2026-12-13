@@ -30,6 +30,7 @@ use {system}/virtual_memory.omg as vm;
 use cli/live_runner_helpers.omg as lr_hlp;
 use cli/live_runner_policy.omg as lr_pol;
 use cli/live_runner_stream.omg as lr_stm;
+use cli/live_registered_tests.omg as lr_tests;
 use cli/source_format_cmd.omg as sfmt_cmd;
 
 public machine run_cli_loop(
@@ -391,7 +392,8 @@ machine dispatch_project(
             path,
             |loader|::ProjectLoad {
                 target: load_tgt,
-                capture_owner: plan.emit_psi || plan.cmd == |cli_spec|::SCMD_PSI_INSPECT
+                capture_owner: plan.emit_psi || plan.cmd == |cli_spec|::SCMD_PSI_INSPECT,
+                include_test_uses: plan.run_tests || plan.compare_tests
             },
             pool,
             ts,
@@ -400,7 +402,7 @@ machine dispatch_project(
         );
         let load_us: u64 = |lr_hlp|::elapsed_us_since(t_start);
         let use_stream_p2: bool = loaded && pool.streaming_mode && (plan.cmd == |cli_spec|::SCMD_CHECK || plan.cmd == |lr_hlp|::SCMD_LOCAL_SCAN
-            || (plan.cmd == |cli_spec|::SCMD_BUILD && !plan.emit_psi && !plan.compare_tests));
+            || (plan.cmd == |cli_spec|::SCMD_BUILD && !plan.emit_psi && !plan.run_tests && !plan.compare_tests));
         let admitted: bool = loaded && (plan.cmd == |lr_hlp|::SCMD_LOCAL_SCAN || |loader|::admit_declarations(pool, @project.program));
         mutable publication: |build_report|::NativePublication = |build_report|::NativePublication { .. };
         let rc: i32 = match admitted && pool.len <= |loader|::POOL_CAP {
@@ -580,8 +582,12 @@ machine dispatch_project(
                     };
                     blocks? |lr_stm|::os_handle_stream_cmd(av, plan, path, out_path, pool, sidx, pol, ts, prog)
                 },
-                pool.streaming_mode && (plan.emit_psi || plan.cmd == |cli_spec|::SCMD_PSI_INSPECT || plan.cmd == |cli_spec|::SCMD_RUN || (plan.cmd == |cli_spec|::SCMD_BUILD && plan.compare_tests)) -> {
-                    |lr_hlp|::report_err_simple("cli", path, "streaming mode does not support run, psi inspect, --emit-psi, or --compare-tests");
+                pool.streaming_mode && (plan.run_tests || plan.compare_tests) -> {
+                    |lr_hlp|::report_err_simple("test", path, "incomplete test plan: streaming mode cannot execute registered tests");
+                    2
+                },
+                pool.streaming_mode && (plan.emit_psi || plan.cmd == |cli_spec|::SCMD_PSI_INSPECT || plan.cmd == |cli_spec|::SCMD_RUN) -> {
+                    |lr_hlp|::report_err_simple("cli", path, "streaming mode does not support run, psi inspect, or --emit-psi");
                     1
                 },
                 _ -> blocks? dispatch_loaded(av, plan, path, out_path, pool, pol, ts, prog, publication)
@@ -1073,8 +1079,32 @@ machine dispatch_project(
                     prog
                 ),
             plan.cmd == |cli_spec|::SCMD_CHECK -> |lr_pol|::os_handle_check_loaded(path, pool, bld_efid, bld_ens, bld_enl, pol, ts, prog),
-            plan.cmd == |cli_spec|::SCMD_RUN ->
-                blocks? |lr_stm|::os_handle_run_loaded(
+            multi_tgt && (plan.run_tests || plan.compare_tests) -> {
+                |lr_hlp|::report_err_simple("test", path, "incomplete test plan: registered tests require one target per invocation");
+                2
+            },
+            plan.cmd == |cli_spec|::SCMD_RUN && plan.run_tests ->
+                |lr_tests|::os_handle_registered_tests(
+                    path,
+                    av,
+                    plan,
+                    pool,
+                    @pool.buf[0..pool.len],
+                    eff_tgt,
+                    |lr_tests|::TEST_EXEC_INTERPRET,
+                    eff_dmask,
+                    |execution_policy|::resolve_cases_work_budget(plan.has_psi_work_budget, plan.psi_work_budget),
+                    pol,
+                    ts,
+                    prog
+                ),
+            plan.cmd == |cli_spec|::SCMD_RUN -> {
+                mutable deferred_run: [bool; 4096];
+                match pool.test_group_count > 0 {
+                    true -> |lr_tests|::compute_deferred_test_decls(pool, @pool.buf[0..pool.len], prog, @mutable deferred_run),
+                    false -> {}
+                };
+                blocks? |lr_stm|::os_handle_run_loaded_deferred(
                     path,
                     av,
                     plan,
@@ -1083,30 +1113,18 @@ machine dispatch_project(
                     req_ens,
                     req_enl,
                     |execution_policy|::resolve_run_work_budget(plan.has_psi_work_budget, plan.psi_work_budget, false),
+                    @deferred_run,
                     pol,
                     ts,
                     prog
-                ),
+                )
+            },
             plan.cmd == |cli_spec|::SCMD_BUILD && !multi_tgt && bld_unbound -> {
                 |lr_hlp|::report_err_simple("build", path, "build.omg does not bind ProgramEntry for requested target");
                 1
             },
-            plan.cmd == |cli_spec|::SCMD_BUILD && plan.compare_tests ->
-                blocks? |lr_stm|::os_handle_build_compare_tests(
-                    path,
-                    out_path,
-                    plan,
-                    pool,
-                    bld_efid,
-                    bld_ens,
-                    bld_enl,
-                    plan.target,
-                    eff_dmask,
-                    |execution_policy|::resolve_cases_work_budget(plan.has_psi_work_budget, plan.psi_work_budget),
-                    pol,
-                    ts,
-                    prog
-                ),
+            plan.cmd == |cli_spec|::SCMD_BUILD && (plan.run_tests || plan.compare_tests) ->
+                blocks? dispatch_build_with_tests(av, plan, path, out_path, pool, bld_efid, bld_ens, bld_enl, eff_tgt, eff_dmask, pol, ts, prog, publication),
             plan.cmd == |cli_spec|::SCMD_BUILD && multi_tgt ->
                 blocks? |lr_stm|::os_handle_build_multi_target(
                     av,
@@ -1121,8 +1139,13 @@ machine dispatch_project(
                     ts,
                     prog
                 ),
-            plan.cmd == |cli_spec|::SCMD_BUILD ->
-                blocks? |lr_pol|::os_handle_build_loaded(
+            plan.cmd == |cli_spec|::SCMD_BUILD -> {
+                mutable deferred_build: [bool; 4096];
+                match pool.test_group_count > 0 {
+                    true -> |lr_tests|::compute_deferred_test_decls(pool, @pool.buf[0..pool.len], prog, @mutable deferred_build),
+                    false -> {}
+                };
+                blocks? |lr_pol|::os_handle_build_loaded_deferred(
                     path,
                     out_path,
                     pool,
@@ -1132,14 +1155,85 @@ machine dispatch_project(
                     plan.target,
                     eff_dmask,
                     plan.validator_mask,
+                    @deferred_build,
                     pol,
                     ts,
                     prog,
                     publication
-                ),
+                )
+            },
             plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && ml > 0 && ms <= me && me <= 2048 ->
                 blocks? |lr_pol|::os_handle_psi_inspect_machine_loaded(path, out_path, pool, @av.buf[ms..me], pol, ts, prog),
             _ -> 64
+        }
+    }
+
+    machine dispatch_build_with_tests(
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
+        path: @[u8],
+        out_path: @[u8],
+        pool: @|pl_pool|::ProjectPool,
+        bld_efid: u64,
+        bld_ens: u64,
+        bld_enl: u64,
+        eff_tgt: u8,
+        eff_dmask: u64,
+        pol: @mutable |lr_hlp|::BuildPolicyState,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        publication: @mutable |build_report|::NativePublication
+    ) -> i32
+        requires pool.len <= |loader|::POOL_CAP
+        blocks?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+        terminates?
+    {
+        // A failed or incomplete selected test must block product publication.
+        let exec_mode: u8 = match plan.compare_tests {
+            true -> |lr_tests|::TEST_EXEC_COMPARE,
+            false -> |lr_tests|::TEST_EXEC_AVAILABLE
+        };
+        let budget: u64 = |execution_policy|::resolve_cases_work_budget(plan.has_psi_work_budget, plan.psi_work_budget);
+        let test_rc: i32 = |lr_tests|::os_handle_registered_tests(
+            path,
+            av,
+            plan,
+            pool,
+            @pool.buf[0..pool.len],
+            eff_tgt,
+            exec_mode,
+            eff_dmask,
+            budget,
+            pol,
+            ts,
+            prog
+        );
+        transition test_rc != 0 || pool.is_package {
+            true -> test_rc,
+            false -> {
+                mutable deferred_build: [bool; 4096];
+                match pool.test_group_count > 0 {
+                    true -> |lr_tests|::compute_deferred_test_decls(pool, @pool.buf[0..pool.len], prog, @mutable deferred_build),
+                    false -> {}
+                };
+                blocks? |lr_pol|::os_handle_build_loaded_deferred(
+                    path,
+                    out_path,
+                    pool,
+                    bld_efid,
+                    bld_ens,
+                    bld_enl,
+                    plan.target,
+                    eff_dmask,
+                    plan.validator_mask,
+                    @deferred_build,
+                    pol,
+                    ts,
+                    prog,
+                    publication
+                )
+            }
         }
     }
 }
@@ -1172,8 +1266,10 @@ public machine run_os_argv(
     };
     transition parse_rc != |cli_spec|::EXIT_COMPLETE {
         true ->
-            match plan.cmd == |cli_spec|::SCMD_SOURCE_FORMAT {
-                true -> fail_usage(parse_rc as i32, "usage: omega source format [--check] [--] <path>..."),
+            match {
+                plan.cmd == |cli_spec|::SCMD_SOURCE_FORMAT -> fail_usage(parse_rc as i32, "usage: omega source format [--check] [--] <path>..."),
+                !plan.run_tests && !plan.compare_tests && (plan.test_groups_mask | plan.test_tags_mask | plan.excluded_test_tags_mask) != 0u32 ->
+                    fail_usage(parse_rc as i32, "--group, --tag and --exclude-tag require --tests or --compare-tests"),
                 _ ->
                     fail_usage(
                         parse_rc as i32,
@@ -1313,6 +1409,11 @@ public machine run_os_argv(
         |console|::Console::write_line("  -o, --output <path>        Output executable or artifact path");
         |console|::Console::write_line("  --build-dir <dir>          Default output directory when -o is omitted");
         |console|::Console::write_line("  --emit-psi <out.psi>       Emit canonical Terminal Psi wire artifact");
+        |console|::Console::write_line("  --tests                    Run registered test groups");
+        |console|::Console::write_line("  --compare-tests            Compare interpreted and native registered tests");
+        |console|::Console::write_line("  --group <ExactGroup>       Select exact registered test group (repeatable)");
+        |console|::Console::write_line("  --tag <ExactTag>           Select groups with exact tag (repeatable)");
+        |console|::Console::write_line("  --exclude-tag <ExactTag>   Exclude groups with exact tag (repeatable)");
         |console|::Console::write_line("  --inputs <file>            Run newline-delimited batch inputs via Psi host");
         |console|::Console::write_line("  --outputs <new-dir>        Record stdout, stderr and termination.tsv for a single run");
         |console|::Console::write_line("  --psi-work-budget <N>      Maximum Psi interpreter step budget");
@@ -1359,8 +1460,6 @@ public machine run_os_argv(
             in_l == 0 && plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE -> fail_usage(2, "usage: omega source parse [--] <file.omg>"),
             in_l == 0 && plan.cmd == |cli_spec|::SCMD_CHECK -> blocks? check_enclosing_build(av, plan),
             in_l == 0 -> fail_usage(64, "error: missing input <file.omg>"),
-            plan.run_tests || (plan.test_groups_mask | plan.test_tags_mask | plan.excluded_test_tags_mask) != 0u32 ->
-                fail_usage(2, "error: registered-test execution is unavailable in this compiler"),
             _ -> blocks? check_in_span(av, plan, in_s, in_l, out_s, out_l)
         }
     }
