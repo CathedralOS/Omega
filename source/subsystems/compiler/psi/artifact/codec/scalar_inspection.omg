@@ -308,7 +308,9 @@ machine checked_body(
         blocks
     );
     let result: u64 = decl.result_type as u64;
-    body.ok = body.ok && block_reachability(blocks, @body) && body.parameter_count == decl.parameter_count && body.parameter_count <= parameters.length
+    let flow: ControlFlow = classify_blocks(blocks, @body);
+    body.ok = body.ok && flow.valid && (!flow.cyclic || !body.termination_guaranteed)
+        && body.parameter_count == decl.parameter_count && body.parameter_count <= parameters.length
         && body.operation_count <= operations.length && result < scalar_types.length && |scalar|::same_type(scalar_types[result], body.result.scalar_type)
         && matching_parameters(@types[..], scalar_types, parameters, body.parameter_count, 0);
     body
@@ -501,6 +503,7 @@ machine check_calls(
 // Check the same acyclic reachability property over calls and control flow.
 // The adjacency list contains indices, never external machine or block IDs.
 data Reachability {
+    cyclic: bool;
     count: u64;
     used: u64;
     ends: [u64; 512];
@@ -524,9 +527,10 @@ machine valid_call_graph(
     };
     mutable walk: Reachability;
     walk.count = graph.count;
+    walk.cyclic = false;
     walk.used = 0;
     walk.finished = 0;
-    valid_entry && call_rows(graph, @mutable walk, 0) && visit_components(@mutable walk, 0)
+    valid_entry && call_rows(graph, @mutable walk, 0) && visit_components(@mutable walk, 0) && !walk.cyclic
 }
 
 machine call_rows(
@@ -569,20 +573,26 @@ machine call_rows(
     }
 }
 
-machine block_reachability(
+public data ControlFlow [copy] {
+    valid: bool;
+    cyclic: bool;
+}
+
+// In the unranked scalar profile local termination follows from the
+// absence of back edges, independently of the callable's promise.
+public machine classify_blocks(
     table: @|scalar|::ScalarBlocks,
     body: @|scalar|::ScalarBodyResult
-) -> bool {
+) -> ControlFlow {
     mutable walk: Reachability;
     walk.count = body.block_count;
+    walk.cyclic = false;
     walk.used = 0;
     walk.finished = 0;
     let root: u64 = |scalar|::block_index(table, body, body.entry_block, body.block_count);
-    transition {
-        root >= |scalar|::MAX_BLOCKS || root < body.first_block || table.rows[root].param_count != 0 -> false,
-        _ ->
-            (rows(table, body, @mutable walk, 0) && start_component(@mutable walk, root - body.first_block, !body.termination_guaranteed) && walk.finished == body.block_count)
-    }
+    let valid: bool = root < |scalar|::MAX_BLOCKS && root >= body.first_block && table.rows[root].param_count == 0
+        && rows(table, body, @mutable walk, 0) && start_component(@mutable walk, root - body.first_block) && walk.finished == body.block_count;
+    ControlFlow { valid: valid, cyclic: walk.cyclic }
 
     machine rows(
         table: @|scalar|::ScalarBlocks,
@@ -652,22 +662,21 @@ machine visit_components(
     transition {
         index == walk.count -> (walk.finished == walk.count),
         index >= 512 -> false,
-        walk.marks[index] != 2 && !start_component(walk, index, false) -> false,
+        walk.marks[index] != 2 && !start_component(walk, index) -> false,
         _ -> visit_components(walk, index + 1)
     }
 }
 
 machine start_component(
     walk: @mutable Reachability,
-    root: u64,
-    allow_cycles: bool
+    root: u64
 ) -> bool {
     transition {
         root >= walk.count || root >= 512 || walk.marks[root] != 0 -> false,
         _ -> {
             push(walk, 0, root);
             // Each edge advances once. Each visited node pops once.
-            walk_graph(walk, 1, 1536, allow_cycles)
+            walk_graph(walk, 1, 1536)
         }
     }
 }
@@ -690,8 +699,7 @@ machine push(
 machine walk_graph(
     walk: @mutable Reachability,
     depth: u64,
-    remaining: u64,
-    allow_cycles: bool
+    remaining: u64
 ) -> bool
     terminates by remaining
 {
@@ -707,7 +715,7 @@ machine walk_graph(
                 next == walk.ends[node] && walk.finished < walk.count -> {
                     walk.marks[node] = 2;
                     walk.finished = walk.finished + 1;
-                    walk_graph(walk, top, remaining - 1, allow_cycles)
+                    walk_graph(walk, top, remaining - 1)
                 },
                 next >= walk.ends[node] || next >= walk.targets.length -> false,
                 _ -> {
@@ -715,12 +723,14 @@ machine walk_graph(
                     walk.next[top] = next + 1;
                     transition {
                         target >= 512 -> false,
-                        walk.marks[target] == 1 && !allow_cycles -> false,
-                        walk.marks[target] != 0 -> walk_graph(walk, depth, remaining - 1, allow_cycles),
+                        walk.marks[target] != 0 -> {
+                            walk.cyclic = walk.cyclic || walk.marks[target] == 1;
+                            walk_graph(walk, depth, remaining - 1)
+                        },
                         depth >= 512 -> false,
                         _ -> {
                             push(walk, depth, target);
-                            walk_graph(walk, depth + 1, remaining - 1, allow_cycles)
+                            walk_graph(walk, depth + 1, remaining - 1)
                         }
                     }
                 }
