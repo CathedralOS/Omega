@@ -21,6 +21,113 @@ pub(crate) struct ByteSliceArrayAliasPlan {
     elidable_reads: Vec<OperationId>,
 }
 
+const IMMUTABLE_SEQ_INLINE_BITS: usize = 256;
+const IMMUTABLE_SEQ_OVERFLOW_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn hash_place_id(place: PlaceId) -> u64 {
+    let mut mixed = place.get();
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    mixed ^ (mixed >> 31)
+}
+
+#[derive(Default)]
+struct ImmutableByteSeqSet {
+    inline_words: [u64; 4],
+    overflow_entries: Vec<PlaceId>,
+    overflow_slots: Option<Box<[Option<usize>]>>,
+    non_empty: bool,
+}
+
+impl ImmutableByteSeqSet {
+    fn is_empty(&self) -> bool {
+        !self.non_empty
+    }
+
+    fn contains(&self, place: PlaceId) -> bool {
+        let raw = place.get();
+        if raw < IMMUTABLE_SEQ_INLINE_BITS as u64 {
+            let bit_index = raw as usize;
+            return (self.inline_words[bit_index >> 6] & (1u64 << (bit_index & 63))) != 0;
+        }
+        let Some(slots) = self.overflow_slots.as_deref() else {
+            return self.overflow_entries.contains(&place);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (hash_place_id(place) as usize) & slot_mask;
+        while let Some(entry_index) = slots[slot_position] {
+            if self.overflow_entries[entry_index] == place {
+                return true;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        false
+    }
+
+    fn insert(&mut self, place: PlaceId) -> bool {
+        self.non_empty = true;
+        let raw = place.get();
+        if raw < IMMUTABLE_SEQ_INLINE_BITS as u64 {
+            let bit_index = raw as usize;
+            let word_index = bit_index >> 6;
+            let bit_mask = 1u64 << (bit_index & 63);
+            let prior = self.inline_words[word_index];
+            if (prior & bit_mask) != 0 {
+                return false;
+            }
+            self.inline_words[word_index] = prior | bit_mask;
+            return true;
+        }
+        if self.contains(place) {
+            return false;
+        }
+        let entry_index = self.overflow_entries.len();
+        self.overflow_entries.push(place);
+        if self.overflow_slots.is_some() {
+            if self.overflow_entries.len() * 2
+                > self.overflow_slots.as_ref().map_or(0, |slots| slots.len())
+            {
+                self.rehash_overflow();
+            } else {
+                self.place_overflow_slot(entry_index);
+            }
+        } else if self.overflow_entries.len() > IMMUTABLE_SEQ_OVERFLOW_INLINE_LIMIT {
+            self.rehash_overflow();
+        }
+        true
+    }
+
+    fn rehash_overflow(&mut self) {
+        let slot_count = (self.overflow_entries.len() * 2)
+            .next_power_of_two()
+            .max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, &entry_place) in self.overflow_entries.iter().enumerate() {
+            let mut slot_position = (hash_place_id(entry_place) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.overflow_slots = Some(slots);
+    }
+
+    fn place_overflow_slot(&mut self, entry_index: usize) {
+        let place_hash = hash_place_id(self.overflow_entries[entry_index]);
+        let Some(slots) = self.overflow_slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (place_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+}
+
 impl ByteSliceArrayAliasPlan {
     /// Identify immutable `[u8; N]` scalar arrays built from consecutive
     /// constant-offset `ByteSequenceRead` operations on an immutable shared
@@ -39,7 +146,7 @@ impl ByteSliceArrayAliasPlan {
         // Collect places backed by an immutable shared `@[u8]` parameter first
         // (O(params)) so functions without shared byte slices bail immediately
         // without scanning `function.blocks`.
-        let mut immutable_byte_seqs: Vec<PlaceId> = Vec::new();
+        let mut immutable_byte_seqs = ImmutableByteSeqSet::default();
         for param in &structural.parameters {
             let is_shared_byte_slice = structural
                 .structural_type(param.semantic.structural_type)
@@ -61,7 +168,7 @@ impl ByteSliceArrayAliasPlan {
                         ))
                 });
             if is_shared_byte_slice {
-                immutable_byte_seqs.push(param.semantic.place);
+                immutable_byte_seqs.insert(param.semantic.place);
             }
         }
         if immutable_byte_seqs.is_empty() {
@@ -133,18 +240,13 @@ impl ByteSliceArrayAliasPlan {
             constants.sort_unstable_by_key(|(v, _)| *v);
         }
 
-        if !immutable_byte_seqs.is_sorted() {
-            immutable_byte_seqs.sort_unstable();
-        }
-        immutable_byte_seqs.dedup();
         if !derived_edges.is_empty() {
             loop {
                 let mut added = false;
                 for &(src_place, dst_place) in &derived_edges {
-                    if immutable_byte_seqs.binary_search(&src_place).is_ok()
-                        && let Err(insert_pos) = immutable_byte_seqs.binary_search(&dst_place)
+                    if immutable_byte_seqs.contains(src_place)
+                        && immutable_byte_seqs.insert(dst_place)
                     {
-                        immutable_byte_seqs.insert(insert_pos, dst_place);
                         added = true;
                     }
                 }
@@ -156,7 +258,7 @@ impl ByteSliceArrayAliasPlan {
         // Fail closed if any instruction writes through a tracked byte sequence.
         if written_byte_seqs
             .iter()
-            .any(|place| immutable_byte_seqs.binary_search(place).is_ok())
+            .any(|&place| immutable_byte_seqs.contains(place))
         {
             return Self::default();
         }
@@ -183,7 +285,7 @@ impl ByteSliceArrayAliasPlan {
                             && row.ownership.is_empty()
                             && source.path.is_empty()
                             && indices.is_empty()
-                            && immutable_byte_seqs.binary_search(&source.place).is_ok()
+                            && immutable_byte_seqs.contains(source.place)
                             && !function.parameters.iter().any(|p| p.value == *length)
                             && let Ok(slot) = constants.binary_search_by_key(index, |(v, _)| *v)
                         {
@@ -987,5 +1089,28 @@ mod tests {
         let (mutable, _, arr_op, _, _, _) =
             make_case([0, 1, 2, 3], StructuralAccess::MutableBorrow);
         assert_eq!(mutable.alias(arr_op), None);
+    }
+
+    #[test]
+    fn immutable_byte_seq_set_handles_dense_and_high_places() {
+        let mut set = super::ImmutableByteSeqSet::default();
+        assert!(set.is_empty());
+        for id in [1u64, 64, 255] {
+            let place = PlaceId::new(id).unwrap();
+            assert!(set.insert(place));
+            assert!(!set.insert(place));
+            assert!(set.contains(place));
+        }
+        assert!(!set.is_empty());
+        for step in (0u64..36).rev() {
+            let place = PlaceId::new(300 + step * 7).unwrap();
+            assert!(set.insert(place));
+            assert!(!set.insert(place));
+        }
+        assert!(set.overflow_slots.is_some());
+        for step in 0u64..36 {
+            assert!(set.contains(PlaceId::new(300 + step * 7).unwrap()));
+        }
+        assert!(!set.contains(PlaceId::new(9999).unwrap()));
     }
 }

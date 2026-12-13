@@ -78,35 +78,125 @@ impl<T: Copy> VregTable<T> {
     }
 }
 
-/// Small sorted associative table for non-dense keys.
-struct SmallMap<K, V>(Vec<(K, V)>);
+const SMALL_MAP_INLINE_LIMIT: usize = 16;
 
-impl<K: Ord, V> SmallMap<K, V> {
-    fn new() -> Self {
-        Self(Vec::new())
+struct SplitMixHasher(u64);
+
+impl std::hash::Hasher for SplitMixHasher {
+    fn finish(&self) -> u64 {
+        let mut mixed = self.0;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        mixed ^ (mixed >> 31)
     }
-    fn insert(&mut self, key: K, value: V) {
-        if let Some((last_key, last_value)) = self.0.last_mut()
-            && *last_key == key
-        {
-            *last_value = value;
-        } else if self.0.last().is_none_or(|(last_key, _)| *last_key < key) {
-            self.0.push((key, value));
-        } else {
-            match self
-                .0
-                .binary_search_by(|(existing_key, _)| existing_key.cmp(&key))
-            {
-                Ok(entry_index) => self.0[entry_index].1 = value,
-                Err(insert_index) => self.0.insert(insert_index, (key, value)),
-            }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = self.0.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(byte);
         }
     }
+
+    fn write_u32(&mut self, value: u32) {
+        self.0 = self.0.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(value);
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = self.0.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ value;
+    }
+}
+
+#[inline]
+fn hash_small_map_key<K: std::hash::Hash>(key: &K) -> u64 {
+    let mut hasher = SplitMixHasher(0x243f_6a88_85a3_08d3);
+    key.hash(&mut hasher);
+    std::hash::Hasher::finish(&hasher)
+}
+
+/// Inline-16-to-open-addressed associative table for non-dense keys.
+struct SmallMap<K, V> {
+    entries: Vec<(u64, K, V)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl<K: Eq + std::hash::Hash, V> SmallMap<K, V> {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: None,
+        }
+    }
+
+    fn find_index_with_hash(&self, key_hash: u64, key: &K) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|(entry_hash, existing_key, _)| {
+                    *entry_hash == key_hash && existing_key == key
+                });
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (entry_hash, existing_key, _) = &self.entries[entry_index];
+            if *entry_hash == key_hash && existing_key == key {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        let key_hash = hash_small_map_key(&key);
+        if let Some(entry_index) = self.find_index_with_hash(key_hash, &key) {
+            self.entries[entry_index].2 = value;
+            return;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((key_hash, key, value));
+        if self.slots.is_some() {
+            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+                self.rehash();
+            } else {
+                self.place_slot(entry_index);
+            }
+        } else if self.entries.len() > SMALL_MAP_INLINE_LIMIT {
+            self.rehash();
+        }
+    }
+
     fn get(&self, key: &K) -> Option<&V> {
-        self.0
-            .binary_search_by(|(existing_key, _)| existing_key.cmp(key))
-            .ok()
-            .map(|entry_index| &self.0[entry_index].1)
+        let key_hash = hash_small_map_key(key);
+        let entry_index = self.find_index_with_hash(key_hash, key)?;
+        Some(&self.entries[entry_index].2)
+    }
+
+    fn rehash(&mut self) {
+        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn place_slot(&mut self, entry_index: usize) {
+        let key_hash = self.entries[entry_index].0;
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
     }
 }
 
@@ -2908,5 +2998,20 @@ mod tests {
                 "shared-only structural contract must exit early without transforming"
             );
         }
+    }
+
+    #[test]
+    fn small_map_rehashes_and_overwrites_past_inline_limit() {
+        let mut map: SmallMap<u64, u64> = SmallMap::new();
+        for step in (1u64..=36).rev() {
+            map.insert(step * 13, step);
+            map.insert(step * 13, step + 100);
+        }
+        assert!(map.slots.is_some());
+        assert_eq!(map.entries.len(), 36);
+        for step in 1u64..=36 {
+            assert_eq!(map.get(&(step * 13)), Some(&(step + 100)));
+        }
+        assert_eq!(map.get(&9999), None);
     }
 }

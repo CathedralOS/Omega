@@ -930,3 +930,206 @@ public machine slot_in_sorted_outside_slots(
 {
     find_sorted_slot_span(outside_slots, slot_count, local_slot_id, 0u64, slot_count)
 }
+
+// 1:1 mirror of `auto_vectorize.rs::SmallMap`: inline-16 linear scan that promotes
+// to a 128-slot open-addressed table keyed by `key`.
+public const SMALL_OPEN_MAP_INLINE_LIMIT: u64 = 16u64;
+public const SMALL_OPEN_MAP_MAX_ENTRIES: u64 = 64u64;
+public const SMALL_OPEN_MAP_SLOT_COUNT: u64 = 128u64;
+const SMALL_OPEN_MAP_SLOT_MASK: u64 = 127u64;
+const SMALL_OPEN_MAP_ABSENT: u64 = 18446744073709551615u64;
+
+public data SmallOpenMap [copy] {
+    entries: [SmallMapEntry; 64];
+    entry_count: u64;
+    use_slots: bool;
+    slots: [u16; 128];
+}
+
+public machine small_open_map_empty(
+) -> SmallOpenMap
+    reaches none
+{
+    zero_value::<SmallOpenMap>()
+}
+
+machine small_open_map_hash(
+    key: u64
+) -> u64
+    reaches none
+{
+    let low_half: u64 = key & 4294967295u64;
+    let high_half: u64 = (key >> 32u64) & 4294967295u64;
+    let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
+    mixed ^ (mixed >> 16u64) ^ (mixed >> 32u64)
+}
+
+machine small_open_map_linear_find(
+    table: @SmallOpenMap,
+    key: u64,
+    entry_index: u64,
+    limit: u64
+) -> u64
+    requires limit <= SMALL_OPEN_MAP_MAX_ENTRIES
+    requires entry_index <= limit
+    reaches none
+    terminates by limit - entry_index
+{
+    match entry_index == limit {
+        true -> SMALL_OPEN_MAP_ABSENT,
+        false ->
+            match table.entries[entry_index].key == key {
+                true -> entry_index,
+                false -> small_open_map_linear_find(table, key, entry_index + 1u64, limit)
+            }
+    }
+}
+
+machine small_open_map_probe_find(
+    table: @SmallOpenMap,
+    key: u64,
+    slot_position: u64,
+    probes_left: u64
+) -> u64
+    requires slot_position < SMALL_OPEN_MAP_SLOT_COUNT
+    reaches none
+    terminates by probes_left
+{
+    match probes_left == 0u64 {
+        true -> SMALL_OPEN_MAP_ABSENT,
+        false -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> SMALL_OPEN_MAP_ABSENT,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index >= SMALL_OPEN_MAP_MAX_ENTRIES {
+                        true -> SMALL_OPEN_MAP_ABSENT,
+                        false ->
+                            match table.entries[entry_index].key == key {
+                                true -> entry_index,
+                                false -> small_open_map_probe_find(table, key, (slot_position + 1u64) & SMALL_OPEN_MAP_SLOT_MASK, probes_left - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine small_open_map_find_entry(
+    table: @SmallOpenMap,
+    key: u64
+) -> u64
+    reaches none
+{
+    match table.entry_count > SMALL_OPEN_MAP_MAX_ENTRIES {
+        true -> SMALL_OPEN_MAP_ABSENT,
+        false ->
+            match table.use_slots {
+                false -> small_open_map_linear_find(table, key, 0u64, table.entry_count),
+                true -> {
+                    let start_slot: u64 = small_open_map_hash(key) & SMALL_OPEN_MAP_SLOT_MASK;
+                    small_open_map_probe_find(table, key, start_slot, SMALL_OPEN_MAP_SLOT_COUNT)
+                }
+            }
+    }
+}
+
+public machine small_open_map_get(
+    table: @SmallOpenMap,
+    key: u64
+) -> SmallMapLookup
+    reaches none
+{
+    let entry_index: u64 = small_open_map_find_entry(table, key);
+    match entry_index == SMALL_OPEN_MAP_ABSENT || entry_index >= SMALL_OPEN_MAP_MAX_ENTRIES {
+        true -> SmallMapLookup { found: false, value: 0u64 },
+        false -> SmallMapLookup { found: true, value: table.entries[entry_index].value }
+    }
+}
+
+machine small_open_map_place_slot(
+    table: @mutable SmallOpenMap,
+    entry_index: u64,
+    slot_position: u64,
+    probes_left: u64
+)
+    requires entry_index < SMALL_OPEN_MAP_MAX_ENTRIES
+    requires slot_position < SMALL_OPEN_MAP_SLOT_COUNT
+    reaches none
+    terminates by probes_left
+{
+    match probes_left == 0u64 {
+        true -> {},
+        false ->
+            match table.slots[slot_position] == 0u16 {
+                true -> {
+                    table.slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                false -> small_open_map_place_slot(table, entry_index, (slot_position + 1u64) & SMALL_OPEN_MAP_SLOT_MASK, probes_left - 1u64)
+            }
+    }
+}
+
+machine small_open_map_rehash_loop(
+    table: @mutable SmallOpenMap,
+    entry_index: u64,
+    limit: u64
+)
+    requires limit <= SMALL_OPEN_MAP_MAX_ENTRIES
+    requires entry_index <= limit
+    reaches none
+    terminates by limit - entry_index
+{
+    match entry_index == limit {
+        true -> {},
+        false -> {
+            let entry_key: u64 = table.entries[entry_index].key;
+            let start_slot: u64 = small_open_map_hash(entry_key) & SMALL_OPEN_MAP_SLOT_MASK;
+            small_open_map_place_slot(table, entry_index, start_slot, SMALL_OPEN_MAP_SLOT_COUNT);
+            small_open_map_rehash_loop(table, entry_index + 1u64, limit)
+        }
+    }
+}
+
+public machine small_open_map_insert(
+    table: @mutable SmallOpenMap,
+    key: u64,
+    value: u64
+) -> bool
+    reaches none
+{
+    let existing_index: u64 = small_open_map_find_entry(table, key);
+    match existing_index != SMALL_OPEN_MAP_ABSENT && existing_index < SMALL_OPEN_MAP_MAX_ENTRIES {
+        true -> {
+            table.entries[existing_index].value = value;
+            true
+        },
+        false ->
+            match table.entry_count >= SMALL_OPEN_MAP_MAX_ENTRIES {
+                true -> false,
+                false -> {
+                    let entry_index: u64 = table.entry_count;
+                    let next_count: u64 = entry_index + 1u64;
+                    table.entries[entry_index] = SmallMapEntry { key: key, value: value };
+                    table.entry_count = next_count;
+                    match table.use_slots {
+                        true -> {
+                            let start_slot: u64 = small_open_map_hash(key) & SMALL_OPEN_MAP_SLOT_MASK;
+                            small_open_map_place_slot(table, entry_index, start_slot, SMALL_OPEN_MAP_SLOT_COUNT);
+                        },
+                        false ->
+                            match next_count > SMALL_OPEN_MAP_INLINE_LIMIT {
+                                true -> {
+                                    table.use_slots = true;
+                                    small_open_map_rehash_loop(table, 0u64, next_count);
+                                },
+                                false -> {}
+                            }
+                    };
+                    true
+                }
+            }
+    }
+}
