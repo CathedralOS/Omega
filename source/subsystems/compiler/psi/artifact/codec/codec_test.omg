@@ -772,7 +772,11 @@ public machine test_scalar_leaf_program(
     };
     bufs.input.blocks.count = 1;
     bufs.input.machines[0] = |canon|::PublishedMachineSpec {
-        promises: |canon|::ScalarPromises { termination: true, .. },
+        promises: |canon|::ScalarPromises {
+            termination: false,
+            authored_reaches: true,
+            authored_invokes: true
+        },
         id: 1,
         name_start: name,
         name_len: 11,

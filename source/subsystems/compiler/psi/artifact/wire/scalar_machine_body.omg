@@ -988,6 +988,24 @@ machine scalar_order(
     }
 }
 
+// The portable scalar profile admits an omitted ceiling or an explicit
+// empty list. Other tags and nonempty service rows remain unsupported.
+machine empty_service_ceiling(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor
+) -> bool {
+    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    tag.ok && (tag.value == 0 || (tag.value == 1 && count_is(bytes, pos, 0)))
+}
+
+machine termination_promise(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor
+) -> bool {
+    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    tag.ok && (tag.value == |contract|::TERMINATION_TERMINATES || tag.value == |contract|::TERMINATION_NO_GUARANTEE)
+}
+
 machine contract_tail(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor
@@ -995,7 +1013,8 @@ machine contract_tail(
     // No result lifetimes, entry claims, service reach or synchronous entries.
     // Explicit empty crash routes and explicit non-suspending/non-blocking promises.
     transition {
-        !byte_is(bytes, pos, 0) || !count_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) -> false,
+        !byte_is(bytes, pos, 0) || !count_is(bytes, pos, 0) -> false,
+        !empty_service_ceiling(bytes, pos) || !empty_service_ceiling(bytes, pos) -> false,
         !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> false,
         !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 0) -> false,
         // Three must flags, two published flags, absent closed reach application.
@@ -1003,7 +1022,7 @@ machine contract_tail(
         !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) -> false,
         // Empty service ceiling, synchronous entries and explicit writes.
         !empty_lists(bytes, pos, 2) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> false,
-        !byte_is(bytes, pos, |contract|::TERMINATION_TERMINATES) -> false,
+        !termination_promise(bytes, pos) -> false,
         // Content claims, crash routes, erased formals, memberships, premises
         // and each checked requirement, ensure and outcome-specific clause list.
         _ -> empty_lists(bytes, pos, 11)
