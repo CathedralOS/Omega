@@ -28,13 +28,13 @@ public machine lookup(
     path: @[u8]
 ) -> Input {
     let base: u64 = inventory.prefix_len;
-    let count: u64 = inventory.snapshot.count;
-    let used: u64 = inventory.snapshot.used;
-    transition base <= 512 && base < path.length && |tree|::cmp_bytes(@inventory.prefix[..base], @path[..base]) == 0 && count <= inventory.snapshot.rows.length
+    let count: u64 = inventory.snapshot.files.count;
+    let used: u64 = inventory.snapshot.files.end;
+    transition base <= 512 && base < path.length && |tree|::cmp_bytes(@inventory.prefix[..base], @path[..base]) == 0 && count <= inventory.snapshot.files.rows.length
             && used <= inventory.snapshot.pool.length {
         true -> {
             let found: |sources|::SnapshotLookupResult = |sources|::captured_source_lookup(
-                @inventory.snapshot.rows[..count],
+                @inventory.snapshot.files.rows[..count],
                 @inventory.snapshot.pool[..used],
                 @path[base..]
             );
@@ -143,9 +143,9 @@ public machine next_source(
 ) -> u64
     terminates?
 {
-    transition index < inventory.snapshot.count && index < |capture|::MAX_FILES {
+    transition index < inventory.snapshot.files.count && index < |capture|::MAX_FILES {
         true -> {
-            let row: |tree|::TreeEntryRef = inventory.snapshot.rows[index];
+            let row: |tree|::TreeEntryRef = inventory.snapshot.files.rows[index];
             let s: u64 = row.path_start;
             let n: u64 = row.path_len;
             transition row.kind == |tree|::ENTRY_FILE && s <= inventory.snapshot.pool.length && n <= inventory.snapshot.pool.length - s && candidate(

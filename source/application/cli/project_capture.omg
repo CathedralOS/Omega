@@ -94,11 +94,18 @@ public const MAX_FILES: u64 = 1024;
 const MAX_BYTES: u64 = 2097152;
 const MAX_PATH: u64 = 1024;
 
-public data Capture {
-    pool: [u8; 2097152];
-    rows: [|tree|::TreeEntryRef; 1024];
+// A selection records paths, file spans and their ancestor directories.
+// Default discovery borrows bytes from the loader. An explicit capture
+// owns those bytes from before discovery until the final compiler pass.
+public data Selection {
+    rows: [|tree|::TreeEntryRef; MAX_FILES];
     count: u64;
-    used: u64;
+    end: u64;
+}
+
+public data Capture {
+    pool: [u8; MAX_BYTES];
+    files: Selection;
 }
 
 // The request entries are canonical, sorted and disjoint. Admit each
@@ -114,15 +121,43 @@ public machine capture_requested(
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
     terminates?
 {
-    snapshot.count = 0;
-    snapshot.used = 0;
-    let ready: bool = blocks? select(root, arguments, entries, snapshot, 0) && blocks? capture_entries(root, snapshot, 0);
-    transition ready && snapshot.count <= MAX_FILES {
+    snapshot.files.count = 0;
+    snapshot.files.end = 0;
+    let accepted: bool = blocks? select(root, arguments, entries, snapshot, 0);
+    // The queue expands each selected subtree. Only the original requests
+    // can be below an ancestor that the queue did not itself visit.
+    let roots: u64 = snapshot.files.count;
+    let ready: bool = accepted && blocks? capture_entries(root, snapshot, 0) && add_parents(@mutable snapshot.files, @snapshot.pool[..], roots, 0);
+    transition ready && snapshot.files.count <= MAX_FILES {
         true -> {
-            sort_entries(@snapshot.pool[..], @mutable snapshot.rows[..snapshot.count], 0);
+            sort_entries(@snapshot.pool[..], @mutable snapshot.files.rows[..snapshot.files.count], 0);
             true
         },
         _ -> false
+    }
+
+    machine add_parents(
+        files: @mutable Selection,
+        source: @[u8],
+        roots: u64,
+        index: u64
+    ) -> bool
+        requires index <= MAX_FILES
+        terminates by MAX_FILES - index
+    {
+        transition {
+            index == roots -> true,
+            index < MAX_FILES -> {
+                let row: |tree|::TreeEntryRef = files.rows[index];
+                let start: u64 = row.path_start;
+                let len: u64 = row.path_len;
+                transition start <= source.length && len <= source.length - start && parents(files, source, start, len, 0) {
+                    true -> add_parents(files, source, roots, index + 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
     }
 
     machine select(
@@ -176,27 +211,30 @@ public machine capture_requested(
         reaches |auth|::FilesystemMetadataQuery
         terminates?
     {
+        let prefix: @[u8] = @path[..end];
         transition {
             end < path.length && path[end] != 47 -> blocks? component(path, base, start, end + 1, optional, snapshot),
             end == start || |policy|::excluded_from_capture(|policy|::POLICY_LOCAL_PACKAGE, start - base, @path[start..end]) -> false,
-            |obs|::no_nul(@path[..end]) -> {
-                let info: |fs|::MetadataResult = blocks? |fs|::Filesystem::symlink_metadata(@path[..end] as + |fshost|::Path);
+            |obs|::no_nul(prefix) -> {
+                let info: |fs|::MetadataResult = blocks? |fs|::Filesystem::symlink_metadata(prefix as + |fshost|::Path);
                 transition info {
                     |fs|::MetadataResult::Error { kind } ->
                         match kind {
                             |fs|::ErrorKind::NotFound -> optional,
                             _ -> false
                         },
-                    |fs|::MetadataResult::Ok { meta } ->
-                        match meta.kind {
-                            |fs|::FileKind::Directory ->
-                                match end < path.length {
+                    |fs|::MetadataResult::Ok { meta } -> {
+                        transition meta.kind {
+                            |fs|::FileKind::Directory -> {
+                                transition end < path.length {
                                     true -> blocks? component(path, base, end + 1, end + 1, optional, snapshot),
                                     _ -> enqueue(snapshot, "", @path[base..end])
-                                },
+                                }
+                            },
                             |fs|::FileKind::File -> end == path.length && enqueue(snapshot, "", @path[base..end]),
                             _ -> false
                         }
+                    }
                 }
             },
             _ -> false
@@ -215,13 +253,13 @@ machine retain_core(
     terminates?
 {
     mutable snapshot: Capture;
-    snapshot.count = 0;
-    snapshot.used = 0;
+    snapshot.files.count = 0;
+    snapshot.files.end = 0;
     let ok: bool = |obs|::no_nul(root) && blocks? enumerate(root, "", @mutable snapshot) && blocks? capture_entries(root, @mutable snapshot, 0);
-    transition ok && snapshot.used <= MAX_BYTES && snapshot.count <= MAX_FILES {
+    transition ok && snapshot.files.end <= MAX_BYTES && snapshot.files.count <= MAX_FILES {
         true -> {
-            sort_entries(@snapshot.pool[..], @mutable snapshot.rows[0..snapshot.count], 0);
-            retain_snapshot(inputs, @snapshot.pool[0..snapshot.used], @snapshot.rows[0..snapshot.count])
+            sort_entries(@snapshot.pool[..], @mutable snapshot.files.rows[0..snapshot.files.count], 0);
+            retain_snapshot(inputs, @snapshot.pool[0..snapshot.files.end], @snapshot.files.rows[0..snapshot.files.count])
         },
         _ -> false
     }
@@ -306,8 +344,8 @@ machine enqueue(
     parent: @[u8],
     name: @[u8]
 ) -> bool {
-    let start: u64 = capture.used;
-    let at: u64 = capture.count;
+    let start: u64 = capture.files.end;
+    let at: u64 = capture.files.count;
     let directory: |bytes|::WriteResult = |bytes|::write_bytes(@mutable capture.pool[..], start, parent);
     let separator: |bytes|::WriteResult = match directory.ok && parent.length != 0 {
         true -> |bytes|::write_byte(@mutable capture.pool[..], directory.next_pos, 47),
@@ -319,9 +357,9 @@ machine enqueue(
     };
     transition written.ok && written.next_pos > start && written.next_pos <= MAX_BYTES && at < MAX_FILES {
         true -> {
-            capture.rows[at] = |tree|::TreeEntryRef { path_start: start, path_len: written.next_pos - start, .. };
-            capture.count = at + 1;
-            capture.used = written.next_pos;
+            capture.files.rows[at] = |tree|::TreeEntryRef { path_start: start, path_len: written.next_pos - start, .. };
+            capture.files.count = at + 1;
+            capture.files.end = written.next_pos;
             true
         },
         _ -> false
@@ -338,8 +376,8 @@ machine capture_entries(
     terminates?
 {
     transition {
-        at == capture.count -> true,
-        at < MAX_FILES && at < capture.count && blocks? capture_entry(root, capture, at) -> blocks? capture_entries(root, capture, at + 1),
+        at == capture.files.count -> true,
+        at < MAX_FILES && at < capture.files.count && blocks? capture_entry(root, capture, at) -> blocks? capture_entries(root, capture, at + 1),
         _ -> false
     }
 }
@@ -354,7 +392,7 @@ machine capture_entry(
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
     terminates?
 {
-    let row: |tree|::TreeEntryRef = capture.rows[at];
+    let row: |tree|::TreeEntryRef = capture.files.rows[at];
     let path_start: u64 = row.path_start;
     let path_length: u64 = row.path_len;
     mutable path: [u8; 1024];
@@ -406,7 +444,7 @@ machine inspect_entry(
             |fs|::MetadataResult::Ok { meta } ->
                 match meta.kind {
                     |fs|::FileKind::Directory -> {
-                        capture.rows[at].kind = |tree|::ENTRY_DIRECTORY;
+                        capture.files.rows[at].kind = |tree|::ENTRY_DIRECTORY;
                         blocks? enumerate(path, relative, capture)
                     },
                     |fs|::FileKind::File -> blocks? capture_file(path, @meta, capture, at),
@@ -437,7 +475,7 @@ machine capture_file(
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |auth|::FilesystemMetadataQuery
     terminates?
 {
-    let start: u64 = capture.used;
+    let start: u64 = capture.files.end;
     transition start <= MAX_BYTES && meta.length >= 0 && (meta.length as u64) < MAX_BYTES - start {
         true -> {
             let size: u64 = meta.length as u64;
@@ -446,11 +484,11 @@ machine capture_file(
                 |fs|::IoResult::Ok { count } ->
                     match count == size && count <= MAX_BYTES - start {
                         true -> {
-                            capture.rows[at].kind = |tree|::ENTRY_FILE;
-                            capture.rows[at].executable = executable(meta);
-                            capture.rows[at].payload_start = start;
-                            capture.rows[at].payload_len = count;
-                            capture.used = start + count;
+                            capture.files.rows[at].kind = |tree|::ENTRY_FILE;
+                            capture.files.rows[at].executable = executable(meta);
+                            capture.files.rows[at].payload_start = start;
+                            capture.files.rows[at].payload_len = count;
+                            capture.files.end = start + count;
                             true
                         },
                         _ -> false
@@ -507,15 +545,6 @@ public machine sort_entries(
         left_start <= pool.length && right_start <= pool.length && left.path_len <= pool.length - left_start && right.path_len <= pool.length - right_start
             && |tree|::cmp_bytes(@pool[left_start..left_start + left.path_len], @pool[right_start..right_start + right.path_len]) < 0
     }
-}
-
-// Selected project sources already live in the loader's pool. Keep spans
-// into that exact inventory, including the ancestor directory of each member.
-// A new read of a source path could name different bytes from those checked.
-public data Selection {
-    rows: [|tree|::TreeEntryRef; MAX_FILES];
-    count: u64;
-    end: u64;
 }
 
 public machine retain_file(
@@ -581,54 +610,54 @@ public machine retain_file(
             _ -> false
         }
     }
+}
 
-    machine parents(
-        selected: @mutable Selection,
-        source: @[u8],
-        start: u64,
-        len: u64,
-        offset: u64
-    ) -> bool
-        requires start <= source.length, len <= source.length - start, offset <= len
-        terminates by len - offset
-    {
-        transition {
-            offset == len -> true,
-            source[start + offset] == 47 && !(offset <= source.length - start && directory(selected, source, start, offset, 0)) -> false,
-            _ -> parents(selected, source, start, len, offset + 1)
-        }
+machine parents(
+    selected: @mutable Selection,
+    source: @[u8],
+    start: u64,
+    len: u64,
+    offset: u64
+) -> bool
+    requires start <= source.length, len <= source.length - start, offset <= len
+    terminates by len - offset
+{
+    transition {
+        offset == len -> true,
+        source[start + offset] == 47 && !(offset <= source.length - start && directory(selected, source, start, offset, 0)) -> false,
+        _ -> parents(selected, source, start, len, offset + 1)
     }
+}
 
-    machine directory(
-        selected: @mutable Selection,
-        source: @[u8],
-        start: u64,
-        len: u64,
-        index: u64
-    ) -> bool
-        requires start <= source.length, len <= source.length - start, index <= MAX_FILES
-        terminates by MAX_FILES - index
-    {
-        transition {
-            index >= MAX_FILES || len == 0 -> false,
-            index == selected.count -> {
-                selected.rows[index] = |tree|::TreeEntryRef {
-                    path_start: start,
-                    path_len: len,
-                    kind: |tree|::ENTRY_DIRECTORY,
-                    ..
-                };
-                selected.count = index + 1;
-                true
-            },
-            _ -> {
-                let row: |tree|::TreeEntryRef = selected.rows[index];
-                let path_start: u64 = row.path_start;
-                transition row.kind == |tree|::ENTRY_DIRECTORY && row.path_len == len && path_start <= source.length && len <= source.length - path_start
-                        && |tree|::cmp_bytes(@source[start..start + len], @source[path_start..path_start + len]) == 0 {
-                    true -> true,
-                    _ -> directory(selected, source, start, len, index + 1)
-                }
+machine directory(
+    selected: @mutable Selection,
+    source: @[u8],
+    start: u64,
+    len: u64,
+    index: u64
+) -> bool
+    requires start <= source.length, len <= source.length - start, index <= MAX_FILES
+    terminates by MAX_FILES - index
+{
+    transition {
+        index >= MAX_FILES || len == 0 -> false,
+        index == selected.count -> {
+            selected.rows[index] = |tree|::TreeEntryRef {
+                path_start: start,
+                path_len: len,
+                kind: |tree|::ENTRY_DIRECTORY,
+                ..
+            };
+            selected.count = index + 1;
+            true
+        },
+        _ -> {
+            let row: |tree|::TreeEntryRef = selected.rows[index];
+            let path_start: u64 = row.path_start;
+            transition row.kind == |tree|::ENTRY_DIRECTORY && row.path_len == len && path_start <= source.length && len <= source.length - path_start
+                    && |tree|::cmp_bytes(@source[start..start + len], @source[path_start..path_start + len]) == 0 {
+                true -> true,
+                _ -> directory(selected, source, start, len, index + 1)
             }
         }
     }
@@ -707,8 +736,8 @@ machine retain_contracts(
         transition index < |entry_contract|::CONTRACT_SOURCE_COUNT {
             true -> {
                 let relative: @[u8] = |entry_contract|::contract_source(index);
-                contracts.used = 0;
-                contracts.count = 0;
+                contracts.files.end = 0;
+                contracts.files.count = 0;
                 transition relative.length > 0 && enqueue(contracts, "", relative) && blocks? capture_entry(root, contracts, 0) && admit_contract(
                         inputs,
                         contracts,
@@ -727,7 +756,7 @@ machine retain_contracts(
         contracts: @Capture,
         relative: @[u8]
     ) -> bool {
-        let row: |tree|::TreeEntryRef = contracts.rows[0];
+        let row: |tree|::TreeEntryRef = contracts.files.rows[0];
         let start: u64 = row.payload_start;
         let length: u64 = row.payload_len;
         mutable path: [u8; 1024];

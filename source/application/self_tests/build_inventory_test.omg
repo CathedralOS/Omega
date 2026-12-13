@@ -1,3 +1,7 @@
+use cli/project_inventory.omg as inventory;
+use cli/project_capture.omg as capture;
+use {build_input_trees}/staged_output_tree.omg as tree;
+use {wire}/codec_bytes.omg as bytes;
 use app_test_fixtures.omg as fix;
 use cli/command_spec.omg as command;
 use {source_acquisition_selection}/selection.omg;
@@ -54,4 +58,42 @@ machine explicit_build_inputs()
             "build.omg"
         ) && |command|::parse_spec_cli(@arguments, @mutable plan) == |command|::EXIT_USAGE_ERROR
     }
+}
+
+// Model a selected subtree and an unlisted sibling. Paths in the tree
+// are relative to the entry, even when the command used a directory.
+machine explicit_build_input_view()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable view: |inventory|::Inventory;
+    view.active = true;
+    view.prefix_len = 4;
+    |fix|::require_true(|bytes|::write_bytes(@mutable view.prefix[..], 0, "app/").ok);
+    |fix|::require_true(|bytes|::write_bytes(@mutable view.snapshot.pool[..], 0, "build.omgsub/lib.omgabc").ok);
+    view.snapshot.files.end = 23;
+    view.snapshot.files.count = 3;
+    view.snapshot.files.rows[0] = |tree|::TreeEntryRef { kind: |tree|::ENTRY_FILE, path_start: 0, path_len: 9, .. };
+    view.snapshot.files.rows[1] = |tree|::TreeEntryRef { kind: |tree|::ENTRY_DIRECTORY, path_start: 9, path_len: 3, .. };
+    view.snapshot.files.rows[2] = |tree|::TreeEntryRef {
+        kind: |tree|::ENTRY_FILE,
+        path_start: 9,
+        path_len: 11,
+        payload_start: 20,
+        payload_len: 3,
+        ..
+    };
+    let found: bool = match |inventory|::lookup(@view, "app/sub/lib.omg") {
+        |inventory|::Input::Captured { offset, remaining } -> offset == 20 && remaining == 3,
+        _ -> false
+    };
+    |fix|::require_true(found && |inventory|::available(|inventory|::lookup(@view, "app/build.omg")));
+    |fix|::require_true(!|inventory|::available(|inventory|::lookup(@view, "app/sub")) && !|inventory|::available(|inventory|::lookup(@view, "app/main.omg"))
+        && !|inventory|::available(|inventory|::lookup(@view, "alt/sub/lib.omg")) && !|inventory|::available(|inventory|::lookup(@view, "app/sub/../build.omg")));
+    |fix|::require_true(|inventory|::next_source(@view, false, 0) == |capture|::MAX_FILES && |inventory|::next_source(@view, true, 0) == 2 && |inventory|::next_source(
+        @view,
+        true,
+        3
+    ) == |capture|::MAX_FILES);
 }

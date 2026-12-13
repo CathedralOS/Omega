@@ -1674,7 +1674,6 @@ public machine load_project_from_disk(
     let dlen: u64 = |pl_pool|::path_dir_len(root_path);
     let loaded: bool = match {
         !located -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_LIBRARY_ROOT),
-        dlen > root_path.length -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INVALID_PATH),
         dlen <= root_path.length && !blocks? prepare_inputs(@root_path[..dlen], arguments, @request.inputs, @mutable pool.inventory) ->
             |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_IO_READ),
         dlen <= root_path.length -> blocks? start_root(root_path, dlen, pool, ts, prog, sidx),
@@ -1802,12 +1801,12 @@ public machine load_project_from_disk(
         selected.end = pool.len;
         let base: u64 = pool.library_root_start;
         let root_length: u64 = pool.library_root_len;
-        let count: u64 = pool.inventory.snapshot.count;
-        let used: u64 = pool.inventory.snapshot.used;
+        let count: u64 = pool.inventory.snapshot.files.count;
+        let used: u64 = pool.inventory.snapshot.files.end;
         transition {
             pool.inventory.active && base <= |pl_pool|::POOL_CAP && root_length <= |pl_pool|::POOL_CAP - base && count <= |capture|::MAX_FILES && used <= pool.inventory.snapshot.pool.length ->
                 blocks? |capture|::default_owner(
-                    @pool.inventory.snapshot.rows[..count],
+                    @pool.inventory.snapshot.files.rows[..count],
                     @pool.inventory.snapshot.pool[..used],
                     @pool.buf[base..base + root_length]
                 ),
@@ -2992,7 +2991,7 @@ public machine load_project_from_disk(
         requires index < |capture|::MAX_FILES
         terminates?
     {
-        let row: |tree|::TreeEntryRef = pool.inventory.snapshot.rows[index];
+        let row: |tree|::TreeEntryRef = pool.inventory.snapshot.files.rows[index];
         let start: u64 = row.path_start;
         let len: u64 = row.path_len;
         mutable path: [u8; 512];
