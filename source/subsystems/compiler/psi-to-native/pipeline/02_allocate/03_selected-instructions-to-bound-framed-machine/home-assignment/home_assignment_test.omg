@@ -6,6 +6,7 @@ use prepared_conflicts.omg as pc;
 use domain.omg as dm;
 use physical_requirement_and_two_address.omg as pt;
 use recolor.omg as rc;
+use consecutive_tuples.omg as ct;
 
 public trait HomeAssignmentTests {
     machine run()
@@ -983,4 +984,66 @@ public machine test_exchange_refine_groups_coalescing_and_bulk_preserved_retirem
     // and both dom4 & dom5 retired together from preserved view 5 -> view 6!
     require_ok(homes[0u64] == 0u16 && homes[1u64] == 0u16 && homes[2u64] == 0u16 && homes[3u64] == 1u16);
     require_ok(homes[4u64] == 6u16 && homes[5u64] == 6u16);
+}
+
+public machine test_consecutive_tuples_csr_steering_and_unmapped_slots()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // 4-register consecutive tuple [r0, r1, r2, r3] in class views [0, 1, 2, 3, 4, 5].
+    // Mirrors `placement.rs::consecutive_tuple_steers_slot3_to_v3_and_partners_to_v0_v1_v2`:
+    //   - First, place slot 3 (dom 3): views 0, 1, 2 cannot fit 3 preceding slots (feasible=0),
+    //     while view 3..5 can (feasible=1) -> smallest feasible view 3 wins over default view 0!
+    //   - Once dom 3 = view 3, placing slot 0 (dom 0) gets matched=1, feasible=1 ONLY at view 0!
+    //   - Placing slot 1 (dom 1) gets matched=2, feasible=1 ONLY at view 1!
+    //   - Placing slot 2 (dom 2) gets matched=3, feasible=1 ONLY at view 2!
+    let domain_of: [u32; 5] = [0u32, 1u32, 2u32, 3u32, |ct|::TUPLE_DOMAIN_NONE];
+    let raw_tuples: [|ct|::RawConsecutiveTuple; 2] = [
+        |ct|::RawConsecutiveTuple { count: 4u8, regs: [0u32, 1u32, 2u32, 3u32] },
+        // Unmapped tuple (only reg 4 = TUPLE_DOMAIN_NONE) is skipped cleanly.
+        |ct|::RawConsecutiveTuple { count: 1u8, regs: [4u32, 0u32, 0u32, 0u32] }
+    ];
+    mutable ws: |ct|::ConsecutiveTuplesWorkspace;
+    require_ok(|ct|::prepare_consecutive_tuples(4u64, @domain_of[..], @raw_tuples[..], @mutable ws));
+    require_ok(ws.tuple_count == 1u64 && ws.entry_count == 4u64);
+
+    let class_views: [u16; 6] = [0u16, 1u16, 2u16, 3u16, 4u16, 5u16];
+    let viable_masks: [u64; 4] = [63u64, 63u64, 63u64, 63u64];
+    mutable homes: [u16; 5] = [
+        |ct|::TUPLE_VIEW_NONE,
+        |ct|::TUPLE_VIEW_NONE,
+        |ct|::TUPLE_VIEW_NONE,
+        |ct|::TUPLE_VIEW_NONE,
+        |ct|::TUPLE_VIEW_NONE
+    ];
+
+    let v3: u16 = |ct|::pick_best_consecutive_view(@ws, 3u64, 63u64, 0u16, @class_views[..], @viable_masks[..], @homes[..]);
+    require_ok(v3 == 3u16);
+    homes[3u64] = v3;
+
+    let v0: u16 = |ct|::pick_best_consecutive_view(@ws, 0u64, 63u64, 4u16, @class_views[..], @viable_masks[..], @homes[..]);
+    require_ok(v0 == 0u16);
+    homes[0u64] = v0;
+
+    let v1: u16 = |ct|::pick_best_consecutive_view(@ws, 1u64, 63u64, 4u16, @class_views[..], @viable_masks[..], @homes[..]);
+    require_ok(v1 == 1u16);
+    homes[1u64] = v1;
+
+    let v2: u16 = |ct|::pick_best_consecutive_view(@ws, 2u64, 63u64, 4u16, @class_views[..], @viable_masks[..], @homes[..]);
+    require_ok(v2 == 2u16);
+    let s2: |ct|::TupleScore = |ct|::score_view_consecutive_mask(@ws, 2u64, 2u64, @class_views[..], @viable_masks[..], @homes[..]);
+    require_ok(s2.matched == 3u64 && s2.feasible == 1u64);
+
+    // If partner dom 0's viable mask blocks view 0 (viable_masks[0] = 62), then view 3 for dom 3 is no longer feasible,
+    // so dom 3 steers to view 4 (where partner slots 0..2 map to views 1..3, all viable)!
+    let restricted_viable: [u64; 4] = [62u64, 63u64, 63u64, 63u64];
+    let empty_homes: [u16; 5] = [
+        |ct|::TUPLE_VIEW_NONE,
+        |ct|::TUPLE_VIEW_NONE,
+        |ct|::TUPLE_VIEW_NONE,
+        |ct|::TUPLE_VIEW_NONE,
+        |ct|::TUPLE_VIEW_NONE
+    ];
+    let v3_shifted: u16 = |ct|::pick_best_consecutive_view(@ws, 3u64, 63u64, 0u16, @class_views[..], @restricted_viable[..], @empty_homes[..]);
+    require_ok(v3_shifted == 4u16);
 }
