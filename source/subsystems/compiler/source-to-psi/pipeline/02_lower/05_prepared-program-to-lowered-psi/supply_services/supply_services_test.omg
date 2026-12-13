@@ -17,8 +17,7 @@ machine expect_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -363,4 +362,129 @@ public machine test_callback_downgrades_propagate_only_through_dependent_binders
     expect_true(downgraded[0] == 0u8 && downgraded[1] == 0u8 && downgraded[2] == 0u8);
     expect_true(downgraded[3] == 0u8 && downgraded[4] == 0u8);
     expect_true(downgraded[5] == 0u8 && downgraded[6] == 0u8 && downgraded[7] == 7u8);
+}
+
+public machine test_binder_depends_and_service_envelopes_csr_worklists()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    // Binder dependency propagation:
+    //   2 has suspend on binder 0 (mask 1) and trap on binder 0 (mask 1)
+    //   1 forwards its binder 2 -> 2's binder 0 (allowed suspend + trap on binder 2)
+    //   0 forwards its binder 1 -> 1's binder 2 (allowed suspend ONLY on binder 1; trap disallowed!)
+    let b_offsets: [u32; 4] = [0u32, 0u32, 1u32, 2u32];
+    let b_edges: [|env|::ForwardedBinderEdge; 2] = [
+        |env|::ForwardedBinderEdge {
+            caller_index: 0u32,
+            callee_binder_pos: 2u8,
+            caller_binder_pos: 1u8
+        },
+        |env|::ForwardedBinderEdge {
+            caller_index: 1u32,
+            callee_binder_pos: 0u8,
+            caller_binder_pos: 2u8
+        }
+    ];
+    let allowed: [|env|::BinderAxisMasks; 3] = [
+        |env|::BinderAxisMasks {
+            suspend_mask: 2u64,
+            block_mask: 0u64,
+            trap_mask: 0u64,
+            abort_mask: 0u64
+        },
+        |env|::BinderAxisMasks {
+            suspend_mask: 4u64,
+            block_mask: 0u64,
+            trap_mask: 4u64,
+            abort_mask: 0u64
+        },
+        |env|::BinderAxisMasks {
+            suspend_mask: 1u64,
+            block_mask: 0u64,
+            trap_mask: 1u64,
+            abort_mask: 0u64
+        }
+    ];
+    mutable depends: [|env|::BinderAxisMasks; 3] = [
+        |env|::BinderAxisMasks {
+            suspend_mask: 0u64,
+            block_mask: 0u64,
+            trap_mask: 0u64,
+            abort_mask: 0u64
+        },
+        |env|::BinderAxisMasks {
+            suspend_mask: 0u64,
+            block_mask: 0u64,
+            trap_mask: 0u64,
+            abort_mask: 0u64
+        },
+        |env|::BinderAxisMasks {
+            suspend_mask: 1u64,
+            block_mask: 0u64,
+            trap_mask: 1u64,
+            abort_mask: 0u64
+        }
+    ];
+    mutable in_wl: [bool; 3] = [false, false, false];
+    mutable wl: [u32; 3] = [0u32, 0u32, 0u32];
+
+    let b_left: u64 = |env|::propagate_binder_depends_worklist(
+        3u64,
+        @b_offsets[..],
+        @b_edges[..],
+        @allowed[..],
+        @mutable depends[..],
+        @mutable in_wl[..],
+        @mutable wl[..]
+    );
+    expect_true(b_left == 0u64);
+    expect_true(depends[1u64].suspend_mask == 4u64 && depends[1u64].trap_mask == 4u64);
+    expect_true(depends[0u64].suspend_mask == 2u64 && depends[0u64].trap_mask == 0u64);
+
+    // Service envelopes + KnownAxes worklist:
+    //   2 (abstract req): suspends unknown (known_mask=2), service_reach=4, ops=2 (blocks)
+    //   1 (open policy): calls 2 -> inherits reach=4, ops=2, known=2
+    //   0 (fixed suspends=false): calls 1 -> inherits reach=4, ops=2, known=3 (suspends fixed by policy!)
+    let rev_offsets: [u32; 4] = [0u32, 0u32, 1u32, 2u32];
+    let rev_callers: [u32; 2] = [0u32, 1u32];
+    let policies: [|env|::EnvelopePolicyRow; 3] = [
+        |env|::EnvelopePolicyRow {
+            has_reach_ceiling: false,
+            reach_ceiling_mask: 0u64,
+            ops_fixed_mask: 1u8,
+            ops_fixed_value_mask: 0u8,
+            is_abstract_requirement: false
+        },
+        |env|::EnvelopePolicyRow {
+            has_reach_ceiling: false,
+            reach_ceiling_mask: 0u64,
+            ops_fixed_mask: 0u8,
+            ops_fixed_value_mask: 0u8,
+            is_abstract_requirement: false
+        },
+        |env|::EnvelopePolicyRow {
+            has_reach_ceiling: true,
+            reach_ceiling_mask: 4u64,
+            ops_fixed_mask: 2u8,
+            ops_fixed_value_mask: 2u8,
+            is_abstract_requirement: true
+        }
+    ];
+    mutable env_rows: [|env|::ServiceEnvelopeRow; 3] = [
+        |env|::ServiceEnvelopeRow { service_reach_mask: 0u64, ops_mask: 0u8, known_mask: 3u8 },
+        |env|::ServiceEnvelopeRow { service_reach_mask: 0u64, ops_mask: 0u8, known_mask: 3u8 },
+        |env|::ServiceEnvelopeRow { service_reach_mask: 4u64, ops_mask: 2u8, known_mask: 2u8 }
+    ];
+    let e_left: u64 = |env|::propagate_service_envelopes_worklist(
+        3u64,
+        @rev_offsets[..],
+        @rev_callers[..],
+        @policies[..],
+        @mutable env_rows[..],
+        @mutable in_wl[..],
+        @mutable wl[..]
+    );
+    expect_true(e_left == 0u64);
+    expect_true(env_rows[1u64].service_reach_mask == 4u64 && env_rows[1u64].ops_mask == 2u8 && env_rows[1u64].known_mask == 2u8);
+    expect_true(env_rows[0u64].service_reach_mask == 4u64 && env_rows[0u64].ops_mask == 2u8 && env_rows[0u64].known_mask == 3u8);
 }

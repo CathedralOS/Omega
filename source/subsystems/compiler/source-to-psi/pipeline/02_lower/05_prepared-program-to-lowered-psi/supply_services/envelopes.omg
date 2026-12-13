@@ -209,16 +209,14 @@ machine settle_component(
     terminates by members.length - position
 {
     transition position < members.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let member: u64 = members[position];
             match member < n {
                 true -> {
                     settle_member(member, n, result_flag, lowlink, out_reaches);
                 },
-                false -> {
-                }
+                false -> {}
             };
             settle_component(n, members, position + 1u64, result_flag, lowlink, out_reaches)
         }
@@ -290,8 +288,7 @@ machine visit_edge(
                 true -> {
                     lowlink[node] = min_u64(lowlink[node], discovery[target]);
                 },
-                false -> {
-                }
+                false -> {}
             };
             state
         }
@@ -355,12 +352,10 @@ machine visit_component(
                                         true -> {
                                             lowlink[parent] = min_u64(lowlink[parent], lowlink[node]);
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             let stack_len: u64 = match lowlink[node] == discovery[node] {
                                 false -> state.stack_len,
@@ -423,8 +418,7 @@ machine visit_roots(
     terminates by n - root
 {
     transition root < n {
-        false -> {
-        },
+        false -> {},
         true -> {
             let next: DfsState = match discovery[root] == 0u64 {
                 false -> state,
@@ -461,8 +455,7 @@ public machine compute_reaches_unranked_cycle(
 {
     _ = fill_u8_loop(out_reaches, n, 0u8, 0u64);
     match any_nonzero_u8_loop(is_unranked, n, 0u64) {
-        false -> {
-        },
+        false -> {},
         true -> {
             _ = fill_u64_loop(discovery, n, 0u64, 0u64);
             let initial: DfsState = DfsState {
@@ -536,8 +529,7 @@ machine index_callback_edges(
                                     previous[position] = first_edge[edge.callee];
                                     first_edge[edge.callee] = position + 1u64;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             tail
                         }
@@ -594,8 +586,7 @@ machine propagate_downgrades(
     terminates by n - head
 {
     transition head < tail {
-        false -> {
-        },
+        false -> {},
         true -> {
             let callee: u64 = pending[head];
             let next_tail: u64 = match callee < n {
@@ -626,13 +617,569 @@ public machine compute_callback_downgrades(
 {
     _ = fill_u8_loop(downgraded, n, 0u8, 0u64);
     match any_nonzero_u8_loop(has_binder_instance, n, 0u64) {
-        false -> {
-        },
+        false -> {},
         true -> {
             _ = fill_u64_loop(first_edge, n, 0u64, 0u64);
             let active: @[CallbackCallEdge] = @edges[0u64..edge_count];
             let tail: u64 = index_callback_edges(n, has_binder_instance, authored_terminates, active, 0u64, first_edge, previous, downgraded, pending, 0u64);
             propagate_downgrades(n, active, @first_edge[..], @previous[..], downgraded, pending, 0u64, tail)
         }
+    }
+}
+
+public data ForwardedBinderEdge [copy] {
+    caller_index: u32;
+    callee_binder_pos: u8;
+    caller_binder_pos: u8;
+}
+
+public data BinderAxisMasks [copy] {
+    suspend_mask: u64;
+    block_mask: u64;
+    trap_mask: u64;
+    abort_mask: u64;
+}
+
+machine binder_masks_nonzero(
+    masks: BinderAxisMasks
+) -> bool {
+    masks.suspend_mask != 0u64 || masks.block_mask != 0u64 || masks.trap_mask != 0u64 || masks.abort_mask != 0u64
+}
+
+machine binder_masks_equal(
+    left_masks: BinderAxisMasks,
+    right_masks: BinderAxisMasks
+) -> bool {
+    left_masks.suspend_mask == right_masks.suspend_mask && left_masks.block_mask == right_masks.block_mask && left_masks.trap_mask == right_masks.trap_mask
+        && left_masks.abort_mask == right_masks.abort_mask
+}
+
+machine seed_binder_depends_worklist_step(
+    machine_index: u64,
+    machine_count: u64,
+    depends: @[BinderAxisMasks],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires machine_count <= depends.length
+    requires machine_count <= in_worklist.length
+    requires machine_index <= machine_count
+    requires worklist_length <= worklist.length
+    terminates by machine_count - machine_index
+{
+    transition machine_index == machine_count {
+        true -> worklist_length,
+        false ->
+            match binder_masks_nonzero(depends[machine_index]) && worklist_length < worklist.length && machine_index <= 4294967295u64 {
+                true -> {
+                    in_worklist[machine_index] = true;
+                    worklist[worklist_length] = machine_index as u32;
+                    seed_binder_depends_worklist_step(machine_index + 1u64, machine_count, depends, in_worklist, worklist, worklist_length + 1u64)
+                },
+                false -> {
+                    in_worklist[machine_index] = false;
+                    seed_binder_depends_worklist_step(machine_index + 1u64, machine_count, depends, in_worklist, worklist, worklist_length)
+                }
+            }
+    }
+}
+
+machine propagate_binder_edges_step(
+    edge_index: u64,
+    edge_end: u64,
+    machine_count: u64,
+    callee_depends: BinderAxisMasks,
+    reverse_edges: @[ForwardedBinderEdge],
+    allowed_masks: @[BinderAxisMasks],
+    depends: @mutable [BinderAxisMasks],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires edge_end <= reverse_edges.length
+    requires edge_index <= edge_end
+    requires machine_count <= allowed_masks.length
+    requires machine_count <= depends.length
+    requires machine_count <= in_worklist.length
+    requires worklist_length <= worklist.length
+    terminates by edge_end - edge_index
+{
+    transition edge_index == edge_end {
+        true -> worklist_length,
+        false -> {
+            let edge: ForwardedBinderEdge = reverse_edges[edge_index];
+            let caller_index: u64 = edge.caller_index as u64;
+            let callee_bit_pos: u64 = edge.callee_binder_pos as u64;
+            let caller_bit_pos: u64 = edge.caller_binder_pos as u64;
+            match caller_index < machine_count && caller_index < allowed_masks.length && caller_index < depends.length && caller_index < in_worklist.length
+                    && callee_bit_pos < 64u64 && caller_bit_pos < 64u64 {
+                false ->
+                    propagate_binder_edges_step(
+                        edge_index + 1u64,
+                        edge_end,
+                        machine_count,
+                        callee_depends,
+                        reverse_edges,
+                        allowed_masks,
+                        depends,
+                        in_worklist,
+                        worklist,
+                        worklist_length
+                    ),
+                true -> {
+                    let callee_bit: u64 = 1u64 <<% callee_bit_pos;
+                    let caller_bit: u64 = 1u64 <<% caller_bit_pos;
+                    let allowed: BinderAxisMasks = allowed_masks[caller_index];
+                    let current: BinderAxisMasks = depends[caller_index];
+                    let next_suspend: u64 = match (callee_depends.suspend_mask & callee_bit) != 0u64 && (allowed.suspend_mask & caller_bit) != 0u64 {
+                        true -> current.suspend_mask | caller_bit,
+                        false -> current.suspend_mask
+                    };
+                    let next_block: u64 = match (callee_depends.block_mask & callee_bit) != 0u64 && (allowed.block_mask & caller_bit) != 0u64 {
+                        true -> current.block_mask | caller_bit,
+                        false -> current.block_mask
+                    };
+                    let next_trap: u64 = match (callee_depends.trap_mask & callee_bit) != 0u64 && (allowed.trap_mask & caller_bit) != 0u64 {
+                        true -> current.trap_mask | caller_bit,
+                        false -> current.trap_mask
+                    };
+                    let next_abort: u64 = match (callee_depends.abort_mask & callee_bit) != 0u64 && (allowed.abort_mask & caller_bit) != 0u64 {
+                        true -> current.abort_mask | caller_bit,
+                        false -> current.abort_mask
+                    };
+                    let updated: BinderAxisMasks = BinderAxisMasks {
+                        suspend_mask: next_suspend,
+                        block_mask: next_block,
+                        trap_mask: next_trap,
+                        abort_mask: next_abort
+                    };
+                    match binder_masks_equal(current, updated) {
+                        true ->
+                            propagate_binder_edges_step(
+                                edge_index + 1u64,
+                                edge_end,
+                                machine_count,
+                                callee_depends,
+                                reverse_edges,
+                                allowed_masks,
+                                depends,
+                                in_worklist,
+                                worklist,
+                                worklist_length
+                            ),
+                        false -> {
+                            depends[caller_index] = updated;
+                            match !in_worklist[caller_index] && worklist_length < worklist.length && caller_index <= 4294967295u64 {
+                                true -> {
+                                    in_worklist[caller_index] = true;
+                                    worklist[worklist_length] = caller_index as u32;
+                                    propagate_binder_edges_step(
+                                        edge_index + 1u64,
+                                        edge_end,
+                                        machine_count,
+                                        callee_depends,
+                                        reverse_edges,
+                                        allowed_masks,
+                                        depends,
+                                        in_worklist,
+                                        worklist,
+                                        worklist_length + 1u64
+                                    )
+                                },
+                                false ->
+                                    propagate_binder_edges_step(
+                                        edge_index + 1u64,
+                                        edge_end,
+                                        machine_count,
+                                        callee_depends,
+                                        reverse_edges,
+                                        allowed_masks,
+                                        depends,
+                                        in_worklist,
+                                        worklist,
+                                        worklist_length
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine binder_depends_worklist_loop(
+    budget: u64,
+    worklist_length: u64,
+    machine_count: u64,
+    reverse_offsets: @[u32],
+    reverse_edges: @[ForwardedBinderEdge],
+    allowed_masks: @[BinderAxisMasks],
+    depends: @mutable [BinderAxisMasks],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires machine_count <= 256u64
+    requires machine_count + 1u64 <= reverse_offsets.length
+    requires machine_count <= allowed_masks.length
+    requires machine_count <= depends.length
+    requires machine_count <= in_worklist.length
+    requires worklist_length <= worklist.length
+    terminates by budget
+{
+    transition budget == 0u64 || worklist_length == 0u64 {
+        true -> worklist_length,
+        false -> {
+            let remaining_length: u64 = worklist_length - 1u64;
+            let callee_index: u64 = worklist[remaining_length] as u64;
+            match callee_index < machine_count && callee_index + 1u64 < reverse_offsets.length {
+                false ->
+                    binder_depends_worklist_loop(
+                        budget - 1u64,
+                        remaining_length,
+                        machine_count,
+                        reverse_offsets,
+                        reverse_edges,
+                        allowed_masks,
+                        depends,
+                        in_worklist,
+                        worklist
+                    ),
+                true -> {
+                    in_worklist[callee_index] = false;
+                    let callee_depends: BinderAxisMasks = depends[callee_index];
+                    let edge_start: u64 = reverse_offsets[callee_index] as u64;
+                    let edge_end: u64 = reverse_offsets[callee_index + 1u64] as u64;
+                    let next_length: u64 = match edge_start <= edge_end && edge_end <= reverse_edges.length {
+                        true ->
+                            propagate_binder_edges_step(
+                                edge_start,
+                                edge_end,
+                                machine_count,
+                                callee_depends,
+                                reverse_edges,
+                                allowed_masks,
+                                depends,
+                                in_worklist,
+                                worklist,
+                                remaining_length
+                            ),
+                        false -> remaining_length
+                    };
+                    match next_length <= worklist.length {
+                        true ->
+                            binder_depends_worklist_loop(
+                                budget - 1u64,
+                                next_length,
+                                machine_count,
+                                reverse_offsets,
+                                reverse_edges,
+                                allowed_masks,
+                                depends,
+                                in_worklist,
+                                worklist
+                            ),
+                        false -> remaining_length
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `envelopes::complete_envelopes` binder-dependency CSR worklist:
+// propagates 4-axis binder dependencies across forwarded static callbacks.
+public machine propagate_binder_depends_worklist(
+    machine_count: u64,
+    reverse_offsets: @[u32],
+    reverse_edges: @[ForwardedBinderEdge],
+    allowed_masks: @[BinderAxisMasks],
+    depends: @mutable [BinderAxisMasks],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires machine_count <= 256u64
+    requires machine_count + 1u64 <= reverse_offsets.length
+    requires machine_count <= allowed_masks.length
+    requires machine_count <= depends.length
+    requires machine_count <= in_worklist.length
+    requires machine_count <= worklist.length
+{
+    let initial_length: u64 = seed_binder_depends_worklist_step(0u64, machine_count, depends, in_worklist, worklist, 0u64);
+    let budget: u64 = (machine_count * 257u64) + 1u64;
+    match initial_length <= worklist.length {
+        true ->
+            binder_depends_worklist_loop(budget, initial_length, machine_count, reverse_offsets, reverse_edges, allowed_masks, depends, in_worklist, worklist),
+        false -> 0u64
+    }
+}
+
+public data ServiceEnvelopeRow [copy] {
+    service_reach_mask: u64;
+    // Bit 0 = suspends, Bit 1 = blocks.
+    ops_mask: u8;
+    // Bit 0 = suspends known, Bit 1 = blocks known.
+    known_mask: u8;
+}
+
+public data EnvelopePolicyRow [copy] {
+    has_reach_ceiling: bool;
+    reach_ceiling_mask: u64;
+    // Bit 0 = suspends policy fixed, Bit 1 = blocks policy fixed.
+    ops_fixed_mask: u8;
+    ops_fixed_value_mask: u8;
+    is_abstract_requirement: bool;
+}
+
+machine envelope_row_equal(
+    left_row: ServiceEnvelopeRow,
+    right_row: ServiceEnvelopeRow
+) -> bool {
+    left_row.service_reach_mask == right_row.service_reach_mask && left_row.ops_mask == right_row.ops_mask && left_row.known_mask == right_row.known_mask
+}
+
+machine propagate_envelope_callers_step(
+    edge_index: u64,
+    edge_end: u64,
+    machine_count: u64,
+    callee_row: ServiceEnvelopeRow,
+    reverse_callers: @[u32],
+    policies: @[EnvelopePolicyRow],
+    rows: @mutable [ServiceEnvelopeRow],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires edge_end <= reverse_callers.length
+    requires edge_index <= edge_end
+    requires machine_count <= policies.length
+    requires machine_count <= rows.length
+    requires machine_count <= in_worklist.length
+    requires worklist_length <= worklist.length
+    terminates by edge_end - edge_index
+{
+    transition edge_index == edge_end {
+        true -> worklist_length,
+        false -> {
+            let caller_index: u64 = reverse_callers[edge_index] as u64;
+            match caller_index < machine_count && caller_index < policies.length && caller_index < rows.length && caller_index < in_worklist.length {
+                false ->
+                    propagate_envelope_callers_step(
+                        edge_index + 1u64,
+                        edge_end,
+                        machine_count,
+                        callee_row,
+                        reverse_callers,
+                        policies,
+                        rows,
+                        in_worklist,
+                        worklist,
+                        worklist_length
+                    ),
+                true -> {
+                    let policy: EnvelopePolicyRow = policies[caller_index];
+                    let current: ServiceEnvelopeRow = rows[caller_index];
+                    let next_reach: u64 = match policy.has_reach_ceiling {
+                        true -> policy.reach_ceiling_mask,
+                        false -> current.service_reach_mask | callee_row.service_reach_mask
+                    };
+                    let open_ops: u8 = 3u8 ^ (policy.ops_fixed_mask & 3u8);
+                    let next_ops: u8 = ((policy.ops_fixed_value_mask & policy.ops_fixed_mask) | ((current.ops_mask | callee_row.ops_mask) & open_ops)) & 3u8;
+                    let next_known: u8 = match policy.is_abstract_requirement {
+                        true -> policy.ops_fixed_mask & 3u8,
+                        false -> ((current.known_mask & callee_row.known_mask) | policy.ops_fixed_mask) & 3u8
+                    };
+                    let updated: ServiceEnvelopeRow = ServiceEnvelopeRow {
+                        service_reach_mask: next_reach,
+                        ops_mask: next_ops,
+                        known_mask: next_known
+                    };
+                    match envelope_row_equal(current, updated) {
+                        true ->
+                            propagate_envelope_callers_step(
+                                edge_index + 1u64,
+                                edge_end,
+                                machine_count,
+                                callee_row,
+                                reverse_callers,
+                                policies,
+                                rows,
+                                in_worklist,
+                                worklist,
+                                worklist_length
+                            ),
+                        false -> {
+                            rows[caller_index] = updated;
+                            match !in_worklist[caller_index] && worklist_length < worklist.length && caller_index <= 4294967295u64 {
+                                true -> {
+                                    in_worklist[caller_index] = true;
+                                    worklist[worklist_length] = caller_index as u32;
+                                    propagate_envelope_callers_step(
+                                        edge_index + 1u64,
+                                        edge_end,
+                                        machine_count,
+                                        callee_row,
+                                        reverse_callers,
+                                        policies,
+                                        rows,
+                                        in_worklist,
+                                        worklist,
+                                        worklist_length + 1u64
+                                    )
+                                },
+                                false ->
+                                    propagate_envelope_callers_step(
+                                        edge_index + 1u64,
+                                        edge_end,
+                                        machine_count,
+                                        callee_row,
+                                        reverse_callers,
+                                        policies,
+                                        rows,
+                                        in_worklist,
+                                        worklist,
+                                        worklist_length
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seed_all_machines_worklist_step(
+    machine_index: u64,
+    machine_count: u64,
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires machine_count <= in_worklist.length
+    requires machine_index <= machine_count
+    requires worklist_length <= worklist.length
+    terminates by machine_count - machine_index
+{
+    transition machine_index == machine_count {
+        true -> worklist_length,
+        false ->
+            match worklist_length < worklist.length && machine_index <= 4294967295u64 {
+                true -> {
+                    in_worklist[machine_index] = true;
+                    worklist[worklist_length] = machine_index as u32;
+                    seed_all_machines_worklist_step(machine_index + 1u64, machine_count, in_worklist, worklist, worklist_length + 1u64)
+                },
+                false -> {
+                    in_worklist[machine_index] = false;
+                    seed_all_machines_worklist_step(machine_index + 1u64, machine_count, in_worklist, worklist, worklist_length)
+                }
+            }
+    }
+}
+
+machine service_envelopes_worklist_loop(
+    budget: u64,
+    worklist_length: u64,
+    machine_count: u64,
+    reverse_offsets: @[u32],
+    reverse_callers: @[u32],
+    policies: @[EnvelopePolicyRow],
+    rows: @mutable [ServiceEnvelopeRow],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires machine_count <= 256u64
+    requires machine_count + 1u64 <= reverse_offsets.length
+    requires machine_count <= policies.length
+    requires machine_count <= rows.length
+    requires machine_count <= in_worklist.length
+    requires worklist_length <= worklist.length
+    terminates by budget
+{
+    transition budget == 0u64 || worklist_length == 0u64 {
+        true -> worklist_length,
+        false -> {
+            let remaining_length: u64 = worklist_length - 1u64;
+            let callee_index: u64 = worklist[remaining_length] as u64;
+            match callee_index < machine_count && callee_index + 1u64 < reverse_offsets.length {
+                false ->
+                    service_envelopes_worklist_loop(
+                        budget - 1u64,
+                        remaining_length,
+                        machine_count,
+                        reverse_offsets,
+                        reverse_callers,
+                        policies,
+                        rows,
+                        in_worklist,
+                        worklist
+                    ),
+                true -> {
+                    in_worklist[callee_index] = false;
+                    let callee_row: ServiceEnvelopeRow = rows[callee_index];
+                    let r_start: u64 = reverse_offsets[callee_index] as u64;
+                    let r_end: u64 = reverse_offsets[callee_index + 1u64] as u64;
+                    let next_length: u64 = match r_start <= r_end && r_end <= reverse_callers.length {
+                        true ->
+                            propagate_envelope_callers_step(
+                                r_start,
+                                r_end,
+                                machine_count,
+                                callee_row,
+                                reverse_callers,
+                                policies,
+                                rows,
+                                in_worklist,
+                                worklist,
+                                remaining_length
+                            ),
+                        false -> remaining_length
+                    };
+                    match next_length <= worklist.length {
+                        true ->
+                            service_envelopes_worklist_loop(
+                                budget - 1u64,
+                                next_length,
+                                machine_count,
+                                reverse_offsets,
+                                reverse_callers,
+                                policies,
+                                rows,
+                                in_worklist,
+                                worklist
+                            ),
+                        false -> remaining_length
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `envelopes::complete_envelopes` reverse-caller CSR worklist:
+// propagates 64-bit service reach, 2-bit operational flags, and 2-bit KnownAxes.
+public machine propagate_service_envelopes_worklist(
+    machine_count: u64,
+    reverse_offsets: @[u32],
+    reverse_callers: @[u32],
+    policies: @[EnvelopePolicyRow],
+    rows: @mutable [ServiceEnvelopeRow],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires machine_count <= 256u64
+    requires machine_count + 1u64 <= reverse_offsets.length
+    requires machine_count <= policies.length
+    requires machine_count <= rows.length
+    requires machine_count <= in_worklist.length
+    requires machine_count <= worklist.length
+{
+    let initial_length: u64 = seed_all_machines_worklist_step(0u64, machine_count, in_worklist, worklist, 0u64);
+    let budget: u64 = (machine_count * 69u64) + 1u64;
+    match initial_length <= worklist.length {
+        true -> service_envelopes_worklist_loop(budget, initial_length, machine_count, reverse_offsets, reverse_callers, policies, rows, in_worklist, worklist),
+        false -> 0u64
     }
 }

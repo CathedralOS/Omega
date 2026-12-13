@@ -378,44 +378,91 @@ impl Program<'_> {
                 }
             }
         }
+        let machine_count = calls.len();
+        let machine_slot = |id: MachineId| -> Option<usize> {
+            usize::try_from(id.get().checked_sub(1)?)
+                .ok()
+                .filter(|&slot| slot < machine_count)
+        };
         if any_binder_depends {
-            loop {
-                let mut grew = false;
-                for (id, uses) in calls.iter() {
-                    for call in &uses.sites {
-                        if call.forwarded_binders.is_empty() {
-                            continue;
-                        }
-                        let CallTarget::Machine(callee) = call.target else {
-                            continue;
-                        };
-                        if binder_depends
-                            .get(*callee)
-                            .is_none_or(|depends| depends.iter().all(Vec::is_empty))
-                        {
-                            continue;
-                        }
-                        let callee_depends = binder_depends
-                            .get(*callee)
-                            .expect("callee depends checked above")
-                            .clone();
-                        for &(callee_pos, caller_pos) in call.forwarded_binders {
-                            for (axis, callee_axis) in callee_depends.iter().enumerate() {
-                                if callee_axis.contains(&callee_pos) && allows(id, caller_pos, axis)
-                                {
-                                    let row =
-                                        &mut binder_depends.get_mut(id).expect("machine row")[axis];
-                                    if !row.contains(&caller_pos) {
-                                        row.push(caller_pos);
-                                        grew = true;
-                                    }
-                                }
-                            }
-                        }
+            let mut binder_edges: Vec<(usize, MachineId, u32, u32)> = Vec::new();
+            for (caller_id, uses) in calls.iter() {
+                for call in &uses.sites {
+                    if call.forwarded_binders.is_empty() {
+                        continue;
+                    }
+                    let CallTarget::Machine(callee) = call.target else {
+                        continue;
+                    };
+                    let Some(callee_slot) = machine_slot(*callee) else {
+                        continue;
+                    };
+                    for &(callee_pos, caller_pos) in call.forwarded_binders {
+                        binder_edges.push((callee_slot, caller_id, callee_pos, caller_pos));
                     }
                 }
-                if !grew {
-                    break;
+            }
+            if !binder_edges.is_empty() {
+                binder_edges.sort_unstable();
+                binder_edges.dedup();
+                let mut binder_offsets = vec![0usize; machine_count + 1];
+                for &(callee_slot, _, _, _) in &binder_edges {
+                    binder_offsets[callee_slot + 1] += 1;
+                }
+                for slot in 0..machine_count {
+                    binder_offsets[slot + 1] += binder_offsets[slot];
+                }
+                let binder_targets: Vec<(MachineId, u32, u32)> = binder_edges
+                    .into_iter()
+                    .map(|(_, caller_id, callee_pos, caller_pos)| {
+                        (caller_id, callee_pos, caller_pos)
+                    })
+                    .collect();
+
+                let mut in_worklist = vec![false; machine_count];
+                let mut worklist = std::collections::VecDeque::with_capacity(machine_count);
+                for (id, depends) in binder_depends.iter() {
+                    if depends.iter().any(|axis| !axis.is_empty())
+                        && let Some(slot) = machine_slot(id)
+                    {
+                        in_worklist[slot] = true;
+                        worklist.push_back(id);
+                    }
+                }
+                while let Some(callee_id) = worklist.pop_front() {
+                    let Some(callee_slot) = machine_slot(callee_id) else {
+                        continue;
+                    };
+                    in_worklist[callee_slot] = false;
+                    let start = binder_offsets[callee_slot];
+                    let end = binder_offsets[callee_slot + 1];
+                    for &(caller_id, callee_pos, caller_pos) in &binder_targets[start..end] {
+                        let Some(callee_depends) = binder_depends.get(callee_id) else {
+                            continue;
+                        };
+                        let matching_axes = std::array::from_fn::<bool, 4, _>(|axis| {
+                            callee_depends[axis].contains(&callee_pos)
+                                && allows(caller_id, caller_pos, axis)
+                        });
+                        if !matching_axes.iter().any(|&matched| matched) {
+                            continue;
+                        }
+                        let mut caller_grew = false;
+                        let caller_row = binder_depends.get_mut(caller_id).expect("machine row");
+                        for (axis, &matched) in matching_axes.iter().enumerate() {
+                            if matched && !caller_row[axis].contains(&caller_pos) {
+                                caller_row[axis].push(caller_pos);
+                                caller_grew = true;
+                            }
+                        }
+                        if caller_grew
+                            && let Some(caller_slot) = machine_slot(caller_id)
+                            && !in_worklist[caller_slot]
+                        {
+                            in_worklist[caller_slot] = true;
+                            worklist.push_back(caller_id);
+                        }
+                    }
                 }
             }
         }
@@ -441,226 +488,345 @@ impl Program<'_> {
                 .ok_or_else(|| foreign(id, "callable has no envelope row"))?;
             *row = policy.initial();
         }
-        loop {
-            let mut changed = false;
-            for (id, uses) in calls.iter() {
-                let mut reached = empty();
-                let mut reached_known = KnownAxes::ALL;
-                reached.service_reach.clone_from(&uses.services);
-                for invocation in &uses.sites {
-                    if let Some(required) = invocation.required_contract {
-                        reached_known.intersect(self.declaration_axes(
-                            id,
-                            required,
-                            &declaration_policies,
-                            &known,
-                        )?);
-                    } else if let CallTarget::Machine(callee) = invocation.target {
-                        reached_known.intersect(*known.get(*callee).ok_or_else(|| {
-                            foreign(id, "callee lost its operational inference state")
-                        })?);
+        let mut body_to_decl_edges: Vec<(usize, semantic_vocabulary::ContractId)> = Vec::new();
+        for (contract, _) in declaration_policies.iter() {
+            if let Some(selection) = self
+                .declarations
+                .get(contract)
+                .and_then(|declaration| declaration.selection.as_ref())
+                && let Some(body_slot) = machine_slot(selection.body)
+            {
+                body_to_decl_edges.push((body_slot, contract));
+            }
+        }
+        body_to_decl_edges.sort_unstable();
+        body_to_decl_edges.dedup();
+        let mut body_to_decl_offsets = vec![0usize; machine_count + 1];
+        for &(body_slot, _) in &body_to_decl_edges {
+            body_to_decl_offsets[body_slot + 1] += 1;
+        }
+        for slot in 0..machine_count {
+            body_to_decl_offsets[slot + 1] += body_to_decl_offsets[slot];
+        }
+        let body_to_decl_contracts: Vec<semantic_vocabulary::ContractId> = body_to_decl_edges
+            .into_iter()
+            .map(|(_, contract)| contract)
+            .collect();
+
+        let mut reverse_caller_edges: Vec<(usize, MachineId)> = Vec::new();
+        for (caller_id, uses) in calls.iter() {
+            for invocation in &uses.sites {
+                if let Some(required) = invocation.required_contract {
+                    if let Some(selection) = self
+                        .declarations
+                        .get(required)
+                        .and_then(|declaration| declaration.selection.as_ref())
+                        && let Some(body_slot) = machine_slot(selection.body)
+                    {
+                        reverse_caller_edges.push((body_slot, caller_id));
                     }
-                    let target_signature = self.source_call_signature(
+                } else if let CallTarget::Machine(callee) = invocation.target
+                    && let Some(callee_slot) = machine_slot(*callee)
+                {
+                    reverse_caller_edges.push((callee_slot, caller_id));
+                }
+            }
+        }
+        reverse_caller_edges.sort_unstable();
+        reverse_caller_edges.dedup();
+        let mut reverse_caller_offsets = vec![0usize; machine_count + 1];
+        for &(callee_slot, _) in &reverse_caller_edges {
+            reverse_caller_offsets[callee_slot + 1] += 1;
+        }
+        for slot in 0..machine_count {
+            reverse_caller_offsets[slot + 1] += reverse_caller_offsets[slot];
+        }
+        let reverse_callers: Vec<MachineId> = reverse_caller_edges
+            .into_iter()
+            .map(|(_, caller_id)| caller_id)
+            .collect();
+
+        let evaluate_machine = |program: &Program<'_>,
+                                id: MachineId,
+                                uses: &CallCollector<'_>,
+                                published: &mut IdTable<MachineId, SourceEnvelope>,
+                                known: &mut IdTable<MachineId, KnownAxes>|
+         -> Checked<bool> {
+            let mut reached = empty();
+            let mut reached_known = KnownAxes::ALL;
+            reached.service_reach.clone_from(&uses.services);
+            for invocation in &uses.sites {
+                if let Some(required) = invocation.required_contract {
+                    reached_known.intersect(program.declaration_axes(
                         id,
+                        required,
+                        &declaration_policies,
+                        known,
+                    )?);
+                } else if let CallTarget::Machine(callee) = invocation.target {
+                    reached_known.intersect(*known.get(*callee).ok_or_else(|| {
+                        foreign(id, "callee lost its operational inference state")
+                    })?);
+                }
+                let target_signature = program.source_call_signature(
+                    id,
+                    invocation.target,
+                    invocation.required_contract,
+                )?;
+                let checked_callee_body = invocation.required_contract.is_none()
+                    && matches!(
                         invocation.target,
-                        invocation.required_contract,
+                        CallTarget::Machine(callee)
+                            if abstract_requirements.binary_search(callee).is_err()
+                    );
+                let envelope = if let Some(required) = invocation.required_contract {
+                    let declaration = terminal_check_tables::row(
+                        &program.declarations,
+                        required,
+                        id,
+                        Construct::Machine,
                     )?;
-                    let checked_callee_body = invocation.required_contract.is_none()
-                        && matches!(
-                            invocation.target,
-                            CallTarget::Machine(callee)
-                                if abstract_requirements.binary_search(callee).is_err()
-                        );
-                    let envelope = if let Some(required) = invocation.required_contract {
-                        let declaration = terminal_check_tables::row(
-                            &self.declarations,
-                            required,
-                            id,
-                            Construct::Machine,
-                        )?;
-                        &declaration.envelope
-                    } else {
-                        match invocation.target {
-                            CallTarget::Machine(callee) => terminal_check_tables::row(
-                                &published,
-                                *callee,
-                                id,
-                                Construct::Machine,
-                            )?,
-                            CallTarget::Selected { contract, .. } => {
-                                &self
-                                    .callables
-                                    .contracts
-                                    .get(*contract)
-                                    .ok_or_else(|| {
-                                        foreign(
-                                            id,
-                                            "invocation lost its retained callable contract",
-                                        )
-                                    })?
-                                    .envelope
-                            }
-                            CallTarget::Boundary { boundary, .. } => {
-                                &self
-                                    .boundaries
-                                    .row(*boundary)
-                                    .ok_or_else(|| {
-                                        foreign(
-                                            id,
-                                            "invocation lost its retained boundary contract",
-                                        )
-                                    })?
-                                    .envelope
-                            }
+                    &declaration.envelope
+                } else {
+                    match invocation.target {
+                        CallTarget::Machine(callee) => {
+                            terminal_check_tables::row(published, *callee, id, Construct::Machine)?
                         }
-                    };
-                    union_services(&mut reached.service_reach, &envelope.service_reach);
-                    reached.suspends |= envelope.suspends;
-                    reached.blocks |= envelope.blocks;
-                    for target in &envelope.invocations {
-                        match target {
-                            Invocation::Service(service) => {
-                                union(&mut reached.invocations, &[Invocation::Service(*service)])
-                            }
-                            Invocation::Parameter(_) | Invocation::ProjectedParameter { .. } => {
-                                let (position, suffix) =
-                                    target.parameter_path().expect("parameter invocation");
-                                let source_position = target_signature
-                                    .source_parameter_position(position as usize)
-                                    .ok_or_else(|| {
-                                        foreign(id, "invocation permission names no runtime formal")
-                                    })?;
-                                let actual =
-                                    invocation.arguments.get(source_position).ok_or_else(|| {
-                                        foreign(id, "invocation permission lost its exact actual")
-                                    })?;
-                                // An actual that joins several callable
-                                // formals hands the callee each of them.
-                                let forwarded: Vec<_> = invocation
-                                    .parameter_arguments
-                                    .iter()
-                                    .filter(|(argument, _)| *argument == source_position)
-                                    .map(|(_, parameter)| {
-                                        let borrowed = target_signature
-                                            .borrowed
-                                            .iter()
-                                            .any(|formal| formal.position == source_position);
-                                        parameter.invocation(suffix, borrowed).ok_or_else(|| {
-                                            foreign(
-                                                id,
-                                                "the invocation path does not reach the borrowed callable",
-                                            )
-                                        })
+                        CallTarget::Selected { contract, .. } => {
+                            &program
+                                .callables
+                                .contracts
+                                .get(*contract)
+                                .ok_or_else(|| {
+                                    foreign(id, "invocation lost its retained callable contract")
+                                })?
+                                .envelope
+                        }
+                        CallTarget::Boundary { boundary, .. } => {
+                            &program
+                                .boundaries
+                                .row(*boundary)
+                                .ok_or_else(|| {
+                                    foreign(id, "invocation lost its retained boundary contract")
+                                })?
+                                .envelope
+                        }
+                    }
+                };
+                union_services(&mut reached.service_reach, &envelope.service_reach);
+                reached.suspends |= envelope.suspends;
+                reached.blocks |= envelope.blocks;
+                for target in &envelope.invocations {
+                    match target {
+                        Invocation::Service(service) => {
+                            union(&mut reached.invocations, &[Invocation::Service(*service)])
+                        }
+                        Invocation::Parameter(_) | Invocation::ProjectedParameter { .. } => {
+                            let (position, suffix) =
+                                target.parameter_path().expect("parameter invocation");
+                            let source_position = target_signature
+                                .source_parameter_position(position as usize)
+                                .ok_or_else(|| {
+                                    foreign(id, "invocation permission names no runtime formal")
+                                })?;
+                            let actual =
+                                invocation.arguments.get(source_position).ok_or_else(|| {
+                                    foreign(id, "invocation permission lost its exact actual")
+                                })?;
+                            // An actual that joins several callable
+                            // formals hands the callee each of them.
+                            let forwarded: Vec<_> = invocation
+                                .parameter_arguments
+                                .iter()
+                                .filter(|(argument, _)| *argument == source_position)
+                                .map(|(_, parameter)| {
+                                    let borrowed = target_signature
+                                        .borrowed
+                                        .iter()
+                                        .any(|formal| formal.position == source_position);
+                                    parameter.invocation(suffix, borrowed).ok_or_else(|| {
+                                        foreign(
+                                            id,
+                                            "the invocation path does not reach the borrowed callable",
+                                        )
                                     })
-                                    .collect::<Checked<_>>()?;
-                                if !forwarded.is_empty() {
-                                    union(&mut reached.invocations, &forwarded);
-                                    continue;
-                                }
-                                let contract = callable_at(&self.records, actual.result, suffix)
-                                    .ok_or_else(|| {
-                                        foreign(
-                                            id,
-                                            "invocation permission selects no callable in its actual",
-                                        )
-                                    })?;
-                                let actual =
-                                    self.callables.contracts.get(contract).ok_or_else(|| {
-                                        foreign(
-                                            id,
-                                            "invoked actual has no retained callable contract",
-                                        )
-                                    })?;
-                                union_services(
-                                    &mut reached.service_reach,
-                                    &actual.envelope.service_reach,
-                                );
-                                reached.suspends |= actual.envelope.suspends;
-                                reached.blocks |= actual.envelope.blocks;
-                                for dependency in &actual.envelope.invocations {
-                                    match dependency {
-                                        Invocation::Service(service) => union(
-                                            &mut reached.invocations,
-                                            &[Invocation::Service(*service)],
-                                        ),
-                                        Invocation::Parameter(_)
-                                        | Invocation::ProjectedParameter { .. } => {
-                                            // A checked callee body already mapped any nested
-                                            // parameter invocation of this actual at its own call
-                                            // site into `envelope.invocations` and
-                                            // `envelope.service_reach`. Only bodyless targets
-                                            // lack that mapping.
-                                            if !checked_callee_body {
-                                                return Err(unavailable(
-                                                    id,
-                                                    "nested invocation permission needs the invocation's exact actual mapping",
-                                                ));
-                                            }
+                                })
+                                .collect::<Checked<_>>()?;
+                            if !forwarded.is_empty() {
+                                union(&mut reached.invocations, &forwarded);
+                                continue;
+                            }
+                            let contract = callable_at(&program.records, actual.result, suffix)
+                                .ok_or_else(|| {
+                                    foreign(
+                                        id,
+                                        "invocation permission selects no callable in its actual",
+                                    )
+                                })?;
+                            let actual =
+                                program.callables.contracts.get(contract).ok_or_else(|| {
+                                    foreign(id, "invoked actual has no retained callable contract")
+                                })?;
+                            union_services(
+                                &mut reached.service_reach,
+                                &actual.envelope.service_reach,
+                            );
+                            reached.suspends |= actual.envelope.suspends;
+                            reached.blocks |= actual.envelope.blocks;
+                            for dependency in &actual.envelope.invocations {
+                                match dependency {
+                                    Invocation::Service(service) => union(
+                                        &mut reached.invocations,
+                                        &[Invocation::Service(*service)],
+                                    ),
+                                    Invocation::Parameter(_)
+                                    | Invocation::ProjectedParameter { .. } => {
+                                        // A checked callee body already mapped any nested
+                                        // parameter invocation of this actual at its own call
+                                        // site into `envelope.invocations` and
+                                        // `envelope.service_reach`. Only bodyless targets
+                                        // lack that mapping.
+                                        if !checked_callee_body {
+                                            return Err(unavailable(
+                                                id,
+                                                "nested invocation permission needs the invocation's exact actual mapping",
+                                            ));
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                    for parameter in &invocation.selected_parameters {
-                        let selection = parameter.invocation(&[], false).ok_or_else(|| {
-                            foreign(id, "the selected reference has no callable value")
-                        })?;
-                        union(&mut reached.invocations, &[selection]);
+                }
+                for parameter in &invocation.selected_parameters {
+                    let selection = parameter.invocation(&[], false).ok_or_else(|| {
+                        foreign(id, "the selected reference has no callable value")
+                    })?;
+                    union(&mut reached.invocations, &[selection]);
+                }
+            }
+            let policy = policies
+                .get(id)
+                .ok_or_else(|| foreign(id, "callable has no header policy"))?;
+            let next_known = if abstract_requirements.binary_search(&id).is_ok() {
+                KnownAxes::of_policy(policy)
+            } else {
+                reached_known.with_policy(policy)
+            };
+            let mut machine_changed = false;
+            let previous_known = known
+                .get_mut(id)
+                .ok_or_else(|| foreign(id, "callable lost its operational inference state"))?;
+            if *previous_known != next_known {
+                *previous_known = next_known;
+                machine_changed = true;
+            }
+            let next = policy.complete(reached);
+            let previous = published
+                .get_mut(id)
+                .ok_or_else(|| foreign(id, "callable has no envelope row"))?;
+            if *previous != next {
+                *previous = next;
+                machine_changed = true;
+            }
+            Ok(machine_changed)
+        };
+
+        let mut in_worklist = vec![false; machine_count];
+        let mut worklist = std::collections::VecDeque::with_capacity(machine_count);
+        for (id, uses) in calls.iter() {
+            if evaluate_machine(self, id, uses, &mut published, &mut known)?
+                && let Some(slot) = machine_slot(id)
+            {
+                let d_start = body_to_decl_offsets[slot];
+                let d_end = body_to_decl_offsets[slot + 1];
+                for &contract in &body_to_decl_contracts[d_start..d_end] {
+                    if let Some(policy) = declaration_policies.get(contract)
+                        && let Some(declaration) = self.declarations.get_mut(contract)
+                        && let Some(reached) = published.get(id)
+                    {
+                        declaration.envelope = policy.complete(reached.clone());
                     }
                 }
-                let policy = policies
-                    .get(id)
-                    .ok_or_else(|| foreign(id, "callable has no header policy"))?;
-                let next_known = if abstract_requirements.binary_search(&id).is_ok() {
-                    KnownAxes::of_policy(policy)
-                } else {
-                    reached_known.with_policy(policy)
-                };
-                let previous_known = known
-                    .get_mut(id)
-                    .ok_or_else(|| foreign(id, "callable lost its operational inference state"))?;
-                if *previous_known != next_known {
-                    *previous_known = next_known;
-                    changed = true;
-                }
-                let next = policy.complete(reached);
-                let previous = published
-                    .get_mut(id)
-                    .ok_or_else(|| foreign(id, "callable has no envelope row"))?;
-                if *previous != next {
-                    *previous = next;
-                    changed = true;
+                let r_start = reverse_caller_offsets[slot];
+                let r_end = reverse_caller_offsets[slot + 1];
+                for &caller_id in &reverse_callers[r_start..r_end] {
+                    if let Some(caller_slot) = machine_slot(caller_id)
+                        && !in_worklist[caller_slot]
+                    {
+                        in_worklist[caller_slot] = true;
+                        worklist.push_back(caller_id);
+                    }
                 }
             }
-            for (contract, policy) in declaration_policies.iter() {
-                let declaration = self.declarations.get_mut(contract).ok_or_else(|| {
+        }
+        for (contract, policy) in declaration_policies.iter() {
+            let declaration = self.declarations.get_mut(contract).ok_or_else(|| {
+                foreign(
+                    MachineId::new(1).expect("nonzero diagnostic"),
+                    "public contract lost its selection coordinate",
+                )
+            })?;
+            let Some(selection) = &declaration.selection else {
+                continue;
+            };
+            let body = selection.body;
+            let reached = published
+                .get(body)
+                .ok_or_else(|| {
                     foreign(
-                        MachineId::new(1).expect("nonzero diagnostic"),
-                        "public contract lost its selection coordinate",
+                        selection.caller,
+                        "selected public contract has no actual body envelope",
                     )
-                })?;
-                let Some(selection) = &declaration.selection else {
-                    continue;
-                };
-                let reached = published
-                    .get(selection.body)
-                    .ok_or_else(|| {
-                        foreign(
-                            selection.caller,
-                            "selected public contract has no actual body envelope",
-                        )
-                    })?
-                    .clone();
-                let next = policy.complete(reached);
-                let previous = &mut declaration.envelope;
-                if *previous != next {
-                    *previous = next;
-                    changed = true;
+                })?
+                .clone();
+            let next = policy.complete(reached);
+            let previous = &mut declaration.envelope;
+            if *previous != next {
+                *previous = next;
+                if let Some(body_slot) = machine_slot(body) {
+                    let r_start = reverse_caller_offsets[body_slot];
+                    let r_end = reverse_caller_offsets[body_slot + 1];
+                    for &caller_id in &reverse_callers[r_start..r_end] {
+                        if let Some(caller_slot) = machine_slot(caller_id)
+                            && !in_worklist[caller_slot]
+                        {
+                            in_worklist[caller_slot] = true;
+                            worklist.push_back(caller_id);
+                        }
+                    }
                 }
             }
-            if !changed {
-                break;
+        }
+        while let Some(id) = worklist.pop_front() {
+            let Some(slot) = machine_slot(id) else {
+                continue;
+            };
+            in_worklist[slot] = false;
+            let Some(uses) = calls.get(id) else {
+                continue;
+            };
+            if evaluate_machine(self, id, uses, &mut published, &mut known)? {
+                let d_start = body_to_decl_offsets[slot];
+                let d_end = body_to_decl_offsets[slot + 1];
+                for &contract in &body_to_decl_contracts[d_start..d_end] {
+                    if let Some(policy) = declaration_policies.get(contract)
+                        && let Some(declaration) = self.declarations.get_mut(contract)
+                        && let Some(reached) = published.get(id)
+                    {
+                        declaration.envelope = policy.complete(reached.clone());
+                    }
+                }
+                let r_start = reverse_caller_offsets[slot];
+                let r_end = reverse_caller_offsets[slot + 1];
+                for &caller_id in &reverse_callers[r_start..r_end] {
+                    if let Some(caller_slot) = machine_slot(caller_id)
+                        && !in_worklist[caller_slot]
+                    {
+                        in_worklist[caller_slot] = true;
+                        worklist.push_back(caller_id);
+                    }
+                }
             }
         }
         // Public invocation contracts must be finite at publication. An open
