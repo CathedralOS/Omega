@@ -7387,3 +7387,142 @@ public machine prove_identity_with_quotient_fallback(
         }
     }
 }
+
+public const NO_NAMED_BUCKET: u32 = 4294967295u32;
+
+machine fnv_mix_u64(
+    state: u64,
+    value: u64
+) -> u64 {
+    (state ^ value) *% 1099511628211u64
+}
+
+// Deterministic FNV-1a hash over all fields of `NamedKey`, mirroring
+// `hash_named_key` in `declarations.rs`.
+public machine hash_named_key(
+    key: NamedKey
+) -> u64 {
+    let h0: u64 = 14695981039346656037u64;
+    let h1: u64 = fnv_mix_u64(h0, key.kind as u64);
+    let h2: u64 = fnv_mix_u64(h1, key.primary_id);
+    let h3: u64 = fnv_mix_u64(h2, key.secondary_id);
+    let h4: u64 = fnv_mix_u64(h3, key.path_hash);
+    let supplier_flag: u64 = match key.supplier.has_supplier {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let h5: u64 = fnv_mix_u64(h4, supplier_flag);
+    let h6: u64 = fnv_mix_u64(h5, key.supplier.arena_index);
+    let h7: u64 = fnv_mix_u64(h6, key.supplier.generation);
+    let h8: u64 = fnv_mix_u64(h7, key.carrier.kind as u64);
+    let h9: u64 = fnv_mix_u64(h8, key.carrier.structural_type_id);
+    let h10: u64 = fnv_mix_u64(h9, key.carrier.field_id);
+    fnv_mix_u64(h10, key.carrier.erased_identity)
+}
+
+// 1:1 port of `NamedEntryIndex::insert_with_hash` in `declarations.rs`:
+// records `hashes[entry_index] = key_hash` and places `entry_index` into the
+// first empty linear-probing slot starting at `key_hash % buckets.length`.
+public machine insert_declaration_entry_bucket(
+    entry_index: u64,
+    key_hash: u64,
+    buckets: @mutable [u32],
+    hashes: @mutable [u64]
+) -> bool
+    requires buckets.length > 0u64 && buckets.length <= 1048576u64 && entry_index < hashes.length && entry_index < 1048576u64
+{
+    hashes[entry_index] = key_hash;
+    let start_bucket: u64 = key_hash % buckets.length;
+    place_step(entry_index as u32, start_bucket, buckets.length, buckets)
+
+    machine place_step(
+        entry_slot: u32,
+        bucket_index: u64,
+        remaining_steps: u64,
+        buckets: @mutable [u32]
+    ) -> bool
+        requires buckets.length > 0u64 && buckets.length <= 1048576u64 && bucket_index < buckets.length && remaining_steps <= buckets.length
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 {
+            false -> false,
+            true ->
+                match buckets[bucket_index] == NO_NAMED_BUCKET {
+                    true -> {
+                        buckets[bucket_index] = entry_slot;
+                        true
+                    },
+                    false -> {
+                        let next_bucket: u64 = match bucket_index + 1u64 < buckets.length {
+                            true -> bucket_index + 1u64,
+                            false -> 0u64
+                        };
+                        place_step(entry_slot, next_bucket, remaining_steps - 1u64, buckets)
+                    }
+                }
+        }
+    }
+}
+
+// 1:1 port of `NamedEntryIndex::find_with_hash` in `declarations.rs`:
+// probes the open-addressed bucket table from `key_hash % buckets.length`,
+// matching stored hash and full `NamedKey` equality in O(1) expected time.
+public machine find_declaration_entry_indexed(
+    entries: @[DeclarationEntry],
+    entry_count: u64,
+    buckets: @[u32],
+    hashes: @[u64],
+    key: NamedKey,
+    key_hash: u64
+) -> u64
+    requires entry_count <= entries.length && entry_count <= hashes.length && buckets.length > 0u64 && buckets.length <= 1048576u64
+{
+    let start_bucket: u64 = key_hash % buckets.length;
+    probe_step(entries, entry_count, buckets, hashes, key, key_hash, start_bucket, buckets.length)
+
+    machine probe_step(
+        entries: @[DeclarationEntry],
+        entry_count: u64,
+        buckets: @[u32],
+        hashes: @[u64],
+        key: NamedKey,
+        key_hash: u64,
+        bucket_index: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires entry_count <= entries.length
+            && entry_count <= hashes.length
+            && buckets.length > 0u64
+            && buckets.length <= 1048576u64
+            && bucket_index < buckets.length
+            && remaining_steps <= buckets.length
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 {
+            false -> NO_INDEX,
+            true -> {
+                let slot: u32 = buckets[bucket_index];
+                match slot == NO_NAMED_BUCKET {
+                    true -> NO_INDEX,
+                    false -> {
+                        let entry_index: u64 = slot as u64;
+                        let matched: bool = match entry_index < entry_count && entry_index < hashes.length && entry_index < entries.length {
+                            false -> false,
+                            true -> hashes[entry_index] == key_hash && named_keys_equal(entries[entry_index].key, key)
+                        };
+                        match matched {
+                            true -> entry_index,
+                            false -> {
+                                let next_bucket: u64 = match bucket_index + 1u64 < buckets.length {
+                                    true -> bucket_index + 1u64,
+                                    false -> 0u64
+                                };
+                                probe_step(entries, entry_count, buckets, hashes, key, key_hash, next_bucket, remaining_steps - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
