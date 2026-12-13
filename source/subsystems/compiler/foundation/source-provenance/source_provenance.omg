@@ -386,6 +386,171 @@ public machine append_canonical_consumed_unit(
     }
 }
 
+// Returns the exact byte length of the canonical consumed-unit encoding, or 0
+// if the path is empty or lengths exceed the bounded self-host framing limit.
+public machine canonical_consumed_unit_len(
+    has_package: bool,
+    has_namespace: bool,
+    namespace_len: u64,
+    comp_lens: @[u64]
+) -> u64 {
+    match comp_lens.length == 0u64 || (has_namespace && namespace_len > 1048576u64) {
+        true -> 0u64,
+        _ -> {
+            let pkg_bytes: u64 = match has_package {
+                true -> 40u64,
+                _ -> 0u64
+            };
+            let ns_bytes: u64 = match has_namespace {
+                true -> 8u64 + namespace_len,
+                _ -> 0u64
+            };
+            // 1 (kind) + 1 (pkg tag) + 1 (ns tag) + 8 (comp count) + 8 (byte_count) + 8 (digest len) + 32 (digest) = 59
+            let base_len: u64 = 59u64 + pkg_bytes + ns_bytes;
+            sum_comp_lens(comp_lens, 0u64, base_len)
+        }
+    }
+
+    machine sum_comp_lens(
+        lens: @[u64],
+        component_index: u64,
+        acc: u64
+    ) -> u64
+        requires component_index <= lens.length && acc <= 4194304u64
+        terminates by lens.length - component_index
+    {
+        transition component_index < lens.length {
+            true -> {
+                let comp_len: u64 = lens[component_index];
+                match comp_len > 0u64 && comp_len <= 1048576u64 && acc + 8u64 + comp_len <= 4194304u64 {
+                    true -> sum_comp_lens(lens, component_index + 1u64, acc + 8u64 + comp_len),
+                    _ -> 0u64
+                }
+            },
+            _ -> acc
+        }
+    }
+}
+
+// Stream a length-prefixed canonical `ConsumedSourceUnit` directly into `enc`
+// without materializing an intermediate byte buffer. Matches
+// `dde_bytes(enc, canonical_consumed_unit_bytes(unit))` byte-for-byte.
+// Returns `UNIT_OK` on success, or an error status without mutating `enc`.
+public machine hash_canonical_consumed_unit(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    kind: u8,
+    has_package: bool,
+    package: PackageKeyIdentity,
+    has_namespace: bool,
+    namespace: @[u8],
+    path_pool: @[u8],
+    comp_starts: @[u64],
+    comp_lens: @[u64],
+    byte_count: u64,
+    content_digest: [u8; 32]
+) -> u8
+    requires comp_starts.length == comp_lens.length
+{
+    let valid: u8 = validate_consumed_unit(kind, has_package, has_namespace, namespace.length, comp_lens);
+    match valid != UNIT_OK {
+        true -> valid,
+        _ -> {
+            let total_len: u64 = canonical_consumed_unit_len(has_package, has_namespace, namespace.length, comp_lens);
+            match total_len == 0u64 || !comps_in_bounds(path_pool, comp_starts, comp_lens, 0u64) {
+                true -> UNIT_ERR_NONCANONICAL_PATH,
+                _ -> {
+                    |dde|::dde_u64(enc, total_len);
+                    |dde|::dde_byte(enc, kind);
+                    hash_opt_pkg(enc, has_package, package);
+                    hash_opt_ns(enc, has_namespace, namespace);
+                    |dde|::dde_u64(enc, comp_lens.length);
+                    stream_comps(enc, path_pool, comp_starts, comp_lens, 0u64);
+                    |dde|::dde_u64(enc, byte_count);
+                    |dde|::dde_bytes(enc, @content_digest[..]);
+                    UNIT_OK
+                }
+            }
+        }
+    }
+
+    machine hash_opt_pkg(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        has_pkg: bool,
+        pkg: PackageKeyIdentity
+    ) {
+        match has_pkg {
+            true -> {
+                |dde|::dde_byte(enc, 1u8);
+                |dde|::dde_bytes(enc, @pkg.digest[..]);
+            },
+            _ -> |dde|::dde_byte(enc, 0u8)
+        }
+    }
+
+    machine hash_opt_ns(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        has_ns: bool,
+        ns: @[u8]
+    ) {
+        match has_ns {
+            true -> {
+                |dde|::dde_byte(enc, 1u8);
+                |dde|::dde_bytes(enc, ns);
+            },
+            _ -> |dde|::dde_byte(enc, 0u8)
+        }
+    }
+
+    machine comps_in_bounds(
+        pool: @[u8],
+        starts: @[u64],
+        lens: @[u64],
+        component_index: u64
+    ) -> bool
+        requires component_index <= starts.length && starts.length == lens.length
+        terminates by starts.length - component_index
+    {
+        transition component_index < starts.length {
+            true -> {
+                let comp_start: u64 = starts[component_index];
+                let comp_len: u64 = lens[component_index];
+                match comp_start <= 1048576u64 && comp_len <= 1048576u64 && comp_start + comp_len <= pool.length {
+                    true -> comps_in_bounds(pool, starts, lens, component_index + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine stream_comps(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        pool: @[u8],
+        starts: @[u64],
+        lens: @[u64],
+        component_index: u64
+    )
+        requires component_index <= starts.length && starts.length == lens.length
+        terminates by starts.length - component_index
+    {
+        transition component_index < starts.length {
+            true -> {
+                let comp_start: u64 = starts[component_index];
+                let comp_len: u64 = lens[component_index];
+                match comp_start <= 1048576u64 && comp_len <= 1048576u64 && comp_start + comp_len <= pool.length {
+                    true -> {
+                        let comp_end: u64 = comp_start + comp_len;
+                        |dde|::dde_bytes(enc, @pool[comp_start..comp_end]);
+                        stream_comps(enc, pool, starts, lens, component_index + 1u64)
+                    },
+                    _ -> {}
+                }
+            },
+            _ -> {}
+        }
+    }
+}
+
 public machine source_content_digest(
     enc: @mutable |dde|::DomainDigestEncoder,
     source: @[u8]
@@ -489,12 +654,10 @@ public machine toolchain_owned_identity_digest(
                         |dde|::dde_bytes(enc, @pool[comp_start..comp_end]);
                         hash_comps(enc, pool, starts, lens, component_index + 1u64)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
