@@ -6,7 +6,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-program-to-checked-program/check_intervals.omg as cint;
-use pipeline/03_check/06_lowered-program-to-checked-program/proofs/arithmetic/bounds_and_images.omg as images;
+use {stage06_proof_arithmetic}/bounds_and_images.omg as images;
 use pipeline/03_check/06_lowered-program-to-checked-program/check_relations.omg as crel;
 use pipeline/03_check/06_lowered-program-to-checked-program/check_ownership.omg as cown;
 
