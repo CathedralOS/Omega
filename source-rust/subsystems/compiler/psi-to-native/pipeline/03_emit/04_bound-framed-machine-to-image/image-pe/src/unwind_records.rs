@@ -174,10 +174,7 @@ fn read_x64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFrame>
         }
     }
     for frame in &mut frames {
-        if !frame.saved.is_sorted() {
-            frame.saved.sort_unstable();
-        }
-        if frame.saved.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        if sort_and_has_duplicate_register(&mut frame.saved) {
             return Err(format!(
                 "x64 function at {:#x} restores one register twice",
                 frame.begin_rva
@@ -185,6 +182,27 @@ fn read_x64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFrame>
         }
     }
     Ok(frames)
+}
+
+fn sort_and_has_duplicate_register(saved: &mut [(MachineRegister, u64)]) -> bool {
+    if saved.len() <= 1 {
+        return false;
+    }
+    let mut unsorted = false;
+    for pair in saved.windows(2) {
+        if pair[0].0 == pair[1].0 {
+            return true;
+        }
+        if pair[0] > pair[1] {
+            unsorted = true;
+            break;
+        }
+    }
+    if unsorted {
+        saved.sort_unstable();
+        return saved.windows(2).any(|pair| pair[0].0 == pair[1].0);
+    }
+    false
 }
 
 struct X64Info {
@@ -360,10 +378,7 @@ fn read_arm64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFram
         }
         let prologue = arm64_codes(codes, 0)?;
         let mut saved = prologue.saved;
-        if !saved.is_sorted() {
-            saved.sort_unstable();
-        }
-        if saved.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        if sort_and_has_duplicate_register(&mut saved) {
             return Err(format!(
                 "ARM64 function at {begin:#x} restores one register twice"
             ));
