@@ -18,7 +18,7 @@
 
 (def epsilon_emit_stored_alias_effects ((pool EpsilonDeltaPool) (coordinate Int) (store Bytes)
   (output Bytes) (continuation Bytes)) Bytes
-  (epsilon_emit_stored_alias_effects_text pool (epsilon_pool_decimal pool coordinate) store output continuation))
+  (epsilon_emit_stored_alias_effects_text pool (epsilon_emit_coordinate coordinate) store output continuation))
 
 (def epsilon_emit_stored_integer ((pool EpsilonDeltaPool) (value Bytes) (store Bytes) (output Bytes)) Bytes
   (match pool
@@ -56,7 +56,7 @@
 
 (def epsilon_emit_stored_stmt_alias_effects ((pool EpsilonDeltaPool) (coordinate Int) (store Bytes)
   (output Bytes) (continuation Bytes)) Bytes
-  (let coord Bytes (epsilon_pool_decimal pool coordinate)
+  (let coord Bytes (epsilon_emit_coordinate coordinate)
     (match pool
       ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
         (match atoms
@@ -84,7 +84,7 @@
                       (bytes_concat fields (bytes_concat rp_sp (bytes_concat continuation stop_val)))))))))))))))))
 
 (def epsilon_emit_stored_value_then ((pool EpsilonDeltaPool) (coordinate Int) (expression Bytes) (continuation Bytes)) Bytes
-  (let coord Bytes (epsilon_pool_decimal pool coordinate)
+  (let coord Bytes (epsilon_emit_coordinate coordinate)
     (match pool
       ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
         (match atoms
@@ -97,12 +97,12 @@
                       (bytes_concat coord (bytes_concat sp_ep_store (bytes_concat coord
                         (bytes_concat sp_ep_output coord)))))))
                       (bytes_concat val_step (bytes_concat expression (bytes_concat sp
-                        (bytes_concat coord (bytes_concat cont_val
+                        (bytes_concat (epsilon_pool_decimal pool coordinate) (bytes_concat cont_val
                           (bytes_concat fields (bytes_concat rp_sp (bytes_concat continuation stop_val)))))))))))))))))))
 
 (def epsilon_emit_stored_checked_value_then ((pool EpsilonDeltaPool) (typeDescriptor Bytes) (coordinate Int)
   (expression Bytes) (continuation Bytes)) Bytes
-  (let coord Bytes (epsilon_pool_decimal pool coordinate)
+  (let coord Bytes (epsilon_emit_coordinate coordinate)
     (match pool
       ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
         (match atoms
@@ -115,14 +115,14 @@
                       (bytes_concat coord (bytes_concat sp_ep_store (bytes_concat coord
                         (bytes_concat sp_ep_output coord)))))))
                       (bytes_concat chk_step (bytes_concat typeDescriptor (bytes_concat sp
-                        (bytes_concat expression (bytes_concat sp (bytes_concat coord (bytes_concat cont_val
+                        (bytes_concat expression (bytes_concat sp (bytes_concat (epsilon_pool_decimal pool coordinate) (bytes_concat cont_val
                           (bytes_concat fields (bytes_concat rp_sp (bytes_concat continuation stop_val)))))))))))))))))))))
 
 ; Read the integer in an immutable binding once. Invalid storage shapes
 ; keep the same internal diagnostic as a scalar read through the store.
 (def epsilon_emit_stored_binding_scalar ((pool EpsilonDeltaPool) (value Bytes) (coordinate Int)
   (store Bytes) (output Bytes) (continuation Bytes)) Bytes
-  (let coord Bytes (epsilon_pool_decimal pool coordinate)
+  (let coord Bytes (epsilon_emit_coordinate coordinate)
     (match pool
       ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
         (match atoms
@@ -131,7 +131,7 @@
               ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp let_store store_let_out let_out bytes_sp eval_int eval_internal)
                 (match bind
                   ((EpsilonPoolBindAt bind_int_open bind_agg bind_sum bind_view stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
-                    (let failure Bytes (bytes_concat eval_internal (bytes_concat coord rp))
+                    (let failure Bytes (bytes_concat eval_internal (bytes_concat (epsilon_pool_decimal pool coordinate) rp))
                       (let alias Bytes (epsilon_emit_stored_alias_effects_text pool coord store output continuation)
                         (bytes_concat match_open (bytes_concat value (bytes_concat bind_int_open
                           (bytes_concat coord (bytes_concat rp_sp (bytes_concat alias
@@ -141,7 +141,7 @@
                                   (bytes_concat rp_nl rp)))))))))))))))))))))))))
 
 (def epsilon_emit_stored_scalar_then ((pool EpsilonDeltaPool) (coordinate Int) (expression Bytes) (continuation Bytes)) Bytes
-  (let coord Bytes (epsilon_pool_decimal pool coordinate)
+  (let coord Bytes (epsilon_emit_coordinate coordinate)
     (match pool
       ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
         (match atoms
@@ -151,12 +151,12 @@
                 (match steps2
                   ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp let_store store_let_out let_out bytes_sp eval_int eval_internal)
                     (bytes_concat sc_step (bytes_concat expression (bytes_concat sp
-                      (bytes_concat coord (bytes_concat cont_sc (bytes_concat coord
+                      (bytes_concat (epsilon_pool_decimal pool coordinate) (bytes_concat cont_sc (bytes_concat coord
                         (bytes_concat sp_ep_store (bytes_concat coord (bytes_concat sp_ep_output
                           (bytes_concat coord (bytes_concat rp_sp (bytes_concat continuation stop_sc))))))))))))))))))))))
 
 (def epsilon_emit_stored_effect_then ((pool EpsilonDeltaPool) (coordinate Int) (expression Bytes) (continuation Bytes)) Bytes
-  (let coord Bytes (epsilon_pool_decimal pool coordinate)
+  (let coord Bytes (epsilon_emit_coordinate coordinate)
     (match pool
       ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
         (match steps
