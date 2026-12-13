@@ -1,0 +1,768 @@
+// Unit tests for `structural_domain_catalog.omg` covering canonical ordering,
+// byte boundaries, required memberships, postorder predicates, byte-sequence
+// predicate masks, content projections, establishment routes, and access policies.
+use structural_domain_catalog.omg as domain_catalog;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/structural_fields.omg;
+
+public trait StructuralDomainCatalogTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine require_ok(
+    status: u8
+)
+    crashes? Trap
+{
+    require_true(status == |codec|::CODEC_OK);
+}
+
+machine write_bytes_field(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    payload: @[u8]
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_len(writer, buffer, payload.length));
+    require_ok(|wire|::write_bytes(writer, buffer, payload));
+}
+
+machine write_minimal_domain(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    domain_id: u64,
+    semantic_domain: u64,
+    complete_theory: bool,
+    identity: u32,
+    carrier: u64,
+    subject_identity: u32,
+    byte_predicate_mask: u8
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_id(writer, buffer, domain_id));
+    require_ok(|wire|::write_id(writer, buffer, semantic_domain));
+    require_ok(|wire|::write_bool(writer, buffer, false));
+    require_ok(|wire|::write_bool(writer, buffer, complete_theory));
+    require_ok(|wire|::write_u32(writer, buffer, identity));
+    require_ok(|wire|::write_id(writer, buffer, carrier));
+    require_ok(|wire|::write_u32(writer, buffer, subject_identity));
+    require_ok(|wire|::write_bool(writer, buffer, false));
+    require_ok(|wire|::write_u8(writer, buffer, byte_predicate_mask));
+    require_ok(|wire|::write_bool(writer, buffer, false));
+    require_ok(|wire|::write_bool(writer, buffer, false));
+    require_ok(|wire|::write_bool(writer, buffer, false));
+}
+
+machine write_route(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    route_tag: u8,
+    declaration_identity: u32,
+    target_identity: u32
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_u8(writer, buffer, route_tag));
+    require_ok(|wire|::write_u32(writer, buffer, declaration_identity));
+    require_ok(|wire|::write_u32(writer, buffer, target_identity));
+}
+
+machine write_domain_caller(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    required: bool,
+    first_bytes: @[u8],
+    second_bytes: @[u8],
+    third_bytes: @[u8],
+    route_tag: u8,
+    declaration_identity: u32,
+    target_identity: u32
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_bool(writer, buffer, required));
+    write_bytes_field(writer, buffer, first_bytes);
+    write_bytes_field(writer, buffer, second_bytes);
+    write_bytes_field(writer, buffer, third_bytes);
+    write_route(writer, buffer, route_tag, declaration_identity, target_identity);
+}
+
+machine write_atomic_flags(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    set_first_flag: bool,
+    set_ninth_flag: bool
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_bool(writer, buffer, set_first_flag));
+    require_ok(|wire|::write_bool(writer, buffer, false));
+    require_ok(|wire|::write_bool(writer, buffer, false));
+    require_ok(|wire|::write_bool(writer, buffer, false));
+    require_ok(|wire|::write_bool(writer, buffer, false));
+    require_ok(|wire|::write_bool(writer, buffer, false));
+    require_ok(|wire|::write_bool(writer, buffer, false));
+    require_ok(|wire|::write_bool(writer, buffer, false));
+    require_ok(|wire|::write_bool(writer, buffer, set_ninth_flag));
+    require_ok(|wire|::write_bool(writer, buffer, false));
+    require_ok(|wire|::write_bool(writer, buffer, false));
+    require_ok(|wire|::write_bool(writer, buffer, false));
+}
+
+machine write_observation(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    family: u8,
+    allows_read: bool,
+    allows_take: bool,
+    allows_write: bool,
+    allows_atomic_load: bool,
+    allows_atomic_compare_exchange: bool,
+    exposure: u8
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_bool(writer, buffer, true));
+    require_ok(|wire|::write_u8(writer, buffer, family));
+    require_ok(|wire|::write_bool(writer, buffer, allows_read));
+    require_ok(|wire|::write_bool(writer, buffer, allows_take));
+    require_ok(|wire|::write_bool(writer, buffer, allows_write));
+    write_atomic_flags(writer, buffer, allows_atomic_load, allows_atomic_compare_exchange);
+    require_ok(|wire|::write_u8(writer, buffer, exposure));
+}
+
+machine expect_single_domain_status(
+    bytes: @[u8],
+    expected_status: u8
+)
+    crashes? Trap
+{
+    mutable rows: [|domain_catalog|::StructuralDomainRow; 1];
+    mutable scratch: [|structural_fields|::CanonicalStructuralSegment; 4];
+    let result: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(bytes, 0u64, @mutable rows[..], @mutable scratch[..]);
+    require_true(result.status == expected_status);
+    match expected_status == |codec|::CODEC_OK {
+        true -> require_true(result.domain_count == 1u64 && result.next == bytes.length),
+        false -> require_true(result.domain_count == 0u64 && result.next == 0u64)
+    }
+}
+
+public machine test_domain_catalog_empty_minimal_and_boundaries()
+    satisfies StructuralDomainCatalogTests::run
+    crashes? Trap
+{
+    mutable rows: [|domain_catalog|::StructuralDomainRow; 2];
+    mutable scratch: [|structural_fields|::CanonicalStructuralSegment; 2];
+
+    let empty_result: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+        "\0\0\0\0",
+        0u64,
+        @mutable rows[0u64..0u64],
+        @mutable scratch[..]
+    );
+    require_true(empty_result.status == |codec|::CODEC_OK && empty_result.domain_count == 0u64 && empty_result.next == 4u64);
+
+    // Prefix byte + two minimal domains (39 bytes each) + trailing sentinel byte.
+    mutable buffer: [u8; 96];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 255u8));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    let first_start: u64 = writer.offset;
+    write_minimal_domain(@mutable writer, @mutable buffer[..], 10u64, 100u64, false, 7u32, 200u64, 8u32, |domain_catalog|::BYTE_PREDICATE_NONE);
+    let second_start: u64 = writer.offset;
+    write_minimal_domain(@mutable writer, @mutable buffer[..], 25u64, 101u64, true, 9u32, 201u64, 10u32, |domain_catalog|::BYTE_PREDICATE_VALID_UTF8);
+    let catalog_end: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 170u8));
+    let total_length: u64 = writer.offset;
+    require_true(first_start == 5u64 && second_start == 44u64 && catalog_end == 83u64 && total_length == 84u64);
+
+    let read_result: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+        @buffer[0u64..total_length],
+        1u64,
+        @mutable rows[..],
+        @mutable scratch[..]
+    );
+    require_true(read_result.status == |codec|::CODEC_OK && read_result.domain_count == 2u64 && read_result.next == catalog_end);
+    require_true(rows[0u64].start == first_start && rows[0u64].end == second_start && rows[0u64].id == 10u64);
+    require_true(rows[0u64].semantic_domain == 100u64 && !rows[0u64].has_required_memberships && rows[0u64].required_membership_count == 0u64);
+    require_true(!rows[0u64].complete_predicate_theory && rows[0u64].identity == 7u32 && rows[0u64].carrier == 200u64);
+    require_true(rows[0u64].subject_identity == 8u32 && !rows[0u64].has_predicate && rows[0u64].byte_predicate_mask == 0u8);
+    require_true(!rows[0u64].has_content_projection && !rows[0u64].has_establishment_routes && rows[0u64].route_count == 0u64 && !rows[0u64].has_access_policy);
+    require_true(rows[1u64].start == second_start && rows[1u64].end == catalog_end && rows[1u64].id == 25u64);
+    require_true(rows[1u64].semantic_domain == 101u64 && rows[1u64].complete_predicate_theory && rows[1u64].identity == 9u32);
+    require_true(rows[1u64].carrier == 201u64 && rows[1u64].subject_identity == 10u32 && rows[1u64].byte_predicate_mask == 1u8);
+
+    let too_small: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+        @buffer[0u64..total_length],
+        1u64,
+        @mutable rows[0u64..1u64],
+        @mutable scratch[..]
+    );
+    require_true(too_small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && too_small.domain_count == 0u64 && too_small.next == 1u64);
+
+    let truncated: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+        @buffer[0u64..82u64],
+        1u64,
+        @mutable rows[..],
+        @mutable scratch[..]
+    );
+    require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.domain_count == 0u64 && truncated.next == 1u64);
+
+    // Duplicate IDs (10, 10) must be refused as non-canonical order.
+    buffer[44u64] = 10u8;
+    let duplicate_ids: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+        @buffer[0u64..total_length],
+        1u64,
+        @mutable rows[..],
+        @mutable scratch[..]
+    );
+    require_true(duplicate_ids.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && duplicate_ids.domain_count == 0u64 && duplicate_ids.next == 1u64);
+
+    // Decreasing IDs (10, 5) must be refused as non-canonical order.
+    buffer[44u64] = 5u8;
+    let decreasing_ids: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+        @buffer[0u64..total_length],
+        1u64,
+        @mutable rows[..],
+        @mutable scratch[..]
+    );
+    require_true(decreasing_ids.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && decreasing_ids.domain_count == 0u64 && decreasing_ids.next == 1u64);
+}
+
+public machine test_domain_memberships_predicates_and_byte_masks()
+    satisfies StructuralDomainCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 224];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    let id_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 42u64));
+    let semantic_domain_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 900u64));
+
+    // required_memberships = Some([101, 202, 303])
+    let memberships_flag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 101u64));
+    let second_membership_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 202u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 303u64));
+
+    let complete_theory_offset: u64 = writer.offset;
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 12u32));
+    let carrier_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 500u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 13u32));
+
+    // predicate = Some(subject=77, Conjunction([Truth, LessOrEqual(IntegerField, Literal)]))
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    let predicate_subject_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 77u64));
+    let proposition_count_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    // Row 0: Truth
+    let first_prop_tag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8));
+    // Row 1: LessOrEqual(CURRENT_FIELD(root=77, [Field(9)], u64), LITERAL(u64, 100))
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 6u8));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 35u8));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 77u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |structural_fields|::SEG_FIELD));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 9u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8));
+    require_ok(|wire|::write_u16(@mutable writer, @mutable buffer[..], 64u16));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 3u8));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8));
+    require_ok(|wire|::write_u16(@mutable writer, @mutable buffer[..], 64u16));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 100u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 0u64));
+    // Row 2: Conjunction(handles=[0, 1])
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 7u8));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    let conj_first_handle_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+
+    let byte_predicate_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |domain_catalog|::BYTE_PREDICATE_NO_NUL));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+
+    let total_length: u64 = writer.offset;
+    match total_length <= 224u64 && id_offset < 220u64 && semantic_domain_offset < 220u64 && memberships_flag_offset < 220u64 && second_membership_offset < 220u64
+            && complete_theory_offset < 220u64 && carrier_offset < 220u64 && predicate_subject_offset < 220u64 && proposition_count_offset < 220u64
+            && first_prop_tag_offset < 220u64 && conj_first_handle_offset < 220u64 && byte_predicate_offset < 220u64 {
+        true -> {
+            mutable rows: [|domain_catalog|::StructuralDomainRow; 1];
+            mutable scratch: [|structural_fields|::CanonicalStructuralSegment; 4];
+            let ok_result: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+                @buffer[0u64..total_length],
+                0u64,
+                @mutable rows[..],
+                @mutable scratch[..]
+            );
+            require_true(ok_result.status == |codec|::CODEC_OK && ok_result.domain_count == 1u64 && ok_result.next == total_length);
+            require_true(rows[0u64].has_required_memberships && rows[0u64].required_membership_count == 3u64);
+            require_true(rows[0u64].complete_predicate_theory && rows[0u64].has_predicate);
+            require_true(rows[0u64].byte_predicate_mask == |domain_catalog|::BYTE_PREDICATE_NO_NUL);
+
+            // Every valid byte predicate mask succeeds; invalid masks fail with INVALID_TAG.
+            buffer[byte_predicate_offset] = |domain_catalog|::BYTE_PREDICATE_ASCII_ONLY;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_OK);
+            buffer[byte_predicate_offset] = |domain_catalog|::BYTE_PREDICATE_NON_EMPTY;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_OK);
+            buffer[byte_predicate_offset] = 3u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_TAG);
+            buffer[byte_predicate_offset] = 16u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_TAG);
+            buffer[byte_predicate_offset] = |domain_catalog|::BYTE_PREDICATE_NO_NUL;
+
+            // Proposition postorder stack checks and unsupported tag fail-closed check.
+            buffer[conj_first_handle_offset] = 2u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_TERM_TABLE_FORWARD_REF);
+            buffer[conj_first_handle_offset] = 1u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+            buffer[conj_first_handle_offset] = 0u8;
+
+            buffer[first_prop_tag_offset] = 99u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_TAG);
+            buffer[first_prop_tag_offset] = 1u8;
+
+            buffer[proposition_count_offset] = 0u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+            buffer[proposition_count_offset] = 3u8;
+
+            // Zero identities and invalid booleans must fail closed.
+            buffer[predicate_subject_offset] = 0u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_ZERO_IDENTITY);
+            buffer[predicate_subject_offset] = 77u8;
+
+            let saved_carrier_byte: u8 = buffer[carrier_offset];
+            let saved_carrier_next: u8 = buffer[carrier_offset + 1u64];
+            buffer[carrier_offset] = 0u8;
+            buffer[carrier_offset + 1u64] = 0u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_ZERO_IDENTITY);
+            buffer[carrier_offset] = saved_carrier_byte;
+            buffer[carrier_offset + 1u64] = saved_carrier_next;
+
+            buffer[complete_theory_offset] = 2u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_BOOLEAN);
+            buffer[complete_theory_offset] = 1u8;
+
+            buffer[second_membership_offset] = 0u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_ZERO_IDENTITY);
+            buffer[second_membership_offset] = 202u8;
+
+            buffer[memberships_flag_offset] = 2u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_BOOLEAN);
+            buffer[memberships_flag_offset] = 1u8;
+
+            let saved_semantic_low: u8 = buffer[semantic_domain_offset];
+            let saved_semantic_high: u8 = buffer[semantic_domain_offset + 1u64];
+            buffer[semantic_domain_offset] = 0u8;
+            buffer[semantic_domain_offset + 1u64] = 0u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_ZERO_IDENTITY);
+            buffer[semantic_domain_offset] = saved_semantic_low;
+            buffer[semantic_domain_offset + 1u64] = saved_semantic_high;
+
+            buffer[id_offset] = 0u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_ZERO_IDENTITY);
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_domain_content_projections_and_establishment_routes()
+    satisfies StructuralDomainCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 288];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+
+    // Domain 1: IntervalSet content projection + 3 establishment routes (tags 4, 5, 6).
+    let first_start: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 1u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 11u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 21u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |domain_catalog|::BYTE_PREDICATE_NONE));
+
+    // content_projection = Some(IntervalSet)
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    let proj_domain_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 88u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 12345u64));
+    let algebra_kind_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |domain_catalog|::CONTENT_ALGEBRA_INTERVAL_SET));
+    let algebra_param_len_offset: u64 = writer.offset;
+    require_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "bytes"));
+    let expr_tag_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |domain_catalog|::CONTENT_EXPRESSION_INTERVAL_SET));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    // Interval start: Natural("0")
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 3u8));
+    require_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "0"));
+    // Interval end: Add(SubjectField(["len"]), Natural("1"))
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "len"));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 3u8));
+    require_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "1"));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 5u8));
+    let add_left_handle_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+
+    // establishment_routes = Some([CheckedRequirement, ExactMachine, BoundaryRequirement])
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    let first_route_tag_offset: u64 = writer.offset;
+    write_route(@mutable writer, @mutable buffer[..], |domain_catalog|::ROUTE_CHECKED_REQUIREMENT, 11u32, 12u32);
+    write_route(@mutable writer, @mutable buffer[..], |domain_catalog|::ROUTE_EXACT_MACHINE, 13u32, 14u32);
+    write_route(@mutable writer, @mutable buffer[..], |domain_catalog|::ROUTE_BOUNDARY_REQUIREMENT, 15u32, 16u32);
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+
+    // Domain 2: CountedQuantity content projection + present empty routes list.
+    let second_start: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 2u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 12u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 22u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 4u32));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |domain_catalog|::BYTE_PREDICATE_NONE));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 89u64));
+    require_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 99u64));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |domain_catalog|::CONTENT_ALGEBRA_COUNTED_QUANTITY));
+    require_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "items"));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |domain_catalog|::CONTENT_EXPRESSION_COUNTED_QUANTITY));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_string(@mutable writer, @mutable buffer[..], "cap"));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 4u8));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+
+    let total_length: u64 = writer.offset;
+    match total_length <= 288u64 && proj_domain_offset < 280u64 && algebra_kind_offset < 280u64 && algebra_param_len_offset < 280u64 && expr_tag_offset < 280u64
+            && add_left_handle_offset < 280u64 && first_route_tag_offset < 280u64 {
+        true -> {
+            mutable rows: [|domain_catalog|::StructuralDomainRow; 2];
+            mutable scratch: [|structural_fields|::CanonicalStructuralSegment; 2];
+            let ok_result: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+                @buffer[0u64..total_length],
+                0u64,
+                @mutable rows[..],
+                @mutable scratch[..]
+            );
+            require_true(ok_result.status == |codec|::CODEC_OK && ok_result.domain_count == 2u64 && ok_result.next == total_length);
+            require_true(rows[0u64].start == first_start && rows[0u64].end == second_start);
+            require_true(rows[0u64].has_content_projection && rows[0u64].has_establishment_routes && rows[0u64].route_count == 3u64);
+            require_true(rows[1u64].start == second_start && rows[1u64].end == total_length);
+            require_true(rows[1u64].has_content_projection && rows[1u64].has_establishment_routes && rows[1u64].route_count == 0u64);
+
+            // Negative cases on content projections and establishment routes.
+            buffer[first_route_tag_offset] = 3u8;
+            let bad_route_low: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+                @buffer[0u64..total_length],
+                0u64,
+                @mutable rows[..],
+                @mutable scratch[..]
+            );
+            require_true(bad_route_low.status == |codec|::CODEC_ERR_INVALID_TAG && bad_route_low.domain_count == 0u64 && bad_route_low.next == 0u64);
+            buffer[first_route_tag_offset] = 7u8;
+            let bad_route_high: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+                @buffer[0u64..total_length],
+                0u64,
+                @mutable rows[..],
+                @mutable scratch[..]
+            );
+            require_true(bad_route_high.status == |codec|::CODEC_ERR_INVALID_TAG && bad_route_high.domain_count == 0u64 && bad_route_high.next == 0u64);
+            buffer[first_route_tag_offset] = |domain_catalog|::ROUTE_CHECKED_REQUIREMENT;
+
+            buffer[add_left_handle_offset] = 2u8;
+            let forward_ref: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+                @buffer[0u64..total_length],
+                0u64,
+                @mutable rows[..],
+                @mutable scratch[..]
+            );
+            require_true(forward_ref.status == |codec|::CODEC_ERR_TERM_TABLE_FORWARD_REF && forward_ref.domain_count == 0u64);
+            buffer[add_left_handle_offset] = 0u8;
+
+            buffer[expr_tag_offset] = 3u8;
+            let bad_expr: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+                @buffer[0u64..total_length],
+                0u64,
+                @mutable rows[..],
+                @mutable scratch[..]
+            );
+            require_true(bad_expr.status == |codec|::CODEC_ERR_INVALID_TAG && bad_expr.domain_count == 0u64);
+            buffer[expr_tag_offset] = |domain_catalog|::CONTENT_EXPRESSION_INTERVAL_SET;
+
+            let saved_param_byte: u8 = buffer[algebra_param_len_offset + 4u64];
+            buffer[algebra_param_len_offset + 4u64] = 255u8;
+            let bad_utf8: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+                @buffer[0u64..total_length],
+                0u64,
+                @mutable rows[..],
+                @mutable scratch[..]
+            );
+            require_true(bad_utf8.status == |codec|::CODEC_ERR_INVALID_UTF8 && bad_utf8.domain_count == 0u64);
+            buffer[algebra_param_len_offset + 4u64] = saved_param_byte;
+
+            buffer[algebra_kind_offset] = 3u8;
+            let bad_algebra: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+                @buffer[0u64..total_length],
+                0u64,
+                @mutable rows[..],
+                @mutable scratch[..]
+            );
+            require_true(bad_algebra.status == |codec|::CODEC_ERR_INVALID_TAG && bad_algebra.domain_count == 0u64);
+            buffer[algebra_kind_offset] = |domain_catalog|::CONTENT_ALGEBRA_INTERVAL_SET;
+
+            buffer[proj_domain_offset] = 0u8;
+            let zero_content_domain: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+                @buffer[0u64..total_length],
+                0u64,
+                @mutable rows[..],
+                @mutable scratch[..]
+            );
+            require_true(zero_content_domain.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_content_domain.domain_count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_domain_access_policy_and_observations()
+    satisfies StructuralDomainCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 384];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 7u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 70u64));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 700u64));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 6u32));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |domain_catalog|::BYTE_PREDICATE_NONE));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+
+    // access_policy = Some(DomainAccess)
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    // schema runtime image bytes
+    write_bytes_field(@mutable writer, @mutable buffer[..], "\x02\0\0\0\0\0\0\0");
+    // issuance = Some([DomainCaller])
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    write_domain_caller(@mutable writer, @mutable buffer[..], true, "a", "b", "c", |domain_catalog|::ROUTE_CHECKED_REQUIREMENT, 1u32, 2u32);
+
+    // readers: 1 rule with region path [Field(3), Referent] + 1 caller
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], true));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |places|::SEG_FIELD));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    let reader_path_second_seg_offset: u64 = writer.offset;
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |places|::SEG_REFERENT));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    write_domain_caller(@mutable writer, @mutable buffer[..], false, "", "r", "", |domain_catalog|::ROUTE_EXACT_MACHINE, 4u32, 5u32);
+
+    // writers: 1 rule with no path + 1 caller
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    write_domain_caller(@mutable writer, @mutable buffer[..], true, "w", "", "", |domain_catalog|::ROUTE_BOUNDARY_REQUIREMENT, 6u32, 7u32);
+
+    // observations: 5 entries covering None, Stable, StableSwap, External, Atomic
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32));
+    // Entry 0: None
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    // Entry 1: Stable { read: true, take: false, write: true }, Exported
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    let stable_obs_offset: u64 = writer.offset;
+    write_observation(
+        @mutable writer,
+        @mutable buffer[..],
+        |domain_catalog|::OBSERVATION_FAMILY_STABLE,
+        true,
+        false,
+        true,
+        false,
+        false,
+        |domain_catalog|::EXPOSURE_EXPORTED
+    );
+    // Entry 2: StableSwap { read: true, take: true, write: false }, BindingPrivate
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 4u32));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    write_observation(
+        @mutable writer,
+        @mutable buffer[..],
+        |domain_catalog|::OBSERVATION_FAMILY_STABLE_SWAP,
+        true,
+        true,
+        false,
+        false,
+        false,
+        |domain_catalog|::EXPOSURE_BINDING_PRIVATE
+    );
+    // Entry 3: External { read: false, take: true, write: true }, Exported
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    let external_obs_offset: u64 = writer.offset;
+    write_observation(
+        @mutable writer,
+        @mutable buffer[..],
+        |domain_catalog|::OBSERVATION_FAMILY_EXTERNAL,
+        false,
+        true,
+        true,
+        false,
+        false,
+        |domain_catalog|::EXPOSURE_EXPORTED
+    );
+    // Entry 4: Atomic { load: true, compare_exchange: true }, BindingPrivate
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 6u32));
+    require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
+    let atomic_obs_offset: u64 = writer.offset;
+    write_observation(
+        @mutable writer,
+        @mutable buffer[..],
+        |domain_catalog|::OBSERVATION_FAMILY_ATOMIC,
+        false,
+        false,
+        false,
+        true,
+        true,
+        |domain_catalog|::EXPOSURE_BINDING_PRIVATE
+    );
+
+    // reach services: [501, 502]
+    require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    let reach_first_service_offset: u64 = writer.offset;
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 501u64));
+    require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 502u64));
+
+    let total_length: u64 = writer.offset;
+    match total_length > 1u64 && total_length <= 384u64 && reader_path_second_seg_offset < 360u64 && stable_obs_offset < 360u64 && external_obs_offset < 360u64
+            && atomic_obs_offset < 360u64 && reach_first_service_offset < 380u64 {
+        true -> {
+            mutable rows: [|domain_catalog|::StructuralDomainRow; 1];
+            mutable scratch: [|structural_fields|::CanonicalStructuralSegment; 2];
+            let ok_result: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(
+                @buffer[0u64..total_length],
+                0u64,
+                @mutable rows[..],
+                @mutable scratch[..]
+            );
+            require_true(ok_result.status == |codec|::CODEC_OK && ok_result.domain_count == 1u64 && ok_result.next == total_length);
+            require_true(rows[0u64].has_access_policy && rows[0u64].id == 7u64 && rows[0u64].carrier == 700u64);
+
+            // Forbidden operand path segment (SEG_ALL_ELEMENTS = 10) inside DomainRegion path.
+            buffer[reader_path_second_seg_offset] = |places|::SEG_ALL_ELEMENTS;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+            buffer[reader_path_second_seg_offset] = |places|::SEG_REFERENT;
+
+            // Stable observation with an atomic permission set (offset +5 is atomic.load).
+            buffer[stable_obs_offset + 5u64] = 1u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+            // Invalid boolean inside atomic permissions.
+            buffer[stable_obs_offset + 5u64] = 2u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_BOOLEAN);
+            buffer[stable_obs_offset + 5u64] = 0u8;
+
+            // Invalid exposure tag (offset +17).
+            buffer[stable_obs_offset + 17u64] = 2u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_TAG);
+            buffer[stable_obs_offset + 17u64] = |domain_catalog|::EXPOSURE_EXPORTED;
+
+            // Unknown observation family tag (offset +1).
+            buffer[stable_obs_offset + 1u64] = 4u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_INVALID_TAG);
+            buffer[stable_obs_offset + 1u64] = |domain_catalog|::OBSERVATION_FAMILY_STABLE;
+
+            // External observation with both read and take set (offset +2 is read, +3 is take).
+            buffer[external_obs_offset + 2u64] = 1u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+            buffer[external_obs_offset + 2u64] = 0u8;
+
+            // Atomic observation with ordinary read set (offset +2 is read).
+            buffer[atomic_obs_offset + 2u64] = 1u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+            buffer[atomic_obs_offset + 2u64] = 0u8;
+
+            // Zero reach service ID.
+            let saved_reach_low: u8 = buffer[reach_first_service_offset];
+            let saved_reach_high: u8 = buffer[reach_first_service_offset + 1u64];
+            buffer[reach_first_service_offset] = 0u8;
+            buffer[reach_first_service_offset + 1u64] = 0u8;
+            expect_single_domain_status(@buffer[0u64..total_length], |codec|::CODEC_ERR_ZERO_IDENTITY);
+            buffer[reach_first_service_offset] = saved_reach_low;
+            buffer[reach_first_service_offset + 1u64] = saved_reach_high;
+
+            // Truncated access policy resets domain_count and next.
+            let truncated_length: u64 = total_length - 1u64;
+            expect_single_domain_status(@buffer[0u64..truncated_length], |codec|::CODEC_ERR_UNEXPECTED_END);
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
