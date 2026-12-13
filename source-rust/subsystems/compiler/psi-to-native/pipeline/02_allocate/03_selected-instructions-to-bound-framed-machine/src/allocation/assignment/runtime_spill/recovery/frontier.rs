@@ -354,3 +354,74 @@ fn choose<Outcome>(
     }
     winner
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn obstruction_requires_distinct_pairwise_edges_and_a_shortage() {
+        let graph = [0b110, 0b101, 0b011];
+        assert_eq!(clique(&graph, &[0, 1], 2), Some(vec![0, 1, 2]));
+        assert_eq!(clique(&graph, &[0, 1], 3), None);
+        assert_eq!(clique(&graph, &[0, 0], 1), None);
+        assert_eq!(clique(&graph, &[3], 1), None);
+        assert_eq!(clique(&[0; MAX_PEERS + 1], &[0], 1), None);
+        assert_eq!(clique(&[2, 5, 2], &[0, 2], 1), None);
+    }
+
+    #[test]
+    fn unrelated_pending_failure_does_not_poison_a_real_witness() {
+        let graph = [0b110, 0b101, 0b011, 0];
+        assert_eq!(clique(&graph, &[0, 3], 2), None);
+        assert_eq!(witness(&graph, &[0, 3], 2), Some(vec![0, 1, 2]));
+        assert_eq!(witness(&graph, &[3], 2), None);
+    }
+
+    fn example() -> Certificate {
+        Certificate {
+            members: vec![VirtualRegisterId(0), VirtualRegisterId(1)],
+            capacity: 1,
+            obstruction: vec![VirtualRegisterId(0)],
+            rematerialize: vec![VirtualRegisterId(1)],
+        }
+    }
+
+    #[test]
+    fn compare_only_completed_scored_candidates_and_keep_stable_ties() {
+        for (scores, expected) in [
+            ([Some((8, 2)), Some((8, 2)), None], 0),
+            ([Some((8, 2)), Some((8, 1)), None], 1),
+            ([Some((8, 2)), None, Some((0, 3))], 2),
+            ([None, Some((0, 1)), None], 0),
+        ] {
+            let mut attempts = 0;
+            let winner = choose(Mode::Retain, &example(), |_, _| {
+                let index = attempts;
+                attempts += 1;
+                (index, scores[index])
+            });
+            assert_eq!(winner, expected);
+            assert_eq!(attempts, if scores[0].is_some() { 3 } else { 1 });
+        }
+    }
+
+    #[test]
+    fn duplicate_plans_are_skipped_and_failed_predictions_retry_ordinary() {
+        let mut proof = example();
+        proof.rematerialize.clone_from(&proof.obstruction);
+        let mut attempts = Vec::new();
+        choose(Mode::Retain, &proof, |route, _| {
+            attempts.push(route.to_owned());
+            ((), Some((1, 1)))
+        });
+        assert_eq!(attempts, ["ordinary", "obstruction"]);
+        attempts.clear();
+        let winner = choose(Mode::Predict, &proof, |route, _| {
+            attempts.push(route.to_owned());
+            (route.to_owned(), None)
+        });
+        assert_eq!(attempts, ["obstruction", "ordinary"]);
+        assert_eq!(winner, "ordinary");
+    }
+}
