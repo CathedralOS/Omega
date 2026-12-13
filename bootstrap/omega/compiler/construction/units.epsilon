@@ -123,24 +123,23 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
     transition (self.parser.sources.unit_count > 1) && (self.entry_unit >= 0) &&
         (self.entry_unit < self.parser.sources.unit_count) && (self.parser.sources.valid(source) == 1) {
         true -> demand()
-        _ -> choose_mode()
+        _ -> choose_mode(OmegaUnitPreflight::Required)
     }
     machine demand() {
-        self.discover_product_demand(source);
-        transition true { true -> choose_mode() }
+        transition true { true -> choose_mode(self.discover_product_demand(source)) }
     }
-    machine choose_mode() {
+    machine choose_mode(preflight: OmegaUnitPreflight) {
         // Size selects a probe only. Use the per-file result only when its
         // measured row counts prove that a pooled syntax tree cannot fit.
         transition (self.parser.sources.unit_count > 1) && (source.len >= 262144) {
             true -> validate_probe()
-            _ -> pooled()
+            _ -> pooled(preflight)
         }
     }
     machine validate_probe() {
         transition self.parser.sources.valid(source) {
             1 -> probe(self.parser, self.selected_machine)
-            _ -> pooled()
+            _ -> pooled(OmegaUnitPreflight::Required)
         }
     }
     machine probe(original: OmegaParser, selected: i32) {
@@ -155,11 +154,11 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         self.parser = original;
         self.selected_machine = selected;
         self.reset_construction_directory();
-        transition true { true -> pooled() }
+        transition true { true -> pooled(OmegaUnitPreflight::Required) }
     }
-    machine pooled() {
+    machine pooled(preflight: OmegaUnitPreflight) {
         let parser: OmegaParser = self.parser;
-        parser.parse_set(source);
+        parser.parse_unit_set(source, 0, preflight);
         self.parser = parser;
         transition self.parser.status {
             OmegaParserStatus::ResourceFailure -> retry_multi_unit()

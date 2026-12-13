@@ -546,6 +546,9 @@ def rooted_application_cases():
     for name, body, code, token in [
         ('missing-name', b'let : u8 = 3;', 1, b': u8'),
         ('missing-expression', b'let value: u8 = ;', 2, b';'),
+        # Whole-file lexical errors take priority over the earlier missing name.
+        ('invalid-utf8', b'let : u8 = 3; // \xff\n', 1, b'\xff'),
+        ('unterminated-comment', b'let : u8 = 3; /*', 1, b'/*'),
     ]:
         helper_source = b'machine configure(builder:@mutable BuildPlan){' + body + b'}'
         label, packet, _ = trial('build-imported-' + name, imported,
