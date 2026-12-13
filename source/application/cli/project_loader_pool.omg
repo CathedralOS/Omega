@@ -1,5 +1,5 @@
 use cli/build_imports.omg;
-use {compiler_build_inputs_anonymous_owner}/anonymous_owner.omg as owner;
+use cli/project_capture.omg as capture;
 // Project loader pool, path resolution, and build token inspection.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
@@ -127,7 +127,7 @@ public data ProjectPool {
     // Resolved project entry metadata
     is_build: bool;
     has_sibling_build: bool;
-    root_owner: |owner|::OwnerDigestResult;
+    root_owner: |capture|::PublicationOwner;
     entry_fid: u64;
     entry_pool_fidx: u64;
     entry_name_start: u64;
@@ -265,7 +265,7 @@ public machine project_pool_init(
     pool.file_count = 0;
     pool.is_build = false;
     pool.has_sibling_build = false;
-    pool.root_owner = |owner|::OwnerDigestResult { status: |owner|::ANON_OWNER_NOT_SELECTED, .. };
+    pool.root_owner = |capture|::PublicationOwner::Unsupported;
     pool.entry_fid = 0;
     pool.entry_pool_fidx = 0;
     pool.entry_name_start = 0;
