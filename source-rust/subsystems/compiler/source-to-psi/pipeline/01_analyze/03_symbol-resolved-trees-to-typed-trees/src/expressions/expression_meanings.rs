@@ -356,6 +356,23 @@ fn prepare_member(
     if !receivers.all(|other| other == Some(receiver)) {
         return Ok(());
     }
+    // A quotient has no source fields, even when its carrier is a record.
+    // Decide this from the nominal declaration before either a body or a
+    // contract reader can mistake an opaque projection for a lost symbol.
+    let references = &program.type_reference_table;
+    let nominal_receiver = references.peeled_type_reference(receiver);
+    if let Some(symbol) = references.type_head_symbol(nominal_receiver)
+        && let Some(data) = program.unique_data_definition_by_symbol(symbol)
+        && data.quotient.is_some()
+    {
+        return Err(diagnostics::Diagnostic::error(format!(
+            "cannot access field `{}` of opaque quotient `{}`. Use a named operation checked by `Quotient::lift` or `Quotient::define`",
+            member.member.as_str(),
+            data.name.as_str(),
+        ))
+        .with_refusal_kind(diagnostics::TypingRefusalKind::QuotientOperationInvalid)
+        .with_source_span(program.expression_table.source_span(handle)));
+    }
     let selected = crate::types::typing_queries::declared_projection_field(
         program,
         receiver,
@@ -370,9 +387,8 @@ fn prepare_member(
         {
             return None;
         }
-        let receiver = program.type_reference_table.peeled_type_reference(receiver);
         matches!(
-            program.type_reference_table.type_reference(receiver),
+            references.type_reference(nominal_receiver),
             TypeReferenceNode::Slice { .. } | TypeReferenceNode::FixedArray { .. }
         )
         .then_some(MemberSelection::CollectionMeasure(
