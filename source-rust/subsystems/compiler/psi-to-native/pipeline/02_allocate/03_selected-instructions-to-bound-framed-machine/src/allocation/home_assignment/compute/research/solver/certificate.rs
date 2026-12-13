@@ -129,7 +129,15 @@ fn saved_bound(problem: &Problem, lists: &Lists, cliques: &[Vec<usize>]) -> (usi
                 .count()
         })
         .collect::<Vec<_>>();
-    let Some(price) = costs.iter().copied().filter(|&cost| cost > 0).min() else {
+    // Inactive alias views can be cheaper than every actual choice.
+    // Use the same price in a dense physical model and a sparse replay.
+    let Some(price) = lists
+        .iter()
+        .flatten()
+        .map(|&view| costs[view])
+        .filter(|&cost| cost > 0)
+        .min()
+    else {
         return (forced.len(), forced);
     };
     let free = lists

@@ -92,6 +92,42 @@ impl Graph {
         best
     }
 
+    // Precondition: this graph is chordal. Find an induced path of at least
+    // four edges before identifying its endpoints. Its interior between the
+    // first and last neighbors avoids both closed neighborhoods. A shortest
+    // such interior path is induced if those neighbors are nonadjacent.
+    pub fn loses_chordality(&self, first: usize, second: usize) -> bool {
+        let index = |id| self.ids.iter().position(|&item| item == id).unwrap();
+        let left = index(first);
+        let right = index(second);
+        assert!(!self.links[left][right]);
+        for start in 0..self.ids.len() {
+            if !self.links[left][start] || self.links[right][start] {
+                continue;
+            }
+            let mut seen = vec![false; self.ids.len()];
+            let mut pending = vec![start];
+            while let Some(vertex) = pending.pop() {
+                for (next, &linked) in self.links[vertex].iter().enumerate() {
+                    if !linked
+                        || next == left
+                        || next == right
+                        || self.links[left][next]
+                        || std::mem::replace(&mut seen[next], true)
+                    {
+                        continue;
+                    }
+                    if !self.links[right][next] {
+                        pending.push(next);
+                    } else if !self.links[start][next] {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     // A hole created by identifying two non-neighbors in a chordal graph
     // must use both of them. Otherwise the same hole existed beforehand.
     pub fn lift(&self, cycle: &[usize], first: usize, second: usize) -> Vec<usize> {
@@ -186,4 +222,34 @@ fn path_identification_and_forged_chords() {
     let diamond = Graph::new((0..4).collect(), &[(0, 1), (1, 2), (2, 3), (3, 0), (0, 2)]);
     assert!(!diamond.check(&hole));
     assert!(diamond.check(&diamond.classify()));
+}
+
+#[test]
+fn predict_every_nonedge_of_small_chordal_graphs() {
+    // By relabeling we can fix the merged endpoints to 0 and 1.
+    let pairs: Vec<_> = (2..6)
+        .flat_map(|right| (0..right).map(move |left| (left, right)))
+        .collect();
+    for mask in 0..1usize << pairs.len() {
+        let edges: Vec<_> = pairs
+            .iter()
+            .enumerate()
+            .filter_map(|(bit, &pair)| (mask & (1 << bit) != 0).then_some(pair))
+            .collect();
+        let before = Graph::new((0..6).collect(), &edges);
+        if matches!(before.classify(), Certificate::Order(_)) {
+            let remap = |vertex: usize| vertex.saturating_sub(1);
+            let projected: Vec<_> = edges
+                .iter()
+                .map(|&(left, right)| (remap(left), remap(right)))
+                .collect();
+            let after = Graph::new((0..5).collect(), &projected);
+            let proof = after.classify();
+            assert!(after.check(&proof));
+            assert_eq!(
+                before.loses_chordality(0, 1),
+                matches!(proof, Certificate::Hole(_))
+            );
+        }
+    }
 }

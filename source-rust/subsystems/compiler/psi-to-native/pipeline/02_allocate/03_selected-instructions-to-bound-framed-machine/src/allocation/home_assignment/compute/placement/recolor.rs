@@ -1,4 +1,5 @@
-//! A bounded one-neighbor exchange after greedy assignment.
+//! Bounded pressure repair and copy coalescing after greedy assignment.
+pub(super) mod exchange;
 use super::super::prepared_conflicts::DomainPair;
 use super::{AllocationDomain, PreparedConflicts, RegisterHomeError, RegisterViewId};
 
@@ -280,6 +281,7 @@ pub(super) fn coalesce(
                     < best - previous
         });
     }
+    exchange::improve(domains, conflicts, homes, affinities, preference);
 }
 
 #[cfg(test)]
