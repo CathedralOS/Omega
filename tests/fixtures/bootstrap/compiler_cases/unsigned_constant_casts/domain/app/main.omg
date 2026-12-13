@@ -1,0 +1,3 @@
+use {lib}/limits.omg;
+const WIDTH: u8 = |limits|::N as u8 in Wrapping;
+machine main() -> u8 { transition WIDTH == 42 { true -> 42, _ -> 1 } }

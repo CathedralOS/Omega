@@ -1,0 +1,8 @@
+use {compiler_psi}/psi.omg as psi;
+machine main() -> u8 {
+    transition |psi|::TY_QUAL_SPAN == 128 && |psi|::TY_LAYOUT_SPAN == 512 &&
+        |psi|::TY_ATOMIC_SPAN == 512 && |psi|::TY_ACCESSOR_SPAN == 512 &&
+        |psi|::TY_DATA_SPAN == 4096 && |psi|::TY_CALLABLE_SPAN == 4096 {
+        true -> 42, _ -> 1
+    }
+}

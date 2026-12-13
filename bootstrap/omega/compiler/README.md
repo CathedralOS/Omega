@@ -852,6 +852,15 @@ negative, and wider intermediates return `Incomplete`; division never silently
 truncates. Anonymous remainder and width-dependent bitwise/shift operations
 also return `Incomplete`. Typed operations need their own checked lowering.
 
+An explicit constant cast between plain unsigned carriers preserves the
+entire value. For example, Psi declares its type spans with expressions
+such as `|program_arena|::MAX_TYPES as u16`. Evaluate the named constant
+in its declared carrier and check both words against the destination width.
+Literals and nested casts also check each intermediate carrier. An implicit
+width change remains invalid. This rule does not grant a domain or reinterpret
+signed values.
+[Unsigned constant cast tests](../../../tests/fixtures/bootstrap/compiler_cases/unsigned_constant_casts)
+
 For plain unsigned subtraction, the compiler checks both operands against
 the same carrier and proves the result is nonnegative. A checked ordering
 premise such as `low <= high` admits `high - low`. In `capacity - used`, a declared

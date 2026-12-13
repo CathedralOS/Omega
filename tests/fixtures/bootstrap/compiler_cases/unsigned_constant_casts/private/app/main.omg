@@ -1,0 +1,3 @@
+use {lib}/limits.omg;
+const WIDTH: u16 = |limits|::N as u16;
+machine main() -> u8 { transition WIDTH == 42 { true -> 42, _ -> 1 } }

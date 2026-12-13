@@ -1,0 +1,4 @@
+data Size [copy] { n: u8; }
+const Size::VALUE: u64 = 42;
+const WIDTH: u8 = Size::VALUE as u8;
+machine main() -> u8 { transition WIDTH == 42 { true -> 42, _ -> 1 } }
