@@ -230,14 +230,19 @@ pub(super) fn check_worker_protocols(
         .collect();
 
     let mut participants = Vec::with_capacity(worker_protocols.len());
-    // Track `(participant_idx, held_lock_pools)` for every wait that occurs while
-    // holding one or more exclusive locks, to detect scheduler-dependent
-    // wait-while-holding-lock deadlocks regardless of worker ordering.
-    let mut held_lock_waits: Vec<(usize, Vec<usize>, SignalId, MachineId, OperationId)> =
-        Vec::new();
+    // Each wait keeps a range in one shared list of held pool indices.
+    struct HeldLockWait {
+        worker: usize,
+        held_pools: std::ops::Range<usize>,
+        signal: SignalId,
+        machine: MachineId,
+        operation: OperationId,
+    }
+    let mut held_lock_waits = Vec::new();
+    let mut held_pools = Vec::new();
     let pool_word_count = locks.len().div_ceil(64);
     let mut held_pool_bits = vec![0u64; pool_word_count];
-    let mut wait_pool_bits = vec![0u64; pool_word_count];
+    let mut wait_pool_bits = Vec::new();
     for (worker_index, events) in worker_protocols.iter().enumerate() {
         let mut steps = Vec::with_capacity(events.len());
         held_pool_bits.fill(0);
@@ -277,33 +282,40 @@ pub(super) fn check_worker_protocols(
                         let signal_index = signal_order[order_slot];
                         let signal = SignalId(signal_index as u32);
                         if !signal_initially_enabled[signal_index] && pool_word_count > 0 {
-                            wait_pool_bits.copy_from_slice(&held_pool_bits);
-                            for lock in held_locks {
-                                for (pool_index, (resource, _)) in locks.iter().enumerate() {
-                                    if resource.conflicts_with(lock) {
-                                        wait_pool_bits[pool_index >> 6] |=
-                                            1u64 << (pool_index & 63);
+                            let pool_bits = if held_locks.is_empty() {
+                                &held_pool_bits
+                            } else {
+                                // Merge locks from other control-flow paths for this wait only.
+                                wait_pool_bits.clear();
+                                wait_pool_bits.extend_from_slice(&held_pool_bits);
+                                for lock in held_locks {
+                                    for (pool_index, (resource, _)) in locks.iter().enumerate() {
+                                        if resource.conflicts_with(lock) {
+                                            wait_pool_bits[pool_index >> 6] |=
+                                                1u64 << (pool_index & 63);
+                                        }
                                     }
                                 }
-                            }
-                            let mut wait_held_pools = Vec::new();
-                            for (word_index, &word) in wait_pool_bits.iter().enumerate() {
+                                &wait_pool_bits
+                            };
+                            let start = held_pools.len();
+                            for (word_index, &word) in pool_bits.iter().enumerate() {
                                 let mut remaining = word;
                                 let base_pool = word_index << 6;
                                 while remaining != 0 {
                                     let bit_offset = remaining.trailing_zeros() as usize;
-                                    wait_held_pools.push(base_pool + bit_offset);
+                                    held_pools.push(base_pool + bit_offset);
                                     remaining &= remaining - 1;
                                 }
                             }
-                            if !wait_held_pools.is_empty() {
-                                held_lock_waits.push((
-                                    worker_index,
-                                    wait_held_pools,
+                            if start < held_pools.len() {
+                                held_lock_waits.push(HeldLockWait {
+                                    worker: worker_index,
+                                    held_pools: start..held_pools.len(),
                                     signal,
-                                    *machine,
-                                    *operation,
-                                ));
+                                    machine: *machine,
+                                    operation: *operation,
+                                });
                             }
                         }
                         steps.push(ProtocolStep::WaitSignal {
@@ -351,82 +363,43 @@ pub(super) fn check_worker_protocols(
         participants.push(ParticipantProtocol { steps });
     }
 
-    let base = ProtocolComposition {
+    let mut composition = ProtocolComposition {
         initial_signals,
         pools,
         participants,
     };
-    if let Some(failure) = base.check() {
-        return Some(failure);
+    let failure = composition.check();
+    if failure.is_some() || held_lock_waits.is_empty() {
+        return failure;
     }
-    if held_lock_waits.is_empty() {
-        return None;
-    }
-    let ProtocolComposition {
-        initial_signals,
-        pools,
-        participants,
-    } = base;
 
-    // Scheduler-adversarial lock-signal check: if participant `w_idx` can reach
-    // `WaitSignal(signal)` while holding locks `held_pools`, simulate those locks
-    // being held (capacity 0) while all other participants try to enable `signal`.
-    // If `signal` cannot become enabled while `held_pools` are held, that
-    // scheduling order deadlocks.
-    let Some(last_wait) = held_lock_waits.pop() else {
-        unreachable!("held_lock_waits is non-empty");
+    // Park one worker at its wait. Its exclusive locks stay unavailable
+    // while the other workers try to publish the signal. Restore the
+    // original protocol and unit capacities before testing the next wait.
+    let mut parked = ParticipantProtocol {
+        steps: Vec::with_capacity(1),
     };
-    let check_wait = |w_idx: usize,
-                      held_pools: Vec<usize>,
-                      signal: SignalId,
-                      machine: MachineId,
-                      operation: OperationId,
-                      mut restricted_pools: Vec<CapacityPool>,
-                      mut restricted_participants: Vec<ParticipantProtocol>,
-                      wait_initial_signals: Vec<SignalId>| {
-        for &p in &held_pools {
-            restricted_pools[p].capacity = 0;
+    for wait in held_lock_waits {
+        let restricted = &held_pools[wait.held_pools];
+        for &pool in restricted {
+            composition.pools[pool].capacity = 0;
         }
-        // Park `w_idx` at `WaitSignal(signal)` (cannot release `held_pools` until `signal` fires).
-        restricted_participants[w_idx] = ParticipantProtocol {
-            steps: vec![ProtocolStep::WaitSignal {
-                signal,
-                machine,
-                operation,
-            }],
-        };
-        (ProtocolComposition {
-            initial_signals: wait_initial_signals,
-            pools: restricted_pools,
-            participants: restricted_participants,
-        })
-        .check()
-    };
-    for (w_idx, held_pools, signal, machine, operation) in held_lock_waits {
-        if let Some(failure) = check_wait(
-            w_idx,
-            held_pools,
-            signal,
-            machine,
-            operation,
-            pools.clone(),
-            participants.clone(),
-            initial_signals.clone(),
-        ) {
+        parked.steps.clear();
+        parked.steps.push(ProtocolStep::WaitSignal {
+            signal: wait.signal,
+            machine: wait.machine,
+            operation: wait.operation,
+        });
+        std::mem::swap(&mut composition.participants[wait.worker], &mut parked);
+        if let Some(failure) = composition.check() {
             return Some(failure);
         }
+        std::mem::swap(&mut composition.participants[wait.worker], &mut parked);
+        for &pool in restricted {
+            composition.pools[pool].capacity = 1;
+        }
     }
-    let (w_idx, held_pools, signal, machine, operation) = last_wait;
-    check_wait(
-        w_idx,
-        held_pools,
-        signal,
-        machine,
-        operation,
-        pools,
-        participants,
-        initial_signals,
-    )
+    None
 }
 
 pub(super) fn find_machine_by_reach_arg(
@@ -633,6 +606,54 @@ mod tests {
             comparison: Comparison::equal(scalar_u64(0)),
             positive: true,
         }
+    }
+
+    #[test]
+    fn each_parked_worker_starts_with_the_original_lock_capacities() {
+        let resource = |index| LockResource::local(index, Vec::new());
+        let acquire = |worker, lock| ProtocolEvent::AcquireLock {
+            subject: resource(lock),
+            while_value: spin_while_nonzero(),
+            machine: MachineId::new(worker).unwrap(),
+            operation: OperationId::new(1).unwrap(),
+        };
+        let wait = |worker, signal, held_locks| ProtocolEvent::WaitSignal {
+            subject: resource(signal),
+            while_value: spin_while_zero(),
+            held_locks,
+            machine: MachineId::new(worker).unwrap(),
+            operation: OperationId::new(2).unwrap(),
+        };
+        let write = |index, value| ProtocolEvent::WriteSignal {
+            subject: resource(index),
+            value: scalar_u64(value),
+            guaranteed: true,
+        };
+        let mut workers = [
+            vec![acquire(1, 1), wait(1, 10, Vec::new()), write(1, 0)],
+            vec![acquire(2, 2), wait(2, 11, Vec::new()), write(2, 0)],
+            vec![write(10, 1), write(11, 1)],
+        ];
+        // Parking worker two must leave worker one free to acquire lock one.
+        assert_eq!(check_worker_protocols(&workers, &[]), None);
+
+        // Publishing the second signal now needs the lock its waiter holds.
+        workers[2] = vec![write(10, 1), acquire(3, 2), write(11, 1), write(2, 0)];
+        assert!(check_worker_protocols(&workers, &[]).is_some());
+
+        // The second wait also carries locks from other control-flow paths.
+        // Only its restricted simulation can block the publisher on lock 3.
+        workers[2] = vec![write(10, 1), acquire(3, 3), write(11, 1), write(3, 0)];
+        assert_eq!(check_worker_protocols(&workers, &[]), None);
+        workers[1][1] = wait(2, 11, vec![resource(3)]);
+        assert_eq!(
+            check_worker_protocols(&workers, &[]),
+            Some(PrivateWaitFailure {
+                machine: MachineId::new(3).unwrap(),
+                operation: OperationId::new(1).unwrap(),
+                cause: ProgressFailure::CapacityExhausted,
+            })
+        );
     }
 
     #[test]
