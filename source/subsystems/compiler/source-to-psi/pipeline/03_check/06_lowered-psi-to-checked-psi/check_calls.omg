@@ -681,8 +681,10 @@ machine release_one_call_loan(
         requires vid < |psi|::MAX_VALS
     {
         let di: u64 = |psi|::domain_source_inst(prog, ir, vid, |psi|::MAX_INSTS);
-        let consumed_record: bool = di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_MOVE && ir.insts[di].arg1 == |psi|::FIELD_WHOLE
-            && |psi|::is_data_type(|psi|::strip_domains(prog, ir.insts[di].type_id));
+        let consumed_record: bool = di > 0 && di < |psi|::MAX_INSTS && |psi|::is_whole_move(ir.insts[di]) && |psi|::is_data_type(|psi|::strip_domains(
+            prog,
+            ir.insts[di].type_id
+        ));
         let lid: u64 = match {
             cs.val_loan_id[vid] != 0 -> cs.val_loan_id[vid] as u64,
             consumed_record && di < |psi|::MAX_INSTS -> moved_argument_loan(cs, ir.insts[di].dst, vid),
@@ -980,8 +982,8 @@ machine release_one_call_loan(
     {
         let ins: |psi|::Inst = ir.insts[di];
         let pid: u64 = ins.arg0;
-        let is_ms_move: bool = ins.op == |psi|::OP_MOVE && ins.arg1 == |psi|::FIELD_WHOLE && pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES
-            && ir.places[pid].type_id == |psi|::TY_SLICE && ir.places[pid].mutable_flag != 0;
+        let is_ms_move: bool = |psi|::is_whole_move(ins) && pid > 0 && pid <= ir.place_count && pid < |psi|::MAX_PLACES && ir.places[pid].type_id == |psi|::TY_SLICE
+            && ir.places[pid].mutable_flag != 0;
         transition is_ms_move && pid < |psi|::MAX_PLACES {
             true -> do_restore_ms(ir, pid, lid, cs),
             _ -> {}
@@ -2185,8 +2187,8 @@ public machine check_call_inst(
 
     // A runtime cycle may only return the callee result. Erased obligations
     // have no executable continuation, even for an unranked call. Nested
-    // transition or match arms can forward the call result through a local
-    // merge place before returning without running additional computation.
+    // transition or match arms can forward the call result through an
+    // anonymous merge place. A source binding still has a continuation.
     machine terminal_call(
         ir: @|psi|::TerminalMachine,
         instruction: u64
@@ -2230,9 +2232,9 @@ public machine check_call_inst(
                         returns_result(ir, instruction + 1, result_value, result_place, diverges, steps + 1),
                     operation.op == |psi|::OP_JUMP && operation.arg0 > 0 && operation.arg0 <= ir.block_count && operation.arg0 < |psi|::MAX_BLOCKS ->
                         returns_result(ir, ir.blocks[operation.arg0].first_inst, result_value, result_place, diverges, steps + 1),
-                    result_place == 0 && result_value != 0 && operation.op == |psi|::OP_STORE && operation.arg0 == result_value && operation.dst > 0 && operation.dst < |psi|::MAX_PLACES && ir.places[operation.dst].kind == |psi|::PLACE_LOCAL ->
+                    result_place == 0 && result_value != 0 && operation.op == |psi|::OP_STORE && operation.arg0 == result_value && operation.dst > 0 && operation.dst < |psi|::MAX_PLACES && (ir.place_flags[operation.dst] & |psi|::PLACE_ANONYMOUS_LOCAL) != 0 ->
                         returns_result(ir, instruction + 1, 0, operation.dst, diverges, steps + 1),
-                    result_place != 0 && (operation.op == |psi|::OP_READ || (operation.op == |psi|::OP_MOVE && operation.imm == |psi|::FIELD_WHOLE)) && operation.arg0 == result_place && operation.dst > 0 ->
+                    result_place != 0 && (operation.op == |psi|::OP_READ || |psi|::is_whole_move(operation)) && operation.arg0 == result_place && operation.dst > 0 ->
                         returns_result(ir, instruction + 1, operation.dst, 0, diverges, steps + 1),
                     result_place == 0 && operation.op == |psi|::OP_UNREACHABLE -> diverges,
                     result_place == 0 && operation.op == |psi|::OP_RETURN -> (operation.arg0 == result_value),

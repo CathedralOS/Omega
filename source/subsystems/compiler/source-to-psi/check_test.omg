@@ -4291,6 +4291,27 @@ machine check_dag_rel_intersect(
     require_true(test_dag_rel_intersect(prog, ir, cs));
 }
 
+machine check_terminal_result_moves(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let whole: @[u8] = "data Item { x: u64; } machine main() { let item: Item = walk(3); } machine walk(n:u64) -> Item terminates by n { match n > 0 { true -> walk(n - 1), _ -> Item { x: 0 } } }";
+    require_true(compile_and_check_mono(whole, ts, prog, mono, ir, cs));
+    let through_helper: @[u8] = "data Item { x: u64; } data Tag [copy] { case A; case B; case C; } machine main() { let item: Item = walk(3, Tag::A); } machine walk(n:u64,t:Tag) -> Item terminates by n { match t { Tag::A -> step(n,t), Tag::B -> step(n,t), _ -> Item { x: 0 } } machine step(n:u64,t:Tag) -> Item terminates by n { transition n > 0 { true -> walk(n - 1,t), _ -> Item { x: 0 } } } }";
+    require_true(compile_and_check_mono(through_helper, ts, prog, mono, ir, cs));
+    let named: @[u8] = "data Item { x: u64; } machine main() { let item: Item = walk(3); } machine walk(n:u64) -> Item terminates by n { transition n > 0 { true -> { let x: Item = walk(n-1); move x }, _ -> Item { x: 0 } } }";
+    require_true(!compile_and_check_mono(named, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NON_TAIL);
+    let computed: @[u8] = "data Item { x: u64; } machine main() { let item: Item = walk(3); } machine walk(n:u64) -> Item terminates by n { transition n > 0 { true -> { let y: Item = walk(n-1); Item { x: y.x +% 1 } }, _ -> Item { x: 0 } } }";
+    require_true(!compile_and_check_mono(computed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NON_TAIL);
+}
+
 machine check_recursive_rank_forwarding(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
