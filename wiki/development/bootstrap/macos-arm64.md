@@ -5,7 +5,8 @@
 Each emitted Mach-O image writes a 640-byte header with 11 fixed load commands (`__PAGEZERO`, `__TEXT`/`__text`, `__LINKEDIT`, `LC_DYLD_INFO_ONLY`, `LC_SYMTAB`, `LC_DYSYMTAB`, `LC_LOAD_DYLINKER /usr/lib/dyld`, deterministic zero `LC_UUID`, `LC_BUILD_VERSION` macOS 14.0, `LC_MAIN` with entry offset `0x1000` and an 8 MiB stack, and `LC_LOAD_DYLIB /usr/lib/libSystem.B.dylib`) padded to `0x1000`, followed by an 80-byte startup stub (`n_start`), the emitted ARM64 code, and zero padding to a 16 KiB page boundary. Emitted images carry zero dynamic imports and issue BSD syscalls (`SYS_mmap`, `SYS_read`, `SYS_write`, `SYS_exit`) directly through `svc #0x80`.
 
 Runtime register and memory layout:
-- `x19` points to 256 zero-initialized 64-bit Gamma virtual registers allocated on the Mach-O stack (`sub sp, sp, #2048`), so every register load or store is one 4-byte instruction.
+- `x19` addresses a zero-initialized register file with 256 64-bit slots on the Mach-O stack (`sub sp, sp, #2048`).
+- `x24` holds virtual register 246, the next free byte offset in the value stack. The entry code initializes it before reading input. Push, pop, frame changes and the collector all use this register directly. Slot 246 in the memory table stays unused.
 - `x20` holds a 128 GiB private anonymous mapping from `mmap` (`MAP_PRIVATE | MAP_ANON`), exiting 3 on mapping or stdio error and retrying `EINTR` (4).
 - Branch and call fields emit uniform 4-byte `BL` instructions (`+-128 MiB` reach); helpers that branch or call spill `x30` onto the 8 MiB Mach-O stack, and user functions pass `x30` in `x27` to `h62` with `x28` flagging tail calls (`h61`) so tail recursion stays O(1) stack and 131,072 recursive frames fit comfortably.
 - Both `linux_x86_64/pairs/cumulative.gamma` (`macos`) and `linux_x86_64/pairs/live.gamma` (`macos-live`) work with the backend's generational pair collector.
@@ -35,6 +36,11 @@ The [stack fixture](../../../tests/bootstrap/independent/fixtures/stack_boundary
 uses 98,304 frames to reach the last available slot below the call-depth
 limit. With input byte zero it prints `*`. Byte one requires another slot
 and must exit 3 with empty output.
+
+The [collector fixture](../../../tests/bootstrap/independent/fixtures/stack_roots.gamma)
+fills the nursery as the two children of a pair reach the top of the stack.
+It forces a collection and overwrites the nursery before reading all four
+values. Both pair policies must print `*` with empty input.
 
 Run these commands from the repository root after the cold construction
 test below. Use a fresh temporary directory for the signed program.
