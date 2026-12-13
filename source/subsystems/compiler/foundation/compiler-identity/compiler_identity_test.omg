@@ -1,6 +1,6 @@
 // Unit & parity tests for `compiler_identity.omg`.
 
-use compiler_identity.omg as ci;
+use compiler-identity/compiler_identity.omg as ci;
 
 public data CompilerIdentityTestBufs {
     id_a: |ci|::CompilerIdentity;

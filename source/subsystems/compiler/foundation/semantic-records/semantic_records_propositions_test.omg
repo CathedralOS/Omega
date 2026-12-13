@@ -1,0 +1,980 @@
+// Comprehensive 1:1 tests for `scalar_terms.omg`, `expression_ops.omg`,
+// `value_ids.omg`, `value_operations.omg`, and `proof_terms_ops.omg`.
+// Mirrors Rust tests in `scalar_terms/`, `value_ids/tests.rs`, `expression_ops.rs`,
+// `propositions/value_operations.rs`, `proposition/tests.rs`, and `proof_terms.rs`.
+
+use numerics/integer_carrier.omg;
+use semantic-records/scalars.omg;
+use semantic-records/integer_types.omg;
+use semantic-records/proof_terms.omg;
+use semantic-records/scalar_terms.omg;
+use semantic-records/expression_ops.omg;
+use semantic-records/value_ids.omg;
+use semantic-records/value_operations.omg;
+use semantic-records/proof_terms_ops.omg;
+
+public data PropositionsTestBufs {
+    scalars_a: |scalar_terms|::FullScalarArena;
+    scalars_b: |scalar_terms|::FullScalarArena;
+    eval_table: |scalar_terms|::FullScalarEvalTable;
+    maths_a: |scalar_terms|::MathArena;
+    maths_b: |scalar_terms|::MathArena;
+    props_a: |value_ids|::FullPropArena;
+    props_b: |value_ids|::FullPropArena;
+    expr_scratch: |expression_ops|::ExprWorkScratch;
+    math_scratch: |expression_ops|::ExprWorkScratch;
+    walk_scratch: |value_ids|::WalkScratch;
+    value_set: |value_ids|::ValueIdOccurrenceSet;
+    remap_table: |value_ids|::ValueIdRemapTable;
+    prop_scratch: |value_operations|::PropWorkScratch;
+    proof_arena_a: |proof_terms_ops|::ProofTermArena;
+    proof_arena_b: |proof_terms_ops|::ProofTermArena;
+    proof_scratch: |proof_terms_ops|::ProofWorkScratch;
+    operand_buf: [u16; 16];
+}
+
+public trait SemanticRecordsPropositionsTests {
+    machine run(
+        bufs: @mutable PropositionsTestBufs
+    )
+        crashes? Trap;
+}
+
+public data SemanticRecordsPropositionsTestFn = machine(bufs: @mutable PropositionsTestBufs) crashes? Trap;
+
+public machine with_propositions_test_bufs<const Test: SemanticRecordsPropositionsTestFn>()
+    crashes? Trap
+{
+    mutable bufs: PropositionsTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> pass(),
+        false -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine require_index(
+    index: u64,
+    limit: u64
+) -> u64
+    requires limit > 0u64
+    ensures result < limit
+    crashes? Trap
+{
+    transition index < limit {
+        true -> index,
+        false -> fail(limit)
+    }
+    machine fail(
+        upper: u64
+    ) -> u64
+        requires upper > 0u64
+        ensures result < upper
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine reset_scalar_arena(
+    arena: @mutable |scalar_terms|::FullScalarArena
+) {
+    arena.node_len = 0u64;
+    arena.projection_len = 0u64;
+    arena.path_segment_len = 0u64;
+    arena.argument_len = 0u64;
+}
+
+machine reset_prop_arena(
+    arena: @mutable |value_ids|::FullPropArena
+) {
+    arena.node_len = 0u64;
+    arena.child_len = 0u64;
+    arena.scalar_ref_len = 0u64;
+}
+
+machine reset_proof_arena(
+    arena: @mutable |proof_terms_ops|::ProofTermArena
+) {
+    arena.entry_len = 0u64;
+    arena.element_len = 0u64;
+    arena.field_len = 0u64;
+    arena.argument_len = 0u64;
+    arena.proj_field_len = 0u64;
+    arena.byte_len = 0u64;
+}
+
+public machine test_scalar_terms_carriers_projections_and_folding(
+    bufs: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable bufs.scalars_a);
+    bufs.maths_a.node_len = 0u64;
+
+    // 1. Numeric carrier conversions (`numeric_carrier_tests.rs`).
+    require_true(|scalar_terms|::scalar_type_from_numeric(|scalar_terms|::NUMERIC_KIND_INTEGER, |integer_carrier|::SIGN_UNSIGNED, 13u64).some);
+    require_true(|scalar_terms|::scalar_type_from_numeric(|scalar_terms|::NUMERIC_KIND_INTEGER, |integer_carrier|::SIGN_UNSIGNED, 257u64).some);
+    require_true(|scalar_terms|::scalar_type_from_numeric(|scalar_terms|::NUMERIC_KIND_INTEGER, |integer_carrier|::SIGN_UNSIGNED, 4096u64).some);
+    require_true(!|scalar_terms|::scalar_type_from_numeric(|scalar_terms|::NUMERIC_KIND_INTEGER, |integer_carrier|::SIGN_UNSIGNED, 4097u64).some);
+    require_true(|scalar_terms|::scalar_type_from_numeric(|scalar_terms|::NUMERIC_KIND_F32, 0u8, 0u64).some);
+    require_true(|scalar_terms|::scalar_type_from_numeric(|scalar_terms|::NUMERIC_KIND_F64, 0u8, 0u64).some);
+
+    // IEEE float format widening and bits type.
+    require_true(|scalar_terms|::ieee_float_can_exactly_widen_to(|scalars|::IEEE_FMT_BINARY32, |scalars|::IEEE_FMT_BINARY64));
+    require_true(!|scalar_terms|::ieee_float_can_exactly_widen_to(|scalars|::IEEE_FMT_BINARY64, |scalars|::IEEE_FMT_BINARY32));
+    require_true(|scalar_terms|::ieee_float_byte_size(|scalars|::IEEE_FMT_BINARY32) == 4u16);
+    require_true(|scalar_terms|::ieee_float_byte_size(|scalars|::IEEE_FMT_BINARY64) == 8u16);
+    require_true(|scalar_terms|::ieee_float_bits_type(|scalars|::IEEE_FMT_BINARY32).width.bits == 32u16);
+    require_true(|scalar_terms|::ieee_float_bits_type(|scalars|::IEEE_FMT_BINARY64).width.bits == 64u16);
+
+    // 2. Unbounded integers reject word operations (`numeric_carrier_tests.rs`).
+    let unbounded_signed: |integer_types|::IntegerType = |integer_types|::int_type_unbounded(|integer_carrier|::SIGN_SIGNED);
+    let unbounded_zero: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(
+        @mutable bufs.scalars_a,
+        unbounded_signed,
+        |integer_types|::int_val_s(0i64)
+    );
+    require_true(unbounded_zero.status == |scalar_terms|::SCALAR_OK);
+    let bad_not: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_unary(
+        @mutable bufs.scalars_a,
+        |scalar_terms|::SCALAR_KIND_INTEGER_BITWISE_NOT,
+        unbounded_signed,
+        unbounded_signed,
+        unbounded_zero.node_index
+    );
+    require_true(bad_not.status == |scalar_terms|::SCALAR_ERR_WORD_REQUIRES_WIDTH);
+    let bad_wrap_add: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+        @mutable bufs.scalars_a,
+        |scalar_terms|::SCALAR_KIND_WRAPPING_ADD,
+        unbounded_signed,
+        unbounded_signed,
+        unbounded_zero.node_index,
+        unbounded_zero.node_index
+    );
+    require_true(bad_wrap_add.status == |scalar_terms|::SCALAR_ERR_WORD_REQUIRES_WIDTH);
+    let bad_shift: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+        @mutable bufs.scalars_a,
+        |scalar_terms|::SCALAR_KIND_EXACT_SHIFT_LEFT,
+        unbounded_signed,
+        unbounded_signed,
+        unbounded_zero.node_index,
+        unbounded_zero.node_index
+    );
+    require_true(bad_shift.status == |scalar_terms|::SCALAR_ERR_WORD_REQUIRES_WIDTH);
+
+    // 3. StructuralRead projection canonicalization (`scalar_read_projection_tests.rs`).
+    let ref_seg: |scalar_terms|::CanonicalPathSegment = |scalar_terms|::CanonicalPathSegment { kind: |scalar_terms|::PATH_SEG_REFERENT, value: 0u64 };
+    let canon_proj: |scalar_terms|::ScalarReadProjectionEntry = |scalar_terms|::scalar_read_projection_from_canonical(ref_seg);
+    require_true(canon_proj.kind == |scalar_terms|::PROJ_REFERENT);
+    let canon_projs: [|scalar_terms|::ScalarReadProjectionEntry; 1] = [canon_proj];
+    let ok_sread: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_structural_read(
+        @mutable bufs.scalars_a,
+        1u64,
+        @canon_projs[..],
+        |scalar_terms|::scalar_type_boolean()
+    );
+    require_true(ok_sread.status == |scalar_terms|::SCALAR_OK);
+
+    // Duplicate Static(Referent) spelling is rejected.
+    let bad_projs: [|scalar_terms|::ScalarReadProjectionEntry; 1] = [|scalar_terms|::ScalarReadProjectionEntry { kind: |scalar_terms|::PROJ_STATIC, static_segment: ref_seg, index_node: 0u16 }];
+    let bad_sread: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_structural_read(
+        @mutable bufs.scalars_a,
+        1u64,
+        @bad_projs[..],
+        |scalar_terms|::scalar_type_boolean()
+    );
+    require_true(bad_sread.status == |scalar_terms|::SCALAR_ERR_NON_CANONICAL_PROJECTION);
+
+    // Alignment projection requires terminal position and u64 result type.
+    let align_proj: [|scalar_terms|::ScalarReadProjectionEntry; 1] = [|scalar_terms|::ScalarReadProjectionEntry { kind: |scalar_terms|::PROJ_ALIGNMENT, static_segment: ref_seg, index_node: 0u16 }];
+    let u64_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 64u16).value;
+    require_true(|scalar_terms|::scalar_push_structural_read(@mutable bufs.scalars_a, 1u64, @align_proj[..], |scalar_terms|::scalar_type_integer(u64_ty)).status == |scalar_terms|::SCALAR_OK);
+    require_true(|scalar_terms|::scalar_push_structural_read(@mutable bufs.scalars_a, 1u64, @align_proj[..], |scalar_terms|::scalar_type_boolean()).status == |scalar_terms|::SCALAR_ERR_NON_CANONICAL_PROJECTION);
+
+    // IeeeFloatStructuralField rejects empty paths and rebases non-empty paths.
+    let field_seg_a: |scalar_terms|::CanonicalPathSegment = |scalar_terms|::CanonicalPathSegment { kind: |scalar_terms|::PATH_SEG_FIELD, value: 2u64 };
+    let field_seg_b: |scalar_terms|::CanonicalPathSegment = |scalar_terms|::CanonicalPathSegment { kind: |scalar_terms|::PATH_SEG_FIXED_INDEX, value: 3u64 };
+    let empty_segs: [|scalar_terms|::CanonicalPathSegment; 1] = [field_seg_a];
+    require_true(!|scalar_terms|::ieee_float_structural_field_new(1u64, @empty_segs[0..0]).some);
+    let built_field: |scalar_terms|::OptStructuralPath = |scalar_terms|::ieee_float_structural_field_new(1u64, @empty_segs[..]);
+    require_true(built_field.some && built_field.field_path.segment_count == 1u64);
+    let prefix_segs: [|scalar_terms|::CanonicalPathSegment; 1] = [field_seg_b];
+    let rebased: |scalar_terms|::OptStructuralPath = |scalar_terms|::structural_path_rebase(built_field.field_path, 9u64, @prefix_segs[..]);
+    require_true(rebased.some && rebased.field_path.root_place == 9u64 && rebased.field_path.segment_count == 2u64 && rebased.field_path.segments[0u64].value == 3u64
+        && rebased.field_path.segments[1u64].value == 2u64);
+
+    // 4. `ieee_float_bits` literal folding (`bits(from_bits(c)) == c`).
+    let flit: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(
+        @mutable bufs.scalars_a,
+        |scalars|::IEEE_FMT_BINARY32,
+        1065353216u64
+    );
+    require_true(flit.status == |scalar_terms|::SCALAR_OK);
+    let fbits: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_ieee_float_bits(
+        @mutable bufs.scalars_a,
+        |scalars|::IEEE_FMT_BINARY32,
+        flit.node_index
+    );
+    require_true(fbits.status == |scalar_terms|::SCALAR_OK);
+    let fbits_idx: u64 = require_index(fbits.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    require_true(bufs.scalars_a.nodes[fbits_idx].kind == |scalar_terms|::SCALAR_KIND_INTEGER && bufs.scalars_a.nodes[fbits_idx].integer_value.unsigned_val == 1065353216u64);
+
+    // 5. Full constant evaluation across wrapping/saturating/exact arithmetic, bitwise, and shifts.
+    let i8_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 8u16).value;
+    let u8_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 8u16).value;
+    let s_min: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable bufs.scalars_a, i8_ty, |integer_types|::int_val_s(-128i64));
+    let s_neg1: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable bufs.scalars_a, i8_ty, |integer_types|::int_val_s(-1i64));
+    let u_200: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable bufs.scalars_a, u8_ty, |integer_types|::int_val_u(200u64));
+    let u_2: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable bufs.scalars_a, u8_ty, |integer_types|::int_val_u(2u64));
+    require_true(s_min.status == |scalar_terms|::SCALAR_OK && s_neg1.status == |scalar_terms|::SCALAR_OK && u_200.status == |scalar_terms|::SCALAR_OK
+        && u_2.status == |scalar_terms|::SCALAR_OK);
+
+    // Wrapping mul (200 * 2 mod 256 = 144), saturating mul (200 * 2 -> 255).
+    let wmul: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+        @mutable bufs.scalars_a,
+        |scalar_terms|::SCALAR_KIND_WRAPPING_MULTIPLY,
+        u8_ty,
+        u8_ty,
+        u_200.node_index,
+        u_2.node_index
+    );
+    let smul: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+        @mutable bufs.scalars_a,
+        |scalar_terms|::SCALAR_KIND_SATURATING_MULTIPLY,
+        u8_ty,
+        u8_ty,
+        u_200.node_index,
+        u_2.node_index
+    );
+    // Wrapping div (-128 / -1 -> -128), saturating div (-128 / -1 -> 127), wrapping rem (-128 % -1 -> 0).
+    let wdiv: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+        @mutable bufs.scalars_a,
+        |scalar_terms|::SCALAR_KIND_WRAPPING_DIVIDE,
+        i8_ty,
+        i8_ty,
+        s_min.node_index,
+        s_neg1.node_index
+    );
+    let sdiv: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+        @mutable bufs.scalars_a,
+        |scalar_terms|::SCALAR_KIND_SATURATING_DIVIDE,
+        i8_ty,
+        i8_ty,
+        s_min.node_index,
+        s_neg1.node_index
+    );
+    let wrem: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+        @mutable bufs.scalars_a,
+        |scalar_terms|::SCALAR_KIND_WRAPPING_REMAINDER,
+        i8_ty,
+        i8_ty,
+        s_min.node_index,
+        s_neg1.node_index
+    );
+    // Cross-signedness comparison: u8(200) < i8(-1) is false.
+    let cross_cmp: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+        @mutable bufs.scalars_a,
+        |scalar_terms|::SCALAR_KIND_INTEGER_LESS_THAN,
+        u8_ty,
+        u8_ty,
+        u_200.node_index,
+        s_neg1.node_index
+    );
+    require_true(wmul.status == |scalar_terms|::SCALAR_OK && smul.status == |scalar_terms|::SCALAR_OK && wdiv.status == |scalar_terms|::SCALAR_OK
+        && sdiv.status == |scalar_terms|::SCALAR_OK && wrem.status == |scalar_terms|::SCALAR_OK && cross_cmp.status == |scalar_terms|::SCALAR_OK);
+
+    require_true(|scalar_terms|::validate_full_scalar_arena(@bufs.scalars_a, bufs.scalars_a.node_len) == |scalar_terms|::SCALAR_OK);
+    |scalar_terms|::eval_full_scalar_arena(@bufs.scalars_a, @mutable bufs.eval_table);
+
+    let wmul_i: u64 = require_index(wmul.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let smul_i: u64 = require_index(smul.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let wdiv_i: u64 = require_index(wdiv.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let sdiv_i: u64 = require_index(sdiv.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let wrem_i: u64 = require_index(wrem.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let cross_i: u64 = require_index(cross_cmp.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    require_true(bufs.eval_table.integers[wmul_i].some && bufs.eval_table.integers[wmul_i].value.unsigned_val == 144u64);
+    require_true(bufs.eval_table.integers[smul_i].some && bufs.eval_table.integers[smul_i].value.unsigned_val == 255u64);
+    require_true(bufs.eval_table.integers[wdiv_i].some && bufs.eval_table.integers[wdiv_i].value.signed_val == -128i64);
+    require_true(bufs.eval_table.integers[sdiv_i].some && bufs.eval_table.integers[sdiv_i].value.signed_val == 127i64);
+    require_true(bufs.eval_table.integers[wrem_i].some && bufs.eval_table.integers[wrem_i].value.signed_val == 0i64);
+    require_true(bufs.eval_table.booleans[cross_i].some && !bufs.eval_table.booleans[cross_i].value);
+
+    // 6. Mixed-carrier mathematical comparison lowering + carrier endpoints.
+    let lowered_pos: |scalar_terms|::LoweredMathComparison = |scalar_terms|::scalar_lower_mathematical_comparison(
+        @bufs.scalars_a,
+        @bufs.eval_table,
+        cross_i,
+        true,
+        @mutable bufs.maths_a
+    );
+    let lowered_neg: |scalar_terms|::LoweredMathComparison = |scalar_terms|::scalar_lower_mathematical_comparison(
+        @bufs.scalars_a,
+        @bufs.eval_table,
+        cross_i,
+        false,
+        @mutable bufs.maths_a
+    );
+    require_true(lowered_pos.some && lowered_pos.comparison_kind == 1u8);
+    require_true(lowered_neg.some && lowered_neg.comparison_kind == 2u8);
+
+    let min_term: |scalar_terms|::MathBuildResult = |scalar_terms|::math_carrier_minimum(@mutable bufs.maths_a, i8_ty);
+    let max_term: |scalar_terms|::MathBuildResult = |scalar_terms|::math_carrier_maximum(@mutable bufs.maths_a, u8_ty);
+    require_true(min_term.some && max_term.some);
+    require_true(|scalar_terms|::validate_math_arena(@bufs.maths_a, @bufs.scalars_a, bufs.maths_a.node_len) == |scalar_terms|::SCALAR_OK);
+
+    // Remainder operands query.
+    let rem_q: |scalar_terms|::RemainderOperandsResult = |scalar_terms|::full_scalar_remainder_operands(@bufs.scalars_a.nodes[wrem_i]);
+    require_true(rem_q.some && rem_q.left_node == s_min.node_index && rem_q.right_node == s_neg1.node_index);
+    let op_count: u64 = |scalar_terms|::full_scalar_append_operands(@bufs.scalars_a, wrem_i, @mutable bufs.operand_buf[..], 0u64);
+    require_true(op_count == 2u64 && bufs.operand_buf[0u64] == s_min.node_index && bufs.operand_buf[1u64] == s_neg1.node_index);
+}
+
+public machine test_expression_ops_ordering_hashing_clone_sub_and_norm(
+    bufs: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable bufs.scalars_a);
+    reset_scalar_arena(@mutable bufs.scalars_b);
+    bufs.maths_a.node_len = 0u64;
+
+    // 1. Ranks, leaf predicates, and category predicates.
+    require_true(|expression_ops|::scalar_term_rank(|scalar_terms|::SCALAR_KIND_DECL_APP) == 0u8);
+    require_true(|expression_ops|::scalar_term_rank(|scalar_terms|::SCALAR_KIND_IEEE_FLOAT_BITS) == 43u8);
+    require_true(|expression_ops|::scalar_term_rank(44u8) == 255u8);
+    require_true(|expression_ops|::integer_math_rank(|scalar_terms|::MATH_KIND_REMAINDER) == 8u8);
+    require_true(|expression_ops|::integer_math_is_leaf(|scalar_terms|::MATH_KIND_EMBED));
+    require_true(!|expression_ops|::integer_math_is_leaf(|scalar_terms|::MATH_KIND_ADD));
+    require_true(|expression_ops|::scalar_term_is_leaf(|scalar_terms|::SCALAR_KIND_INTEGER));
+    require_true(!|expression_ops|::scalar_term_is_leaf(|scalar_terms|::SCALAR_KIND_WRAPPING_ADD));
+    require_true(|expression_ops|::scalar_term_is_bitwise(|scalar_terms|::SCALAR_KIND_INTEGER_BITWISE_XOR));
+    require_true(|expression_ops|::scalar_term_is_shift(|scalar_terms|::SCALAR_KIND_WRAPPING_SHIFT_LEFT));
+    require_true(|expression_ops|::scalar_term_is_wrapping_arithmetic(|scalar_terms|::SCALAR_KIND_WRAPPING_MULTIPLY));
+    require_true(|expression_ops|::scalar_term_is_saturating_arithmetic(|scalar_terms|::SCALAR_KIND_SATURATING_DIVIDE));
+
+    // 2. Build deep chain (20 nested WrappingAdd nodes) and verify eq/cmp/hash.
+    let u8_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 8u16).value;
+    let u8_scalar: |scalars|::ScalarTypeDesc = |scalar_terms|::scalar_type_integer(u8_ty);
+    let v1: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 1u64, u8_scalar);
+    let v2: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 2u64, u8_scalar);
+    let c5: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable bufs.scalars_a, u8_ty, |integer_types|::int_val_u(5u64));
+    require_true(v1.status == |scalar_terms|::SCALAR_OK && v2.status == |scalar_terms|::SCALAR_OK && c5.status == |scalar_terms|::SCALAR_OK);
+
+    let chain_root: u16 = build_wrap_chain(@mutable bufs.scalars_a, u8_ty, v1.node_index, v2.node_index, 20u64);
+    require_true(|expression_ops|::scalar_term_arity(@bufs.scalars_a, chain_root as u64) == 2u64);
+
+    // Clone into scalars_b and confirm structural equality, Ord == EQ, and identical hashes.
+    let clone_status: u8 = |expression_ops|::clone_or_substitute_scalar_arena(
+        @bufs.scalars_a,
+        @mutable bufs.scalars_b,
+        @mutable bufs.expr_scratch,
+        false,
+        0u64,
+        0u16
+    );
+    require_true(clone_status == |scalar_terms|::SCALAR_OK);
+    require_true(|expression_ops|::scalar_term_eq(@bufs.scalars_a, chain_root, @bufs.scalars_b, chain_root, @mutable bufs.expr_scratch));
+    let hash_a: u64 = |expression_ops|::scalar_term_hash(@bufs.scalars_a, chain_root, @mutable bufs.expr_scratch);
+    let hash_b: u64 = |expression_ops|::scalar_term_hash(@bufs.scalars_b, chain_root, @mutable bufs.expr_scratch);
+    require_true(hash_a == hash_b);
+    require_true(|expression_ops|::scalar_term_cmp(@bufs.scalars_a, v1.node_index, @bufs.scalars_a, v2.node_index, @mutable bufs.expr_scratch) == |expression_ops|::EXPR_CMP_LT);
+
+    // 3. Value substitution: replace ValueId(1) -> Integer(5) and ValueId(2) -> Integer(5), then normalize.
+    reset_scalar_arena(@mutable bufs.scalars_b);
+    let repl_five: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable bufs.scalars_b, u8_ty, |integer_types|::int_val_u(5u64));
+    require_true(repl_five.status == |scalar_terms|::SCALAR_OK);
+    let add_v1_c5: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+        @mutable bufs.scalars_a,
+        |scalar_terms|::SCALAR_KIND_EXACT_ADD,
+        u8_ty,
+        u8_ty,
+        v1.node_index,
+        c5.node_index
+    );
+    require_true(add_v1_c5.status == |scalar_terms|::SCALAR_OK);
+    require_true(|expression_ops|::clone_or_substitute_scalar_arena(
+        @bufs.scalars_a,
+        @mutable bufs.scalars_b,
+        @mutable bufs.expr_scratch,
+        true,
+        1u64,
+        repl_five.node_index
+    ) == |scalar_terms|::SCALAR_OK);
+
+    let add_idx: u64 = require_index(add_v1_c5.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let mapped_add_idx: u64 = require_index(bufs.expr_scratch.remap_nodes[add_idx] as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let folded: u64 = |expression_ops|::normalize_scalar_arena(@mutable bufs.scalars_b, @mutable bufs.eval_table, @mutable bufs.expr_scratch);
+    require_true(folded >= 1u64);
+    require_true(bufs.scalars_b.nodes[mapped_add_idx].kind == |scalar_terms|::SCALAR_KIND_INTEGER && bufs.scalars_b.nodes[mapped_add_idx].integer_value.unsigned_val == 10u64);
+
+    // 4. IntegerMathTerm eq/cmp/hash consistency.
+    let m1: |scalar_terms|::MathBuildResult = |scalar_terms|::math_embed_scalar(@mutable bufs.maths_a, @bufs.scalars_a, v1.node_index as u64);
+    let m2: |scalar_terms|::MathBuildResult = |scalar_terms|::math_embed_scalar(@mutable bufs.maths_a, @bufs.scalars_a, v2.node_index as u64);
+    let m_add_12: |scalar_terms|::MathBuildResult = |scalar_terms|::math_push_binary(
+        @mutable bufs.maths_a,
+        |scalar_terms|::MATH_KIND_ADD,
+        m1.node_index,
+        m2.node_index
+    );
+    let m_add_21: |scalar_terms|::MathBuildResult = |scalar_terms|::math_push_binary(
+        @mutable bufs.maths_a,
+        |scalar_terms|::MATH_KIND_ADD,
+        m2.node_index,
+        m1.node_index
+    );
+    require_true(m1.some && m2.some && m_add_12.some && m_add_21.some);
+    require_true(|expression_ops|::integer_math_cmp(
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        m_add_12.node_index,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        m_add_21.node_index,
+        @mutable bufs.math_scratch,
+        @mutable bufs.expr_scratch
+    ) == |expression_ops|::EXPR_CMP_LT);
+    let mh1: u64 = |expression_ops|::integer_math_hash(
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        m_add_12.node_index,
+        @mutable bufs.math_scratch,
+        @mutable bufs.expr_scratch
+    );
+    let mh2: u64 = |expression_ops|::integer_math_hash(
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        m_add_21.node_index,
+        @mutable bufs.math_scratch,
+        @mutable bufs.expr_scratch
+    );
+    require_true(mh1 != mh2);
+
+    machine build_wrap_chain(
+        arena: @mutable |scalar_terms|::FullScalarArena,
+        u8_ty: |integer_types|::IntegerType,
+        current: u16,
+        rhs: u16,
+        remaining: u64
+    ) -> u16
+        crashes? Trap
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> current,
+            false -> {
+                let next: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+                    arena,
+                    |scalar_terms|::SCALAR_KIND_WRAPPING_ADD,
+                    u8_ty,
+                    u8_ty,
+                    current,
+                    rhs
+                );
+                require_true(next.status == |scalar_terms|::SCALAR_OK);
+                build_wrap_chain(arena, u8_ty, next.node_index, rhs, remaining - 1u64)
+            }
+        }
+    }
+}
+
+public machine test_value_ids_occurrence_order_budget_and_remap(
+    bufs: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable bufs.scalars_a);
+    bufs.maths_a.node_len = 0u64;
+    reset_prop_arena(@mutable bufs.props_a);
+
+    // 1. Mirrors `visits_scalar_and_mathematical_values_in_occurrence_order` in `value_ids/tests.rs`:
+    // Implication(Equal(BooleanNot(v1), v2), MathLessOrEqual(Add(v3, 7), v1)) -> [1, 2, 3, 1], exact budget = 10.
+    let bool_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::scalar_type_boolean();
+    let u8_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 8u16).value;
+    let bv1: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 1u64, bool_ty);
+    let bv2: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 2u64, bool_ty);
+    let not_bv1: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_unary(
+        @mutable bufs.scalars_a,
+        |scalar_terms|::SCALAR_KIND_BOOLEAN_NOT,
+        u8_ty,
+        u8_ty,
+        bv1.node_index
+    );
+    require_true(bv1.status == |scalar_terms|::SCALAR_OK && bv2.status == |scalar_terms|::SCALAR_OK && not_bv1.status == |scalar_terms|::SCALAR_OK);
+
+    let mv3: |scalar_terms|::MathBuildResult = |scalar_terms|::math_push_value(@mutable bufs.maths_a, u8_ty, 3u64);
+    let mlit7: |scalar_terms|::MathBuildResult = |scalar_terms|::math_push_literal(@mutable bufs.maths_a, |integer_types|::int_val_u(7u64));
+    let madd: |scalar_terms|::MathBuildResult = |scalar_terms|::math_push_binary(
+        @mutable bufs.maths_a,
+        |scalar_terms|::MATH_KIND_ADD,
+        mv3.node_index,
+        mlit7.node_index
+    );
+    let mv1: |scalar_terms|::MathBuildResult = |scalar_terms|::math_push_value(@mutable bufs.maths_a, u8_ty, 1u64);
+    require_true(mv3.some && mlit7.some && madd.some && mv1.some);
+
+    mutable eq_node: |value_ids|::FullPropNode = |value_ids|::zero_full_prop_node();
+    eq_node.kind = |value_ids|::FULL_PROP_EQUAL;
+    eq_node.left_node = not_bv1.node_index;
+    eq_node.right_node = bv2.node_index;
+    let p_prem: |value_ids|::PropBuildResult = |value_ids|::full_prop_push(@mutable bufs.props_a, eq_node);
+
+    mutable mle_node: |value_ids|::FullPropNode = |value_ids|::zero_full_prop_node();
+    mle_node.kind = |value_ids|::FULL_PROP_MATH_LESS_OR_EQUAL;
+    mle_node.left_node = madd.node_index;
+    mle_node.right_node = mv1.node_index;
+    let p_conc: |value_ids|::PropBuildResult = |value_ids|::full_prop_push(@mutable bufs.props_a, mle_node);
+
+    mutable imp_node: |value_ids|::FullPropNode = |value_ids|::zero_full_prop_node();
+    imp_node.kind = |value_ids|::FULL_PROP_IMPLICATION;
+    imp_node.left_node = p_prem.node_index;
+    imp_node.right_node = p_conc.node_index;
+    let p_imp: |value_ids|::PropBuildResult = |value_ids|::full_prop_push(@mutable bufs.props_a, imp_node);
+    require_true(p_prem.some && p_conc.some && p_imp.some);
+
+    let full_walk: |value_ids|::WalkResult = |value_ids|::prop_visit_value_ids(
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        p_imp.node_index,
+        @mutable bufs.walk_scratch
+    );
+    require_true(full_walk.status == |value_ids|::WALK_STATUS_COMPLETE && full_walk.complete);
+    require_true(full_walk.visited_value_count == 4u64);
+    require_true(bufs.walk_scratch.visited_values[0u64] == 1u64 && bufs.walk_scratch.visited_values[1u64] == 2u64 && bufs.walk_scratch.visited_values[2u64] == 3u64
+        && bufs.walk_scratch.visited_values[3u64] == 1u64);
+
+    // Exact budget = 10 finishes with remaining_budget == 0; budget = 9 exhausts.
+    let exact_walk: |value_ids|::WalkResult = |value_ids|::prop_visit_value_ids_bounded(
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        p_imp.node_index,
+        10u64,
+        @mutable bufs.walk_scratch
+    );
+    require_true(exact_walk.status == |value_ids|::WALK_STATUS_COMPLETE && exact_walk.complete && exact_walk.remaining_budget == 0u64);
+    let short_walk: |value_ids|::WalkResult = |value_ids|::prop_visit_value_ids_bounded(
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        p_imp.node_index,
+        9u64,
+        @mutable bufs.walk_scratch
+    );
+    require_true(short_walk.status == |value_ids|::WALK_STATUS_EXHAUSTED && short_walk.remaining_budget == 0u64);
+
+    // Short-circuiting `any_value_id` stops at [1, 2].
+    let any_walk: |value_ids|::WalkResult = |value_ids|::prop_any_value_id(
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        p_imp.node_index,
+        2u64,
+        @mutable bufs.walk_scratch
+    );
+    require_true(any_walk.status == |value_ids|::WALK_STATUS_STOPPED && any_walk.matched && any_walk.visited_value_count == 2u64);
+
+    // Deduplicated ValueIdOccurrenceSet contains {1, 2, 3}.
+    _ = |value_ids|::prop_visit_value_ids(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, p_imp.node_index, @mutable bufs.walk_scratch);
+    |value_ids|::collect_visited_value_set(@bufs.walk_scratch, @mutable bufs.value_set);
+    require_true(bufs.value_set.len == 3u64 && |value_ids|::value_set_contains(@bufs.value_set, 1u64) && |value_ids|::value_set_contains(@bufs.value_set, 2u64)
+        && |value_ids|::value_set_contains(@bufs.value_set, 3u64));
+
+    // 2. Mirrors `bounded_visits_distinguish_opaque_identity_from_exhaustion` & list-frame exact budget.
+    mutable atom_node: |value_ids|::FullPropNode = |value_ids|::zero_full_prop_node();
+    atom_node.kind = |value_ids|::FULL_PROP_ATOM;
+    atom_node.identifier = 1u64;
+    let p_atom: |value_ids|::PropBuildResult = |value_ids|::full_prop_push(@mutable bufs.props_a, atom_node);
+    require_true(p_atom.some);
+    let opaque_ok: |value_ids|::WalkResult = |value_ids|::prop_visit_value_ids_bounded(
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        p_atom.node_index,
+        1u64,
+        @mutable bufs.walk_scratch
+    );
+    require_true(opaque_ok.status == |value_ids|::WALK_STATUS_COMPLETE && !opaque_ok.complete);
+    let opaque_ex: |value_ids|::WalkResult = |value_ids|::prop_visit_value_ids_bounded(
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        p_atom.node_index,
+        0u64,
+        @mutable bufs.walk_scratch
+    );
+    require_true(opaque_ex.status == |value_ids|::WALK_STATUS_EXHAUSTED);
+
+    // Conjunction([Truth, Falsehood]) charges exact budget = 3 (no extra step for list frame).
+    let p_t: |value_ids|::PropBuildResult = |value_ids|::full_prop_push(@mutable bufs.props_a, |value_ids|::zero_full_prop_node());
+    mutable f_node: |value_ids|::FullPropNode = |value_ids|::zero_full_prop_node();
+    f_node.kind = |value_ids|::FULL_PROP_FALSEHOOD;
+    let p_f: |value_ids|::PropBuildResult = |value_ids|::full_prop_push(@mutable bufs.props_a, f_node);
+    let kids: [u16; 2] = [p_t.node_index, p_f.node_index];
+    let p_conj: |value_ids|::PropBuildResult = |value_ids|::full_prop_push_nary(@mutable bufs.props_a, |value_ids|::FULL_PROP_CONJUNCTION, @kids[..]);
+    require_true(p_t.some && p_f.some && p_conj.some);
+    let conj_walk: |value_ids|::WalkResult = |value_ids|::prop_visit_value_ids_bounded(
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        p_conj.node_index,
+        3u64,
+        @mutable bufs.walk_scratch
+    );
+    require_true(conj_walk.status == |value_ids|::WALK_STATUS_COMPLETE && conj_walk.complete && conj_walk.remaining_budget == 0u64);
+
+    // 3. Mirrors `renaming_float_comparison_operands_preserves_canonical_form_and_direction`.
+    let f64_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::scalar_type_ieee_float(|scalars|::IEEE_FMT_BINARY64);
+    let fv1: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 10u64, f64_ty);
+    let fv2: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 20u64, f64_ty);
+    require_true(fv1.status == |scalar_terms|::SCALAR_OK && fv2.status == |scalar_terms|::SCALAR_OK);
+
+    mutable sym_cmp: |value_ids|::FullPropNode = |value_ids|::zero_full_prop_node();
+    sym_cmp.kind = |value_ids|::FULL_PROP_SCALAR_IEEE_FLOAT_CMP;
+    sym_cmp.float_cmp_kind = |scalar_terms|::FLOAT_CMP_EQUAL;
+    sym_cmp.float_format = |scalars|::IEEE_FMT_BINARY64;
+    sym_cmp.left_node = fv1.node_index;
+    sym_cmp.right_node = fv2.node_index;
+    let p_sym: |value_ids|::PropBuildResult = |value_ids|::full_prop_push(@mutable bufs.props_a, sym_cmp);
+
+    mutable asym_cmp: |value_ids|::FullPropNode = sym_cmp;
+    asym_cmp.float_cmp_kind = |scalar_terms|::FLOAT_CMP_LESS_THAN;
+    let p_asym: |value_ids|::PropBuildResult = |value_ids|::full_prop_push(@mutable bufs.props_a, asym_cmp);
+    require_true(p_sym.some && p_asym.some);
+
+    // Remap 10 -> 30 (so old left > old right). Symmetric Equal must swap (20, 30); LessThan keeps (30, 20).
+    bufs.remap_table.len = 0u64;
+    bufs.remap_table.use_offset = false;
+    require_true(|value_ids|::remap_table_insert(@mutable bufs.remap_table, 10u64, 30u64));
+    let remapped: u64 = |value_ids|::remap_prop_arenas_value_ids(
+        @mutable bufs.props_a,
+        @mutable bufs.maths_a,
+        @mutable bufs.scalars_a,
+        @bufs.remap_table,
+        @mutable bufs.expr_scratch,
+        @mutable bufs.math_scratch
+    );
+    require_true(remapped >= 1u64);
+    let sym_idx: u64 = require_index(p_sym.node_index as u64, |value_ids|::MAX_FULL_PROP_NODES);
+    let asym_idx: u64 = require_index(p_asym.node_index as u64, |value_ids|::MAX_FULL_PROP_NODES);
+    require_true(bufs.props_a.nodes[sym_idx].left_node == fv2.node_index && bufs.props_a.nodes[sym_idx].right_node == fv1.node_index);
+    require_true(bufs.props_a.nodes[asym_idx].left_node == fv1.node_index && bufs.props_a.nodes[asym_idx].right_node == fv2.node_index);
+    require_true(|value_operations|::full_prop_validate_node(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, sym_idx, @mutable bufs.prop_scratch) == |value_operations|::FULL_PROP_OK);
+    require_true(|value_operations|::full_prop_validate_node(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, asym_idx, @mutable bufs.prop_scratch) == |value_operations|::FULL_PROP_OK);
+}
+
+public machine test_value_operations_validation_ord_hash_and_commutative(
+    bufs: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable bufs.scalars_a);
+    bufs.maths_a.node_len = 0u64;
+    reset_prop_arena(@mutable bufs.props_a);
+    reset_prop_arena(@mutable bufs.props_b);
+
+    // 1. Atomicity and rank checks (`value_operations.rs`).
+    require_true(|value_operations|::full_prop_is_atomic(|value_ids|::FULL_PROP_TRUTH));
+    require_true(|value_operations|::full_prop_is_atomic(|value_ids|::FULL_PROP_PORT_WRITTEN));
+    require_true(!|value_operations|::full_prop_is_atomic(|value_ids|::FULL_PROP_CONJUNCTION));
+    require_true(!|value_operations|::full_prop_is_atomic(|value_ids|::FULL_PROP_UNIVERSAL));
+    require_true(|value_operations|::full_prop_rank(|value_ids|::FULL_PROP_CPU_SUPPORTS) == 26u8);
+    require_true(|value_operations|::full_prop_rank(27u8) == 255u8);
+
+    // 2. Build predicates for nested commutative equivalence (`proposition/tests.rs`):
+    // zero := (v1 == 0), one := (v1 == 1), reversed_zero := (0 == v1).
+    let u8_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 8u16).value;
+    let s_v1: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 1u64, |scalar_terms|::scalar_type_integer(u8_ty));
+    let s_0: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable bufs.scalars_a, u8_ty, |integer_types|::int_val_u(0u64));
+    let s_1: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable bufs.scalars_a, u8_ty, |integer_types|::int_val_u(1u64));
+    require_true(s_v1.status == |scalar_terms|::SCALAR_OK && s_0.status == |scalar_terms|::SCALAR_OK && s_1.status == |scalar_terms|::SCALAR_OK);
+
+    mutable eq_z: |value_ids|::FullPropNode = |value_ids|::zero_full_prop_node();
+    eq_z.kind = |value_ids|::FULL_PROP_EQUAL;
+    eq_z.left_node = s_v1.node_index;
+    eq_z.right_node = s_0.node_index;
+    let p_zero: |value_ids|::PropBuildResult = |value_ids|::full_prop_push(@mutable bufs.props_a, eq_z);
+
+    mutable eq_z_rev: |value_ids|::FullPropNode = eq_z;
+    eq_z_rev.left_node = s_0.node_index;
+    eq_z_rev.right_node = s_v1.node_index;
+    let p_zero_rev: |value_ids|::PropBuildResult = |value_ids|::full_prop_push(@mutable bufs.props_a, eq_z_rev);
+
+    mutable eq_o: |value_ids|::FullPropNode = eq_z;
+    eq_o.right_node = s_1.node_index;
+    let p_one: |value_ids|::PropBuildResult = |value_ids|::full_prop_push(@mutable bufs.props_a, eq_o);
+
+    // left_disj = Disjunction([zero, one, zero]), right_disj = Disjunction([one, one, zero_rev]).
+    let left_kids: [u16; 3] = [p_zero.node_index, p_one.node_index, p_zero.node_index];
+    let right_kids: [u16; 3] = [p_one.node_index, p_one.node_index, p_zero_rev.node_index];
+    let dup_kids: [u16; 2] = [p_zero.node_index, p_zero.node_index];
+    let p_left_disj: |value_ids|::PropBuildResult = |value_ids|::full_prop_push_nary(@mutable bufs.props_a, |value_ids|::FULL_PROP_DISJUNCTION, @left_kids[..]);
+    let p_right_disj: |value_ids|::PropBuildResult = |value_ids|::full_prop_push_nary(
+        @mutable bufs.props_a,
+        |value_ids|::FULL_PROP_DISJUNCTION,
+        @right_kids[..]
+    );
+    let p_dup_disj: |value_ids|::PropBuildResult = |value_ids|::full_prop_push_nary(@mutable bufs.props_a, |value_ids|::FULL_PROP_DISJUNCTION, @dup_kids[..]);
+    // Nested Disjunction([left_disj, left_disj]) vs Disjunction([right_disj, right_disj, right_disj]).
+    let nest_a: [u16; 2] = [p_left_disj.node_index, p_left_disj.node_index];
+    let nest_b: [u16; 3] = [
+        p_right_disj.node_index,
+        p_right_disj.node_index,
+        p_right_disj.node_index
+    ];
+    let p_nest_a: |value_ids|::PropBuildResult = |value_ids|::full_prop_push_nary(@mutable bufs.props_a, |value_ids|::FULL_PROP_DISJUNCTION, @nest_a[..]);
+    let p_nest_b: |value_ids|::PropBuildResult = |value_ids|::full_prop_push_nary(@mutable bufs.props_a, |value_ids|::FULL_PROP_DISJUNCTION, @nest_b[..]);
+    require_true(p_zero.some && p_zero_rev.some && p_one.some && p_left_disj.some && p_right_disj.some && p_dup_disj.some && p_nest_a.some && p_nest_b.some);
+
+    require_true(|value_operations|::full_prop_same_commutative(
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        p_zero.node_index,
+        p_zero_rev.node_index,
+        @mutable bufs.prop_scratch
+    ));
+    require_true(|value_operations|::full_prop_same_commutative(
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        p_left_disj.node_index,
+        p_right_disj.node_index,
+        @mutable bufs.prop_scratch
+    ));
+    require_true(|value_operations|::full_prop_same_commutative(
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        p_nest_a.node_index,
+        p_nest_b.node_index,
+        @mutable bufs.prop_scratch
+    ));
+    require_true(!|value_operations|::full_prop_same_commutative(
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        p_dup_disj.node_index,
+        p_left_disj.node_index,
+        @mutable bufs.prop_scratch
+    ));
+
+    // 3. Clone, eq, cmp, hash agreement across arenas.
+    require_true(|value_operations|::full_prop_clone_arena(@bufs.props_a, @mutable bufs.props_b) == |value_operations|::FULL_PROP_OK);
+    require_true(|value_operations|::full_prop_eq(
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        p_nest_a.node_index,
+        @bufs.props_b,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        p_nest_a.node_index,
+        @mutable bufs.prop_scratch
+    ));
+    let ph_a: u64 = |value_operations|::full_prop_hash(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, p_nest_a.node_index, @mutable bufs.prop_scratch);
+    let ph_b: u64 = |value_operations|::full_prop_hash(@bufs.props_b, @bufs.maths_a, @bufs.scalars_a, p_nest_a.node_index, @mutable bufs.prop_scratch);
+    require_true(ph_a == ph_b);
+    require_true(|value_operations|::full_prop_cmp(
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        p_zero.node_index,
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        p_one.node_index,
+        @mutable bufs.prop_scratch
+    ) == |expression_ops|::EXPR_CMP_LT);
+
+    // 4. Full validation positive and negative twins:
+    // Non-canonical IntegerMathEqual (lit(2) == lit(1)) must be rejected.
+    let ml1: |scalar_terms|::MathBuildResult = |scalar_terms|::math_push_literal(@mutable bufs.maths_a, |integer_types|::int_val_u(1u64));
+    let ml2: |scalar_terms|::MathBuildResult = |scalar_terms|::math_push_literal(@mutable bufs.maths_a, |integer_types|::int_val_u(2u64));
+    require_true(ml1.some && ml2.some);
+    mutable meq_bad: |value_ids|::FullPropNode = |value_ids|::zero_full_prop_node();
+    meq_bad.kind = |value_ids|::FULL_PROP_MATH_EQUAL;
+    meq_bad.left_node = ml2.node_index;
+    meq_bad.right_node = ml1.node_index;
+    let p_meq_bad: |value_ids|::PropBuildResult = |value_ids|::full_prop_push(@mutable bufs.props_a, meq_bad);
+    require_true(p_meq_bad.some);
+    let meq_bad_idx: u64 = require_index(p_meq_bad.node_index as u64, |value_ids|::MAX_FULL_PROP_NODES);
+    require_true(|value_operations|::full_prop_validate_node(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, meq_bad_idx, @mutable bufs.prop_scratch) == |value_operations|::FULL_PROP_ERR_NON_CANONICAL_MATH_EQ);
+
+    // PortWritten requires (u16, u8).
+    let u16_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 16u16).value;
+    let s_port: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable bufs.scalars_a, u16_ty, |integer_types|::int_val_u(1016u64));
+    require_true(s_port.status == |scalar_terms|::SCALAR_OK);
+    mutable pw_ok: |value_ids|::FullPropNode = |value_ids|::zero_full_prop_node();
+    pw_ok.kind = |value_ids|::FULL_PROP_PORT_WRITTEN;
+    pw_ok.left_node = s_port.node_index;
+    pw_ok.right_node = s_0.node_index;
+    let p_pw_ok: |value_ids|::PropBuildResult = |value_ids|::full_prop_push(@mutable bufs.props_a, pw_ok);
+    mutable pw_bad: |value_ids|::FullPropNode = pw_ok;
+    pw_bad.left_node = s_0.node_index;
+    let p_pw_bad: |value_ids|::PropBuildResult = |value_ids|::full_prop_push(@mutable bufs.props_a, pw_bad);
+    require_true(p_pw_ok.some && p_pw_bad.some);
+    let pw_ok_idx: u64 = require_index(p_pw_ok.node_index as u64, |value_ids|::MAX_FULL_PROP_NODES);
+    let pw_bad_idx: u64 = require_index(p_pw_bad.node_index as u64, |value_ids|::MAX_FULL_PROP_NODES);
+    require_true(|value_operations|::full_prop_validate_node(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, pw_ok_idx, @mutable bufs.prop_scratch) == |value_operations|::FULL_PROP_OK);
+    require_true(|value_operations|::full_prop_validate_node(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, pw_bad_idx, @mutable bufs.prop_scratch) == |value_operations|::FULL_PROP_ERR_TYPE_MISMATCH);
+}
+
+public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
+    bufs: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable bufs.scalars_a);
+    bufs.maths_a.node_len = 0u64;
+    reset_prop_arena(@mutable bufs.props_a);
+    reset_proof_arena(@mutable bufs.proof_arena_a);
+    reset_proof_arena(@mutable bufs.proof_arena_b);
+
+    let u8_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 8u16).value;
+    let sv7: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 7u64, |scalar_terms|::scalar_type_integer(u8_ty));
+    let sv9: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 9u64, |scalar_terms|::scalar_type_integer(u8_ty));
+    require_true(sv7.status == |scalar_terms|::SCALAR_OK && sv9.status == |scalar_terms|::SCALAR_OK);
+
+    let ty_u8_bytes: [u8; 2] = "u8";
+    let ty_pair_bytes: [u8; 4] = "Pair";
+    let case_ok_bytes: [u8; 2] = "Ok";
+    let field_left_bytes: [u8; 4] = "left";
+    let field_right_bytes: [u8; 5] = "right";
+    let ev_bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+
+    let sp_u8: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes(@mutable bufs.proof_arena_a, @ty_u8_bytes[..]);
+    let sp_pair: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes(@mutable bufs.proof_arena_a, @ty_pair_bytes[..]);
+    let sp_ok: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes(@mutable bufs.proof_arena_a, @case_ok_bytes[..]);
+    let sp_left: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes(@mutable bufs.proof_arena_a, @field_left_bytes[..]);
+    let sp_right: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes(@mutable bufs.proof_arena_a, @field_right_bytes[..]);
+    let sp_ev: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes(@mutable bufs.proof_arena_a, @ev_bytes[..]);
+
+    // Scalar(v7)
+    mutable scalar_entry: |proof_terms_ops|::ProofTermEntry = |proof_terms_ops|::zero_proof_term_entry();
+    scalar_entry.kind = |proof_terms|::PROOF_TERM_SCALAR;
+    scalar_entry.scalar_node = sv7.node_index;
+    let t_scalar: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_entry(@mutable bufs.proof_arena_a, scalar_entry);
+
+    // MathematicalApplication(Formal(0), Scalar("u8", v9))
+    let math_args: [|proof_terms_ops|::MathArgumentEntry; 2] = [
+        |proof_terms_ops|::MathArgumentEntry {
+            kind: |proof_terms_ops|::MATH_ARG_FORMAL,
+            formal_position: 0u32,
+            type_id: |proof_terms_ops|::zero_span(),
+            scalar_node: 0u16
+        },
+        |proof_terms_ops|::MathArgumentEntry {
+            kind: |proof_terms_ops|::MATH_ARG_SCALAR,
+            formal_position: 0u32,
+            type_id: sp_u8,
+            scalar_node: sv9.node_index
+        }
+    ];
+    let t_mapp: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_math_app(
+        @mutable bufs.proof_arena_a,
+        sp_pair,
+        sp_ev,
+        |proof_terms|::FORMAL_SCOPE_BLOCK,
+        @math_args[..]
+    );
+
+    // Construction(Pair::Ok { left: t_scalar, right: t_mapp })
+    let cfields: [|proof_terms_ops|::ProofTermFieldEntry; 2] = [
+        |proof_terms_ops|::ProofTermFieldEntry { field_id: sp_left, term_index: t_scalar.term_index },
+        |proof_terms_ops|::ProofTermFieldEntry { field_id: sp_right, term_index: t_mapp.term_index }
+    ];
+    let t_ctor: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_construction(
+        @mutable bufs.proof_arena_a,
+        sp_pair,
+        true,
+        sp_ok,
+        @cfields[..]
+    );
+
+    // Projection(Pair, formal=1, [left, right])
+    let pfields: [|proof_terms_ops|::ByteSliceSpan; 2] = [sp_left, sp_right];
+    let t_proj: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_projection(@mutable bufs.proof_arena_a, sp_pair, 1u32, @pfields[..]);
+    require_true(t_scalar.some && t_mapp.some && t_ctor.some && t_proj.some);
+
+    // 1. Validation passes across entire tree.
+    require_true(|proof_terms_ops|::proof_term_arena_validate(@bufs.proof_arena_a, @bufs.scalars_a, bufs.proof_arena_a.entry_len) == |proof_terms|::PROOF_OK);
+
+    // 2. Occurrence-order ValueId visit on Construction yields [7, 9].
+    let visited_count: u64 = |proof_terms_ops|::proof_term_arena_visit_value_ids(
+        @bufs.proof_arena_a,
+        @bufs.props_a,
+        @bufs.maths_a,
+        @bufs.scalars_a,
+        t_ctor.term_index,
+        @mutable bufs.proof_scratch
+    );
+    require_true(visited_count == 2u64 && bufs.proof_scratch.visited_values[0u64] == 7u64 && bufs.proof_scratch.visited_values[1u64] == 9u64);
+
+    // 3. Clone, structural equality, canonical Ord, and hash agreement.
+    require_true(|proof_terms_ops|::proof_term_arena_clone(@bufs.proof_arena_a, @mutable bufs.proof_arena_b) == |proof_terms|::PROOF_OK);
+    require_true(|proof_terms_ops|::proof_term_arena_eq(
+        @bufs.proof_arena_a,
+        @bufs.scalars_a,
+        t_ctor.term_index,
+        @bufs.proof_arena_b,
+        @bufs.scalars_a,
+        t_ctor.term_index,
+        @mutable bufs.proof_scratch
+    ));
+    let h1: u64 = |proof_terms_ops|::proof_term_arena_hash(@bufs.proof_arena_a, @bufs.scalars_a, t_ctor.term_index, @mutable bufs.proof_scratch);
+    let h2: u64 = |proof_terms_ops|::proof_term_arena_hash(@bufs.proof_arena_b, @bufs.scalars_a, t_ctor.term_index, @mutable bufs.proof_scratch);
+    require_true(h1 == h2);
+    // Construction (rank 3) < Scalar (rank 6) < Projection (rank 7).
+    require_true(|proof_terms_ops|::proof_term_arena_cmp(
+        @bufs.proof_arena_a,
+        @bufs.scalars_a,
+        t_ctor.term_index,
+        @bufs.proof_arena_a,
+        @bufs.scalars_a,
+        t_scalar.term_index,
+        @mutable bufs.proof_scratch
+    ) == |expression_ops|::EXPR_CMP_LT);
+    require_true(|proof_terms_ops|::proof_term_arena_cmp(
+        @bufs.proof_arena_a,
+        @bufs.scalars_a,
+        t_scalar.term_index,
+        @bufs.proof_arena_a,
+        @bufs.scalars_a,
+        t_proj.term_index,
+        @mutable bufs.proof_scratch
+    ) == |expression_ops|::EXPR_CMP_LT);
+
+    // 4. Negative twin: Construction with empty field_id fails validation.
+    let bad_cfields: [|proof_terms_ops|::ProofTermFieldEntry; 1] = [|proof_terms_ops|::ProofTermFieldEntry { field_id: |proof_terms_ops|::zero_span(), term_index: t_scalar.term_index }];
+    let t_bad_ctor: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_construction(
+        @mutable bufs.proof_arena_a,
+        sp_pair,
+        false,
+        |proof_terms_ops|::zero_span(),
+        @bad_cfields[..]
+    );
+    require_true(t_bad_ctor.some);
+    let bad_ctor_idx: u64 = require_index(t_bad_ctor.term_index as u64, |proof_terms_ops|::MAX_PROOF_TERM_ENTRIES);
+    require_true(|proof_terms_ops|::proof_term_arena_validate_entry(@bufs.proof_arena_a, @bufs.scalars_a, bad_ctor_idx) == |proof_terms|::PROOF_ERR_EMPTY_FIELD_IDENTITY);
+}

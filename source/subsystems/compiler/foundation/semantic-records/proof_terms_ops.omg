@@ -1,0 +1,1916 @@
+// Full flat-arena ProofTerm tree/DAG operations: validation, occurrence-order
+// ValueId traversal, deep cloning, iterative structural equality, canonical
+// total ordering, and deterministic structural hashing across all 8 ProofTerm
+// variants and `MathematicalArgument`.
+// 1:1 port of the tree operations in
+// `source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/proof_terms.rs`,
+// complementing `proof_terms.omg`.
+
+use semantic-records/proof_terms.omg;
+use semantic-records/scalar_terms.omg;
+use semantic-records/expression_ops.omg;
+use semantic-records/value_ids.omg;
+
+public const MATH_ARG_FORMAL: u8 = 0u8;
+public const MATH_ARG_SCALAR: u8 = 1u8;
+
+public const MAX_PROOF_TERM_ENTRIES: u64 = 32u64;
+public const MAX_PROOF_TERM_CHILDREN: u64 = 32u64;
+public const MAX_PROOF_TERM_FIELDS: u64 = 32u64;
+public const MAX_PROOF_TERM_ARGS: u64 = 32u64;
+public const MAX_PROOF_TERM_PROJ_FIELDS: u64 = 32u64;
+public const MAX_PROOF_TERM_BYTES: u64 = 256u64;
+public const MAX_PROOF_WORK_STACK: u64 = 64u64;
+public const MAX_PROOF_WORK_STEPS: u64 = 512u64;
+
+const PROOF_CMP_STEP_TERM: u8 = 0u8;
+const PROOF_CMP_STEP_ORDER: u8 = 1u8;
+
+public data ByteSliceSpan [copy] {
+    start: u16;
+    len: u16;
+}
+
+public data MathArgumentEntry [copy] {
+    kind: u8;
+    formal_position: u32;
+    type_id: ByteSliceSpan;
+    scalar_node: u16;
+}
+
+public data ProofTermFieldEntry [copy] {
+    field_id: ByteSliceSpan;
+    term_index: u16;
+}
+
+public data ProofTermEntry [copy] {
+    kind: u8;
+    formal_scope: u8;
+    has_case_id: bool;
+    position: u32;
+    scalar_node: u16;
+    type_id: ByteSliceSpan;
+    case_id: ByteSliceSpan;
+    evidence: ByteSliceSpan;
+    child_start: u16;
+    child_len: u16;
+}
+
+public data ProofTermArena {
+    entries: [ProofTermEntry; 32];
+    entry_len: u64;
+    elements: [u16; 32];
+    element_len: u64;
+    fields: [ProofTermFieldEntry; 32];
+    field_len: u64;
+    arguments: [MathArgumentEntry; 32];
+    argument_len: u64;
+    proj_fields: [ByteSliceSpan; 32];
+    proj_field_len: u64;
+    bytes: [u8; 256];
+    byte_len: u64;
+}
+
+public data ProofBuildResult [copy] {
+    some: bool;
+    term_index: u16;
+}
+
+public data ProofWorkStep [copy] {
+    kind: u8;
+    order: u8;
+    left_index: u16;
+    right_index: u16;
+}
+
+public data ProofWorkScratch {
+    steps: [ProofWorkStep; 64];
+    index_stack: [u16; 64];
+    visited_values: [u64; 32];
+    visited_value_len: u64;
+    expr_scratch: |expression_ops|::ExprWorkScratch;
+    walk_scratch: |value_ids|::WalkScratch;
+}
+
+// ---------------------------------------------------------------------------
+// Arena builders and byte-pool helpers
+// ---------------------------------------------------------------------------
+
+public machine zero_span(
+) -> ByteSliceSpan {
+    ByteSliceSpan { start: 0u16, len: 0u16 }
+}
+
+public machine zero_proof_term_entry(
+) -> ProofTermEntry {
+    ProofTermEntry {
+        kind: |proof_terms|::PROOF_TERM_FORMAL,
+        formal_scope: |proof_terms|::FORMAL_SCOPE_INVOCATION,
+        has_case_id: false,
+        position: 0u32,
+        scalar_node: 0u16,
+        type_id: zero_span(),
+        case_id: zero_span(),
+        evidence: zero_span(),
+        child_start: 0u16,
+        child_len: 0u16
+    }
+}
+
+public machine proof_arena_intern_bytes(
+    arena: @mutable ProofTermArena,
+    input: @[u8]
+) -> ByteSliceSpan {
+    match arena.byte_len > MAX_PROOF_TERM_BYTES || input.length > MAX_PROOF_TERM_BYTES || input.length > MAX_PROOF_TERM_BYTES - arena.byte_len {
+        true -> zero_span(),
+        false -> {
+            let start: u64 = arena.byte_len;
+            copy_bytes(arena, input, start, 0u64);
+            arena.byte_len = start + input.length;
+            ByteSliceSpan { start: start as u16, len: input.length as u16 }
+        }
+    }
+
+    machine copy_bytes(
+        arena: @mutable ProofTermArena,
+        input: @[u8],
+        base: u64,
+        offset: u64
+    )
+        requires base <= MAX_PROOF_TERM_BYTES && input.length <= MAX_PROOF_TERM_BYTES && offset <= input.length && base <= MAX_PROOF_TERM_BYTES - input.length
+        terminates by input.length - offset
+    {
+        match offset < input.length {
+            false -> done(),
+            true -> {
+                arena.bytes[base + offset] = input[offset];
+                copy_bytes(arena, input, base, offset + 1u64)
+            }
+        }
+        machine done() {
+        }
+    }
+}
+
+public machine proof_arena_push_entry(
+    arena: @mutable ProofTermArena,
+    entry: ProofTermEntry
+) -> ProofBuildResult {
+    match arena.entry_len >= MAX_PROOF_TERM_ENTRIES {
+        true -> ProofBuildResult { some: false, term_index: 0u16 },
+        false -> {
+            let slot: u64 = arena.entry_len;
+            arena.entries[slot] = entry;
+            arena.entry_len = slot + 1u64;
+            ProofBuildResult { some: true, term_index: slot as u16 }
+        }
+    }
+}
+
+public machine proof_arena_push_array(
+    arena: @mutable ProofTermArena,
+    type_id: ByteSliceSpan,
+    elements: @[u16]
+) -> ProofBuildResult {
+    match arena.element_len > MAX_PROOF_TERM_CHILDREN || elements.length > MAX_PROOF_TERM_CHILDREN || elements.length > MAX_PROOF_TERM_CHILDREN - arena.element_len {
+        true -> ProofBuildResult { some: false, term_index: 0u16 },
+        false -> {
+            let start: u64 = arena.element_len;
+            copy_elems(arena, elements, start, 0u64);
+            arena.element_len = start + elements.length;
+            mutable entry: ProofTermEntry = zero_proof_term_entry();
+            entry.kind = |proof_terms|::PROOF_TERM_ARRAY;
+            entry.type_id = type_id;
+            entry.child_start = start as u16;
+            entry.child_len = elements.length as u16;
+            proof_arena_push_entry(arena, entry)
+        }
+    }
+
+    machine copy_elems(
+        arena: @mutable ProofTermArena,
+        source: @[u16],
+        base: u64,
+        offset: u64
+    )
+        requires base <= MAX_PROOF_TERM_CHILDREN
+            && source.length <= MAX_PROOF_TERM_CHILDREN
+            && offset <= source.length
+            && base <= MAX_PROOF_TERM_CHILDREN - source.length
+        terminates by source.length - offset
+    {
+        match offset < source.length {
+            false -> done(),
+            true -> {
+                arena.elements[base + offset] = source[offset];
+                copy_elems(arena, source, base, offset + 1u64)
+            }
+        }
+        machine done() {
+        }
+    }
+}
+
+public machine proof_arena_push_construction(
+    arena: @mutable ProofTermArena,
+    type_id: ByteSliceSpan,
+    has_case_id: bool,
+    case_id: ByteSliceSpan,
+    fields: @[ProofTermFieldEntry]
+) -> ProofBuildResult {
+    match arena.field_len > MAX_PROOF_TERM_FIELDS || fields.length > MAX_PROOF_TERM_FIELDS || fields.length > MAX_PROOF_TERM_FIELDS - arena.field_len {
+        true -> ProofBuildResult { some: false, term_index: 0u16 },
+        false -> {
+            let start: u64 = arena.field_len;
+            copy_fields(arena, fields, start, 0u64);
+            arena.field_len = start + fields.length;
+            mutable entry: ProofTermEntry = zero_proof_term_entry();
+            entry.kind = |proof_terms|::PROOF_TERM_CONSTRUCTION;
+            entry.type_id = type_id;
+            entry.has_case_id = has_case_id;
+            entry.case_id = case_id;
+            entry.child_start = start as u16;
+            entry.child_len = fields.length as u16;
+            proof_arena_push_entry(arena, entry)
+        }
+    }
+
+    machine copy_fields(
+        arena: @mutable ProofTermArena,
+        source: @[ProofTermFieldEntry],
+        base: u64,
+        offset: u64
+    )
+        requires base <= MAX_PROOF_TERM_FIELDS
+            && source.length <= MAX_PROOF_TERM_FIELDS
+            && offset <= source.length
+            && base <= MAX_PROOF_TERM_FIELDS - source.length
+        terminates by source.length - offset
+    {
+        match offset < source.length {
+            false -> done(),
+            true -> {
+                arena.fields[base + offset] = source[offset];
+                copy_fields(arena, source, base, offset + 1u64)
+            }
+        }
+        machine done() {
+        }
+    }
+}
+
+public machine proof_arena_push_math_app(
+    arena: @mutable ProofTermArena,
+    type_id: ByteSliceSpan,
+    evidence: ByteSliceSpan,
+    formal_scope: u8,
+    arguments: @[MathArgumentEntry]
+) -> ProofBuildResult {
+    match arena.argument_len > MAX_PROOF_TERM_ARGS || arguments.length > MAX_PROOF_TERM_ARGS || arguments.length > MAX_PROOF_TERM_ARGS - arena.argument_len {
+        true -> ProofBuildResult { some: false, term_index: 0u16 },
+        false -> {
+            let start: u64 = arena.argument_len;
+            copy_args(arena, arguments, start, 0u64);
+            arena.argument_len = start + arguments.length;
+            mutable entry: ProofTermEntry = zero_proof_term_entry();
+            entry.kind = |proof_terms|::PROOF_TERM_MATHEMATICAL_APPLICATION;
+            entry.type_id = type_id;
+            entry.evidence = evidence;
+            entry.formal_scope = formal_scope;
+            entry.child_start = start as u16;
+            entry.child_len = arguments.length as u16;
+            proof_arena_push_entry(arena, entry)
+        }
+    }
+
+    machine copy_args(
+        arena: @mutable ProofTermArena,
+        source: @[MathArgumentEntry],
+        base: u64,
+        offset: u64
+    )
+        requires base <= MAX_PROOF_TERM_ARGS && source.length <= MAX_PROOF_TERM_ARGS && offset <= source.length && base <= MAX_PROOF_TERM_ARGS - source.length
+        terminates by source.length - offset
+    {
+        match offset < source.length {
+            false -> done(),
+            true -> {
+                arena.arguments[base + offset] = source[offset];
+                copy_args(arena, source, base, offset + 1u64)
+            }
+        }
+        machine done() {
+        }
+    }
+}
+
+public machine proof_arena_push_projection(
+    arena: @mutable ProofTermArena,
+    type_id: ByteSliceSpan,
+    formal_position: u32,
+    field_spans: @[ByteSliceSpan]
+) -> ProofBuildResult {
+    match arena.proj_field_len > MAX_PROOF_TERM_PROJ_FIELDS || field_spans.length > MAX_PROOF_TERM_PROJ_FIELDS || field_spans.length > MAX_PROOF_TERM_PROJ_FIELDS - arena.proj_field_len {
+        true -> ProofBuildResult { some: false, term_index: 0u16 },
+        false -> {
+            let start: u64 = arena.proj_field_len;
+            copy_spans(arena, field_spans, start, 0u64);
+            arena.proj_field_len = start + field_spans.length;
+            mutable entry: ProofTermEntry = zero_proof_term_entry();
+            entry.kind = |proof_terms|::PROOF_TERM_PROJECTION;
+            entry.type_id = type_id;
+            entry.position = formal_position;
+            entry.child_start = start as u16;
+            entry.child_len = field_spans.length as u16;
+            proof_arena_push_entry(arena, entry)
+        }
+    }
+
+    machine copy_spans(
+        arena: @mutable ProofTermArena,
+        source: @[ByteSliceSpan],
+        base: u64,
+        offset: u64
+    )
+        requires base <= MAX_PROOF_TERM_PROJ_FIELDS
+            && source.length <= MAX_PROOF_TERM_PROJ_FIELDS
+            && offset <= source.length
+            && base <= MAX_PROOF_TERM_PROJ_FIELDS - source.length
+        terminates by source.length - offset
+    {
+        match offset < source.length {
+            false -> done(),
+            true -> {
+                arena.proj_fields[base + offset] = source[offset];
+                copy_spans(arena, source, base, offset + 1u64)
+            }
+        }
+        machine done() {
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Byte-span comparison and hashing helpers
+// ---------------------------------------------------------------------------
+
+machine cmp_byte_spans(
+    left_arena: @ProofTermArena,
+    left_span: ByteSliceSpan,
+    right_arena: @ProofTermArena,
+    right_span: ByteSliceSpan
+) -> u8 {
+    let left_start: u64 = left_span.start as u64;
+    let left_len: u64 = left_span.len as u64;
+    let right_start: u64 = right_span.start as u64;
+    let right_len: u64 = right_span.len as u64;
+    let bounds_ok: bool = left_start <= left_arena.byte_len && left_len <= left_arena.byte_len - left_start && left_start + left_len <= MAX_PROOF_TERM_BYTES
+        && right_start <= right_arena.byte_len && right_len <= right_arena.byte_len - right_start && right_start + right_len <= MAX_PROOF_TERM_BYTES;
+    match bounds_ok {
+        false -> |expression_ops|::cmp_u64(left_len, right_len),
+        true -> {
+            let shared: u64 = match left_len <= right_len {
+                true -> left_len,
+                false -> right_len
+            };
+            match shared <= MAX_PROOF_TERM_BYTES && left_start <= MAX_PROOF_TERM_BYTES && right_start <= MAX_PROOF_TERM_BYTES && left_start <= MAX_PROOF_TERM_BYTES - shared
+                    && right_start <= MAX_PROOF_TERM_BYTES - shared {
+                false -> |expression_ops|::cmp_u64(left_len, right_len),
+                true -> scan(left_arena, left_start, right_arena, right_start, 0u64, shared, left_len, right_len)
+            }
+        }
+    }
+
+    machine scan(
+        left_arena: @ProofTermArena,
+        left_start: u64,
+        right_arena: @ProofTermArena,
+        right_start: u64,
+        offset: u64,
+        shared: u64,
+        left_len: u64,
+        right_len: u64
+    ) -> u8
+        requires shared <= MAX_PROOF_TERM_BYTES
+            && offset <= shared
+            && left_start <= MAX_PROOF_TERM_BYTES
+            && right_start <= MAX_PROOF_TERM_BYTES
+            && left_start <= MAX_PROOF_TERM_BYTES - shared
+            && right_start <= MAX_PROOF_TERM_BYTES - shared
+        terminates by shared - offset
+    {
+        match offset < shared {
+            false -> |expression_ops|::cmp_u64(left_len, right_len),
+            true -> {
+                let byte_ord: u8 = |expression_ops|::cmp_u64(left_arena.bytes[left_start + offset] as u64, right_arena.bytes[right_start + offset] as u64);
+                match byte_ord != |expression_ops|::EXPR_CMP_EQ {
+                    true -> byte_ord,
+                    false -> scan(left_arena, left_start, right_arena, right_start, offset + 1u64, shared, left_len, right_len)
+                }
+            }
+        }
+    }
+}
+
+machine hash_byte_span(
+    state: u64,
+    arena: @ProofTermArena,
+    span: ByteSliceSpan
+) -> u64 {
+    let start: u64 = span.start as u64;
+    let count: u64 = span.len as u64;
+    let after_len: u64 = |expression_ops|::hash_mix_u64(state, count);
+    match start <= arena.byte_len && count <= arena.byte_len - start && start + count <= MAX_PROOF_TERM_BYTES {
+        false -> after_len,
+        true -> scan(after_len, arena, start, start + count)
+    }
+
+    machine scan(
+        acc: u64,
+        arena: @ProofTermArena,
+        position: u64,
+        end: u64
+    ) -> u64
+        requires position <= end && end <= MAX_PROOF_TERM_BYTES
+        terminates by end - position
+    {
+        match position < end {
+            false -> acc,
+            true -> scan(|expression_ops|::hash_mix_u8(acc, arena.bytes[position]), arena, position + 1u64, end)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Full tree validation (`ProofTerm::validate_node` + `validate_iterative` 1:1)
+// ---------------------------------------------------------------------------
+
+public machine proof_term_arena_validate_entry(
+    arena: @ProofTermArena,
+    scalars: @|scalar_terms|::FullScalarArena,
+    entry_index: u64
+) -> u8
+    requires entry_index < MAX_PROOF_TERM_ENTRIES
+{
+    let entry: ProofTermEntry = arena.entries[entry_index];
+    match entry.kind {
+        0u8 ->
+            match entry.type_id.len == 0u16 || entry.evidence.len == 0u16 {
+                true -> |proof_terms|::PROOF_ERR_EMPTY_TYPE_IDENTITY,
+                false -> |proof_terms|::PROOF_OK
+            },
+        1u8 -> check_math_app(arena, scalars, entry),
+        2u8 -> check_array(arena, entry_index, entry),
+        3u8 -> check_construction(arena, entry_index, entry),
+        4u8 -> |proof_terms|::PROOF_OK,
+        5u8 -> |proof_terms|::PROOF_OK,
+        6u8 -> check_scalar(scalars, entry.scalar_node as u64),
+        7u8 -> check_projection(arena, entry),
+        _ -> |proof_terms|::PROOF_ERR_INVALID_KIND
+    }
+
+    machine check_scalar(
+        scalars: @|scalar_terms|::FullScalarArena,
+        scalar_idx: u64
+    ) -> u8 {
+        match scalar_idx < scalars.node_len && scalar_idx < |scalar_terms|::MAX_FULL_SCALAR_NODES {
+            false -> |proof_terms|::PROOF_ERR_INVALID_SCALAR,
+            true ->
+                match |scalar_terms|::validate_full_scalar_node(scalars, scalar_idx) == |scalar_terms|::SCALAR_OK {
+                    true -> |proof_terms|::PROOF_OK,
+                    false -> |proof_terms|::PROOF_ERR_INVALID_SCALAR
+                }
+        }
+    }
+
+    machine check_math_app(
+        arena: @ProofTermArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        entry: ProofTermEntry
+    ) -> u8 {
+        let start: u64 = entry.child_start as u64;
+        let count: u64 = entry.child_len as u64;
+        match entry.type_id.len == 0u16 || entry.evidence.len == 0u16 || count == 0u64 {
+            true -> |proof_terms|::PROOF_ERR_EMPTY_TYPE_IDENTITY,
+            false ->
+                match start <= arena.argument_len && count <= arena.argument_len - start && start + count <= MAX_PROOF_TERM_ARGS {
+                    false -> |proof_terms|::PROOF_ERR_INVALID_KIND,
+                    true -> scan_args(arena, scalars, start, start + count)
+                }
+        }
+    }
+
+    machine scan_args(
+        arena: @ProofTermArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        position: u64,
+        end: u64
+    ) -> u8
+        requires position <= end && end <= MAX_PROOF_TERM_ARGS
+        terminates by end - position
+    {
+        match position < end {
+            false -> |proof_terms|::PROOF_OK,
+            true -> {
+                let arg: MathArgumentEntry = arena.arguments[position];
+                match arg.kind == MATH_ARG_SCALAR {
+                    false -> scan_args(arena, scalars, position + 1u64, end),
+                    true ->
+                        match arg.type_id.len == 0u16 {
+                            true -> |proof_terms|::PROOF_ERR_EMPTY_TYPE_IDENTITY,
+                            false -> {
+                                let status: u8 = check_scalar(scalars, arg.scalar_node as u64);
+                                match status == |proof_terms|::PROOF_OK {
+                                    true -> scan_args(arena, scalars, position + 1u64, end),
+                                    false -> status
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_array(
+        arena: @ProofTermArena,
+        entry_index: u64,
+        entry: ProofTermEntry
+    ) -> u8 {
+        let start: u64 = entry.child_start as u64;
+        let count: u64 = entry.child_len as u64;
+        match entry.type_id.len == 0u16 {
+            true -> |proof_terms|::PROOF_ERR_EMPTY_TYPE_IDENTITY,
+            false ->
+                match start <= arena.element_len && count <= arena.element_len - start && start + count <= MAX_PROOF_TERM_CHILDREN {
+                    false -> |proof_terms|::PROOF_ERR_INVALID_KIND,
+                    true -> scan_elems(arena, start, start + count, entry_index)
+                }
+        }
+    }
+
+    machine scan_elems(
+        arena: @ProofTermArena,
+        position: u64,
+        end: u64,
+        entry_index: u64
+    ) -> u8
+        requires position <= end && end <= MAX_PROOF_TERM_CHILDREN
+        terminates by end - position
+    {
+        match position < end {
+            false -> |proof_terms|::PROOF_OK,
+            true ->
+                match (arena.elements[position] as u64) < entry_index {
+                    true -> scan_elems(arena, position + 1u64, end, entry_index),
+                    false -> |proof_terms|::PROOF_ERR_INVALID_KIND
+                }
+        }
+    }
+
+    machine check_construction(
+        arena: @ProofTermArena,
+        entry_index: u64,
+        entry: ProofTermEntry
+    ) -> u8 {
+        match entry.type_id.len == 0u16 {
+            true -> |proof_terms|::PROOF_ERR_EMPTY_TYPE_IDENTITY,
+            false ->
+                match entry.has_case_id && entry.case_id.len == 0u16 {
+                    true -> |proof_terms|::PROOF_ERR_EMPTY_CASE_IDENTITY,
+                    false -> {
+                        let start: u64 = entry.child_start as u64;
+                        let count: u64 = entry.child_len as u64;
+                        match start <= arena.field_len && count <= arena.field_len - start && start + count <= MAX_PROOF_TERM_FIELDS {
+                            false -> |proof_terms|::PROOF_ERR_INVALID_KIND,
+                            true -> scan_fields(arena, start, start + count, entry_index)
+                        }
+                    }
+                }
+        }
+    }
+
+    machine scan_fields(
+        arena: @ProofTermArena,
+        position: u64,
+        end: u64,
+        entry_index: u64
+    ) -> u8
+        requires position <= end && end <= MAX_PROOF_TERM_FIELDS
+        terminates by end - position
+    {
+        match position < end {
+            false -> |proof_terms|::PROOF_OK,
+            true ->
+                match arena.fields[position].field_id.len == 0u16 {
+                    true -> |proof_terms|::PROOF_ERR_EMPTY_FIELD_IDENTITY,
+                    false ->
+                        match (arena.fields[position].term_index as u64) < entry_index {
+                            true -> scan_fields(arena, position + 1u64, end, entry_index),
+                            false -> |proof_terms|::PROOF_ERR_INVALID_KIND
+                        }
+                }
+        }
+    }
+
+    machine check_projection(
+        arena: @ProofTermArena,
+        entry: ProofTermEntry
+    ) -> u8 {
+        let start: u64 = entry.child_start as u64;
+        let count: u64 = entry.child_len as u64;
+        match entry.type_id.len == 0u16 || count == 0u64 {
+            true -> |proof_terms|::PROOF_ERR_EMPTY_TYPE_IDENTITY,
+            false ->
+                match start <= arena.proj_field_len && count <= arena.proj_field_len - start && start + count <= MAX_PROOF_TERM_PROJ_FIELDS {
+                    false -> |proof_terms|::PROOF_ERR_INVALID_KIND,
+                    true -> scan_proj_fields(arena, start, start + count)
+                }
+        }
+    }
+
+    machine scan_proj_fields(
+        arena: @ProofTermArena,
+        position: u64,
+        end: u64
+    ) -> u8
+        requires position <= end && end <= MAX_PROOF_TERM_PROJ_FIELDS
+        terminates by end - position
+    {
+        match position < end {
+            false -> |proof_terms|::PROOF_OK,
+            true ->
+                match arena.proj_fields[position].len == 0u16 {
+                    true -> |proof_terms|::PROOF_ERR_EMPTY_TYPE_IDENTITY,
+                    false -> scan_proj_fields(arena, position + 1u64, end)
+                }
+        }
+    }
+}
+
+public machine proof_term_arena_validate(
+    arena: @ProofTermArena,
+    scalars: @|scalar_terms|::FullScalarArena,
+    limit: u64
+) -> u8 {
+    match limit > arena.entry_len || limit > MAX_PROOF_TERM_ENTRIES {
+        true -> |proof_terms|::PROOF_ERR_INVALID_KIND,
+        false -> scan(arena, scalars, 0u64, limit)
+    }
+
+    machine scan(
+        arena: @ProofTermArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        entry_index: u64,
+        limit: u64
+    ) -> u8
+        requires entry_index <= limit && limit <= MAX_PROOF_TERM_ENTRIES
+        terminates by limit - entry_index
+    {
+        match entry_index < limit {
+            false -> |proof_terms|::PROOF_OK,
+            true -> {
+                let status: u8 = proof_term_arena_validate_entry(arena, scalars, entry_index);
+                match status == |proof_terms|::PROOF_OK {
+                    true -> scan(arena, scalars, entry_index + 1u64, limit),
+                    false -> status
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Occurrence-order ValueId traversal (`ProofTerm::visit_value_ids` 1:1)
+// ---------------------------------------------------------------------------
+
+machine push_proof_idx(
+    scratch: @mutable ProofWorkScratch,
+    stack_len: u64,
+    term_index: u16
+) -> u64
+    ensures result <= MAX_PROOF_WORK_STACK
+{
+    match stack_len < MAX_PROOF_WORK_STACK {
+        true -> {
+            scratch.index_stack[stack_len] = term_index;
+            stack_len + 1u64
+        },
+        false -> MAX_PROOF_WORK_STACK
+    }
+}
+
+// Visits every ValueId referenced by `root_term` in `arena` (using `scalars`
+// for embedded scalar terms and mathematical-application arguments).
+// Returns the number of ValueIds collected into `scratch.visited_values`.
+public machine proof_term_arena_visit_value_ids(
+    arena: @ProofTermArena,
+    props_dummy: @|value_ids|::FullPropArena,
+    maths_dummy: @|scalar_terms|::MathArena,
+    scalars: @|scalar_terms|::FullScalarArena,
+    root_term: u16,
+    scratch: @mutable ProofWorkScratch
+) -> u64 {
+    scratch.visited_value_len = 0u64;
+    scratch.index_stack[0u64] = root_term;
+    walk_loop(arena, props_dummy, maths_dummy, scalars, scratch, 1u64, MAX_PROOF_WORK_STEPS)
+
+    machine append_scalar_values(
+        props_dummy: @|value_ids|::FullPropArena,
+        maths_dummy: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        scalar_node: u16,
+        scratch: @mutable ProofWorkScratch
+    ) {
+        let walked: |value_ids|::WalkResult = |value_ids|::scalar_visit_terms(props_dummy, maths_dummy, scalars, scalar_node, @mutable scratch.walk_scratch);
+        let limit: u64 = match walked.visited_value_count <= |value_ids|::MAX_VALUE_ID_ENTRIES {
+            true -> walked.visited_value_count,
+            false -> |value_ids|::MAX_VALUE_ID_ENTRIES
+        };
+        copy_vals(scratch, 0u64, limit)
+    }
+
+    machine copy_vals(
+        scratch: @mutable ProofWorkScratch,
+        offset: u64,
+        limit: u64
+    )
+        requires offset <= limit && limit <= |value_ids|::MAX_VALUE_ID_ENTRIES
+        terminates by limit - offset
+    {
+        match offset < limit {
+            false -> done(),
+            true -> {
+                match scratch.visited_value_len < |value_ids|::MAX_VALUE_ID_ENTRIES {
+                    true -> {
+                        let slot: u64 = scratch.visited_value_len;
+                        scratch.visited_values[slot] = scratch.walk_scratch.visited_values[offset];
+                        scratch.visited_value_len = slot + 1u64;
+                    },
+                    false -> {}
+                };
+                copy_vals(scratch, offset + 1u64, limit)
+            }
+        }
+        machine done() {
+        }
+    }
+
+    machine walk_loop(
+        arena: @ProofTermArena,
+        props_dummy: @|value_ids|::FullPropArena,
+        maths_dummy: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        scratch: @mutable ProofWorkScratch,
+        stack_len: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires stack_len <= MAX_PROOF_WORK_STACK
+        terminates by remaining_steps
+    {
+        match remaining_steps == 0u64 || stack_len == 0u64 {
+            true -> scratch.visited_value_len,
+            false -> {
+                let top_index: u64 = stack_len - 1u64;
+                let entry_idx: u64 = scratch.index_stack[top_index] as u64;
+                match entry_idx >= arena.entry_len || entry_idx >= MAX_PROOF_TERM_ENTRIES {
+                    true -> walk_loop(arena, props_dummy, maths_dummy, scalars, scratch, top_index, remaining_steps - 1u64),
+                    false -> step_entry(arena, props_dummy, maths_dummy, scalars, entry_idx, scratch, top_index, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+
+    machine step_entry(
+        arena: @ProofTermArena,
+        props_dummy: @|value_ids|::FullPropArena,
+        maths_dummy: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        entry_idx: u64,
+        scratch: @mutable ProofWorkScratch,
+        stack_len: u64,
+        next_steps: u64
+    ) -> u64
+        requires entry_idx < MAX_PROOF_TERM_ENTRIES && stack_len < MAX_PROOF_WORK_STACK
+    {
+        let entry: ProofTermEntry = arena.entries[entry_idx];
+        match entry.kind {
+            6u8 -> {
+                append_scalar_values(props_dummy, maths_dummy, scalars, entry.scalar_node, scratch);
+                walk_loop(arena, props_dummy, maths_dummy, scalars, scratch, stack_len, next_steps)
+            },
+            1u8 -> {
+                visit_math_args(arena, props_dummy, maths_dummy, scalars, entry.child_start as u64, entry.child_len as u64, scratch);
+                walk_loop(arena, props_dummy, maths_dummy, scalars, scratch, stack_len, next_steps)
+            },
+            2u8 -> {
+                let next_len: u64 = push_elems_rev(arena, entry.child_start as u64, entry.child_len as u64, scratch, stack_len);
+                walk_loop(arena, props_dummy, maths_dummy, scalars, scratch, next_len, next_steps)
+            },
+            3u8 -> {
+                let next_len: u64 = push_fields_rev(arena, entry.child_start as u64, entry.child_len as u64, scratch, stack_len);
+                walk_loop(arena, props_dummy, maths_dummy, scalars, scratch, next_len, next_steps)
+            },
+            _ -> walk_loop(arena, props_dummy, maths_dummy, scalars, scratch, stack_len, next_steps)
+        }
+    }
+
+    machine visit_math_args(
+        arena: @ProofTermArena,
+        props_dummy: @|value_ids|::FullPropArena,
+        maths_dummy: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        start: u64,
+        count: u64,
+        scratch: @mutable ProofWorkScratch
+    ) {
+        match start <= arena.argument_len && count <= arena.argument_len - start && start + count <= MAX_PROOF_TERM_ARGS {
+            false -> done(),
+            true -> scan_args(arena, props_dummy, maths_dummy, scalars, start, start + count, scratch)
+        }
+        machine done() {
+        }
+    }
+
+    machine scan_args(
+        arena: @ProofTermArena,
+        props_dummy: @|value_ids|::FullPropArena,
+        maths_dummy: @|scalar_terms|::MathArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        position: u64,
+        end: u64,
+        scratch: @mutable ProofWorkScratch
+    )
+        requires position <= end && end <= MAX_PROOF_TERM_ARGS
+        terminates by end - position
+    {
+        match position < end {
+            false -> done(),
+            true -> {
+                let arg: MathArgumentEntry = arena.arguments[position];
+                match arg.kind == MATH_ARG_SCALAR {
+                    true -> append_scalar_values(props_dummy, maths_dummy, scalars, arg.scalar_node, scratch),
+                    false -> {}
+                };
+                scan_args(arena, props_dummy, maths_dummy, scalars, position + 1u64, end, scratch)
+            }
+        }
+        machine done() {
+        }
+    }
+
+    machine push_elems_rev(
+        arena: @ProofTermArena,
+        start: u64,
+        remaining: u64,
+        scratch: @mutable ProofWorkScratch,
+        stack_len: u64
+    ) -> u64
+        requires stack_len <= MAX_PROOF_WORK_STACK
+        ensures result <= MAX_PROOF_WORK_STACK
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> stack_len,
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                match start < MAX_PROOF_TERM_CHILDREN && offset < MAX_PROOF_TERM_CHILDREN {
+                    false -> stack_len,
+                    true -> {
+                        let pos: u64 = start + offset;
+                        match pos < MAX_PROOF_TERM_CHILDREN {
+                            false -> stack_len,
+                            true -> {
+                                let next_len: u64 = push_proof_idx(scratch, stack_len, arena.elements[pos]);
+                                push_elems_rev(arena, start, offset, scratch, next_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_fields_rev(
+        arena: @ProofTermArena,
+        start: u64,
+        remaining: u64,
+        scratch: @mutable ProofWorkScratch,
+        stack_len: u64
+    ) -> u64
+        requires stack_len <= MAX_PROOF_WORK_STACK
+        ensures result <= MAX_PROOF_WORK_STACK
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> stack_len,
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                match start < MAX_PROOF_TERM_FIELDS && offset < MAX_PROOF_TERM_FIELDS {
+                    false -> stack_len,
+                    true -> {
+                        let pos: u64 = start + offset;
+                        match pos < MAX_PROOF_TERM_FIELDS {
+                            false -> stack_len,
+                            true -> {
+                                let next_len: u64 = push_proof_idx(scratch, stack_len, arena.fields[pos].term_index);
+                                push_fields_rev(arena, start, offset, scratch, next_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Iterative ProofTerm total ordering (`Ord`), equality (`Eq`), and hashing
+// ---------------------------------------------------------------------------
+
+machine push_proof_step(
+    scratch: @mutable ProofWorkScratch,
+    stack_len: u64,
+    step: ProofWorkStep
+) -> u64
+    ensures result <= MAX_PROOF_WORK_STACK
+{
+    match stack_len < MAX_PROOF_WORK_STACK {
+        true -> {
+            scratch.steps[stack_len] = step;
+            stack_len + 1u64
+        },
+        false -> MAX_PROOF_WORK_STACK
+    }
+}
+
+// Mirrors `cmp_proof_term_iterative` in `proof_terms.rs` 1:1.
+public machine proof_term_arena_cmp(
+    left_arena: @ProofTermArena,
+    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_root: u16,
+    right_arena: @ProofTermArena,
+    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_root: u16,
+    scratch: @mutable ProofWorkScratch
+) -> u8 {
+    scratch.steps[0u64] = ProofWorkStep {
+        kind: PROOF_CMP_STEP_TERM,
+        order: |expression_ops|::EXPR_CMP_EQ,
+        left_index: left_root,
+        right_index: right_root
+    };
+    loop_cmp(left_arena, left_scalars, right_arena, right_scalars, scratch, 1u64, MAX_PROOF_WORK_STEPS)
+
+    machine loop_cmp(
+        left_arena: @ProofTermArena,
+        left_scalars: @|scalar_terms|::FullScalarArena,
+        right_arena: @ProofTermArena,
+        right_scalars: @|scalar_terms|::FullScalarArena,
+        scratch: @mutable ProofWorkScratch,
+        stack_len: u64,
+        remaining_steps: u64
+    ) -> u8
+        requires stack_len <= MAX_PROOF_WORK_STACK
+        terminates by remaining_steps
+    {
+        match remaining_steps == 0u64 || stack_len == 0u64 {
+            true -> |expression_ops|::EXPR_CMP_EQ,
+            false -> {
+                let top_index: u64 = stack_len - 1u64;
+                let step: ProofWorkStep = scratch.steps[top_index];
+                match step.kind == PROOF_CMP_STEP_ORDER {
+                    true ->
+                        match step.order != |expression_ops|::EXPR_CMP_EQ {
+                            true -> step.order,
+                            false -> loop_cmp(left_arena, left_scalars, right_arena, right_scalars, scratch, top_index, remaining_steps - 1u64)
+                        },
+                    false -> {
+                        let left_idx: u64 = step.left_index as u64;
+                        let right_idx: u64 = step.right_index as u64;
+                        match left_idx >= left_arena.entry_len || left_idx >= MAX_PROOF_TERM_ENTRIES || right_idx >= right_arena.entry_len || right_idx >= MAX_PROOF_TERM_ENTRIES {
+                            true -> |expression_ops|::cmp_u64(left_idx, right_idx),
+                            false ->
+                                step_pair(left_arena, left_scalars, left_idx, right_arena, right_scalars, right_idx, scratch, top_index, remaining_steps - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_pair(
+        left_arena: @ProofTermArena,
+        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_idx: u64,
+        right_arena: @ProofTermArena,
+        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_idx: u64,
+        scratch: @mutable ProofWorkScratch,
+        stack_len: u64,
+        next_steps: u64
+    ) -> u8
+        requires left_idx < MAX_PROOF_TERM_ENTRIES && right_idx < MAX_PROOF_TERM_ENTRIES && stack_len < MAX_PROOF_WORK_STACK
+    {
+        let left_entry: ProofTermEntry = left_arena.entries[left_idx];
+        let right_entry: ProofTermEntry = right_arena.entries[right_idx];
+        let rank_ord: u8 = |expression_ops|::cmp_u64(
+            |proof_terms|::proof_term_rank(left_entry.kind) as u64,
+            |proof_terms|::proof_term_rank(right_entry.kind) as u64
+        );
+        match rank_ord != |expression_ops|::EXPR_CMP_EQ {
+            true -> rank_ord,
+            false ->
+                match left_entry.kind {
+                    0u8 -> {
+                        let ty_ord: u8 = cmp_byte_spans(left_arena, left_entry.type_id, right_arena, right_entry.type_id);
+                        let ord: u8 = match ty_ord != |expression_ops|::EXPR_CMP_EQ {
+                            true -> ty_ord,
+                            false -> cmp_byte_spans(left_arena, left_entry.evidence, right_arena, right_entry.evidence)
+                        };
+                        match ord != |expression_ops|::EXPR_CMP_EQ {
+                            true -> ord,
+                            false -> loop_cmp(left_arena, left_scalars, right_arena, right_scalars, scratch, stack_len, next_steps)
+                        }
+                    },
+                    1u8 -> {
+                        let ord: u8 = cmp_math_app(left_arena, left_scalars, left_entry, right_arena, right_scalars, right_entry, scratch);
+                        match ord != |expression_ops|::EXPR_CMP_EQ {
+                            true -> ord,
+                            false -> loop_cmp(left_arena, left_scalars, right_arena, right_scalars, scratch, stack_len, next_steps)
+                        }
+                    },
+                    2u8 -> {
+                        let ty_ord: u8 = cmp_byte_spans(left_arena, left_entry.type_id, right_arena, right_entry.type_id);
+                        match ty_ord != |expression_ops|::EXPR_CMP_EQ {
+                            true -> ty_ord,
+                            false -> {
+                                let left_len: u64 = left_entry.child_len as u64;
+                                let right_len: u64 = right_entry.child_len as u64;
+                                let after_len: u64 = push_proof_step(
+                                    scratch,
+                                    stack_len,
+                                    ProofWorkStep {
+                                        kind: PROOF_CMP_STEP_ORDER,
+                                        order: |expression_ops|::cmp_u64(left_len, right_len),
+                                        left_index: 0u16,
+                                        right_index: 0u16
+                                    }
+                                );
+                                let shared: u64 = match left_len <= right_len {
+                                    true -> left_len,
+                                    false -> right_len
+                                };
+                                let next_len: u64 = push_elem_pairs_rev(
+                                    left_arena,
+                                    left_entry.child_start as u64,
+                                    right_arena,
+                                    right_entry.child_start as u64,
+                                    shared,
+                                    scratch,
+                                    after_len
+                                );
+                                loop_cmp(left_arena, left_scalars, right_arena, right_scalars, scratch, next_len, next_steps)
+                            }
+                        }
+                    },
+                    3u8 -> cmp_construction(left_arena, left_scalars, left_entry, right_arena, right_scalars, right_entry, scratch, stack_len, next_steps),
+                    4u8 -> {
+                        let ord: u8 = |expression_ops|::cmp_u64(left_entry.position as u64, right_entry.position as u64);
+                        match ord != |expression_ops|::EXPR_CMP_EQ {
+                            true -> ord,
+                            false -> loop_cmp(left_arena, left_scalars, right_arena, right_scalars, scratch, stack_len, next_steps)
+                        }
+                    },
+                    5u8 -> {
+                        let ord: u8 = |expression_ops|::cmp_u64(left_entry.position as u64, right_entry.position as u64);
+                        match ord != |expression_ops|::EXPR_CMP_EQ {
+                            true -> ord,
+                            false -> loop_cmp(left_arena, left_scalars, right_arena, right_scalars, scratch, stack_len, next_steps)
+                        }
+                    },
+                    6u8 -> {
+                        let ord: u8 = |expression_ops|::scalar_term_cmp(
+                            left_scalars,
+                            left_entry.scalar_node,
+                            right_scalars,
+                            right_entry.scalar_node,
+                            @mutable scratch.expr_scratch
+                        );
+                        match ord != |expression_ops|::EXPR_CMP_EQ {
+                            true -> ord,
+                            false -> loop_cmp(left_arena, left_scalars, right_arena, right_scalars, scratch, stack_len, next_steps)
+                        }
+                    },
+                    _ -> {
+                        let ord: u8 = cmp_projection(left_arena, left_entry, right_arena, right_entry);
+                        match ord != |expression_ops|::EXPR_CMP_EQ {
+                            true -> ord,
+                            false -> loop_cmp(left_arena, left_scalars, right_arena, right_scalars, scratch, stack_len, next_steps)
+                        }
+                    }
+                }
+        }
+    }
+
+    machine cmp_construction(
+        left_arena: @ProofTermArena,
+        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_entry: ProofTermEntry,
+        right_arena: @ProofTermArena,
+        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_entry: ProofTermEntry,
+        scratch: @mutable ProofWorkScratch,
+        stack_len: u64,
+        next_steps: u64
+    ) -> u8
+        requires stack_len < MAX_PROOF_WORK_STACK
+    {
+        let ty_ord: u8 = cmp_byte_spans(left_arena, left_entry.type_id, right_arena, right_entry.type_id);
+        match ty_ord != |expression_ops|::EXPR_CMP_EQ {
+            true -> ty_ord,
+            false -> {
+                let has_case_ord: u8 = |expression_ops|::cmp_bool(left_entry.has_case_id, right_entry.has_case_id);
+                let case_ord: u8 = match has_case_ord != |expression_ops|::EXPR_CMP_EQ {
+                    true -> has_case_ord,
+                    false ->
+                        match left_entry.has_case_id {
+                            true -> cmp_byte_spans(left_arena, left_entry.case_id, right_arena, right_entry.case_id),
+                            false -> |expression_ops|::EXPR_CMP_EQ
+                        }
+                };
+                match case_ord != |expression_ops|::EXPR_CMP_EQ {
+                    true -> case_ord,
+                    false -> {
+                        let left_len: u64 = left_entry.child_len as u64;
+                        let right_len: u64 = right_entry.child_len as u64;
+                        let after_len: u64 = push_proof_step(
+                            scratch,
+                            stack_len,
+                            ProofWorkStep {
+                                kind: PROOF_CMP_STEP_ORDER,
+                                order: |expression_ops|::cmp_u64(left_len, right_len),
+                                left_index: 0u16,
+                                right_index: 0u16
+                            }
+                        );
+                        let shared: u64 = match left_len <= right_len {
+                            true -> left_len,
+                            false -> right_len
+                        };
+                        let next_len: u64 = push_field_pairs_rev(
+                            left_arena,
+                            left_entry.child_start as u64,
+                            right_arena,
+                            right_entry.child_start as u64,
+                            shared,
+                            scratch,
+                            after_len
+                        );
+                        loop_cmp(left_arena, left_scalars, right_arena, right_scalars, scratch, next_len, next_steps)
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_elem_pairs_rev(
+        left_arena: @ProofTermArena,
+        left_start: u64,
+        right_arena: @ProofTermArena,
+        right_start: u64,
+        remaining: u64,
+        scratch: @mutable ProofWorkScratch,
+        stack_len: u64
+    ) -> u64
+        requires stack_len <= MAX_PROOF_WORK_STACK
+        ensures result <= MAX_PROOF_WORK_STACK
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> stack_len,
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                match left_start < MAX_PROOF_TERM_CHILDREN && right_start < MAX_PROOF_TERM_CHILDREN && offset < MAX_PROOF_TERM_CHILDREN {
+                    false -> stack_len,
+                    true -> {
+                        let left_pos: u64 = left_start + offset;
+                        let right_pos: u64 = right_start + offset;
+                        match left_pos < MAX_PROOF_TERM_CHILDREN && right_pos < MAX_PROOF_TERM_CHILDREN {
+                            false -> stack_len,
+                            true -> {
+                                let next_len: u64 = push_proof_step(
+                                    scratch,
+                                    stack_len,
+                                    ProofWorkStep {
+                                        kind: PROOF_CMP_STEP_TERM,
+                                        order: |expression_ops|::EXPR_CMP_EQ,
+                                        left_index: left_arena.elements[left_pos],
+                                        right_index: right_arena.elements[right_pos]
+                                    }
+                                );
+                                push_elem_pairs_rev(left_arena, left_start, right_arena, right_start, offset, scratch, next_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_field_pairs_rev(
+        left_arena: @ProofTermArena,
+        left_start: u64,
+        right_arena: @ProofTermArena,
+        right_start: u64,
+        remaining: u64,
+        scratch: @mutable ProofWorkScratch,
+        stack_len: u64
+    ) -> u64
+        requires stack_len <= MAX_PROOF_WORK_STACK
+        ensures result <= MAX_PROOF_WORK_STACK
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> stack_len,
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                match left_start < MAX_PROOF_TERM_FIELDS && right_start < MAX_PROOF_TERM_FIELDS && offset < MAX_PROOF_TERM_FIELDS {
+                    false -> stack_len,
+                    true -> {
+                        let left_pos: u64 = left_start + offset;
+                        let right_pos: u64 = right_start + offset;
+                        match left_pos < MAX_PROOF_TERM_FIELDS && right_pos < MAX_PROOF_TERM_FIELDS {
+                            false -> stack_len,
+                            true -> {
+                                let left_field: ProofTermFieldEntry = left_arena.fields[left_pos];
+                                let right_field: ProofTermFieldEntry = right_arena.fields[right_pos];
+                                let after_term: u64 = push_proof_step(
+                                    scratch,
+                                    stack_len,
+                                    ProofWorkStep {
+                                        kind: PROOF_CMP_STEP_TERM,
+                                        order: |expression_ops|::EXPR_CMP_EQ,
+                                        left_index: left_field.term_index,
+                                        right_index: right_field.term_index
+                                    }
+                                );
+                                let after_name: u64 = push_proof_step(
+                                    scratch,
+                                    after_term,
+                                    ProofWorkStep {
+                                        kind: PROOF_CMP_STEP_ORDER,
+                                        order: cmp_byte_spans(left_arena, left_field.field_id, right_arena, right_field.field_id),
+                                        left_index: 0u16,
+                                        right_index: 0u16
+                                    }
+                                );
+                                push_field_pairs_rev(left_arena, left_start, right_arena, right_start, offset, scratch, after_name)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine cmp_math_app(
+        left_arena: @ProofTermArena,
+        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_entry: ProofTermEntry,
+        right_arena: @ProofTermArena,
+        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_entry: ProofTermEntry,
+        scratch: @mutable ProofWorkScratch
+    ) -> u8 {
+        let ty_ord: u8 = cmp_byte_spans(left_arena, left_entry.type_id, right_arena, right_entry.type_id);
+        match ty_ord != |expression_ops|::EXPR_CMP_EQ {
+            true -> ty_ord,
+            false -> {
+                let ev_ord: u8 = cmp_byte_spans(left_arena, left_entry.evidence, right_arena, right_entry.evidence);
+                match ev_ord != |expression_ops|::EXPR_CMP_EQ {
+                    true -> ev_ord,
+                    false -> {
+                        let args_ord: u8 = cmp_math_arg_lists(
+                            left_arena,
+                            left_scalars,
+                            left_entry.child_start as u64,
+                            left_entry.child_len as u64,
+                            right_arena,
+                            right_scalars,
+                            right_entry.child_start as u64,
+                            right_entry.child_len as u64,
+                            scratch
+                        );
+                        match args_ord != |expression_ops|::EXPR_CMP_EQ {
+                            true -> args_ord,
+                            false -> |expression_ops|::cmp_u64(left_entry.formal_scope as u64, right_entry.formal_scope as u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine cmp_math_arg_lists(
+        left_arena: @ProofTermArena,
+        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_start: u64,
+        left_len: u64,
+        right_arena: @ProofTermArena,
+        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_start: u64,
+        right_len: u64,
+        scratch: @mutable ProofWorkScratch
+    ) -> u8 {
+        let bounds_ok: bool = left_start <= left_arena.argument_len && left_len <= left_arena.argument_len - left_start && left_start + left_len <= MAX_PROOF_TERM_ARGS
+            && right_start <= right_arena.argument_len && right_len <= right_arena.argument_len - right_start && right_start + right_len <= MAX_PROOF_TERM_ARGS;
+        match bounds_ok {
+            false -> |expression_ops|::cmp_u64(left_len, right_len),
+            true -> {
+                let shared: u64 = match left_len <= right_len {
+                    true -> left_len,
+                    false -> right_len
+                };
+                match shared <= MAX_PROOF_TERM_ARGS && left_start <= MAX_PROOF_TERM_ARGS && right_start <= MAX_PROOF_TERM_ARGS && left_start <= MAX_PROOF_TERM_ARGS - shared
+                        && right_start <= MAX_PROOF_TERM_ARGS - shared {
+                    false -> |expression_ops|::cmp_u64(left_len, right_len),
+                    true -> scan_args(left_arena, left_scalars, left_start, right_arena, right_scalars, right_start, 0u64, shared, left_len, right_len, scratch)
+                }
+            }
+        }
+    }
+
+    machine scan_args(
+        left_arena: @ProofTermArena,
+        left_scalars: @|scalar_terms|::FullScalarArena,
+        left_start: u64,
+        right_arena: @ProofTermArena,
+        right_scalars: @|scalar_terms|::FullScalarArena,
+        right_start: u64,
+        offset: u64,
+        shared: u64,
+        left_len: u64,
+        right_len: u64,
+        scratch: @mutable ProofWorkScratch
+    ) -> u8
+        requires offset <= shared
+            && shared <= MAX_PROOF_TERM_ARGS
+            && left_start <= MAX_PROOF_TERM_ARGS
+            && right_start <= MAX_PROOF_TERM_ARGS
+            && left_start <= MAX_PROOF_TERM_ARGS - shared
+            && right_start <= MAX_PROOF_TERM_ARGS - shared
+        terminates by shared - offset
+    {
+        match offset < shared {
+            false -> |expression_ops|::cmp_u64(left_len, right_len),
+            true -> {
+                let left_arg: MathArgumentEntry = left_arena.arguments[left_start + offset];
+                let right_arg: MathArgumentEntry = right_arena.arguments[right_start + offset];
+                let kind_ord: u8 = |expression_ops|::cmp_u64(left_arg.kind as u64, right_arg.kind as u64);
+                let arg_ord: u8 = match kind_ord != |expression_ops|::EXPR_CMP_EQ {
+                    true -> kind_ord,
+                    false ->
+                        match left_arg.kind == MATH_ARG_FORMAL {
+                            true -> |expression_ops|::cmp_u64(left_arg.formal_position as u64, right_arg.formal_position as u64),
+                            false -> {
+                                let ty_ord: u8 = cmp_byte_spans(left_arena, left_arg.type_id, right_arena, right_arg.type_id);
+                                match ty_ord != |expression_ops|::EXPR_CMP_EQ {
+                                    true -> ty_ord,
+                                    false ->
+                                        |expression_ops|::scalar_term_cmp(
+                                            left_scalars,
+                                            left_arg.scalar_node,
+                                            right_scalars,
+                                            right_arg.scalar_node,
+                                            @mutable scratch.expr_scratch
+                                        )
+                                }
+                            }
+                        }
+                };
+                match arg_ord != |expression_ops|::EXPR_CMP_EQ {
+                    true -> arg_ord,
+                    false ->
+                        scan_args(
+                            left_arena,
+                            left_scalars,
+                            left_start,
+                            right_arena,
+                            right_scalars,
+                            right_start,
+                            offset + 1u64,
+                            shared,
+                            left_len,
+                            right_len,
+                            scratch
+                        )
+                }
+            }
+        }
+    }
+
+    machine cmp_projection(
+        left_arena: @ProofTermArena,
+        left_entry: ProofTermEntry,
+        right_arena: @ProofTermArena,
+        right_entry: ProofTermEntry
+    ) -> u8 {
+        let ty_ord: u8 = cmp_byte_spans(left_arena, left_entry.type_id, right_arena, right_entry.type_id);
+        match ty_ord != |expression_ops|::EXPR_CMP_EQ {
+            true -> ty_ord,
+            false -> {
+                let pos_ord: u8 = |expression_ops|::cmp_u64(left_entry.position as u64, right_entry.position as u64);
+                match pos_ord != |expression_ops|::EXPR_CMP_EQ {
+                    true -> pos_ord,
+                    false ->
+                        cmp_proj_field_lists(
+                            left_arena,
+                            left_entry.child_start as u64,
+                            left_entry.child_len as u64,
+                            right_arena,
+                            right_entry.child_start as u64,
+                            right_entry.child_len as u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine cmp_proj_field_lists(
+        left_arena: @ProofTermArena,
+        left_start: u64,
+        left_len: u64,
+        right_arena: @ProofTermArena,
+        right_start: u64,
+        right_len: u64
+    ) -> u8 {
+        let bounds_ok: bool = left_start <= left_arena.proj_field_len && left_len <= left_arena.proj_field_len - left_start && left_start + left_len <= MAX_PROOF_TERM_PROJ_FIELDS
+            && right_start <= right_arena.proj_field_len && right_len <= right_arena.proj_field_len - right_start && right_start + right_len <= MAX_PROOF_TERM_PROJ_FIELDS;
+        match bounds_ok {
+            false -> |expression_ops|::cmp_u64(left_len, right_len),
+            true -> {
+                let shared: u64 = match left_len <= right_len {
+                    true -> left_len,
+                    false -> right_len
+                };
+                match shared <= MAX_PROOF_TERM_PROJ_FIELDS && left_start <= MAX_PROOF_TERM_PROJ_FIELDS && right_start <= MAX_PROOF_TERM_PROJ_FIELDS
+                        && left_start <= MAX_PROOF_TERM_PROJ_FIELDS - shared && right_start <= MAX_PROOF_TERM_PROJ_FIELDS - shared {
+                    false -> |expression_ops|::cmp_u64(left_len, right_len),
+                    true -> scan_proj(left_arena, left_start, right_arena, right_start, 0u64, shared, left_len, right_len)
+                }
+            }
+        }
+    }
+
+    machine scan_proj(
+        left_arena: @ProofTermArena,
+        left_start: u64,
+        right_arena: @ProofTermArena,
+        right_start: u64,
+        offset: u64,
+        shared: u64,
+        left_len: u64,
+        right_len: u64
+    ) -> u8
+        requires offset <= shared
+            && shared <= MAX_PROOF_TERM_PROJ_FIELDS
+            && left_start <= MAX_PROOF_TERM_PROJ_FIELDS
+            && right_start <= MAX_PROOF_TERM_PROJ_FIELDS
+            && left_start <= MAX_PROOF_TERM_PROJ_FIELDS - shared
+            && right_start <= MAX_PROOF_TERM_PROJ_FIELDS - shared
+        terminates by shared - offset
+    {
+        match offset < shared {
+            false -> |expression_ops|::cmp_u64(left_len, right_len),
+            true -> {
+                let span_ord: u8 = cmp_byte_spans(
+                    left_arena,
+                    left_arena.proj_fields[left_start + offset],
+                    right_arena,
+                    right_arena.proj_fields[right_start + offset]
+                );
+                match span_ord != |expression_ops|::EXPR_CMP_EQ {
+                    true -> span_ord,
+                    false -> scan_proj(left_arena, left_start, right_arena, right_start, offset + 1u64, shared, left_len, right_len)
+                }
+            }
+        }
+    }
+}
+
+public machine proof_term_arena_eq(
+    left_arena: @ProofTermArena,
+    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_root: u16,
+    right_arena: @ProofTermArena,
+    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_root: u16,
+    scratch: @mutable ProofWorkScratch
+) -> bool {
+    proof_term_arena_cmp(left_arena, left_scalars, left_root, right_arena, right_scalars, right_root, scratch) == |expression_ops|::EXPR_CMP_EQ
+}
+
+// Mirrors `hash_proof_term_iterative` in `proof_terms.rs` 1:1.
+public machine proof_term_arena_hash(
+    arena: @ProofTermArena,
+    scalars: @|scalar_terms|::FullScalarArena,
+    root: u16,
+    scratch: @mutable ProofWorkScratch
+) -> u64 {
+    scratch.index_stack[0u64] = root;
+    loop_hash(|expression_ops|::HASH_OFFSET_BASIS, arena, scalars, scratch, 1u64, MAX_PROOF_WORK_STEPS)
+
+    machine loop_hash(
+        state: u64,
+        arena: @ProofTermArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        scratch: @mutable ProofWorkScratch,
+        stack_len: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires stack_len <= MAX_PROOF_WORK_STACK
+        terminates by remaining_steps
+    {
+        match remaining_steps == 0u64 || stack_len == 0u64 {
+            true -> state,
+            false -> {
+                let top_index: u64 = stack_len - 1u64;
+                let entry_idx: u64 = scratch.index_stack[top_index] as u64;
+                match entry_idx >= arena.entry_len || entry_idx >= MAX_PROOF_TERM_ENTRIES {
+                    true -> loop_hash(|expression_ops|::hash_mix_u8(state, 255u8), arena, scalars, scratch, top_index, remaining_steps - 1u64),
+                    false -> hash_entry(state, arena, scalars, entry_idx, scratch, top_index, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+
+    machine hash_entry(
+        state: u64,
+        arena: @ProofTermArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        entry_idx: u64,
+        scratch: @mutable ProofWorkScratch,
+        stack_len: u64,
+        next_steps: u64
+    ) -> u64
+        requires entry_idx < MAX_PROOF_TERM_ENTRIES && stack_len < MAX_PROOF_WORK_STACK
+    {
+        let entry: ProofTermEntry = arena.entries[entry_idx];
+        let with_kind: u64 = |expression_ops|::hash_mix_u8(state, entry.kind);
+        match entry.kind {
+            0u8 -> {
+                let next_state: u64 = hash_byte_span(hash_byte_span(with_kind, arena, entry.type_id), arena, entry.evidence);
+                loop_hash(next_state, arena, scalars, scratch, stack_len, next_steps)
+            },
+            1u8 -> {
+                let with_ev: u64 = hash_byte_span(hash_byte_span(with_kind, arena, entry.type_id), arena, entry.evidence);
+                let with_args: u64 = hash_math_args(with_ev, arena, scalars, entry.child_start as u64, entry.child_len as u64, scratch);
+                let next_state: u64 = |expression_ops|::hash_mix_u8(with_args, entry.formal_scope);
+                loop_hash(next_state, arena, scalars, scratch, stack_len, next_steps)
+            },
+            2u8 -> {
+                let with_head: u64 = |expression_ops|::hash_mix_u64(hash_byte_span(with_kind, arena, entry.type_id), entry.child_len as u64);
+                let next_len: u64 = push_elems_rev(arena, entry.child_start as u64, entry.child_len as u64, scratch, stack_len);
+                loop_hash(with_head, arena, scalars, scratch, next_len, next_steps)
+            },
+            3u8 -> {
+                let with_ty: u64 = hash_byte_span(with_kind, arena, entry.type_id);
+                let with_case: u64 = match entry.has_case_id {
+                    true -> hash_byte_span(|expression_ops|::hash_mix_u8(with_ty, 1u8), arena, entry.case_id),
+                    false -> |expression_ops|::hash_mix_u8(with_ty, 0u8)
+                };
+                let with_count: u64 = |expression_ops|::hash_mix_u64(with_case, entry.child_len as u64);
+                let with_names: u64 = hash_field_names(with_count, arena, entry.child_start as u64, entry.child_len as u64);
+                let next_len: u64 = push_fields_rev(arena, entry.child_start as u64, entry.child_len as u64, scratch, stack_len);
+                loop_hash(with_names, arena, scalars, scratch, next_len, next_steps)
+            },
+            4u8 -> loop_hash(|expression_ops|::hash_mix_u64(with_kind, entry.position as u64), arena, scalars, scratch, stack_len, next_steps),
+            5u8 -> loop_hash(|expression_ops|::hash_mix_u64(with_kind, entry.position as u64), arena, scalars, scratch, stack_len, next_steps),
+            6u8 ->
+                loop_hash(
+                    |expression_ops|::scalar_term_hash_into(with_kind, scalars, entry.scalar_node, @mutable scratch.expr_scratch),
+                    arena,
+                    scalars,
+                    scratch,
+                    stack_len,
+                    next_steps
+                ),
+            _ -> {
+                let with_pos: u64 = |expression_ops|::hash_mix_u64(hash_byte_span(with_kind, arena, entry.type_id), entry.position as u64);
+                let next_state: u64 = hash_proj_fields(with_pos, arena, entry.child_start as u64, entry.child_len as u64);
+                loop_hash(next_state, arena, scalars, scratch, stack_len, next_steps)
+            }
+        }
+    }
+
+    machine hash_math_args(
+        state: u64,
+        arena: @ProofTermArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        start: u64,
+        count: u64,
+        scratch: @mutable ProofWorkScratch
+    ) -> u64 {
+        let with_len: u64 = |expression_ops|::hash_mix_u64(state, count);
+        match start <= arena.argument_len && count <= arena.argument_len - start && start + count <= MAX_PROOF_TERM_ARGS {
+            false -> with_len,
+            true -> scan_args(with_len, arena, scalars, start, start + count, scratch)
+        }
+    }
+
+    machine scan_args(
+        acc: u64,
+        arena: @ProofTermArena,
+        scalars: @|scalar_terms|::FullScalarArena,
+        position: u64,
+        end: u64,
+        scratch: @mutable ProofWorkScratch
+    ) -> u64
+        requires position <= end && end <= MAX_PROOF_TERM_ARGS
+        terminates by end - position
+    {
+        match position < end {
+            false -> acc,
+            true -> {
+                let arg: MathArgumentEntry = arena.arguments[position];
+                let with_kind: u64 = |expression_ops|::hash_mix_u8(acc, arg.kind);
+                let next_acc: u64 = match arg.kind == MATH_ARG_FORMAL {
+                    true -> |expression_ops|::hash_mix_u64(with_kind, arg.formal_position as u64),
+                    false ->
+                        |expression_ops|::scalar_term_hash_into(
+                            hash_byte_span(with_kind, arena, arg.type_id),
+                            scalars,
+                            arg.scalar_node,
+                            @mutable scratch.expr_scratch
+                        )
+                };
+                scan_args(next_acc, arena, scalars, position + 1u64, end, scratch)
+            }
+        }
+    }
+
+    machine hash_field_names(
+        state: u64,
+        arena: @ProofTermArena,
+        start: u64,
+        count: u64
+    ) -> u64 {
+        match start <= arena.field_len && count <= arena.field_len - start && start + count <= MAX_PROOF_TERM_FIELDS {
+            false -> state,
+            true -> scan_names(state, arena, start, start + count)
+        }
+    }
+
+    machine scan_names(
+        acc: u64,
+        arena: @ProofTermArena,
+        position: u64,
+        end: u64
+    ) -> u64
+        requires position <= end && end <= MAX_PROOF_TERM_FIELDS
+        terminates by end - position
+    {
+        match position < end {
+            false -> acc,
+            true -> scan_names(hash_byte_span(acc, arena, arena.fields[position].field_id), arena, position + 1u64, end)
+        }
+    }
+
+    machine hash_proj_fields(
+        state: u64,
+        arena: @ProofTermArena,
+        start: u64,
+        count: u64
+    ) -> u64 {
+        let with_len: u64 = |expression_ops|::hash_mix_u64(state, count);
+        match start <= arena.proj_field_len && count <= arena.proj_field_len - start && start + count <= MAX_PROOF_TERM_PROJ_FIELDS {
+            false -> with_len,
+            true -> scan_proj(with_len, arena, start, start + count)
+        }
+    }
+
+    machine scan_proj(
+        acc: u64,
+        arena: @ProofTermArena,
+        position: u64,
+        end: u64
+    ) -> u64
+        requires position <= end && end <= MAX_PROOF_TERM_PROJ_FIELDS
+        terminates by end - position
+    {
+        match position < end {
+            false -> acc,
+            true -> scan_proj(hash_byte_span(acc, arena, arena.proj_fields[position]), arena, position + 1u64, end)
+        }
+    }
+
+    machine push_elems_rev(
+        arena: @ProofTermArena,
+        start: u64,
+        remaining: u64,
+        scratch: @mutable ProofWorkScratch,
+        stack_len: u64
+    ) -> u64
+        requires stack_len <= MAX_PROOF_WORK_STACK
+        ensures result <= MAX_PROOF_WORK_STACK
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> stack_len,
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                match start < MAX_PROOF_TERM_CHILDREN && offset < MAX_PROOF_TERM_CHILDREN {
+                    false -> stack_len,
+                    true -> {
+                        let pos: u64 = start + offset;
+                        match pos < MAX_PROOF_TERM_CHILDREN {
+                            false -> stack_len,
+                            true -> {
+                                let next_len: u64 = push_proof_idx(scratch, stack_len, arena.elements[pos]);
+                                push_elems_rev(arena, start, offset, scratch, next_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_fields_rev(
+        arena: @ProofTermArena,
+        start: u64,
+        remaining: u64,
+        scratch: @mutable ProofWorkScratch,
+        stack_len: u64
+    ) -> u64
+        requires stack_len <= MAX_PROOF_WORK_STACK
+        ensures result <= MAX_PROOF_WORK_STACK
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> stack_len,
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                match start < MAX_PROOF_TERM_FIELDS && offset < MAX_PROOF_TERM_FIELDS {
+                    false -> stack_len,
+                    true -> {
+                        let pos: u64 = start + offset;
+                        match pos < MAX_PROOF_TERM_FIELDS {
+                            false -> stack_len,
+                            true -> {
+                                let next_len: u64 = push_proof_idx(scratch, stack_len, arena.fields[pos].term_index);
+                                push_fields_rev(arena, start, offset, scratch, next_len)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `clone_nested_proof_term`: deep clones a ProofTermArena cleanly.
+public machine proof_term_arena_clone(
+    source: @ProofTermArena,
+    destination: @mutable ProofTermArena
+) -> u8 {
+    match source.entry_len > MAX_PROOF_TERM_ENTRIES || source.element_len > MAX_PROOF_TERM_CHILDREN || source.field_len > MAX_PROOF_TERM_FIELDS
+            || source.argument_len > MAX_PROOF_TERM_ARGS || source.proj_field_len > MAX_PROOF_TERM_PROJ_FIELDS || source.byte_len > MAX_PROOF_TERM_BYTES {
+        true -> |proof_terms|::PROOF_ERR_INVALID_KIND,
+        false -> {
+            copy_entries(source, destination, 0u64, source.entry_len);
+            copy_elements(source, destination, 0u64, source.element_len);
+            copy_fields(source, destination, 0u64, source.field_len);
+            copy_args(source, destination, 0u64, source.argument_len);
+            copy_proj(source, destination, 0u64, source.proj_field_len);
+            copy_bytes(source, destination, 0u64, source.byte_len);
+            destination.entry_len = source.entry_len;
+            destination.element_len = source.element_len;
+            destination.field_len = source.field_len;
+            destination.argument_len = source.argument_len;
+            destination.proj_field_len = source.proj_field_len;
+            destination.byte_len = source.byte_len;
+            |proof_terms|::PROOF_OK
+        }
+    }
+
+    machine copy_entries(
+        source: @ProofTermArena,
+        destination: @mutable ProofTermArena,
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= MAX_PROOF_TERM_ENTRIES
+        terminates by count - index
+    {
+        match index < count {
+            false -> done(),
+            true -> {
+                destination.entries[index] = source.entries[index];
+                copy_entries(source, destination, index + 1u64, count)
+            }
+        }
+        machine done() {
+        }
+    }
+
+    machine copy_elements(
+        source: @ProofTermArena,
+        destination: @mutable ProofTermArena,
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= MAX_PROOF_TERM_CHILDREN
+        terminates by count - index
+    {
+        match index < count {
+            false -> done(),
+            true -> {
+                destination.elements[index] = source.elements[index];
+                copy_elements(source, destination, index + 1u64, count)
+            }
+        }
+        machine done() {
+        }
+    }
+
+    machine copy_fields(
+        source: @ProofTermArena,
+        destination: @mutable ProofTermArena,
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= MAX_PROOF_TERM_FIELDS
+        terminates by count - index
+    {
+        match index < count {
+            false -> done(),
+            true -> {
+                destination.fields[index] = source.fields[index];
+                copy_fields(source, destination, index + 1u64, count)
+            }
+        }
+        machine done() {
+        }
+    }
+
+    machine copy_args(
+        source: @ProofTermArena,
+        destination: @mutable ProofTermArena,
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= MAX_PROOF_TERM_ARGS
+        terminates by count - index
+    {
+        match index < count {
+            false -> done(),
+            true -> {
+                destination.arguments[index] = source.arguments[index];
+                copy_args(source, destination, index + 1u64, count)
+            }
+        }
+        machine done() {
+        }
+    }
+
+    machine copy_proj(
+        source: @ProofTermArena,
+        destination: @mutable ProofTermArena,
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= MAX_PROOF_TERM_PROJ_FIELDS
+        terminates by count - index
+    {
+        match index < count {
+            false -> done(),
+            true -> {
+                destination.proj_fields[index] = source.proj_fields[index];
+                copy_proj(source, destination, index + 1u64, count)
+            }
+        }
+        machine done() {
+        }
+    }
+
+    machine copy_bytes(
+        source: @ProofTermArena,
+        destination: @mutable ProofTermArena,
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= MAX_PROOF_TERM_BYTES
+        terminates by count - index
+    {
+        match index < count {
+            false -> done(),
+            true -> {
+                destination.bytes[index] = source.bytes[index];
+                copy_bytes(source, destination, index + 1u64, count)
+            }
+        }
+        machine done() {
+        }
+    }
+}

@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/foundation/worker-budget/parallel.rs`
 // in the self-host Omega subset with zero heap allocations.
 
-use worker_budget.omg as wb;
+use worker-budget/worker_budget.omg as wb;
 
 public const NO_MATCH_INDEX: u64 = 18446744073709551615u64;
 
