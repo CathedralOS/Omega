@@ -4365,7 +4365,8 @@ public machine stream_decl_refresh_data(
                     type_id: prim_te_rf(tid, te),
                     elem_type_id: 0
                 },
-            _ -> |ptab|::StreamFieldSummary {
+            _ ->
+                |ptab|::StreamFieldSummary {
                     name_hash: fnh,
                     elem_name_hash: 0,
                     record_target: 0,
