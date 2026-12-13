@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -231,4 +230,62 @@ public machine test_member_projection_uses_partition_point_and_prefix_break()
     let two_repo: [|gp|::GitEntryRow; 16] = [e0, e4, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
     let two_z: |pr|::ProjectionResult = |pr|::project_member_subtree(@two_repo, 2u64, prefix_z, 16u64, 4u64);
     assert_true(two_z.err == |gp|::GIT_OK && two_z.projected_count == 1u64 && two_z.entries_scanned == 1u64);
+}
+
+machine fill_unique_paths_loop(
+    set: @mutable |gp|::UniquePathSet,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let rev_step: u64 = 48u64 - step;
+            let hi: u8 = (65u64 + (rev_step / 10u64)) as u8;
+            let lo: u8 = (48u64 + (rev_step % 10u64)) as u8;
+            let path: |gp|::GitPath32 = gpath(100u8, 47u8, hi, lo, 0u8, 0u8, 0u8, 0u8, 4u64);
+            assert_true(|gp|::unique_path_set_insert(set, path));
+            assert_true(!|gp|::unique_path_set_insert(set, path));
+            fill_unique_paths_loop(set, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_unique_paths_dup_loop(
+    set: @mutable |gp|::UniquePathSet,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let rev_step: u64 = 48u64 - step;
+            let hi: u8 = (65u64 + (rev_step / 10u64)) as u8;
+            let lo: u8 = (48u64 + (rev_step % 10u64)) as u8;
+            let path: |gp|::GitPath32 = gpath(100u8, 47u8, hi, lo, 0u8, 0u8, 0u8, 0u8, 4u64);
+            assert_true(!|gp|::unique_path_set_insert(set, path));
+            verify_unique_paths_dup_loop(set, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_unique_path_set_rehash_and_duplicate_rejection()
+    satisfies GitTreeObjectsTests::run
+    crashes? Trap
+{
+    mutable seen: |gp|::UniquePathSet = |gp|::unique_path_set_empty();
+    fill_unique_paths_loop(@mutable seen, 0u64, 30u64);
+    assert_true(seen.use_slots && seen.entry_count == 30u64);
+    verify_unique_paths_dup_loop(@mutable seen, 0u64, 30u64);
+    let fresh: |gp|::GitPath32 = gpath(122u8, 47u8, 99u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
+    assert_true(|gp|::unique_path_set_insert(@mutable seen, fresh));
+    assert_true(seen.entry_count == 31u64);
 }

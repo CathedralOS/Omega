@@ -741,3 +741,219 @@ public machine ingest_git_tree_entries(
     let bounded: u64 = clamp16_u64(count);
     ingest_entries_loop(rows, 0u64, bounded, max_entries, max_bytes, max_depth, whole_tree, 0u64, true)
 }
+
+// 1:1 mirror of `tree.rs::UniqueByteSliceSet`: hash-prefiltered inline-16-to-open-addressed
+// uniqueness set over `GitPath32` entries.
+public const UNIQUE_PATH_INLINE_LIMIT: u64 = 16u64;
+public const UNIQUE_PATH_MAX_ENTRIES: u64 = 64u64;
+public const UNIQUE_PATH_SLOT_COUNT: u64 = 128u64;
+const UNIQUE_PATH_SLOT_MASK: u64 = 127u64;
+
+public data UniquePathEntry [copy] {
+    path_hash: u64;
+    path: GitPath32;
+}
+
+public data UniquePathSet [copy] {
+    entries: [UniquePathEntry; 64];
+    entry_count: u64;
+    use_slots: bool;
+    slots: [u16; 128];
+}
+
+public machine unique_path_set_empty(
+) -> UniquePathSet
+    reaches none
+{
+    zero_value::<UniquePathSet>()
+}
+
+machine hash_git_path_loop(
+    bytes: @[u8; 32],
+    byte_index: u64,
+    limit: u64,
+    state: u64
+) -> u64
+    requires limit <= 32u64
+    requires byte_index <= limit
+    reaches none
+    terminates by limit - byte_index
+{
+    match byte_index == limit {
+        true -> state ^ (state >> 16u64) ^ (state >> 32u64),
+        false -> {
+            let mixed: u64 = ((state ^ (bytes[byte_index] as u64)) & 4294967295u64) * 16777619u64;
+            hash_git_path_loop(bytes, byte_index + 1u64, limit, mixed ^ (state >> 32u64))
+        }
+    }
+}
+
+machine hash_git_path(
+    path: GitPath32
+) -> u64
+    reaches none
+{
+    let bounded_len: u64 = clamp32(path.len);
+    let seed: u64 = 2166136261u64 ^ bounded_len;
+    hash_git_path_loop(@path.bytes, 0u64, bounded_len, seed)
+}
+
+machine unique_path_linear_contains(
+    set: @UniquePathSet,
+    key_hash: u64,
+    path: GitPath32,
+    entry_index: u64,
+    limit: u64
+) -> bool
+    requires limit <= UNIQUE_PATH_MAX_ENTRIES
+    requires entry_index <= limit
+    reaches none
+    terminates by limit - entry_index
+{
+    match entry_index == limit {
+        true -> false,
+        false -> {
+            let entry: UniquePathEntry = set.entries[entry_index];
+            match entry.path_hash == key_hash && cmp_git_path(entry.path, path) == 1u64 {
+                true -> true,
+                false -> unique_path_linear_contains(set, key_hash, path, entry_index + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine unique_path_probe_contains(
+    set: @UniquePathSet,
+    key_hash: u64,
+    path: GitPath32,
+    slot_position: u64,
+    probes_left: u64
+) -> bool
+    requires slot_position < UNIQUE_PATH_SLOT_COUNT
+    reaches none
+    terminates by probes_left
+{
+    match probes_left == 0u64 {
+        true -> false,
+        false -> {
+            let encoded: u64 = set.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> false,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index >= UNIQUE_PATH_MAX_ENTRIES {
+                        true -> false,
+                        false -> {
+                            let entry: UniquePathEntry = set.entries[entry_index];
+                            match entry.path_hash == key_hash && cmp_git_path(entry.path, path) == 1u64 {
+                                true -> true,
+                                false -> unique_path_probe_contains(set, key_hash, path, (slot_position + 1u64) & UNIQUE_PATH_SLOT_MASK, probes_left - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine unique_path_contains_with_hash(
+    set: @UniquePathSet,
+    key_hash: u64,
+    path: GitPath32
+) -> bool
+    reaches none
+{
+    match set.entry_count > UNIQUE_PATH_MAX_ENTRIES {
+        true -> false,
+        false ->
+            match set.use_slots {
+                false -> unique_path_linear_contains(set, key_hash, path, 0u64, set.entry_count),
+                true -> {
+                    let start_slot: u64 = key_hash & UNIQUE_PATH_SLOT_MASK;
+                    unique_path_probe_contains(set, key_hash, path, start_slot, UNIQUE_PATH_SLOT_COUNT)
+                }
+            }
+    }
+}
+
+machine unique_path_place_slot(
+    set: @mutable UniquePathSet,
+    entry_index: u64,
+    slot_position: u64,
+    probes_left: u64
+)
+    requires entry_index < UNIQUE_PATH_MAX_ENTRIES
+    requires slot_position < UNIQUE_PATH_SLOT_COUNT
+    reaches none
+    terminates by probes_left
+{
+    match probes_left == 0u64 {
+        true -> {},
+        false ->
+            match set.slots[slot_position] == 0u16 {
+                true -> {
+                    set.slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                false -> unique_path_place_slot(set, entry_index, (slot_position + 1u64) & UNIQUE_PATH_SLOT_MASK, probes_left - 1u64)
+            }
+    }
+}
+
+machine unique_path_rehash_loop(
+    set: @mutable UniquePathSet,
+    entry_index: u64,
+    limit: u64
+)
+    requires limit <= UNIQUE_PATH_MAX_ENTRIES
+    requires entry_index <= limit
+    reaches none
+    terminates by limit - entry_index
+{
+    match entry_index == limit {
+        true -> {},
+        false -> {
+            let entry_hash: u64 = set.entries[entry_index].path_hash;
+            let start_slot: u64 = entry_hash & UNIQUE_PATH_SLOT_MASK;
+            unique_path_place_slot(set, entry_index, start_slot, UNIQUE_PATH_SLOT_COUNT);
+            unique_path_rehash_loop(set, entry_index + 1u64, limit)
+        }
+    }
+}
+
+public machine unique_path_set_insert(
+    set: @mutable UniquePathSet,
+    path: GitPath32
+) -> bool
+    reaches none
+{
+    let key_hash: u64 = hash_git_path(path);
+    match unique_path_contains_with_hash(set, key_hash, path) {
+        true -> false,
+        false ->
+            match set.entry_count >= UNIQUE_PATH_MAX_ENTRIES {
+                true -> false,
+                false -> {
+                    let entry_index: u64 = set.entry_count;
+                    let next_count: u64 = entry_index + 1u64;
+                    set.entries[entry_index] = UniquePathEntry { path_hash: key_hash, path: path };
+                    set.entry_count = next_count;
+                    match set.use_slots {
+                        true -> {
+                            let start_slot: u64 = key_hash & UNIQUE_PATH_SLOT_MASK;
+                            unique_path_place_slot(set, entry_index, start_slot, UNIQUE_PATH_SLOT_COUNT);
+                        },
+                        false ->
+                            match next_count > UNIQUE_PATH_INLINE_LIMIT {
+                                true -> {
+                                    set.use_slots = true;
+                                    unique_path_rehash_loop(set, 0u64, next_count);
+                                },
+                                false -> {}
+                            }
+                    };
+                    true
+                }
+            }
+    }
+}

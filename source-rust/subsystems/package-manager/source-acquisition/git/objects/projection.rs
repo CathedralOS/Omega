@@ -304,47 +304,6 @@ fn find_opened_entry(opened: &[GitTreeEntry], path: &[u8]) -> Option<usize> {
         .map(|offset| offset + 1)
 }
 
-fn insert_sorted_unique_bytes<'a>(seen: &mut Vec<&'a [u8]>, slice: &'a [u8]) -> bool {
-    let Some(&last) = seen.last() else {
-        seen.push(slice);
-        return true;
-    };
-    match last.cmp(slice) {
-        std::cmp::Ordering::Less => {
-            seen.push(slice);
-            true
-        }
-        std::cmp::Ordering::Equal => false,
-        std::cmp::Ordering::Greater => {
-            let last_index = seen.len() - 1;
-            if last_index == 0 {
-                seen.insert(0, slice);
-                return true;
-            }
-            match seen[0].cmp(slice) {
-                std::cmp::Ordering::Equal => false,
-                std::cmp::Ordering::Greater => {
-                    seen.insert(0, slice);
-                    true
-                }
-                std::cmp::Ordering::Less => {
-                    if last_index <= 1 {
-                        seen.insert(1, slice);
-                        return true;
-                    }
-                    match seen[1..last_index].binary_search(&slice) {
-                        Ok(_) => false,
-                        Err(offset) => {
-                            seen.insert(offset + 1, slice);
-                            true
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 fn validate_declaration_paths<P: AsRef<[u8]>>(
     declaration_paths: &[P],
 ) -> Result<(), SourceResolveError> {
@@ -352,13 +311,13 @@ fn validate_declaration_paths<P: AsRef<[u8]>>(
         max_depth: SOURCE_DEPTH_ABSOLUTE_LIMIT,
         ..LocalSourceLimits::default()
     };
-    let mut seen_unsorted: Option<Vec<&[u8]>> = None;
+    let mut seen_unsorted: Option<super::tree::UniqueByteSliceSet<'_>> = None;
     let mut previous: Option<&[u8]> = None;
     for (path_index, path) in declaration_paths.iter().enumerate() {
         let slice = path.as_ref();
         validate_git_path(slice, validation_limits)?;
         if let Some(seen) = &mut seen_unsorted {
-            if !insert_sorted_unique_bytes(seen, slice) {
+            if !seen.insert_bytes(slice) {
                 return Err(git_tree_invalid(
                     slice,
                     "declaration path was requested more than once",
@@ -374,13 +333,12 @@ fn validate_declaration_paths<P: AsRef<[u8]>>(
                     ));
                 }
                 std::cmp::Ordering::Greater => {
-                    // Prior entries were strictly ascending, so extending directly
-                    // seeds a strictly sorted flat table without re-sorting.
-                    let mut seen = Vec::with_capacity(declaration_paths.len());
+                    let mut seen =
+                        super::tree::UniqueByteSliceSet::with_capacity(declaration_paths.len());
                     for prior in &declaration_paths[..path_index] {
-                        seen.push(prior.as_ref());
+                        seen.insert_bytes(prior.as_ref());
                     }
-                    if !insert_sorted_unique_bytes(&mut seen, slice) {
+                    if !seen.insert_bytes(slice) {
                         return Err(git_tree_invalid(
                             slice,
                             "declaration path was requested more than once",
