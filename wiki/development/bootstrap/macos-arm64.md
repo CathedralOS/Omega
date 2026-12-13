@@ -55,6 +55,14 @@ test](../../../tests/bootstrap/independent/fixtures/tail_slots.gamma)
 goes from one argument to zero and then to five. It prints `*` after reading
 the caller's saved pair.
 
+Arithmetic and comparisons consume two tagged slots and leave one integer
+in the lower slot. Addition, subtraction, multiplication, equality and signed
+less-than check both tags together. A conditional branch checks its own
+operand before testing the value. The [scalar test](../../../tests/bootstrap/independent/fixtures/scalar_slots.gamma)
+prints `*` with empty input after checking signed order and wraparound.
+Input lengths one through six put a pair in each operation in turn and
+must trap with empty output.
+
 The native `first` and `second` helpers check the tag and replace the top
 operand with both words of the selected child. The [projection test](../../../tests/bootstrap/independent/fixtures/pair_projection.gamma)
 reads a shared pair through both children and prints `*` with empty input.
