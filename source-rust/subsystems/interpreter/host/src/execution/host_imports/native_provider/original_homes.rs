@@ -172,11 +172,311 @@ impl Sponsor {
 #[derive(Clone)]
 pub(in super::super) struct NativeContext {
     pub(super) sponsor: Rc<RefCell<Sponsor>>,
-    homes: Rc<RefCell<Vec<((u64, u64), OriginalHome)>>>,
+    homes: Rc<RefCell<OriginalHomeTable>>,
     available: bool,
     services: crate::execution::TerminalNativeServiceDelegation,
     // Shared with the emulated allocator so host and emulated addresses stay disjoint.
     addresses: Arc<Mutex<super::super::allocation::AllocationValues>>,
+}
+
+const INLINE_LOOKUP_LIMIT: usize = 16;
+
+fn mix_u64(mut value: u64) -> u64 {
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
+
+fn hash_root_key(key: (u64, u64)) -> u64 {
+    mix_u64(key.0.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ key.1)
+}
+
+fn hash_coordinate_segments(segments: &[Path]) -> u64 {
+    let mut state = mix_u64(segments.len() as u64 ^ 0x243f_6a88_85a3_08d3);
+    for segment in segments {
+        let encoded = match *segment {
+            Path::Field(field_id) => (1u64 << 62) ^ field_id.get(),
+            Path::FixedIndex(element_index) => (2u64 << 62) ^ element_index,
+            Path::Case(case_id) => (3u64 << 62) ^ case_id.get(),
+            Path::Referent => 0x517c_c1b7_2722_0a95,
+        };
+        state = mix_u64(state.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ encoded);
+    }
+    state
+}
+
+fn hash_established_key(namespace: u64, allocation: u64, segments: &[Path]) -> u64 {
+    mix_u64(
+        hash_root_key((namespace, allocation)).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ hash_coordinate_segments(segments),
+    )
+}
+
+#[derive(Default)]
+struct OriginalHomeTable {
+    entries: Vec<((u64, u64), OriginalHome)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl OriginalHomeTable {
+    fn find_index(&self, key: (u64, u64)) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|(entry_key, _)| *entry_key == key);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (hash_root_key(key) as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.entries[entry_index].0 == key {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn find(&self, key: (u64, u64)) -> Option<&OriginalHome> {
+        let home_index = self.find_index(key)?;
+        Some(&self.entries[home_index].1)
+    }
+
+    fn entry_mut(&mut self, home_index: usize) -> &mut OriginalHome {
+        &mut self.entries[home_index].1
+    }
+
+    fn insert(&mut self, key: (u64, u64), home: OriginalHome) -> &mut OriginalHome {
+        let entry_index = self.entries.len();
+        self.entries.push((key, home));
+        if self.slots.is_some() {
+            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+                self.rehash();
+            } else {
+                self.place_slot(entry_index);
+            }
+        } else if self.entries.len() > INLINE_LOOKUP_LIMIT {
+            self.rehash();
+        }
+        &mut self.entries[entry_index].1
+    }
+
+    fn rehash(&mut self) {
+        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, (entry_key, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (hash_root_key(*entry_key) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn place_slot(&mut self, entry_index: usize) {
+        let key_hash = hash_root_key(self.entries[entry_index].0);
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &OriginalHome> {
+        self.entries.iter().map(|(_, home)| home)
+    }
+
+    fn iter_mut(&mut self) -> impl Iterator<Item = &mut OriginalHome> {
+        self.entries.iter_mut().map(|(_, home)| home)
+    }
+}
+
+struct CoordinateEntryTable<V> {
+    entries: Vec<(u64, Vec<Path>, V)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl<V> Default for CoordinateEntryTable<V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: None,
+        }
+    }
+}
+
+impl<V> CoordinateEntryTable<V> {
+    fn find_index_with_hash(&self, key_hash: u64, segments: &[Path]) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self.entries.iter().position(|(entry_hash, existing, _)| {
+                *entry_hash == key_hash && existing.as_slice() == segments
+            });
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (entry_hash, existing, _) = &self.entries[entry_index];
+            if *entry_hash == key_hash && existing.as_slice() == segments {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn get(&self, segments: &[Path]) -> Option<&V> {
+        let key_hash = hash_coordinate_segments(segments);
+        let entry_index = self.find_index_with_hash(key_hash, segments)?;
+        Some(&self.entries[entry_index].2)
+    }
+
+    fn insert(&mut self, segments: Vec<Path>, value: V) {
+        let key_hash = hash_coordinate_segments(&segments);
+        if let Some(entry_index) = self.find_index_with_hash(key_hash, &segments) {
+            self.entries[entry_index].2 = value;
+            return;
+        }
+        self.push_new(key_hash, segments, value);
+    }
+
+    fn push_new(&mut self, key_hash: u64, segments: Vec<Path>, value: V) {
+        let entry_index = self.entries.len();
+        self.entries.push((key_hash, segments, value));
+        if self.slots.is_some() {
+            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+                self.rehash();
+            } else {
+                self.place_slot(entry_index);
+            }
+        } else if self.entries.len() > INLINE_LOOKUP_LIMIT {
+            self.rehash();
+        }
+    }
+
+    fn rehash(&mut self) {
+        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn place_slot(&mut self, entry_index: usize) {
+        let key_hash = self.entries[entry_index].0;
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+
+    fn values(&self) -> impl Iterator<Item = &V> {
+        self.entries.iter().map(|(_, _, value)| value)
+    }
+
+    fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
+        self.entries.iter_mut().map(|(_, _, value)| value)
+    }
+}
+
+#[derive(Default)]
+struct EstablishedScalarSet<'req> {
+    entries: Vec<(u64, u64, u64, &'req [Path])>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl<'req> EstablishedScalarSet<'req> {
+    fn contains_with_hash(
+        &self,
+        key_hash: u64,
+        namespace: u64,
+        allocation: u64,
+        segments: &[Path],
+    ) -> bool {
+        let Some(slots) = self.slots.as_deref() else {
+            return self.entries.iter().any(|&(entry_hash, ns, alloc, path)| {
+                entry_hash == key_hash && ns == namespace && alloc == allocation && path == segments
+            });
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        while let Some(entry_index) = slots[slot_position] {
+            let (entry_hash, ns, alloc, path) = self.entries[entry_index];
+            if entry_hash == key_hash && ns == namespace && alloc == allocation && path == segments
+            {
+                return true;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        false
+    }
+
+    fn contains(&self, namespace: u64, allocation: u64, segments: &[Path]) -> bool {
+        let key_hash = hash_established_key(namespace, allocation, segments);
+        self.contains_with_hash(key_hash, namespace, allocation, segments)
+    }
+
+    fn insert(&mut self, namespace: u64, allocation: u64, segments: &'req [Path]) {
+        let key_hash = hash_established_key(namespace, allocation, segments);
+        if self.contains_with_hash(key_hash, namespace, allocation, segments) {
+            return;
+        }
+        let entry_index = self.entries.len();
+        self.entries
+            .push((key_hash, namespace, allocation, segments));
+        if self.slots.is_some() {
+            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+                self.rehash();
+            } else {
+                self.place_slot(entry_index);
+            }
+        } else if self.entries.len() > INLINE_LOOKUP_LIMIT {
+            self.rehash();
+        }
+    }
+
+    fn rehash(&mut self) {
+        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, &(entry_hash, _, _, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (entry_hash as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn place_slot(&mut self, entry_index: usize) {
+        let key_hash = self.entries[entry_index].0;
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
 }
 
 struct OriginalHome {
@@ -185,70 +485,21 @@ struct OriginalHome {
     home: NativeHomeId,
     extent: usize,
     alignment: usize,
-    cells: Vec<(Vec<Path>, Rc<Resident>)>,
-    references: Vec<(Vec<Path>, (usize, Option<NativePointerTarget>))>,
-}
-
-fn search_sorted_by<T>(
-    entries: &[T],
-    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
-) -> Result<usize, usize> {
-    let Some(first) = entries.first() else {
-        return Err(0);
-    };
-    match compare(first) {
-        std::cmp::Ordering::Equal => return Ok(0),
-        std::cmp::Ordering::Greater => return Err(0),
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = entries.len() - 1;
-    if last_index == 0 {
-        return Err(1);
-    }
-    match compare(&entries[last_index]) {
-        std::cmp::Ordering::Equal => return Ok(last_index),
-        std::cmp::Ordering::Less => return Err(entries.len()),
-        std::cmp::Ordering::Greater => {}
-    }
-    if last_index <= 1 {
-        return Err(1);
-    }
-    match entries[1..last_index].binary_search_by(compare) {
-        Ok(offset) => Ok(offset + 1),
-        Err(offset) => Err(offset + 1),
-    }
-}
-
-fn find_home(homes: &[((u64, u64), OriginalHome)], key: (u64, u64)) -> Option<&OriginalHome> {
-    search_sorted_by(homes, |(entry_key, _)| entry_key.cmp(&key))
-        .ok()
-        .map(|index| &homes[index].1)
+    cells: CoordinateEntryTable<Rc<Resident>>,
+    references: CoordinateEntryTable<(usize, Option<NativePointerTarget>)>,
 }
 
 impl OriginalHome {
     fn cell(&self, path: &[Path]) -> Option<&Rc<Resident>> {
-        search_sorted_by(&self.cells, |(existing, _)| existing.as_slice().cmp(path))
-            .ok()
-            .map(|index| &self.cells[index].1)
+        self.cells.get(path)
     }
 
     fn insert_cell(&mut self, path: Vec<Path>, resident: Rc<Resident>) {
-        if self.cells.last().is_none_or(|(last, _)| last < &path) {
-            self.cells.push((path, resident));
-            return;
-        }
-        match search_sorted_by(&self.cells, |(existing, _)| existing.cmp(&path)) {
-            Ok(index) => self.cells[index].1 = resident,
-            Err(insert_at) => self.cells.insert(insert_at, (path, resident)),
-        }
+        self.cells.insert(path, resident);
     }
 
     fn reference(&self, path: &[Path]) -> Option<(usize, Option<NativePointerTarget>)> {
-        search_sorted_by(&self.references, |(existing, _)| {
-            existing.as_slice().cmp(path)
-        })
-        .ok()
-        .map(|index| self.references[index].1)
+        self.references.get(path).copied()
     }
 
     fn ensure_reference(
@@ -256,24 +507,18 @@ impl OriginalHome {
         path: &[Path],
         offset: usize,
     ) -> Result<(), TerminalEffectRejection> {
-        let lookup = match self.references.last() {
-            Some((last, _)) if last.as_slice() < path => Err(self.references.len()),
-            Some((last, _)) if last.as_slice() == path => Ok(self.references.len() - 1),
-            _ => search_sorted_by(&self.references, |(existing, _)| {
-                existing.as_slice().cmp(path)
-            }),
-        };
-        match lookup {
-            Ok(index) => {
-                if self.references[index].1.0 != offset {
+        let key_hash = hash_coordinate_segments(path);
+        match self.references.find_index_with_hash(key_hash, path) {
+            Some(entry_index) => {
+                if self.references.entries[entry_index].2.0 != offset {
                     return Err(rejection(
                         "native reference slot changed original coordinates",
                     ));
                 }
             }
-            Err(insert_at) => {
+            None => {
                 self.references
-                    .insert(insert_at, (path.to_vec(), (offset, None)));
+                    .push_new(key_hash, path.to_vec(), (offset, None));
             }
         }
         Ok(())
@@ -335,7 +580,7 @@ impl NativeContext {
                 failure: None,
                 references: Rc::new(super::provider_results::LeaseRegistry::default()),
             })),
-            homes: Rc::new(RefCell::new(Vec::new())),
+            homes: Rc::new(RefCell::new(OriginalHomeTable::default())),
         }
     }
 
@@ -422,7 +667,7 @@ impl NativeContext {
     ) -> Result<TerminalOriginalScalarBackings, TerminalEffectRejection> {
         let mut result = Vec::with_capacity(requests.len());
         let mut homes = self.homes.borrow_mut();
-        let mut established_here: Vec<(u64, u64, &[Path])> = Vec::new();
+        let mut established_here = EstablishedScalarSet::default();
         for request in requests {
             let layout = if request.byte_extent().is_some() {
                 None
@@ -441,34 +686,25 @@ impl NativeContext {
             let structural_type = layout.map(|_| request.structural_type());
             let root = request.root();
             let key = (root.namespace(), root.allocation());
-            let home_index = match homes.last() {
-                Some(&(last_key, _)) if last_key < key => Err(homes.len()),
-                Some(&(last_key, _)) if last_key == key => Ok(homes.len() - 1),
-                _ => search_sorted_by(&homes, |(entry_key, _)| entry_key.cmp(&key)),
-            };
-            let original = match home_index {
-                Ok(index) => &mut homes[index].1,
-                Err(insert_at) => {
+            let original = match homes.find_index(key) {
+                Some(home_index) => homes.entry_mut(home_index),
+                None => {
                     let home = self
                         .sponsor
                         .borrow_mut()
                         .with(|process| process.create_home(extent.max(1), alignment))?;
                     homes.insert(
-                        insert_at,
-                        (
-                            key,
-                            OriginalHome {
-                                root,
-                                structural_type,
-                                home,
-                                extent,
-                                alignment,
-                                cells: Vec::new(),
-                                references: Vec::new(),
-                            },
-                        ),
-                    );
-                    &mut homes[insert_at].1
+                        key,
+                        OriginalHome {
+                            root,
+                            structural_type,
+                            home,
+                            extent,
+                            alignment,
+                            cells: CoordinateEntryTable::default(),
+                            references: CoordinateEntryTable::default(),
+                        },
+                    )
                 }
             };
             if original.root != root
@@ -546,7 +782,7 @@ impl NativeContext {
         original: &mut OriginalHome,
         layout: Option<&NativeBorrowedStorageLayout>,
         extent: usize,
-        established_here: &mut Vec<(u64, u64, &'req [Path])>,
+        established_here: &mut EstablishedScalarSet<'req>,
         value: &'req TerminalOriginalScalarValue,
         resident: bool,
     ) -> Result<Option<Rc<dyn TerminalScalarBacking>>, TerminalEffectRejection> {
@@ -579,14 +815,11 @@ impl NativeContext {
                 || existing.stored != stored
                 || match value.backing() {
                     Some(actual) => !Rc::ptr_eq(actual, &backing),
-                    None => {
-                        let key = (
-                            original.root.namespace(),
-                            original.root.allocation(),
-                            value.path(),
-                        );
-                        search_sorted_by(established_here, |entry| entry.cmp(&key)).is_err()
-                    }
+                    None => !established_here.contains(
+                        original.root.namespace(),
+                        original.root.allocation(),
+                        value.path(),
+                    ),
                 }
                 || backing.read()? != value.value()
             {
@@ -618,16 +851,11 @@ impl NativeContext {
         });
         resident_cell.write(value.value())?;
         original.insert_cell(value.path().to_vec(), resident_cell.clone());
-        let key = (
+        established_here.insert(
             original.root.namespace(),
             original.root.allocation(),
             value.path(),
         );
-        if established_here.last().is_none_or(|last| last < &key) {
-            established_here.push(key);
-        } else if let Err(position) = search_sorted_by(established_here, |entry| entry.cmp(&key)) {
-            established_here.insert(position, key);
-        }
         Ok(Some(resident_cell as Rc<dyn TerminalScalarBacking>))
     }
 
@@ -638,7 +866,8 @@ impl NativeContext {
     ) -> Result<NativePointerSlot, TerminalEffectRejection> {
         let root = loan.root();
         let homes = self.homes.borrow();
-        let original = find_home(&homes, (root.namespace(), root.allocation()))
+        let original = homes
+            .find((root.namespace(), root.allocation()))
             .filter(|home| home.root == root)
             .ok_or_else(|| rejection("native reference slot lost its original root"))?;
         let offset = if relative.is_empty() {
@@ -670,11 +899,10 @@ impl NativeContext {
         let mut homes = self.homes.borrow_mut();
         let home = homes
             .iter_mut()
-            .map(|(_, home)| home)
             .find(|home| home.home == slot.home)
             .ok_or_else(|| rejection("native reference lost its original home"))?;
         let mut found = false;
-        for (_, (offset, current)) in &mut home.references {
+        for (offset, current) in home.references.values_mut() {
             if *offset == slot.offset {
                 *current = Some(target);
                 found = true;
@@ -687,8 +915,8 @@ impl NativeContext {
     }
 
     pub(super) fn validate_references(&self) -> Result<(), TerminalEffectRejection> {
-        for (_, home) in self.homes.borrow().iter() {
-            for (_, (offset, target)) in &home.references {
+        for home in self.homes.borrow().iter() {
+            for (offset, target) in home.references.values() {
                 let target =
                     target.ok_or_else(|| rejection("native reference link was not initialized"))?;
                 if !self.sponsor.borrow_mut().with(|process| {
@@ -716,7 +944,8 @@ impl NativeContext {
     ) -> Result<(NativeHomeId, usize), TerminalEffectRejection> {
         let root = loan.root();
         let homes = self.homes.borrow();
-        let original = find_home(&homes, (root.namespace(), root.allocation()))
+        let original = homes
+            .find((root.namespace(), root.allocation()))
             .filter(|home| home.root == root)
             .ok_or_else(|| rejection("original native allocation is absent"))?;
         let mut base = None;
@@ -786,7 +1015,8 @@ impl NativeContext {
             .ok_or_else(|| rejection("native byte view lost its sealed original window"))?;
         let root = loan.root();
         let homes = self.homes.borrow();
-        let original = find_home(&homes, (root.namespace(), root.allocation()))
+        let original = homes
+            .find((root.namespace(), root.allocation()))
             .filter(|home| home.root == root)
             .ok_or_else(|| rejection("native byte view has no original allocation"))?;
         let mut base = None;
@@ -1183,6 +1413,39 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn coordinate_entry_table_and_established_set_rehash_past_inline_limit() {
+        use semantic_vocabulary::StructuralFieldId;
+
+        let mut coordinates = CoordinateEntryTable::default();
+        let mut paths = Vec::new();
+        for step in (1u64..=36).rev() {
+            let field_id = StructuralFieldId::new(step).unwrap();
+            let segments = vec![Path::Field(field_id), Path::FixedIndex(step * 3)];
+            coordinates.insert(segments.clone(), step * 10);
+            coordinates.insert(segments.clone(), step * 10 + 1);
+            paths.push((step, segments));
+        }
+        assert!(coordinates.slots.is_some());
+        assert_eq!(coordinates.entries.len(), 36);
+        for (step, segments) in &paths {
+            assert_eq!(coordinates.get(segments), Some(&(step * 10 + 1)));
+        }
+        assert_eq!(coordinates.get(&[Path::FixedIndex(9999)]), None);
+
+        let mut established = EstablishedScalarSet::default();
+        for (step, segments) in &paths {
+            established.insert(*step % 5, *step * 7, segments.as_slice());
+            established.insert(*step % 5, *step * 7, segments.as_slice());
+        }
+        assert!(established.slots.is_some());
+        assert_eq!(established.entries.len(), 36);
+        for (step, segments) in &paths {
+            assert!(established.contains(*step % 5, *step * 7, segments.as_slice()));
+        }
+        assert!(!established.contains(99, 99, &[Path::FixedIndex(0)]));
     }
 
     #[cfg(target_os = "linux")]

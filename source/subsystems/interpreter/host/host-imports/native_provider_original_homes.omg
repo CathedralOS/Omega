@@ -656,3 +656,242 @@ public machine validate_native_parameter_transport(
             }
     }
 }
+
+// 1:1 mirror of `original_homes::OriginalHomeTable`: inline-16 linear scan that
+// promotes to a 128-slot open-addressed table keyed by `(namespace_id, allocation_id)`.
+public const ORIGINAL_HOME_INLINE_LIMIT: u64 = 16u64;
+public const ORIGINAL_HOME_MAX_ENTRIES: u64 = 64u64;
+public const ORIGINAL_HOME_SLOT_COUNT: u64 = 128u64;
+const ORIGINAL_HOME_SLOT_MASK: u64 = 127u64;
+
+public data OriginalHomeEntry [copy] {
+    namespace_id: u64;
+    allocation_id: u64;
+    home_index: u64;
+}
+
+public data OriginalHomeLookup [copy] {
+    found: bool;
+    home_index: u64;
+}
+
+public data OriginalHomeTable [copy] {
+    entries: [OriginalHomeEntry; 64];
+    entry_count: u64;
+    use_slots: bool;
+    slots: [u16; 128];
+}
+
+public machine original_home_table_empty(
+) -> OriginalHomeTable
+    reaches none
+{
+    zero_value::<OriginalHomeTable>()
+}
+
+machine original_home_hash(
+    namespace_id: u64,
+    allocation_id: u64
+) -> u64
+    reaches none
+{
+    let ns_low: u64 = namespace_id & 4294967295u64;
+    let ns_high: u64 = (namespace_id >> 32u64) & 4294967295u64;
+    let alloc_low: u64 = allocation_id & 4294967295u64;
+    let alloc_high: u64 = (allocation_id >> 32u64) & 4294967295u64;
+    let mixed: u64 = (ns_low * 2654435761u64) ^ (ns_high * 2246822519u64) ^ (alloc_low * 3266489917u64) ^ (alloc_high * 668265263u64);
+    mixed ^ (mixed >> 16u64) ^ (mixed >> 32u64)
+}
+
+machine original_home_linear_find(
+    table: @OriginalHomeTable,
+    namespace_id: u64,
+    allocation_id: u64,
+    entry_index: u64,
+    limit: u64
+) -> u64
+    requires limit <= ORIGINAL_HOME_MAX_ENTRIES
+    requires entry_index <= limit
+    reaches none
+    terminates by limit - entry_index
+{
+    match entry_index == limit {
+        true -> INDEX_ABSENT,
+        false -> {
+            let entry: OriginalHomeEntry = table.entries[entry_index];
+            match entry.namespace_id == namespace_id && entry.allocation_id == allocation_id {
+                true -> entry_index,
+                false -> original_home_linear_find(table, namespace_id, allocation_id, entry_index + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine original_home_probe_find(
+    table: @OriginalHomeTable,
+    namespace_id: u64,
+    allocation_id: u64,
+    slot_position: u64,
+    probes_left: u64
+) -> u64
+    requires slot_position < ORIGINAL_HOME_SLOT_COUNT
+    reaches none
+    terminates by probes_left
+{
+    match probes_left == 0u64 {
+        true -> INDEX_ABSENT,
+        false -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> INDEX_ABSENT,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index >= ORIGINAL_HOME_MAX_ENTRIES {
+                        true -> INDEX_ABSENT,
+                        false -> {
+                            let entry: OriginalHomeEntry = table.entries[entry_index];
+                            match entry.namespace_id == namespace_id && entry.allocation_id == allocation_id {
+                                true -> entry_index,
+                                false ->
+                                    original_home_probe_find(
+                                        table,
+                                        namespace_id,
+                                        allocation_id,
+                                        (slot_position + 1u64) & ORIGINAL_HOME_SLOT_MASK,
+                                        probes_left - 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine original_home_find_entry(
+    table: @OriginalHomeTable,
+    namespace_id: u64,
+    allocation_id: u64
+) -> u64
+    reaches none
+{
+    match table.entry_count > ORIGINAL_HOME_MAX_ENTRIES {
+        true -> INDEX_ABSENT,
+        false ->
+            match table.use_slots {
+                false -> original_home_linear_find(table, namespace_id, allocation_id, 0u64, table.entry_count),
+                true -> {
+                    let start_slot: u64 = original_home_hash(namespace_id, allocation_id) & ORIGINAL_HOME_SLOT_MASK;
+                    original_home_probe_find(table, namespace_id, allocation_id, start_slot, ORIGINAL_HOME_SLOT_COUNT)
+                }
+            }
+    }
+}
+
+public machine original_home_table_get(
+    table: @OriginalHomeTable,
+    namespace_id: u64,
+    allocation_id: u64
+) -> OriginalHomeLookup
+    reaches none
+{
+    let entry_index: u64 = original_home_find_entry(table, namespace_id, allocation_id);
+    match entry_index == INDEX_ABSENT || entry_index >= ORIGINAL_HOME_MAX_ENTRIES {
+        true -> OriginalHomeLookup { found: false, home_index: 0u64 },
+        false -> OriginalHomeLookup {
+                found: true,
+                home_index: table.entries[entry_index].home_index
+            }
+    }
+}
+
+machine original_home_place_slot(
+    table: @mutable OriginalHomeTable,
+    entry_index: u64,
+    slot_position: u64,
+    probes_left: u64
+)
+    requires entry_index < ORIGINAL_HOME_MAX_ENTRIES
+    requires slot_position < ORIGINAL_HOME_SLOT_COUNT
+    reaches none
+    terminates by probes_left
+{
+    match probes_left == 0u64 {
+        true -> {},
+        false ->
+            match table.slots[slot_position] == 0u16 {
+                true -> {
+                    table.slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                false -> original_home_place_slot(table, entry_index, (slot_position + 1u64) & ORIGINAL_HOME_SLOT_MASK, probes_left - 1u64)
+            }
+    }
+}
+
+machine original_home_rehash_loop(
+    table: @mutable OriginalHomeTable,
+    entry_index: u64,
+    limit: u64
+)
+    requires limit <= ORIGINAL_HOME_MAX_ENTRIES
+    requires entry_index <= limit
+    reaches none
+    terminates by limit - entry_index
+{
+    match entry_index == limit {
+        true -> {},
+        false -> {
+            let entry: OriginalHomeEntry = table.entries[entry_index];
+            let start_slot: u64 = original_home_hash(entry.namespace_id, entry.allocation_id) & ORIGINAL_HOME_SLOT_MASK;
+            original_home_place_slot(table, entry_index, start_slot, ORIGINAL_HOME_SLOT_COUNT);
+            original_home_rehash_loop(table, entry_index + 1u64, limit)
+        }
+    }
+}
+
+public machine original_home_table_insert(
+    table: @mutable OriginalHomeTable,
+    namespace_id: u64,
+    allocation_id: u64,
+    home_index: u64
+) -> bool
+    reaches none
+{
+    let existing_index: u64 = original_home_find_entry(table, namespace_id, allocation_id);
+    match existing_index != INDEX_ABSENT && existing_index < ORIGINAL_HOME_MAX_ENTRIES {
+        true -> {
+            table.entries[existing_index].home_index = home_index;
+            true
+        },
+        false ->
+            match table.entry_count >= ORIGINAL_HOME_MAX_ENTRIES {
+                true -> false,
+                false -> {
+                    let entry_index: u64 = table.entry_count;
+                    let next_count: u64 = entry_index + 1u64;
+                    table.entries[entry_index] = OriginalHomeEntry {
+                        namespace_id: namespace_id,
+                        allocation_id: allocation_id,
+                        home_index: home_index
+                    };
+                    table.entry_count = next_count;
+                    match table.use_slots {
+                        true -> {
+                            let start_slot: u64 = original_home_hash(namespace_id, allocation_id) & ORIGINAL_HOME_SLOT_MASK;
+                            original_home_place_slot(table, entry_index, start_slot, ORIGINAL_HOME_SLOT_COUNT);
+                        },
+                        false ->
+                            match next_count > ORIGINAL_HOME_INLINE_LIMIT {
+                                true -> {
+                                    table.use_slots = true;
+                                    original_home_rehash_loop(table, 0u64, next_count);
+                                },
+                                false -> {}
+                            }
+                    };
+                    true
+                }
+            }
+    }
+}
