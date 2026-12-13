@@ -133,6 +133,7 @@ machine OmegaScalarCompiler::stable_equation_term(
             OmegaEquationTerm::ParameterField{slot, offset, field} -> record_stable(self.equation_argument(slot, first, count, target))
             OmegaEquationTerm::Addition{left, right} -> pair(left, right)
             OmegaEquationTerm::Product{left, right} -> pair(left, right)
+            OmegaEquationTerm::Difference{left, right} -> pair(left, right)
         }
     }
     machine arg_stable(arg: i32) {
