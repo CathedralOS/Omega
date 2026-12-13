@@ -41,6 +41,52 @@ machine fill_children(
     }
 }
 
+public machine test_reachability_keeps_the_last_child_with_pending_roots()
+    satisfies TypeGraphTests::run
+    crashes? Trap
+{
+    let identities: [u64; 3] = [10u64, 20u64, 900u64];
+    let offsets: [u64; 4] = [0u64, 256u64, 256u64, 256u64];
+    let roots: [u64; 2] = [20u64, 10u64];
+    mutable children: [u64; 256] = zero_value::<[u64; 256]>();
+    fill_children(@mutable children[..], 0u64);
+    children[255u64] = 900u64;
+    let reached: |tg|::ReachResult = |tg|::storage_reachable_from(@identities[..], 3u64, @offsets[..], @children[..], @roots[..]);
+    require_true(reached.status == |tg|::GRAPH_OK && reached.mask == 7u64);
+    children[255u64] = 999u64;
+    let missing: |tg|::ReachResult = |tg|::storage_reachable_from(@identities[..], 3u64, @offsets[..], @children[..], @roots[..]);
+    require_true(missing.status == |tg|::GRAPH_ERR_MISSING && missing.offending_id == 999u64);
+}
+
+public machine test_reachability_handles_cycles_and_rejects_invalid_spans()
+    satisfies TypeGraphTests::run
+    crashes? Trap
+{
+    let identities: [u64; 2] = [10u64, 20u64];
+    let offsets: [u64; 3] = [0u64, 257u64, 258u64];
+    mutable children: [u64; 258] = zero_value::<[u64; 258]>();
+    fill_children(@mutable children[..], 0u64);
+    children[257u64] = 10u64;
+    mutable roots: [u64; 65] = zero_value::<[u64; 65]>();
+    fill_children(@mutable roots[..], 0u64);
+    let cycle: |tg|::ReachResult = |tg|::storage_reachable_from(@identities[..], 2u64, @offsets[..], @children[..], @roots[..]);
+    require_true(cycle.status == |tg|::GRAPH_OK && cycle.mask == 3u64);
+
+    let truncated: |tg|::ReachResult = |tg|::storage_reachable_from(@identities[..], 2u64, @offsets[..], @children[..257u64], @roots[..]);
+    require_true(truncated.status == |tg|::GRAPH_ERR_INVALID_SPAN && truncated.offending_id == 20u64 && truncated.mask == 0u64);
+    let reversed: [u64; 3] = [0u64, 2u64, 1u64];
+    let invalid: |tg|::ReachResult = |tg|::storage_reachable_from(@identities[..], 2u64, @reversed[..], @children[..], @roots[..]);
+    require_true(invalid.status == |tg|::GRAPH_ERR_INVALID_SPAN && invalid.offending_id == 20u64 && invalid.mask == 0u64);
+
+    // The last child of the last root is checked first.
+    roots[0u64] = 777u64;
+    roots[64u64] = 10u64;
+    children[0u64] = 888u64;
+    children[256u64] = 999u64;
+    let missing: |tg|::ReachResult = |tg|::storage_reachable_from(@identities[..], 2u64, @offsets[..], @children[..], @roots[..]);
+    require_true(missing.status == |tg|::GRAPH_ERR_MISSING && missing.offending_id == 999u64 && missing.mask == 0u64);
+}
+
 public machine test_first_child_of_a_wide_record()
     satisfies TypeGraphTests::run
     crashes? Trap

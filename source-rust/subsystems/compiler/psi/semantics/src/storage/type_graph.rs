@@ -5,6 +5,7 @@
 //! sorted declaration rows. Iterative traversal keeps artifact depth off the
 //! Rust stack and sizes cycle detection to the number of declarations.
 
+use arena::{IdSet, NumericId};
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{StructuralTypeDeclaration, StructuralTypeShape};
 
@@ -64,20 +65,20 @@ impl<'types> StorageTypeGraph<'types> {
         &self,
         roots: impl IntoIterator<Item = StructuralTypeId>,
     ) -> Result<Vec<StructuralTypeId>, StorageGraphError> {
-        let mut storage = Vec::new();
-        self.reachability().visit(roots, |declaration| {
-            storage.push(declaration.id);
-        })?;
-        if storage.len() > 1 && !storage.is_sorted() {
-            storage.sort_unstable();
-        }
+        let mut reached = self.reachability();
+        reached.visit(roots, |_| {})?;
+        // Rows are sorted by identity, and the bitset yields ascending rows.
+        let mut storage = Vec::with_capacity(reached.visited.len());
+        storage.extend(reached.visited.iter().map(|row| self.rows[row.0].id));
         Ok(storage)
     }
 
     pub fn reachability(&self) -> StorageReachability<'_, 'types> {
         StorageReachability {
             graph: self,
-            visited: vec![false; self.rows.len()],
+            visited: IdSet::new(),
+            pending_roots: Vec::new(),
+            path: Vec::new(),
         }
     }
 
@@ -161,7 +162,8 @@ impl<'types> StorageTypeGraph<'types> {
                 children: OwnedChildCursor::default(),
             };
             while let Visit::Active { parent, children } = &mut visits[row] {
-                let Some(child) = children.next(&self.rows[row].shape) else {
+                let Some(child) = children.next(&self.rows[row].shape, ChildOrder::Declaration)
+                else {
                     let finished = row;
                     row = *parent;
                     visits[finished] = Visit::Complete;
@@ -185,10 +187,27 @@ impl<'types> StorageTypeGraph<'types> {
     }
 }
 
+// Bit positions are dense, zero-based catalog rows even when semantic
+// identities are sparse.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct TypeRow(usize);
+
+impl NumericId for TypeRow {
+    fn new(raw: u64) -> Option<Self> {
+        usize::try_from(raw).ok().map(Self)
+    }
+
+    fn get(self) -> u64 {
+        self.0 as u64
+    }
+}
+
 /// Visits each owned-storage declaration once across successive root sets.
 pub struct StorageReachability<'graph, 'types> {
     graph: &'graph StorageTypeGraph<'types>,
-    visited: Vec<bool>,
+    visited: IdSet<TypeRow>,
+    pending_roots: Vec<StructuralTypeId>,
+    path: Vec<(usize, OwnedChildCursor)>,
 }
 
 impl StorageReachability<'_, '_> {
@@ -197,25 +216,55 @@ impl StorageReachability<'_, '_> {
         roots: impl IntoIterator<Item = StructuralTypeId>,
         mut visit: impl FnMut(&StructuralTypeDeclaration),
     ) -> Result<(), StorageGraphError> {
-        let mut pending: Vec<_> = roots.into_iter().collect();
-        while let Some(identity) = pending.pop() {
-            let row = self.graph.row(identity)?;
-            if std::mem::replace(&mut self.visited[row], true) {
+        // Preserve reverse order for arbitrary iterators. Keeping the first
+        // root inline avoids a root buffer allocation for singleton queries.
+        let mut roots = roots.into_iter();
+        let Some(first) = roots.next() else {
+            return Ok(());
+        };
+        self.pending_roots.clear();
+        self.pending_roots.extend(roots);
+        self.path.clear();
+        for root in self.pending_roots.drain(..).rev().chain([first]) {
+            let mut row = self.graph.row(root)?;
+            if !self.visited.insert(TypeRow(row)) {
                 continue;
             }
-            let declaration = self.graph.rows[row];
-            visit(declaration);
-            for_each_owned_child(&declaration.shape, |child| {
-                pending.push(child);
-                Ok(())
-            })?;
+            visit(self.graph.rows[row]);
+            let mut children = OwnedChildCursor::default();
+            loop {
+                let shape = &self.graph.rows[row].shape;
+                let Some(child) = children.next(shape, ChildOrder::Reverse) else {
+                    let Some(parent) = self.path.pop() else { break };
+                    (row, children) = parent;
+                    continue;
+                };
+                let child_row = self.graph.row(child)?;
+                if !self.visited.insert(TypeRow(child_row)) {
+                    continue;
+                }
+                // Only branch points need a saved cursor. A chain of fixed
+                // arrays can run entirely in the current frame.
+                if children.has_earlier_fields(shape) {
+                    self.path.push((row, children));
+                }
+                row = child_row;
+                children = OwnedChildCursor::default();
+                visit(self.graph.rows[row]);
+            }
         }
         Ok(())
     }
 }
 
-/// Group zero holds direct fields. Later groups are case payloads in
-/// declaration order. References and element views have no owned children.
+#[derive(Clone, Copy)]
+enum ChildOrder {
+    Declaration,
+    Reverse,
+}
+
+/// Count groups and fields from the chosen end. In declaration order,
+/// direct fields precede case payloads. References own no referent storage.
 #[derive(Clone, Copy, Default)]
 struct OwnedChildCursor {
     group: usize,
@@ -223,7 +272,12 @@ struct OwnedChildCursor {
 }
 
 impl OwnedChildCursor {
-    fn next(&mut self, shape: &StructuralTypeShape) -> Option<StructuralTypeId> {
+    fn has_earlier_fields(&self, shape: &StructuralTypeShape) -> bool {
+        self.group < shape.cases().len()
+            || self.field < shape.direct_fields().unwrap_or_default().len()
+    }
+
+    fn next(&mut self, shape: &StructuralTypeShape, order: ChildOrder) -> Option<StructuralTypeId> {
         match shape {
             StructuralTypeShape::FixedArray { element, .. } => {
                 if self.field != 0 {
@@ -245,30 +299,41 @@ impl OwnedChildCursor {
             | StructuralTypeShape::Reference { .. }
             | StructuralTypeShape::ElementView { .. } => return None,
         }
-        loop {
-            let fields = if self.group == 0 {
+        let cases = shape.cases();
+        while self.group <= cases.len() {
+            let group = match order {
+                ChildOrder::Declaration => self.group,
+                ChildOrder::Reverse => cases.len() - self.group,
+            };
+            let fields = if group == 0 {
                 shape.direct_fields().unwrap_or_default()
             } else {
-                &shape.cases().get(self.group - 1)?.fields
+                &cases[group - 1].fields
             };
-            while let Some(field) = fields.get(self.field) {
+            while self.field < fields.len() {
+                let index = match order {
+                    ChildOrder::Declaration => self.field,
+                    ChildOrder::Reverse => fields.len() - 1 - self.field,
+                };
                 self.field += 1;
-                if let Some(child) = field.field_type.as_structural() {
+                if let Some(child) = fields[index].field_type.as_structural() {
                     return Some(child);
                 }
             }
             self.group += 1;
             self.field = 0;
         }
+        None
     }
 }
 
+#[cfg(test)]
 fn for_each_owned_child(
     shape: &StructuralTypeShape,
     mut visit: impl FnMut(StructuralTypeId) -> Result<(), StorageGraphError>,
 ) -> Result<(), StorageGraphError> {
     let mut children = OwnedChildCursor::default();
-    while let Some(child) = children.next(shape) {
+    while let Some(child) = children.next(shape, ChildOrder::Declaration) {
         visit(child)?;
     }
     Ok(())
@@ -432,6 +497,91 @@ mod tests {
         let rows = [array(1, 2), array(1, 3)];
         assert!(
             matches!(StorageTypeGraph::new(&rows), Err(StorageGraphError::DuplicateType(identity)) if identity == id(1))
+        );
+    }
+
+    #[test]
+    fn wide_storage_with_pending_roots_visits_the_last_child_first() {
+        let record = |last| {
+            declaration(
+                10,
+                StructuralTypeShape::Record {
+                    fields: (1..=256)
+                        .map(|ordinal| owned_field(ordinal, if ordinal == 256 { last } else { 20 }))
+                        .collect(),
+                    storage: terminal_psi::StructuralRecordStorage::Packed,
+                },
+            )
+        };
+        let mut rows = [
+            record(900),
+            array(20, 10),
+            declaration(
+                900,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+            ),
+        ];
+        let graph = StorageTypeGraph::new(&rows).unwrap();
+        let roots = [id(20), id(10)];
+        let mut reached = graph.reachability();
+        let mut order = Vec::new();
+        reached.visit(roots, |row| order.push(row.id)).unwrap();
+        reached.visit([id(10)], |row| order.push(row.id)).unwrap();
+        assert_eq!(order, [id(10), id(900), id(20)]);
+        assert_eq!(
+            graph.storage_reachable_from(roots),
+            Ok(vec![id(10), id(20), id(900)])
+        );
+
+        rows[0] = record(999);
+        let graph = StorageTypeGraph::new(&rows).unwrap();
+        assert_eq!(
+            graph.storage_reachable_from([id(888), id(10)]),
+            Err(StorageGraphError::MissingType(id(999)))
+        );
+    }
+
+    #[test]
+    fn reachability_visits_case_payloads_before_direct_fields() {
+        let rows = [
+            declaration(
+                1,
+                StructuralTypeShape::Mixed {
+                    fields: vec![owned_field(1, 2), owned_field(2, 3)],
+                    cases: (1..=2)
+                        .map(|ordinal| terminal_psi::StructuralCaseDeclaration {
+                            declaration_identity: Default::default(),
+                            id: semantic_vocabulary::StructuralCaseId::new(ordinal).unwrap(),
+                            identity: TerminalIdentityIndex(ordinal as u32),
+                            fields: vec![owned_field(1, 3 + ordinal)],
+                        })
+                        .collect(),
+                },
+            ),
+            array(2, 2),
+            array(3, 3),
+            array(4, 4),
+            array(5, 5),
+        ];
+        let graph = StorageTypeGraph::new(&rows).unwrap();
+        let mut order = Vec::new();
+        graph
+            .reachability()
+            .visit([id(1)], |row| order.push(row.id))
+            .unwrap();
+        assert_eq!(order, [id(1), id(5), id(4), id(3), id(2)]);
+    }
+
+    #[test]
+    fn sparse_reachability_keeps_sorted_identities_across_bitset_words() {
+        let rows: Vec<_> = (1..=130)
+            .rev()
+            .map(|ordinal| array(ordinal * 1000, 1000))
+            .collect();
+        let graph = StorageTypeGraph::new(&rows).unwrap();
+        assert_eq!(
+            graph.storage_reachable_from([id(130000), id(65000), id(64000), id(65000)]),
+            Ok(vec![id(1000), id(64000), id(65000), id(130000)])
         );
     }
 

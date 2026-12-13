@@ -2,7 +2,6 @@
 // - `validate_sorted_unique_ids` & `find_row` (dense O(1) fast path + binary search)
 // - `validate_acyclic` (declaration-order traversal over owned-child rows)
 // - `storage_reachable_from` (owned-storage reachability bitmask)
-// - `storage_dependents` (reverse owned-storage reachability bitmask)
 
 public const MAX_TYPES: u64 = 64u64;
 
@@ -24,35 +23,11 @@ public data ReachResult [copy] {
 }
 
 public machine bit_u64(
-    idx: u64
+    position: u64
 ) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
+    match position < 64u64 {
+        true -> 1u64 << position,
         _ -> 0u64
-    }
-}
-
-machine popcount16(
-    mask: u64
-) -> u64
-    ensures result <= 510u64
-{
-    let m: u64 = mask & 65535u64;
-    let b1: u64 = (m & 21845u64) + ((m >> 1u64) & 21845u64);
-    let b2: u64 = (b1 & 13107u64) + ((b1 >> 2u64) & 13107u64);
-    let b4: u64 = (b2 & 3855u64) + ((b2 >> 4u64) & 3855u64);
-    (b4 & 255u64) + ((b4 >> 8u64) & 255u64)
-}
-
-machine unseen64(
-    mask: u64
-) -> u64
-    ensures result <= 64u64
-{
-    let seen: u64 = popcount16(mask) + popcount16(mask >> 16u64) + popcount16(mask >> 32u64) + popcount16(mask >> 48u64);
-    match seen <= 64u64 {
-        true -> 64u64 - seen,
-        false -> 0u64
     }
 }
 
@@ -160,7 +135,7 @@ const COMPLETE: u8 = 2u8;
 
 data TypeVisit [copy] {
     parent: u64;
-    next_child: u64;
+    cursor: u64;
     state: u8;
 }
 
@@ -200,9 +175,18 @@ public machine validate_acyclic(
             root == num_types -> GraphCheckResult { .. },
             visits[root].state == COMPLETE -> walk_roots(row_ids, num_types, offsets, children, visits, root + 1u64),
             _ -> {
-                visits[root] = TypeVisit { next_child: offsets[root], state: ACTIVE, .. };
+                visits[root] = TypeVisit { cursor: offsets[root], state: ACTIVE, .. };
                 // Each step consumes an edge or finishes a declaration.
-                let checked: GraphCheckResult = walk(row_ids, num_types, offsets, children, visits, root + 1u64, children.length + num_types);
+                let checked: GraphCheckResult = walk_owned_children(
+                    row_ids,
+                    num_types,
+                    offsets,
+                    children,
+                    visits,
+                    root + 1u64,
+                    children.length + num_types,
+                    true
+                );
                 transition checked.status == GRAPH_OK {
                     true -> walk_roots(row_ids, num_types, offsets, children, visits, root + 1u64),
                     false -> checked
@@ -210,51 +194,69 @@ public machine validate_acyclic(
             }
         }
     }
+}
 
-    machine walk(
-        row_ids: @[u64],
-        num_types: u64,
-        offsets: @[u64],
-        children: @[u64],
-        visits: @mutable [TypeVisit],
-        handle: u64,
-        remaining: u64
-    ) -> GraphCheckResult
-        requires num_types <= MAX_TYPES && num_types <= row_ids.length && num_types < offsets.length && num_types <= visits.length
-        terminates by remaining
-    {
-        transition {
-            handle == 0u64 -> GraphCheckResult { .. },
-            handle > num_types || remaining == 0u64 -> GraphCheckResult { status: GRAPH_ERR_INVALID_SPAN, .. },
-            _ -> {
-                let row: u64 = handle - 1u64;
-                let cursor: u64 = visits[row].next_child;
-                let end: u64 = offsets[handle];
-                transition {
-                    end > children.length -> GraphCheckResult { status: GRAPH_ERR_INVALID_SPAN, offending_id: row_ids[row] },
-                    cursor == end -> {
-                        let parent: u64 = visits[row].parent;
-                        visits[row].state = COMPLETE;
-                        walk(row_ids, num_types, offsets, children, visits, parent, remaining - 1u64)
-                    },
-                    cursor >= end || cursor >= children.length -> GraphCheckResult { status: GRAPH_ERR_INVALID_SPAN, offending_id: row_ids[row] },
-                    _ -> {
-                        let child: u64 = children[cursor];
-                        let child_row: u64 = find_row(row_ids, num_types, child);
-                        visits[row].next_child = cursor + 1u64;
-                        transition {
-                            child_row >= num_types -> GraphCheckResult { status: GRAPH_ERR_MISSING, offending_id: child },
-                            visits[child_row].state == ACTIVE -> GraphCheckResult { status: GRAPH_ERR_CYCLE, offending_id: child },
-                            visits[child_row].state == UNSEEN -> {
-                                visits[child_row] = TypeVisit {
-                                    parent: handle,
-                                    next_child: offsets[child_row],
-                                    state: ACTIVE
-                                };
-                                walk(row_ids, num_types, offsets, children, visits, child_row + 1u64, remaining - 1u64)
-                            },
-                            _ -> walk(row_ids, num_types, offsets, children, visits, handle, remaining - 1u64)
-                        }
+// Validation reads fields in declaration order and rejects active children.
+// Reachability follows the previous last-in-first-out order and visits a
+// cyclic component once. Both walks resume a parent through its row handle.
+machine walk_owned_children(
+    row_ids: @[u64],
+    num_types: u64,
+    offsets: @[u64],
+    children: @[u64],
+    visits: @mutable [TypeVisit],
+    handle: u64,
+    remaining: u64,
+    check_cycles: bool
+) -> GraphCheckResult
+    requires num_types <= MAX_TYPES && num_types <= row_ids.length && num_types < offsets.length && num_types <= visits.length
+    terminates by remaining
+{
+    transition {
+        handle == 0u64 -> GraphCheckResult { .. },
+        handle > num_types || remaining == 0u64 -> GraphCheckResult { status: GRAPH_ERR_INVALID_SPAN, .. },
+        _ -> {
+            let row: u64 = handle - 1u64;
+            let start: u64 = offsets[row];
+            let end: u64 = offsets[handle];
+            let cursor: u64 = visits[row].cursor;
+            let limit: u64 = match check_cycles {
+                true -> end,
+                false -> start
+            };
+            let position: u64 = match {
+                check_cycles -> cursor,
+                cursor > 0u64 -> cursor - 1u64,
+                _ -> children.length
+            };
+            let invalid: GraphCheckResult = GraphCheckResult { status: GRAPH_ERR_INVALID_SPAN, offending_id: row_ids[row] };
+            transition {
+                cursor < start || cursor > end || end > children.length -> invalid,
+                cursor == limit -> {
+                    let parent: u64 = visits[row].parent;
+                    visits[row].state = COMPLETE;
+                    walk_owned_children(row_ids, num_types, offsets, children, visits, parent, remaining - 1u64, check_cycles)
+                },
+                position >= children.length -> invalid,
+                _ -> {
+                    let child: u64 = children[position];
+                    let child_row: u64 = find_row(row_ids, num_types, child);
+                    visits[row].cursor = match check_cycles {
+                        true -> position + 1u64,
+                        false -> position
+                    };
+                    transition {
+                        child_row >= num_types -> GraphCheckResult { status: GRAPH_ERR_MISSING, offending_id: child },
+                        check_cycles && visits[child_row].state == ACTIVE -> GraphCheckResult { status: GRAPH_ERR_CYCLE, offending_id: child },
+                        visits[child_row].state == UNSEEN -> {
+                            let child_cursor: u64 = match check_cycles {
+                                true -> offsets[child_row],
+                                false -> offsets[child_row + 1u64]
+                            };
+                            visits[child_row] = TypeVisit { parent: handle, cursor: child_cursor, state: ACTIVE };
+                            walk_owned_children(row_ids, num_types, offsets, children, visits, child_row + 1u64, remaining - 1u64, check_cycles)
+                        },
+                        _ -> walk_owned_children(row_ids, num_types, offsets, children, visits, handle, remaining - 1u64, check_cycles)
                     }
                 }
             }
@@ -262,9 +264,8 @@ public machine validate_acyclic(
     }
 }
 
-/// 1:1 port of `StorageTypeGraph::storage_reachable_from`.
-/// Returns a bitmask of reachable row indices (`0..num_types`) from `roots`,
-/// or `GRAPH_ERR_MISSING` with the first missing type ID.
+/// Return a bit per reached declaration, or the first error in reverse
+/// root and child order. Roots never occupy slots in the traversal table.
 public machine storage_reachable_from(
     row_ids: @[u64],
     num_types: u64,
@@ -274,360 +275,79 @@ public machine storage_reachable_from(
 ) -> ReachResult
     requires num_types <= MAX_TYPES
         && num_types <= row_ids.length
-        && num_types + 1u64 <= child_offsets.length
-        && child_ids.length <= 256u64
-        && roots.length <= 64u64
+        && num_types < child_offsets.length
+        && child_ids.length <= 18446744073709551615u64 - num_types
 {
-    mutable stack: [u64; 256] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let sp0: u64 = seed_roots(roots, @mutable stack[..], 0u64);
-    walk(row_ids, num_types, child_offsets, child_ids, @mutable stack[..], sp0, 0u64, 64u64)
+    mutable visits: [TypeVisit; 64] = zero_value::<[TypeVisit; 64]>();
+    visit_roots(row_ids, num_types, child_offsets, child_ids, roots, roots.length, @mutable visits[..])
 
-    machine seed_roots(
-        roots: @[u64],
-        stack: @mutable [u64],
-        i: u64
-    ) -> u64
-        requires roots.length <= 64u64 && stack.length == 256u64 && i <= roots.length
-        ensures result <= 256u64
-        terminates by roots.length - i
-    {
-        transition i < roots.length {
-            true -> {
-                stack[i] = roots[i];
-                seed_roots(roots, stack, i + 1u64)
-            },
-            _ -> i
-        }
-    }
-
-    machine push_slice(
-        child_ids: @[u64],
-        idx: u64,
-        end: u64,
-        stack: @mutable [u64],
-        sp: u64
-    ) -> u64
-        requires child_ids.length <= 256u64 && idx <= end && end <= child_ids.length && stack.length == 256u64 && sp <= 256u64
-        ensures result <= 256u64
-        terminates by end - idx
-    {
-        transition idx < end {
-            true ->
-                match sp < 256u64 {
-                    true -> {
-                        stack[sp] = child_ids[idx];
-                        push_slice(child_ids, idx + 1u64, end, stack, sp + 1u64)
-                    },
-                    _ -> sp
-                },
-            _ -> sp
-        }
-    }
-
-    machine walk(
+    machine visit_roots(
         row_ids: @[u64],
         num_types: u64,
-        child_offsets: @[u64],
-        child_ids: @[u64],
-        stack: @mutable [u64],
-        sp: u64,
-        visited: u64,
-        unseen: u64
+        offsets: @[u64],
+        children: @[u64],
+        roots: @[u64],
+        remaining: u64,
+        visits: @mutable [TypeVisit]
     ) -> ReachResult
         requires num_types <= MAX_TYPES
             && num_types <= row_ids.length
-            && num_types + 1u64 <= child_offsets.length
-            && child_ids.length <= 256u64
-            && stack.length == 256u64
-            && sp <= 256u64
-            && unseen <= 64u64
-        terminates by 257u64 * unseen + sp
+            && num_types < offsets.length
+            && num_types <= visits.length
+            && remaining <= roots.length
+            && children.length <= 18446744073709551615u64 - num_types
+        terminates by remaining
     {
-        transition sp > 0u64 {
-            true -> {
-                let top: u64 = sp - 1u64;
-                let id: u64 = stack[top];
-                let r: u64 = find_row(row_ids, num_types, id);
-                match r < num_types {
-                    false -> ReachResult { status: GRAPH_ERR_MISSING, offending_id: id, mask: 0u64 },
-                    _ ->
-                        match (visited & bit_u64(r)) != 0u64 {
-                            true -> walk(row_ids, num_types, child_offsets, child_ids, stack, top, visited, unseen),
-                            _ -> {
-                                let next_vis: u64 = visited | bit_u64(r);
-                                let next_u: u64 = unseen64(next_vis);
-                                let cstart: u64 = child_offsets[r];
-                                let cend: u64 = child_offsets[r + 1u64];
-                                let next_sp: u64 = match cstart <= cend && cend <= child_ids.length {
-                                    true -> push_slice(child_ids, cstart, cend, stack, top),
-                                    _ -> top
-                                };
-                                match 257u64 * next_u + next_sp < 257u64 * unseen + sp {
-                                    true -> walk(row_ids, num_types, child_offsets, child_ids, stack, next_sp, next_vis, next_u),
-                                    false -> ReachResult { status: GRAPH_OK, offending_id: 0u64, mask: next_vis }
-                                }
-                            }
+        transition remaining == 0u64 {
+            true -> ReachResult { mask: reached_mask(visits, num_types, 0u64), .. },
+            false -> {
+                let position: u64 = remaining - 1u64;
+                let identity: u64 = roots[position];
+                let root: u64 = find_row(row_ids, num_types, identity);
+                transition {
+                    root >= num_types -> ReachResult { status: GRAPH_ERR_MISSING, offending_id: identity, .. },
+                    visits[root].state == COMPLETE -> visit_roots(row_ids, num_types, offsets, children, roots, position, visits),
+                    _ -> {
+                        visits[root] = TypeVisit { cursor: offsets[root + 1u64], state: ACTIVE, .. };
+                        let result: GraphCheckResult = walk_owned_children(
+                            row_ids,
+                            num_types,
+                            offsets,
+                            children,
+                            visits,
+                            root + 1u64,
+                            children.length + num_types,
+                            false
+                        );
+                        transition result.status == GRAPH_OK {
+                            true -> visit_roots(row_ids, num_types, offsets, children, roots, position, visits),
+                            false -> ReachResult { status: result.status, offending_id: result.offending_id, .. }
                         }
+                    }
                 }
-            },
-            _ -> ReachResult { status: GRAPH_OK, offending_id: 0u64, mask: visited }
+            }
+        }
+    }
+
+    machine reached_mask(
+        visits: @[TypeVisit],
+        remaining: u64,
+        mask: u64
+    ) -> u64
+        requires remaining <= visits.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> mask,
+            false -> {
+                let row: u64 = remaining - 1u64;
+                let next: u64 = match visits[row].
+                state == COMPLETE {
+                    true -> mask | bit_u64(row), false -> mask
+                }
+                ;
+                reached_mask(visits, row, next)
+            }
         }
     }
 }
