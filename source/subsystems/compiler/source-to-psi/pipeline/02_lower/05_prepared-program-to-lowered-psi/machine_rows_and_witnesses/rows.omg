@@ -728,3 +728,329 @@ public machine width_parameter_lookup(
         false -> WidthParameterLookup { found: false, type_reference_id: 0u64 }
     }
 }
+
+// 1:1 mirror of Stage 05 `read/read.rs::AppliedMachineTable`:
+// O(1) dense `MachineId` indexing (`by_machine`) plus inline-16-to-open-addressed
+// template `SymbolHandle` indexing (`symbol_slots`) replacing O(N^2) shifts and
+// linear scans across `applications.rs`, `rows.rs`, and `targets.rs`.
+
+public const APPLIED_MACHINE_INLINE_LIMIT: u64 = 16u64;
+public const APPLIED_MACHINE_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+public data AppliedMachineEntry [copy] {
+    machine_id: u64;
+    symbol_id: u64;
+    arguments_fingerprint: u64;
+    has_caller: bool;
+    caller_machine_id: u64;
+}
+
+public data AppliedMachineTable [copy] {
+    entry_count: u64;
+    using_open_slots: bool;
+}
+
+public data AppliedCallerLookup [copy] {
+    registered: bool;
+    has_caller: bool;
+    caller_machine_id: u64;
+}
+
+public data AppliedMatchLookup [copy] {
+    found: bool;
+    machine_id: u64;
+}
+
+public machine new_applied_machine_table(
+) -> AppliedMachineTable {
+    AppliedMachineTable { entry_count: 0u64, using_open_slots: false }
+}
+
+machine applied_symbol_hash(
+    symbol_id: u64
+) -> u64 {
+    let step_one: u64 = symbol_id ^ (symbol_id >> 30u64);
+    let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
+    step_two ^ (step_two >> 31u64)
+}
+
+machine clear_applied_slots_step(
+    slot_index: u64,
+    slot_count: u64,
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count <= slots.length
+    requires slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index == slot_count {
+        true -> slot_count,
+        false -> {
+            slots[slot_index] = APPLIED_MACHINE_EMPTY_SLOT;
+            clear_applied_slots_step(slot_index + 1u64, slot_count, slots)
+        }
+    }
+}
+
+machine place_applied_symbol_slot_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_index: u64,
+    slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false ->
+            match slots[slot_index] == APPLIED_MACHINE_EMPTY_SLOT {
+                true -> {
+                    slots[slot_index] = entry_index;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                        true -> 0u64,
+                        false -> slot_index + 1u64
+                    };
+                    place_applied_symbol_slot_step(probe_step + 1u64, next_slot, slot_count, entry_index, slots)
+                }
+            }
+    }
+}
+
+machine rebuild_applied_symbol_slots_step(
+    entry_index: u64,
+    entry_limit: u64,
+    slot_count: u64,
+    entries: @[AppliedMachineEntry],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires entry_limit <= entries.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> entry_limit,
+        false -> {
+            let start_slot: u64 = applied_symbol_hash(entries[entry_index].symbol_id) % slot_count;
+            _ = place_applied_symbol_slot_step(0u64, start_slot, slot_count, entry_index, slots);
+            rebuild_applied_symbol_slots_step(entry_index + 1u64, entry_limit, slot_count, entries, slots)
+        }
+    }
+}
+
+public machine register_applied_machine(
+    table: @mutable AppliedMachineTable,
+    entries: @mutable [AppliedMachineEntry],
+    by_machine: @mutable [u64],
+    symbol_slots: @mutable [u64],
+    machine_id: u64,
+    symbol_id: u64,
+    arguments_fingerprint: u64,
+    has_caller: bool,
+    caller_machine_id: u64
+) -> bool {
+    let entry_index: u64 = table.entry_count;
+    match entry_index < entries.length {
+        false -> false,
+        true -> {
+            entries[entry_index] = AppliedMachineEntry {
+                machine_id: machine_id,
+                symbol_id: symbol_id,
+                arguments_fingerprint: arguments_fingerprint,
+                has_caller: has_caller,
+                caller_machine_id: caller_machine_id
+            };
+            match machine_id >= 1u64 && machine_id - 1u64 < by_machine.length {
+                true -> {
+                    by_machine[machine_id - 1u64] = entry_index;
+                },
+                false -> {}
+            };
+            let next_count: u64 = entry_index + 1u64;
+            table.entry_count = next_count;
+            match next_count > APPLIED_MACHINE_INLINE_LIMIT && symbol_slots.length > 0u64 {
+                false -> true,
+                true ->
+                    match table.using_open_slots {
+                        true -> {
+                            let start_slot: u64 = applied_symbol_hash(symbol_id) % symbol_slots.length;
+                            place_applied_symbol_slot_step(0u64, start_slot, symbol_slots.length, entry_index, symbol_slots)
+                        },
+                        false -> {
+                            _ = clear_applied_slots_step(0u64, symbol_slots.length, symbol_slots);
+                            _ = rebuild_applied_symbol_slots_step(0u64, next_count, symbol_slots.length, @entries[..], symbol_slots);
+                            table.using_open_slots = true;
+                            true
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine applied_contains_machine(
+    by_machine: @[u64],
+    machine_id: u64
+) -> bool {
+    match machine_id >= 1u64 && machine_id - 1u64 < by_machine.length {
+        false -> false,
+        true -> by_machine[machine_id - 1u64] != APPLIED_MACHINE_EMPTY_SLOT
+    }
+}
+
+public machine applied_caller_of(
+    table: AppliedMachineTable,
+    entries: @[AppliedMachineEntry],
+    by_machine: @[u64],
+    machine_id: u64
+) -> AppliedCallerLookup {
+    match machine_id >= 1u64 && machine_id - 1u64 < by_machine.length {
+        false -> AppliedCallerLookup {
+                registered: false,
+                has_caller: false,
+                caller_machine_id: 0u64
+            },
+        true -> {
+            let stored_entry_index: u64 = by_machine[machine_id - 1u64];
+            match stored_entry_index == APPLIED_MACHINE_EMPTY_SLOT {
+                true -> AppliedCallerLookup {
+                        registered: false,
+                        has_caller: false,
+                        caller_machine_id: 0u64
+                    },
+                false ->
+                    match stored_entry_index < table.entry_count && stored_entry_index < entries.length {
+                        false -> AppliedCallerLookup {
+                                registered: false,
+                                has_caller: false,
+                                caller_machine_id: 0u64
+                            },
+                        true -> {
+                            let row: AppliedMachineEntry = entries[stored_entry_index];
+                            AppliedCallerLookup {
+                                registered: true,
+                                has_caller: row.has_caller,
+                                caller_machine_id: row.caller_machine_id
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine applied_is_root_application(
+    table: AppliedMachineTable,
+    entries: @[AppliedMachineEntry],
+    by_machine: @[u64],
+    machine_id: u64
+) -> bool {
+    let info: AppliedCallerLookup = applied_caller_of(table, entries, by_machine, machine_id);
+    info.registered && !info.has_caller
+}
+
+machine find_applied_inline_step(
+    entry_index: u64,
+    entry_limit: u64,
+    entries: @[AppliedMachineEntry],
+    symbol_id: u64,
+    arguments_fingerprint: u64
+) -> AppliedMatchLookup
+    requires entry_limit <= entries.length
+    requires entry_index <= entry_limit
+    terminates by entry_limit - entry_index
+{
+    transition entry_index == entry_limit {
+        true -> AppliedMatchLookup { found: false, machine_id: 0u64 },
+        false -> {
+            let row: AppliedMachineEntry = entries[entry_index];
+            match row.symbol_id == symbol_id && row.arguments_fingerprint == arguments_fingerprint {
+                true -> AppliedMatchLookup { found: true, machine_id: row.machine_id },
+                false -> find_applied_inline_step(entry_index + 1u64, entry_limit, entries, symbol_id, arguments_fingerprint)
+            }
+        }
+    }
+}
+
+machine find_applied_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    entry_limit: u64,
+    entries: @[AppliedMachineEntry],
+    symbol_slots: @[u64],
+    symbol_id: u64,
+    arguments_fingerprint: u64
+) -> AppliedMatchLookup
+    requires slot_count > 0u64
+    requires slot_count <= symbol_slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires entry_limit <= entries.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> AppliedMatchLookup { found: false, machine_id: 0u64 },
+        false -> {
+            let stored_entry_index: u64 = symbol_slots[slot_index];
+            match stored_entry_index == APPLIED_MACHINE_EMPTY_SLOT {
+                true -> AppliedMatchLookup { found: false, machine_id: 0u64 },
+                false ->
+                    match stored_entry_index < entry_limit && stored_entry_index < entries.length {
+                        false -> AppliedMatchLookup { found: false, machine_id: 0u64 },
+                        true -> {
+                            let row: AppliedMachineEntry = entries[stored_entry_index];
+                            match row.symbol_id == symbol_id && row.arguments_fingerprint == arguments_fingerprint {
+                                true -> AppliedMatchLookup { found: true, machine_id: row.machine_id },
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    find_applied_open_step(
+                                        probe_step + 1u64,
+                                        next_slot,
+                                        slot_count,
+                                        entry_limit,
+                                        entries,
+                                        symbol_slots,
+                                        symbol_id,
+                                        arguments_fingerprint
+                                    )
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine find_applied_for_symbol(
+    table: AppliedMachineTable,
+    entries: @[AppliedMachineEntry],
+    symbol_slots: @[u64],
+    symbol_id: u64,
+    arguments_fingerprint: u64
+) -> AppliedMatchLookup {
+    let entry_limit: u64 = match table.entry_count <= entries.length {
+        true -> table.entry_count,
+        false -> entries.length
+    };
+    match table.using_open_slots && symbol_slots.length > 0u64 {
+        true -> {
+            let start_slot: u64 = applied_symbol_hash(symbol_id) % symbol_slots.length;
+            find_applied_open_step(0u64, start_slot, symbol_slots.length, entry_limit, entries, symbol_slots, symbol_id, arguments_fingerprint)
+        },
+        false -> find_applied_inline_step(0u64, entry_limit, entries, symbol_id, arguments_fingerprint)
+    }
+}

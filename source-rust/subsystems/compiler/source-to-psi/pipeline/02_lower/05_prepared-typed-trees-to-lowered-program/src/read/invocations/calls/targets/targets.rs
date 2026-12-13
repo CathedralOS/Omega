@@ -307,7 +307,7 @@ impl<'t> Program<'t> {
                                 .iter()
                                 .any(|bound| self.generic_binders.contains(&bound.binder))
                     })))
-            || self.applied.binary_search_by_key(&id, |row| row.0).is_ok()
+            || self.applied.contains_machine(id)
     }
 
     /// Whether every generic parameter of `declared`, a machine or its entry

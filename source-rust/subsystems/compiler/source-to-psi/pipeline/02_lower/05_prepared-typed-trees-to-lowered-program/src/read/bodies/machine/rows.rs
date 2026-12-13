@@ -284,11 +284,7 @@ impl<'t> Program<'t> {
                 if self.implementation_body != Some(id)
                     && self.symbols.get(id) == Some(&symbol)
                     && self.row_is_read(id)
-                    && (!is_open_template
-                        || self
-                            .applied
-                            .iter()
-                            .any(|(read, _, caller)| *read == id && caller.is_none()))
+                    && (!is_open_template || self.applied.is_root_application(id))
                 {
                     return Ok(id);
                 }
