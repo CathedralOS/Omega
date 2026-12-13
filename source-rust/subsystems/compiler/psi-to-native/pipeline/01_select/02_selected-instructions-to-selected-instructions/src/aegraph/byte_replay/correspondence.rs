@@ -27,6 +27,103 @@ struct Row<'row> {
     bytes: Option<u32>,
 }
 
+// Check the low-register cost model independently for literals that
+// need only a zero-extending MOV r32,imm32 or a single MOVZ halfword.
+// Larger constants need a separate encoding proof.
+fn small_literal_bytes(flags: Option<&str>, bits: u64) -> Option<u32> {
+    match flags {
+        Some("RegisterUnitId(96)") if u32::try_from(bits).is_ok() => Some(5),
+        Some("RegisterUnitId(97)") if u16::try_from(bits).is_ok() => Some(4),
+        _ => None,
+    }
+}
+
+fn check_leaf_actions(region: &Graph, flags: Option<&str>) -> Check<()> {
+    for choice in region.classes.iter().flatten() {
+        let (name, latency) = choice
+            .name
+            .split_once('~')
+            .ok_or(Invalid("malformed action"))?;
+        if name == "input" && latency != "0" {
+            return Err(Invalid("input latency"));
+        }
+        if let Some(bits) = name
+            .strip_prefix("Const(")
+            .and_then(|value| value.strip_suffix(')'))
+            .and_then(|value| value.parse::<u64>().ok())
+            && let Some(price) = small_literal_bytes(flags, bits)
+            && (choice.bytes != Some(price) || latency != "1" || !choice.children.is_empty())
+        {
+            return Err(Invalid("small literal action"));
+        }
+    }
+    Ok(())
+}
+
+// When a binary operation uses two distinct registers that are copies
+// of one literal, a shared operand class still needs BOTH leaves. Bind
+// them in source order. Equal bits cannot reveal a missing alternative.
+fn check_shared_operands(
+    original: &[Row<'_>],
+    premises: &Premises,
+    region: &Graph,
+    leaves: &[(u32, usize)],
+) -> Check<()> {
+    let [row] = original else {
+        return Ok(());
+    };
+    let [first, second] = row.reads.as_slice() else {
+        return Ok(());
+    };
+    if first == second || row.uses == 0 {
+        return Ok(());
+    }
+    let producer = |source| {
+        premises
+            .literals
+            .iter()
+            .find_map(|&(number, bits, producer)| (number == source).then_some((bits, producer)))
+    };
+    let Some((bits, source)) = producer(*first) else {
+        return Ok(());
+    };
+    if producer(*second) != Some((bits, source)) {
+        return Ok(());
+    }
+    let Some(&root) = region.roots.first() else {
+        return Err(Invalid("missing binary result"));
+    };
+    for action in region
+        .classes
+        .get(root)
+        .ok_or(Invalid("missing binary class"))?
+    {
+        let [left, right] = action.children.as_slice() else {
+            continue;
+        };
+        if left != right {
+            continue;
+        }
+        let forms = region
+            .classes
+            .get(*left)
+            .ok_or(Invalid("missing operand class"))?;
+        if !forms.iter().any(|form| form.name == "input~0") {
+            continue;
+        }
+        if leaves != [(*first, 0), (*second, 0)]
+            || forms.iter().filter(|form| form.name == "input~0").count() != 2
+            || small_literal_bytes(premises.flags, bits).is_some()
+                && !forms
+                    .iter()
+                    .any(|form| form.name == format!("Const({bits})~1"))
+        {
+            return Err(Invalid("incomplete shared operand alternatives"));
+        }
+    }
+    Ok(())
+}
+
 fn rows<'row>(
     text: &'row str,
     class: &str,
@@ -50,6 +147,26 @@ fn rows<'row>(
         else {
             return Err(Invalid("malformed instruction"));
         };
+        if kind.starts_with("MaterializeI64{") {
+            if *implicit != "[]" || *definitions != "[]" || *clobbers != "[]" {
+                return Err(Invalid("literal effects"));
+            }
+            if let Some(bits) = [
+                "MaterializeI64{value:Unsigned(",
+                "MaterializeI64{value:Signed(",
+            ]
+            .iter()
+            .find_map(|prefix| {
+                kind.strip_prefix(prefix)?
+                    .strip_suffix(")}")?
+                    .parse::<u64>()
+                    .ok()
+            }) && let Some(price) = small_literal_bytes(flags, bits)
+                && bytes(cost) != Some(price)
+            {
+                return Err(Invalid("literal instruction cost"));
+            }
+        }
         if kind.starts_with("SelectI64{") {
             let flags = flags.ok_or(Unsupported)?;
             if *implicit != format!("[{flags}]") || *clobbers != "[]" || !live.contains(flags) {
@@ -652,6 +769,8 @@ fn verify_with_transfers(
             demands.partition_point(|&(_, position)| position < last),
         ));
     }
+    check_leaf_actions(&region, premises.flags)?;
+    check_shared_operands(&original, premises, &region, &leaves)?;
     let values = evaluate(&mut algebra, &region, &inputs, &leaves, cutoffs)?;
     for (&root, (register, _)) in region.roots.iter().zip(demands) {
         let expected = read(&reference, register)?;

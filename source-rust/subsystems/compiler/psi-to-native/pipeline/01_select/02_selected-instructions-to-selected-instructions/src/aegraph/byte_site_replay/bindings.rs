@@ -260,6 +260,36 @@ impl Input {
         }
     }
 
+    // Prove zero through a single chain, never by following both sides of
+    // a computation. Each step must be earlier, uniquely defined and in
+    // the same bank. The AND remains the producer of its own result.
+    fn copied_zero(
+        &self,
+        mut register: usize,
+        class: u16,
+        mut before: usize,
+        depth: usize,
+    ) -> bool {
+        for _ in 0..depth {
+            let operand = &self.registers[register];
+            let Some(position) = operand.producer else {
+                return false;
+            };
+            if operand.definitions != 1 || operand.class != class || position >= before {
+                return false;
+            }
+            if operand.literal == Some(0) {
+                return self.rows[position].reads.is_empty();
+            }
+            let Some(parent) = operand.copy else {
+                return false;
+            };
+            register = parent;
+            before = position;
+        }
+        false
+    }
+
     // A chain of explicit extensions can narrow an earlier bound, but
     // cannot raise it. Arithmetic shifts of a sign-extended word have a
     // smaller signed range. Stop at joins, missing definitions and cycles.
@@ -283,8 +313,8 @@ impl Input {
         let site = self.rows.get(producer)?;
         if site.kind == "BitwiseAndI64" {
             // AND can only clear bits. Either operand alone supplies
-            // an unsigned upper bound. Inspect immediate definitions
-            // only, so shared subgraphs cannot multiply the replay work.
+            // an unsigned upper bound. Only inspect an immediate
+            // extension or a single copy chain ending in zero.
             let &[left, right] = site.reads.as_slice() else {
                 return None;
             };
@@ -301,7 +331,7 @@ impl Input {
                     if operand.definitions != 1 || operand.producer? >= producer {
                         return None;
                     }
-                    if operand.literal == Some(0) {
+                    if self.copied_zero(input, register.class, producer, depth) {
                         return Some((0, 0));
                     }
                     operand
