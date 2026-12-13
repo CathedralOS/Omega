@@ -50,16 +50,16 @@ public const CONST_NONE: u8 = 255u8;
 
 public data InstRec [copy] {
     id: u64;
+    imm_val: u64;
+    op0: u64;
+    op1: u64;
+    op2: u64;
     kind: u8;
     cond: u8;
     nzcv: u8;
-    imm_val: u64;
     op_count: u8;
-    op0: u64;
     op0_access: u8;
-    op1: u64;
     op1_access: u8;
-    op2: u64;
     op2_access: u8;
     reads_nzcv: bool;
     writes_nzcv: bool;

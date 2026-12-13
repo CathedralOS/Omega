@@ -49,15 +49,15 @@ public const ORIGIN_PRIVATE_CALLBACK: u8 = 1u8;
 
 public data NativeParamGeometry [copy] {
     identity: u64;
+    binder: u64;
+    requirement: u64;
     native_ordinal: u32;
-    shape_kind: u8;
+    formal_ordinal: u32;
     semantic_root: u16;
     ptr_byte_size: u16;
     ptr_alignment: u16;
+    shape_kind: u8;
     origin_kind: u8;
-    formal_ordinal: u32;
-    binder: u64;
-    requirement: u64;
 }
 
 public data DirectCallbackInput [copy] {
@@ -73,10 +73,10 @@ public data TelescopeResult [copy] {
 }
 
 public data NativeCallProjectionInfo [copy] {
-    error: u8;
     param_count: u64;
-    has_dispatch_only_native: bool;
     dispatch_only_native_ordinal: u64;
+    error: u8;
+    has_dispatch_only_native: bool;
 }
 
 public data ForeignScalarFormal [copy] {
@@ -117,21 +117,21 @@ public data CallbackPathResult [copy] {
 }
 
 public data OpaqueApplicationRow [copy] {
-    shape_root: u16;
     report_fingerprint: u64;
-    selected_nonzero: bool;
     selected_hash: u64;
-    conformance_nonzero: bool;
     conformance_hash: u64;
+    shape_root: u16;
     schema_version: u16;
+    selected_nonzero: bool;
+    conformance_nonzero: bool;
     checked_semantic_copy: bool;
 }
 
 public data CallbackBindingRow [copy] {
     binder: u64;
     requirement: u64;
-    static_machine_ordinal: u32;
     requirement_identity: |pi|::SliceRange;
+    static_machine_ordinal: u32;
     invokes_synchronously: bool;
 }
 

@@ -58,35 +58,35 @@ public const UNIQUE_FN_MISSING: u8 = 1u8;
 public const UNIQUE_FN_DUPLICATE: u8 = 2u8;
 
 public data InternalUnitScalarArgumentSource [copy] {
-    kind: u8;
     source_value: u64;
-    scalar_type: u8;
+    scratch_byte_offset: u64;
     instruction: u32;
     parameter_index: u32;
-    scratch_byte_offset: u64;
+    kind: u8;
+    scalar_type: u8;
 }
 
 public data SelectedFormInternalMachineFixup [copy] {
-    kind: u8;
     callee: u64;
+    addend: i64;
     opcode_row_offset: u16;
     patch_row_offset: u16;
     reference_row_offset: u16;
+    kind: u8;
     patch_byte_width: u8;
-    addend: i64;
 }
 
 public data SelectedFormNormalizedForeignCallFixup [copy] {
-    kind: u8;
-    state: u8;
     boundary: u64;
+    addend: i64;
+    callbacks: |lay|::SliceRange;
     ordinal: u32;
     opcode_row_offset: u16;
     patch_row_offset: u16;
     reference_row_offset: u16;
+    kind: u8;
+    state: u8;
     patch_byte_width: u8;
-    addend: i64;
-    callbacks: |lay|::SliceRange;
 }
 
 public data InstructionSpanObligation [copy] {

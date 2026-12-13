@@ -34,15 +34,15 @@ public data BlockRange [copy] {
 }
 
 public data InstructionRow [copy] {
-    control_kind: u8;
     source_offset: u64;
     short_width: u64;
     wide_width: u64;
-    is_cond_branch: bool;
-    target_block: u32;
     short_max_abs_disp: u64;
-    has_fixup: bool;
     fixup_patch_offset: u64;
+    target_block: u32;
+    control_kind: u8;
+    is_cond_branch: bool;
+    has_fixup: bool;
 }
 
 public data BlockOffsetEntry [copy] {
@@ -113,8 +113,7 @@ public machine sort_block_offsets(
         true -> {
             sort_block_offsets_outer(entries, count, 1u64);
         },
-        false -> {
-        }
+        false -> {}
     };
 }
 
@@ -127,16 +126,14 @@ machine sort_block_offsets_outer(
     terminates by count - idx
 {
     transition (idx < count && idx < entries.length) {
-        false -> {
-        },
+        false -> {},
         true -> {
             let key: BlockOffsetEntry = entries[idx];
             match entries[idx - 1u64].block_id > key.block_id {
                 true -> {
                     sort_block_offsets_insert(entries, idx, key);
                 },
-                false -> {
-                }
+                false -> {}
             };
             sort_block_offsets_outer(entries, count, idx + 1u64)
         }
@@ -156,8 +153,7 @@ machine sort_block_offsets_insert(
                 true -> {
                     entries[pos] = key;
                 },
-                false -> {
-                }
+                false -> {}
             };
         },
         true -> {
@@ -293,8 +289,7 @@ machine init_row_widths(
     terminates by count - idx
 {
     transition (idx < count && idx < rows.length && idx < widths.length) {
-        false -> {
-        },
+        false -> {},
         true -> {
             widths[idx] = rows[idx].short_width;
             init_row_widths(rows, widths, count, idx + 1u64)
@@ -417,8 +412,7 @@ machine check_widening_pass(
                                 true -> {
                                     widths[idx] = row.wide_width;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             let next_changed: bool = changed || widened_here;
                             check_widening_pass(rows, row_count, widths, row_offsets, sorted_block_offsets, block_count, idx + 1u64, next_changed)
@@ -623,8 +617,7 @@ machine finalize_rows_loop(
                                                 byte_count: epilogue_len
                                             };
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     match epilogue_count < 1000000000u64 {
                                         true -> epilogue_count + 1u64,
@@ -863,8 +856,7 @@ machine sort_import_keys_outer(
     terminates by count - idx
 {
     transition (idx < count && idx < keys.length) {
-        false -> {
-        },
+        false -> {},
         true -> {
             let key: ImportKey = keys[idx];
             sort_import_keys_insert(keys, idx, key);
@@ -886,8 +878,7 @@ machine sort_import_keys_insert(
                 true -> {
                     keys[pos] = key;
                 },
-                false -> {
-                }
+                false -> {}
             };
         },
         true -> {
@@ -1017,8 +1008,7 @@ machine collect_import_calls_loop(
                                 symbol_id: 0u64
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     let next_imp: u64 = match import_calls < 1000000000u64 {
                         true -> import_calls + 1u64,
@@ -1052,8 +1042,7 @@ machine bind_import_calls_loop(
     terminates by site_count - idx
 {
     transition (idx < site_count && idx < sites.length) {
-        false -> {
-        },
+        false -> {},
         true -> {
             let site: ForeignCallSite = sites[idx];
             match site.state == FOREIGN_STATE_IMPORT {
@@ -1063,8 +1052,7 @@ machine bind_import_calls_loop(
                         true -> {
                             bound_symbols_out[write_idx] = sym;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     let next_w: u64 = match write_idx < 1000000000u64 {
                         true -> write_idx + 1u64,
@@ -1094,8 +1082,7 @@ public machine build_sorted_import_symbols(
         true -> {
             sort_import_keys_outer(imports_out, raw_imports, 1u64);
         },
-        false -> {
-        }
+        false -> {}
     };
     let unique_count: u64 = dedup_and_number_imports(imports_out, raw_imports, function_symbol_count, 0u64, 0u64);
     bind_import_calls_loop(sites, site_count, imports_out, unique_count, bound_symbols_out, 0u64, 0u64);
@@ -1201,8 +1188,7 @@ machine zero_fill_pool(
         true -> {
             zero_fill_pool_loop(pool_out, from, to);
         },
-        false -> {
-        }
+        false -> {}
     };
 }
 
@@ -1215,8 +1201,7 @@ machine zero_fill_pool_loop(
     terminates by to - from
 {
     transition (from < to && from < pool_out.length) {
-        false -> {
-        },
+        false -> {},
         true -> {
             pool_out[from] = 0u8;
             zero_fill_pool_loop(pool_out, from + 1u64, to)
@@ -1236,8 +1221,7 @@ machine copy_literal_bytes(
     terminates by len - idx
 {
     transition (idx < len && src_start <= 1000000000u64 && dst_start <= 1000000000u64 && idx <= 1000000000u64) {
-        false -> {
-        },
+        false -> {},
         true -> {
             let si: u64 = src_start + idx;
             let di: u64 = dst_start + idx;
@@ -1246,8 +1230,7 @@ machine copy_literal_bytes(
                     pool_out[di] = source_bytes[si];
                     copy_literal_bytes(source_bytes, src_start, len, pool_out, dst_start, idx + 1u64)
                 },
-                false -> {
-                }
+                false -> {}
             }
         }
     }

@@ -28,19 +28,19 @@ public const PAGE_LO_MASK: u32 = 4095u32;
 public const PAGE_HI_MASK: u32 = 4294963200u32;
 
 public data InstRec [copy] {
-    kind: u8;
-    byte_offset: u32;
-    byte_size: u8;
     imm_val: u64;
-    op_count: u8;
     op0: u64;
-    op0_access: u8;
     op1: u64;
+    block_idx: u64;
+    byte_offset: u32;
+    kind: u8;
+    byte_size: u8;
+    op_count: u8;
+    op0_access: u8;
     op1_access: u8;
     unprotected: bool;
     has_mem_access: bool;
     other_origin_dep: bool;
-    block_idx: u64;
 }
 
 public machine inst_empty(
@@ -93,12 +93,12 @@ public machine scalar_mem_spec(
 }
 
 public data CandState [copy] {
-    active: bool;
     def_inst: u64;
-    off1: u32;
-    has_hi: bool;
-    target_hi: u32;
     user_count: u64;
+    off1: u32;
+    target_hi: u32;
+    active: bool;
+    has_hi: bool;
 }
 
 public machine cand_empty(

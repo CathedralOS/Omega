@@ -109,36 +109,36 @@ public data AbstractScalarCallRow [copy] {
 }
 
 public data CallContractSpec [copy] {
-    has_callee_machine: bool;
     callee_machine: u64;
-    has_result_placement: bool;
     result_placement_tag: u64;
     call_plan_tag: u64;
-    owner_is_operation: bool;
     owner_operation: u64;
-    is_installed_boundary: bool;
     boundary_id: u64;
     instruction_id: u64;
+    has_callee_machine: bool;
+    has_result_placement: bool;
+    owner_is_operation: bool;
+    is_installed_boundary: bool;
 }
 
 public data CalleeScalarAbiSpec [copy] {
-    callee_result_is_scalar: bool;
     callee_result_scalar_type: u64;
-    has_mixed_structural_scalar: bool;
     abi_result_scalar_type: u64;
     abi_result_placement_tag: u64;
     abi_call_plan_tag: u64;
+    callee_result_is_scalar: bool;
+    has_mixed_structural_scalar: bool;
 }
 
 public data SelectedCallInstMeta [copy] {
     id: u64;
     kind: u64;
     target_machine: u64;
-    has_output_vreg: bool;
     output_vreg_scalar_type: u64;
-    output_vreg_is_inst_result: bool;
     output_vreg_defining_inst: u64;
     output_vreg_source_value: u64;
+    has_output_vreg: bool;
+    output_vreg_is_inst_result: bool;
 }
 
 public data ScalarCallResultCheck [copy] {
@@ -332,11 +332,11 @@ public data ViewArgumentSpec [copy] {
     structural_type: u64;
     access: u64;
     carrier_kind: u64;
-    has_path: bool;
-    path_segments_valid: bool;
     shape_byte_size: u64;
     shape_alignment: u64;
     source_byte_offset: u64;
+    has_path: bool;
+    path_segments_valid: bool;
     has_fixed_array_length: bool;
     has_element_stride: bool;
     referent_unchanged: bool;
@@ -368,9 +368,9 @@ public data ViewMemoryAccessMeta [copy] {
 
 public data ViewFrameAddrInst [copy] {
     id: u64;
-    is_local_frame_address: bool;
     slot_id: u64;
     byte_offset: u64;
+    is_local_frame_address: bool;
     last_prov_op_matches: bool;
     prov_is_empty: bool;
     belongs_to_owner_block: bool;

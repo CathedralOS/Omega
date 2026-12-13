@@ -11,8 +11,8 @@ public data SelectTarget [copy] {
 }
 
 public data FoldResult [copy] {
-    changed: bool;
     kept_len: u64;
+    changed: bool;
     term: |fs|::TermRec;
 }
 

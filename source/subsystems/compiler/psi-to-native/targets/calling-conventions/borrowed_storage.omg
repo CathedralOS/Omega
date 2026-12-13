@@ -68,25 +68,20 @@ public data BorrowedOpaqueRecipe [copy] {
 }
 
 public data BorrowedStorageSummary [copy] {
-    ok: bool;
     root_type_id: u64;
-    byte_size: u32;
-    alignment: u16;
     field_count: u64;
     discriminator_count: u64;
     case_tag_count: u64;
     opaque_count: u64;
     path_pool_used: u64;
     rep_pool_used: u64;
+    byte_size: u32;
+    alignment: u16;
+    ok: bool;
 }
 
 data DfsFrame [copy] {
-    kind: u8;
     type_idx: u64;
-    offset: u32;
-    has_stride: bool;
-    stride: u32;
-    cursor: u32;
     // Member/case iteration bounds & packed-layout pool indices.
     cur_idx: u64;
     end_idx: u64;
@@ -95,6 +90,11 @@ data DfsFrame [copy] {
     // Saved sum pool watermark on EXIT_TYPE; case range base for SUM_CASES.
     aux_a: u64;
     aux_b: u64;
+    offset: u32;
+    stride: u32;
+    cursor: u32;
+    kind: u8;
+    has_stride: bool;
 }
 
 data EmitCounts [copy] {

@@ -32,35 +32,35 @@ public const FOR_FIXUP_FIXED_ACTIVATION_V1: u8 = 0u8;
 public const FOR_FIXUP_IMPORT_V1: u8 = 1u8;
 
 public data FunctionFragmentInternalMachineFixup [copy] {
-    kind: u8;
-    state: u8;
     callee: u64;
     opcode_function_offset: u64;
     patch_function_offset: u64;
     reference_function_offset: u64;
-    patch_byte_width: u8;
     addend: i64;
+    kind: u8;
+    state: u8;
+    patch_byte_width: u8;
 }
 
 public data FunctionFragmentNormalizedForeignCallFixup [copy] {
-    kind: u8;
-    state: u8;
     boundary: u64;
-    ordinal: u32;
     opcode_function_offset: u64;
     patch_function_offset: u64;
     reference_function_offset: u64;
-    patch_byte_width: u8;
     addend: i64;
     callbacks: |lay|::SliceRange;
+    ordinal: u32;
+    kind: u8;
+    state: u8;
+    patch_byte_width: u8;
 }
 
 public data FunctionFragmentInstructionSpan [copy] {
-    instruction: u32;
-    alternative_family: u16;
-    alternative_variant: u32;
     offset: u64;
     bytes: |lay|::SliceRange;
+    instruction: u32;
+    alternative_variant: u32;
+    alternative_family: u16;
     control_kind: u8;
     has_branch: bool;
     has_internal_fixup: bool;
@@ -90,24 +90,24 @@ public data FragmentBlockOrigin [copy] {
 }
 
 public data FragmentFunctionOrigin [copy] {
-    entry_block: u32;
     machine: u64;
-    has_attachment: bool;
     attachment: u64;
     blocks: |lay|::SliceRange;
+    entry_block: u32;
+    has_attachment: bool;
 }
 
 public data FragmentInstructionOrigin [copy] {
+    callee: u64;
+    foreign_boundary: u64;
     id: u32;
+    foreign_ordinal: u32;
     has_provenance: bool;
     has_metadata: bool;
     control_status: u8;
     control_kind: u8;
     has_callee: bool;
-    callee: u64;
     has_foreign: bool;
-    foreign_boundary: u64;
-    foreign_ordinal: u32;
     has_image_reference: bool;
     import_free_status: u8;
     import_free: bool;

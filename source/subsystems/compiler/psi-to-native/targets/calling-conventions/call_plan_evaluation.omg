@@ -57,16 +57,16 @@ public data ByteInterval [copy] {
 }
 
 public data CallPlanSummary [copy] {
-    error: u8;
-    policy: u8;
     param_count: u64;
     loc_count: u64;
-    has_result: bool;
     result: |pi|::PlacementRef;
     clobber_count: u64;
     stack_alignment: u16;
     shadow_bytes: u16;
     entry_control: |voc|::EntryControl;
+    error: u8;
+    policy: u8;
+    has_result: bool;
 }
 
 data U32Checked [copy] {
@@ -80,11 +80,11 @@ data RegBitset [copy] {
 }
 
 data SplitState [copy] {
-    error: u8;
     int_idx: u64;
-    flt_idx: u8;
-    stack_off: u32;
     loc_len: u64;
+    stack_off: u32;
+    error: u8;
+    flt_idx: u8;
 }
 
 data IndirPtrResult [copy] {
@@ -97,9 +97,9 @@ data IndirPtrResult [copy] {
 }
 
 data LocAppendResult [copy] {
-    error: u8;
     next_loc_len: u64;
     next_stack_off: u32;
+    error: u8;
 }
 
 data ValLoopState [copy] {

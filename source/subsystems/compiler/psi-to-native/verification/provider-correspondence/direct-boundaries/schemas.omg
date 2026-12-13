@@ -35,42 +35,42 @@ public const ID_METHOD_REALIZE: u64 = 9002u64;
 
 public data BoundaryDeclInput [copy] {
     id: u64;
-    kind: u8;
-    role: u8;
     identity_id: u64;
     owner_id: u64;
-    has_declaration: bool;
-    execution_kind: u8;
-    hosted_op: u8;
     hosted_requirement_id: u64;
-    has_numeric_intrinsic: bool;
     numeric_intrinsic_id: u64;
     numeric_owner_id: u64;
     numeric_method_id: u64;
-    numeric_valid: bool;
     source_semantic_decl_id: u64;
     source_machine_id: u64;
     source_callable_id: u64;
-    has_owning_service: bool;
     owning_service_id: u64;
-    has_contract_obligations: bool;
-    unconditional_termination: bool;
-    has_method_arguments: bool;
     method_argument_count: u64;
-    has_specialization: bool;
     parameter_order_len: u64;
     param_types_start: u64;
     param_types_len: u64;
     result_type_id: u64;
+    service_ceiling_start: u64;
+    service_ceiling_len: u64;
+    sync_inv_start: u64;
+    sync_inv_len: u64;
+    kind: u8;
+    role: u8;
+    has_declaration: bool;
+    execution_kind: u8;
+    hosted_op: u8;
+    has_numeric_intrinsic: bool;
+    numeric_valid: bool;
+    has_owning_service: bool;
+    has_contract_obligations: bool;
+    unconditional_termination: bool;
+    has_method_arguments: bool;
+    has_specialization: bool;
     result_is_unit: bool;
     completion_tag: u8;
     may_suspend: bool;
     may_block: bool;
-    service_ceiling_start: u64;
-    service_ceiling_len: u64;
     has_envelope: bool;
-    sync_inv_start: u64;
-    sync_inv_len: u64;
     memberships_valid: bool;
 }
 
@@ -203,8 +203,7 @@ machine shift_u64_right(
             arr[pos] = arr[pos - 1u64];
             shift_u64_right(arr, pos - 1u64, target)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

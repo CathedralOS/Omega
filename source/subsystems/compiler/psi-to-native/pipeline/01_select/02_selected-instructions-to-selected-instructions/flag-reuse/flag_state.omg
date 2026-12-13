@@ -69,15 +69,15 @@ public machine cond_invert(
 }
 
 public data InstRec [copy] {
+    imm_val: u64;
+    op0: u64;
+    op1: u64;
+    op2: u64;
     kind: u8;
     cond: u8;
-    imm_val: u64;
     op_count: u8;
-    op0: u64;
     op0_access: u8;
-    op1: u64;
     op1_access: u8;
-    op2: u64;
     op2_access: u8;
     reads_nzcv: bool;
     writes_nzcv: bool;
@@ -223,8 +223,8 @@ public machine extract_live_compare(
 }
 
 public data BoolCmpOperand [copy] {
-    valid: bool;
     vreg: u64;
+    valid: bool;
     nonzero_is_true: bool;
 }
 

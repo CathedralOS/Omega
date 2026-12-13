@@ -37,8 +37,8 @@ public data EncodedImportRow [copy] {
 }
 
 public data ImportJoinResult [copy] {
-    status: u8;
     new_len: u64;
+    status: u8;
     has_resolver: bool;
     resolver_digest: [u8; 32];
 }

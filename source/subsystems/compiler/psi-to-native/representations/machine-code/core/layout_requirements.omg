@@ -43,9 +43,9 @@ public data EncodedLayoutRow [copy] {
 }
 
 public data EncodedLayoutSuccessor [copy] {
-    has_psi_edge: bool;
     psi_edge: u64;
     block: u32;
+    has_psi_edge: bool;
 }
 
 public data EncodedLayoutTerminator [copy] {

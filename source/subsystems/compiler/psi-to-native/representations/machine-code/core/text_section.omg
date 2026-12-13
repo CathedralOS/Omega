@@ -44,11 +44,7 @@ public data PlacedFunctionFragment [copy] {
 }
 
 public data PlacedInternalMachineCallResolution [copy] {
-    kind: u8;
-    state: u8;
     caller: u64;
-    block: u32;
-    instruction: u32;
     callee: u64;
     call_function_offset: u64;
     call_section_offset: u64;
@@ -56,35 +52,39 @@ public data PlacedInternalMachineCallResolution [copy] {
     field_section_offset: u64;
     next_instruction_section_offset: u64;
     callee_section_offset: u64;
-    field_byte_width: u8;
     addend: i64;
+    block: u32;
+    instruction: u32;
     displacement: i32;
+    kind: u8;
+    state: u8;
+    field_byte_width: u8;
 }
 
 public data PlacedNormalizedForeignCallResolution [copy] {
-    kind: u8;
-    state: u8;
     caller: u64;
-    block: u32;
-    instruction: u32;
     boundary: u64;
-    ordinal: u32;
     call_section_offset: u64;
     call_byte_count: u64;
     field_section_offset: u64;
-    field_byte_width: u8;
     addend: i64;
     callback_materializations: |lay|::SliceRange;
+    block: u32;
+    instruction: u32;
+    ordinal: u32;
+    kind: u8;
+    state: u8;
+    field_byte_width: u8;
 }
 
 public data RelocationFreeTextSectionHeader [copy] {
-    target_id: u32;
     semantic_entry: u64;
     semantic_entry_offset: u64;
-    policy: u8;
     section_alignment: u64;
     byte_count: u64;
     functions: |lay|::SliceRange;
+    target_id: u32;
+    policy: u8;
     relocation_requirements: u8;
 }
 

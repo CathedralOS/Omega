@@ -63,15 +63,15 @@ public data FrameGeometrySummary [copy] {
 }
 
 public data FloatingControlRequest [copy] {
-    has_operation: bool;
     operation: u64;
     call_inst_id: u64;
-    has_transport: bool;
     call_position: u64;
-    has_restore_position: bool;
     restore_position: u64;
-    has_save_position: bool;
     save_position: u64;
+    has_operation: bool;
+    has_transport: bool;
+    has_restore_position: bool;
+    has_save_position: bool;
 }
 
 public data SpanObligationRecord [copy] {
@@ -361,16 +361,16 @@ public data ArgBlockInst [copy] {
     kind: u64;
     outgoing_invocation_site: u64;
     outgoing_argument_index: u64;
-    outgoing_is_argument_role: bool;
     byte_offset: u64;
     byte_size: u64;
+    single_prov_value: u64;
+    op0_vreg: u64;
+    op1_vreg: u64;
+    outgoing_is_argument_role: bool;
     invocation_prov_matches: bool;
     single_prov_value_matches: bool;
-    single_prov_value: u64;
     has_op0: bool;
-    op0_vreg: u64;
     has_op1: bool;
-    op1_vreg: u64;
     rematerializes_expected_arg: bool;
 }
 

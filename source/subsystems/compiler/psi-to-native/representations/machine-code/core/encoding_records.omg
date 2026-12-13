@@ -83,9 +83,9 @@ public data PlacedImageAddress [copy] {
 
 public data EntryFixup [copy] {
     offset: u64;
-    dest_kind: u8;
     dest_index: u64;
     addend: i64;
+    dest_kind: u8;
     kind: u8;
 }
 
