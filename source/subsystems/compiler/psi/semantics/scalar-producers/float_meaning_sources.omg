@@ -384,32 +384,43 @@ machine collect_ops_step(
     }
 }
 
-machine insert_sorted_step(
-    out: @mutable [FloatMeaningSourceRow],
-    pos: u64,
-    key: FloatMeaningSourceRow
-) -> bool
-    requires pos < out.length
-    terminates by pos
+machine sift_down_float_sources(
+    rows: @mutable [FloatMeaningSourceRow],
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_count <= rows.length
+    requires root_index < heap_count
+    terminates by steps_remaining
 {
-    transition pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            out[0u64] = key;
-            true
-        },
-        false -> {
-            let prev: FloatMeaningSourceRow = out[pos - 1u64];
-            transition prev.value_id == key.value_id {
-                true -> false,
-                false -> {
-                    transition prev.value_id < key.value_id {
-                        true -> {
-                            out[pos] = key;
-                            true
-                        },
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < rows.length {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match rows[left_child].value_id > rows[root_index].value_id {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_count && right_child < rows.length {
+                        true ->
+                            match rows[right_child].value_id > rows[largest_with_left].value_id {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
                         false -> {
-                            out[pos] = prev;
-                            insert_sorted_step(out, pos - 1u64, key)
+                            let saved_root: FloatMeaningSourceRow = rows[root_index];
+                            rows[root_index] = rows[largest_index];
+                            rows[largest_index] = saved_root;
+                            sift_down_float_sources(rows, heap_count, largest_index, steps_remaining - 1u64)
                         }
                     }
                 }
@@ -418,23 +429,76 @@ machine insert_sorted_step(
     }
 }
 
+machine build_float_sources_heap(
+    rows: @mutable [FloatMeaningSourceRow],
+    heap_count: u64,
+    next_root: u64
+)
+    requires heap_count <= rows.length
+    requires next_root <= heap_count
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_float_sources(rows, heap_count, root_index, 64u64);
+            build_float_sources_heap(rows, heap_count, root_index)
+        }
+    }
+}
+
+machine extract_float_sources_heap(
+    rows: @mutable [FloatMeaningSourceRow],
+    heap_count: u64
+)
+    requires heap_count <= rows.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_row: FloatMeaningSourceRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_float_sources(rows, last_index, 0u64, 64u64);
+            extract_float_sources_heap(rows, last_index)
+        }
+    }
+}
+
+machine check_unique_sorted_float_sources(
+    rows: @[FloatMeaningSourceRow],
+    row_index: u64,
+    row_count: u64
+) -> bool
+    requires row_count <= rows.length
+    requires row_index >= 1u64 && row_index <= row_count
+    terminates by row_count - row_index
+{
+    transition row_index == row_count {
+        true -> true,
+        false ->
+            match rows[row_index - 1u64].value_id == rows[row_index].value_id {
+                true -> false,
+                false -> check_unique_sorted_float_sources(rows, row_index + 1u64, row_count)
+            }
+    }
+}
+
 machine sort_and_check_unique_step(
     out: @mutable [FloatMeaningSourceRow],
-    idx: u64,
     len: u64
 ) -> bool
-    requires idx <= len
     requires len <= out.length
-    terminates by len - idx
 {
-    transition idx == len {
+    match len <= 1u64 {
         true -> true,
         false -> {
-            let key: FloatMeaningSourceRow = out[idx];
-            transition insert_sorted_step(out, idx, key) {
-                false -> false,
-                true -> sort_and_check_unique_step(out, idx + 1u64, len)
-            }
+            build_float_sources_heap(out, len, len / 2u64);
+            extract_float_sources_heap(out, len);
+            check_unique_sorted_float_sources(@out[..], 1u64, len)
         }
     }
 }
@@ -493,7 +557,7 @@ public machine build_float_meaning_sources(
                                                     transition r3.count <= 1u64 {
                                                         true -> r3,
                                                         false -> {
-                                                            transition sort_and_check_unique_step(out, 1u64, r3.count) {
+                                                            transition sort_and_check_unique_step(out, r3.count) {
                                                                 true -> r3,
                                                                 false -> FloatSourceBuildResult { status: FMS_ERR_DUPLICATE_PRODUCER, count: r3.count }
                                                             }

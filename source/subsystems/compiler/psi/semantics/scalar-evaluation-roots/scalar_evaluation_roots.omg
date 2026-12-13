@@ -325,14 +325,12 @@ machine insert_sorted_entry_loop(
     terminates by pos
 {
     match pos == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let prev: EvalEntry = entries[pos - 1u64];
             let cur: EvalEntry = entries[pos];
             match entry_lt(cur, prev) {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     entries[pos - 1u64] = cur;
                     entries[pos] = prev;
@@ -340,6 +338,33 @@ machine insert_sorted_entry_loop(
                 }
             }
         }
+    }
+}
+
+machine eval_entries_contains_sorted(
+    entries: @[EvalEntry],
+    low_index: u64,
+    high_index: u64,
+    target: EvalEntry,
+    steps_remaining: u64
+) -> bool
+    requires low_index <= high_index && high_index <= entries.length
+    terminates by steps_remaining
+{
+    transition low_index < high_index && steps_remaining > 0u64 {
+        true -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            let mid_entry: EvalEntry = entries[mid_index];
+            match mid_entry.is_boundary == target.is_boundary && mid_entry.id == target.id {
+                true -> true,
+                false ->
+                    match entry_lt(mid_entry, target) {
+                        true -> eval_entries_contains_sorted(entries, mid_index + 1u64, high_index, target, steps_remaining - 1u64),
+                        false -> eval_entries_contains_sorted(entries, low_index, mid_index, target, steps_remaining - 1u64)
+                    }
+            }
+        },
+        false -> false
     }
 }
 
@@ -351,18 +376,8 @@ machine eval_entries_contains_loop(
 ) -> bool
     requires len <= entries.length
     requires idx <= len
-    terminates by len - idx
 {
-    match idx < len {
-        false -> false,
-        true -> {
-            let e: EvalEntry = entries[idx];
-            match e.is_boundary == target.is_boundary && e.id == target.id {
-                true -> true,
-                false -> eval_entries_contains_loop(entries, len, target, idx + 1u64)
-            }
-        }
-    }
+    eval_entries_contains_sorted(entries, idx, len, target, 64u64)
 }
 
 machine seed_module_apps_loop(
@@ -485,8 +500,7 @@ machine copy_u64_loop(
     terminates by len - idx
 {
     match idx < len {
-        false -> {
-        },
+        false -> {},
         true -> {
             dst[idx] = src[idx];
             copy_u64_loop(src, len, dst, idx + 1u64)
