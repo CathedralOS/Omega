@@ -1035,7 +1035,7 @@ fn prepare_boundary_requirements(
     author: SymbolHandle,
 ) -> Formed<()> {
     let mut pending = vec![root.clone()];
-    let mut visited = Vec::new();
+    let mut visited = VisitedIdentitySet::new();
     let mut requirements = Vec::new();
     while let Some(environment) = pending.pop() {
         let scope = environment.scope(program).ok_or(unserved(
@@ -1044,9 +1044,8 @@ fn prepare_boundary_requirements(
         let identity = scope.application_identity(program).ok_or(unserved(
             "selected service has no canonical trait application",
         ))?;
-        match visited.binary_search(&identity) {
-            Ok(_) => continue,
-            Err(slot) => visited.insert(slot, identity),
+        if !visited.insert(identity) {
+            continue;
         }
         requirements.extend(
             program
@@ -1095,9 +1094,122 @@ fn prepare_boundary_requirements(
     Ok(())
 }
 
+const INLINE_VISITED_IDENTITY_LIMIT: usize = 16;
+
+enum VisitedIdentitySet {
+    Inline {
+        entries: [crate::type_identity::TypeIdentityId; INLINE_VISITED_IDENTITY_LIMIT],
+        count: usize,
+    },
+    Spilled {
+        slots: Vec<Option<crate::type_identity::TypeIdentityId>>,
+        occupied_count: usize,
+    },
+}
+
+fn visited_identity_hash(identity: crate::type_identity::TypeIdentityId) -> usize {
+    let mut mixed = identity
+        .storage_index()
+        .map_or(0u64, |storage_index| (storage_index as u64) + 1);
+    mixed ^= mixed >> 16;
+    let low = mixed & 4_294_967_295u64;
+    mixed ^= low << 11;
+    mixed ^= mixed >> 19;
+    mixed as usize
+}
+
+impl VisitedIdentitySet {
+    fn new() -> Self {
+        Self::Inline {
+            entries: [crate::type_identity::TypeIdentityId::default();
+                INLINE_VISITED_IDENTITY_LIMIT],
+            count: 0,
+        }
+    }
+
+    fn insert(&mut self, identity: crate::type_identity::TypeIdentityId) -> bool {
+        match self {
+            Self::Inline { entries, count } => {
+                for existing in &entries[..*count] {
+                    if *existing == identity {
+                        return false;
+                    }
+                }
+                if *count < INLINE_VISITED_IDENTITY_LIMIT {
+                    entries[*count] = identity;
+                    *count += 1;
+                    return true;
+                }
+                let mut slots = vec![None; 64];
+                for existing in &entries[..*count] {
+                    insert_visited_identity_slot(&mut slots, *existing);
+                }
+                let inserted = insert_visited_identity_slot(&mut slots, identity);
+                let occupied_count = *count + usize::from(inserted);
+                *self = Self::Spilled {
+                    slots,
+                    occupied_count,
+                };
+                inserted
+            }
+            Self::Spilled {
+                slots,
+                occupied_count,
+            } => {
+                if (*occupied_count + 1) * 10 >= slots.len() * 7 {
+                    let mut grown = vec![None; slots.len() * 2];
+                    for existing in slots.iter().copied().flatten() {
+                        insert_visited_identity_slot(&mut grown, existing);
+                    }
+                    *slots = grown;
+                }
+                let inserted = insert_visited_identity_slot(slots, identity);
+                if inserted {
+                    *occupied_count += 1;
+                }
+                inserted
+            }
+        }
+    }
+}
+
+fn insert_visited_identity_slot(
+    slots: &mut [Option<crate::type_identity::TypeIdentityId>],
+    identity: crate::type_identity::TypeIdentityId,
+) -> bool {
+    let mask = slots.len() - 1;
+    let mut slot_index = visited_identity_hash(identity) & mask;
+    loop {
+        match slots[slot_index] {
+            None => {
+                slots[slot_index] = Some(identity);
+                return true;
+            }
+            Some(existing) if existing == identity => return false,
+            Some(_) => slot_index = (slot_index + 1) & mask,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visited_identity_set_handles_inline_spill_and_growth() {
+        let table = crate::type_identity::TypeIdentityTable::default();
+        let identities: Vec<crate::type_identity::TypeIdentityId> = (0..80)
+            .map(|item_index| table.intern(&format!("trait-app::{item_index}")))
+            .collect();
+        let mut visited = VisitedIdentitySet::new();
+        for &identity in identities.iter().rev() {
+            assert!(visited.insert(identity));
+            assert!(!visited.insert(identity));
+        }
+        for &identity in &identities {
+            assert!(!visited.insert(identity));
+        }
+    }
 
     #[test]
     fn deferred_builtin_type_names_keep_the_selected_binders_type_role() {

@@ -270,94 +270,190 @@ public machine bind_closed_argument(
     }
 }
 
-machine lower_bound_u64(
-    values: @[u64],
-    target: u64,
-    lo: u64,
-    len: u64
-) -> u64
-    requires lo <= values.length
-    requires len <= values.length - lo
-    ensures result <= values.length
+public const INLINE_VISITED_IDENTITY_LIMIT: u64 = 16u64;
+
+public const INSERT_DUPLICATE: u8 = 0u8;
+public const INSERT_ADDED: u8 = 1u8;
+public const INSERT_CAPACITY_EXCEEDED: u8 = 2u8;
+
+public data VisitedIdentitySlot [copy] {
+    occupied: bool;
+    identity: u64;
+}
+
+public data VisitedIdentitySet [copy] {
+    inline_entries: [u64; 16];
+    inline_count: u64;
+    spilled: bool;
+}
+
+public machine visited_identity_set_new(
+) -> VisitedIdentitySet
     reaches none
-    terminates by len
 {
-    match len == 0u64 {
-        true -> lo,
+    VisitedIdentitySet {
+        inline_entries: [
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64
+        ],
+        inline_count: 0u64,
+        spilled: false
+    }
+}
+
+public machine visited_identity_hash(
+    identity: u64
+) -> u64
+    reaches none
+{
+    let step_0: u64 = match identity < 18446744073709551615u64 {
+        true -> identity + 1u64,
+        false -> identity
+    };
+    let step_1: u64 = step_0 ^ (step_0 >> 16u64);
+    let low_bits: u64 = step_1 & 4294967295u64;
+    let step_2: u64 = step_1 ^ (low_bits << 11u64);
+    step_2 ^ (step_2 >> 19u64)
+}
+
+machine find_inline_identity_loop(
+    entries: @[u64],
+    count: u64,
+    identity: u64,
+    entry_index: u64
+) -> bool
+    requires count <= entries.length && entry_index <= count
+    reaches none
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        false -> false,
+        true ->
+            match entries[entry_index] == identity {
+                true -> true,
+                false -> find_inline_identity_loop(entries, count, identity, entry_index + 1u64)
+            }
+    }
+}
+
+machine insert_open_identity_slot_loop(
+    slots: @mutable [VisitedIdentitySlot],
+    identity: u64,
+    slot_index: u64,
+    remaining_probes: u64
+) -> u8
+    requires slots.length > 0u64 && slot_index < slots.length
+    reaches none
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> INSERT_CAPACITY_EXCEEDED,
         false -> {
-            let half: u64 = len / 2u64;
-            let rem: u64 = len - half;
-            match half < len && half <= values.length - lo {
-                false -> lo,
-                true -> {
-                    let mid: u64 = lo + half;
-                    match values[mid] < target {
-                        true ->
-                            match rem >= 1u64 {
-                                false -> lo,
-                                true -> {
-                                    let right_lo: u64 = mid + 1u64;
-                                    let right_len: u64 = rem - 1u64;
-                                    match right_lo <= values.length && right_len <= values.length - right_lo {
-                                        true -> lower_bound_u64(values, target, right_lo, right_len),
-                                        false -> lo
-                                    }
-                                }
-                            },
-                        false -> lower_bound_u64(values, target, lo, half)
+            let current: VisitedIdentitySlot = slots[slot_index];
+            match current.occupied {
+                false -> {
+                    slots[slot_index] = VisitedIdentitySlot { occupied: true, identity: identity };
+                    INSERT_ADDED
+                },
+                true ->
+                    match current.identity == identity {
+                        true -> INSERT_DUPLICATE,
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            insert_open_identity_slot_loop(slots, identity, next_slot, remaining_probes - 1u64)
+                        }
                     }
-                }
             }
         }
     }
 }
 
-machine shift_right_step(
-    values: @mutable [u64],
-    pos: u64,
-    stop: u64
-) -> u64
-    requires stop <= pos
-    requires pos < values.length
+machine insert_open_identity_slot(
+    slots: @mutable [VisitedIdentitySlot],
+    identity: u64
+) -> u8
+    requires slots.length > 0u64
     reaches none
-    terminates by pos
 {
-    match pos == stop {
-        true -> stop,
-        false -> {
-            let prev: u64 = pos - 1u64;
-            values[pos] = values[prev];
-            shift_right_step(values, prev, stop)
+    let slot_count: u64 = slots.length;
+    let start_slot: u64 = visited_identity_hash(identity) % slot_count;
+    insert_open_identity_slot_loop(slots, identity, start_slot, slot_count)
+}
+
+machine spill_inline_identities_loop(
+    entries: @[u64],
+    count: u64,
+    slots: @mutable [VisitedIdentitySlot],
+    entry_index: u64
+) -> bool
+    requires slots.length > 0u64 && count <= entries.length && entry_index <= count
+    reaches none
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        false -> true,
+        true -> {
+            let outcome: u8 = insert_open_identity_slot(slots, entries[entry_index]);
+            match outcome == INSERT_CAPACITY_EXCEEDED {
+                true -> false,
+                false -> spill_inline_identities_loop(entries, count, slots, entry_index + 1u64)
+            }
         }
     }
 }
 
-machine insert_sorted_unique(
-    values: @mutable [u64],
-    len: u64,
-    target: u64
-) -> u64
-    requires len <= values.length
-    requires values.length <= 1000000u64
+public machine visited_identity_set_insert(
+    visited_set: @mutable VisitedIdentitySet,
+    overflow_slots: @mutable [VisitedIdentitySlot],
+    identity: u64
+) -> u8
+    requires overflow_slots.length > 0u64
     reaches none
 {
-    let cap: u64 = values.length;
-    let slot: u64 = lower_bound_u64(values, target, 0u64, len);
-    match slot < len && values[slot] == target {
-        true -> len,
-        false ->
-            match len == cap {
-                true -> cap + 1u64,
+    match visited_set.spilled {
+        false -> {
+            let current_inline: u64 = match visited_set.inline_count <= INLINE_VISITED_IDENTITY_LIMIT {
+                true -> visited_set.inline_count,
+                false -> INLINE_VISITED_IDENTITY_LIMIT
+            };
+            match find_inline_identity_loop(@visited_set.inline_entries[..], current_inline, identity, 0u64) {
+                true -> INSERT_DUPLICATE,
                 false ->
-                    match slot <= len && len < values.length {
+                    match current_inline < INLINE_VISITED_IDENTITY_LIMIT {
                         true -> {
-                            let _: u64 = shift_right_step(values, len, slot);
-                            values[slot] = target;
-                            len + 1u64
+                            visited_set.inline_entries[current_inline] = identity;
+                            visited_set.inline_count = current_inline + 1u64;
+                            INSERT_ADDED
                         },
-                        false -> len
+                        false -> {
+                            let spilled_ok: bool = spill_inline_identities_loop(@visited_set.inline_entries[..], current_inline, overflow_slots, 0u64);
+                            visited_set.spilled = true;
+                            match spilled_ok {
+                                false -> INSERT_CAPACITY_EXCEEDED,
+                                true -> insert_open_identity_slot(overflow_slots, identity)
+                            }
+                        }
                     }
             }
+        },
+        true -> insert_open_identity_slot(overflow_slots, identity)
     }
 }
 
@@ -397,7 +493,8 @@ machine walk_boundary_step(
     parent_targets: @[u64],
     pending: @mutable [u64],
     pending_len: u64,
-    visited: @mutable [u64],
+    visited_set: @mutable VisitedIdentitySet,
+    visited_slots: @mutable [VisitedIdentitySlot],
     visited_len: u64,
     prepared: u64
 ) -> GraphWalkOutcome
@@ -405,11 +502,12 @@ machine walk_boundary_step(
     requires parent_starts.length == parent_ends.length
     requires pending_len <= pending.length
     requires pending.length <= 1000000u64
-    requires visited_len <= visited.length
-    requires visited.length <= 1000000u64
+    requires visited_slots.length >= 1u64
+    requires visited_slots.length <= 1000000u64
+    requires visited_len <= visited_slots.length
     requires prepared <= 100000000u64
     reaches none
-    terminates by 1000001u64 * (visited.length - visited_len) + pending_len
+    terminates by 1000001u64 * (visited_slots.length - visited_len) + pending_len
 {
     match pending_len == 0u64 {
         true -> GraphWalkOutcome {
@@ -421,18 +519,30 @@ machine walk_boundary_step(
             let next_pending: u64 = pending_len - 1u64;
             let node: u64 = pending[next_pending];
             match node >= req_counts.length {
-                true -> walk_boundary_step(req_counts, parent_starts, parent_ends, parent_targets, pending, next_pending, visited, visited_len, prepared),
+                true ->
+                    walk_boundary_step(
+                        req_counts,
+                        parent_starts,
+                        parent_ends,
+                        parent_targets,
+                        pending,
+                        next_pending,
+                        visited_set,
+                        visited_slots,
+                        visited_len,
+                        prepared
+                    ),
                 false -> {
-                    let visited_cap: u64 = visited.length;
-                    let new_visited_len: u64 = insert_sorted_unique(visited, visited_len, node);
-                    match new_visited_len > visited_cap {
+                    let visited_cap: u64 = visited_slots.length;
+                    let insert_status: u8 = visited_identity_set_insert(visited_set, visited_slots, node);
+                    match insert_status == INSERT_CAPACITY_EXCEEDED {
                         true -> GraphWalkOutcome {
                                 status: WALK_CAPACITY_EXCEEDED,
                                 visited_count: visited_len,
                                 prepared_requirements: prepared
                             },
                         false ->
-                            match new_visited_len <= visited_len {
+                            match insert_status == INSERT_DUPLICATE {
                                 true ->
                                     walk_boundary_step(
                                         req_counts,
@@ -441,44 +551,55 @@ machine walk_boundary_step(
                                         parent_targets,
                                         pending,
                                         next_pending,
-                                        visited,
+                                        visited_set,
+                                        visited_slots,
                                         visited_len,
                                         prepared
                                     ),
-                                false -> {
-                                    let add_reqs: u64 = req_counts[node];
-                                    let next_prepared: u64 = match add_reqs <= 100000000u64 - prepared {
-                                        true -> prepared + add_reqs,
-                                        false -> 100000000u64
-                                    };
-                                    let start: u64 = parent_starts[node];
-                                    let end_idx: u64 = parent_ends[node];
-                                    let pending_cap: u64 = pending.length;
-                                    let pushed_len: u64 = match start <= end_idx && end_idx <= parent_targets.length {
-                                        true -> push_parents_step(parent_targets, start, end_idx, pending, next_pending),
-                                        false -> next_pending
-                                    };
-                                    match pushed_len <= pending_cap && 1000001u64 * (visited_cap - new_visited_len) + pushed_len < 1000001u64 * (visited_cap - visited_len) + pending_len {
-                                        false ->
-                                            GraphWalkOutcome {
+                                false ->
+                                    match visited_len >= visited_cap {
+                                        true -> GraphWalkOutcome {
                                                 status: WALK_CAPACITY_EXCEEDED,
-                                                visited_count: new_visited_len,
-                                                prepared_requirements: next_prepared
+                                                visited_count: visited_len,
+                                                prepared_requirements: prepared
                                             },
-                                        true ->
-                                            walk_boundary_step(
-                                                req_counts,
-                                                parent_starts,
-                                                parent_ends,
-                                                parent_targets,
-                                                pending,
-                                                pushed_len,
-                                                visited,
-                                                new_visited_len,
-                                                next_prepared
-                                            )
+                                        false -> {
+                                            let new_visited_len: u64 = visited_len + 1u64;
+                                            let add_reqs: u64 = req_counts[node];
+                                            let next_prepared: u64 = match add_reqs <= 100000000u64 - prepared {
+                                                true -> prepared + add_reqs,
+                                                false -> 100000000u64
+                                            };
+                                            let start: u64 = parent_starts[node];
+                                            let end_idx: u64 = parent_ends[node];
+                                            let pending_cap: u64 = pending.length;
+                                            let pushed_len: u64 = match start <= end_idx && end_idx <= parent_targets.length {
+                                                true -> push_parents_step(parent_targets, start, end_idx, pending, next_pending),
+                                                false -> next_pending
+                                            };
+                                            match pushed_len <= pending_cap && 1000001u64 * (visited_cap - new_visited_len) + pushed_len < 1000001u64 * (visited_cap - visited_len) + pending_len {
+                                                false ->
+                                                    GraphWalkOutcome {
+                                                        status: WALK_CAPACITY_EXCEEDED,
+                                                        visited_count: new_visited_len,
+                                                        prepared_requirements: next_prepared
+                                                    },
+                                                true ->
+                                                    walk_boundary_step(
+                                                        req_counts,
+                                                        parent_starts,
+                                                        parent_ends,
+                                                        parent_targets,
+                                                        pending,
+                                                        pushed_len,
+                                                        visited_set,
+                                                        visited_slots,
+                                                        new_visited_len,
+                                                        next_prepared
+                                                    )
+                                            }
+                                        }
                                     }
-                                }
                             }
                     }
                 }
@@ -494,16 +615,17 @@ public machine prepare_boundary_requirements_graph(
     parent_ends: @[u64],
     parent_targets: @[u64],
     pending: @mutable [u64],
-    visited: @mutable [u64]
+    visited_set: @mutable VisitedIdentitySet,
+    visited_slots: @mutable [VisitedIdentitySlot]
 ) -> GraphWalkOutcome
     requires req_counts.length == parent_starts.length
     requires parent_starts.length == parent_ends.length
     requires pending.length >= 1u64
     requires pending.length <= 1000000u64
-    requires visited.length >= 1u64
-    requires visited.length <= 1000000u64
+    requires visited_slots.length >= 1u64
+    requires visited_slots.length <= 1000000u64
     reaches none
 {
     pending[0u64] = root;
-    walk_boundary_step(req_counts, parent_starts, parent_ends, parent_targets, pending, 1u64, visited, 0u64, 0u64)
+    walk_boundary_step(req_counts, parent_starts, parent_ends, parent_targets, pending, 1u64, visited_set, visited_slots, 0u64, 0u64)
 }
