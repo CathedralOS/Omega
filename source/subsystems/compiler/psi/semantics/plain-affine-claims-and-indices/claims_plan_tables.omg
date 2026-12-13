@@ -16,7 +16,10 @@ public const PLAN_INLINE_LIMIT: u64 = 16u64;
 public const PLAN_MAX_SITES: u64 = 32u64;
 public const PLAN_SLOT_COUNT: u64 = 64u64;
 const PLAN_EMPTY_SLOT: u64 = 18446744073709551615u64;
-public const ROSTER_MAX_IDS: u64 = 32u64;
+public const ROSTER_DENSE_WORDS: u64 = 8u64;
+public const ROSTER_DENSE_MAX_ID: u64 = 512u64;
+public const ROSTER_SPARSE_SLOTS: u64 = 64u64;
+public const ROSTER_MAX_SPARSE: u64 = 48u64;
 public const U64_MAX_VAL: u64 = 18446744073709551615u64;
 
 public const ROSTER_OK: u8 = 0u8;
@@ -55,7 +58,9 @@ public data ClaimsPlanSiteTables [copy] {
 }
 
 public data AssignedClaimRoster [copy] {
-    ids: [u64; 32];
+    dense_words: [u64; 8];
+    sparse_slots: [u64; 64];
+    sparse_len: u64;
     len: u64;
     next_id: u64;
 }
@@ -477,64 +482,120 @@ public machine plan_mark_unreachable(
     }
 }
 
+machine roster_clear_dense(
+    words: @mutable [u64],
+    word_index: u64
+)
+    requires word_index <= words.length
+    reaches none
+    terminates by words.length - word_index
+{
+    transition word_index < words.length {
+        false -> {},
+        true -> {
+            words[word_index] = 0u64;
+            roster_clear_dense(words, word_index + 1u64)
+        }
+    }
+}
+
+machine roster_clear_sparse(
+    slots: @mutable [u64],
+    slot_index: u64
+)
+    requires slot_index <= slots.length
+    reaches none
+    terminates by slots.length - slot_index
+{
+    transition slot_index < slots.length {
+        false -> {},
+        true -> {
+            slots[slot_index] = 0u64;
+            roster_clear_sparse(slots, slot_index + 1u64)
+        }
+    }
+}
+
 public machine roster_reset(
     roster: @mutable AssignedClaimRoster
 )
     reaches none
 {
+    roster_clear_dense(@mutable roster.dense_words[..], 0u64);
+    roster_clear_sparse(@mutable roster.sparse_slots[..], 0u64);
+    roster.sparse_len = 0u64;
     roster.len = 0u64;
     roster.next_id = 1u64;
 }
 
-machine roster_lower_bound(
-    ids: @[u64],
-    lo: u64,
-    span: u64,
+machine roster_sparse_hash(
+    id: u64
+) -> u64
+    reaches none
+{
+    let step_one: u64 = id ^ (id >> 30u64);
+    let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
+    step_two ^ (step_two >> 31u64)
+}
+
+machine roster_sparse_probe(
+    slots: @[u64],
+    slot_index: u64,
+    probes_done: u64,
     target: u64
 ) -> u64
-    requires lo <= ids.length && span <= ids.length - lo
+    requires slots.length == ROSTER_SPARSE_SLOTS
+    requires slot_index < ROSTER_SPARSE_SLOTS
+    requires probes_done <= ROSTER_SPARSE_SLOTS
     reaches none
-    terminates by span
+    terminates by ROSTER_SPARSE_SLOTS - probes_done
 {
-    match span == 0u64 {
-        true -> lo,
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < ids.length - lo {
-                true -> {
-                    let mid: u64 = lo + half;
-                    match ids[mid] < target {
-                        true -> roster_lower_bound(ids, mid + 1u64, span_m1 - half, target),
-                        false -> roster_lower_bound(ids, lo, half, target)
-                    }
-                },
-                false -> lo
+    transition probes_done < ROSTER_SPARSE_SLOTS {
+        false -> ROSTER_SPARSE_SLOTS,
+        true -> {
+            let occupant: u64 = slots[slot_index];
+            match occupant == target || occupant == 0u64 {
+                true -> slot_index,
+                false -> roster_sparse_probe(slots, (slot_index + 1u64) & 63u64, probes_done + 1u64, target)
             }
         }
     }
 }
 
-machine roster_shift_right(
-    roster: @mutable AssignedClaimRoster,
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur && cur < ROSTER_MAX_IDS
+public machine roster_contains(
+    roster: @AssignedClaimRoster,
+    id: u64
+) -> bool
     reaches none
-    terminates by cur - pos
 {
-    transition cur > pos {
-        true -> {
-            roster.ids[cur] = roster.ids[cur - 1u64];
-            roster_shift_right(roster, pos, cur - 1u64)
-        },
-        _ -> {}
+    match id == 0u64 {
+        true -> false,
+        false -> {
+            let zero_based: u64 = id - 1u64;
+            match zero_based < ROSTER_DENSE_MAX_ID {
+                true -> {
+                    let word_index: u64 = zero_based >> 6u64;
+                    let bit_mask: u64 = 1u64 << (zero_based & 63u64);
+                    match word_index < ROSTER_DENSE_WORDS {
+                        true -> (roster.dense_words[word_index] & bit_mask) != 0u64,
+                        false -> false
+                    }
+                },
+                false -> {
+                    let start_slot: u64 = roster_sparse_hash(id) & 63u64;
+                    let found_slot: u64 = roster_sparse_probe(@roster.sparse_slots[..], start_slot, 0u64, id);
+                    match found_slot < ROSTER_SPARSE_SLOTS {
+                        true -> roster.sparse_slots[found_slot] == id,
+                        false -> false
+                    }
+                }
+            }
+        }
     }
 }
 
-// Mirrors Rust `ClaimsChecker::new_indexed::check_id`: sorted unique insertion
-// with duplicate refusal and checked `next_id` high-water tracking.
+// Mirrors Rust `ClaimsChecker::new_indexed` (`SeenClaimIds` + checked `next_id` high-water):
+// O(1) dense packed-u64 bitset for IDs `1..=512`, O(1) open-addressed sparse slots above 512.
 public machine roster_check_and_insert(
     roster: @mutable AssignedClaimRoster,
     id: u64
@@ -547,22 +608,24 @@ public machine roster_check_and_insert(
             transition id == U64_MAX_VAL {
                 true -> ROSTER_ERR_OVERFLOW,
                 _ -> {
-                    let len: u64 = roster.len;
-                    transition len <= ROSTER_MAX_IDS {
+                    let zero_based: u64 = id - 1u64;
+                    match zero_based < ROSTER_DENSE_MAX_ID {
                         true -> {
-                            let pos: u64 = roster_lower_bound(@roster.ids[0u64..len], 0u64, len, id);
-                            let hit: bool = match pos < len {
-                                true -> roster.ids[pos] == id,
-                                _ -> false
-                            };
-                            transition hit {
-                                true -> ROSTER_ERR_DUPLICATE,
-                                _ -> {
-                                    transition len < ROSTER_MAX_IDS && pos <= len {
-                                        true -> {
-                                            roster_shift_right(roster, pos, len);
-                                            roster.ids[pos] = id;
-                                            roster.len = len + 1u64;
+                            let word_index: u64 = zero_based >> 6u64;
+                            let bit_mask: u64 = 1u64 << (zero_based & 63u64);
+                            match word_index < ROSTER_DENSE_WORDS {
+                                false -> ROSTER_ERR_FULL,
+                                true -> {
+                                    let current_word: u64 = roster.dense_words[word_index];
+                                    match (current_word & bit_mask) != 0u64 {
+                                        true -> ROSTER_ERR_DUPLICATE,
+                                        false -> {
+                                            roster.dense_words[word_index] = current_word | bit_mask;
+                                            let next_len: u64 = match roster.len < U64_MAX_VAL {
+                                                true -> roster.len + 1u64,
+                                                false -> roster.len
+                                            };
+                                            roster.len = next_len;
                                             let candidate_next: u64 = id + 1u64;
                                             transition candidate_next > roster.next_id {
                                                 true -> {
@@ -571,13 +634,43 @@ public machine roster_check_and_insert(
                                                 },
                                                 _ -> ROSTER_OK
                                             }
-                                        },
-                                        _ -> ROSTER_ERR_FULL
+                                        }
                                     }
                                 }
                             }
                         },
-                        _ -> ROSTER_ERR_FULL
+                        false -> {
+                            let start_slot: u64 = roster_sparse_hash(id) & 63u64;
+                            let found_slot: u64 = roster_sparse_probe(@roster.sparse_slots[..], start_slot, 0u64, id);
+                            match found_slot < ROSTER_SPARSE_SLOTS {
+                                false -> ROSTER_ERR_FULL,
+                                true ->
+                                    match roster.sparse_slots[found_slot] == id {
+                                        true -> ROSTER_ERR_DUPLICATE,
+                                        false ->
+                                            match roster.sparse_len < ROSTER_MAX_SPARSE {
+                                                false -> ROSTER_ERR_FULL,
+                                                true -> {
+                                                    roster.sparse_slots[found_slot] = id;
+                                                    roster.sparse_len = roster.sparse_len + 1u64;
+                                                    let next_len: u64 = match roster.len < U64_MAX_VAL {
+                                                        true -> roster.len + 1u64,
+                                                        false -> roster.len
+                                                    };
+                                                    roster.len = next_len;
+                                                    let candidate_next: u64 = id + 1u64;
+                                                    transition candidate_next > roster.next_id {
+                                                        true -> {
+                                                            roster.next_id = candidate_next;
+                                                            ROSTER_OK
+                                                        },
+                                                        _ -> ROSTER_OK
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
                     }
                 }
             }
