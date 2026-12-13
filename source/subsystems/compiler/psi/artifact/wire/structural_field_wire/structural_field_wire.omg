@@ -137,10 +137,172 @@ machine field_error(
     code: u32
 ) -> u8 {
     transition {
-        code == ERR_UNEXPECTED_END -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        code == ERR_UNEXPECTED_END || code == ERR_BUFFER_TOO_SMALL -> |codec|::CODEC_ERR_UNEXPECTED_END,
         code == ERR_ZERO_IDENTITY -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         code == ERR_INVALID_BOOLEAN -> |codec|::CODEC_ERR_INVALID_BOOLEAN,
         _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+public machine encode_field(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    field: @FieldDeclaration
+) -> u8 {
+    let hdr: WireCursor = encode_structural_field_header(bytes, writer.offset, field.header);
+    match hdr.code == OK {
+        false -> field_error(hdr.code),
+        true -> {
+            writer.offset = hdr.offset;
+            encode_field_type(writer, bytes, field.field_type)
+        }
+    }
+}
+
+public machine encode_field_type(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    field_type: FieldType
+) -> u8 {
+    match field_type {
+        FieldType::Scalar { value } -> write_tagged_scalar(writer, bytes, TAG_FIELD_SCALAR, value),
+        FieldType::Atomic { value } -> write_tagged_scalar(writer, bytes, TAG_FIELD_ATOMIC, value),
+        FieldType::Structural { type_id } -> {
+            let s0: u8 = |wire|::write_u8(writer, bytes, TAG_FIELD_STRUCTURAL);
+            match s0 == |codec|::CODEC_OK {
+                true -> |wire|::write_id(writer, bytes, type_id),
+                false -> s0
+            }
+        },
+        FieldType::Erased { identity } -> {
+            transition {
+                identity == 0u32 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+                _ -> {
+                    let s0: u8 = |wire|::write_u8(writer, bytes, TAG_FIELD_ERASED_PLAIN);
+                    match s0 == |codec|::CODEC_OK {
+                        true -> |wire|::write_u32(writer, bytes, identity),
+                        false -> s0
+                    }
+                }
+            }
+        },
+        FieldType::ErasedScalar { identity, value } -> {
+            transition {
+                identity == 0u32 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+                _ -> {
+                    let s0: u8 = |wire|::write_u8(writer, bytes, TAG_FIELD_ERASED_SCALAR);
+                    let s1: u8 = match s0 == |codec|::CODEC_OK {
+                        true -> |wire|::write_u32(writer, bytes, identity),
+                        false -> s0
+                    };
+                    match s1 == |codec|::CODEC_OK {
+                        true -> |places|::encode_scalar_type_wire(writer, bytes, value),
+                        false -> s1
+                    }
+                }
+            }
+        },
+        FieldType::IeeeFloat { format } -> {
+            let s0: u8 = |wire|::write_u8(writer, bytes, TAG_FIELD_IEEE_FLOAT);
+            match s0 == |codec|::CODEC_OK {
+                true -> |formats|::encode_ieee_float_format(writer, bytes, format),
+                false -> s0
+            }
+        },
+        FieldType::ByteSequence { carrier } -> {
+            let s0: u8 = |wire|::write_u8(writer, bytes, TAG_FIELD_BYTE_SEQUENCE);
+            match s0 == |codec|::CODEC_OK {
+                false -> s0,
+                true -> {
+                    let cur: WireCursor = encode_byte_sequence_carrier(bytes, writer.offset, carrier);
+                    match cur.code == OK {
+                        true -> {
+                            writer.offset = cur.offset;
+                            |codec|::CODEC_OK
+                        },
+                        false -> field_error(cur.code)
+                    }
+                }
+            }
+        },
+        FieldType::PredicateByteSequence { value } -> {
+            let cur: WireCursor = encode_predicate_byte_sequence_field(bytes, writer.offset, value);
+            match cur.code == OK {
+                true -> {
+                    writer.offset = cur.offset;
+                    |codec|::CODEC_OK
+                },
+                false -> field_error(cur.code)
+            }
+        },
+        FieldType::BoundedInteger { bounds } -> write_bounded_integer(writer, bytes, TAG_FIELD_BOUNDED_INTEGER, bounds),
+        FieldType::AtomicBoundedInteger { bounds } -> write_bounded_integer(writer, bytes, TAG_FIELD_ATOMIC_BOUNDED_INTEGER, bounds)
+    }
+
+    machine write_tagged_scalar(
+        writer: @mutable |wire|::WireWriter,
+        bytes: @mutable [u8],
+        tag: u8,
+        value: |places|::ScalarTypeWire
+    ) -> u8 {
+        let s0: u8 = |wire|::write_u8(writer, bytes, tag);
+        match s0 == |codec|::CODEC_OK {
+            true -> |places|::encode_scalar_type_wire(writer, bytes, value),
+            false -> s0
+        }
+    }
+
+    machine write_int_val(
+        writer: @mutable |wire|::WireWriter,
+        bytes: @mutable [u8],
+        v: |integers|::IntegerValue
+    ) -> u8 {
+        transition {
+            v.sign_tag != 1u8 && v.sign_tag != 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+            _ -> {
+                let s0: u8 = |wire|::write_u8(writer, bytes, v.sign_tag);
+                let s1: u8 = match s0 == |codec|::CODEC_OK {
+                    true -> |wire|::write_u64(writer, bytes, v.low),
+                    false -> s0
+                };
+                match s1 == |codec|::CODEC_OK {
+                    true -> |wire|::write_u64(writer, bytes, v.high),
+                    false -> s1
+                }
+            }
+        }
+    }
+
+    machine write_bounded_integer(
+        writer: @mutable |wire|::WireWriter,
+        bytes: @mutable [u8],
+        tag: u8,
+        bounds: |integers|::IntegerRange
+    ) -> u8 {
+        let carrier: |places|::ScalarTypeWire = bounds.integer_type;
+        transition {
+            carrier.tag != |places|::SCALAR_INTEGER || (carrier.sub_tag != 1u8 && carrier.sub_tag != 2u8) -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
+            carrier.width_bits == 0u16 || carrier.width_bits > 128u16 || !|integers|::valid_endpoints(bounds) -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
+            _ -> {
+                let s0: u8 = |wire|::write_u8(writer, bytes, tag);
+                let s1: u8 = match s0 == |codec|::CODEC_OK {
+                    true -> |wire|::write_u8(writer, bytes, carrier.sub_tag),
+                    false -> s0
+                };
+                let s2: u8 = match s1 == |codec|::CODEC_OK {
+                    true -> |wire|::write_u16(writer, bytes, carrier.width_bits),
+                    false -> s1
+                };
+                let s3: u8 = match s2 == |codec|::CODEC_OK {
+                    true -> write_int_val(writer, bytes, bounds.minimum),
+                    false -> s2
+                };
+                match s3 == |codec|::CODEC_OK {
+                    true -> write_int_val(writer, bytes, bounds.maximum),
+                    false -> s3
+                }
+            }
+        }
     }
 }
 

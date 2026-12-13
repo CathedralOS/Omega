@@ -324,3 +324,42 @@ public machine test_stored_scalar_failure_keeps_the_entry_offset()
     assert_eq_u32(invalid.status as u32, |codec|::CODEC_ERR_INVALID_TAG as u32);
     assert_eq_u64(invalid.offset, 1);
 }
+
+public machine test_encode_declaration_header_and_shapes()
+    satisfies StructuralTypeWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 128];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+
+    mutable hdr: |stw|::DeclarationHeader;
+    hdr.quotient_carrier = 0u64;
+    hdr.type_id = 3u64;
+    hdr.identity = 7u32;
+    hdr.declaration_identity = 8u32;
+    hdr.owns_linear_claim = false;
+    hdr.no_code_affine_cleanup = false;
+    hdr.descriptor_cleanup = false;
+    hdr.has_erased_lifetimes = false;
+    hdr.multiplicity = 2u8;
+    hdr.cleanup_declaration = 0u32;
+    hdr.cleanup_machine = 0u64;
+
+    assert_eq_u32(|stw|::encode_declaration_header(@mutable writer, @mutable buf[..], @hdr) as u32, |codec|::CODEC_OK as u32);
+    assert_eq_u32(|stw|::encode_reference_shape(@mutable writer, @mutable buf[..], 2u64, 2u8) as u32, |codec|::CODEC_OK as u32);
+
+    mutable dec: |stw|::DeclarationHeader;
+    assert_eq_u32(|stw|::decode_declaration_header(@buf[..], 0u64, @mutable dec), |stw|::OK);
+    assert_eq_u64(dec.type_id, 3u64);
+    assert_eq_u32(dec.identity, 7u32);
+    assert_eq_u32(dec.declaration_identity, 8u32);
+    assert_eq_u32(dec.multiplicity as u32, 2u32);
+    assert_eq_u32(dec.shape.shape_tag as u32, |stw|::TAG_REFERENCE as u32);
+
+    // Negative twins: owned access on reference and linear claim with unrestricted multiplicity refuse.
+    writer.offset = 0u64;
+    assert_eq_u32(|stw|::encode_reference_shape(@mutable writer, @mutable buf[..], 2u64, 1u8) as u32, |codec|::CODEC_ERR_INVALID_TAG as u32);
+    hdr.owns_linear_claim = true;
+    hdr.multiplicity = 1u8;
+    assert_eq_u32(|stw|::encode_declaration_header(@mutable writer, @mutable buf[..], @hdr) as u32, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL as u32);
+}
