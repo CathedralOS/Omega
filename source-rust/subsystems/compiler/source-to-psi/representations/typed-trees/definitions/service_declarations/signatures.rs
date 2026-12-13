@@ -892,10 +892,10 @@ pub mod calling_applications {
         let portable = |scope: &crate::source_state::trait_definition::AppliedTraitScope<'_>| {
             scope
                 .portable_application_identity(typed)
-                .and_then(|identity| typed.type_identity_text(identity))
+                .filter(|&identity| typed.type_identities.text(identity).is_some())
         };
         let mut instances = Vec::new();
-        let mut covered: Vec<String> = Vec::new();
+        let mut covered = super::OpenKeySet::default();
         for conformance in typed
             .conformances()
             .iter()
@@ -920,11 +920,9 @@ pub mod calling_applications {
                 )
                 .and_then(|scope| scope.declaring_scope(typed, boundary.symbol))
                 .and_then(|scope| portable(&scope))
+                && !covered.insert(identity)
             {
-                match covered.binary_search(&identity) {
-                    Ok(_) => continue,
-                    Err(slot) => covered.insert(slot, identity),
-                }
+                continue;
             }
             instances.push(BoundaryPolicyInstance {
                 arguments: arguments.to_vec(),
@@ -954,9 +952,8 @@ pub mod calling_applications {
                 let Some(identity) = portable(scope) else {
                     return;
                 };
-                match covered.binary_search(&identity) {
-                    Ok(_) => return,
-                    Err(slot) => covered.insert(slot, identity),
+                if !covered.insert(identity) {
+                    return;
                 }
                 instances.push(BoundaryPolicyInstance {
                     arguments: scope
@@ -1100,7 +1097,7 @@ pub mod calling_applications {
             },
         )
         .ok_or("calling census lost its complete boundary application")?;
-        let mut seen = Vec::new();
+        let mut seen = super::OpenKeySet::default();
         let mut refusal = None;
         root.visit_parents_first(typed, &mut |scope| {
             if !scope.declaration.is_boundary || refusal.is_some() {
@@ -1114,9 +1111,8 @@ pub mod calling_applications {
             };
             for signature in typed.trait_machine_signatures(scope.declaration) {
                 let key = (super::symbol_sort_key(signature.symbol), application);
-                match seen.binary_search(&key) {
-                    Ok(_) => continue,
-                    Err(slot) => seen.insert(slot, key),
+                if !seen.insert(key) {
+                    continue;
                 }
                 let bindings = scope
                     .substitutions
@@ -1492,4 +1488,125 @@ fn prepare_trait_signature(
             .collect(),
         return_type: signature.return_type,
     })
+}
+
+trait SlotHashKey: Copy + Eq {
+    fn slot_hash(self) -> u64;
+}
+
+impl SlotHashKey for crate::source_state::type_identity::TypeIdentityId {
+    #[inline]
+    fn slot_hash(self) -> u64 {
+        let low = self.storage_index().map_or(0u64, |slot| slot as u64 + 1);
+        let mixed_a = low ^ (low << 17) ^ (low >> 7);
+        let mixed_b = mixed_a ^ (mixed_a >> 33);
+        mixed_b ^ (mixed_b >> 16)
+    }
+}
+
+impl SlotHashKey
+    for (
+        (u32, u32),
+        crate::source_state::type_identity::TypeIdentityId,
+    )
+{
+    #[inline]
+    fn slot_hash(self) -> u64 {
+        let low = self.0.0 as u64;
+        let gen_part = self.0.1 as u64;
+        let app = self.1.storage_index().map_or(0u64, |slot| slot as u64 + 1);
+        let mixed_a = (app & 0xFFFF_FFFF)
+            ^ (low << 17)
+            ^ (low >> 7)
+            ^ (gen_part << 29)
+            ^ (gen_part >> 3)
+            ^ ((app & 0xFFFF_FFFF) << 13);
+        let mixed_b = mixed_a ^ (mixed_a >> 33);
+        mixed_b ^ (mixed_b >> 16)
+    }
+}
+
+/// Open-addressed power-of-two linear-probing set for deduplicating boundary
+/// policy applications and signature instances in O(1) amortized time.
+struct OpenKeySet<K> {
+    slots: Vec<Option<K>>,
+    count: usize,
+}
+
+impl<K> Default for OpenKeySet<K> {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            count: 0,
+        }
+    }
+}
+
+impl<K: SlotHashKey> OpenKeySet<K> {
+    fn insert(&mut self, key: K) -> bool {
+        if self.slots.is_empty() {
+            self.rehash(8);
+        } else if (self.count + 1) * 2 > self.slots.len() {
+            self.rehash(self.slots.len() * 2);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = (key.slot_hash() as usize) & mask;
+        loop {
+            match self.slots[slot_index] {
+                None => {
+                    self.slots[slot_index] = Some(key);
+                    self.count += 1;
+                    return true;
+                }
+                Some(existing) if existing == key => return false,
+                Some(_) => {
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn rehash(&mut self, new_slot_count: usize) {
+        let mut next_slots = vec![None; new_slot_count];
+        let mask = new_slot_count - 1;
+        for entry in self.slots.drain(..).flatten() {
+            let mut slot_index = (entry.slot_hash() as usize) & mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_slots[slot_index] = Some(entry);
+        }
+        self.slots = next_slots;
+    }
+}
+
+#[cfg(test)]
+mod open_key_set_tests {
+    use super::OpenKeySet;
+    use crate::source_state::type_identity::TypeIdentityTable;
+
+    #[test]
+    fn open_key_set_deduplicates_identities_and_signature_keys_across_rehashes() {
+        let table = TypeIdentityTable::default();
+        let ids: Vec<_> = (0..28usize)
+            .map(|i| table.intern(&format!("Boundary<{i}>")))
+            .collect();
+
+        let mut covered = OpenKeySet::default();
+        for &id in &ids {
+            assert!(covered.insert(id));
+            assert!(!covered.insert(id));
+        }
+        assert_eq!(covered.count, 28);
+        assert!(covered.slots.len() >= 64);
+
+        let mut sig_seen = OpenKeySet::default();
+        for (i, &id) in ids.iter().enumerate() {
+            let key = ((i as u32 + 1, 1u32), id);
+            assert!(sig_seen.insert(key));
+            assert!(!sig_seen.insert(key));
+        }
+        assert_eq!(sig_seen.count, 28);
+        assert!(sig_seen.slots.len() >= 64);
+    }
 }

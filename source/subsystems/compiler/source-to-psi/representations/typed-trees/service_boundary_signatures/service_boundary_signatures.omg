@@ -320,3 +320,100 @@ public machine lookup_or_insert_abi_row(
             }
     }
 }
+
+public data BoundarySignatureKey [copy] {
+    symbol_index: u32;
+    symbol_generation: u32;
+    application_identity: u32;
+}
+
+public data BoundaryKeyInsertResult [copy] {
+    inserted: bool;
+    new_count: u64;
+}
+
+machine boundary_signature_key_equal(
+    left: BoundarySignatureKey,
+    right: BoundarySignatureKey
+) -> bool
+    reaches none
+{
+    left.symbol_index == right.symbol_index && left.symbol_generation == right.symbol_generation && left.application_identity == right.application_identity
+}
+
+// Mirrors `service_declarations/signatures.rs::SlotHashKey` for `((u32, u32), TypeIdentityId)`.
+public machine boundary_signature_key_hash(
+    key: BoundarySignatureKey
+) -> u64
+    reaches none
+{
+    let low: u64 = key.symbol_index as u64;
+    let generation_part: u64 = key.symbol_generation as u64;
+    let app: u64 = key.application_identity as u64;
+    let mixed_a: u64 = app ^ (low << 17u64) ^ (low >> 7u64) ^ (generation_part << 29u64) ^ (generation_part >> 3u64) ^ (app << 13u64);
+    let mixed_b: u64 = mixed_a ^ (mixed_a >> 33u64);
+    mixed_b ^ (mixed_b >> 16u64)
+}
+
+machine probe_boundary_signature_key_loop(
+    occupied: @mutable [bool],
+    keys: @mutable [BoundarySignatureKey],
+    table_len: u64,
+    slot_index: u64,
+    key: BoundarySignatureKey,
+    remaining_probes: u64
+) -> bool
+    requires table_len > 0u64
+    requires table_len <= occupied.length
+    requires table_len <= keys.length
+    requires slot_index < table_len
+    reaches none
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> false,
+        false ->
+            match occupied[slot_index] {
+                false -> {
+                    occupied[slot_index] = true;
+                    keys[slot_index] = key;
+                    true
+                },
+                true ->
+                    match boundary_signature_key_equal(keys[slot_index], key) {
+                        true -> false,
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < table_len {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            probe_boundary_signature_key_loop(occupied, keys, table_len, next_slot, key, remaining_probes - 1u64)
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `service_declarations/signatures.rs::OpenKeySet::insert`.
+public machine insert_boundary_signature_key_open(
+    occupied: @mutable [bool],
+    keys: @mutable [BoundarySignatureKey],
+    table_len: u64,
+    current_count: u64,
+    key: BoundarySignatureKey
+) -> BoundaryKeyInsertResult
+    requires table_len > 0u64
+    requires table_len <= occupied.length
+    requires table_len <= keys.length
+    requires current_count < table_len
+    ensures result.new_count <= current_count + 1u64
+    ensures result.new_count <= table_len
+    reaches none
+{
+    let start_slot: u64 = boundary_signature_key_hash(key) % table_len;
+    let inserted: bool = probe_boundary_signature_key_loop(occupied, keys, table_len, start_slot, key, table_len);
+    match inserted {
+        true -> BoundaryKeyInsertResult { inserted: true, new_count: current_count + 1u64 },
+        false -> BoundaryKeyInsertResult { inserted: false, new_count: current_count }
+    }
+}
