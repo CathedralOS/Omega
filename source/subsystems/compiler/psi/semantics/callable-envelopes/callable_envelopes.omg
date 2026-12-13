@@ -923,61 +923,82 @@ public machine qualification_path_carrier(
     }
 }
 
-machine services_contains(
+machine contains_service(
+    services: @[u32],
+    target: u32,
+    position: u64
+) -> bool
+    requires position <= services.length
+    terminates by services.length - position
+{
+    transition {
+        position == services.length -> false,
+        services[position] == target -> true,
+        _ -> contains_service(services, target, position + 1u64)
+    }
+}
+
+// Match TerminalModule::service. A hit proves membership even if a module
+// is still being built. A miss needs a scan because the table may be shuffled.
+machine service_declared(
     services: @[u32],
     target: u32
 ) -> bool {
-    scan(services, target, 0u64)
+    transition target == 0u32 {
+        true -> false,
+        false -> {
+            let slot: u64 = (target as u64) - 1u64;
+            transition {
+                slot < services.length && services[slot] == target -> true,
+                search(services, target, 0u64, services.length) -> true,
+                _ -> contains_service(services, target, 0u64)
+            }
+        }
+    }
 
-    machine scan(
+    machine search(
         services: @[u32],
         target: u32,
-        idx: u64
+        start: u64,
+        span: u64
     ) -> bool
-        requires idx <= services.length
-        terminates by services.length - idx
+        requires start <= services.length && span <= services.length - start
+        terminates by span
     {
-        transition idx < services.length {
-            true ->
-                match services[idx] == target {
-                    true -> true,
-                    _ -> scan(services, target, idx + 1u64)
-                },
-            _ -> false
+        transition span == 0u64 {
+            true -> false,
+            false -> {
+                let half: u64 = span / 2u64;
+                let remaining: u64 = span - half;
+                transition half < span && half <= services.length - start && remaining > 0u64 {
+                    false -> false,
+                    true -> {
+                        let middle: u64 = start + half;
+                        transition {
+                            services[middle] == target -> true,
+                            services[middle] < target -> search(services, target, middle + 1u64, remaining - 1u64),
+                            _ -> search(services, target, start, half)
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 machine service_reach_valid(
     reach: @[u32],
-    services: @[u32]
-) -> bool {
-    scan(reach, services, 0u64)
-
-    machine scan(
-        reach: @[u32],
-        services: @[u32],
-        idx: u64
-    ) -> bool
-        requires idx <= reach.length
-        terminates by reach.length - idx
-    {
-        transition idx < reach.length {
-            true ->
-                match services_contains(services, reach[idx]) {
-                    false -> false,
-                    _ ->
-                        match idx > 0u64 {
-                            true ->
-                                match reach[idx - 1u64] >= reach[idx] {
-                                    true -> false,
-                                    _ -> scan(reach, services, idx + 1u64)
-                                },
-                            _ -> scan(reach, services, idx + 1u64)
-                        }
-                },
-            _ -> true
-        }
+    services: @[u32],
+    position: u64
+) -> bool
+    requires position <= reach.length
+    terminates by reach.length - position
+{
+    transition {
+        position == reach.length -> true,
+        position > 0u64 && reach[position - 1u64] >= reach[position] -> false,
+        !service_declared(services, reach[position]) -> false,
+        _ -> service_reach_valid(reach, services, position + 1u64)
     }
 }
 
@@ -1240,7 +1261,7 @@ public machine validate_envelope(
     match scalar_count != scalar_kinds.length || struct_count != struct_types.length {
         true -> ENV_ERR_FORMAL_NAMESPACE,
         _ ->
-            match !service_reach_valid(service_reach, services) || !invocations_strictly_sorted(invocations, inv_pool) {
+            match !service_reach_valid(service_reach, services, 0u64) || !invocations_strictly_sorted(invocations, inv_pool) {
                 true -> ENV_ERR_AUTHORITY_ORDER,
                 _ -> {
                     let dense: bool = types_are_dense(types);
@@ -1293,7 +1314,7 @@ public machine validate_envelope(
                 let inv: EnvelopeInvocation = invocations[idx];
                 match inv.kind == INV_SERVICE {
                     true ->
-                        match services_contains(services, inv.target) {
+                        match service_declared(services, inv.target) {
                             false -> ENV_ERR_UNKNOWN_SERVICE,
                             _ ->
                                 check_invocations(
@@ -1605,7 +1626,7 @@ public machine callable_envelope_refines(
     {
         transition selected_cursor < selected_services.length {
             true ->
-                match services_contains(required_services, selected_services[selected_cursor]) {
+                match contains_service(required_services, selected_services[selected_cursor], 0u64) {
                     true -> services_subset_fallback(required_services, selected_services, selected_cursor + 1u64),
                     _ -> false
                 },

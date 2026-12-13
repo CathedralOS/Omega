@@ -32,20 +32,6 @@ fn lookup_structural_type(
     crate::exactly_one::exactly_one(types.iter(), |decl| decl.id == id)
 }
 
-fn collect_sorted_services(module: &TerminalModule) -> Vec<ServiceId> {
-    let mut services = module
-        .interfaces
-        .services
-        .iter()
-        .map(|service| service.id)
-        .collect::<Vec<_>>();
-    if services.windows(2).any(|pair| pair[0] >= pair[1]) {
-        services.sort_unstable();
-        services.dedup();
-    }
-    services
-}
-
 /// Resolve an exported invocation path in the receiving signature. Numeric
 /// field and case IDs are local to a program and cannot identify a supplier's
 /// callback once the description has crossed a package boundary.
@@ -230,7 +216,6 @@ pub fn named_invocation_path(
 
 fn validate_envelope(
     module: &TerminalModule,
-    services: &[ServiceId],
     dense_types: bool,
     envelope: &TerminalCallableEnvelope,
     order: &[BoundaryParameterKind],
@@ -239,12 +224,9 @@ fn validate_envelope(
 ) -> Result<(), &'static str> {
     validate_bounds(
         module,
-        services,
         dense_types,
-        (
-            Some(&envelope.service_reach),
-            CallableOperationalView::from(envelope),
-        ),
+        Some(&envelope.service_reach),
+        CallableOperationalView::from(envelope),
         order,
         scalar_types,
         structures,
@@ -253,9 +235,9 @@ fn validate_envelope(
 
 fn validate_bounds(
     module: &TerminalModule,
-    services: &[ServiceId],
     dense_types: bool,
-    (service_reach, envelope): (Option<&[ServiceId]>, CallableOperationalView<'_>),
+    service_reach: Option<&[ServiceId]>,
+    envelope: CallableOperationalView<'_>,
     order: &[BoundaryParameterKind],
     mut scalar_types: impl ExactSizeIterator<Item = ScalarType>,
     structures: &[StructuralParameterDeclaration],
@@ -273,9 +255,7 @@ fn validate_bounds(
     }
     if service_reach.is_some_and(|row| {
         row.windows(2).any(|pair| pair[0] >= pair[1])
-            || row
-                .iter()
-                .any(|service| services.binary_search(service).is_err())
+            || row.iter().any(|service| module.service(*service).is_none())
     }) || envelope
         .invocations
         .windows(2)
@@ -290,9 +270,7 @@ fn validate_bounds(
     let mut projected_structural_prefix = 0usize;
     for invocation in envelope.invocations {
         match invocation {
-            TerminalCallableInvocation::Service(service)
-                if services.binary_search(service).is_err() =>
-            {
+            TerminalCallableInvocation::Service(service) if module.service(*service).is_none() => {
                 return Err("callable invocation ceiling names an unknown service");
             }
             TerminalCallableInvocation::Parameter(position) => {
@@ -382,12 +360,10 @@ pub fn validate_callable_operational_refinements(
 /// descriptor link in `module`, without judging whether each selected machine
 /// fits its destination contract's operational ceilings.
 pub fn validate_callable_envelope_catalog(module: &TerminalModule) -> Result<(), &'static str> {
-    let services = collect_sorted_services(module);
     let dense_types = structural_types_are_dense(&module.types.structural_types);
     for contract in &module.execution.callables.contracts {
         validate_envelope(
             module,
-            &services,
             dense_types,
             &contract.envelope,
             &contract.parameter_order,
@@ -427,7 +403,6 @@ pub fn validate_callable_envelope_catalog(module: &TerminalModule) -> Result<(),
             .ok_or("declaration envelope has no exact checked declaration")?;
         validate_envelope(
             module,
-            &services,
             dense_types,
             &row.envelope,
             &contract.parameter_order,
@@ -466,7 +441,6 @@ pub fn validate_callable_envelope_catalog(module: &TerminalModule) -> Result<(),
             .ok_or("named callable envelope has no exact checked declaration")?;
         validate_envelope(
             module,
-            &services,
             dense_types,
             &row.envelope,
             &machine.parameter_order,
@@ -509,7 +483,6 @@ pub fn validate_callable_envelope_catalog(module: &TerminalModule) -> Result<(),
             .ok_or("boundary callable envelope has no exact checked declaration")?;
         validate_envelope(
             module,
-            &services,
             dense_types,
             &row.envelope,
             &boundary.parameter_order,
@@ -604,16 +577,6 @@ pub fn validate_callable_bounds(
     scalars: &[ValueDeclaration],
     structures: &[StructuralParameterDeclaration],
 ) -> Result<(), &'static str> {
-    let needs_services = service_reach.is_some_and(|row| !row.is_empty())
-        || envelope
-            .invocations
-            .iter()
-            .any(|entry| matches!(entry, TerminalCallableInvocation::Service(_)));
-    let services = if needs_services {
-        collect_sorted_services(module)
-    } else {
-        Vec::new()
-    };
     let dense_types = envelope
         .invocations
         .iter()
@@ -621,9 +584,9 @@ pub fn validate_callable_bounds(
         && structural_types_are_dense(&module.types.structural_types);
     validate_bounds(
         module,
-        &services,
         dense_types,
-        (service_reach, envelope),
+        service_reach,
+        envelope,
         order,
         scalars.iter().map(|formal| formal.scalar_type),
         structures,
@@ -786,6 +749,46 @@ mod tests {
     use semantic_vocabulary::{CallableContractId, MachineId};
 
     #[test]
+    fn service_membership_uses_declarations_even_when_the_table_is_shuffled() {
+        use terminal_psi::{ServiceDeclaration, TerminalIdentityIndex};
+
+        let service = |number| ServiceId::new(number).unwrap();
+        assert!(ServiceId::new(0).is_none());
+        let check = |services: &[u64], reach: &[u64], target| {
+            let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+            module.interfaces.services = services
+                .iter()
+                .map(|&number| ServiceDeclaration {
+                    id: service(number),
+                    identity: TerminalIdentityIndex(1),
+                    parents: Vec::new(),
+                })
+                .collect();
+            let envelope = TerminalCallableEnvelope {
+                service_reach: reach.iter().copied().map(service).collect(),
+                invocations: vec![TerminalCallableInvocation::Service(service(target))],
+                suspends: false,
+                blocks: false,
+                termination: TerminalCallableTermination::NotGuaranteed,
+            };
+            validate_callable_envelope(&module, &envelope, &[], &[], &[])
+        };
+        let ordered = &[1, 2, 7, 19];
+        let shuffled = &[19, 7, 1, 7];
+        let reach = &[1, 7, 19];
+        let authority_error =
+            Err("callable envelope has a repeated, unordered or unknown authority");
+        let invocation_error = Err("callable invocation ceiling names an unknown service");
+        assert_eq!(check(ordered, reach, 2), Ok(()));
+        assert_eq!(check(shuffled, reach, 19), Ok(()));
+        assert_eq!(check(shuffled, ordered, 1), authority_error);
+        assert_eq!(check(shuffled, reach, 2), invocation_error);
+        assert_eq!(check(ordered, &[7, 7], 1), authority_error);
+        assert_eq!(check(ordered, &[19, 7], 1), authority_error);
+        assert_eq!(check(&[], &[], 1), invocation_error);
+    }
+
+    #[test]
     fn boundary_formal_types_retain_callable_invocation_positions() {
         let module = TerminalModule::for_entry(MachineId::new(1).unwrap());
         let types = [
@@ -801,15 +804,7 @@ mod tests {
             termination: TerminalCallableTermination::NotGuaranteed,
         };
         let check = |envelope: &TerminalCallableEnvelope| {
-            validate_envelope(
-                &module,
-                &[],
-                false,
-                envelope,
-                &order,
-                types.iter().copied(),
-                &[],
-            )
+            validate_envelope(&module, false, envelope, &order, types.iter().copied(), &[])
         };
         check(&envelope).expect("the second actual formal is callable");
         envelope.invocations[0] = TerminalCallableInvocation::Parameter(0);

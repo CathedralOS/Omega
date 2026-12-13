@@ -225,6 +225,59 @@ public machine test_projected_and_named_invocation_paths()
     require_true(!dup.found);
 }
 
+machine validate_services(
+    services: @[u32],
+    reach: @[u32],
+    target: u32
+) -> u32 {
+    let types: [|ce|::StructuralTypeDecl; 0] = [];
+    let fields: [|ce|::StructuralFieldDecl; 0] = [];
+    let cases: [|ce|::StructuralCaseDecl; 0] = [];
+    let domains: [|ce|::StructuralDomainDecl; 0] = [];
+    let formals: [u32; 0] = [];
+    let premises: [|ce|::TerminationPremise; 0] = [];
+    let paths: [|ce|::PathStep; 0] = [];
+    mutable scratch: [|ce|::PathStep; 0] = [];
+    let invocations: [|ce|::EnvelopeInvocation; 1] = [|ce|::EnvelopeInvocation { kind: |ce|::INV_SERVICE, target: target,.. }];
+    |ce|::validate_envelope(
+        @types[..],
+        @fields[..],
+        @cases[..],
+        @domains[..],
+        services,
+        @formals[..],
+        @formals[..],
+        @formals[..],
+        reach,
+        @invocations[..],
+        |ce|::EnvelopeFlags { .. },
+        @premises[..],
+        @paths[..],
+        @paths[..],
+        @mutable scratch[..]
+    )
+}
+
+public machine test_service_membership()
+    satisfies CallableEnvelopesTests::run
+    crashes? Trap
+{
+    let ordered: [u32; 4] = [1u32, 2u32, 7u32, 19u32];
+    let shuffled: [u32; 4] = [19u32, 7u32, 1u32, 7u32];
+    let reach: [u32; 3] = [1u32, 7u32, 19u32];
+    let repeated: [u32; 2] = [7u32, 7u32];
+    let invalid: [u32; 2] = [0u32, 1u32];
+    require_true(validate_services(@ordered[..], @reach[..], 2u32) == |ce|::ENV_OK);
+    require_true(validate_services(@shuffled[..], @reach[..], 19u32) == |ce|::ENV_OK);
+    require_true(validate_services(@shuffled[..], @ordered[..], 1u32) == |ce|::ENV_ERR_AUTHORITY_ORDER);
+    require_true(validate_services(@shuffled[..], @reach[..], 2u32) == |ce|::ENV_ERR_UNKNOWN_SERVICE);
+    require_true(validate_services(@ordered[..], @repeated[..], 1u32) == |ce|::ENV_ERR_AUTHORITY_ORDER);
+    require_true(validate_services(@ordered[..], @shuffled[..2u64], 1u32) == |ce|::ENV_ERR_AUTHORITY_ORDER);
+    require_true(validate_services(@ordered[..0u64], @reach[..0u64], 1u32) == |ce|::ENV_ERR_UNKNOWN_SERVICE);
+    require_true(validate_services(@invalid[..], @invalid[..], 1u32) == |ce|::ENV_ERR_AUTHORITY_ORDER);
+    require_true(validate_services(@invalid[..], @reach[..1u64], 0u32) == |ce|::ENV_ERR_UNKNOWN_SERVICE)
+}
+
 public machine test_validate_envelope_and_refinement()
     satisfies CallableEnvelopesTests::run
     crashes? Trap
