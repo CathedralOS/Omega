@@ -730,3 +730,172 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
         @mutable single_dist[..]
     ));
 }
+
+machine relax_reverse_subjects_loop(
+    table: @mutable |po|::SmallDistanceTable,
+    overflow_slots: @mutable [|po|::DistanceSlot],
+    remaining: u64
+)
+    requires overflow_slots.length > 0u64 && remaining <= 64u64
+    crashes? Trap
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {},
+        false -> {
+            let subject: u64 = remaining;
+            let r1: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(table, overflow_slots, subject, 10i64);
+            assert_true(r1.was_new && r1.improved);
+            let r2: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(table, overflow_slots, subject, 8i64);
+            assert_true(!r2.was_new && !r2.improved);
+            let r3: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(table, overflow_slots, subject, 15i64);
+            assert_true(!r3.was_new && r3.improved);
+            relax_reverse_subjects_loop(table, overflow_slots, remaining - 1u64)
+        }
+    }
+}
+
+public machine test_overflow_dir_edge_csr_and_small_distances_spill()
+    satisfies OrderingTests::run
+    crashes? Trap
+{
+    let edge_a: |po|::DirEdge = |po|::DirEdge {
+        neighbor: 0u64,
+        weight: 1i64,
+        fact_index: 11u64,
+        reverse: false,
+        ordinary: true
+    };
+    let edge_b: |po|::DirEdge = |po|::DirEdge {
+        neighbor: 0u64,
+        weight: -3i64,
+        fact_index: 9u64,
+        reverse: false,
+        ordinary: true
+    };
+    let edge_c: |po|::DirEdge = |po|::DirEdge {
+        neighbor: 0u64,
+        weight: 2i64,
+        fact_index: 12u64,
+        reverse: false,
+        ordinary: true
+    };
+    let edge_d: |po|::DirEdge = |po|::DirEdge {
+        neighbor: 0u64,
+        weight: 5i64,
+        fact_index: 14u64,
+        reverse: false,
+        ordinary: true
+    };
+    mutable rows: [|po|::OverflowDirEdgeRow; 4] = [
+        |po|::OverflowDirEdgeRow { value_id: 50u64, edge: edge_a },
+        |po|::OverflowDirEdgeRow { value_id: 20u64, edge: edge_b },
+        |po|::OverflowDirEdgeRow { value_id: 50u64, edge: edge_c },
+        |po|::OverflowDirEdgeRow { value_id: 20u64, edge: edge_d }
+    ];
+    mutable overflow_keys: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable overflow_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable overflow_edges: [|po|::DirEdge; 4] = [edge_a, edge_a, edge_a, edge_a];
+
+    let summary: |po|::OverflowDirEdgeSummary = |po|::build_overflow_dir_edges_csr(
+        @mutable rows[..],
+        4u64,
+        @mutable overflow_keys[..],
+        @mutable overflow_offsets[..],
+        @mutable overflow_edges[..]
+    );
+    assert_true(summary.key_count == 2u64 && summary.edge_count == 4u64);
+    assert_true(overflow_keys[0u64] == 20u64 && overflow_keys[1u64] == 50u64);
+
+    let r20: |po|::SliceRangeU64 = |po|::lookup_overflow_dir_edges_range(@overflow_keys[..], @overflow_offsets[..], summary.key_count, 20u64);
+    assert_true(r20.start == 0u64 && r20.end == 2u64);
+    assert_true(overflow_edges[0u64].fact_index == 9u64 && overflow_edges[1u64].fact_index == 14u64);
+
+    let r50: |po|::SliceRangeU64 = |po|::lookup_overflow_dir_edges_range(@overflow_keys[..], @overflow_offsets[..], summary.key_count, 50u64);
+    assert_true(r50.start == 2u64 && r50.end == 4u64);
+    assert_true(overflow_edges[2u64].fact_index == 11u64 && overflow_edges[3u64].fact_index == 12u64);
+
+    let rmiss: |po|::SliceRangeU64 = |po|::lookup_overflow_dir_edges_range(@overflow_keys[..], @overflow_offsets[..], summary.key_count, 99u64);
+    assert_true(rmiss.start == rmiss.end);
+
+    // SmallDistanceTable: inline fast path -> spill past 16 -> preserve prior improvements.
+    mutable table: |po|::SmallDistanceTable = |po|::small_distance_table_new();
+    let empty_slot: |po|::DistanceSlot = |po|::DistanceSlot { occupied: false, subject: 0u64, distance: 0i64 };
+    mutable slots: [|po|::DistanceSlot; 64] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    relax_reverse_subjects_loop(@mutable table, @mutable slots[..], 16u64);
+    assert_true(!table.spilled && table.inline_count == 16u64 && table.occupied_count == 16u64);
+
+    let spill_new: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(@mutable table, @mutable slots[..], 99u64, 20i64);
+    assert_true(spill_new.was_new && spill_new.improved && table.spilled && table.occupied_count == 17u64);
+
+    // Earlier inline subject 5 keeps its improved distance (15) after spill.
+    let eq_after: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(@mutable table, @mutable slots[..], 5u64, 15i64);
+    assert_true(!eq_after.was_new && !eq_after.improved);
+    let better_after: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(@mutable table, @mutable slots[..], 5u64, 16i64);
+    assert_true(!better_after.was_new && better_after.improved);
+}
