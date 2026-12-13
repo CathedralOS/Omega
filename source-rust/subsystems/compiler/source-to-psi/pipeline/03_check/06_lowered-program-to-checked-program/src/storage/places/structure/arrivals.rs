@@ -63,14 +63,14 @@ impl Storage<'_> {
             }
         };
         let mut pending = vec![self.argument(view, concerns)?];
-        let mut seen = Vec::new();
+        let mut seen = SeenLineageSet::default();
         let mut entered = false;
         while let Some(place) = pending.pop() {
-            match seen.binary_search(&place) {
-                Ok(_) => continue,
-                Err(pos) => seen.insert(pos, place.clone()),
-            }
-            let Some(selected) = element_of(&place) else {
+            let Some(entry_index) = seen.insert(place) else {
+                continue;
+            };
+            let place = seen.get(entry_index);
+            let Some(selected) = element_of(place) else {
                 return Ok(false);
             };
             if selected == element {
@@ -201,5 +201,136 @@ impl Storage<'_> {
         }
         slot.get_or_init(|| sources);
         Ok(())
+    }
+}
+
+const INLINE_SEEN_LINEAGE_LIMIT: usize = 16;
+
+#[inline]
+fn mix_lineage_u64(hash: u64, value: u64) -> u64 {
+    let low = value & 0xFFFF_FFFF;
+    let high = value >> 32;
+    let mixed = ((hash & 0x01FF_FFFF_FFFF_FFFF) << 7)
+        ^ (hash >> 11)
+        ^ (low << 13)
+        ^ (high << 23)
+        ^ low
+        ^ high;
+    mixed ^ (mixed >> 31)
+}
+
+fn lineage_hash(lineage: &Lineage) -> u64 {
+    let mut hash = mix_lineage_u64(lineage.root.get(), lineage.segments.len() as u64);
+    for &segment in &lineage.segments {
+        let (tag, payload) = match segment {
+            Segment::Field(id) => (1u64, id.get()),
+            Segment::Case(id) => (2u64, id.get()),
+            Segment::FixedIndex(segment_index) => (3u64, segment_index),
+            Segment::RuntimeIndex { selector } => (4u64, selector.get()),
+            Segment::Referent => (5u64, 0u64),
+            Segment::Extent => (6u64, 0u64),
+            Segment::FixedRange { start, end } => (7u64, start ^ end.rotate_left(17)),
+            Segment::RepresentationView { .. } => (8u64, 0u64),
+            Segment::AnyElement => (9u64, 0u64),
+            Segment::UnknownContents => (10u64, 0u64),
+        };
+        hash = mix_lineage_u64(hash, (tag << 56) ^ payload);
+    }
+    hash ^ (hash >> 33) ^ (hash >> 16)
+}
+
+/// Zero-clone-on-visit lineage deduplication set: scans inline up to 16 entries
+/// without allocating a slot table, then spills into an open-addressed power-of-two
+/// index table for O(1) amortized membership checks.
+#[derive(Default)]
+struct SeenLineageSet {
+    entries: Vec<(u64, Lineage)>,
+    slots: Vec<Option<usize>>,
+}
+
+impl SeenLineageSet {
+    fn get(&self, entry_index: usize) -> &Lineage {
+        &self.entries[entry_index].1
+    }
+
+    fn insert(&mut self, lineage: Lineage) -> Option<usize> {
+        let key_hash = lineage_hash(&lineage);
+        if self.slots.is_empty() {
+            for (existing_hash, existing_lineage) in &self.entries {
+                if *existing_hash == key_hash && *existing_lineage == lineage {
+                    return None;
+                }
+            }
+            let entry_index = self.entries.len();
+            self.entries.push((key_hash, lineage));
+            if self.entries.len() > INLINE_SEEN_LINEAGE_LIMIT {
+                self.rehash(64);
+            }
+            return Some(entry_index);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = (key_hash as usize) & mask;
+        loop {
+            match self.slots[slot_index] {
+                None => break,
+                Some(entry_index) => {
+                    let (existing_hash, existing_lineage) = &self.entries[entry_index];
+                    if *existing_hash == key_hash && *existing_lineage == lineage {
+                        return None;
+                    }
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((key_hash, lineage));
+        if self.entries.len() * 10 >= self.slots.len() * 7 {
+            self.rehash(self.slots.len() * 2);
+        } else {
+            self.slots[slot_index] = Some(entry_index);
+        }
+        Some(entry_index)
+    }
+
+    fn rehash(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity];
+        let mask = capacity - 1;
+        for (entry_index, (key_hash, _)) in self.entries.iter().enumerate() {
+            let mut slot_index = (*key_hash as usize) & mask;
+            while slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            slots[slot_index] = Some(entry_index);
+        }
+        self.slots = slots;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Lineage, PlaceId, SeenLineageSet, Segment};
+
+    #[test]
+    fn seen_lineage_set_handles_inline_spill_growth_and_segments() {
+        let mut seen = SeenLineageSet::default();
+        for raw in (1u64..=80).rev() {
+            let root_only = Lineage {
+                root: PlaceId::new(raw).unwrap(),
+                segments: Vec::new(),
+            };
+            let entry_index = seen.insert(root_only.clone()).expect("first insert");
+            assert_eq!(seen.get(entry_index), &root_only);
+            assert_eq!(seen.insert(root_only), None);
+        }
+        // Same root with a segment path is distinct from the bare root.
+        for raw in 1u64..=40 {
+            let indexed = Lineage {
+                root: PlaceId::new(raw).unwrap(),
+                segments: vec![Segment::FixedIndex(raw)],
+            };
+            let entry_index = seen.insert(indexed.clone()).expect("segmented insert");
+            assert_eq!(seen.get(entry_index), &indexed);
+            assert_eq!(seen.insert(indexed), None);
+        }
     }
 }
