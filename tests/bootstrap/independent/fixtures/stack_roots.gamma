@@ -1,0 +1,15 @@
+; The native nursery holds 262144 pairs. Fill all but two slots, then
+; trigger collection while both children are on the value stack. Reuse
+; the entire nursery before reading those children through their parent.
+(def fill ((remaining Int)) Int
+  (if remaining
+    (let discarded Int (pair remaining remaining)
+      (fill (- remaining 1)))
+    0))
+
+(def main () Int
+  (let ((before Int (fill 262142))
+        (root Int (pair (pair 9 10) (pair 11 12)))
+        (after Int (fill 262144)))
+    (+ (+ (first (first root)) (second (first root)))
+       (+ (first (second root)) (second (second root))))))

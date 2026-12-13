@@ -1,6 +1,6 @@
 ; Direct macOS ARM64 Mach-O assembler for the Gamma compiler.
-; x19 owns 256 word registers on the Mach-O stack; x20 owns a 128-GiB private
-; anonymous mapping reserved with BSD mmap. Scratch host registers never hold
+; x19 addresses the register file on the Mach-O stack, x20 owns a 128-GiB
+; private mapping and x24 holds the value stack top. Scratch registers never hold
 ; language values across instructions. Branch and call fields emit uniform
 ; 4-byte BL instructions (+-128 MiB reach); non-leaf helpers and user frames
 ; spill x30 onto the 8 MiB Mach-O stack (x28 distinguishes tail calls so tail
@@ -8,15 +8,17 @@
 ; need no Alpha seed, host compiler, or linker (only ad-hoc codesign on Apple
 ; Silicon).
 
-; Each register slot is a single unsigned-offset load or store off x19.
+; Register 246 holds the next free value stack offset. It lives only in x24
+; from the initial i_imm through frame changes, collection and return.
+; All other registers use unsigned-offset loads and stores off x19.
 (def n_load_a ((s Int) (reg Int)) Int
-  (i_field s 4 (+ 4181721705 (* reg 1024)))) ; ldr x9, [x19, #(reg*8)]
+  (i_field s 4 (if (eq reg 246) 2853700585 (+ 4181721705 (* reg 1024))))) ; mov x9, x24 or ldr x9, [x19, #(reg*8)]
 (def n_load_b ((s Int) (reg Int)) Int
-  (i_field s 4 (+ 4181721706 (* reg 1024)))) ; ldr x10, [x19, #(reg*8)]
+  (i_field s 4 (if (eq reg 246) 2853700586 (+ 4181721706 (* reg 1024))))) ; mov x10, x24 or ldr x10, [x19, #(reg*8)]
 (def n_store ((s Int) (reg Int)) Int
-  (i_field s 4 (+ 4177527401 (* reg 1024)))) ; str x9, [x19, #(reg*8)]
+  (i_field s 4 (if (eq reg 246) 2852717560 (+ 4177527401 (* reg 1024))))) ; mov x24, x9 or str x9, [x19, #(reg*8)]
 (def n_store_b ((s Int) (reg Int)) Int
-  (i_field s 4 (+ 4177527402 (* reg 1024)))) ; str x10, [x19, #(reg*8)]
+  (i_field s 4 (if (eq reg 246) 2852783096 (+ 4177527402 (* reg 1024))))) ; mov x24, x10 or str x10, [x19, #(reg*8)]
 
 ; Load 32-bit unsigned and full 64-bit signed immediates into x9 / x10.
 (def n_movk_opt ((s Int) (opcode Int) (chunk Int)) Int
@@ -225,22 +227,20 @@
 ; Register 246 is the next free byte offset. Check the exclusive end before
 ; writing either word, and publish the new top after both words are stored.
 (def n_stack_push ((s Int)) Int
-  (let ((top Int (n_load_b (s_mark s 14) 246))
-        (next Int (i_field top 4 2432713035)) ; add x11, x10, #16
+  (let ((next Int (i_field (s_mark s 14) 4 2432713483)) ; add x11, x24, #16
         (end Int (i_field next 4 3533766668)) ; mov x12, #134217728
         (test Int (i_field end 4 3943432575)) ; cmp x11, x12
         (room Int (i_address (i_field test 4 1409286217) 2)) ; b.ls +8; bl stack overflow
-        (slot Int (i_field room 4 2332689034)) ; add x10, x20, x10
+        (slot Int (i_field room 4 2333606538)) ; add x10, x20, x24
         (value Int (i_field slot 4 2839556713)) ; ldp x9, x12, [x19]
         (stored Int (i_field value 4 2835362121))) ; stp x9, x12, [x10]
-    (i_ret (i_field stored 4 4177779307)))) ; str x11, [x19, #1968]
+    (i_ret (i_field stored 4 2852848632)))) ; mov x24, x11
 
 ; Pop into virtual registers 0/1 or 2/3. The compiler only emits a pop
 ; for an already evaluated operand, as in the shared e_pop_body.
 (def n_stack_pop ((s Int) (label Int) (value Int)) Int
-  (let ((top Int (n_load_b (s_mark s label) 246))
-        (prev Int (i_field top 4 3506454858)) ; sub x10, x10, #16
-        (slot Int (i_field (n_store_b prev 246) 4 2332689034)) ; add x10, x20, x10
+  (let ((prev Int (i_field (s_mark s label) 4 3506455320)) ; sub x24, x24, #16
+        (slot Int (i_field prev 4 2333606538)) ; add x10, x20, x24
         (loaded Int (i_field slot 4 2839555401))) ; ldp x9, x11, [x10]
     (i_ret (i_field loaded 4 (+ 2835361385 (* value 32768)))))) ; stp x9, x11, [x19, #(value*8)]
 
