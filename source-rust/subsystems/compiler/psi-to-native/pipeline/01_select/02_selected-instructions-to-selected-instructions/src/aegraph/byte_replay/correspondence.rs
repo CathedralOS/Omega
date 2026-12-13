@@ -288,6 +288,12 @@ fn execute(
             .iter()
             .map(|&source| read(&state, source))
             .collect::<Check<Vec<_>>>()?;
+        if row.kind == "PackedCopy128Reg"
+            && let [source] = arguments.as_slice()
+        {
+            state.push((row.destination, source.clone()));
+            continue;
+        }
         if row.kind == "PackedMaterializeZero" && arguments.is_empty() {
             state.push((row.destination, algebra.vector_zero()));
             continue;
@@ -333,7 +339,7 @@ fn evaluate(
     for choices in &graph.classes {
         let mut source = None;
         for choice in choices {
-            if choice.name.starts_with("input~") {
+            if choice.name.starts_with("input~") || choice.name == "vector~0" {
                 if !choice.children.is_empty() {
                     return Err(Invalid("input has children"));
                 }
@@ -372,7 +378,7 @@ fn evaluate(
             let mut result = sources[index].clone();
             for choice in choices {
                 let (name, _) = choice.name.split_once('~').unwrap();
-                if name == "input" {
+                if matches!(name, "input" | "vector") {
                     continue;
                 }
                 let arguments = choice
@@ -825,14 +831,15 @@ fn verify_with_transfers(
         ));
     }
     if let Some(vector) = premises.vector_class {
+        packed::isolated::copy_ids(incoming, emitted)?;
         if *emitted == "=" {
-            packed::isolated::verify(&original, &original, &demands, &region, vector)?;
+            packed::isolated::verify(&original, &original, &demands, &region, vector, proposal)?;
         } else {
             let rewritten = parse(emitted)?;
             if rewritten.iter().any(|row| row.uses != 0) {
                 return Err(Invalid("emitted demand"));
             }
-            packed::isolated::verify(&original, &rewritten, &demands, &region, vector)?;
+            packed::isolated::verify(&original, &rewritten, &demands, &region, vector, proposal)?;
         }
     }
     // NZCV is an input to CSINC and CSNEG even when normalization

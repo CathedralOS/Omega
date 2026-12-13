@@ -11,6 +11,9 @@ fn cost(kind: &str, arm: bool) -> Check<(u32, u32)> {
     let normal = |bytes| Ok((if arm { 4 } else { bytes }, 1));
     match kind {
         "input" => return Ok((0, 0)),
+        "vector" if arm => return Ok((0, 0)),
+        "PackedCopy128Reg" if arm => return normal(4),
+        _ if arm && kind.starts_with("ExactAddI64{") => return normal(4),
         "VecZero" | "PackedMaterializeZero" => return normal(4),
         "CopyI64" => return normal(3),
         "ZeroExtendU32" | "Zext(_,32)" => return normal(2),
@@ -37,6 +40,25 @@ fn cost(kind: &str, arm: bool) -> Check<(u32, u32)> {
         )
         .map(|bytes| (bytes, 1))
         .ok_or(Unsupported);
+    }
+    if arm
+        && let Some(amount) = number(kind, "SubImm(_,", ')')
+            .or_else(|| number(kind, "AddImm(_,", ')'))
+            .or_else(|| {
+                let (immediate, _) = kind.split_once(",obligation:")?;
+                number(
+                    immediate,
+                    "ExactSubtractI64Immediate{immediate:Unsigned(",
+                    ')',
+                )
+                .filter(|amount| *amount >= 0)
+            })
+    {
+        let magnitude = amount.unsigned_abs();
+        if magnitude <= 4095 || (magnitude <= 4095 << 12 && magnitude.is_multiple_of(4096)) {
+            return normal(4);
+        }
+        return Err(Unsupported);
     }
     if let Some(amount) = number(kind, "AddImm(_,", ')').or_else(|| {
         let (immediate, _) = kind.split_once(",obligation:")?;
