@@ -332,7 +332,13 @@ ranges for data declarations, fields, sum cases, payloads, machines, states
 and parameters. Up to 16,384 machines and 32,768 state labels can span a
 construction request. Each file still parses at most 4,096 roots and
 4,096 states. The name index assigns disjoint link ranges from actual
-declaration counts. The demand queue tags each item with its declaration
+declaration counts. Each of its five declaration kinds has 4,096 buckets.
+Demand and resolution visit candidates in source order and check the full
+name and file. For an attached constant, demand retains all matching
+members in the carrier's file until resolution can check the carrier and
+visibility. [Attached constant tests](../../../tests/fixtures/bootstrap/compiler_cases/attached_constants/cases.tsv)
+cover colliding names, distinct carriers and private members.
+The demand queue tags each item with its declaration
 kind, so machine 4,096 cannot be mistaken for data declaration zero.
 [Product machine directory controls](../../../tests/bootstrap/independent/product_machine_rows.epsilon)
 

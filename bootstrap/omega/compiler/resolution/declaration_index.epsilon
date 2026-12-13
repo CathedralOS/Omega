@@ -3,12 +3,12 @@
 // source inventory and uses the ordinary scan while this index is inactive.
 data OmegaDeclarationIndex {
     active: i32;
-    heads: [i32; 1280];
+    heads: [i32; 20480];
     // Five disjoint ranges, sized from the actual declaration counts.
     first: [i32; 5];
     links: [i32; 36864];
     link_count: i32;
-    used: [i32; 1280];
+    used: [i32; 20480];
     used_count: i32;
 }
 
@@ -27,9 +27,27 @@ machine omega_indexed_declaration_group(kind: OmegaDeclarationKind) -> i32 {
 // source file are compared before a candidate can resolve a reference.
 machine omega_declaration_bucket(source: @[u8], unit: i32, start: i32, end: i32, group: i32) -> i32 {
     let size: i32 = end - start;
-    let key: i32 = unit + (size & 255) * 19 + source[start] * 3 +
-        source[end - 1] * 5 + source[start + size / 2] * 7;
-    return group * 256 + (key & 255);
+    let key: i32 = unit * 131 + (size & 255) * 53 + source[start] * 17 +
+        source[end - 1] * 271 + source[start + size / 2] * 7;
+    return group * 4096 + (key & 4095);
+}
+
+// Both demand and resolution visit candidate rows in source order. These
+// helpers expose zero-based rows and translate the index's null link to -1.
+// Before indexing, callers use their own contiguous declaration range.
+machine OmegaScalarCompiler::first_candidate(@mutable self, source: @[u8], unit: i32,
+    start: i32, end: i32, group: i32, fallback: i32) -> i32 {
+    transition (self.names.active == 1) && (group >= 0) {
+        true -> return self.names.heads[omega_declaration_bucket(source, unit, start, end, group)] - 1
+        _ -> return fallback
+    }
+}
+
+machine OmegaScalarCompiler::next_candidate(@mutable self, group: i32, index: i32) -> i32 {
+    transition (self.names.active == 1) && (group >= 0) {
+        true -> return self.names.links[self.names.first[group] + index] - 1
+        _ -> return index + 1
+    }
 }
 
 machine OmegaScalarCompiler::index_product_declarations(@mutable self, source: @[u8]) {

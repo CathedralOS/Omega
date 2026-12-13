@@ -290,28 +290,41 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
             _ -> step()
         }
     }
+    // Demand precedes carrier resolution. Keep every same-file attached
+    // declaration of this name until the ordinary checker selects the owner.
     machine expr_attached_const(data_idx: i32, member: OmegaRelativeSpan) {
-        let owner_unit: i32 = self.declaration_unit(OmegaDeclarationKind::Data, data_idx);
-        transition true { true -> scan_attached_const(owner_unit, member, 0) }
+        let unit: i32 = self.declaration_unit(OmegaDeclarationKind::Data, data_idx);
+        transition (unit >= 0) && (member.start >= 0) && (member.start < member.end) &&
+            (member.end <= source.len) {
+            true -> attached_candidates(unit, member, omega_indexed_declaration_group(OmegaDeclarationKind::Const))
+            _ -> attached_candidates(unit, member, -1)
+        }
     }
-    machine scan_attached_const(owner_unit: i32, member: OmegaRelativeSpan, index: i32) {
-        transition index < self.parser.const_count {
-            true -> check_attached_const(owner_unit, member, index)
+    machine attached_candidates(unit: i32, member: OmegaRelativeSpan, group: i32) {
+        transition true { true -> scan_attached_const(unit, member, group,
+            self.first_candidate(source, unit, member.start, member.end, group, 0)) }
+    }
+    machine scan_attached_const(unit: i32, member: OmegaRelativeSpan, group: i32, index: i32) {
+        transition (index >= 0) && (index < self.parser.const_count) {
+            true -> check_attached_const(unit, member, group, index)
             _ -> step()
         }
     }
-    machine check_attached_const(owner_unit: i32, member: OmegaRelativeSpan, index: i32) {
+    machine check_attached_const(unit: i32, member: OmegaRelativeSpan, group: i32, index: i32) {
         let owner_span: OmegaRelativeSpan = self.const_owner(index);
         transition (owner_span.end > owner_span.start) &&
-            (self.declaration_unit(OmegaDeclarationKind::Const, index) == owner_unit) &&
+            (self.declaration_unit(OmegaDeclarationKind::Const, index) == unit) &&
             (self.parser.sources.equal_name(source, member, self.declaration_name(OmegaDeclarationKind::Const, index)) == 1) {
-            true -> mark_attached_const(owner_unit, member, index)
-            _ -> scan_attached_const(owner_unit, member, index + 1)
+            true -> mark_attached_const(unit, member, group, index)
+            _ -> next_attached_const(unit, member, group, index)
         }
     }
-    machine mark_attached_const(owner_unit: i32, member: OmegaRelativeSpan, index: i32) {
+    machine mark_attached_const(unit: i32, member: OmegaRelativeSpan, group: i32, index: i32) {
         self.demand_const(index);
-        transition true { true -> scan_attached_const(owner_unit, member, index + 1) }
+        transition true { true -> next_attached_const(unit, member, group, index) }
+    }
+    machine next_attached_const(unit: i32, member: OmegaRelativeSpan, group: i32, index: i32) {
+        transition true { true -> scan_attached_const(unit, member, group, self.next_candidate(group, index)) }
     }
     machine expr_call(call: OmegaCallExpressionSyntax) {
         self.demand_machine(self.resolve_call_machine(source, call));

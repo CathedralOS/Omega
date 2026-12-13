@@ -1,0 +1,7 @@
+public data Size [copy] { n: u8; }
+public data Other [copy] { n: u8; }
+public const Size::VBLUE: u8 = 7;
+public const Other::VALUE: u8 = 11;
+public const Size::VALUE: u8 = 42;
+public const VALUE: u8 = 9;
+public const Size::VALUE: u8 = 17;
