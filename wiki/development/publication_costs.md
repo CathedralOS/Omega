@@ -76,6 +76,51 @@ The work counters describe opportunities for reuse. They cannot show by
 themselves that two queries have identical evidence, or how much memory
 an operation allocated.
 
+### Separating repeated work
+
+The machine rows `prepare_machine`, `membership_tests`, `check_joins`,
+`loans`, `obligations`, `storage_checks` and `seals` follow discharge
+subphases even when the slow-machine watcher is off. Units weight each
+visit by the machine's obligation count at entry to the subphase. The
+search and verification timers can run inside those intervals.
+
+`[psi-06 structural]` reports the same counter format for these operations.
+
+| Row | Work included | Units |
+| --- | --- | --- |
+| declarations, routed | Machine qualification and routed replacement checks | Machines |
+| permission_setup | Preparing the permission graph and work list | Machines |
+| closure | Descriptor closure within setup | Roots |
+| access_frame | Obtaining the access list, including fallback paths | Machines |
+| access_rules | Checking that list | Candidate accesses before filtering |
+| caller_solve, caller_hit | Computing a subject's callers or copying a local answer | Misses or returned subjects respectively |
+| history_first, history_rebuild | Initial or repeated eligible storage preparation | Flow positions |
+| history_full, history_blocked | Repeated preparation when admission looked unavailable or a slot was observed without adoption | Flow positions |
+| history_hit, history_save_attempt | Dependency checks and adoption, or an attempted save including lost races | Flow positions, with a minimum charge of one for a save |
+| history_nested | Nested preparation or excluded local summary state | Flow positions |
+
+History probes start after local snapshot lookup and require an attached
+permission table. Workers race to publish completed histories. Capacity and
+slot observations classify work at entry and do not predict the final
+reservation. A nested history can also contribute to its parent's time.
+Worker times include scheduling delays. Adding them or dividing by the
+worker count does not recover elapsed time.
+
+`[psi-06 search inputs]` compares the first and subsequent checks across
+the release of the original accepted program. It counts distinct 64-bit
+hashes in each group and later requests seen in the first group, including
+repetitions. The ledger holds at most 1,048,576 hashes and reports omitted
+events. Overlapping timed requests discard the comparison. Hashing precedes
+the search timer. Inputs include machine and obligation numbers, goal,
+ordered assumptions and axioms, unreachable values and diagnostic mode.
+Numbers can recur across closures. Hash collisions, value environments,
+declarations and call witnesses prevent using matches as proof of validity.
+
+On Linux, `[psi-06 retention]` snapshots resident and peak KiB around
+examination, discharge, release and optimization. Retained allocator pages
+can keep RSS high after a drop. The samples describe a process, so they
+cannot attribute exact bytes to individual data structures.
+
 ## Full compiler baseline
 
 The first full trace completed source publication in 1,857.855 s. The
@@ -146,7 +191,7 @@ fresh Omega cache and no allocator statistics for each variant.
 
 GNU gprofng sampled caller lookup at 51% of inclusive CPU time during
 235 s of the first structural check. Rebuilding descriptor histories
-accounted for much of that time. Permission checking now retains completed
+accounted for much of that time. Permission checking then retained completed
 top-level histories after a repeated visit, up to 65,536 flow positions
 per validation. A position can own multiple records. This bound does
 not cap bytes. Reuse requires the same rows, type table and summary owner.

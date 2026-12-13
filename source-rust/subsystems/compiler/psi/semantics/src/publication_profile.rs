@@ -91,7 +91,7 @@ const COUNTERS: [(&str, &Counter); 15] = [
     ("history_hit", &HISTORY_HIT),
     ("history_blocked", &HISTORY_BLOCKED),
     ("history_full", &HISTORY_FULL),
-    ("history_saved", &HISTORY_SAVED),
+    ("history_save_attempt", &HISTORY_SAVED),
     ("history_nested", &HISTORY_NESTED),
 ];
 
