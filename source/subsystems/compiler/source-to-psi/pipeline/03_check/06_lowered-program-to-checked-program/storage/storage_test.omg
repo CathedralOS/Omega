@@ -488,3 +488,53 @@ public machine test_block_observations_flat_csr()
     let rmiss: |lt|::SliceRange = |lt|::lookup_block_read_observations_range(@cells[..], @offsets[..], meta.cell_count, 9u64);
     fail_if(rmiss.start != rmiss.end);
 }
+
+public machine test_reaching_key_open_table()
+    satisfies Stage06StorageTests::run
+    crashes? Trap
+{
+    let zero: |lt|::ReachingKeySummary = |lt|::ReachingKeySummary {
+        block_id: 0u64,
+        point_index: 0u64,
+        root_place: 0u64,
+        query_tag: 0u64,
+        has_window: false
+    };
+    mutable occupied: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable keys: [|lt|::ReachingKeySummary; 8] = [zero, zero, zero, zero, zero, zero, zero, zero];
+    mutable addresses: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let k1: |lt|::ReachingKeySummary = |lt|::ReachingKeySummary {
+        block_id: 1u64,
+        point_index: 0u64,
+        root_place: 10u64,
+        query_tag: 1u64,
+        has_window: false
+    };
+    let k2: |lt|::ReachingKeySummary = |lt|::ReachingKeySummary {
+        block_id: 1u64,
+        point_index: 0u64,
+        root_place: 10u64,
+        query_tag: 2u64,
+        has_window: false
+    };
+    let k3: |lt|::ReachingKeySummary = |lt|::ReachingKeySummary {
+        block_id: 2u64,
+        point_index: 4u64,
+        root_place: 20u64,
+        query_tag: 1u64,
+        has_window: true
+    };
+
+    fail_if(!|lt|::insert_reaching_equation_open(@mutable occupied[..], @mutable keys[..], @mutable addresses[..], 8u64, k1, 7u64));
+    fail_if(!|lt|::insert_reaching_equation_open(@mutable occupied[..], @mutable keys[..], @mutable addresses[..], 8u64, k3, 19u64));
+
+    let hit1: |lt|::ReachingKeyLookup = |lt|::lookup_reaching_equation_open(@occupied[..], @keys[..], @addresses[..], 8u64, k1);
+    fail_if(!hit1.found || hit1.equation_address != 7u64);
+
+    let miss2: |lt|::ReachingKeyLookup = |lt|::lookup_reaching_equation_open(@occupied[..], @keys[..], @addresses[..], 8u64, k2);
+    fail_if(miss2.found);
+
+    let hit3: |lt|::ReachingKeyLookup = |lt|::lookup_reaching_equation_open(@occupied[..], @keys[..], @addresses[..], 8u64, k3);
+    fail_if(!hit3.found || hit3.equation_address != 19u64);
+}

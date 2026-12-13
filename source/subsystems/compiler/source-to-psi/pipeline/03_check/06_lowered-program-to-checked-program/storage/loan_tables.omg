@@ -1251,3 +1251,167 @@ public machine lookup_block_read_observations_range(
         }
     }
 }
+
+public data ReachingKeySummary [copy] {
+    block_id: u64;
+    point_index: u64;
+    root_place: u64;
+    query_tag: u64;
+    has_window: bool;
+}
+
+public data ReachingKeyLookup [copy] {
+    found: bool;
+    equation_address: u64;
+}
+
+machine mix_reaching_u64(
+    hash: u64,
+    value: u64
+) -> u64 {
+    let low: u64 = value & 4294967295u64;
+    let high: u64 = value >> 32u64;
+    let hash_low: u64 = hash & 144115188075855871u64;
+    let mixed: u64 = (hash_low << 7u64) ^ (hash >> 11u64) ^ (low << 13u64) ^ (high << 23u64) ^ low ^ high;
+    mixed ^ (mixed >> 31u64)
+}
+
+machine reaching_key_summary_equal(
+    left: ReachingKeySummary,
+    right: ReachingKeySummary
+) -> bool {
+    left.block_id == right.block_id && left.point_index == right.point_index && left.root_place == right.root_place && left.query_tag == right.query_tag
+        && left.has_window == right.has_window
+}
+
+// Mirrors `reaching/reaching.rs::reaching_key_hash`.
+public machine reaching_key_summary_hash(
+    key: ReachingKeySummary
+) -> u64 {
+    let h1: u64 = mix_reaching_u64(key.block_id, key.point_index);
+    let h2: u64 = mix_reaching_u64(h1, key.root_place);
+    let h3: u64 = mix_reaching_u64(h2, key.query_tag);
+    let h4: u64 = match key.has_window {
+        true -> mix_reaching_u64(h3, 2779096410u64),
+        false -> h3
+    };
+    h4 ^ (h4 >> 33u64) ^ (h4 >> 16u64)
+}
+
+machine probe_reaching_key_lookup_loop(
+    slot_occupied: @[bool],
+    slot_keys: @[ReachingKeySummary],
+    slot_addresses: @[u64],
+    table_len: u64,
+    slot_index: u64,
+    target_key: ReachingKeySummary,
+    remaining_probes: u64
+) -> ReachingKeyLookup
+    requires table_len > 0u64
+    requires table_len <= slot_occupied.length
+    requires table_len <= slot_keys.length
+    requires table_len <= slot_addresses.length
+    requires slot_index < table_len
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> ReachingKeyLookup { found: false, equation_address: 0u64 },
+        false ->
+            match slot_occupied[slot_index] {
+                false -> ReachingKeyLookup { found: false, equation_address: 0u64 },
+                true ->
+                    match reaching_key_summary_equal(slot_keys[slot_index], target_key) {
+                        true -> ReachingKeyLookup { found: true, equation_address: slot_addresses[slot_index] },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < table_len {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            probe_reaching_key_lookup_loop(slot_occupied, slot_keys, slot_addresses, table_len, next_slot, target_key, remaining_probes - 1u64)
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `reaching/reaching.rs::ReachingKeyTable::lookup`.
+public machine lookup_reaching_equation_open(
+    slot_occupied: @[bool],
+    slot_keys: @[ReachingKeySummary],
+    slot_addresses: @[u64],
+    table_len: u64,
+    target_key: ReachingKeySummary
+) -> ReachingKeyLookup
+    requires table_len > 0u64
+    requires table_len <= slot_occupied.length
+    requires table_len <= slot_keys.length
+    requires table_len <= slot_addresses.length
+{
+    let start_slot: u64 = reaching_key_summary_hash(target_key) % table_len;
+    probe_reaching_key_lookup_loop(slot_occupied, slot_keys, slot_addresses, table_len, start_slot, target_key, table_len)
+}
+
+machine insert_reaching_key_open_loop(
+    slot_occupied: @mutable [bool],
+    slot_keys: @mutable [ReachingKeySummary],
+    slot_addresses: @mutable [u64],
+    table_len: u64,
+    slot_index: u64,
+    key: ReachingKeySummary,
+    equation_address: u64,
+    remaining_probes: u64
+) -> bool
+    requires table_len > 0u64
+    requires table_len <= slot_occupied.length
+    requires table_len <= slot_keys.length
+    requires table_len <= slot_addresses.length
+    requires slot_index < table_len
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> false,
+        false ->
+            match slot_occupied[slot_index] {
+                false -> {
+                    slot_occupied[slot_index] = true;
+                    slot_keys[slot_index] = key;
+                    slot_addresses[slot_index] = equation_address;
+                    true
+                },
+                true -> {
+                    let next_slot: u64 = match slot_index + 1u64 < table_len {
+                        true -> slot_index + 1u64,
+                        false -> 0u64
+                    };
+                    insert_reaching_key_open_loop(
+                        slot_occupied,
+                        slot_keys,
+                        slot_addresses,
+                        table_len,
+                        next_slot,
+                        key,
+                        equation_address,
+                        remaining_probes - 1u64
+                    )
+                }
+            }
+    }
+}
+
+// Mirrors `reaching/reaching.rs::ReachingKeyTable::insert_with_hash`.
+public machine insert_reaching_equation_open(
+    slot_occupied: @mutable [bool],
+    slot_keys: @mutable [ReachingKeySummary],
+    slot_addresses: @mutable [u64],
+    table_len: u64,
+    key: ReachingKeySummary,
+    equation_address: u64
+) -> bool
+    requires table_len > 0u64
+    requires table_len <= slot_occupied.length
+    requires table_len <= slot_keys.length
+    requires table_len <= slot_addresses.length
+{
+    let start_slot: u64 = reaching_key_summary_hash(key) % table_len;
+    insert_reaching_key_open_loop(slot_occupied, slot_keys, slot_addresses, table_len, start_slot, key, equation_address, table_len)
+}

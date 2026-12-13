@@ -28,7 +28,7 @@ impl<'a> Storage<'a> {
 
     pub(in crate::storage::places) fn budget(&self) -> Reaching {
         Reaching {
-            keys: Vec::new(),
+            keys: super::ReachingKeyTable::default(),
             equations: Vec::new(),
             fallbacks: Vec::new(),
             boundary: BoundaryDepth::Cycle,
