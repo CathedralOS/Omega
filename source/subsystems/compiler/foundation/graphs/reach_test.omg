@@ -176,6 +176,17 @@ machine test_resolved_edges_leave_each_missing_dependency_outstanding(
     let result: |rch|::ReachResult = |rch|::reach_resolve(@mutable buffers.ws);
     require_true(result.status == |rch|::REACH_ERR_UNRESOLVED && result.unresolved_count == 1);
     require_true(buffers.ws.unresolved_rows[0] == 1u32 && buffers.ws.unresolved_rem[0] == 2u32);
+
+    // Already-sorted dependencies with duplicate `Some(0)` and two `None` sentinels preserve both `None`s.
+    |rch|::reach_init(@mutable buffers.ws);
+    let sorted_deps: [u32; 5] = [0u32, 0u32, 3u32, |rch|::REACH_DEP_NONE, |rch|::REACH_DEP_NONE];
+    require_true(|rch|::reach_add_row(@mutable buffers.ws, @first[..], @shared[0..0]));
+    require_true(|rch|::reach_add_row(@mutable buffers.ws, @first[0..0], @sorted_deps[..]));
+    require_true(|rch|::reach_add_row(@mutable buffers.ws, @first[0..0], @shared[..]));
+    require_true(|rch|::reach_add_row(@mutable buffers.ws, @last[..], @shared[0..0]));
+    let sorted_result: |rch|::ReachResult = |rch|::reach_resolve(@mutable buffers.ws);
+    require_true(sorted_result.status == |rch|::REACH_ERR_UNRESOLVED && sorted_result.unresolved_count == 1);
+    require_true(buffers.ws.unresolved_rows[0] == 1u32 && buffers.ws.unresolved_rem[0] == 2u32);
 }
 
 machine test_cycles_missing_and_invalid_dependencies(

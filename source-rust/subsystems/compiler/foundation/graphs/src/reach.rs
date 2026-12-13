@@ -14,8 +14,23 @@ pub enum ReachResolutionError {
 }
 
 fn canonicalize<Item: Ord>(items: &mut Vec<Item>) {
-    if items.len() > 1 {
+    let mut needs_sort = false;
+    let mut needs_dedup = false;
+    for pair in items.windows(2) {
+        match pair[0].cmp(&pair[1]) {
+            std::cmp::Ordering::Less => {}
+            std::cmp::Ordering::Equal => needs_dedup = true,
+            std::cmp::Ordering::Greater => {
+                needs_sort = true;
+                needs_dedup = true;
+                break;
+            }
+        }
+    }
+    if needs_sort {
         items.sort_unstable();
+    }
+    if needs_dedup {
         items.dedup();
     }
 }
@@ -44,9 +59,30 @@ pub fn resolve<Item: Ord + Clone>(
     let mut ready = Vec::with_capacity(count);
 
     for (position, row) in rows.iter_mut().enumerate() {
-        row.dependencies.sort_unstable();
-        row.dependencies
-            .dedup_by(|left, right| left.is_some() && left == right);
+        let mut deps_need_sort = false;
+        let mut deps_need_dedup = false;
+        for pair in row.dependencies.windows(2) {
+            match pair[0].cmp(&pair[1]) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => {
+                    if pair[0].is_some() {
+                        deps_need_dedup = true;
+                    }
+                }
+                std::cmp::Ordering::Greater => {
+                    deps_need_sort = true;
+                    deps_need_dedup = true;
+                    break;
+                }
+            }
+        }
+        if deps_need_sort {
+            row.dependencies.sort_unstable();
+        }
+        if deps_need_dedup {
+            row.dependencies
+                .dedup_by(|left, right| left.is_some() && left == right);
+        }
         for dependency in row.dependencies.iter().flatten().copied() {
             let Some(degree) = parent_cursors.get_mut(dependency) else {
                 return Err(ReachResolutionError::InvalidDependency {
