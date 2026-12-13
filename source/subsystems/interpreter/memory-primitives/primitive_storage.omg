@@ -1,0 +1,698 @@
+// Primitive storage plans, endpoint classification, view-to-array resolution,
+// staged write transactions, local-type matching, and reference observations.
+// Mirrors `source-rust/subsystems/interpreter/memory/primitives/primitive_storage/primitive_storage.rs`.
+
+public const PREDICATE_FLAG_VALID_UTF8: u64 = 1u64;
+public const PREDICATE_FLAG_ASCII_ONLY: u64 = 2u64;
+public const PREDICATE_FLAG_NON_EMPTY: u64 = 4u64;
+
+public const STORAGE_SEGMENT_FIELD: u8 = 0u8;
+public const STORAGE_SEGMENT_CASE: u8 = 1u8;
+public const STORAGE_SEGMENT_FIXED_INDEX: u8 = 2u8;
+
+public const HOME_FRAME_LOCAL: u8 = 0u8;
+public const HOME_STATIC_STORAGE: u8 = 1u8;
+public const HOME_GUEST_STORAGE: u8 = 2u8;
+public const HOME_BORROWED_VIEW: u8 = 3u8;
+
+public const ENDPOINT_CASE_TAG_BYTE: u8 = 0u8;
+public const ENDPOINT_REPRESENTATION_BYTE: u8 = 1u8;
+public const ENDPOINT_PROJECTION: u8 = 2u8;
+public const ENDPOINT_SCALAR: u8 = 3u8;
+public const ENDPOINT_SCALAR_FIELD: u8 = 4u8;
+public const ENDPOINT_ARRAY_ELEMENT: u8 = 5u8;
+public const ENDPOINT_OWNED_ARRAY_ELEMENT: u8 = 6u8;
+public const ENDPOINT_VIEW_BYTE: u8 = 7u8;
+
+public const SCALAR_TYPE_BOOL: u8 = 0u8;
+public const SCALAR_TYPE_U8: u8 = 1u8;
+public const SCALAR_TYPE_U16: u8 = 2u8;
+public const SCALAR_TYPE_U32: u8 = 3u8;
+public const SCALAR_TYPE_U64: u8 = 4u8;
+public const SCALAR_TYPE_I8: u8 = 5u8;
+public const SCALAR_TYPE_I16: u8 = 6u8;
+public const SCALAR_TYPE_I32: u8 = 7u8;
+public const SCALAR_TYPE_I64: u8 = 8u8;
+
+public const PRIMITIVE_OP_ESTABLISH_LOCAL: u8 = 1u8;
+public const PRIMITIVE_OP_OTHER: u8 = 2u8;
+
+public const STORAGE_OK: u8 = 0u8;
+public const STORAGE_ERROR_READ_ONLY_ENDPOINT: u8 = 1u8;
+public const STORAGE_ERROR_GUEST_IMMUTABLE: u8 = 2u8;
+public const STORAGE_ERROR_SCALAR_RANGE: u8 = 3u8;
+public const STORAGE_ERROR_ARRAY_OUT_OF_BOUNDS: u8 = 4u8;
+public const STORAGE_ERROR_MISSING_ORIGINAL_ARRAY: u8 = 5u8;
+public const STORAGE_ERROR_VIEW_OUT_OF_BOUNDS: u8 = 6u8;
+public const STORAGE_ERROR_CAPACITY_EXCEEDED: u8 = 7u8;
+public const STORAGE_ERROR_CELL_NOT_FOUND: u8 = 8u8;
+public const STORAGE_ERROR_TYPE_MISMATCH: u8 = 9u8;
+
+public const MAX_STAGED_WRITES: u64 = 16u64;
+public const MAX_STORAGE_CELLS: u64 = 32u64;
+
+public data StoragePathSegment [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data PrimitiveStorePlan [copy] {
+    root_place: u64;
+    has_restriction: bool;
+    restriction_type_id: u64;
+    validates_utf8: bool;
+}
+
+public data ScalarFieldProjectionSplit [copy] {
+    valid: bool;
+    carrier_prefix_length: u64;
+    field_id: u64;
+    has_case_segment: bool;
+    case_id: u64;
+}
+
+public data PrimitiveStorageEndpointRecord [copy] {
+    endpoint_kind: u8;
+    home_kind: u8;
+    home_id: u64;
+    place_id: u64;
+    field_id: u64;
+    element_index: u64;
+    projection_id: u64;
+    has_original_array: bool;
+    original_array_place: u64;
+    original_array_length: u64;
+    view_window_offset: u64;
+    view_window_length: u64;
+    view_bytes_length: u64;
+}
+
+public data PrimitiveStorageEncoding [copy] {
+    has_encoding: bool;
+    view_scalar_type: u8;
+    stored_scalar_type: u8;
+}
+
+public data PrimitiveStorageFragment [copy] {
+    endpoint: PrimitiveStorageEndpointRecord;
+    stored_scalar_type: u8;
+    addressable_cell: bool;
+    source_bit_offset: u8;
+    destination_bit_offset: u8;
+    bit_length: u8;
+}
+
+public data ContiguousEndpointOutcome [copy] {
+    valid: bool;
+    endpoint: PrimitiveStorageEndpointRecord;
+}
+
+public data EndpointResolveOutcome [copy] {
+    status: u8;
+    endpoint: PrimitiveStorageEndpointRecord;
+}
+
+public data PrimitiveStorage [copy] {
+    endpoint: PrimitiveStorageEndpointRecord;
+    encoding: PrimitiveStorageEncoding;
+    logical_scalar_type: u8;
+    stored_scalar_type: u8;
+    guest_mutable: bool;
+}
+
+public data ScalarConvertOutcome [copy] {
+    status: u8;
+    raw_bits: u64;
+}
+
+public data PrimitiveStorageWriteEntry [copy] {
+    endpoint: PrimitiveStorageEndpointRecord;
+    stored_scalar_type: u8;
+    raw_bits: u64;
+    active: bool;
+}
+
+public data PrimitiveStorageWrites [copy] {
+    entries: [PrimitiveStorageWriteEntry; 16];
+    write_count: u64;
+}
+
+public data PrimitiveStorageCell [copy] {
+    endpoint_kind: u8;
+    home_kind: u8;
+    home_id: u64;
+    place_id: u64;
+    field_id: u64;
+    element_index: u64;
+    scalar_type: u8;
+    raw_bits: u64;
+    active: bool;
+}
+
+public data PrimitiveStorageCells [copy] {
+    cells: [PrimitiveStorageCell; 32];
+    cell_count: u64;
+}
+
+public data PrimitiveLocalDeclaration [copy] {
+    operation_kind: u8;
+    place_id: u64;
+    scalar_type: u8;
+    is_unrestricted: bool;
+    qualification_count: u64;
+    claim_count: u64;
+}
+
+public data ScalarObservationOutcome [copy] {
+    status: u8;
+    observed_scalar_type: u8;
+    raw_bits: u64;
+}
+
+public machine scalar_bit_width(
+    scalar_type: u8
+) -> u8 {
+    match scalar_type {
+        0u8 -> 8u8,
+        1u8 -> 8u8,
+        2u8 -> 16u8,
+        3u8 -> 32u8,
+        4u8 -> 64u8,
+        5u8 -> 8u8,
+        6u8 -> 16u8,
+        7u8 -> 32u8,
+        8u8 -> 64u8,
+        _ -> 0u8
+    }
+}
+
+public machine reference_storage_byte_width(
+    scalar_type: u8
+) -> u64 {
+    match scalar_type {
+        0u8 -> 1u64,
+        1u8 -> 1u64,
+        2u8 -> 2u64,
+        3u8 -> 4u64,
+        4u8 -> 8u64,
+        5u8 -> 1u64,
+        6u8 -> 2u64,
+        7u8 -> 4u64,
+        8u8 -> 8u64,
+        _ -> 0u64
+    }
+}
+
+public machine scalar_raw_bits_valid(
+    scalar_type: u8,
+    raw_bits: u64
+) -> bool {
+    match scalar_type {
+        0u8 -> raw_bits <= 1u64,
+        1u8 -> raw_bits <= 255u64,
+        2u8 -> raw_bits <= 65535u64,
+        3u8 -> raw_bits <= 4294967295u64,
+        4u8 -> true,
+        5u8 -> raw_bits <= 255u64,
+        6u8 -> raw_bits <= 65535u64,
+        7u8 -> raw_bits <= 4294967295u64,
+        8u8 -> true,
+        _ -> false
+    }
+}
+
+// Mirrors `PrimitiveStorePlan`: validates UTF-8 iff `ValidUtf8` is required and
+// `AsciiOnly` is not already covering it.
+public machine build_primitive_store_plan(
+    root_place: u64,
+    has_restriction: bool,
+    restriction_type_id: u64,
+    predicate_flags: u64
+) -> PrimitiveStorePlan {
+    let requires_utf8: bool = (predicate_flags & PREDICATE_FLAG_VALID_UTF8) != 0u64;
+    let requires_ascii: bool = (predicate_flags & PREDICATE_FLAG_ASCII_ONLY) != 0u64;
+    PrimitiveStorePlan {
+        root_place: root_place,
+        has_restriction: has_restriction,
+        restriction_type_id: restriction_type_id,
+        validates_utf8: requires_utf8 && !requires_ascii
+    }
+}
+
+// Mirrors `scalar_field_projection`: requires final segment is `Field(_)`;
+// splits off an immediately preceding `Case(_)` segment from the carrier prefix.
+public machine scalar_field_projection(
+    segments: @[StoragePathSegment],
+    segment_count: u64
+) -> ScalarFieldProjectionSplit {
+    match segment_count == 0u64 || segment_count > segments.length {
+        true -> ScalarFieldProjectionSplit {
+                valid: false,
+                carrier_prefix_length: 0u64,
+                field_id: 0u64,
+                has_case_segment: false,
+                case_id: 0u64
+            },
+        false -> {
+            let last_index: u64 = segment_count - 1u64;
+            let last_segment: StoragePathSegment = segments[last_index];
+            match last_segment.kind != STORAGE_SEGMENT_FIELD {
+                true -> ScalarFieldProjectionSplit {
+                        valid: false,
+                        carrier_prefix_length: 0u64,
+                        field_id: 0u64,
+                        has_case_segment: false,
+                        case_id: 0u64
+                    },
+                false ->
+                    match last_index == 0u64 {
+                        true ->
+                            ScalarFieldProjectionSplit {
+                                valid: true,
+                                carrier_prefix_length: 0u64,
+                                field_id: last_segment.value,
+                                has_case_segment: false,
+                                case_id: 0u64
+                            },
+                        false -> {
+                            let preceding_index: u64 = last_index - 1u64;
+                            let preceding_segment: StoragePathSegment = segments[preceding_index];
+                            match preceding_segment.kind == STORAGE_SEGMENT_CASE {
+                                true ->
+                                    ScalarFieldProjectionSplit {
+                                        valid: true,
+                                        carrier_prefix_length: preceding_index,
+                                        field_id: last_segment.value,
+                                        has_case_segment: true,
+                                        case_id: preceding_segment.value
+                                    },
+                                false ->
+                                    ScalarFieldProjectionSplit {
+                                        valid: true,
+                                        carrier_prefix_length: last_index,
+                                        field_id: last_segment.value,
+                                        has_case_segment: false,
+                                        case_id: 0u64
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine empty_endpoint_record(
+) -> PrimitiveStorageEndpointRecord {
+    PrimitiveStorageEndpointRecord {
+        endpoint_kind: ENDPOINT_SCALAR,
+        home_kind: HOME_FRAME_LOCAL,
+        home_id: 0u64,
+        place_id: 0u64,
+        field_id: 0u64,
+        element_index: 0u64,
+        projection_id: 0u64,
+        has_original_array: false,
+        original_array_place: 0u64,
+        original_array_length: 0u64,
+        view_window_offset: 0u64,
+        view_window_length: 0u64,
+        view_bytes_length: 0u64
+    }
+}
+
+public machine empty_storage_encoding(
+) -> PrimitiveStorageEncoding {
+    PrimitiveStorageEncoding {
+        has_encoding: false,
+        view_scalar_type: SCALAR_TYPE_U64,
+        stored_scalar_type: SCALAR_TYPE_U64
+    }
+}
+
+public machine endpoints_match(
+    left_endpoint: PrimitiveStorageEndpointRecord,
+    right_endpoint: PrimitiveStorageEndpointRecord
+) -> bool {
+    left_endpoint.endpoint_kind == right_endpoint.endpoint_kind && left_endpoint.home_kind == right_endpoint.home_kind && left_endpoint.home_id == right_endpoint.home_id
+        && left_endpoint.place_id == right_endpoint.place_id && left_endpoint.field_id == right_endpoint.field_id && left_endpoint.element_index == right_endpoint.element_index
+}
+
+// Mirrors `PrimitiveStorageFragment::contiguous_address_endpoint`.
+public machine fragment_contiguous_address_endpoint(
+    fragment: @PrimitiveStorageFragment
+) -> ContiguousEndpointOutcome {
+    let expected_bits: u8 = scalar_bit_width(fragment.stored_scalar_type);
+    let is_contiguous: bool = fragment.addressable_cell && fragment.source_bit_offset == 0u8 && fragment.destination_bit_offset == 0u8 && expected_bits > 0u8
+        && fragment.bit_length == expected_bits;
+    match is_contiguous {
+        true -> ContiguousEndpointOutcome { valid: true, endpoint: fragment.endpoint },
+        false -> ContiguousEndpointOutcome { valid: false, endpoint: empty_endpoint_record() }
+    }
+}
+
+// Mirrors `original_scalar_storage_endpoint`: resolves a `ViewByte` endpoint
+// through its captured original array window into an `ArrayElement` endpoint.
+public machine original_scalar_storage_endpoint(
+    endpoint: PrimitiveStorageEndpointRecord
+) -> EndpointResolveOutcome {
+    match endpoint.endpoint_kind != ENDPOINT_VIEW_BYTE {
+        true -> EndpointResolveOutcome { status: STORAGE_OK, endpoint: endpoint },
+        false ->
+            match !endpoint.has_original_array {
+                true -> EndpointResolveOutcome {
+                        status: STORAGE_ERROR_MISSING_ORIGINAL_ARRAY,
+                        endpoint: empty_endpoint_record()
+                    },
+                false ->
+                    match endpoint.element_index >= endpoint.view_bytes_length || endpoint.element_index >= endpoint.view_window_length {
+                        true -> EndpointResolveOutcome {
+                                status: STORAGE_ERROR_VIEW_OUT_OF_BOUNDS,
+                                endpoint: empty_endpoint_record()
+                            },
+                        false ->
+                            match endpoint.view_window_offset > 18446744073709551615u64 - endpoint.element_index {
+                                true -> EndpointResolveOutcome {
+                                        status: STORAGE_ERROR_VIEW_OUT_OF_BOUNDS,
+                                        endpoint: empty_endpoint_record()
+                                    },
+                                false -> {
+                                    let absolute_index: u64 = endpoint.view_window_offset + endpoint.element_index;
+                                    match absolute_index >= endpoint.original_array_length {
+                                        true -> EndpointResolveOutcome {
+                                                status: STORAGE_ERROR_VIEW_OUT_OF_BOUNDS,
+                                                endpoint: empty_endpoint_record()
+                                            },
+                                        false ->
+                                            EndpointResolveOutcome {
+                                                status: STORAGE_OK,
+                                                endpoint: PrimitiveStorageEndpointRecord {
+                                                    endpoint_kind: ENDPOINT_ARRAY_ELEMENT,
+                                                    home_kind: endpoint.home_kind,
+                                                    home_id: endpoint.home_id,
+                                                    place_id: endpoint.original_array_place,
+                                                    field_id: endpoint.field_id,
+                                                    element_index: absolute_index,
+                                                    projection_id: 0u64,
+                                                    has_original_array: false,
+                                                    original_array_place: 0u64,
+                                                    original_array_length: endpoint.original_array_length,
+                                                    view_window_offset: 0u64,
+                                                    view_window_length: 0u64,
+                                                    view_bytes_length: 0u64
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `PrimitiveStorage::canonical`.
+public machine primitive_storage_canonical(
+    endpoint: PrimitiveStorageEndpointRecord,
+    scalar_type: u8,
+    guest_mutable: bool
+) -> PrimitiveStorage {
+    PrimitiveStorage {
+        endpoint: endpoint,
+        encoding: empty_storage_encoding(),
+        logical_scalar_type: scalar_type,
+        stored_scalar_type: scalar_type,
+        guest_mutable: guest_mutable
+    }
+}
+
+// Mirrors `PrimitiveStorage::storage_scalar`.
+public machine primitive_storage_storage_scalar(
+    storage: @PrimitiveStorage
+) -> u8 {
+    match storage.encoding.has_encoding {
+        true -> storage.encoding.view_scalar_type,
+        false ->
+            match storage.endpoint.endpoint_kind == ENDPOINT_PROJECTION {
+                true -> storage.stored_scalar_type,
+                false -> storage.logical_scalar_type
+            }
+    }
+}
+
+// Mirrors `PrimitiveStorageEncoding::source_value`.
+public machine primitive_storage_encoding_source_value(
+    encoding: PrimitiveStorageEncoding,
+    raw_bits: u64
+) -> ScalarConvertOutcome {
+    match !encoding.has_encoding {
+        true -> ScalarConvertOutcome { status: STORAGE_OK, raw_bits: raw_bits },
+        false ->
+            match !scalar_raw_bits_valid(encoding.stored_scalar_type, raw_bits) {
+                true -> ScalarConvertOutcome { status: STORAGE_ERROR_SCALAR_RANGE, raw_bits: 0u64 },
+                false ->
+                    match !scalar_raw_bits_valid(encoding.view_scalar_type, raw_bits) {
+                        true -> ScalarConvertOutcome { status: STORAGE_ERROR_SCALAR_RANGE, raw_bits: 0u64 },
+                        false -> ScalarConvertOutcome { status: STORAGE_OK, raw_bits: raw_bits }
+                    }
+            }
+    }
+}
+
+public machine primitive_storage_writes_new(
+) -> PrimitiveStorageWrites {
+    mutable writes: PrimitiveStorageWrites;
+    writes
+}
+
+public machine primitive_storage_cells_new(
+) -> PrimitiveStorageCells {
+    mutable cells: PrimitiveStorageCells;
+    cells
+}
+
+machine find_cell_slot_loop(
+    cells: @PrimitiveStorageCells,
+    endpoint: PrimitiveStorageEndpointRecord,
+    scan_index: u64
+) -> u64
+    requires scan_index <= MAX_STORAGE_CELLS
+    terminates by MAX_STORAGE_CELLS - scan_index
+{
+    match scan_index >= cells.cell_count || scan_index >= MAX_STORAGE_CELLS {
+        true -> MAX_STORAGE_CELLS,
+        false -> {
+            let cell: PrimitiveStorageCell = cells.cells[scan_index];
+            let matches_cell: bool = cell.active && cell.endpoint_kind == endpoint.endpoint_kind && cell.home_kind == endpoint.home_kind && cell.home_id == endpoint.home_id
+                && cell.place_id == endpoint.place_id && cell.field_id == endpoint.field_id && cell.element_index == endpoint.element_index;
+            match matches_cell {
+                true -> scan_index,
+                false -> find_cell_slot_loop(cells, endpoint, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine primitive_storage_cells_set(
+    cells: @mutable PrimitiveStorageCells,
+    endpoint: PrimitiveStorageEndpointRecord,
+    scalar_type: u8,
+    raw_bits: u64
+) -> u8 {
+    let existing_slot: u64 = find_cell_slot_loop(cells, endpoint, 0u64);
+    match existing_slot < MAX_STORAGE_CELLS {
+        true -> {
+            cells.cells[existing_slot].scalar_type = scalar_type;
+            cells.cells[existing_slot].raw_bits = raw_bits;
+            STORAGE_OK
+        },
+        false ->
+            match cells.cell_count >= MAX_STORAGE_CELLS {
+                true -> STORAGE_ERROR_CAPACITY_EXCEEDED,
+                false -> {
+                    let slot_index: u64 = cells.cell_count;
+                    cells.cells[slot_index] = PrimitiveStorageCell {
+                        endpoint_kind: endpoint.endpoint_kind,
+                        home_kind: endpoint.home_kind,
+                        home_id: endpoint.home_id,
+                        place_id: endpoint.place_id,
+                        field_id: endpoint.field_id,
+                        element_index: endpoint.element_index,
+                        scalar_type: scalar_type,
+                        raw_bits: raw_bits,
+                        active: true
+                    };
+                    cells.cell_count = slot_index + 1u64;
+                    STORAGE_OK
+                }
+            }
+    }
+}
+
+public machine primitive_storage_cells_get(
+    cells: @PrimitiveStorageCells,
+    endpoint: PrimitiveStorageEndpointRecord
+) -> ScalarConvertOutcome {
+    let slot_index: u64 = find_cell_slot_loop(cells, endpoint, 0u64);
+    match slot_index >= MAX_STORAGE_CELLS {
+        true -> ScalarConvertOutcome { status: STORAGE_ERROR_CELL_NOT_FOUND, raw_bits: 0u64 },
+        false -> ScalarConvertOutcome {
+                status: STORAGE_OK,
+                raw_bits: cells.cells[slot_index].raw_bits
+            }
+    }
+}
+
+machine endpoint_is_read_only(
+    endpoint_kind: u8
+) -> bool {
+    endpoint_kind == ENDPOINT_REPRESENTATION_BYTE || endpoint_kind == ENDPOINT_VIEW_BYTE || endpoint_kind == ENDPOINT_CASE_TAG_BYTE
+}
+
+// Mirrors `PrimitiveStorageWrites::stage`: validates endpoint writability,
+// guest mutability, encoding conversion, scalar range, and array bounds.
+public machine primitive_storage_writes_stage(
+    writes: @mutable PrimitiveStorageWrites,
+    storage: @PrimitiveStorage,
+    value_scalar_type: u8,
+    raw_bits: u64,
+    array_length: u64
+) -> u8 {
+    match value_scalar_type != storage.logical_scalar_type {
+        true -> STORAGE_ERROR_TYPE_MISMATCH,
+        false ->
+            match endpoint_is_read_only(storage.endpoint.endpoint_kind) {
+                true -> STORAGE_ERROR_READ_ONLY_ENDPOINT,
+                false -> {
+                    let target_scalar: u8 = primitive_storage_storage_scalar(storage);
+                    match !scalar_raw_bits_valid(storage.logical_scalar_type, raw_bits) || !scalar_raw_bits_valid(target_scalar, raw_bits) {
+                        true -> STORAGE_ERROR_SCALAR_RANGE,
+                        false -> {
+                            let needs_guest_check: bool = storage.endpoint.home_kind == HOME_GUEST_STORAGE && (storage.endpoint.endpoint_kind == ENDPOINT_SCALAR
+                                || storage.endpoint.endpoint_kind == ENDPOINT_SCALAR_FIELD);
+                            match needs_guest_check && !storage.guest_mutable {
+                                true -> STORAGE_ERROR_GUEST_IMMUTABLE,
+                                false -> {
+                                    let is_array_element: bool = storage.endpoint.endpoint_kind == ENDPOINT_ARRAY_ELEMENT || storage.endpoint.endpoint_kind == ENDPOINT_OWNED_ARRAY_ELEMENT;
+                                    let array_invalid: bool = is_array_element && (storage.endpoint.element_index >= array_length || (storage.endpoint.endpoint_kind == ENDPOINT_ARRAY_ELEMENT
+                                        && raw_bits > 255u64));
+                                    match array_invalid {
+                                        true -> STORAGE_ERROR_ARRAY_OUT_OF_BOUNDS,
+                                        false ->
+                                            match writes.write_count >= MAX_STAGED_WRITES {
+                                                true -> STORAGE_ERROR_CAPACITY_EXCEEDED,
+                                                false -> {
+                                                    let slot_index: u64 = writes.write_count;
+                                                    writes.entries[slot_index] = PrimitiveStorageWriteEntry {
+                                                        endpoint: storage.endpoint,
+                                                        stored_scalar_type: target_scalar,
+                                                        raw_bits: raw_bits,
+                                                        active: true
+                                                    };
+                                                    writes.write_count = slot_index + 1u64;
+                                                    STORAGE_OK
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine commit_staged_writes_loop(
+    writes: @PrimitiveStorageWrites,
+    cells: @mutable PrimitiveStorageCells,
+    entry_index: u64
+) -> u8
+    requires entry_index <= MAX_STAGED_WRITES
+    terminates by MAX_STAGED_WRITES - entry_index
+{
+    match entry_index >= writes.write_count || entry_index >= MAX_STAGED_WRITES {
+        true -> STORAGE_OK,
+        false -> {
+            let entry: PrimitiveStorageWriteEntry = writes.entries[entry_index];
+            match !entry.active {
+                true -> commit_staged_writes_loop(writes, cells, entry_index + 1u64),
+                false -> {
+                    let set_status: u8 = primitive_storage_cells_set(cells, entry.endpoint, entry.stored_scalar_type, entry.raw_bits);
+                    match set_status != STORAGE_OK {
+                        true -> set_status,
+                        false -> commit_staged_writes_loop(writes, cells, entry_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PrimitiveStorageWrites::commit`: applies staged writes in order and
+// clears the staged buffer on success.
+public machine primitive_storage_writes_commit(
+    writes: @mutable PrimitiveStorageWrites,
+    cells: @mutable PrimitiveStorageCells
+) -> u8 {
+    let commit_status: u8 = commit_staged_writes_loop(writes, cells, 0u64);
+    match commit_status == STORAGE_OK {
+        true -> {
+            writes.write_count = 0u64;
+            STORAGE_OK
+        },
+        false -> commit_status
+    }
+}
+
+// Mirrors `local_type`: matches `EstablishPrimitiveLocal` on `target_place`
+// with matching scalar type, unrestricted mode, and zero qualifications/claims.
+public machine primitive_local_type_matches(
+    declaration: PrimitiveLocalDeclaration,
+    target_place: u64,
+    expected_scalar_type: u8
+) -> bool {
+    declaration.operation_kind == PRIMITIVE_OP_ESTABLISH_LOCAL && declaration.place_id == target_place && declaration.scalar_type == expected_scalar_type
+        && declaration.is_unrestricted && declaration.qualification_count == 0u64 && declaration.claim_count == 0u64
+}
+
+// Mirrors `scalar_reference_observation`: resolves original storage endpoint if
+// needed, reads stored bits, and applies any storage encoding conversion.
+public machine scalar_reference_observation(
+    storage: @PrimitiveStorage,
+    cells: @PrimitiveStorageCells
+) -> ScalarObservationOutcome {
+    let resolved: EndpointResolveOutcome = original_scalar_storage_endpoint(storage.endpoint);
+    match resolved.status != STORAGE_OK {
+        true -> ScalarObservationOutcome {
+                status: resolved.status,
+                observed_scalar_type: storage.logical_scalar_type,
+                raw_bits: 0u64
+            },
+        false -> {
+            let cell_read: ScalarConvertOutcome = primitive_storage_cells_get(cells, resolved.endpoint);
+            match cell_read.status != STORAGE_OK {
+                true -> ScalarObservationOutcome {
+                        status: cell_read.status,
+                        observed_scalar_type: storage.logical_scalar_type,
+                        raw_bits: 0u64
+                    },
+                false -> {
+                    let converted: ScalarConvertOutcome = primitive_storage_encoding_source_value(storage.encoding, cell_read.raw_bits);
+                    match converted.status != STORAGE_OK {
+                        true -> ScalarObservationOutcome {
+                                status: converted.status,
+                                observed_scalar_type: storage.logical_scalar_type,
+                                raw_bits: 0u64
+                            },
+                        false ->
+                            ScalarObservationOutcome {
+                                status: STORAGE_OK,
+                                observed_scalar_type: storage.logical_scalar_type,
+                                raw_bits: converted.raw_bits
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

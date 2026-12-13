@@ -1,0 +1,600 @@
+// Runtime index projection resolution, fast-path operation classification,
+// and selected-element active-case guard checks.
+// Mirrors `source-rust/subsystems/interpreter/memory/primitives/runtime_indexes.rs`.
+
+public const MAX_PROJECTION_SEGMENTS: u64 = 8u64;
+public const MAX_OPERATION_OPERANDS: u64 = 4u64;
+public const MAX_SCALAR_BINDINGS: u64 = 16u64;
+public const MAX_RUNTIME_SHAPES: u64 = 16u64;
+public const MAX_ACTIVE_CASES: u64 = 16u64;
+
+// Operation kinds matching `operation_has_no_structural_projections`.
+public const OP_KIND_ESTABLISH_PRIMITIVE_LOCAL: u8 = 0u8;
+public const OP_KIND_BIND_CONSTANT: u8 = 1u8;
+public const OP_KIND_COPY_SCALAR: u8 = 2u8;
+public const OP_KIND_UNARY_SCALAR: u8 = 3u8;
+public const OP_KIND_BINARY_SCALAR: u8 = 4u8;
+public const OP_KIND_COMPARE_SCALAR: u8 = 5u8;
+public const OP_KIND_CAST_SCALAR: u8 = 6u8;
+public const OP_KIND_CALL_MACHINE: u8 = 7u8;
+public const OP_KIND_MEMORY_FENCE: u8 = 8u8;
+public const OP_KIND_RELEASE_ACTIVATION: u8 = 9u8;
+public const OP_KIND_ESTABLISH_ACTIVATION: u8 = 10u8;
+public const OP_KIND_SPLIT_ACTIVATION: u8 = 11u8;
+public const OP_KIND_MERGE_ACTIVATION: u8 = 12u8;
+public const OP_KIND_LOAD_PROJECTION: u8 = 13u8;
+public const OP_KIND_STORE_PROJECTION: u8 = 14u8;
+public const OP_KIND_BORROW_PROJECTION: u8 = 15u8;
+public const OP_KIND_COPY_PROJECTION: u8 = 16u8;
+
+public const SEGMENT_FIELD: u8 = 0u8;
+public const SEGMENT_CASE: u8 = 1u8;
+public const SEGMENT_FIXED_INDEX: u8 = 2u8;
+public const SEGMENT_RUNTIME_INDEX: u8 = 3u8;
+
+public const SHAPE_FIXED_ARRAY_LITERAL: u8 = 0u8;
+public const SHAPE_BYTE_SEQUENCE_BOUNDED_VIEW: u8 = 1u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 2u8;
+public const SHAPE_BYTE_SEQUENCE_BORROWED_VIEW: u8 = 3u8;
+public const SHAPE_BYTE_SEQUENCE_BOUNDED_OWNED: u8 = 4u8;
+public const SHAPE_UNSUPPORTED: u8 = 5u8;
+
+public const PROJECTION_STATUS_OK: u8 = 0u8;
+public const PROJECTION_ERROR_INDEX_MISSING: u8 = 1u8;
+public const PROJECTION_ERROR_INDEX_NEGATIVE: u8 = 2u8;
+public const PROJECTION_ERROR_SHAPE_UNSUPPORTED: u8 = 3u8;
+public const PROJECTION_ERROR_INDEX_OUT_OF_BOUNDS: u8 = 4u8;
+public const PROJECTION_ERROR_CASE_MISMATCH: u8 = 5u8;
+
+public data PathSegment [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data ProjectionPath [copy] {
+    segments: [PathSegment; 8];
+    segment_count: u64;
+}
+
+public data OperationOperand [copy] {
+    root_place: u64;
+    path: ProjectionPath;
+}
+
+public data OperationProjectionSet [copy] {
+    operation_kind: u8;
+    operands: [OperationOperand; 4];
+    operand_count: u64;
+}
+
+public data RuntimeScalarBinding [copy] {
+    place_id: u64;
+    is_signed: bool;
+    signed_value: i64;
+    unsigned_value: u64;
+    active: bool;
+}
+
+public data RuntimeShapeRow [copy] {
+    root_place: u64;
+    prefix: ProjectionPath;
+    shape_kind: u8;
+    element_length: u64;
+    active: bool;
+}
+
+public data RuntimeActiveCaseRow [copy] {
+    root_place: u64;
+    prefix: ProjectionPath;
+    active_case_id: u64;
+    active: bool;
+}
+
+public data RuntimeProjectionContext [copy] {
+    scalars: [RuntimeScalarBinding; 16];
+    scalar_count: u64;
+    shapes: [RuntimeShapeRow; 16];
+    shape_count: u64;
+    active_cases: [RuntimeActiveCaseRow; 16];
+    active_case_count: u64;
+}
+
+public data IndexSelectionOutcome [copy] {
+    status: u8;
+    selected_element: u64;
+}
+
+public data OperandProjectionOutcome [copy] {
+    status: u8;
+    was_owned: bool;
+    operand: OperationOperand;
+    has_deferred_case_error: bool;
+}
+
+public data OperationProjectionOutcome [copy] {
+    status: u8;
+    was_owned: bool;
+    operation: OperationProjectionSet;
+}
+
+public machine empty_projection_path(
+) -> ProjectionPath {
+    mutable path: ProjectionPath;
+    path
+}
+
+public machine runtime_projection_context_new(
+) -> RuntimeProjectionContext {
+    mutable context: RuntimeProjectionContext;
+    context
+}
+
+public machine context_bind_unsigned_scalar(
+    context: @mutable RuntimeProjectionContext,
+    place_id: u64,
+    value: u64
+) -> bool {
+    match context.scalar_count >= MAX_SCALAR_BINDINGS {
+        true -> false,
+        false -> {
+            let slot_index: u64 = context.scalar_count;
+            context.scalars[slot_index] = RuntimeScalarBinding {
+                place_id: place_id,
+                is_signed: false,
+                signed_value: 0i64,
+                unsigned_value: value,
+                active: true
+            };
+            context.scalar_count = slot_index + 1u64;
+            true
+        }
+    }
+}
+
+public machine context_bind_signed_scalar(
+    context: @mutable RuntimeProjectionContext,
+    place_id: u64,
+    value: i64
+) -> bool {
+    match context.scalar_count >= MAX_SCALAR_BINDINGS {
+        true -> false,
+        false -> {
+            let slot_index: u64 = context.scalar_count;
+            context.scalars[slot_index] = RuntimeScalarBinding {
+                place_id: place_id,
+                is_signed: true,
+                signed_value: value,
+                unsigned_value: 0u64,
+                active: true
+            };
+            context.scalar_count = slot_index + 1u64;
+            true
+        }
+    }
+}
+
+public machine context_bind_shape(
+    context: @mutable RuntimeProjectionContext,
+    root_place: u64,
+    prefix: ProjectionPath,
+    shape_kind: u8,
+    element_length: u64
+) -> bool {
+    match context.shape_count >= MAX_RUNTIME_SHAPES {
+        true -> false,
+        false -> {
+            let slot_index: u64 = context.shape_count;
+            context.shapes[slot_index] = RuntimeShapeRow {
+                root_place: root_place,
+                prefix: prefix,
+                shape_kind: shape_kind,
+                element_length: element_length,
+                active: true
+            };
+            context.shape_count = slot_index + 1u64;
+            true
+        }
+    }
+}
+
+public machine context_bind_active_case(
+    context: @mutable RuntimeProjectionContext,
+    root_place: u64,
+    prefix: ProjectionPath,
+    active_case_id: u64
+) -> bool {
+    match context.active_case_count >= MAX_ACTIVE_CASES {
+        true -> false,
+        false -> {
+            let slot_index: u64 = context.active_case_count;
+            context.active_cases[slot_index] = RuntimeActiveCaseRow {
+                root_place: root_place,
+                prefix: prefix,
+                active_case_id: active_case_id,
+                active: true
+            };
+            context.active_case_count = slot_index + 1u64;
+            true
+        }
+    }
+}
+
+// Mirrors `operation_has_no_structural_projections`: pure scalar, call, fence,
+// and activation lifecycle operations have no structural projections to rewrite.
+public machine operation_has_no_structural_projections(
+    operation_kind: u8
+) -> bool {
+    operation_kind == OP_KIND_ESTABLISH_PRIMITIVE_LOCAL || operation_kind == OP_KIND_BIND_CONSTANT || operation_kind == OP_KIND_COPY_SCALAR || operation_kind == OP_KIND_UNARY_SCALAR
+        || operation_kind == OP_KIND_BINARY_SCALAR || operation_kind == OP_KIND_COMPARE_SCALAR || operation_kind == OP_KIND_CAST_SCALAR || operation_kind == OP_KIND_CALL_MACHINE
+        || operation_kind == OP_KIND_MEMORY_FENCE || operation_kind == OP_KIND_RELEASE_ACTIVATION || operation_kind == OP_KIND_ESTABLISH_ACTIVATION
+        || operation_kind == OP_KIND_SPLIT_ACTIVATION || operation_kind == OP_KIND_MERGE_ACTIVATION
+}
+
+public machine shape_kind_supports_runtime_index(
+    shape_kind: u8
+) -> bool {
+    shape_kind == SHAPE_FIXED_ARRAY_LITERAL || shape_kind == SHAPE_BYTE_SEQUENCE_BOUNDED_VIEW || shape_kind == SHAPE_ELEMENT_VIEW || shape_kind == SHAPE_BYTE_SEQUENCE_BORROWED_VIEW
+        || shape_kind == SHAPE_BYTE_SEQUENCE_BOUNDED_OWNED
+}
+
+machine projection_paths_equal_loop(
+    left_path: @ProjectionPath,
+    right_path: @ProjectionPath,
+    segment_index: u64
+) -> bool
+    requires segment_index <= MAX_PROJECTION_SEGMENTS
+    terminates by MAX_PROJECTION_SEGMENTS - segment_index
+{
+    match segment_index >= left_path.segment_count || segment_index >= MAX_PROJECTION_SEGMENTS {
+        true -> true,
+        false -> {
+            let left_segment: PathSegment = left_path.segments[segment_index];
+            let right_segment: PathSegment = right_path.segments[segment_index];
+            match left_segment.kind == right_segment.kind && left_segment.value == right_segment.value {
+                false -> false,
+                true -> projection_paths_equal_loop(left_path, right_path, segment_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine projection_paths_equal(
+    left_path: @ProjectionPath,
+    right_path: @ProjectionPath
+) -> bool {
+    left_path.segment_count == right_path.segment_count && projection_paths_equal_loop(left_path, right_path, 0u64)
+}
+
+machine find_scalar_binding_loop(
+    context: @RuntimeProjectionContext,
+    place_id: u64,
+    scan_index: u64
+) -> u64
+    requires scan_index <= MAX_SCALAR_BINDINGS
+    terminates by MAX_SCALAR_BINDINGS - scan_index
+{
+    match scan_index >= context.scalar_count || scan_index >= MAX_SCALAR_BINDINGS {
+        true -> MAX_SCALAR_BINDINGS,
+        false -> {
+            let binding: RuntimeScalarBinding = context.scalars[scan_index];
+            match binding.active && binding.place_id == place_id {
+                true -> scan_index,
+                false -> find_scalar_binding_loop(context, place_id, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine find_shape_row_loop(
+    context: @RuntimeProjectionContext,
+    root_place: u64,
+    prefix: @ProjectionPath,
+    scan_index: u64
+) -> u64
+    requires scan_index <= MAX_RUNTIME_SHAPES
+    terminates by MAX_RUNTIME_SHAPES - scan_index
+{
+    match scan_index >= context.shape_count || scan_index >= MAX_RUNTIME_SHAPES {
+        true -> MAX_RUNTIME_SHAPES,
+        false -> {
+            let row: RuntimeShapeRow = context.shapes[scan_index];
+            match row.active && row.root_place == root_place && projection_paths_equal(@row.prefix, prefix) {
+                true -> scan_index,
+                false -> find_shape_row_loop(context, root_place, prefix, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine find_active_case_row_loop(
+    context: @RuntimeProjectionContext,
+    root_place: u64,
+    prefix: @ProjectionPath,
+    scan_index: u64
+) -> u64
+    requires scan_index <= MAX_ACTIVE_CASES
+    terminates by MAX_ACTIVE_CASES - scan_index
+{
+    match scan_index >= context.active_case_count || scan_index >= MAX_ACTIVE_CASES {
+        true -> MAX_ACTIVE_CASES,
+        false -> {
+            let row: RuntimeActiveCaseRow = context.active_cases[scan_index];
+            match row.active && row.root_place == root_place && projection_paths_equal(@row.prefix, prefix) {
+                true -> scan_index,
+                false -> find_active_case_row_loop(context, root_place, prefix, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `select_runtime_index`: resolves integer index, checks non-negative and
+// supported array/view shape length, and enforces `0 <= index < element_length`.
+public machine select_runtime_index(
+    context: @RuntimeProjectionContext,
+    root_place: u64,
+    declared_prefix: @ProjectionPath,
+    index_place: u64
+) -> IndexSelectionOutcome {
+    let scalar_slot: u64 = find_scalar_binding_loop(context, index_place, 0u64);
+    match scalar_slot >= MAX_SCALAR_BINDINGS {
+        true -> IndexSelectionOutcome {
+                status: PROJECTION_ERROR_INDEX_MISSING,
+                selected_element: 0u64
+            },
+        false -> {
+            let binding: RuntimeScalarBinding = context.scalars[scalar_slot];
+            match binding.is_signed {
+                true ->
+                    match binding.signed_value < 0i64 {
+                        true -> IndexSelectionOutcome {
+                                status: PROJECTION_ERROR_INDEX_NEGATIVE,
+                                selected_element: 0u64
+                            },
+                        false -> {
+                            let index_value: u64 = binding.signed_value as u64;
+                            let shape_slot: u64 = find_shape_row_loop(context, root_place, declared_prefix, 0u64);
+                            match shape_slot >= MAX_RUNTIME_SHAPES {
+                                true -> IndexSelectionOutcome {
+                                        status: PROJECTION_ERROR_SHAPE_UNSUPPORTED,
+                                        selected_element: 0u64
+                                    },
+                                false -> {
+                                    let shape_row: RuntimeShapeRow = context.shapes[shape_slot];
+                                    match !shape_kind_supports_runtime_index(shape_row.shape_kind) {
+                                        true -> IndexSelectionOutcome {
+                                                status: PROJECTION_ERROR_SHAPE_UNSUPPORTED,
+                                                selected_element: 0u64
+                                            },
+                                        false ->
+                                            match index_value >= shape_row.element_length {
+                                                true -> IndexSelectionOutcome {
+                                                        status: PROJECTION_ERROR_INDEX_OUT_OF_BOUNDS,
+                                                        selected_element: 0u64
+                                                    },
+                                                false -> IndexSelectionOutcome { status: PROJECTION_STATUS_OK, selected_element: index_value }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                false -> {
+                    let index_value: u64 = binding.unsigned_value;
+                    let shape_slot: u64 = find_shape_row_loop(context, root_place, declared_prefix, 0u64);
+                    match shape_slot >= MAX_RUNTIME_SHAPES {
+                        true -> IndexSelectionOutcome {
+                                status: PROJECTION_ERROR_SHAPE_UNSUPPORTED,
+                                selected_element: 0u64
+                            },
+                        false -> {
+                            let shape_row: RuntimeShapeRow = context.shapes[shape_slot];
+                            match !shape_kind_supports_runtime_index(shape_row.shape_kind) {
+                                true -> IndexSelectionOutcome {
+                                        status: PROJECTION_ERROR_SHAPE_UNSUPPORTED,
+                                        selected_element: 0u64
+                                    },
+                                false ->
+                                    match index_value >= shape_row.element_length {
+                                        true -> IndexSelectionOutcome {
+                                                status: PROJECTION_ERROR_INDEX_OUT_OF_BOUNDS,
+                                                selected_element: 0u64
+                                            },
+                                        false -> IndexSelectionOutcome { status: PROJECTION_STATUS_OK, selected_element: index_value }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_segment(
+    path: ProjectionPath,
+    segment: PathSegment
+) -> ProjectionPath {
+    mutable updated_path: ProjectionPath = path;
+    match updated_path.segment_count < MAX_PROJECTION_SEGMENTS {
+        true -> {
+            let slot_index: u64 = updated_path.segment_count;
+            updated_path.segments[slot_index] = segment;
+            updated_path.segment_count = slot_index + 1u64;
+            updated_path
+        },
+        false -> updated_path
+    }
+}
+
+machine active_case_matches(
+    context: @RuntimeProjectionContext,
+    root_place: u64,
+    prefix: @ProjectionPath,
+    expected_case_id: u64
+) -> bool {
+    let row_slot: u64 = find_active_case_row_loop(context, root_place, prefix, 0u64);
+    match row_slot >= MAX_ACTIVE_CASES {
+        true -> true,
+        false -> context.active_cases[row_slot].active_case_id == expected_case_id
+    }
+}
+
+machine select_operand_segments_loop(
+    context: @RuntimeProjectionContext,
+    original_operand: @OperationOperand,
+    declared_prefix: ProjectionPath,
+    selected_prefix: ProjectionPath,
+    segment_index: u64,
+    indexed_root: bool,
+    deferred_case_error: bool
+) -> OperandProjectionOutcome
+    requires segment_index <= MAX_PROJECTION_SEGMENTS
+    terminates by MAX_PROJECTION_SEGMENTS - segment_index
+{
+    match segment_index >= original_operand.path.segment_count || segment_index >= MAX_PROJECTION_SEGMENTS {
+        true ->
+            OperandProjectionOutcome {
+                status: PROJECTION_STATUS_OK,
+                was_owned: indexed_root,
+                operand: OperationOperand {
+                    root_place: original_operand.root_place,
+                    path: selected_prefix
+                },
+                has_deferred_case_error: deferred_case_error
+            },
+        false -> {
+            let segment: PathSegment = original_operand.path.segments[segment_index];
+            match segment.kind == SEGMENT_RUNTIME_INDEX {
+                true -> {
+                    let index_outcome: IndexSelectionOutcome = select_runtime_index(context, original_operand.root_place, @declared_prefix, segment.value);
+                    match index_outcome.status != PROJECTION_STATUS_OK {
+                        true ->
+                            OperandProjectionOutcome {
+                                status: index_outcome.status,
+                                was_owned: true,
+                                operand: $original_operand,
+                                has_deferred_case_error: deferred_case_error
+                            },
+                        false -> {
+                            let fixed_segment: PathSegment = PathSegment {
+                                kind: SEGMENT_FIXED_INDEX,
+                                value: index_outcome.selected_element
+                            };
+                            let next_declared: ProjectionPath = append_segment(declared_prefix, segment);
+                            let next_selected: ProjectionPath = append_segment(selected_prefix, fixed_segment);
+                            select_operand_segments_loop(
+                                context,
+                                original_operand,
+                                next_declared,
+                                next_selected,
+                                segment_index + 1u64,
+                                true,
+                                deferred_case_error
+                            )
+                        }
+                    }
+                },
+                false -> {
+                    let next_deferred_case_error: bool = match segment.kind == SEGMENT_CASE {
+                        false -> deferred_case_error,
+                        true ->
+                            match indexed_root {
+                                true -> deferred_case_error || !active_case_matches(context, original_operand.root_place, @selected_prefix, segment.value),
+                                false -> deferred_case_error || !active_case_matches(context, original_operand.root_place, @declared_prefix, segment.value)
+                            }
+                    };
+                    let next_declared: ProjectionPath = append_segment(declared_prefix, segment);
+                    let next_selected: ProjectionPath = append_segment(selected_prefix, segment);
+                    select_operand_segments_loop(
+                        context,
+                        original_operand,
+                        next_declared,
+                        next_selected,
+                        segment_index + 1u64,
+                        indexed_root,
+                        next_deferred_case_error
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `select_runtime_projection`: replaces all `RuntimeIndex` segments with
+// `FixedIndex`, reporting whether any segment had to be rewritten (`was_owned`).
+public machine select_runtime_projection(
+    context: @RuntimeProjectionContext,
+    operand: @OperationOperand
+) -> OperandProjectionOutcome {
+    let empty_path: ProjectionPath = empty_projection_path();
+    select_operand_segments_loop(context, operand, empty_path, empty_path, 0u64, false, false)
+}
+
+machine select_operation_operands_loop(
+    context: @RuntimeProjectionContext,
+    source_operation: @OperationProjectionSet,
+    updated_operation: OperationProjectionSet,
+    operand_index: u64,
+    any_owned: bool,
+    any_case_error: bool
+) -> OperationProjectionOutcome
+    requires operand_index <= MAX_OPERATION_OPERANDS
+    terminates by MAX_OPERATION_OPERANDS - operand_index
+{
+    match operand_index >= source_operation.operand_count || operand_index >= MAX_OPERATION_OPERANDS {
+        true ->
+            match any_case_error {
+                true -> OperationProjectionOutcome {
+                        status: PROJECTION_ERROR_CASE_MISMATCH,
+                        was_owned: any_owned,
+                        operation: updated_operation
+                    },
+                false -> OperationProjectionOutcome {
+                        status: PROJECTION_STATUS_OK,
+                        was_owned: any_owned,
+                        operation: updated_operation
+                    }
+            },
+        false -> {
+            let source_operand: OperationOperand = source_operation.operands[operand_index];
+            let operand_outcome: OperandProjectionOutcome = select_runtime_projection(context, @source_operand);
+            match operand_outcome.status != PROJECTION_STATUS_OK {
+                true ->
+                    OperationProjectionOutcome {
+                        status: operand_outcome.status,
+                        was_owned: any_owned || operand_outcome.was_owned,
+                        operation: updated_operation
+                    },
+                false -> {
+                    mutable next_operation: OperationProjectionSet = updated_operation;
+                    next_operation.operands[operand_index] = operand_outcome.operand;
+                    select_operation_operands_loop(
+                        context,
+                        source_operation,
+                        next_operation,
+                        operand_index + 1u64,
+                        any_owned || operand_outcome.was_owned,
+                        any_case_error || operand_outcome.has_deferred_case_error
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `select_operation_projections`: returns borrowed immediately for operations
+// without structural projections; otherwise resolves all runtime indexes first so
+// index errors take precedence over case-mismatch errors across all operands.
+public machine select_operation_projections(
+    context: @RuntimeProjectionContext,
+    operation: @OperationProjectionSet
+) -> OperationProjectionOutcome {
+    match operation_has_no_structural_projections(operation.operation_kind) {
+        true -> OperationProjectionOutcome {
+                status: PROJECTION_STATUS_OK,
+                was_owned: false,
+                operation: $operation
+            },
+        false -> select_operation_operands_loop(context, operation, $operation, 0u64, false, false)
+    }
+}
