@@ -100,7 +100,7 @@ impl Fact {
 #[derive(Default)]
 struct ValueState {
     fact: Fact,
-    readers: Vec<BlockId>,
+    readers: IdSet<BlockId>,
 }
 
 #[derive(Default)]
@@ -166,20 +166,8 @@ impl<'a> Propagation<'a> {
 
     fn read(&mut self, block: BlockId, value: ValueId) -> Fact {
         let state = self.values.get_mut(value).expect("checked scalar use");
-        // Deduplicate reader blocks across repeated loop visits.
-        if let Some(&last_block) = state.readers.last() {
-            match last_block.cmp(&block) {
-                std::cmp::Ordering::Less => state.readers.push(block),
-                std::cmp::Ordering::Equal => {}
-                std::cmp::Ordering::Greater => {
-                    if let Err(position) = state.readers.binary_search(&block) {
-                        state.readers.insert(position, block);
-                    }
-                }
-            }
-        } else {
-            state.readers.push(block);
-        }
+        // Deduplicate reader blocks across repeated loop visits in O(1).
+        state.readers.insert(block);
         state.fact
     }
 
@@ -195,7 +183,7 @@ impl<'a> Propagation<'a> {
         let joined = state.fact.join(incoming);
         if joined != state.fact {
             state.fact = joined;
-            for &reader in &state.readers {
+            for reader in state.readers.iter() {
                 self.pending.push(reader);
             }
         }
@@ -2702,5 +2690,22 @@ mod tests {
                 ParamSource::Varying,
             ]
         );
+    }
+
+    #[test]
+    fn value_state_readers_idset_dedups_and_iterates_in_ascending_order() {
+        use super::{BlockId, ValueState};
+
+        let mut state = ValueState::default();
+        let b1 = BlockId::new(1).unwrap();
+        let b64 = BlockId::new(64).unwrap();
+        let b65 = BlockId::new(65).unwrap();
+        let b130 = BlockId::new(130).unwrap();
+
+        for block in [b130, b64, b1, b65, b64, b1] {
+            state.readers.insert(block);
+        }
+        let ordered: Vec<BlockId> = state.readers.iter().collect();
+        assert_eq!(ordered, vec![b1, b64, b65, b130]);
     }
 }

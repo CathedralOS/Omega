@@ -294,3 +294,267 @@ public machine test_dead_scalar_and_loop_param_source_worklists()
     assert_true(param_slots[3u64].state == |vp|::UNIFORM_ARG_NON_UNIFORM);
     assert_true(param_slots[4u64].state == |vp|::UNIFORM_ARG_NON_UNIFORM);
 }
+
+machine fill_spanned_diagnostics_step(
+    cursor: u64,
+    count: u64,
+    base_offset: u64,
+    items: @mutable [|vp|::ReportedDiagnosticItem]
+) -> u64
+    requires count <= 30u64
+    requires base_offset <= 10u64
+    requires base_offset + count <= items.length
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> count,
+        false -> {
+            let ordinal: u64 = count - cursor;
+            items[base_offset + cursor] = |vp|::ReportedDiagnosticItem {
+                has_span: true,
+                source_id: 1u64,
+                span_start: ordinal * 10u64,
+                span_end: ordinal * 10u64 + 5u64,
+                message_id: 42u64
+            };
+            fill_spanned_diagnostics_step(cursor + 1u64, count, base_offset, items)
+        }
+    }
+}
+
+public machine test_reported_diagnostics_open_dedup_and_sccp_reader_bitset()
+    satisfies Stage06PublicationTests::run
+    crashes? Trap
+{
+    let zero_item: |vp|::ReportedDiagnosticItem = |vp|::ReportedDiagnosticItem {
+        has_span: false,
+        source_id: 0u64,
+        span_start: 0u64,
+        span_end: 0u64,
+        message_id: 0u64
+    };
+    mutable items: [|vp|::ReportedDiagnosticItem; 25] = [
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item,
+        zero_item
+    ];
+    // Two spanless diagnostics (both kept), 20 distinct spanned diagnostics (spilling past 16),
+    // two duplicates, and one distinct message at an existing span.
+    items[0u64] = |vp|::ReportedDiagnosticItem {
+        has_span: false,
+        source_id: 0u64,
+        span_start: 0u64,
+        span_end: 0u64,
+        message_id: 7u64
+    };
+    items[1u64] = |vp|::ReportedDiagnosticItem {
+        has_span: false,
+        source_id: 0u64,
+        span_start: 0u64,
+        span_end: 0u64,
+        message_id: 7u64
+    };
+    _ = fill_spanned_diagnostics_step(0u64, 20u64, 2u64, @mutable items[..]);
+    items[22u64] = |vp|::ReportedDiagnosticItem {
+        has_span: true,
+        source_id: 1u64,
+        span_start: 100u64,
+        span_end: 105u64,
+        message_id: 42u64
+    };
+    items[23u64] = |vp|::ReportedDiagnosticItem {
+        has_span: true,
+        source_id: 1u64,
+        span_start: 200u64,
+        span_end: 205u64,
+        message_id: 42u64
+    };
+    items[24u64] = |vp|::ReportedDiagnosticItem {
+        has_span: true,
+        source_id: 1u64,
+        span_start: 100u64,
+        span_end: 105u64,
+        message_id: 99u64
+    };
+
+    let zero_entry: |vp|::ReportedDiagnosticEntry = |vp|::ReportedDiagnosticEntry {
+        key_hash: 0u64,
+        source_id: 0u64,
+        span_start: 0u64,
+        span_end: 0u64,
+        message_id: 0u64
+    };
+    mutable entries: [|vp|::ReportedDiagnosticEntry; 24] = [
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry
+    ];
+    let e: u64 = |vp|::REPORTED_DIAG_EMPTY_SLOT;
+    mutable slots: [u64; 64] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+    mutable keep_flags: [bool; 25] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable state: |vp|::ReportedDiagnosticsState = |vp|::new_reported_diagnostics_state();
+    let kept: u64 = |vp|::deduplicate_reported_diagnostics_open(
+        @items[..],
+        25u64,
+        @mutable state,
+        @mutable entries[..],
+        @mutable slots[..],
+        @mutable keep_flags[..]
+    );
+    assert_true(state.using_open_slots && state.entry_count == 21u64);
+    assert_true(kept == 23u64);
+    assert_true(keep_flags[0u64] && keep_flags[1u64]);
+    assert_true(keep_flags[2u64] && keep_flags[21u64]);
+    assert_true(!keep_flags[22u64] && !keep_flags[23u64]);
+    assert_true(keep_flags[24u64]);
+
+    // SCCP ValueState::readers dense 64-bit block bitset (cross-word ascending iteration).
+    mutable reader_words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    assert_true(|vp|::mark_sccp_reader_block(@mutable reader_words[..], 130u64));
+    assert_true(|vp|::mark_sccp_reader_block(@mutable reader_words[..], 64u64));
+    assert_true(|vp|::mark_sccp_reader_block(@mutable reader_words[..], 1u64));
+    assert_true(|vp|::mark_sccp_reader_block(@mutable reader_words[..], 65u64));
+    assert_true(!|vp|::mark_sccp_reader_block(@mutable reader_words[..], 64u64));
+    mutable ordered_blocks: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let block_count: u64 = |vp|::collect_sccp_reader_blocks_ascending(@reader_words[..], @mutable ordered_blocks[..]);
+    assert_true(block_count == 4u64);
+    assert_true(ordered_blocks[0u64] == 1u64);
+    assert_true(ordered_blocks[1u64] == 64u64);
+    assert_true(ordered_blocks[2u64] == 65u64);
+    assert_true(ordered_blocks[3u64] == 130u64);
+}

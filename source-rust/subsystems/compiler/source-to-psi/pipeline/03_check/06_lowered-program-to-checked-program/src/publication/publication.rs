@@ -441,32 +441,7 @@ fn accept_compilation_judgment(
     if !diagnostics.is_empty() {
         // A template and its applications can report the same error at the
         // same authored site. Keep the first occurrence in traversal order.
-        if diagnostics.len() > 1 {
-            let mut reported: Vec<((usize, usize, usize), &str)> = Vec::new();
-            let mut keep = vec![true; diagnostics.len()];
-            let mut has_duplicate = false;
-            for (pos, diagnostic) in diagnostics.iter().enumerate() {
-                let Some(span) = diagnostic.source_span else {
-                    continue;
-                };
-                let span_key = (span.source_id.0, span.span.start, span.span.end);
-                match reported.binary_search_by(|(existing_span, existing_msg)| {
-                    (*existing_span, *existing_msg).cmp(&(span_key, diagnostic.message.as_str()))
-                }) {
-                    Ok(_) => {
-                        keep[pos] = false;
-                        has_duplicate = true;
-                    }
-                    Err(index) => {
-                        reported.insert(index, (span_key, diagnostic.message.as_str()));
-                    }
-                }
-            }
-            if has_duplicate {
-                let mut keep_iter = keep.into_iter();
-                diagnostics.retain(|_| keep_iter.next().unwrap_or(true));
-            }
-        }
+        deduplicate_reported_diagnostics(&mut diagnostics);
         return Err(PublicationRejection {
             diagnostics,
             failing_witnesses: (!non_witness_failed && !failing_witnesses.is_empty())
@@ -1060,5 +1035,156 @@ machine pause() suspends? {}
         )
         .unwrap_err();
         assert_eq!(extra_rejection.failing_witnesses, None);
+    }
+
+    #[test]
+    fn deduplicate_reported_diagnostics_preserves_order_across_inline_and_open_spill() {
+        use source_text::{SourceId, SourceSpan, Span};
+
+        let make_diag = |source: usize, start: usize, end: usize, message: &str| {
+            Diagnostic::error(message)
+                .with_source_span(SourceSpan::new(SourceId(source), Span::new(start, end)))
+        };
+        let mut diagnostics = Vec::new();
+        // Spanless diagnostics are always kept even with repeated messages.
+        diagnostics.push(Diagnostic::error("spanless"));
+        diagnostics.push(Diagnostic::error("spanless"));
+        // Insert 24 distinct spanned diagnostics (spilling past inline-16) plus duplicates.
+        for ordinal in (1usize..=24usize).rev() {
+            diagnostics.push(make_diag(
+                1,
+                ordinal * 10,
+                ordinal * 10 + 5,
+                "duplicate check",
+            ));
+        }
+        diagnostics.push(make_diag(1, 100, 105, "duplicate check"));
+        diagnostics.push(make_diag(1, 240, 245, "duplicate check"));
+        diagnostics.push(make_diag(1, 100, 105, "different message"));
+
+        deduplicate_reported_diagnostics(&mut diagnostics);
+        assert_eq!(diagnostics.len(), 27);
+        assert_eq!(diagnostics[0].message, "spanless");
+        assert_eq!(diagnostics[1].message, "spanless");
+        assert_eq!(diagnostics[2].source_span.unwrap().span.start, 240);
+        assert_eq!(diagnostics[25].source_span.unwrap().span.start, 10);
+        assert_eq!(diagnostics[26].message, "different message");
+    }
+}
+
+const REPORTED_DIAG_INLINE_THRESHOLD: usize = 16;
+
+struct ReportedDiagnosticKey<'a> {
+    hash: u64,
+    span_key: (usize, usize, usize),
+    message: &'a str,
+}
+
+#[derive(Default)]
+struct ReportedDiagnosticsSet<'a> {
+    entries: Vec<ReportedDiagnosticKey<'a>>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl<'a> ReportedDiagnosticsSet<'a> {
+    fn key_hash(span_key: (usize, usize, usize), message: &str) -> u64 {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one((span_key, message))
+    }
+
+    fn place_slot(slots: &mut [Option<usize>], hash: u64, entry_index: usize) {
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            if slots[slot_position].is_none() {
+                slots[slot_position] = Some(entry_index);
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn contains(&self, span_key: (usize, usize, usize), message: &str, hash: u64) -> bool {
+        let Some(slots) = self.slots.as_deref() else {
+            return self.entries.iter().any(|entry| {
+                entry.hash == hash && entry.span_key == span_key && entry.message == message
+            });
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash as usize) & mask;
+        loop {
+            let Some(entry_index) = slots[slot_position] else {
+                return false;
+            };
+            let entry = &self.entries[entry_index];
+            if entry.hash == hash && entry.span_key == span_key && entry.message == message {
+                return true;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        for (entry_index, entry) in self.entries.iter().enumerate() {
+            Self::place_slot(&mut slots, entry.hash, entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn insert(&mut self, span_key: (usize, usize, usize), message: &'a str) -> bool {
+        let hash = Self::key_hash(span_key, message);
+        if self.contains(span_key, message, hash) {
+            return false;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push(ReportedDiagnosticKey {
+            hash,
+            span_key,
+            message,
+        });
+        let entry_count = self.entries.len();
+        if entry_count > REPORTED_DIAG_INLINE_THRESHOLD {
+            match self.slots.as_deref_mut() {
+                None => {
+                    let capacity = entry_count
+                        .saturating_mul(2)
+                        .max(REPORTED_DIAG_INLINE_THRESHOLD * 2)
+                        .next_power_of_two();
+                    self.rebuild_slots(capacity);
+                }
+                Some(slots) if entry_count.saturating_mul(4) >= slots.len().saturating_mul(3) => {
+                    let capacity = slots.len().saturating_mul(2);
+                    self.rebuild_slots(capacity);
+                }
+                Some(slots) => {
+                    Self::place_slot(slots, hash, entry_index);
+                }
+            }
+        }
+        true
+    }
+}
+
+fn deduplicate_reported_diagnostics(diagnostics: &mut Vec<Diagnostic>) {
+    if diagnostics.len() <= 1 {
+        return;
+    }
+    let mut reported = ReportedDiagnosticsSet::default();
+    let mut keep = vec![true; diagnostics.len()];
+    let mut has_duplicate = false;
+    for (pos, diagnostic) in diagnostics.iter().enumerate() {
+        let Some(span) = diagnostic.source_span else {
+            continue;
+        };
+        let span_key = (span.source_id.0, span.span.start, span.span.end);
+        if !reported.insert(span_key, diagnostic.message.as_str()) {
+            keep[pos] = false;
+            has_duplicate = true;
+        }
+    }
+    if has_duplicate {
+        let mut keep_iter = keep.into_iter();
+        diagnostics.retain(|_| keep_iter.next().unwrap_or(true));
     }
 }
