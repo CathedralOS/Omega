@@ -7,6 +7,7 @@ use domain.omg as dm;
 use physical_requirement_and_two_address.omg as pt;
 use recolor.omg as rc;
 use consecutive_tuples.omg as ct;
+use chordal_structure.omg as cs;
 
 public trait HomeAssignmentTests {
     machine run()
@@ -1046,4 +1047,228 @@ public machine test_consecutive_tuples_csr_steering_and_unmapped_slots()
     ];
     let v3_shifted: u16 = |ct|::pick_best_consecutive_view(@ws, 3u64, 63u64, 0u16, @class_views[..], @restricted_viable[..], @empty_homes[..]);
     require_ok(v3_shifted == 4u16);
+}
+
+machine map_hole_witness_to_ids_loop(
+    graph: @|cs|::ChordalGraph,
+    cert: @|cs|::ChordalCertificate,
+    pos_index: u64,
+    out_ids: @mutable [u64]
+) -> u64
+    requires pos_index <= cert.witness_len && cert.witness_len <= out_ids.length && cert.witness_len <= |cs|::MAX_GRAPH_VERTICES
+    terminates by cert.witness_len - pos_index
+{
+    match pos_index < cert.witness_len {
+        false -> pos_index,
+        true -> {
+            let vertex_idx: u64 = cert.witness_vertices[pos_index];
+            match vertex_idx < |cs|::MAX_GRAPH_VERTICES {
+                true -> {
+                    out_ids[pos_index] = graph.vertex_ids[vertex_idx];
+                },
+                false -> {}
+            };
+            map_hole_witness_to_ids_loop(graph, cert, pos_index + 1u64, out_ids)
+        }
+    }
+}
+
+machine verify_small_chordal_masks_loop(
+    pairs: @[|cs|::GraphEdge],
+    mask_value: u64,
+    mask_limit: u64,
+    workspace: @mutable |cs|::ChordalWorkspace,
+    checked_chordal_count: @mutable u64,
+    predicted_loss_count: @mutable u64
+) -> bool
+    requires mask_value <= mask_limit
+    terminates by mask_limit - mask_value
+{
+    match mask_value < mask_limit {
+        false -> true,
+        true -> {
+            let before_ids: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 4u64];
+            let after_ids: [u64; 4] = [0u64, 2u64, 3u64, 4u64];
+            mutable before_edges: [|cs|::GraphEdge; 9];
+            mutable after_edges: [|cs|::GraphEdge; 9];
+            // Collect edges selected by bitmask for the 9 pairs on 5 vertices excluding (0, 1).
+            match pairs.length == 9u64 {
+                true -> {
+                    let e0: bool = (mask_value & 1u64) != 0u64;
+                    let e1: bool = (mask_value & 2u64) != 0u64;
+                    let e2: bool = (mask_value & 4u64) != 0u64;
+                    let e3: bool = (mask_value & 8u64) != 0u64;
+                    let e4: bool = (mask_value & 16u64) != 0u64;
+                    let e5: bool = (mask_value & 32u64) != 0u64;
+                    let e6: bool = (mask_value & 64u64) != 0u64;
+                    let e7: bool = (mask_value & 128u64) != 0u64;
+                    let e8: bool = (mask_value & 256u64) != 0u64;
+                    let flags: [bool; 9] = [e0, e1, e2, e3, e4, e5, e6, e7, e8];
+                    let edge_count: u64 = collect_masked_edges_loop(pairs, @flags[..], 0u64, 0u64, @mutable before_edges[..], @mutable after_edges[..]);
+                    let before_graph: |cs|::ChordalGraph = |cs|::build_chordal_graph(@before_ids[..], @before_edges[0u64..edge_count]);
+                    let before_cert: |cs|::ChordalCertificate = |cs|::classify_chordal_graph(@before_graph, workspace);
+                    let step_ok: bool = match before_cert.kind == |cs|::CERT_ORDER {
+                        false -> true,
+                        true -> {
+                            $checked_chordal_count = $checked_chordal_count +% 1u64;
+                            let after_graph: |cs|::ChordalGraph = |cs|::build_chordal_graph(@after_ids[..], @after_edges[0u64..edge_count]);
+                            let after_cert: |cs|::ChordalCertificate = |cs|::classify_chordal_graph(@after_graph, workspace);
+                            let after_valid: bool = |cs|::verify_chordal_certificate(@after_graph, @after_cert, workspace);
+                            let predicted: bool = |cs|::predict_loses_chordality(@before_graph, 0u64, 1u64);
+                            let is_hole: bool = after_cert.kind == |cs|::CERT_HOLE;
+                            let lift_ok: bool = match is_hole && after_cert.witness_len <= 4u64 {
+                                false -> true,
+                                true -> {
+                                    $predicted_loss_count = $predicted_loss_count +% 1u64;
+                                    mutable hole_ids: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+                                    _ = map_hole_witness_to_ids_loop(@after_graph, @after_cert, 0u64, @mutable hole_ids[..]);
+                                    let lifted: |cs|::LiftedPathResult = |cs|::lift_quotient_hole(
+                                        @before_graph,
+                                        @hole_ids[0u64..after_cert.witness_len],
+                                        0u64,
+                                        1u64
+                                    );
+                                    lifted.valid && lifted.path_len == after_cert.witness_len + 1u64
+                                }
+                            };
+                            after_valid && (predicted == is_hole) && lift_ok
+                        }
+                    };
+                    match step_ok {
+                        false -> false,
+                        true -> verify_small_chordal_masks_loop(pairs, mask_value + 1u64, mask_limit, workspace, checked_chordal_count, predicted_loss_count)
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine collect_masked_edges_loop(
+    pairs: @[|cs|::GraphEdge],
+    flags: @[bool],
+    pair_index: u64,
+    edge_count: u64,
+    before_edges: @mutable [|cs|::GraphEdge],
+    after_edges: @mutable [|cs|::GraphEdge]
+) -> u64
+    requires pair_index <= pairs.length && pairs.length == flags.length
+    requires before_edges.length == pairs.length && after_edges.length == pairs.length
+    requires edge_count <= pair_index
+    ensures result <= pairs.length
+    terminates by pairs.length - pair_index
+{
+    match pair_index < pairs.length {
+        false -> edge_count,
+        true -> {
+            let next_count: u64 = match flags[pair_index] {
+                true -> {
+                    let edge: |cs|::GraphEdge = pairs[pair_index];
+                    before_edges[edge_count] = edge;
+                    let mapped_left: u64 = match edge.left_vertex == 0u64 {
+                        true -> 0u64,
+                        false -> edge.left_vertex - 1u64
+                    };
+                    let mapped_right: u64 = match edge.right_vertex == 0u64 {
+                        true -> 0u64,
+                        false -> edge.right_vertex - 1u64
+                    };
+                    after_edges[edge_count] = |cs|::GraphEdge { left_vertex: mapped_left, right_vertex: mapped_right };
+                    edge_count + 1u64
+                },
+                false -> edge_count
+            };
+            collect_masked_edges_loop(pairs, flags, pair_index + 1u64, next_count, before_edges, after_edges)
+        }
+    }
+}
+
+public machine test_chordal_structure_certificates_prediction_and_lift()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    mutable ws: |cs|::ChordalWorkspace;
+
+    // 1. Path identification, square hole, forged order, duplicate hole, and diamond chord (`structure.rs:214`).
+    let path_ids: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 4u64];
+    let path_edges: [|cs|::GraphEdge; 4] = [
+        |cs|::GraphEdge { left_vertex: 0u64, right_vertex: 1u64 },
+        |cs|::GraphEdge { left_vertex: 1u64, right_vertex: 2u64 },
+        |cs|::GraphEdge { left_vertex: 2u64, right_vertex: 3u64 },
+        |cs|::GraphEdge { left_vertex: 3u64, right_vertex: 4u64 }
+    ];
+    let path_graph: |cs|::ChordalGraph = |cs|::build_chordal_graph(@path_ids[..], @path_edges[..]);
+    let path_cert: |cs|::ChordalCertificate = |cs|::classify_chordal_graph(@path_graph, @mutable ws);
+    require_ok(path_graph.valid && path_graph.edge_count == 4u64 && path_cert.kind == |cs|::CERT_ORDER);
+    require_ok(|cs|::verify_chordal_certificate(@path_graph, @path_cert, @mutable ws));
+
+    let sq_ids: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
+    let sq_edges: [|cs|::GraphEdge; 4] = [
+        |cs|::GraphEdge { left_vertex: 0u64, right_vertex: 1u64 },
+        |cs|::GraphEdge { left_vertex: 1u64, right_vertex: 2u64 },
+        |cs|::GraphEdge { left_vertex: 2u64, right_vertex: 3u64 },
+        |cs|::GraphEdge { left_vertex: 3u64, right_vertex: 0u64 }
+    ];
+    let square_graph: |cs|::ChordalGraph = |cs|::build_chordal_graph(@sq_ids[..], @sq_edges[..]);
+    let hole_cert: |cs|::ChordalCertificate = |cs|::classify_chordal_graph(@square_graph, @mutable ws);
+    require_ok(hole_cert.kind == |cs|::CERT_HOLE && hole_cert.witness_len == 4u64);
+    require_ok(|cs|::verify_chordal_certificate(@square_graph, @hole_cert, @mutable ws));
+
+    // Forged order [0, 1, 2, 3] and duplicate-vertex hole [0, 1, 0, 3] must both fail verification.
+    mutable forged_order: |cs|::ChordalCertificate;
+    forged_order.kind = |cs|::CERT_ORDER;
+    forged_order.witness_len = 4u64;
+    forged_order.witness_vertices[0u64] = 0u64;
+    forged_order.witness_vertices[1u64] = 1u64;
+    forged_order.witness_vertices[2u64] = 2u64;
+    forged_order.witness_vertices[3u64] = 3u64;
+    require_ok(!|cs|::verify_chordal_certificate(@square_graph, @forged_order, @mutable ws));
+
+    mutable dup_hole: |cs|::ChordalCertificate;
+    dup_hole.kind = |cs|::CERT_HOLE;
+    dup_hole.witness_len = 4u64;
+    dup_hole.witness_vertices[0u64] = 0u64;
+    dup_hole.witness_vertices[1u64] = 1u64;
+    dup_hole.witness_vertices[2u64] = 0u64;
+    dup_hole.witness_vertices[3u64] = 3u64;
+    require_ok(!|cs|::verify_chordal_certificate(@square_graph, @dup_hole, @mutable ws));
+
+    // Diamond with chord (0, 2): rejects square's hole, classifies & verifies as Order.
+    let dia_edges: [|cs|::GraphEdge; 5] = [
+        |cs|::GraphEdge { left_vertex: 0u64, right_vertex: 1u64 },
+        |cs|::GraphEdge { left_vertex: 1u64, right_vertex: 2u64 },
+        |cs|::GraphEdge { left_vertex: 2u64, right_vertex: 3u64 },
+        |cs|::GraphEdge { left_vertex: 3u64, right_vertex: 0u64 },
+        |cs|::GraphEdge { left_vertex: 0u64, right_vertex: 2u64 }
+    ];
+    let diamond_graph: |cs|::ChordalGraph = |cs|::build_chordal_graph(@sq_ids[..], @dia_edges[..]);
+    require_ok(!|cs|::verify_chordal_certificate(@diamond_graph, @hole_cert, @mutable ws));
+    let diamond_cert: |cs|::ChordalCertificate = |cs|::classify_chordal_graph(@diamond_graph, @mutable ws);
+    require_ok(diamond_cert.kind == |cs|::CERT_ORDER && |cs|::verify_chordal_certificate(@diamond_graph, @diamond_cert, @mutable ws));
+
+    // 2. Exhaustively verify chordality-loss prediction and quotient-hole lifting across
+    //    all 512 5-vertex graphs with non-edge (0, 1) (`structure.rs:228`).
+    let pairs_5: [|cs|::GraphEdge; 9] = [
+        |cs|::GraphEdge { left_vertex: 0u64, right_vertex: 2u64 },
+        |cs|::GraphEdge { left_vertex: 1u64, right_vertex: 2u64 },
+        |cs|::GraphEdge { left_vertex: 0u64, right_vertex: 3u64 },
+        |cs|::GraphEdge { left_vertex: 1u64, right_vertex: 3u64 },
+        |cs|::GraphEdge { left_vertex: 2u64, right_vertex: 3u64 },
+        |cs|::GraphEdge { left_vertex: 0u64, right_vertex: 4u64 },
+        |cs|::GraphEdge { left_vertex: 1u64, right_vertex: 4u64 },
+        |cs|::GraphEdge { left_vertex: 2u64, right_vertex: 4u64 },
+        |cs|::GraphEdge { left_vertex: 3u64, right_vertex: 4u64 }
+    ];
+    mutable checked_chordal_count: u64 = 0u64;
+    mutable predicted_loss_count: u64 = 0u64;
+    let all_512_ok: bool = verify_small_chordal_masks_loop(
+        @pairs_5[..],
+        0u64,
+        512u64,
+        @mutable ws,
+        @mutable checked_chordal_count,
+        @mutable predicted_loss_count
+    );
+    require_ok(all_512_ok && checked_chordal_count > 300u64 && predicted_loss_count > 0u64);
 }
