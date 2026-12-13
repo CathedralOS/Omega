@@ -263,6 +263,51 @@ fn singleton_range_does_not_identify_an_unrelated_input() {
 }
 
 #[test]
+fn independently_check_small_literal_costs_and_effects() {
+    let premises = super::Premises {
+        flags: Some("RegisterUnitId(96)"),
+        ..Default::default()
+    };
+    let witness = "0![RegisterUnitId(98)]!!77~MaterializeI64{value:Unsigned(0)}~67.0.Def,~1~5~[]~[]~[]~197,v182,;!!=";
+    let check = |text: &str, plan: &str| super::verify(text, 1, plan, &premises, false);
+    check(witness, KEEP).unwrap();
+    assert!(
+        check(
+            &witness.replace("~[]~197,", "~[RegisterUnitId(96)]~197,"),
+            KEEP
+        )
+        .is_err()
+    );
+    assert!(check(&witness.replace("~1~5~", "~1~6~"), &KEEP.replace('5', "6")).is_err());
+    assert!(check(witness, &KEEP.replace("@5", "@99")).is_err());
+    assert!(check(witness, &KEEP.replace("~1@", "~42@")).is_err());
+}
+
+#[test]
+fn a_common_literal_cannot_erase_a_reachable_operand() {
+    let premises = super::Premises {
+        literals: vec![(1, 7, 0), (2, 7, 0)],
+        flags: Some("RegisterUnitId(96)"),
+        ..Default::default()
+    };
+    let graph = "keep 6 6 0,1/,0,0 0 Sub(_,_)~1@6,1,1|Const(7)~1@5;input~0@0;input~0@0";
+    let check = |text: &str, plan: &str| super::verify(text, 1, plan, &premises, false);
+    check(SUBTRACT, graph).unwrap();
+    let shorter = "keep 6 6 0,1/,0 0 Sub(_,_)~1@6,1,1|Const(7)~1@5;input~0@0";
+    assert!(check(&SUBTRACT.replace("!1,2,!", "!1,!"), shorter).is_err());
+    assert!(check(&SUBTRACT.replace("!1,2,!", "!2,1,!"), graph).is_err());
+    assert!(
+        check(
+            SUBTRACT,
+            &graph.replace("1/,", "0/,").replace("Const(7)~1@5;", "")
+        )
+        .is_err()
+    );
+    assert!(check(SUBTRACT, &graph.replace("@5", "@99")).is_err());
+    assert!(check(SUBTRACT, &graph.replace("input~0", "input~99")).is_err());
+}
+
+#[test]
 fn copies_need_a_common_unique_literal_producer() {
     let registers = (0..=7)
         .map(|index| format!("{index}~3~u64~ActivationOwner~None~None~;"))
@@ -834,6 +879,76 @@ fn transferred_literal_groups_do_not_inherit_dead_sources_or_neighbor_values() {
         assert!(check(original, &changed, graph).is_err());
     }
     assert!(check(&original.replace("5.0.Def,~0", "5.0.Def,~1"), placed, graph).is_err());
+}
+
+#[test]
+fn a_copied_zero_proves_and_only_with_an_intact_path() {
+    let registers = (0..6)
+        .map(|index| format!("{index}~0~u64~Scratch~None~None~;"))
+        .collect::<String>();
+    let input = format!(
+        "DAGPASS2 1 X86_64 7 b0,b1,b2,b3,p4,t5, {registers}!MaterializeI64{{value:Unsigned(0)}}~~0,~;CopyI64~0,~5,~;BitwiseAndI64Mask{{width:23}}~5,~1,~;BitwiseAndI64~5,3,~2,~;SelectI64{{condition:Equal}}~2,1,~4,~;~~~;!u4,"
+    );
+    let result = "DAGBYTES4 X86_64 1 0 4 1 0![RegisterUnitId(96)]!!4~SelectI64{condition:Equal}~2.0.Use,1.0.Use,4.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;!2,1,!4~CopyI64~2.0.Use,4.0.Def,~0~3~[]~[]~[]~; rewrite 7 3 1/,0,0 0 Const(0)~1@5;input~0@0;input~0@0";
+    let check = |prefix: &str, region: &str| {
+        let mut coverage = Coverage::default();
+        coverage.read(prefix);
+        coverage.read(region);
+        assert_eq!(coverage.correspondence, [1, 0]);
+    };
+    check(&input, result);
+    for changed in [
+        input.replace("Unsigned(0)", "Unsigned(1)"),
+        input.replace("CopyI64", "Opaque"),
+        input.replace("u4,", "u4,d0,"),
+        input.replace("u4,", "u4,d5,"),
+        input.replace("CopyI64~0,", "CopyI64~5,"),
+        input.replace("5~0~u64", "5~1~u64"),
+    ] {
+        assert!(std::panic::catch_unwind(|| check(&changed, result)).is_err());
+    }
+    for changed in [
+        result.replace("!2,1,!", "!1,2,!"),
+        result.replace("CopyI64~2.", "CopyI64~1."),
+    ] {
+        assert!(std::panic::catch_unwind(|| check(&input, &changed)).is_err());
+    }
+}
+
+#[test]
+fn a_local_zero_has_no_raw_leaf_in_a_separate_copy_group() {
+    let premises = super::Premises {
+        literals: vec![(396, 1, 81), (397, 1, 390)],
+        flags: Some("RegisterUnitId(96)"),
+        ..Default::default()
+    };
+    let witness = concat!(
+        "0![]!399=0,!",
+        "682~MaterializeI64{value:Unsigned(0)}~399.0.Def,~1~5~[]~[]~[]~51,;",
+        "683~CopyI64~395.0.Use,400.0.Def,~1~3~[]~[]~[]~51,;",
+        "684~CopyI64~399.0.Use,401.0.Def,~1~3~[]~[]~[]~51,;",
+        "685~CopyI64~396.0.Use,402.0.Def,~1~3~[]~[]~[]~51,;",
+        "686~CopyI64~397.0.Use,403.0.Def,~1~3~[]~[]~[]~51,;!395,396,397,!",
+        "683~CopyI64~395.0.Use,400.0.Def,~0~3~[]~[]~[]~51,;",
+        "684~MaterializeI64{value:Unsigned(0)}~401.0.Def,~0~5~[]~[]~[]~51,;",
+        "685~CopyI64~397.0.Use,402.0.Def,~0~3~[]~[]~[]~51,;",
+        "686~CopyI64~402.0.Use,403.0.Def,~0~3~[]~[]~[]~51,;"
+    );
+    let graph = "rewrite 17 14 0,0,1/,0,2,3 0,1,2,2 input~0@0|Const(0)~1@5|Const(1)~1@5;input~0@0;input~0@0";
+    let check = |text: &str, plan: &str| super::transfers::verify(text, 5, plan, &premises);
+    check(witness, graph).unwrap();
+    for changed in [
+        witness.replace(
+            "684~MaterializeI64{value:Unsigned(0)",
+            "684~MaterializeI64{value:Unsigned(1)",
+        ),
+        witness.replace("684~Materialize", "682~Materialize"),
+        witness.replace("395,396,397,", "395,397,"),
+        witness.replace("685~CopyI64~397.", "685~CopyI64~396."),
+    ] {
+        assert!(check(&changed, graph).is_err());
+    }
+    assert!(check(witness, &graph.replace("0,0,1/", "0,1,1/")).is_err());
 }
 
 #[test]

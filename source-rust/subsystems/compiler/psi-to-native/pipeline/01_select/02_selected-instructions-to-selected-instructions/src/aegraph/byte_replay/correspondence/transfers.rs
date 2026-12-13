@@ -644,12 +644,24 @@ pub(crate) fn verify(
                     };
                     alternatives.insert(0, format!("Const({bits})~1@{cost}"));
                 }
-                let (_, source) = latest.ok_or(Invalid("missing raw input"))?;
-                ("CopyI64", vec![source])
+                match (latest, value) {
+                    (Some((_, source)), _) => ("CopyI64", vec![source]),
+                    // The input price pass admits only zero as an in-region
+                    // literal. Without a raw leaf, the primary output must
+                    // materialize that literal and own the result instruction.
+                    (None, Expression::Literal(0))
+                        if original.iter().any(|row| row.reads.is_empty()) =>
+                    {
+                        ("MaterializeI64{value:Unsigned(0)}", Vec::new())
+                    }
+                    _ => return Err(Invalid("missing raw input")),
+                }
             }
         };
         expected.push(action);
-        choices.push(usize::from(matches!(value, Expression::Literal(_))).to_string());
+        choices.push(
+            usize::from(matches!(value, Expression::Literal(_)) && latest.is_some()).to_string(),
+        );
         graph.push(alternatives.join(";"));
     }
     let root_list = roots
