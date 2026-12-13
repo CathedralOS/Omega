@@ -1484,3 +1484,52 @@ fn transformed_select_wraps_only_the_false_operand() {
         );
     }
 }
+
+#[test]
+fn x86_literal_prices_follow_the_word_even_when_both_prices_change() {
+    let premises = super::Premises {
+        flags: Some("RegisterUnitId(96)"),
+        ..Default::default()
+    };
+    for (value, bits, price, latency) in [
+        ("Unsigned(4294967295)", u32::MAX as u64, 5, 1),
+        ("Unsigned(4294967296)", 1 << 32, 10, 2),
+        ("Signed(-2147483649)", (-2147483649i64) as u64, 10, 2),
+        ("Signed(-2147483648)", (-2147483648i64) as u64, 7, 1),
+        ("Signed(-1)", u64::MAX, 7, 1),
+        ("Unsigned(18446744073709551615)", u64::MAX, 7, 1),
+    ] {
+        let check = |row_price: u32, choice_price: u32, weight: u32| {
+            let witness = format!(
+                "0![RegisterUnitId(98)]!!77~MaterializeI64{{value:{value}}}~67.0.Def,~1~{row_price}~[]~[]~[]~197,v182,;!!="
+            );
+            let plan =
+                format!("keep {row_price} {row_price} 0/ 0 Const({bits})~{weight}@{choice_price}");
+            super::verify(&witness, 1, &plan, &premises, false)
+        };
+        check(price, price, latency).unwrap();
+        let wrong = if price == 7 { 10 } else { 7 };
+        assert!(check(wrong, wrong, latency).is_err(), "coordinated {value}");
+        assert!(check(price, wrong, latency).is_err(), "choice {value}");
+        assert!(check(price, price, 3 - latency).is_err(), "latency {value}");
+    }
+}
+
+#[test]
+fn a_shared_literal_needs_its_action_and_both_source_leaves() {
+    for (bits, price, latency) in [(7, 5, 1), (u64::MAX, 7, 1), (1 << 32, 10, 2)] {
+        let premises = super::Premises {
+            literals: vec![(1, bits, 0), (2, bits, 0)],
+            flags: Some("RegisterUnitId(96)"),
+            ..Default::default()
+        };
+        let check = |text: &str, plan: &str| super::verify(text, 1, plan, &premises, false);
+        let literal = format!("Const({bits})~{latency}@{price}");
+        let graph = format!("keep 6 6 0,1/,0,0 0 Sub(_,_)~1@6,1,1|{literal};input~0@0;input~0@0");
+        check(SUBTRACT, &graph).unwrap();
+        let missing = "keep 6 6 0,0/,0,0 0 Sub(_,_)~1@6,1,1|input~0@0;input~0@0";
+        assert!(check(SUBTRACT, missing).is_err());
+        let folded = format!("keep 6 6 0,0/ 0 Sub(_,_)~1@6,1,1|{literal}");
+        assert!(check(&SUBTRACT.replace("!1,2,!", "!!"), &folded).is_err());
+    }
+}

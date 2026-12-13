@@ -39,6 +39,34 @@ fn small_literal_bytes(flags: Option<&str>, bits: u64) -> Option<u32> {
     }
 }
 
+// Independent scalar pricing for low registers. The latency is the
+// selector's modeled weight. It does not measure hardware execution.
+fn scalar_literal_cost(flags: Option<&str>, bits: u64) -> Option<(u32, &'static str)> {
+    if let Some(bytes) = small_literal_bytes(flags, bits) {
+        return Some((bytes, "1"));
+    }
+    match flags {
+        // REX.W C7 /0 imm32 sign extends. All remaining words need
+        // REX.W B8+rd imm64. Neither form changes the flags.
+        Some("RegisterUnitId(96)") if bits >= 0xffff_ffff_8000_0000 => Some((7, "1")),
+        Some("RegisterUnitId(96)") => Some((10, "2")),
+        _ => None,
+    }
+}
+
+fn literal_word(kind: &str) -> Option<u64> {
+    let value = kind.strip_suffix(")}")?;
+    if let Some(bits) = value.strip_prefix("MaterializeI64{value:Unsigned(") {
+        bits.parse().ok()
+    } else {
+        value
+            .strip_prefix("MaterializeI64{value:Signed(")?
+            .parse::<i64>()
+            .ok()
+            .map(|signed| signed as u64)
+    }
+}
+
 fn check_leaf_actions(region: &Graph, flags: Option<&str>) -> Check<()> {
     for choice in region.classes.iter().flatten() {
         let (name, latency) = choice
@@ -62,10 +90,10 @@ fn check_leaf_actions(region: &Graph, flags: Option<&str>) -> Check<()> {
             .strip_prefix("Const(")
             .and_then(|value| value.strip_suffix(')'))
             .and_then(|value| value.parse::<u64>().ok())
-            && let Some(price) = small_literal_bytes(flags, bits)
-            && (choice.bytes != Some(price) || latency != "1" || !choice.children.is_empty())
+            && let Some((price, weight)) = scalar_literal_cost(flags, bits)
+            && (choice.bytes != Some(price) || latency != weight || !choice.children.is_empty())
         {
-            return Err(Invalid("small literal action"));
+            return Err(Invalid("literal action"));
         }
     }
     Ok(())
@@ -119,15 +147,13 @@ fn check_shared_operands(
             .classes
             .get(*left)
             .ok_or(Invalid("missing operand class"))?;
-        if !forms.iter().any(|form| form.name == "input~0") {
-            continue;
-        }
         if leaves != [(*first, 0), (*second, 0)]
             || forms.iter().filter(|form| form.name == "input~0").count() != 2
-            || small_literal_bytes(premises.flags, bits).is_some()
-                && !forms
+            || scalar_literal_cost(premises.flags, bits).is_some_and(|(_, latency)| {
+                !forms
                     .iter()
-                    .any(|form| form.name == format!("Const({bits})~1"))
+                    .any(|form| form.name == format!("Const({bits})~{latency}"))
+            })
         {
             return Err(Invalid("incomplete shared operand alternatives"));
         }
@@ -176,17 +202,8 @@ fn rows<'row>(
             if *implicit != "[]" || *definitions != "[]" || *clobbers != "[]" {
                 return Err(Invalid("literal effects"));
             }
-            if let Some(bits) = [
-                "MaterializeI64{value:Unsigned(",
-                "MaterializeI64{value:Signed(",
-            ]
-            .iter()
-            .find_map(|prefix| {
-                kind.strip_prefix(prefix)?
-                    .strip_suffix(")}")?
-                    .parse::<u64>()
-                    .ok()
-            }) && let Some(price) = small_literal_bytes(flags, bits)
+            if let Some(bits) = literal_word(kind)
+                && let Some((price, _)) = scalar_literal_cost(flags, bits)
                 && bytes(cost) != Some(price)
             {
                 return Err(Invalid("literal instruction cost"));
@@ -501,19 +518,7 @@ fn verify_kept_copies(
                 .ok_or(Invalid("forward copy read"))?
                 .1
         } else {
-            let bits = row
-                .kind
-                .strip_prefix("MaterializeI64{value:Unsigned(")
-                .and_then(|value| value.strip_suffix(")}"))
-                .and_then(|value| value.parse::<u64>().ok())
-                .or_else(|| {
-                    row.kind
-                        .strip_prefix("MaterializeI64{value:Signed(")
-                        .and_then(|value| value.strip_suffix(")}"))
-                        .and_then(|value| value.parse::<i64>().ok())
-                        .map(|value| value as u64)
-                })
-                .ok_or(Invalid("malformed copy literal"))?;
+            let bits = literal_word(row.kind).ok_or(Invalid("malformed copy literal"))?;
             Origin::Literal(bits)
         };
         state.push((row.destination, value));
@@ -579,15 +584,11 @@ fn verify_kept_copies(
             let Origin::Literal(bits) = origin else {
                 return Err(Invalid("unknown copy literal"));
             };
-            let price = match premises.flags {
-                Some("RegisterUnitId(96)") if *bits <= u64::from(u32::MAX) => 5,
-                Some("RegisterUnitId(97)") if *bits <= u64::from(u16::MAX) => 4,
-                _ => return Err(Invalid("unproved copy literal cost")),
-            };
+            let (price, latency) = scalar_literal_cost(premises.flags, *bits)
+                .ok_or(Invalid("unproved copy literal cost"))?;
             if pick != "1"
                 || choices.first().is_none_or(|choice| {
-                    choice.name != format!("Const({})~1", *bits as i64)
-                        || choice.bytes != Some(price)
+                    choice.name != format!("Const({bits})~{latency}") || choice.bytes != Some(price)
                 })
                 || choices[1..]
                     .iter()
