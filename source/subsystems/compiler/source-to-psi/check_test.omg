@@ -8621,6 +8621,27 @@ machine check_wide_field_preconditions(
     require_true(!compile_and_check_mono(through_loan, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
 }
 
+machine check_constant_operands_in_relations(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let folded_guard: @[u8] = "data T { count: u64; f0:u64; f1:u64; f2:u64; f3:u64; f4:u64; f5:u64; f6:u64; f7:u64; f8:u64; f9:u64; f10:u64; f11:u64; f12:u64; f13:u64; f14:u64; f15:u64; } machine g(p:@mutable T,x:u64)->u64 requires x <= 127, p.count <= (128 - 1) - x { 1 } machine f(p:@mutable T,x:u64)->u64 { transition x <= 125 && p.count <= (127) - x { true -> g(p,x), _ -> 0 } }";
+    require_true(compile_and_check_mono(folded_guard, ts, prog, mono, ir, cs));
+    let folded_contract: @[u8] = "data T { count: u64; } machine g(p:@mutable T,x:u64)->u64 requires x <= 127, p.count <= (127) - x { 1 } machine f(p:@mutable T,x:u64)->u64 { transition x <= 125 && p.count <= (128 - 1) - x { true -> g(p,x), _ -> 0 } }";
+    require_true(compile_and_check_mono(folded_contract, ts, prog, mono, ir, cs));
+    let different_forms: @[u8] = "data T { count: u64; } machine g(p:@mutable T,x:u64)->u64 requires x <= 127, p.count <= (64 + 63) - x { 1 } machine f(p:@mutable T,x:u64)->u64 { transition x <= 125 && p.count <= (128 - 1) - x { true -> g(p,x), _ -> 0 } }";
+    require_true(compile_and_check_mono(different_forms, ts, prog, mono, ir, cs));
+    let too_large: @[u8] = "data T { count: u64; f0:u64; f1:u64; f2:u64; f3:u64; f4:u64; f5:u64; f6:u64; f7:u64; f8:u64; f9:u64; f10:u64; f11:u64; f12:u64; f13:u64; f14:u64; f15:u64; } machine g(p:@mutable T,x:u64)->u64 requires x <= 127, p.count <= (128 - 1) - x { 1 } machine f(p:@mutable T,x:u64)->u64 { transition x <= 125 && p.count <= (129) - x { true -> g(p,x), _ -> 0 } }";
+    require_true(!compile_and_check_mono(too_large, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_wide_field_relations(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

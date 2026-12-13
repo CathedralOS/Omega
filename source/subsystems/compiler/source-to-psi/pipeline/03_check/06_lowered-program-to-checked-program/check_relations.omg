@@ -348,6 +348,73 @@ public data DecomposedOff [copy] {
     off: |cint|::SmInt;
 }
 
+// A comparison can outlive the path-local interval of an operand. A
+// specified carrier requests definition-only evidence, never a place read
+// or facts from a predecessor. TY_NONE also permits live singleton bounds.
+machine integer_term(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    value: u64,
+    before: u64,
+    carrier: u16
+) -> |cint|::SmOpt {
+    let definition: u64 = |psi|::defining_inst(ir, value, before);
+    transition {
+        definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CONST_INT && (carrier == |psi|::TY_NONE || ir.insts[definition].type_id == carrier) -> {
+            let literal: |psi|::Inst = ir.insts[definition];
+            let sign: u8 = match literal.arg0 == 0 {
+                true -> 0,
+                _ -> 1
+            };
+            |cint|::SmOpt { ok: true, val: |cint|::sm_make(sign, literal.imm) }
+        },
+        carrier == |psi|::TY_NONE && value > 0 && value < |psi|::MAX_VALS && cs.val_known[value] == 1 && cs.val_lo_neg[value] == cs.val_hi_neg[value] && cs.val_lo[value] == cs.val_hi[value] ->
+            |cint|::SmOpt {
+                ok: true,
+                val: |cint|::SmInt { neg: cs.val_lo_neg[value], mag: cs.val_lo[value] }
+            },
+        _ -> |cint|::SmOpt { ok: false, .. }
+    }
+}
+
+// Peel one exact additive step. Subtraction can only peel its right
+// operand. A zero base means no further decomposition was justified.
+machine offset_step(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    index: u64,
+    carrier: u16,
+    acc: |cint|::SmInt
+) -> DecomposedOff
+    requires index < |psi|::MAX_INSTS
+{
+    let ins: |psi|::Inst = ir.insts[index];
+    let add: bool = ins.op == |psi|::OP_ADD_TRAP;
+    transition (add || ins.op == |psi|::OP_SUB_TRAP) && exact_integer_mode(ins.imm) && (carrier == |psi|::TY_NONE || ins.type_id == carrier) && ins.arg0 > 0
+            && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS {
+        true -> {
+            let right: |cint|::SmOpt = integer_term(ir, cs, ins.arg1, index, carrier);
+            let delta: |cint|::SmOpt = match add {
+                true -> |cint|::sm_add_checked(acc, right.val),
+                _ -> |cint|::sm_sub_checked(acc, right.val)
+            };
+            transition {
+                right.ok && delta.ok -> DecomposedOff { base: ins.arg0, off: delta.val },
+                add -> {
+                    let left: |cint|::SmOpt = integer_term(ir, cs, ins.arg0, index, carrier);
+                    let sum: |cint|::SmOpt = |cint|::sm_add_checked(acc, left.val);
+                    match left.ok && sum.ok {
+                        true -> DecomposedOff { base: ins.arg1, off: sum.val },
+                        _ -> DecomposedOff { .. }
+                    }
+                },
+                _ -> DecomposedOff { .. }
+            }
+        },
+        _ -> DecomposedOff { .. }
+    }
+}
+
 public machine decompose_add_const(
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
@@ -375,49 +442,9 @@ public machine decompose_add_const(
                 transition di > 0 && di < |psi|::MAX_INSTS {
                     true -> {
                         let ins: |psi|::Inst = ir.insts[di];
-                        let is_exact: bool = ins.imm != |psi|::ARITH_WRAP && ins.imm != |psi|::ARITH_SAT;
+                        let step: DecomposedOff = offset_step(ir, cs, di, |psi|::TY_NONE, acc);
                         transition {
-                            ins.op == |psi|::OP_ADD_TRAP && is_exact && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS -> {
-                                let a: u64 = ins.arg0;
-                                let b: u64 = ins.arg1;
-                                let b_di: u64 = ir.vals[b].def_inst;
-                                let a_di: u64 = ir.vals[a].def_inst;
-                                let b_lit: bool = b_di > 0 && b_di < 1024 && ir.insts[b_di].op == |psi|::OP_CONST_INT;
-                                let a_lit: bool = a_di > 0 && a_di < 1024 && ir.insts[a_di].op == |psi|::OP_CONST_INT;
-                                let b_const: bool = b_lit || (cs.val_known[b] == 1 && cs.val_lo_neg[b] == 0 && cs.val_hi_neg[b] == 0 && cs.val_lo[b] == cs.val_hi[b]);
-                                let a_const: bool = a_lit || (cs.val_known[a] == 1 && cs.val_lo_neg[a] == 0 && cs.val_hi_neg[a] == 0 && cs.val_lo[a] == cs.val_hi[a]);
-                                let bc: u64 = match b_lit && b_di < 1024 {
-                                    true -> ir.insts[b_di].imm,
-                                    _ -> cs.val_lo[b]
-                                };
-                                let ac: u64 = match a_lit && a_di < 1024 {
-                                    true -> ir.insts[a_di].imm,
-                                    _ -> cs.val_lo[a]
-                                };
-                                let nb: |cint|::SmOpt = |cint|::sm_add_checked(acc, |cint|::SmInt { neg: 0, mag: bc });
-                                let na: |cint|::SmOpt = |cint|::sm_add_checked(acc, |cint|::SmInt { neg: 0, mag: ac });
-                                transition {
-                                    b_const && nb.ok -> walk(ir, cs, a, nb.val, depth + 1),
-                                    a_const && na.ok -> walk(ir, cs, b, na.val, depth + 1),
-                                    _ -> DecomposedOff { base: eff_v, off: acc }
-                                }
-                            },
-                            ins.op == |psi|::OP_SUB_TRAP && is_exact && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS -> {
-                                let a: u64 = ins.arg0;
-                                let b: u64 = ins.arg1;
-                                let b_di: u64 = ir.vals[b].def_inst;
-                                let b_lit: bool = b_di > 0 && b_di < 1024 && ir.insts[b_di].op == |psi|::OP_CONST_INT;
-                                let b_const: bool = b_lit || (cs.val_known[b] == 1 && cs.val_lo_neg[b] == 0 && cs.val_hi_neg[b] == 0 && cs.val_lo[b] == cs.val_hi[b]);
-                                let bc: u64 = match b_lit && b_di < 1024 {
-                                    true -> ir.insts[b_di].imm,
-                                    _ -> cs.val_lo[b]
-                                };
-                                let nb: |cint|::SmOpt = |cint|::sm_sub_checked(acc, |cint|::SmInt { neg: 0, mag: bc });
-                                transition b_const && nb.ok {
-                                    true -> walk(ir, cs, a, nb.val, depth + 1),
-                                    _ -> DecomposedOff { base: eff_v, off: acc }
-                                }
-                            },
+                            step.base > 0 -> walk(ir, cs, step.base, step.off, depth + 1),
                             ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> {
                                 let pid: u64 = ins.arg0;
                                 let p: |psi|::Place = ir.places[pid];
@@ -592,6 +619,66 @@ machine same_leaf_cs(
     let c2: u64 = canon_read_val(ir, cs, v2);
     same_leaf_source(ir, cs, v1, v2) || (c1 != v1 && same_leaf_source(ir, cs, c1, v2)) || (c2 != v2 && same_leaf_source(ir, cs, v1, c2)) || (c1 != v1
         && c2 != v2 && same_leaf_source(ir, cs, c1, c2)) || same_cast_cs(ir, cs, c1, c2)
+}
+
+// The optimizer may fold just one of two equivalent offsets. Follow
+// earlier definitions only, stopping at the first nonconstant base.
+machine closed_offset(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    value: u64,
+    carrier: u16,
+    before: u64,
+    acc: |cint|::SmInt
+) -> |cint|::SmOpt
+    terminates by before
+{
+    let definition: u64 = |psi|::defining_inst(ir, value, before);
+    transition definition > 0 && definition < before && definition < |psi|::MAX_INSTS {
+        true -> {
+            let term: |cint|::SmOpt = integer_term(ir, cs, value, before, carrier);
+            transition term.ok {
+                true -> |cint|::sm_add_checked(acc, term.val),
+                _ -> {
+                    let step: DecomposedOff = offset_step(ir, cs, definition, carrier, acc);
+                    transition step.base > 0 {
+                        true -> closed_offset(ir, cs, step.base, carrier, definition, step.off),
+                        _ -> |cint|::SmOpt { ok: false, .. }
+                    }
+                }
+            }
+        },
+        _ -> |cint|::SmOpt { ok: false, .. }
+    }
+}
+
+machine offset_operand(
+    op: u8
+) -> bool {
+    op == |psi|::OP_CONST_INT || op == |psi|::OP_ADD_TRAP || op == |psi|::OP_SUB_TRAP
+}
+
+machine same_integer_operand(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    a: u64,
+    b: u64
+) -> bool {
+    transition a > 0 && b > 0 && a < |psi|::MAX_VALS && b < |psi|::MAX_VALS && ir.vals[a].type_id == ir.vals[b].type_id && has_int_carrier(ir.vals[a].type_id) {
+        true -> {
+            let ty: u16 = ir.vals[a].type_id;
+            let zero: |cint|::SmInt = |cint|::SmInt { .. };
+            let left: |cint|::SmOpt = closed_offset(ir, cs, a, ty, |psi|::MAX_INSTS, zero);
+            transition left.ok {
+                true -> {
+                    let right: |cint|::SmOpt = closed_offset(ir, cs, b, ty, |psi|::MAX_INSTS, zero);
+                    right.ok && |cint|::sm_eq(left.val, right.val)
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
 }
 
 // Equal operand trees need the same carrier and arithmetic interpretation.
@@ -1892,8 +1979,9 @@ public machine same_leaf_source(
         transition {
             (left.op == |psi|::OP_READ || left.op == |psi|::OP_DEREF_READ) && (right.op == |psi|::OP_READ || right.op == |psi|::OP_DEREF_READ) ->
                 keyed && ((left.op == right.op && left.arg0 == right.arg0) || (left.op != right.op && left.type_id == right.type_id)),
+            left.op == |psi|::OP_CONST_INT && right.op == |psi|::OP_CONST_INT -> left.imm == right.imm && left.arg0 == right.arg0,
+            offset_operand(left.op) && offset_operand(right.op) -> same_integer_operand(ir, cs, a, b),
             left.op != right.op -> false,
-            left.op == |psi|::OP_CONST_INT -> left.imm == right.imm && left.arg0 == right.arg0,
             left.op == |psi|::OP_SLICE_LEN -> left.arg0 == right.arg0 && keyed,
             left.op == |psi|::OP_FIELD_READ || left.op == |psi|::OP_DEREF_FIELD_READ ->
                 left.arg0 == right.arg0 && left.arg1 == right.arg1 && left.imm == right.imm && left.type_id == right.type_id && (keyed || same_integer_value(
@@ -3153,34 +3241,12 @@ public machine record_cmp_cg(
     {
         let sa: u64 = val_place_or_field_slot(ir, a);
         let sb: u64 = val_place_or_field_slot(ir, b);
-        let da: u64 = ir.vals[a].def_inst;
-        let db: u64 = ir.vals[b].def_inst;
-        let a_ci: bool = da > 0 && da < 1024 && ir.insts[da].op == |psi|::OP_CONST_INT;
-        let b_ci: bool = db > 0 && db < 1024 && ir.insts[db].op == |psi|::OP_CONST_INT;
-        let ac: bool = a_ci || (cs.val_known[a] == 1 && cs.val_lo_neg[a] == cs.val_hi_neg[a] && cs.val_lo[a] == cs.val_hi[a]);
-        let bc: bool = b_ci || (cs.val_known[b] == 1 && cs.val_lo_neg[b] == cs.val_hi_neg[b] && cs.val_lo[b] == cs.val_hi[b]);
-        let la: |cint|::SmInt = match a_ci && da < 1024 {
-            true ->
-                |cint|::SmInt {
-                    neg: match ir.insts[da].arg0 != 0 {
-                        true -> 1,
-                        _ -> 0
-                    },
-                    mag: ir.insts[da].imm
-                },
-            _ -> |cint|::SmInt { neg: cs.val_lo_neg[a], mag: cs.val_lo[a] }
-        };
-        let lb: |cint|::SmInt = match b_ci && db < 1024 {
-            true ->
-                |cint|::SmInt {
-                    neg: match ir.insts[db].arg0 != 0 {
-                        true -> 1,
-                        _ -> 0
-                    },
-                    mag: ir.insts[db].imm
-                },
-            _ -> |cint|::SmInt { neg: cs.val_lo_neg[b], mag: cs.val_lo[b] }
-        };
+        let left: |cint|::SmOpt = integer_term(ir, cs, a, |psi|::MAX_INSTS, |psi|::TY_NONE);
+        let right: |cint|::SmOpt = integer_term(ir, cs, b, |psi|::MAX_INSTS, |psi|::TY_NONE);
+        let ac: bool = left.ok;
+        let bc: bool = right.ok;
+        let la: |cint|::SmInt = left.val;
+        let lb: |cint|::SmInt = right.val;
         let cmina: |cint|::SmInt = |cint|::carrier_min(ir.vals[a].type_id);
         let cmaxa: |cint|::SmInt = |cint|::carrier_max_sm(ir.vals[a].type_id);
         let cminb: |cint|::SmInt = |cint|::carrier_min(ir.vals[b].type_id);
