@@ -885,8 +885,9 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
         }
         return Ok((carried, dirty_slots));
     }
-    // The machines an application changed so far, sorted.
-    let mut changed: Vec<MachineId> = Vec::new();
+    // The machines an application changed so far, tracked as an O(1) dense bitset.
+    let mut changed: arena::IdSet<MachineId> = arena::IdSet::new();
+    let mut any_changed = false;
     let mut dirty_slots: Vec<usize> = initial_dirty.to_vec();
     let mut local_edits: Vec<(usize, TerminalMachine, bool)> = Vec::new();
     let mut ordinal = 0;
@@ -896,9 +897,9 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
         // directly in place without cloning `TerminalMachine`.
         while ordinal < count {
             let machine = &module.machines[ordinal];
-            let unchanged = |id: &MachineId| changed.binary_search(id).is_err();
+            let unchanged = |id: &MachineId| !changed.contains(*id);
             let usable = advance[ordinal].as_ref().is_some_and(|item| {
-                changed.is_empty()
+                !any_changed
                     || unchanged(&machine.id)
                         && reads(item).is_some_and(|read| read.iter().all(unchanged))
             });
@@ -921,7 +922,8 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
                     dirty_slots.push(slot);
                 }
                 ApplyOutcome::AffectsCallers => {
-                    insert_sorted_machine_id(&mut changed, id);
+                    changed.insert(id);
+                    any_changed = true;
                     dirty_slots.push(slot);
                 }
             }
@@ -945,10 +947,10 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
                 };
                 // A plan finds its own machine by identity too, so that
                 // identity counts among what it read.
-                let unchanged = |id: &MachineId| changed.binary_search(id).is_err();
+                let unchanged = |id: &MachineId| !changed.contains(*id);
                 let next = match advance[ordinal].take() {
                     Some(advance)
-                        if changed.is_empty()
+                        if !any_changed
                             || unchanged(&machine.id)
                                 && reads(&advance)
                                     .is_some_and(|read| read.iter().all(unchanged)) =>
@@ -981,24 +983,12 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
         if let Some((slot, applied)) = edit {
             let id = applied.id;
             module.machines[slot] = applied;
-            insert_sorted_machine_id(&mut changed, id);
+            changed.insert(id);
+            any_changed = true;
             dirty_slots.push(slot);
         }
     }
     Ok((carried, dirty_slots))
-}
-
-fn insert_sorted_machine_id(changed: &mut Vec<MachineId>, id: MachineId) {
-    match changed.last() {
-        None => changed.push(id),
-        Some(&last) if id > last => changed.push(id),
-        Some(&last) if id == last => {}
-        Some(_) => {
-            if let Err(position) = changed.binary_search(&id) {
-                changed.insert(position, id);
-            }
-        }
-    }
 }
 
 /// How every caller reports an ownership walk that refused: the construct the
@@ -1183,20 +1173,29 @@ mod outcome_tests {
     }
 
     #[test]
-    fn insert_sorted_machine_id_handles_monotonic_duplicates_and_out_of_order() {
-        let mut changed = Vec::new();
+    fn changed_machine_id_set_tracks_monotonic_duplicates_and_out_of_order() {
+        let mut changed: arena::IdSet<MachineId> = arena::IdSet::new();
         let m1 = MachineId::new(1).unwrap();
         let m2 = MachineId::new(2).unwrap();
         let m3 = MachineId::new(3).unwrap();
         let m5 = MachineId::new(5).unwrap();
+        let m65 = MachineId::new(65).unwrap();
+        let m130 = MachineId::new(130).unwrap();
 
-        insert_sorted_machine_id(&mut changed, m2);
-        insert_sorted_machine_id(&mut changed, m5);
-        insert_sorted_machine_id(&mut changed, m5);
-        insert_sorted_machine_id(&mut changed, m1);
-        insert_sorted_machine_id(&mut changed, m3);
-        insert_sorted_machine_id(&mut changed, m2);
+        changed.insert(m2);
+        changed.insert(m5);
+        changed.insert(m5);
+        changed.insert(m1);
+        changed.insert(m130);
+        changed.insert(m3);
+        changed.insert(m65);
+        changed.insert(m2);
 
-        assert_eq!(changed, vec![m1, m2, m3, m5]);
+        for id in [m1, m2, m3, m5, m65, m130] {
+            assert!(changed.contains(id));
+        }
+        assert!(!changed.contains(MachineId::new(4).unwrap()));
+        assert!(!changed.contains(MachineId::new(64).unwrap()));
+        assert!(!changed.contains(MachineId::new(129).unwrap()));
     }
 }
