@@ -137,144 +137,144 @@ public data MaskedCfg {
     edges: [MaskedCfgEdge; 512];
 }
 
-// Universal (`forall`) masked-subgraph acyclicity check over a finite CFG.
-// Returns `true` iff deleting all `must_unmask` and proved `consumed_wake_edge`
-// edges leaves the reachable subgraph acyclic.
+// Both graphs admit 256 nodes and 512 edges. Heads and links are one-based
+// edge handles, so an empty row is zero even when edge zero is present.
+data SuccessorLink [copy] {
+    target: u8;
+    next: u16;
+}
+
+data CycleGraph {
+    first: [u16; 256];
+    links: [SuccessorLink; 512];
+}
+
+machine link_successor(
+    graph: @mutable CycleGraph,
+    handle: u64,
+    source: u64,
+    target: u64
+)
+    requires handle > 0, handle <= 512, source < 256, target < 256
+    reaches none
+{
+    graph.links[handle - 1] = SuccessorLink { target: target as u8, next: graph.first[source] };
+    graph.first[source] = handle as u16;
+}
+
+// Consume each row in place. The parent of a child resumes at its next
+// pending edge. Each step consumes one edge or completes one node.
+machine successors_are_acyclic(
+    graph: @mutable CycleGraph,
+    node_count: u64,
+    edge_count: u64
+) -> bool
+    requires node_count <= 256, edge_count <= 512
+    reaches none
+{
+    mutable color: [u8; 256];
+    mutable parent: [u8; 256];
+    roots(graph, @mutable color, @mutable parent, node_count, 0, node_count + edge_count)
+
+    machine roots(
+        graph: @mutable CycleGraph,
+        color: @mutable [u8; 256],
+        parent: @mutable [u8; 256],
+        count: u64,
+        root: u64,
+        budget: u64
+    ) -> bool
+        requires count <= 256, root <= count
+        reaches none
+        terminates by count - root
+    {
+        transition {
+            root == count -> true,
+            graph.first[root] == 0 -> roots(graph, color, parent, count, root + 1, budget),
+            _ -> {
+                color[root] = 1;
+                parent[root] = root as u8;
+                transition visit(graph, color, parent, root, budget) {
+                    true -> roots(graph, color, parent, count, root + 1, budget),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine visit(
+        graph: @mutable CycleGraph,
+        color: @mutable [u8; 256],
+        parent: @mutable [u8; 256],
+        source: u64,
+        remaining: u64
+    ) -> bool
+        requires source < 256
+        reaches none
+        terminates by remaining
+    {
+        let handle: u64 = graph.first[source] as u64;
+        transition {
+            remaining == 0 || handle > 512 -> false,
+            handle == 0 -> {
+                color[source] = 2;
+                let previous: u64 = parent[source] as u64;
+                transition previous == source {
+                    true -> true,
+                    _ -> visit(graph, color, parent, previous, remaining - 1)
+                }
+            },
+            _ -> {
+                let link: SuccessorLink = graph.links[handle - 1];
+                graph.first[source] = link.next;
+                let target: u64 = link.target as u64;
+                transition color[target] {
+                    1 -> false,
+                    2 -> visit(graph, color, parent, source, remaining - 1),
+                    _ -> {
+                        color[target] = 1;
+                        parent[target] = source as u8;
+                        visit(graph, color, parent, target, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Only reachable arms that can stay masked participate in the cycle check.
 public machine masked_subgraph_is_acyclic(
     cfg: @MaskedCfg
 ) -> bool
     requires cfg.node_count <= 256, cfg.edge_count <= 512
     reaches none
 {
-    mutable color: [u8; 256];
-    mutable stack_node: [u64; 256];
-    mutable stack_edge: [u64; 256];
-    scan_roots(cfg, @mutable color, @mutable stack_node, @mutable stack_edge, 0)
+    mutable graph: CycleGraph;
+    collect_masked(cfg, @mutable graph, cfg.edge_count);
+    successors_are_acyclic(@mutable graph, cfg.node_count, cfg.edge_count)
 
-    machine count_unvisited(
-        color: @mutable [u8; 256],
-        node_count: u64,
-        i: u64,
-        acc: u64
-    ) -> u64
-        requires node_count <= 256, i <= node_count, acc <= i
-        ensures result <= node_count
-        reaches none
-        terminates by node_count - i
-    {
-        transition {
-            i >= node_count -> acc,
-            color[i] == 0 -> count_unvisited(color, node_count, i + 1, acc + 1),
-            _ -> count_unvisited(color, node_count, i + 1, acc)
-        }
-    }
-
-    machine scan_roots(
+    machine collect_masked(
         cfg: @MaskedCfg,
-        color: @mutable [u8; 256],
-        stack_node: @mutable [u64; 256],
-        stack_edge: @mutable [u64; 256],
-        start: u64
-    ) -> bool
-        requires cfg.node_count <= 256, cfg.edge_count <= 512, start <= 256
+        graph: @mutable CycleGraph,
+        remaining: u64
+    )
+        requires cfg.node_count <= 256, remaining <= 512
         reaches none
-        terminates by 256u64 - start
+        terminates by remaining
     {
-        transition {
-            start >= cfg.node_count -> true,
-            !cfg.reachable[start] || color[start] != 0 -> scan_roots(cfg, color, stack_node, stack_edge, start + 1),
-            _ -> {
-                color[start] = 1;
-                stack_node[0] = start;
-                stack_edge[0] = 0;
-                let rem_unvisited: u64 = count_unvisited(color, cfg.node_count, 0, 0);
-                match dfs(cfg, color, stack_node, stack_edge, 1, rem_unvisited, cfg.edge_count) {
-                    true -> scan_roots(cfg, color, stack_node, stack_edge, start + 1),
-                    false -> false
-                }
-            }
-        }
-    }
-
-    // 3-color DFS on <= 256 nodes and <= 512 edges: each step either pops a
-    // finished node, consumes one remaining edge on the stack, or discovers an
-    // unvisited node (adding at most 512 edges + 1 depth while dropping 513).
-    machine dfs(
-        cfg: @MaskedCfg,
-        color: @mutable [u8; 256],
-        stack_node: @mutable [u64; 256],
-        stack_edge: @mutable [u64; 256],
-        depth: u64,
-        rem_unvisited: u64,
-        rem_stack_edges: u64
-    ) -> bool
-        requires cfg.node_count <= 256, cfg.edge_count <= 512, depth <= 256, rem_unvisited <= 256, rem_stack_edges <= 131072
-        reaches none
-        terminates by 513u64 * rem_unvisited + rem_stack_edges + depth
-    {
-        transition {
-            depth == 0 -> true,
-            _ -> {
-                let top: u64 = depth - 1;
-                let u: u64 = stack_node[top];
-                let ei: u64 = stack_edge[top];
-                match ei >= cfg.edge_count {
+        transition remaining > 0 {
+            true -> {
+                let edge: MaskedCfgEdge = cfg.edges[remaining - 1];
+                match edge.from < cfg.node_count && edge.to < cfg.node_count && cfg.reachable[edge.from] && cfg.reachable[edge.to] && !edge.must_unmask
+                        && !edge.consumed_wake_edge {
                     true -> {
-                        match u < 256 {
-                            true -> {
-                                color[u] = 2;
-                            },
-                            _ -> {
-                            }
-                        };
-                        dfs(cfg, color, stack_node, stack_edge, depth - 1, rem_unvisited, rem_stack_edges)
+                        link_successor(graph, remaining, edge.from, edge.to);
                     },
-                    false ->
-                        match rem_stack_edges == 0 {
-                            true -> false,
-                            false -> {
-                                stack_edge[top] = ei + 1;
-                                let e: MaskedCfgEdge = cfg.edges[ei];
-                                let active: bool = e.from == u && e.to < cfg.node_count && cfg.reachable[e.to] && !e.must_unmask && !e.consumed_wake_edge;
-                                match active {
-                                    false -> dfs(cfg, color, stack_node, stack_edge, depth, rem_unvisited, rem_stack_edges - 1),
-                                    true -> {
-                                        let v: u64 = e.to;
-                                        match v >= 256 {
-                                            true -> false,
-                                            false ->
-                                                match color[v] == 1 {
-                                                    true -> false,
-                                                    false ->
-                                                        match color[v] == 2 {
-                                                            true -> dfs(cfg, color, stack_node, stack_edge, depth, rem_unvisited, rem_stack_edges - 1),
-                                                            false ->
-                                                                match depth < 256 && rem_unvisited > 0 && rem_stack_edges - 1 <= 131072 - cfg.edge_count {
-                                                                    false -> false,
-                                                                    true -> {
-                                                                        let next_depth: u64 = depth + 1;
-                                                                        let next_unvisited: u64 = rem_unvisited - 1;
-                                                                        let next_edges: u64 = (rem_stack_edges - 1) + cfg.edge_count;
-                                                                        match 513u64 * next_unvisited + next_edges + next_depth < 513u64 * rem_unvisited + rem_stack_edges + depth {
-                                                                            false -> false,
-                                                                            true -> {
-                                                                                color[v] = 1;
-                                                                                stack_node[depth] = v;
-                                                                                stack_edge[depth] = 0;
-                                                                                dfs(cfg, color, stack_node, stack_edge, next_depth, next_unvisited, next_edges)
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                }
-            }
+                    _ -> {}
+                };
+                collect_masked(cfg, graph, remaining - 1)
+            },
+            _ -> {}
         }
     }
 }
@@ -290,67 +290,38 @@ public data LockGraph {
     edges: [LockEdge; 512];
 }
 
-// Universal lock-order and preemption acyclicity check over a finite dense
-// lock-node table. Rejects self-loops (`before == after`) and multi-node cycles.
+// All lock nodes participate. Reject self-acquisition before traversing.
 public machine lock_order_is_acyclic(
-    g: @LockGraph
+    locks: @LockGraph
 ) -> bool
-    requires g.node_count <= 256, g.edge_count <= 512
+    requires locks.node_count <= 256, locks.edge_count <= 512
     reaches none
 {
-    mutable cfg: MaskedCfg;
-    cfg.node_count = g.node_count;
-    cfg.edge_count = g.edge_count;
-    mark_reachable(@mutable cfg, 0);
-    transition copy_edges(g, @mutable cfg, 0) {
-        false -> false,
-        true -> masked_subgraph_is_acyclic(@cfg)
-    }
+    mutable graph: CycleGraph;
+    collect_locks(locks, @mutable graph, locks.edge_count)
 
-    machine mark_reachable(
-        cfg: @mutable MaskedCfg,
-        i: u64
-    )
-        requires cfg.node_count <= 256, i <= 256
-        reaches none
-        terminates by 256u64 - i
-    {
-        transition i >= cfg.node_count {
-            true -> {
-            },
-            false -> {
-                cfg.reachable[i] = true;
-                mark_reachable(cfg, i + 1)
-            }
-        }
-    }
-
-    machine copy_edges(
-        g: @LockGraph,
-        cfg: @mutable MaskedCfg,
-        i: u64
+    machine collect_locks(
+        locks: @LockGraph,
+        graph: @mutable CycleGraph,
+        remaining: u64
     ) -> bool
-        requires g.node_count <= 256, g.edge_count <= 512, cfg.edge_count <= 512, i <= 512
+        requires locks.node_count <= 256, locks.edge_count <= 512, remaining <= 512
         reaches none
-        terminates by 512u64 - i
+        terminates by remaining
     {
-        transition i >= g.edge_count {
-            true -> true,
-            false -> {
-                let e: LockEdge = g.edges[i];
-                match e.before == e.after {
-                    true -> false,
-                    false -> {
-                        cfg.edges[i] = MaskedCfgEdge {
-                            from: e.before,
-                            to: e.after,
-                            must_unmask: false,
-                            consumed_wake_edge: false
-                        };
-                        copy_edges(g, cfg, i + 1)
-                    }
+        transition remaining > 0 {
+            true -> {
+                let edge: LockEdge = locks.edges[remaining - 1];
+                transition {
+                    edge.before == edge.after -> false,
+                    edge.before < locks.node_count && edge.after < locks.node_count -> {
+                        link_successor(graph, remaining, edge.before, edge.after);
+                        collect_locks(locks, graph, remaining - 1)
+                    },
+                    _ -> collect_locks(locks, graph, remaining - 1)
                 }
-            }
+            },
+            _ -> successors_are_acyclic(graph, locks.node_count, locks.edge_count)
         }
     }
 }
@@ -512,13 +483,11 @@ public machine wait_system_is_discharged(
         terminates by 64u64 - round
     {
         transition round >= sys.participant_count {
-            true -> {
-            },
+            true -> {},
             false ->
                 match step_participants(sys, unblocked, 0, false) {
                     true -> fixpoint(sys, unblocked, round + 1),
-                    false -> {
-                    }
+                    false -> {}
                 }
         }
     }

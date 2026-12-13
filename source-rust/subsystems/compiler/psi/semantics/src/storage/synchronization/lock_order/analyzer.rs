@@ -467,10 +467,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 {
                     loop_headers[target] = true;
                 }
-                successors.push(MaskedCfgEdge {
-                    target,
-                    ..Default::default()
-                });
+                successors.push(MaskedCfgEdge::new(target));
             }
             successor_ranges[source] = start..successors.len();
         }
@@ -1635,7 +1632,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             }
                             (&cleaned_held, &cleaned_stores, cleaned_mask)
                         };
-                        let Some(successor) = masked_edge.target else {
+                        let Some(successor) = masked_edge.target() else {
                             continue;
                         };
                         let incoming = (b_idx, arm);
@@ -1737,8 +1734,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 }
                             }
                         };
-                        masked_edge.must_unmask = saw_must_unmasked;
-                        masked_edge.consumed_wake = None;
+                        let mut consumed_wake = None;
                         if let Terminator::StructuralCase { source, cases, .. } = &block.terminator
                             && let Some(case_edge) = cases.get(arm)
                             && let Some(preds) = place_returned_case_preds.get(source)
@@ -1761,11 +1757,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                             index
                                         });
                                     if multi_arm {
-                                        masked_edge.consumed_wake = Some(predicate_index);
+                                        consumed_wake = Some(predicate_index);
                                     }
                                 }
                             }
                         }
+                        masked_edge.classify(saw_must_unmasked, consumed_wake);
                         let crash_changed = may_have_crashed && !block_may_have_crashed[successor];
                         if crash_changed {
                             block_may_have_crashed[successor] = true;
@@ -2129,7 +2126,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 seen[wait_block] = true;
                 while let Some(source) = stack.pop() {
                     for edge in &successors[successor_ranges[source].clone()] {
-                        if let Some(target) = edge.target
+                        if let Some(target) = edge.target()
                             && !seen[target]
                         {
                             seen[target] = true;
