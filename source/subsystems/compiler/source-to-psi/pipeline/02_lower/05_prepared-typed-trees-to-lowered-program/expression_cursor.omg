@@ -260,7 +260,7 @@ machine fixed_byte_comparison(
             true -> ir.insts[definition].arg0,
             _ -> value
         };
-        let place: u64 = slice_place_from_val(ir, source);
+        let place: u64 = |llfp|::slice_place_from_val(ir, source);
         place > 0 && place < |psi|::MAX_PLACES && ir.places[place].elem_type == |psi|::TY_U8 && ir.places[place].mutable_flag == 0
     }
     machine compare_view(
@@ -381,45 +381,6 @@ machine fixed_byte_comparison(
                     _ -> 0
                 }
             },
-            _ -> 0
-        }
-    }
-}
-
-public machine slice_place_from_val(
-    ir: @|psi|::TerminalMachine,
-    vid: u64
-) -> u64
-    terminates?
-{
-    transition vid > 0 && vid < |psi|::MAX_VALS {
-        true -> lookup_def(ir, vid),
-        _ -> 0
-    }
-    machine lookup_def(
-        ir: @|psi|::TerminalMachine,
-        vid: u64
-    ) -> u64
-        requires vid < |psi|::MAX_VALS
-        terminates?
-    {
-        let di: u64 = ir.vals[vid].def_inst;
-        transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
-            true -> extract(ir, di),
-            _ -> 0
-        }
-    }
-    machine extract(
-        ir: @|psi|::TerminalMachine,
-        di: u64
-    ) -> u64
-        requires di < |psi|::MAX_INSTS
-        terminates?
-    {
-        let op: u8 = ir.insts[di].op;
-        match {
-            op == |psi|::OP_READ || op == |psi|::OP_MOVE -> ir.insts[di].arg0,
-            op == |psi|::OP_MAKE_SLICE || op == |psi|::OP_MAKE_SUBSLICE -> ir.insts[di].arg1,
             _ -> 0
         }
     }

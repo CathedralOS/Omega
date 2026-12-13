@@ -1827,6 +1827,7 @@ public machine materialize_stream_stubs_for_file_ex(
             true -> finalize_stub_mach_rets(pool, src, prog, sidx, cur_fid, orig_decls + 1),
             _ -> {}
         };
+        resolve_element_types(pool, src, prog, sidx, cur_fid, 1);
         match orig_members < |arena|::MAX_MEMBERS {
             true -> finalize_stub_fields(pool, src, prog, sidx, cur_fid, orig_members + 1, @bloom),
             _ -> {}
@@ -1924,6 +1925,44 @@ public machine materialize_stream_stubs_for_file_ex(
                     },
                 _ -> false
             }
+        }
+    }
+
+    // A stream parameter carries a symbol, never another file's arena ID.
+    // Resolve in the declaring scope before lowering examines call arguments.
+    machine resolve_element_types(
+        pool: @|pl_pool|::ProjectPool,
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        current: u64,
+        id: u64
+    )
+        terminates?
+    {
+        transition id <= prog.param_count && id < |arena|::MAX_PARAMS {
+            true -> {
+                let parameter: |ptab|::Param = prog.params[id];
+                let slot: u64 = parameter.stream_slot as u64;
+                match parameter.pending_element && slot < sidx.param_ty_count && slot < |ptab|::MAX_STREAM_PARAMS {
+                    true -> {
+                        let summary: |ptab|::StreamParameter = sidx.parameters[slot];
+                        let target: u64 = resolve_record_file(pool, src, prog, current, summary.record_target, true);
+                        let data_id: u64 = find_or_mat_data_by_hash_for_file(src, prog, sidx, current, target, summary.element_name, true);
+                        match data_id > 0 && data_id < |arena|::MAX_DECLS {
+                            true -> {
+                                prog.params[id].elem_type = ((|psi|::TY_DATA_BASE as u64) + data_id) as u16;
+                                prog.params[id].pending_element = false;
+                                prog.params[id].stream_slot = 0;
+                            },
+                            _ -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                resolve_element_types(pool, src, prog, sidx, current, id + 1)
+            },
+            _ -> {}
         }
     }
 

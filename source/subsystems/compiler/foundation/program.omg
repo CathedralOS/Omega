@@ -1928,6 +1928,8 @@ public machine restore_stream_parameters(
             remaining > 0 && first < |ptab|::MAX_PARAMS && start < |ptab|::MAX_STREAM_PARAMS -> {
                 let parameter: |ptab|::StreamParameter = declarations.parameters[start];
                 program.params[first] = |ptab|::Param {
+                    pending_element: parameter.element_name != 0,
+                    stream_slot: start as u16,
                     elem_type: parameter.elem_type,
                     type_id: parameter.type_id,
                     lifetime_id: 0,
@@ -2857,7 +2859,7 @@ public machine stream_decl_record_batch(
             let boundary_op: bool = operation.is_boundary != 0;
             let start: u64 = sidx.param_ty_count;
             let recorded: u64 = match sd.param_count > 0 {
-                true -> record_mach_params(src, prog, sd.first_param, sd.param_count, sidx, sd.contract_count > 0) as u64,
+                true -> record_mach_params(src, prog, sd, pkg_id, fhash, sidx) as u64,
                 _ -> sd.param_count
             };
             let first_contract: u64 = sidx.contract_count;
@@ -2975,11 +2977,13 @@ public machine stream_decl_record_batch(
     machine record_mach_params(
         src: @[u8],
         program: @|pops|::ProgramArena,
-        first: u64,
-        count: u64,
-        declarations: @mutable |pops|::StreamDeclIndex,
-        keep_names: bool
+        owner: |ptab|::Decl,
+        pkg: u16,
+        file: u32,
+        declarations: @mutable |pops|::StreamDeclIndex
     ) -> u16 {
+        let first: u64 = owner.first_param;
+        let count: u64 = owner.param_count;
         let start: u64 = declarations.param_ty_count;
         transition first > 0 && first < |ptab|::MAX_PARAMS && count < |ptab|::MAX_PARAMS && program.param_count < |ptab|::MAX_PARAMS && first + count <= program.param_count + 1
                 && start <= |ptab|::MAX_STREAM_PARAMS && start + count <= |ptab|::MAX_STREAM_PARAMS && copy_parameters(
@@ -2989,7 +2993,9 @@ public machine stream_decl_record_batch(
                 declarations,
                 start,
                 count,
-                keep_names
+                owner,
+                pkg,
+                file
             ) {
             true -> {
                 declarations.param_ty_count = start + count;
@@ -3000,6 +3006,37 @@ public machine stream_decl_record_batch(
                 0
             }
         }
+        machine named_element(
+            src: @[u8],
+            program: @|pops|::ProgramArena,
+            owner: |ptab|::Decl,
+            pkg: u16,
+            file: u32,
+            shape: |ptab|::StreamType
+        ) -> |ptab|::CanonModQual {
+            let start: u64 = shape.element_start;
+            let len: u64 = shape.element_length;
+            transition shape.elem_type == 0 && len > 0 && start < src.length && len <= src.length - start {
+                true -> {
+                    let end: u64 = start + len;
+                    let qualified: |ptab|::CanonModQual = canon_try_mod_qual(src, program, owner.file_id, pkg, start, end);
+                    transition {
+                        qualified.resolved && qualified.next_i == end -> qualified,
+                        owner.gparam_count == 0 && |ptab|::canon_is_id_start_b(src[start]) && |pops|::canon_scan_id_end(src, start, end) == end ->
+                            |ptab|::CanonModQual {
+                                resolved: true,
+                                name_s: start,
+                                name_l: len,
+                                tgt_pkg: pkg,
+                                tgt_fhash: file,
+                                ..
+                            },
+                        _ -> |ptab|::CanonModQual { .. }
+                    }
+                },
+                _ -> |ptab|::CanonModQual { .. }
+            }
+        }
         machine copy_parameters(
             src: @[u8],
             program: @|pops|::ProgramArena,
@@ -3007,7 +3044,9 @@ public machine stream_decl_record_batch(
             declarations: @mutable |pops|::StreamDeclIndex,
             start: u64,
             remaining: u64,
-            keep_names: bool
+            owner: |ptab|::Decl,
+            pkg: u16,
+            file: u32
         ) -> bool
             terminates by remaining
         {
@@ -3015,10 +3054,17 @@ public machine stream_decl_record_batch(
                 remaining == 0 -> true,
                 remaining > 0 && first < |ptab|::MAX_PARAMS && start < |ptab|::MAX_STREAM_PARAMS -> {
                     let parameter: |ptab|::Param = program.params[first];
-                    let shape: |ptab|::StreamType = match parameter.type_id > 0 && parameter.type_id < |ptab|::STREAM_NOMINAL {
-                        true -> |ptab|::StreamType { type_id: parameter.type_id, elem_type: parameter.elem_type },
+                    let shape: |ptab|::StreamType = match parameter.type_id > 0 && parameter.type_id < |ptab|::STREAM_NOMINAL && parameter.type_id != 10
+                            && parameter.type_id != |ptab|::STREAM_MUTABLE_SLICE {
+                        true -> |ptab|::StreamType {
+                                type_id: parameter.type_id,
+                                elem_type: parameter.elem_type,
+                                ..
+                            },
                         _ -> |ptab|::resolve_stream_type(src, parameter.type_start, parameter.type_len)
                     };
+                    let element: |ptab|::CanonModQual = named_element(src, program, owner, pkg, file, shape);
+                    let keep_names: bool = owner.contract_count > 0;
                     let name_start: u64 = match keep_names {
                         true -> parameter.name_start,
                         _ -> 0
@@ -3030,6 +3076,11 @@ public machine stream_decl_record_batch(
                     transition name_start <= 4294967295 && name_len <= 4294967295 {
                         true -> {
                             declarations.parameters[start] = |ptab|::StreamParameter {
+                                element_name: match element.resolved {
+                                    true -> |ptab|::fnv1a_span(src, element.name_s, element.name_l),
+                                    _ -> 0
+                                },
+                                record_target: ((element.tgt_pkg as u64) << 32) | (element.tgt_fhash as u64),
                                 elem_type: shape.elem_type,
                                 type_id: match shape.type_id == 0 && parameter.type_len > 0 {
                                     true -> |ptab|::STREAM_NOMINAL,
@@ -3039,7 +3090,7 @@ public machine stream_decl_record_batch(
                                 name_len: name_len as u32,
                                 flags: program.param_flags[first]
                             };
-                            copy_parameters(src, program, first + 1, declarations, start + 1, remaining - 1, keep_names)
+                            copy_parameters(src, program, first + 1, declarations, start + 1, remaining - 1, owner, pkg, file)
                         },
                         _ -> false
                     }
@@ -3325,15 +3376,7 @@ public machine stream_decl_record_batch(
                             true -> record_trait_ops(src, prog, d.first_member, d.member_count, pkg_id, fhash, @t_gps, t_gcnt, is_gen_trait, sidx),
                             _ ->
                                 match is_mach {
-                                    true ->
-                                        record_mach_params(
-                                            src,
-                                            prog,
-                                            d.first_param,
-                                            d.param_count,
-                                            sidx,
-                                            d.kind == |ptab|::DECL_MACHINE && d.contract_count > 0
-                                        ),
+                                    true -> record_mach_params(src, prog, d, pkg_id, fhash, sidx),
                                     _ -> 0
                                 }
                         }
