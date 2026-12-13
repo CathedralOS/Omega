@@ -1444,3 +1444,181 @@ public machine test_named_entry_bucket_index_lookup_and_collisions()
     assert_true(|equality_core|::find_declaration_entry_indexed(@entries[..], 3u64, @buckets[..], @hashes[..], key2, hash2) == 2u64);
     assert_true(|equality_core|::find_declaration_entry_indexed(@entries[..], 3u64, @buckets[..], @hashes[..], missing_key, colliding_hash) == |equality_core|::NO_INDEX);
 }
+
+machine insert_reverse_record_decls_step(
+    remaining: u64,
+    base_record_id: u64,
+    table: @mutable |equality_core|::RecordDeclarationTableState,
+    entries: @mutable [|equality_core|::RecordDeclarationEntry],
+    slots: @mutable [u64]
+) -> bool
+    requires base_record_id <= 500u64
+    requires remaining <= 100u64
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> true,
+        false -> {
+            let record_id: u64 = base_record_id + remaining;
+            let ok: bool = |equality_core|::record_declaration_insert(table, entries, slots, record_id, record_id * 10u64);
+            match ok {
+                false -> false,
+                true -> insert_reverse_record_decls_step(remaining - 1u64, base_record_id, table, entries, slots)
+            }
+        }
+    }
+}
+
+machine verify_record_decls_step(
+    cursor: u64,
+    limit: u64,
+    table: |equality_core|::RecordDeclarationTableState,
+    entries: @[|equality_core|::RecordDeclarationEntry],
+    slots: @[u64]
+) -> bool
+    requires cursor <= limit
+    requires limit <= 500u64
+    terminates by limit - cursor
+{
+    transition cursor == limit {
+        true -> true,
+        false -> {
+            let record_id: u64 = cursor + 1u64;
+            let expected: u64 = match record_id == 5u64 {
+                true -> 555u64,
+                false ->
+                    match record_id == 20u64 {
+                        true -> 2020u64,
+                        false -> record_id * 10u64
+                    }
+            };
+            let hit: |equality_core|::RecordDeclarationLookup = |equality_core|::record_declaration_lookup(table, entries, slots, record_id);
+            match hit.found && hit.declaration_handle == expected {
+                false -> false,
+                true -> verify_record_decls_step(record_id, limit, table, entries, slots)
+            }
+        }
+    }
+}
+
+public machine test_record_declaration_table_inline_overwrite_and_spill()
+    satisfies DeclarationsAndSearchTests::run
+    crashes? Trap
+{
+    let zero_entry: |equality_core|::RecordDeclarationEntry = |equality_core|::RecordDeclarationEntry { record_id: 0u64, declaration_handle: 0u64 };
+    mutable entries: [|equality_core|::RecordDeclarationEntry; 24] = [
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry,
+        zero_entry
+    ];
+    let e: u64 = |equality_core|::RECORD_DECL_EMPTY_SLOT;
+    mutable slots: [u64; 64] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+    mutable table: |equality_core|::RecordDeclarationTableState = |equality_core|::new_record_declaration_table_state();
+
+    // First 16 records stay inline, and overwriting record 5 updates in place.
+    assert_true(insert_reverse_record_decls_step(16u64, 0u64, @mutable table, @mutable entries[..], @mutable slots[..]));
+    assert_true(!table.using_open_slots && table.entry_count == 16u64);
+    assert_true(|equality_core|::record_declaration_insert(@mutable table, @mutable entries[..], @mutable slots[..], 5u64, 555u64));
+    assert_true(table.entry_count == 16u64);
+
+    // Records 17..24 spill into open-addressed slots, and overwriting record 20 updates in place.
+    assert_true(insert_reverse_record_decls_step(8u64, 16u64, @mutable table, @mutable entries[..], @mutable slots[..]));
+    assert_true(table.using_open_slots && table.entry_count == 24u64);
+    assert_true(|equality_core|::record_declaration_insert(@mutable table, @mutable entries[..], @mutable slots[..], 20u64, 2020u64));
+    assert_true(table.entry_count == 24u64);
+
+    let snap: |equality_core|::RecordDeclarationTableState = |equality_core|::RecordDeclarationTableState {
+        entry_count: table.entry_count,
+        using_open_slots: table.using_open_slots
+    };
+    assert_true(verify_record_decls_step(0u64, 24u64, snap, @entries[..], @slots[..]));
+
+    let missing: |equality_core|::RecordDeclarationLookup = |equality_core|::record_declaration_lookup(snap, @entries[..], @slots[..], 999u64);
+    assert_true(!missing.found);
+}
