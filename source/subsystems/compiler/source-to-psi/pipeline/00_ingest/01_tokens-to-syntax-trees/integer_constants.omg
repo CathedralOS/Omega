@@ -163,6 +163,7 @@ public data Evaluation {
     infer: bool;
     owner: u64;
     requires_binding: bool;
+    sole_import: bool;
     operators: [u8; 32];
     type_start: u64;
     type_length: u64;
@@ -490,6 +491,7 @@ public machine named_operand(
 machine record_declaration(
     src: @[u8],
     d: |ptab|::Decl,
+    evaluated: bool,
     vn: u64,
     state: @mutable Evaluation
 )
@@ -499,7 +501,7 @@ machine record_declaration(
         true -> d.byte_size as u16,
         _ -> |ptab|::resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len)
     };
-    state.exact = state.exact && d.alias_type_len == 0 && (d.flags & |ptab|::FLAG_CONST_NEGATIVE) == 0;
+    state.exact = state.exact && (d.alias_type_len == 0 || evaluated) && (d.flags & |ptab|::FLAG_CONST_NEGATIVE) == 0;
     match state.infer {
         true -> {
             state.types[vn] = OperandType { start: d.ret_type_start, length: d.ret_type_len, carrier: ty };
@@ -583,6 +585,7 @@ public machine evaluate(
                         true -> {
                             let cid: u64 = operand.declaration;
                             state.requires_binding = state.requires_binding || qualifier != 0;
+                            state.sole_import = qualifier != 0 && vn == 0 && on == 0 && name + 1 == end_i;
                             transition {
                                 cid == 0 -> unresolved_operand(state, name, qualifier, vn, on),
                                 cid < |arena|::MAX_DECLS && (prog.decls[cid].flags & |ptab|::FLAG_CONST_DEFERRED) != 0 -> {
@@ -590,7 +593,7 @@ public machine evaluate(
                                     unresolved_operand(state, name, qualifier, vn, on)
                                 },
                                 cid < |arena|::MAX_DECLS && !|ptab|::pending_boolean(src, prog.decls[cid]) -> {
-                                    record_declaration(src, prog.decls[cid], vn, state);
+                                    record_declaration(src, prog.decls[cid], (prog.const_eval.eval_flags[cid] & |ptab|::CONSTF_EVALUATED) != 0, vn, state);
                                     // Advance by the parsed token width. The name
                                     // position is retained for deferred binding.
                                     transition {

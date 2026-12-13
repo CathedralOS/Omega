@@ -1111,7 +1111,7 @@ public machine bind_unsigned_exports(
         _ -> {
             let d: |ptab|::Decl = prog.decls[did];
             transition {
-                d.kind == |arena|::DECL_CONST && d.alias_type_len >= 6 && d.ret_type_len > 0 && !bind_one(src, prog, did, d) ->
+                d.kind == |arena|::DECL_CONST && did > 0 && d.alias_type_len > 0 && d.ret_type_len > 0 && !bind_one(src, prog, did, d) ->
                     |arena|::fail_program_kind(prog, |ptab|::CHK_CONST_NOT_MATERIALIZABLE, d.alias_type_start),
                 _ -> bind_unsigned_exports(src, prog, did + 1)
             }
@@ -1124,62 +1124,38 @@ public machine bind_unsigned_exports(
         did: u64,
         d: |ptab|::Decl
     ) -> bool
-        requires did < |arena|::MAX_DECLS
+        requires did > 0, did < |arena|::MAX_DECLS
     {
-        let name: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, d.alias_type_start, d.alias_type_len);
+        let start: u64 = d.alias_type_start;
+        let length: u64 = d.alias_type_len;
+        let pending: bool = (d.flags & |ptab|::FLAG_CONST_DEFERRED) != 0;
         transition {
-            !name.is_qual || !identifier(src, name.alias_s, name.alias_l) || !identifier(src, name.name_s, name.name_l) -> true,
+            length == 0 || start >= src.length || length > src.length - start -> !pending,
+            !pending && src[start] != 124 -> true,
             _ -> {
-                let expected: |integers|::Evaluation = |integers|::begin(src, d.ret_type_start, d.ret_type_len);
-                let target: u64 = |arena|::lookup_qualified_decl_in_file(
-                    src,
-                    prog,
-                    d.file_id,
-                    name.alias_s,
-                    name.alias_l,
-                    name.name_s,
-                    name.name_l,
-                    |arena|::DECL_CONST
-                );
-                transition {
-                    expected.limit == 0 -> true,
-                    target == 0 || target > prog.decl_count || target >= |arena|::MAX_DECLS -> false,
-                    _ -> {
-                        let origin: |ptab|::Decl = prog.decls[target];
-                        let carrier: u16 = match origin.ret_type_len == 0 && origin.byte_size > 0 && origin.byte_size < 65536 {
-                            true -> origin.byte_size as u16,
-                            _ -> |ptab|::resolve_stream_scalar_ty(src, origin.ret_type_start, origin.ret_type_len)
-                        };
+                mutable state: |integers|::Evaluation = |integers|::begin(src, d.ret_type_start, d.ret_type_len);
+                state.owner = d.file_id;
+                mutable ts: |lex|::TokenStream;
+                let ok: bool = |lex|::lex_slice(@src[start..start + length], @mutable ts);
+                let count: u64 = ts.count;
+                transition ok && state.limit > 0 && count > 0 && count < |lex|::TOK_LAST {
+                    true -> {
+                        |icor|::shift_tokens(@mutable ts, start);
+                        let value: |icor|::ConstTokRes = |integers|::evaluate(src, @ts, prog, did - 1, 1, count + 1, true, @mutable state, 0, 0);
                         transition {
-                            carrier != expected.carrier || origin.const_val > expected.limit -> false,
-                            (origin.flags & (|ptab|::FLAG_CONST_NEGATIVE | |ptab|::FLAG_CONST_DEFERRED)) != 0 -> false,
-                            origin.alias_type_len != 0 && (prog.const_eval.eval_flags[target] & |arena|::CONSTF_EVALUATED) == 0 -> false,
-                            _ -> {
-                                prog.decls[did].const_val = origin.const_val;
-                                prog.decls[did].flags = d.flags & (~|ptab|::FLAG_CONST_DEFERRED);
-                                prog.decls[did].alias_type_start = 0;
-                                prog.decls[did].alias_type_len = 0;
+                            value.ok && state.exact -> {
+                                commit_integer(prog, did, value.val);
                                 true
-                            }
+                            },
+                            // An export of a single name must be bound at
+                            // indexing. Compound constants may still need
+                            // the full evaluator, with the original span.
+                            _ -> !state.sole_import
                         }
-                    }
+                    },
+                    _ -> !pending
                 }
             }
-        }
-    }
-
-    // Leave compound expressions such as |m|::N + 1 to the evaluator.
-    machine identifier(
-        src: @[u8],
-        start: u64,
-        remaining: u64
-    ) -> bool
-        terminates by remaining
-    {
-        transition {
-            remaining == 0 -> true,
-            start >= src.length || !|icor|::is_ident_byte(src[start]) -> false,
-            _ -> identifier(src, start + 1, remaining - 1)
         }
     }
 }
@@ -5228,41 +5204,6 @@ public machine scan_proposition(
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, cur))
         }
     }
-}
-
-// A declaration can precede the imported file. Reuse the ordinary
-// expression evaluator after indexing, in the initializer's own scope.
-public machine bind_indexed_integer(
-    src: @[u8],
-    prog: @mutable |pops|::ProgramArena,
-    did: u64
-)
-    requires did > 0, did < |arena|::MAX_DECLS
-{
-    let d: |ptab|::Decl = prog.decls[did];
-    let start: u64 = d.alias_type_start;
-    let length: u64 = d.alias_type_len;
-    match length > 0 && start <= src.length && length <= src.length - start {
-        true -> {
-            mutable ts: |lex|::TokenStream;
-            let ok: bool = |lex|::lex_slice(@src[start..start + length], @mutable ts);
-            let count: u64 = ts.count;
-            match ok && count > 0 && count < |lex|::TOK_LAST {
-                true -> {
-                    |icor|::shift_tokens(@mutable ts, start);
-                    mutable state: |integers|::Evaluation = |integers|::begin(src, d.ret_type_start, d.ret_type_len);
-                    state.owner = d.file_id;
-                    let value: |icor|::ConstTokRes = |integers|::evaluate(src, @ts, prog, did - 1, 1, count + 1, true, @mutable state, 0, 0);
-                    match value.ok && state.exact {
-                        true -> commit_integer(prog, did, value.val),
-                        _ -> {}
-                    };
-                },
-                _ -> {}
-            };
-        },
-        _ -> {}
-    };
 }
 
 machine commit_integer(
