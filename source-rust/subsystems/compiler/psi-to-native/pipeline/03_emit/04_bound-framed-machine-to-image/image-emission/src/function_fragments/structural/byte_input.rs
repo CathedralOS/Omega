@@ -29,6 +29,7 @@ fn decoded_home(target: NativeTarget, bytes: &[u8]) -> Option<u32> {
 pub(super) fn settlement(
     container: &ObjectEmissionInput,
     machine: MachineId,
+    frame: &machine_code::FunctionTargetFrameLayout,
     located: &machine_code::boundary_settlements::PhysicalBoundarySettlement,
 ) -> Result<ObjectBoundarySettlement, Error> {
     let invalid = || Error::Mismatch("selected byte input result custody");
@@ -50,7 +51,6 @@ pub(super) fn settlement(
         .instruction_span(located.anchor)
         .ok_or_else(invalid)?;
     let offset = decoded_home(container.text_section().target, &span.bytes).ok_or_else(invalid)?;
-    let frame = source::frame(container, machine)?.ok_or_else(invalid)?;
     let home = frame.local_storage_slot(slot).ok_or_else(invalid)?;
     if frame.red_zone_resident_bytes != 0
         || home.frame_offset_bytes != u64::from(offset)
@@ -106,6 +106,7 @@ pub(super) fn settlement(
 pub(super) fn validate(
     container: &ObjectEmissionInput,
     machine: MachineId,
+    frame: &machine_code::FunctionTargetFrameLayout,
     located: &machine_code::boundary_settlements::PhysicalBoundarySettlement,
     proposed: &ObjectBoundarySettlement,
 ) -> Result<(), Error> {
@@ -127,7 +128,6 @@ pub(super) fn validate(
     let span = fragment
         .instruction_span(located.anchor)
         .ok_or_else(invalid)?;
-    let frame = source::frame(container, machine)?.ok_or_else(invalid)?;
     let home = frame.local_storage_slot(slot).ok_or_else(invalid)?;
     let placed = container
         .text_section()

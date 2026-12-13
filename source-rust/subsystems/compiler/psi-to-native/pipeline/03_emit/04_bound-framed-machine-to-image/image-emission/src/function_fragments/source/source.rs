@@ -22,20 +22,31 @@ pub(super) fn fragments(source: &ObjectEmissionInput) -> &FunctionFragmentEmissi
 
 pub(super) struct MachineRowIndex<'input, T> {
     rows: &'input [T],
-    order: Vec<(MachineId, usize)>,
+    machine_of: fn(&T) -> MachineId,
+    sorted_order: Option<Vec<(MachineId, usize)>>,
 }
 
 impl<'input, T> MachineRowIndex<'input, T> {
-    fn build(rows: &'input [T], machine_of: impl Fn(&T) -> MachineId) -> Self {
-        let mut order: Vec<(MachineId, usize)> = rows
-            .iter()
-            .enumerate()
-            .map(|(row_index, row)| (machine_of(row), row_index))
-            .collect();
-        if !order.is_sorted() {
+    fn build(rows: &'input [T], machine_of: fn(&T) -> MachineId) -> Self {
+        let strictly_sorted = rows
+            .windows(2)
+            .all(|pair| machine_of(&pair[0]) < machine_of(&pair[1]));
+        let sorted_order = if strictly_sorted {
+            None
+        } else {
+            let mut order: Vec<(MachineId, usize)> = rows
+                .iter()
+                .enumerate()
+                .map(|(row_index, row)| (machine_of(row), row_index))
+                .collect();
             order.sort_unstable();
+            Some(order)
+        };
+        Self {
+            rows,
+            machine_of,
+            sorted_order,
         }
-        Self { rows, order }
     }
 
     pub(super) fn unique(
@@ -43,13 +54,23 @@ impl<'input, T> MachineRowIndex<'input, T> {
         machine: MachineId,
         mismatch: &'static str,
     ) -> Result<&'input T, Error> {
-        let pos = self
-            .order
-            .partition_point(|&(candidate, _)| candidate < machine);
-        match self.order.get(pos) {
+        let Some(order) = self.sorted_order.as_deref() else {
+            let probe_index = machine.get().saturating_sub(1) as usize;
+            if let Some(row) = self.rows.get(probe_index)
+                && (self.machine_of)(row) == machine
+            {
+                return Ok(row);
+            }
+            return self
+                .rows
+                .binary_search_by_key(&machine, self.machine_of)
+                .map(|row_index| &self.rows[row_index])
+                .map_err(|_| Error::Mismatch(mismatch));
+        };
+        let pos = order.partition_point(|&(candidate, _)| candidate < machine);
+        match order.get(pos) {
             Some(&(candidate, row_index)) if candidate == machine => {
-                if self
-                    .order
+                if order
                     .get(pos + 1)
                     .is_some_and(|&(next_machine, _)| next_machine == machine)
                 {
@@ -118,20 +139,6 @@ pub(super) fn function_abi(
         .ok_or(Error::Mismatch(
             "shared function has no current calling contract",
         ))
-}
-
-pub(super) fn frame(
-    source: &ObjectEmissionInput,
-    machine: MachineId,
-) -> Result<Option<&FunctionTargetFrameLayout>, Error> {
-    let layout = source.frame_layout();
-    let mut rows = layout.functions.iter().filter(|row| row.machine == machine);
-    match (rows.next(), rows.next()) {
-        (Some(row), None) => Ok(Some(row)),
-        _ => Err(Error::Mismatch(
-            "shared frame has no unique function geometry",
-        )),
-    }
 }
 
 pub(super) fn temporary_stack_index(
@@ -396,3 +403,53 @@ fn stack_temporary_bytes(effects: &selected_instructions::MachineEncodedEffects)
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod machine_row_index_tests {
+    use super::*;
+
+    #[test]
+    fn machine_row_index_uses_zero_alloc_fast_path_when_strictly_sorted_and_rejects_duplicates() {
+        let dense: Vec<MachineId> = (1..=10).map(|n| MachineId::new(n).unwrap()).collect();
+        let dense_index = MachineRowIndex::build(&dense, |&id| id);
+        assert!(dense_index.sorted_order.is_none());
+        assert_eq!(
+            *dense_index
+                .unique(MachineId::new(7).unwrap(), "dup")
+                .unwrap(),
+            MachineId::new(7).unwrap()
+        );
+        assert!(
+            dense_index
+                .unique(MachineId::new(99).unwrap(), "miss")
+                .is_err()
+        );
+
+        let sparse = vec![
+            MachineId::new(2).unwrap(),
+            MachineId::new(10).unwrap(),
+            MachineId::new(40).unwrap(),
+        ];
+        let sparse_index = MachineRowIndex::build(&sparse, |&id| id);
+        assert!(sparse_index.sorted_order.is_none());
+        assert_eq!(
+            *sparse_index
+                .unique(MachineId::new(10).unwrap(), "dup")
+                .unwrap(),
+            MachineId::new(10).unwrap()
+        );
+
+        let unsorted_dup = vec![
+            MachineId::new(5).unwrap(),
+            MachineId::new(2).unwrap(),
+            MachineId::new(5).unwrap(),
+        ];
+        let dup_index = MachineRowIndex::build(&unsorted_dup, |&id| id);
+        assert!(dup_index.sorted_order.is_some());
+        assert_eq!(
+            *dup_index.unique(MachineId::new(2).unwrap(), "dup").unwrap(),
+            MachineId::new(2).unwrap()
+        );
+        assert!(dup_index.unique(MachineId::new(5).unwrap(), "dup").is_err());
+    }
+}

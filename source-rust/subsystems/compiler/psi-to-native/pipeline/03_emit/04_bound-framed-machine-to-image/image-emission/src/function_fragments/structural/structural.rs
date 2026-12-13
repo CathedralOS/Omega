@@ -152,6 +152,7 @@ pub(super) fn settlements(
     source: &ObjectEmissionInput,
 ) -> Result<Vec<ObjectBoundarySettlement>, Error> {
     let mut result = Vec::new();
+    let mut frames = None;
     for placed in &source.text_section().functions {
         let settlements = boundary_settlements(source, placed.machine)?;
         if settlements.is_empty() {
@@ -164,9 +165,23 @@ pub(super) fn settlements(
                 &located.settlement
             else {
                 result.push(match located.settlement {
-                    selected_instructions::SelectedBoundarySettlementPayload::HostedReadByte { .. } => byte_input::settlement(source, placed.machine, located)?,
-                    selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 { .. } => process_exit::settlement(source, placed.machine, located)?,
-                    _ => byte_output::settlement(source, placed.machine, located)?,
+                    selected_instructions::SelectedBoundarySettlementPayload::HostedReadByte {
+                        ..
+                    } => {
+                        let frame = frames
+                            .get_or_insert_with(|| source::frame_index(source))
+                            .unique(placed.machine, "shared frame has no unique function geometry")?;
+                        byte_input::settlement(source, placed.machine, frame, located)?
+                    }
+                    selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 { .. } => {
+                        process_exit::settlement(source, placed.machine, located)?
+                    }
+                    _ => {
+                        let frame = frames
+                            .get_or_insert_with(|| source::frame_index(source))
+                            .unique(placed.machine, "shared frame has no unique function geometry")?;
+                        byte_output::settlement(source, placed.machine, frame, located)?
+                    }
                 });
                 continue;
             };

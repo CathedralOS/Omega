@@ -166,6 +166,7 @@ pub(in crate::function_fragments) fn validate_settlements(
     rows: &[ObjectBoundarySettlement],
 ) -> Result<(), Error> {
     let mut cursor = 0;
+    let mut frames = None;
     for placed in &source.text_section().functions {
         let settlements = boundary_settlements(source, placed.machine)?;
         if settlements.is_empty() {
@@ -182,9 +183,23 @@ pub(in crate::function_fragments) fn validate_settlements(
                 &located.settlement
             else {
                 match located.settlement {
-                    selected_instructions::SelectedBoundarySettlementPayload::HostedReadByte { .. } => byte_input::validate(source, placed.machine, located, actual)?,
-                    selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 { .. } => process_exit::validate(source, placed.machine, located, actual)?,
-                    _ => byte_output::validate(source, placed.machine, located, actual)?,
+                    selected_instructions::SelectedBoundarySettlementPayload::HostedReadByte {
+                        ..
+                    } => {
+                        let frame = frames
+                            .get_or_insert_with(|| source::frame_index(source))
+                            .unique(placed.machine, "shared frame has no unique function geometry")?;
+                        byte_input::validate(source, placed.machine, frame, located, actual)?
+                    }
+                    selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 { .. } => {
+                        process_exit::validate(source, placed.machine, located, actual)?
+                    }
+                    _ => {
+                        let frame = frames
+                            .get_or_insert_with(|| source::frame_index(source))
+                            .unique(placed.machine, "shared frame has no unique function geometry")?;
+                        byte_output::validate(source, placed.machine, frame, located, actual)?
+                    }
                 }
                 continue;
             };
@@ -254,6 +269,64 @@ pub(in crate::function_fragments) fn validate_settlements(
     Ok(())
 }
 
+fn semantic_code_site_key(site: SemanticCodeSite) -> (u8, u64) {
+    match site {
+        SemanticCodeSite::Operation(operation) => (0, operation.get()),
+        SemanticCodeSite::Edge(edge) => (1, edge.get()),
+    }
+}
+
+struct SiteRowIndex {
+    sorted_rows: Option<Vec<((u8, u64), usize)>>,
+}
+
+impl SiteRowIndex {
+    fn build(rows: &[SemanticCodeAttribution], query_count: usize) -> Self {
+        let sorted_rows = (query_count > 1 && rows.len() > 8).then(|| {
+            let mut order: Vec<((u8, u64), usize)> = rows
+                .iter()
+                .enumerate()
+                .map(|(row_index, row)| (semantic_code_site_key(row.site), row_index))
+                .collect();
+            if !order.is_sorted_by_key(|&(key, _)| key) {
+                order.sort_unstable_by_key(|&(key, _)| key);
+            }
+            order
+        });
+        Self { sorted_rows }
+    }
+
+    fn unique_row_index(
+        &self,
+        rows: &[SemanticCodeAttribution],
+        site: SemanticCodeSite,
+    ) -> Option<usize> {
+        let Some(order) = self.sorted_rows.as_deref() else {
+            let mut matching = rows
+                .iter()
+                .enumerate()
+                .filter_map(|(row_index, row)| (row.site == site).then_some(row_index));
+            return match (matching.next(), matching.next()) {
+                (Some(row_index), None) => Some(row_index),
+                _ => None,
+            };
+        };
+        let target_key = semantic_code_site_key(site);
+        let start_index = order.partition_point(|&(candidate, _)| candidate < target_key);
+        let &(found_key, row_index) = order.get(start_index)?;
+        if found_key != target_key {
+            return None;
+        }
+        if order
+            .get(start_index + 1)
+            .is_some_and(|&(next_key, _)| next_key == target_key)
+        {
+            return None;
+        }
+        Some(row_index)
+    }
+}
+
 pub(in crate::function_fragments) fn validate_settlement_attributions(
     source: &ObjectEmissionInput,
     machine: MachineId,
@@ -266,22 +339,27 @@ pub(in crate::function_fragments) fn validate_settlement_attributions(
     let fragment = fragment(source, machine)?;
     let publication = source::publication_function(source, machine)?;
     let invalid = || Error::Mismatch("settlement attribution differs from admitted operation");
-    let mut sites = Vec::with_capacity(settlements.len());
-    let mut claim_completion_sites = Vec::new();
+    let site_index = SiteRowIndex::build(rows, settlements.len());
+    let mut matched_settlement_row = vec![false; rows.len()];
+    let mut claim_completion_row = vec![false; rows.len()];
+    let mut has_claim_completion = false;
     for located in settlements {
         let site = semantic_code_site(located.settlement.invocation_site());
-        if sites.contains(&site) {
+        let row_index = site_index
+            .unique_row_index(rows, site)
+            .ok_or_else(invalid)?;
+        if matched_settlement_row[row_index] {
             return Err(invalid());
         }
-        sites.push(site);
+        matched_settlement_row[row_index] = true;
         if matches!(
             located.settlement,
             selected_instructions::SelectedBoundarySettlementPayload::ClaimCompletion(_)
         ) {
-            claim_completion_sites.push(site);
+            claim_completion_row[row_index] = true;
+            has_claim_completion = true;
         }
-        let mut matching = rows.iter().filter(|row| row.site == site);
-        let row = matching.next().ok_or_else(invalid)?;
+        let row = &rows[row_index];
         let expected_byte_count = if matches!(
             located.settlement,
             selected_instructions::SelectedBoundarySettlementPayload::HostedWriteByteI32 { .. }
@@ -296,21 +374,20 @@ pub(in crate::function_fragments) fn validate_settlement_attributions(
         } else {
             0
         };
-        if matching.next().is_some()
-            || row.byte_count != expected_byte_count
+        if row.byte_count != expected_byte_count
             || row.operation_ordinal != attribution::ordinal(publication, site)?
         {
             return Err(invalid());
         }
         validate_settlement_position(fragment, located, row.code_offset)?;
     }
-    if claim_completion_sites.is_empty() {
+    if !has_claim_completion {
         return Ok(rows.to_vec());
     }
     Ok(rows
         .iter()
-        .filter(|row| !claim_completion_sites.contains(&row.site))
-        .copied()
+        .enumerate()
+        .filter_map(|(row_index, row)| (!claim_completion_row[row_index]).then_some(*row))
         .collect())
 }
 
@@ -329,3 +406,49 @@ fn validate_settlement_position(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod site_row_index_tests {
+    use super::*;
+    use semantic_vocabulary::{EdgeId, OperationId};
+
+    #[test]
+    fn site_row_index_matches_unique_and_rejects_missing_or_duplicate_sites() {
+        let mut rows: Vec<SemanticCodeAttribution> = (1..=10)
+            .rev()
+            .map(|id| SemanticCodeAttribution {
+                site: SemanticCodeSite::Operation(OperationId::new(id).unwrap()),
+                operation_ordinal: id as usize,
+                code_offset: (id as usize) * 4,
+                byte_count: 4,
+            })
+            .collect();
+        let edge_site = SemanticCodeSite::Edge(EdgeId::new(3).unwrap());
+        rows.push(SemanticCodeAttribution {
+            site: edge_site,
+            operation_ordinal: 11,
+            code_offset: 44,
+            byte_count: 1,
+        });
+        let index = SiteRowIndex::build(&rows, 4);
+        assert!(index.sorted_rows.is_some());
+        for id in 1..=10 {
+            let site = SemanticCodeSite::Operation(OperationId::new(id).unwrap());
+            let row_index = index.unique_row_index(&rows, site).unwrap();
+            assert_eq!(rows[row_index].site, site);
+        }
+        assert_eq!(index.unique_row_index(&rows, edge_site), Some(10));
+        assert_eq!(
+            index.unique_row_index(
+                &rows,
+                SemanticCodeSite::Operation(OperationId::new(99).unwrap())
+            ),
+            None
+        );
+
+        // Duplicate site must return None.
+        rows.push(rows[2]);
+        let dup_index = SiteRowIndex::build(&rows, 4);
+        assert_eq!(dup_index.unique_row_index(&rows, rows[2].site), None);
+    }
+}
