@@ -181,18 +181,52 @@ public data OptTableAddress [copy] {
     byte_offset: u32;
 }
 
-// --- Address-sequence word count (`form_effects/mod.rs`) ---
+public data OptAddSubImmediateField [copy] {
+    some: bool;
+    field: u16;
+}
+
+// --- Shifted ADD/SUB/CMP immediate encoding & address-sequence word count (`form_effects/mod.rs`) ---
+
+// Bits 22..10 of ADD, SUB and CMP immediate, including the shift selector (bit 12 = 0x1000).
+// Prefers the unshifted spelling for zero.
+public machine add_sub_immediate_field(
+    value: u64
+) -> OptAddSubImmediateField {
+    transition value <= 4095u64 {
+        true -> OptAddSubImmediateField { some: true, field: value as u16 },
+        _ -> {
+            transition value <= 16773120u64 && (value & 4095u64) == 0u64 {
+                true -> OptAddSubImmediateField {
+                        some: true,
+                        field: 4096u16 | (((value >> 12u64) & 4095u64) as u16)
+                    },
+                _ -> OptAddSubImmediateField { some: false, field: 0u16 }
+            }
+        }
+    }
+}
 
 public machine address_word_count(
     amount: u64
 ) -> u64
     ensures result <= 2000000000000u64
 {
-    let shifted: u64 = amount >> 12u64;
-    let pages: u64 = (shifted + 4094u64) / 4095u64;
-    match (amount & 4095u64) != 0u64 || amount == 0u64 {
-        true -> pages + 1u64,
-        _ -> pages
+    transition amount <= 4095u64 {
+        true -> 1u64,
+        _ -> {
+            transition amount <= 16773120u64 && (amount & 4095u64) == 0u64 {
+                true -> 1u64,
+                _ -> {
+                    let shifted: u64 = amount >> 12u64;
+                    let pages: u64 = (shifted + 4094u64) / 4095u64;
+                    match (amount & 4095u64) != 0u64 {
+                        true -> pages + 1u64,
+                        _ -> pages
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -291,29 +325,25 @@ machine seq_u16_4(
         true -> {
             arr[0u64] = start;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match count >= 2u8 {
         true -> {
             arr[1u64] = start + 1u16;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match count >= 3u8 {
         true -> {
             arr[2u64] = start + 2u16;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match count >= 4u8 {
         true -> {
             arr[3u64] = start + 3u16;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     arr
 }
@@ -1203,33 +1233,23 @@ public machine table_call_address(
     has_table_operand_index: bool,
     table_operand_index: u64
 ) -> OptTableAddress {
-    transition !has_table_dispatch || has_callbacks || !has_table_operand_index {
+    transition !has_table_dispatch || has_callbacks || !has_table_operand_index || table_operand_index >= operand_spans.length {
         true -> OptTableAddress { some: false, register: 0u8, byte_offset: 0u32 },
         _ -> {
-            transition any_param_scratch(param_locs, dispatch_only, 0u64) || any_indirect_result_scratch(result_locs, dispatch_only, 0u64) {
+            let span: TableParamSpan = operand_spans[table_operand_index];
+            transition span.len != 1u64 || span.start >= operand_locs.length {
                 true -> OptTableAddress { some: false, register: 0u8, byte_offset: 0u32 },
                 _ -> {
-                    transition table_operand_index >= operand_spans.length {
+                    let loc: TableLoc = operand_locs[span.start];
+                    let valid: bool = loc.is_register && !loc.is_indirect && loc.reg.wire_class == |na|::REG_CLASS_AARCH64_X && loc.byte_size == 8u16
+                        && loc.value_byte_offset == 0u16 && loc.reg.index <= 30u8 && loc.reg.index != 17u8;
+                    transition !valid || any_param_scratch(param_locs, dispatch_only, 0u64) || any_indirect_result_scratch(result_locs, dispatch_only, 0u64) {
                         true -> OptTableAddress { some: false, register: 0u8, byte_offset: 0u32 },
-                        _ -> {
-                            let span: TableParamSpan = operand_spans[table_operand_index];
-                            transition span.len != 1u64 || span.start >= operand_locs.length {
-                                true -> OptTableAddress { some: false, register: 0u8, byte_offset: 0u32 },
-                                _ -> {
-                                    let loc: TableLoc = operand_locs[span.start];
-                                    let valid: bool = loc.is_register && !loc.is_indirect && loc.reg.wire_class == |na|::REG_CLASS_AARCH64_X && loc.byte_size == 8u16
-                                        && loc.value_byte_offset == 0u16 && loc.reg.index <= 30u8 && loc.reg.index != 17u8;
-                                    match valid {
-                                        true -> OptTableAddress {
-                                                some: true,
-                                                register: loc.reg.index,
-                                                byte_offset: byte_offset
-                                            },
-                                        _ -> OptTableAddress { some: false, register: 0u8, byte_offset: 0u32 }
-                                    }
-                                }
+                        _ -> OptTableAddress {
+                                some: true,
+                                register: loc.reg.index,
+                                byte_offset: byte_offset
                             }
-                        }
                     }
                 }
             }

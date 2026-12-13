@@ -398,9 +398,23 @@ machine test_form_effects(
     assert_true(|fe|::address_word_count(4095u64) == 1u64);
     assert_true(|fe|::address_word_count(4096u64) == 1u64);
     assert_true(|fe|::address_word_count(4097u64) == 2u64);
+    assert_true(|fe|::address_word_count(16773120u64) == 1u64);
     assert_true(|fe|::address_word_count(4294967295u64) * 4u64 == |fe|::MAX_ADDRESS_BYTES as u64);
     assert_true((|fe|::address_word_count(4294963200u64) + 5u64) * 4u64 == |fe|::MAX_FPCR_SEQUENCE_BYTES as u64);
     assert_true((|fe|::address_word_count(4294963200u64) + 1u64) * 4u64 == |fe|::MAX_STORE64_BYTES as u64);
+
+    // Shifted ADD/SUB/CMP immediate field encoding (unshifted 0..=4095, shifted 4096-multiples up to 16773120).
+    let imm_0: |fe|::OptAddSubImmediateField = |fe|::add_sub_immediate_field(0u64);
+    let imm_4095: |fe|::OptAddSubImmediateField = |fe|::add_sub_immediate_field(4095u64);
+    let imm_4096: |fe|::OptAddSubImmediateField = |fe|::add_sub_immediate_field(4096u64);
+    let imm_max: |fe|::OptAddSubImmediateField = |fe|::add_sub_immediate_field(16773120u64);
+    assert_true(imm_0.some && imm_0.field == 0u16);
+    assert_true(imm_4095.some && imm_4095.field == 4095u16);
+    assert_true(imm_4096.some && imm_4096.field == 4097u16);
+    assert_true(imm_max.some && imm_max.field == 8191u16);
+    assert_true(!|fe|::add_sub_immediate_field(4097u64).some);
+    assert_true(!|fe|::add_sub_immediate_field(16777216u64).some);
+    assert_true(!|fe|::add_sub_immediate_field(4294967295u64).some);
 
     // Crash, system register read/write, atomic fence, and memory fence.
     mutable pc_arr: [u16; 8];
