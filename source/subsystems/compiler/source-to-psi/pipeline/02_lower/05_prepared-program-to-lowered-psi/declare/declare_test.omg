@@ -1,5 +1,6 @@
 use references.omg as dref;
 use installed_interrupts.omg as intr;
+use specializations.omg as spec;
 
 public data Trap {}
 
@@ -14,8 +15,7 @@ machine require_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -408,4 +408,112 @@ public machine test_installed_interrupts_publication()
     require_true(!|intr|::should_resolve_interrupt_sources(false, 2u64));
     require_true(!|intr|::should_resolve_interrupt_sources(true, 0u64));
     require_true(|intr|::should_resolve_interrupt_sources(true, 1u64));
+}
+
+public machine test_specializations_reverse_caller_worklist_two_phase()
+    satisfies Stage05DeclareTests::run
+    crashes? Trap
+{
+    // 3 staged owners:
+    //   0: forwards to 1 (maps callee binder 0 -> caller binder 1; unmapped binder resolves service 8 / ops 2)
+    //   1: forwards to 2 (maps callee binder 0 -> caller binder 0)
+    //   2: fixed reach = 1, direct reach binder = bit 0 (1), fixed ops = suspend (1), authored_terminates = true
+    let specs: [|spec|::StagedOwnerSpec; 3] = [
+        |spec|::StagedOwnerSpec {
+            has_declared_reach: false,
+            authored_terminates: true,
+            fixed_reach_mask: 0u64,
+            direct_reach_binder_mask: 0u64,
+            fixed_ops_mask: 0u8,
+            published_ops_mask: 2u8,
+            declared_crash_known_mask: 0u8,
+            declared_crash_allowed_mask: 0u8,
+            forwarded_start: 0u32,
+            forwarded_end: 1u32
+        },
+        |spec|::StagedOwnerSpec {
+            has_declared_reach: false,
+            authored_terminates: true,
+            fixed_reach_mask: 0u64,
+            direct_reach_binder_mask: 0u64,
+            fixed_ops_mask: 0u8,
+            published_ops_mask: 0u8,
+            declared_crash_known_mask: 0u8,
+            declared_crash_allowed_mask: 0u8,
+            forwarded_start: 1u32,
+            forwarded_end: 2u32
+        },
+        |spec|::StagedOwnerSpec {
+            has_declared_reach: false,
+            authored_terminates: true,
+            fixed_reach_mask: 1u64,
+            direct_reach_binder_mask: 1u64,
+            fixed_ops_mask: 1u8,
+            published_ops_mask: 1u8,
+            declared_crash_known_mask: 0u8,
+            declared_crash_allowed_mask: 0u8,
+            forwarded_start: 2u32,
+            forwarded_end: 2u32
+        }
+    ];
+    let forwarded: [|spec|::ForwardedCallSpec; 2] = [
+        |spec|::ForwardedCallSpec {
+            callee_index: 1u32,
+            mapped_callee_binders_mask: 1u64,
+            caller_target_binders_mask: 2u64,
+            unmapped_selected_reach_mask: 8u64,
+            unmapped_selected_ops_mask: 2u8
+        },
+        |spec|::ForwardedCallSpec {
+            callee_index: 2u32,
+            mapped_callee_binders_mask: 1u64,
+            caller_target_binders_mask: 1u64,
+            unmapped_selected_reach_mask: 0u64,
+            unmapped_selected_ops_mask: 0u8
+        }
+    ];
+    // Reverse caller CSR (callee -> callers): 0: [], 1: [0], 2: [1]
+    let rev_offsets: [u32; 4] = [0u32, 0u32, 1u32, 2u32];
+    let rev_callers: [u32; 2] = [0u32, 1u32];
+    let empty_row: |spec|::StagedDependencyRow = |spec|::StagedDependencyRow {
+        reach_concrete_mask: 0u64,
+        reach_param_mask: 0u64,
+        ops_concrete_mask: 0u8,
+        ops_param_mask: 0u64
+    };
+    mutable rows: [|spec|::StagedDependencyRow; 3] = [empty_row, empty_row, empty_row];
+    mutable in_worklist: [bool; 3] = [false, false, false];
+    mutable worklist: [u32; 3] = [0u32, 0u32, 0u32];
+
+    // Phase 1 (apply_conservative = false): owner 2 propagates concrete reach=1, binder->1->2, ops=1 up to 1 and 0.
+    let left1: u64 = |spec|::propagate_closed_specializations_worklist(
+        3u64,
+        false,
+        @specs[..],
+        @forwarded[..],
+        @rev_offsets[..],
+        @rev_callers[..],
+        @mutable rows[..],
+        @mutable in_worklist[..],
+        @mutable worklist[..]
+    );
+    require_true(left1 == 0u64);
+    require_true(rows[2u64].reach_concrete_mask == 1u64 && rows[2u64].reach_param_mask == 1u64 && rows[2u64].ops_concrete_mask == 1u8);
+    require_true(rows[1u64].reach_concrete_mask == 1u64 && rows[1u64].reach_param_mask == 1u64 && rows[1u64].ops_concrete_mask == 1u8);
+    require_true(rows[0u64].reach_concrete_mask == 1u64 && rows[0u64].reach_param_mask == 2u64 && rows[0u64].ops_concrete_mask == 1u8);
+
+    // Phase 2 (apply_conservative = true): owner 0 inherits published block bit (2) -> ops_concrete_mask == 3!
+    let left2: u64 = |spec|::propagate_closed_specializations_worklist(
+        3u64,
+        true,
+        @specs[..],
+        @forwarded[..],
+        @rev_offsets[..],
+        @rev_callers[..],
+        @mutable rows[..],
+        @mutable in_worklist[..],
+        @mutable worklist[..]
+    );
+    require_true(left2 == 0u64);
+    require_true(rows[0u64].ops_concrete_mask == 3u8);
 }

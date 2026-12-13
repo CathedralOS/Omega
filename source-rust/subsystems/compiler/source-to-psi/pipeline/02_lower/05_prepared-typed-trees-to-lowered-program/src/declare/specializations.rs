@@ -598,368 +598,444 @@ fn close_specialization_wave(
     for (entry, direct) in staged.iter_mut().zip(&direct_write_frames) {
         entry.write_frame = direct.term.clone();
     }
+    struct PreparedOwnerPropagation {
+        has_declared_service_reach: bool,
+        declared_crashes: Option<[bool; 2]>,
+        published_ops: [bool; 5],
+        fixed_ops: [bool; 5],
+        base_ops: [terminal_psi::ContractDependency<bool, Vec<u32>>; 5],
+        forwarded_reach_calls: Vec<(usize, usize)>,
+        forwarded_ops_calls: Vec<(usize, usize)>,
+        forwarded_write_callees: Vec<Option<usize>>,
+    }
+
+    let binding_upper = |binding: &terminal_psi::ClosedReachMachineBinding, axis: usize| match axis
+    {
+        0 => binding.upper_bound_may_suspend,
+        1 => binding.upper_bound_may_block,
+        2 => binding.upper_bound_crashes[0],
+        3 => binding.upper_bound_crashes[1],
+        _ => !binding.upper_bound_terminates,
+    };
+    let binding_selected =
+        |binding: &terminal_psi::ClosedReachMachineBinding, axis: usize| match axis {
+            0 => binding.selected_may_suspend,
+            1 => binding.selected_may_block,
+            2 => binding.selected_crashes[0],
+            3 => binding.selected_crashes[1],
+            _ => !binding.selected_terminates,
+        };
+    let invocation_may_diverge =
+        |callee: MachineId,
+         required_contract: Option<semantic_vocabulary::ContractId>,
+         header: &terminal_psi::MachineContract| {
+            if header.termination == semantic_vocabulary::Termination::Terminates {
+                return false;
+            }
+            if required_contract.is_none()
+                && closure
+                    .module
+                    .execution
+                    .callables
+                    .machine_envelope(callee)
+                    .is_some_and(|envelope| {
+                        matches!(
+                            &envelope.termination,
+                            terminal_psi::TerminalCallableTermination::Terminates { premises }
+                                if premises.is_empty()
+                        )
+                    })
+            {
+                return false;
+            }
+            true
+        };
+
+    let staged_count = staged.len();
+    let mut prepared_owners = Vec::with_capacity(staged_count);
+    let mut reverse_caller_edges: Vec<(usize, usize)> = Vec::new();
+    for (index, entry) in staged.iter().enumerate() {
+        let owner = entry.owner;
+        let machine = closure
+            .module
+            .machine(owner)
+            .ok_or((owner, "a prepared application has no exact emitted owner"))?;
+        let has_declared_service_reach = machine.declared_service_reach.is_some();
+        let mut forwarded_reach_calls = Vec::new();
+        if !has_declared_service_reach {
+            for (forwarded_pos, forwarded) in entry.forwarded_calls.iter().enumerate() {
+                if let Ok(callee_idx) = staged_owners.binary_search(&forwarded.callee) {
+                    forwarded_reach_calls.push((callee_idx, forwarded_pos));
+                    reverse_caller_edges.push((callee_idx, index));
+                }
+            }
+        }
+        let mut base_ops: [terminal_psi::ContractDependency<bool, Vec<u32>>; 5] =
+            Default::default();
+        let own_crashes = terminal_semantics::static_reach::direct_machine_crashes(machine);
+        let mut fixed_ops = [false, false, own_crashes[0], own_crashes[1], false];
+        let mut forwarded_ops_calls = Vec::new();
+        for call in machine.module_invocations() {
+            if let Some(binder) = call.static_reach_binding {
+                let Some(ClosedReachParameter::Machine(binding)) =
+                    entry.telescope.get(binder as usize)
+                else {
+                    return Err((owner, "worker call lost its declared callable binder").into());
+                };
+                for (axis, base_axis) in base_ops.iter_mut().enumerate() {
+                    if binding_upper(binding, axis) {
+                        base_axis.insert_parameter(binder);
+                    }
+                }
+            } else {
+                let site = match call.site {
+                    semantic_vocabulary::InvocationSite::Operation(id) => {
+                        terminal_psi::CallSite::Operation(id)
+                    }
+                    semantic_vocabulary::InvocationSite::ExternalCompletion(id)
+                    | semantic_vocabulary::InvocationSite::InvokeNoNormal(id)
+                    | semantic_vocabulary::InvocationSite::Cleanup { edge: id, .. } => {
+                        terminal_psi::CallSite::Edge(id)
+                    }
+                };
+                if call.inputs.required_contract.is_none()
+                    && let Ok(pos) = entry
+                        .forwarded_calls
+                        .binary_search_by_key(&site, |forwarded| forwarded.site)
+                    && entry.forwarded_calls[pos].callee == call.inputs.callee
+                {
+                    let callee_idx = staged_owners
+                        .binary_search(&call.inputs.callee)
+                        .map_err(|_| (owner, "forwarded callee lost its closed row"))?;
+                    forwarded_ops_calls.push((callee_idx, pos));
+                    reverse_caller_edges.push((callee_idx, index));
+                } else {
+                    let header = closure
+                        .module
+                        .invocation_machine_contract(
+                            call.inputs.callee,
+                            call.inputs.required_contract,
+                        )
+                        .ok_or((owner, "fixed call has no public operational contract"))?;
+                    let crashes =
+                        terminal_semantics::static_reach::crash_flags(&header.crash_routes);
+                    fixed_ops[0] |= header.published_may_suspend;
+                    fixed_ops[1] |= header.published_may_block;
+                    fixed_ops[2] |= crashes[0];
+                    fixed_ops[3] |= crashes[1];
+                    fixed_ops[4] |= invocation_may_diverge(
+                        call.inputs.callee,
+                        call.inputs.required_contract,
+                        header,
+                    );
+                }
+            }
+        }
+        for formation in &machine.call_formations {
+            let Some(callee) = formation.tail_callee else {
+                continue;
+            };
+            if let Ok(pos) = entry
+                .forwarded_calls
+                .binary_search_by_key(&formation.site, |forwarded| forwarded.site)
+                && entry.forwarded_calls[pos].callee == callee
+            {
+                let callee_idx = staged_owners
+                    .binary_search(&callee)
+                    .map_err(|_| (owner, "forwarded tail callee lost its closed row"))?;
+                forwarded_ops_calls.push((callee_idx, pos));
+                reverse_caller_edges.push((callee_idx, index));
+            } else {
+                let header = closure
+                    .module
+                    .machine(callee)
+                    .ok_or((owner, "tail call has no public operational contract"))?;
+                let crashes = terminal_semantics::static_reach::crash_flags(&header.crash_routes);
+                fixed_ops[0] |= header.published_may_suspend;
+                fixed_ops[1] |= header.published_may_block;
+                fixed_ops[2] |= crashes[0];
+                fixed_ops[3] |= crashes[1];
+                if callee != owner {
+                    fixed_ops[4] |= invocation_may_diverge(callee, None, &header.contract);
+                }
+            }
+        }
+        for call in machine.boundary_invocations() {
+            let boundary = closure
+                .module
+                .boundary_machine(call.boundary)
+                .ok_or((owner, "boundary call has no public contract"))?;
+            let crashes = terminal_semantics::static_reach::crash_flags(&boundary.crash_routes);
+            if let Some(header) = closure
+                .module
+                .execution
+                .callables
+                .boundary_envelope(call.boundary)
+            {
+                fixed_ops[0] |= header.suspends;
+                fixed_ops[1] |= header.blocks;
+                fixed_ops[4] |= !matches!(
+                    header.termination,
+                    terminal_psi::TerminalCallableTermination::Terminates { .. }
+                );
+            } else if terminal_semantics::static_reach::is_generated_accessor_boundary(
+                &closure.module,
+                call.boundary,
+            ) {
+                fixed_ops[4] |= !boundary.unconditional_termination;
+            } else {
+                return Err((owner, "boundary call has no public operational contract").into());
+            }
+            fixed_ops[2] |= crashes[0];
+            fixed_ops[3] |= crashes[1];
+        }
+        for call in machine.callable_invocations() {
+            let contract = closure
+                .module
+                .execution
+                .callables
+                .contract(call.inputs.contract)
+                .ok_or((owner, "runtime call has no public operational contract"))?;
+            let crashes =
+                terminal_semantics::static_reach::crash_flags(&contract.proof.crash_routes);
+            fixed_ops[0] |= contract.envelope.suspends;
+            fixed_ops[1] |= contract.envelope.blocks;
+            fixed_ops[2] |= crashes[0];
+            fixed_ops[3] |= crashes[1];
+            fixed_ops[4] |= !matches!(
+                contract.envelope.termination,
+                terminal_psi::TerminalCallableTermination::Terminates { .. }
+            );
+        }
+        let declared_crashes = machine
+            .contract
+            .declared_crash_routes
+            .as_deref()
+            .map(terminal_semantics::static_reach::crash_flags);
+        let published_crashes =
+            terminal_semantics::static_reach::crash_flags(&machine.crash_routes);
+        let published_ops = [
+            machine.published_may_suspend,
+            machine.published_may_block,
+            published_crashes[0],
+            published_crashes[1],
+            !entry.authored_terminates,
+        ];
+        let mut forwarded_write_callees =
+            Vec::with_capacity(direct_write_frames[index].forwarded.len());
+        for site in &direct_write_frames[index].forwarded {
+            let resolved = staged_owners.binary_search(&site.callee).ok();
+            if let Some(callee_idx) = resolved {
+                reverse_caller_edges.push((callee_idx, index));
+            }
+            forwarded_write_callees.push(resolved);
+        }
+        prepared_owners.push(PreparedOwnerPropagation {
+            has_declared_service_reach,
+            declared_crashes,
+            published_ops,
+            fixed_ops,
+            base_ops,
+            forwarded_reach_calls,
+            forwarded_ops_calls,
+            forwarded_write_callees,
+        });
+    }
+
+    reverse_caller_edges.sort_unstable();
+    reverse_caller_edges.dedup();
+    let mut reverse_caller_offsets = vec![0usize; staged_count + 1];
+    for &(callee_idx, _) in &reverse_caller_edges {
+        reverse_caller_offsets[callee_idx + 1] += 1;
+    }
+    for owner_index in 0..staged_count {
+        reverse_caller_offsets[owner_index + 1] += reverse_caller_offsets[owner_index];
+    }
+    let reverse_callers: Vec<usize> = reverse_caller_edges
+        .into_iter()
+        .map(|(_, caller_idx)| caller_idx)
+        .collect();
+
+    let update_owner = |staged: &mut [StagedApplication],
+                        index: usize,
+                        apply_conservative: bool|
+     -> Result<bool, (MachineId, &'static str)> {
+        let owner = staged[index].owner;
+        let prepared = &prepared_owners[index];
+        let mut next_reach = terminal_psi::ContractDependency {
+            concrete: fixed_reach_services
+                [fixed_reach_offsets[index]..fixed_reach_offsets[index + 1]]
+                .to_vec(),
+            parameters: Vec::new(),
+        };
+        if !prepared.has_declared_service_reach {
+            for call in &staged[index].calls {
+                next_reach.insert_parameter(call.binder);
+            }
+            for &(callee_idx, forwarded_pos) in &prepared.forwarded_reach_calls {
+                let bindings = &staged[index].forwarded_calls[forwarded_pos].bindings;
+                let substituted = staged[callee_idx]
+                    .reach
+                    .substitute(|callee_binder| {
+                        if let Ok(pos) = bindings.binary_search_by_key(&callee_binder, |(c, _)| *c)
+                        {
+                            Ok(terminal_psi::ContractDependency {
+                                concrete: Vec::new(),
+                                parameters: vec![bindings[pos].1],
+                            })
+                        } else {
+                            let Some(ClosedReachParameter::Machine(binding)) =
+                                staged[callee_idx].telescope.get(callee_binder as usize)
+                            else {
+                                return Err(
+                                    "forwarded reach dependency is outside callee telescope",
+                                );
+                            };
+                            Ok(terminal_psi::ContractDependency {
+                                concrete: binding.selected_reach.clone(),
+                                parameters: Vec::new(),
+                            })
+                        }
+                    })
+                    .map_err(|reason| (owner, reason))?;
+                next_reach.join(&substituted);
+            }
+        }
+        let mut next_ops = prepared.base_ops.clone();
+        for &(callee_idx, forwarded_pos) in &prepared.forwarded_ops_calls {
+            let bindings = &staged[index].forwarded_calls[forwarded_pos].bindings;
+            for (axis, next_axis) in next_ops.iter_mut().enumerate() {
+                let substituted = staged[callee_idx].operational[axis]
+                    .substitute(|callee_binder| {
+                        if let Ok(bpos) = bindings.binary_search_by_key(&callee_binder, |(c, _)| *c)
+                        {
+                            let caller_binder = bindings[bpos].1;
+                            let Some(ClosedReachParameter::Machine(binding)) =
+                                staged[index].telescope.get(caller_binder as usize)
+                            else {
+                                return Err("forwarded binder is outside caller telescope");
+                            };
+                            Ok(terminal_psi::ContractDependency::parameter(
+                                caller_binder,
+                                binding_upper(binding, axis),
+                            ))
+                        } else {
+                            let Some(ClosedReachParameter::Machine(binding)) =
+                                staged[callee_idx].telescope.get(callee_binder as usize)
+                            else {
+                                return Err("forwarded callee binder is outside telescope");
+                            };
+                            Ok(binding_selected(binding, axis).into())
+                        }
+                    })
+                    .map_err(|reason| (owner, reason))?;
+                next_axis.join(&substituted);
+            }
+        }
+        for (axis, next_axis) in next_ops.iter_mut().enumerate() {
+            if (axis == 2 || axis == 3)
+                && prepared
+                    .declared_crashes
+                    .is_some_and(|declared| !declared[axis - 2])
+            {
+                *next_axis = false.into();
+            } else if (axis == 4 && !staged[index].authored_terminates)
+                || prepared.fixed_ops[axis]
+                || (axis < 4
+                    && apply_conservative
+                    && !next_axis.possible()
+                    && prepared.published_ops[axis])
+            {
+                *next_axis = true.into();
+            } else {
+                next_axis.normalize();
+            }
+        }
+        let mut changed = false;
+        if staged[index].reach != next_reach {
+            staged[index].reach = next_reach;
+            changed = true;
+        }
+        if staged[index].operational != next_ops {
+            staged[index].operational = next_ops;
+            changed = true;
+        }
+        let mut next_write_frame = direct_write_frames[index].term.clone();
+        if next_write_frame.is_some() {
+            for (site, &resolved_callee) in direct_write_frames[index]
+                .forwarded
+                .iter()
+                .zip(&prepared.forwarded_write_callees)
+            {
+                let Some(callee_idx) = resolved_callee else {
+                    next_write_frame = None;
+                    break;
+                };
+                let substituted = terminal_psi::substitute_write_frame_dependency(
+                    &staged[callee_idx].write_frame,
+                    |callee_formal| {
+                        site.arg_targets
+                            .get(callee_formal as usize)
+                            .map_or(&[][..], Vec::as_slice)
+                    },
+                    |callee_binder| {
+                        if let Ok(pos) = site
+                            .bindings
+                            .binary_search_by_key(&callee_binder, |(c, _)| *c)
+                        {
+                            Ok(Ok(site.bindings[pos].1))
+                        } else {
+                            let Some(ClosedReachParameter::Machine(binding)) =
+                                staged[callee_idx].telescope.get(callee_binder as usize)
+                            else {
+                                return Err(
+                                    "forwarded write-frame dependency is outside callee telescope",
+                                );
+                            };
+                            Ok(Err(binding.selected_writes.as_deref()))
+                        }
+                    },
+                    64,
+                )
+                .map_err(|reason| (owner, reason))?;
+                terminal_psi::join_write_frame_dependency(&mut next_write_frame, &substituted);
+            }
+        }
+        if staged[index].write_frame != next_write_frame {
+            staged[index].write_frame = next_write_frame;
+            changed = true;
+        }
+        Ok(changed)
+    };
+
     let propagate_closed = |staged: &mut [StagedApplication],
                             apply_conservative: bool|
      -> Result<(), (MachineId, &'static str)> {
-        loop {
-            let mut changed = false;
-            for index in 0..staged.len() {
-                let owner = staged[index].owner;
-                let machine = closure
-                    .module
-                    .machine(owner)
-                    .ok_or((owner, "a prepared application has no exact emitted owner"))?;
-                let mut next_reach = terminal_psi::ContractDependency {
-                    concrete: fixed_reach_services
-                        [fixed_reach_offsets[index]..fixed_reach_offsets[index + 1]]
-                        .to_vec(),
-                    parameters: Vec::new(),
-                };
-                if machine.declared_service_reach.is_none() {
-                    for call in &staged[index].calls {
-                        next_reach.insert_parameter(call.binder);
+        let mut in_worklist = vec![false; staged_count];
+        let mut worklist = std::collections::VecDeque::with_capacity(staged_count);
+        for index in 0..staged_count {
+            if update_owner(staged, index, apply_conservative)? {
+                let start = reverse_caller_offsets[index];
+                let end = reverse_caller_offsets[index + 1];
+                for &caller_idx in &reverse_callers[start..end] {
+                    if !in_worklist[caller_idx] {
+                        in_worklist[caller_idx] = true;
+                        worklist.push_back(caller_idx);
                     }
-                    for forwarded in &staged[index].forwarded_calls {
-                        let Ok(callee_idx) = staged_owners.binary_search(&forwarded.callee) else {
-                            continue;
-                        };
-                        let substituted = staged[callee_idx]
-                            .reach
-                            .substitute(|callee_binder| {
-                                if let Ok(pos) = forwarded
-                                    .bindings
-                                    .binary_search_by_key(&callee_binder, |(c, _)| *c)
-                                {
-                                    Ok(terminal_psi::ContractDependency {
-                                        concrete: Vec::new(),
-                                        parameters: vec![forwarded.bindings[pos].1],
-                                    })
-                                } else {
-                                    let Some(ClosedReachParameter::Machine(binding)) =
-                                        staged[callee_idx].telescope.get(callee_binder as usize)
-                                    else {
-                                        return Err(
-                                            "forwarded reach dependency is outside callee telescope",
-                                        );
-                                    };
-                                    Ok(terminal_psi::ContractDependency {
-                                        concrete: binding.selected_reach.clone(),
-                                        parameters: Vec::new(),
-                                    })
-                                }
-                            })
-                            .map_err(|reason| (owner, reason))?;
-                        next_reach.join(&substituted);
-                    }
-                }
-                let mut next_ops: [terminal_psi::ContractDependency<bool, Vec<u32>>; 5] =
-                    Default::default();
-                let own_crashes = terminal_semantics::static_reach::direct_machine_crashes(machine);
-                let mut fixed_ops = [false, false, own_crashes[0], own_crashes[1], false];
-                let binding_upper = |binding: &terminal_psi::ClosedReachMachineBinding,
-                                     axis: usize| match axis {
-                    0 => binding.upper_bound_may_suspend,
-                    1 => binding.upper_bound_may_block,
-                    2 => binding.upper_bound_crashes[0],
-                    3 => binding.upper_bound_crashes[1],
-                    _ => !binding.upper_bound_terminates,
-                };
-                let binding_selected =
-                    |binding: &terminal_psi::ClosedReachMachineBinding, axis: usize| match axis {
-                        0 => binding.selected_may_suspend,
-                        1 => binding.selected_may_block,
-                        2 => binding.selected_crashes[0],
-                        3 => binding.selected_crashes[1],
-                        _ => !binding.selected_terminates,
-                    };
-                let substitute_forwarded_ops =
-                    |callee_idx: usize,
-                     bindings: &[(u32, u32)],
-                     next_ops: &mut [terminal_psi::ContractDependency<bool, Vec<u32>>; 5]|
-                     -> Result<(), (MachineId, &'static str)> {
-                        for (axis, next_axis) in next_ops.iter_mut().enumerate() {
-                            let substituted = staged[callee_idx].operational[axis]
-                                .substitute(|callee_binder| {
-                                    if let Ok(bpos) =
-                                        bindings.binary_search_by_key(&callee_binder, |(c, _)| *c)
-                                    {
-                                        let caller_binder = bindings[bpos].1;
-                                        let Some(ClosedReachParameter::Machine(binding)) =
-                                            staged[index].telescope.get(caller_binder as usize)
-                                        else {
-                                            return Err(
-                                                "forwarded binder is outside caller telescope",
-                                            );
-                                        };
-                                        Ok(terminal_psi::ContractDependency::parameter(
-                                            caller_binder,
-                                            binding_upper(binding, axis),
-                                        ))
-                                    } else {
-                                        let Some(ClosedReachParameter::Machine(binding)) = staged
-                                            [callee_idx]
-                                            .telescope
-                                            .get(callee_binder as usize)
-                                        else {
-                                            return Err(
-                                                "forwarded callee binder is outside telescope",
-                                            );
-                                        };
-                                        Ok(binding_selected(binding, axis).into())
-                                    }
-                                })
-                                .map_err(|reason| (owner, reason))?;
-                            next_axis.join(&substituted);
-                        }
-                        Ok(())
-                    };
-                let invocation_may_diverge =
-                    |callee: MachineId,
-                     required_contract: Option<semantic_vocabulary::ContractId>,
-                     header: &terminal_psi::MachineContract| {
-                        if header.termination == semantic_vocabulary::Termination::Terminates {
-                            return false;
-                        }
-                        if required_contract.is_none()
-                            && closure
-                                .module
-                                .execution
-                                .callables
-                                .machine_envelope(callee)
-                                .is_some_and(|envelope| {
-                                    matches!(
-                                        &envelope.termination,
-                                        terminal_psi::TerminalCallableTermination::Terminates {
-                                            premises
-                                        } if premises.is_empty()
-                                    )
-                                })
-                        {
-                            return false;
-                        }
-                        true
-                    };
-                for call in machine.module_invocations() {
-                    if let Some(binder) = call.static_reach_binding {
-                        let Some(ClosedReachParameter::Machine(binding)) =
-                            staged[index].telescope.get(binder as usize)
-                        else {
-                            return Err((owner, "worker call lost its declared callable binder"));
-                        };
-                        for (axis, next_axis) in next_ops.iter_mut().enumerate() {
-                            if binding_upper(binding, axis) {
-                                next_axis.insert_parameter(binder);
-                            }
-                        }
-                    } else {
-                        let site = match call.site {
-                            semantic_vocabulary::InvocationSite::Operation(id) => {
-                                terminal_psi::CallSite::Operation(id)
-                            }
-                            semantic_vocabulary::InvocationSite::ExternalCompletion(id)
-                            | semantic_vocabulary::InvocationSite::InvokeNoNormal(id)
-                            | semantic_vocabulary::InvocationSite::Cleanup { edge: id, .. } => {
-                                terminal_psi::CallSite::Edge(id)
-                            }
-                        };
-                        if call.inputs.required_contract.is_none()
-                            && let Ok(pos) = staged[index]
-                                .forwarded_calls
-                                .binary_search_by_key(&site, |forwarded| forwarded.site)
-                            && staged[index].forwarded_calls[pos].callee == call.inputs.callee
-                        {
-                            let bindings = &staged[index].forwarded_calls[pos].bindings;
-                            let callee_idx = staged_owners
-                                .binary_search(&call.inputs.callee)
-                                .map_err(|_| (owner, "forwarded callee lost its closed row"))?;
-                            substitute_forwarded_ops(callee_idx, bindings, &mut next_ops)?;
-                        } else {
-                            let header = closure
-                                .module
-                                .invocation_machine_contract(
-                                    call.inputs.callee,
-                                    call.inputs.required_contract,
-                                )
-                                .ok_or((owner, "fixed call has no public operational contract"))?;
-                            let crashes =
-                                terminal_semantics::static_reach::crash_flags(&header.crash_routes);
-                            fixed_ops[0] |= header.published_may_suspend;
-                            fixed_ops[1] |= header.published_may_block;
-                            fixed_ops[2] |= crashes[0];
-                            fixed_ops[3] |= crashes[1];
-                            fixed_ops[4] |= invocation_may_diverge(
-                                call.inputs.callee,
-                                call.inputs.required_contract,
-                                header,
-                            );
-                        }
-                    }
-                }
-                for formation in &machine.call_formations {
-                    let Some(callee) = formation.tail_callee else {
-                        continue;
-                    };
-                    if let Ok(pos) = staged[index]
-                        .forwarded_calls
-                        .binary_search_by_key(&formation.site, |forwarded| forwarded.site)
-                        && staged[index].forwarded_calls[pos].callee == callee
-                    {
-                        let bindings = &staged[index].forwarded_calls[pos].bindings;
-                        let callee_idx = staged_owners
-                            .binary_search(&callee)
-                            .map_err(|_| (owner, "forwarded tail callee lost its closed row"))?;
-                        substitute_forwarded_ops(callee_idx, bindings, &mut next_ops)?;
-                    } else {
-                        let header = closure
-                            .module
-                            .machine(callee)
-                            .ok_or((owner, "tail call has no public operational contract"))?;
-                        let crashes =
-                            terminal_semantics::static_reach::crash_flags(&header.crash_routes);
-                        fixed_ops[0] |= header.published_may_suspend;
-                        fixed_ops[1] |= header.published_may_block;
-                        fixed_ops[2] |= crashes[0];
-                        fixed_ops[3] |= crashes[1];
-                        if callee != owner {
-                            fixed_ops[4] |= invocation_may_diverge(callee, None, &header.contract);
-                        }
-                    }
-                }
-                for call in machine.boundary_invocations() {
-                    let boundary = closure
-                        .module
-                        .boundary_machine(call.boundary)
-                        .ok_or((owner, "boundary call has no public contract"))?;
-                    let crashes =
-                        terminal_semantics::static_reach::crash_flags(&boundary.crash_routes);
-                    if let Some(header) = closure
-                        .module
-                        .execution
-                        .callables
-                        .boundary_envelope(call.boundary)
-                    {
-                        fixed_ops[0] |= header.suspends;
-                        fixed_ops[1] |= header.blocks;
-                        fixed_ops[4] |= !matches!(
-                            header.termination,
-                            terminal_psi::TerminalCallableTermination::Terminates { .. }
-                        );
-                    } else if terminal_semantics::static_reach::is_generated_accessor_boundary(
-                        &closure.module,
-                        call.boundary,
-                    ) {
-                        fixed_ops[4] |= !boundary.unconditional_termination;
-                    } else {
-                        return Err((owner, "boundary call has no public operational contract"));
-                    }
-                    fixed_ops[2] |= crashes[0];
-                    fixed_ops[3] |= crashes[1];
-                }
-                for call in machine.callable_invocations() {
-                    let contract = closure
-                        .module
-                        .execution
-                        .callables
-                        .contract(call.inputs.contract)
-                        .ok_or((owner, "runtime call has no public operational contract"))?;
-                    let crashes =
-                        terminal_semantics::static_reach::crash_flags(&contract.proof.crash_routes);
-                    fixed_ops[0] |= contract.envelope.suspends;
-                    fixed_ops[1] |= contract.envelope.blocks;
-                    fixed_ops[2] |= crashes[0];
-                    fixed_ops[3] |= crashes[1];
-                    fixed_ops[4] |= !matches!(
-                        contract.envelope.termination,
-                        terminal_psi::TerminalCallableTermination::Terminates { .. }
-                    );
-                }
-                let declared_crashes = machine
-                    .contract
-                    .declared_crash_routes
-                    .as_deref()
-                    .map(terminal_semantics::static_reach::crash_flags);
-                let published_crashes =
-                    terminal_semantics::static_reach::crash_flags(&machine.crash_routes);
-                let published = [
-                    machine.published_may_suspend,
-                    machine.published_may_block,
-                    published_crashes[0],
-                    published_crashes[1],
-                    !staged[index].authored_terminates,
-                ];
-                for axis in 0..5 {
-                    if (axis == 2 || axis == 3)
-                        && declared_crashes.is_some_and(|declared| !declared[axis - 2])
-                    {
-                        next_ops[axis] = false.into();
-                    } else if axis == 4 && !staged[index].authored_terminates {
-                        next_ops[4] = true.into();
-                    } else if fixed_ops[axis]
-                        || (axis < 4
-                            && apply_conservative
-                            && !next_ops[axis].possible()
-                            && published[axis])
-                    {
-                        next_ops[axis] = true.into();
-                    } else {
-                        next_ops[axis].normalize();
-                    }
-                }
-                if staged[index].reach != next_reach {
-                    staged[index].reach = next_reach;
-                    changed = true;
-                }
-                if staged[index].operational != next_ops {
-                    staged[index].operational = next_ops;
-                    changed = true;
-                }
-                let mut next_write_frame = direct_write_frames[index].term.clone();
-                if next_write_frame.is_some() {
-                    for site in &direct_write_frames[index].forwarded {
-                        let Ok(callee_idx) = staged_owners.binary_search(&site.callee) else {
-                            next_write_frame = None;
-                            break;
-                        };
-                        let substituted = terminal_psi::substitute_write_frame_dependency(
-                            &staged[callee_idx].write_frame,
-                            |callee_formal| {
-                                site.arg_targets
-                                    .get(callee_formal as usize)
-                                    .map_or(&[][..], Vec::as_slice)
-                            },
-                            |callee_binder| {
-                                if let Ok(pos) = site
-                                    .bindings
-                                    .binary_search_by_key(&callee_binder, |(c, _)| *c)
-                                {
-                                    Ok(Ok(site.bindings[pos].1))
-                                } else {
-                                    let Some(ClosedReachParameter::Machine(binding)) =
-                                        staged[callee_idx].telescope.get(callee_binder as usize)
-                                    else {
-                                        return Err(
-                                            "forwarded write-frame dependency is outside callee telescope",
-                                        );
-                                    };
-                                    Ok(Err(binding.selected_writes.as_deref()))
-                                }
-                            },
-                            64,
-                        )
-                        .map_err(|reason| (owner, reason))?;
-                        terminal_psi::join_write_frame_dependency(
-                            &mut next_write_frame,
-                            &substituted,
-                        );
-                    }
-                }
-                if staged[index].write_frame != next_write_frame {
-                    staged[index].write_frame = next_write_frame;
-                    changed = true;
                 }
             }
-            if !changed {
-                break;
+        }
+        while let Some(index) = worklist.pop_front() {
+            in_worklist[index] = false;
+            if update_owner(staged, index, apply_conservative)? {
+                let start = reverse_caller_offsets[index];
+                let end = reverse_caller_offsets[index + 1];
+                for &caller_idx in &reverse_callers[start..end] {
+                    if !in_worklist[caller_idx] {
+                        in_worklist[caller_idx] = true;
+                        worklist.push_back(caller_idx);
+                    }
+                }
             }
         }
         Ok(())

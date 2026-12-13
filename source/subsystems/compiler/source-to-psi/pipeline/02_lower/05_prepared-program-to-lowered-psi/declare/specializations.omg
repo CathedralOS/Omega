@@ -1,0 +1,438 @@
+// 1:1 port of Stage 05 `declare/specializations.rs` closed-application
+// propagation (`build_reverse_caller_csr`, `propagate_closed` two-phase
+// reverse-caller CSR worklist over concrete + binder-parameter dependencies).
+
+public data StagedOwnerSpec [copy] {
+    has_declared_reach: bool;
+    authored_terminates: bool;
+    fixed_reach_mask: u64;
+    direct_reach_binder_mask: u64;
+    // 5-bit masks (bit 0=suspend, 1=block, 2=trap, 3=abort, 4=diverge).
+    fixed_ops_mask: u8;
+    published_ops_mask: u8;
+    declared_crash_known_mask: u8;
+    declared_crash_allowed_mask: u8;
+    // Per-owner forwarded call range into `forwarded_calls`.
+    forwarded_start: u32;
+    forwarded_end: u32;
+}
+
+public data ForwardedCallSpec [copy] {
+    callee_index: u32;
+    // Bitmask of callee binders forwarded to caller binders (1:1 binder map for
+    // bit b -> caller_binder_map[b]; unmapped callee binders resolve via
+    // `callee_selected_reach_mask` / `callee_selected_ops_mask`).
+    mapped_callee_binders_mask: u64;
+    caller_target_binders_mask: u64;
+    unmapped_selected_reach_mask: u64;
+    unmapped_selected_ops_mask: u8;
+}
+
+public data StagedDependencyRow [copy] {
+    reach_concrete_mask: u64;
+    reach_param_mask: u64;
+    ops_concrete_mask: u8;
+    ops_param_mask: u64;
+}
+
+machine row_equal(
+    left_row: StagedDependencyRow,
+    right_row: StagedDependencyRow
+) -> bool {
+    left_row.reach_concrete_mask == right_row.reach_concrete_mask && left_row.reach_param_mask == right_row.reach_param_mask && left_row.ops_concrete_mask == right_row.ops_concrete_mask
+        && left_row.ops_param_mask == right_row.ops_param_mask
+}
+
+machine eval_forwarded_calls_step(
+    forwarded_index: u64,
+    forwarded_end: u64,
+    owner_count: u64,
+    has_declared_reach: bool,
+    forwarded_calls: @[ForwardedCallSpec],
+    rows: @[StagedDependencyRow],
+    acc: StagedDependencyRow
+) -> StagedDependencyRow
+    requires forwarded_end <= forwarded_calls.length
+    requires forwarded_index <= forwarded_end
+    requires owner_count <= rows.length
+    terminates by forwarded_end - forwarded_index
+{
+    transition forwarded_index == forwarded_end {
+        true -> acc,
+        false -> {
+            let call: ForwardedCallSpec = forwarded_calls[forwarded_index];
+            let callee_index: u64 = call.callee_index as u64;
+            match callee_index < owner_count && callee_index < rows.length {
+                false -> eval_forwarded_calls_step(forwarded_index + 1u64, forwarded_end, owner_count, has_declared_reach, forwarded_calls, rows, acc),
+                true -> {
+                    let callee_row: StagedDependencyRow = rows[callee_index];
+                    let mapped_reach_params: u64 = callee_row.reach_param_mask & call.mapped_callee_binders_mask;
+                    let unmapped_reach_params: u64 = callee_row.reach_param_mask & (18446744073709551615u64 ^ call.mapped_callee_binders_mask);
+                    let added_reach_concrete: u64 = match has_declared_reach {
+                        true -> 0u64,
+                        false ->
+                            callee_row.reach_concrete_mask | match unmapped_reach_params != 0u64 {
+                                true -> call.unmapped_selected_reach_mask,
+                                false -> 0u64
+                            }
+                    };
+                    let added_reach_params: u64 = match has_declared_reach {
+                        true -> 0u64,
+                        false ->
+                            match mapped_reach_params != 0u64 {
+                                true -> call.caller_target_binders_mask,
+                                false -> 0u64
+                            }
+                    };
+                    let mapped_ops_params: u64 = callee_row.ops_param_mask & call.mapped_callee_binders_mask;
+                    let unmapped_ops_params: u64 = callee_row.ops_param_mask & (18446744073709551615u64 ^ call.mapped_callee_binders_mask);
+                    let added_ops_concrete: u8 = callee_row.ops_concrete_mask | match unmapped_ops_params != 0u64 {
+                        true -> call.unmapped_selected_ops_mask,
+                        false -> 0u8
+                    };
+                    let added_ops_params: u64 = match mapped_ops_params != 0u64 {
+                        true -> call.caller_target_binders_mask,
+                        false -> 0u64
+                    };
+                    let next_acc: StagedDependencyRow = StagedDependencyRow {
+                        reach_concrete_mask: acc.reach_concrete_mask | added_reach_concrete,
+                        reach_param_mask: acc.reach_param_mask | added_reach_params,
+                        ops_concrete_mask: acc.ops_concrete_mask | added_ops_concrete,
+                        ops_param_mask: acc.ops_param_mask | added_ops_params
+                    };
+                    eval_forwarded_calls_step(forwarded_index + 1u64, forwarded_end, owner_count, has_declared_reach, forwarded_calls, rows, next_acc)
+                }
+            }
+        }
+    }
+}
+
+machine finalize_owner_row(
+    spec: StagedOwnerSpec,
+    accumulated: StagedDependencyRow,
+    apply_conservative: bool
+) -> StagedDependencyRow {
+    let base_ops: u8 = accumulated.ops_concrete_mask | spec.fixed_ops_mask;
+    let with_termination: u8 = match !spec.authored_terminates {
+        true -> base_ops | 16u8,
+        false -> base_ops
+    };
+    let with_conservative: u8 = match apply_conservative && accumulated.ops_param_mask == 0u64 {
+        true -> with_termination | (spec.published_ops_mask & 15u8),
+        false -> with_termination
+    };
+    // Clear crash axes (bits 2 and 3) explicitly declared forbidden.
+    let forbidden_crashes: u8 = (spec.declared_crash_known_mask & (12u8 ^ (spec.declared_crash_allowed_mask & 12u8))) & 12u8;
+    let final_ops: u8 = with_conservative & (31u8 ^ forbidden_crashes);
+    StagedDependencyRow {
+        reach_concrete_mask: accumulated.reach_concrete_mask,
+        reach_param_mask: accumulated.reach_param_mask,
+        ops_concrete_mask: final_ops,
+        ops_param_mask: accumulated.ops_param_mask
+    }
+}
+
+machine enqueue_reverse_callers_step(
+    caller_edge_index: u64,
+    caller_edge_end: u64,
+    owner_count: u64,
+    reverse_callers: @[u32],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires caller_edge_end <= reverse_callers.length
+    requires caller_edge_index <= caller_edge_end
+    requires owner_count <= in_worklist.length
+    requires worklist_length <= worklist.length
+    terminates by caller_edge_end - caller_edge_index
+{
+    transition caller_edge_index == caller_edge_end {
+        true -> worklist_length,
+        false -> {
+            let caller_index: u64 = reverse_callers[caller_edge_index] as u64;
+            match caller_index < owner_count && caller_index < in_worklist.length && !in_worklist[caller_index] && worklist_length < worklist.length
+                    && caller_index <= 4294967295u64 {
+                true -> {
+                    in_worklist[caller_index] = true;
+                    worklist[worklist_length] = caller_index as u32;
+                    enqueue_reverse_callers_step(
+                        caller_edge_index + 1u64,
+                        caller_edge_end,
+                        owner_count,
+                        reverse_callers,
+                        in_worklist,
+                        worklist,
+                        worklist_length + 1u64
+                    )
+                },
+                false ->
+                    enqueue_reverse_callers_step(
+                        caller_edge_index + 1u64,
+                        caller_edge_end,
+                        owner_count,
+                        reverse_callers,
+                        in_worklist,
+                        worklist,
+                        worklist_length
+                    )
+            }
+        }
+    }
+}
+
+machine eval_single_owner(
+    owner_index: u64,
+    owner_count: u64,
+    apply_conservative: bool,
+    specs: @[StagedOwnerSpec],
+    forwarded_calls: @[ForwardedCallSpec],
+    rows: @[StagedDependencyRow]
+) -> StagedDependencyRow
+    requires owner_index < owner_count
+    requires owner_count <= specs.length
+    requires owner_count <= rows.length
+{
+    let spec: StagedOwnerSpec = specs[owner_index];
+    let seed: StagedDependencyRow = StagedDependencyRow {
+        reach_concrete_mask: spec.fixed_reach_mask,
+        reach_param_mask: match spec.has_declared_reach {
+            true -> 0u64,
+            false -> spec.direct_reach_binder_mask
+        },
+        ops_concrete_mask: 0u8,
+        ops_param_mask: 0u64
+    };
+    let f_start: u64 = spec.forwarded_start as u64;
+    let f_end: u64 = spec.forwarded_end as u64;
+    let accumulated: StagedDependencyRow = match f_start <= f_end && f_end <= forwarded_calls.length {
+        true -> eval_forwarded_calls_step(f_start, f_end, owner_count, spec.has_declared_reach, forwarded_calls, rows, seed),
+        false -> seed
+    };
+    finalize_owner_row(spec, accumulated, apply_conservative)
+}
+
+machine initial_round_specializations_step(
+    owner_index: u64,
+    owner_count: u64,
+    apply_conservative: bool,
+    specs: @[StagedOwnerSpec],
+    forwarded_calls: @[ForwardedCallSpec],
+    reverse_offsets: @[u32],
+    reverse_callers: @[u32],
+    rows: @mutable [StagedDependencyRow],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires owner_count <= 256u64
+    requires owner_count <= specs.length
+    requires owner_count + 1u64 <= reverse_offsets.length
+    requires owner_count <= rows.length
+    requires owner_count <= in_worklist.length
+    requires owner_index <= owner_count
+    requires worklist_length <= worklist.length
+    terminates by owner_count - owner_index
+{
+    transition owner_index == owner_count {
+        true -> worklist_length,
+        false -> {
+            let next_row: StagedDependencyRow = eval_single_owner(owner_index, owner_count, apply_conservative, specs, forwarded_calls, rows);
+            let current_row: StagedDependencyRow = rows[owner_index];
+            match row_equal(current_row, next_row) {
+                true ->
+                    initial_round_specializations_step(
+                        owner_index + 1u64,
+                        owner_count,
+                        apply_conservative,
+                        specs,
+                        forwarded_calls,
+                        reverse_offsets,
+                        reverse_callers,
+                        rows,
+                        in_worklist,
+                        worklist,
+                        worklist_length
+                    ),
+                false -> {
+                    rows[owner_index] = next_row;
+                    let r_start: u64 = reverse_offsets[owner_index] as u64;
+                    let r_end: u64 = reverse_offsets[owner_index + 1u64] as u64;
+                    let next_length: u64 = match r_start <= r_end && r_end <= reverse_callers.length {
+                        true -> enqueue_reverse_callers_step(r_start, r_end, owner_count, reverse_callers, in_worklist, worklist, worklist_length),
+                        false -> worklist_length
+                    };
+                    match next_length <= worklist.length {
+                        true ->
+                            initial_round_specializations_step(
+                                owner_index + 1u64,
+                                owner_count,
+                                apply_conservative,
+                                specs,
+                                forwarded_calls,
+                                reverse_offsets,
+                                reverse_callers,
+                                rows,
+                                in_worklist,
+                                worklist,
+                                next_length
+                            ),
+                        false -> worklist_length
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine specializations_worklist_loop(
+    budget: u64,
+    worklist_length: u64,
+    owner_count: u64,
+    apply_conservative: bool,
+    specs: @[StagedOwnerSpec],
+    forwarded_calls: @[ForwardedCallSpec],
+    reverse_offsets: @[u32],
+    reverse_callers: @[u32],
+    rows: @mutable [StagedDependencyRow],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires owner_count <= 256u64
+    requires owner_count <= specs.length
+    requires owner_count + 1u64 <= reverse_offsets.length
+    requires owner_count <= rows.length
+    requires owner_count <= in_worklist.length
+    requires worklist_length <= worklist.length
+    terminates by budget
+{
+    transition budget == 0u64 || worklist_length == 0u64 {
+        true -> worklist_length,
+        false -> {
+            let remaining_length: u64 = worklist_length - 1u64;
+            let owner_index: u64 = worklist[remaining_length] as u64;
+            match owner_index < owner_count && owner_index + 1u64 < reverse_offsets.length {
+                false ->
+                    specializations_worklist_loop(
+                        budget - 1u64,
+                        remaining_length,
+                        owner_count,
+                        apply_conservative,
+                        specs,
+                        forwarded_calls,
+                        reverse_offsets,
+                        reverse_callers,
+                        rows,
+                        in_worklist,
+                        worklist
+                    ),
+                true -> {
+                    in_worklist[owner_index] = false;
+                    let next_row: StagedDependencyRow = eval_single_owner(owner_index, owner_count, apply_conservative, specs, forwarded_calls, rows);
+                    let current_row: StagedDependencyRow = rows[owner_index];
+                    let next_length: u64 = match row_equal(current_row, next_row) {
+                        true -> remaining_length,
+                        false -> {
+                            rows[owner_index] = next_row;
+                            let r_start: u64 = reverse_offsets[owner_index] as u64;
+                            let r_end: u64 = reverse_offsets[owner_index + 1u64] as u64;
+                            match r_start <= r_end && r_end <= reverse_callers.length {
+                                true -> enqueue_reverse_callers_step(r_start, r_end, owner_count, reverse_callers, in_worklist, worklist, remaining_length),
+                                false -> remaining_length
+                            }
+                        }
+                    };
+                    match next_length <= worklist.length {
+                        true ->
+                            specializations_worklist_loop(
+                                budget - 1u64,
+                                next_length,
+                                owner_count,
+                                apply_conservative,
+                                specs,
+                                forwarded_calls,
+                                reverse_offsets,
+                                reverse_callers,
+                                rows,
+                                in_worklist,
+                                worklist
+                            ),
+                        false -> remaining_length
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_worklist_flags(
+    index: u64,
+    owner_count: u64,
+    in_worklist: @mutable [bool]
+) -> u64
+    requires owner_count <= in_worklist.length
+    requires index <= owner_count
+    terminates by owner_count - index
+{
+    transition index == owner_count {
+        true -> owner_count,
+        false -> {
+            in_worklist[index] = false;
+            clear_worklist_flags(index + 1u64, owner_count, in_worklist)
+        }
+    }
+}
+
+// Mirrors `specializations::propagate_closed`: runs round 1 + reverse-caller
+// CSR worklist for a single phase (`apply_conservative = false` or `true`).
+public machine propagate_closed_specializations_worklist(
+    owner_count: u64,
+    apply_conservative: bool,
+    specs: @[StagedOwnerSpec],
+    forwarded_calls: @[ForwardedCallSpec],
+    reverse_offsets: @[u32],
+    reverse_callers: @[u32],
+    rows: @mutable [StagedDependencyRow],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires owner_count <= 256u64
+    requires owner_count <= specs.length
+    requires owner_count + 1u64 <= reverse_offsets.length
+    requires owner_count <= rows.length
+    requires owner_count <= in_worklist.length
+    requires owner_count <= worklist.length
+{
+    _ = clear_worklist_flags(0u64, owner_count, in_worklist);
+    let seeded_length: u64 = initial_round_specializations_step(
+        0u64,
+        owner_count,
+        apply_conservative,
+        specs,
+        forwarded_calls,
+        reverse_offsets,
+        reverse_callers,
+        rows,
+        in_worklist,
+        worklist,
+        0u64
+    );
+    let budget: u64 = (owner_count * 197u64) + 1u64;
+    match seeded_length <= worklist.length {
+        true ->
+            specializations_worklist_loop(
+                budget,
+                seeded_length,
+                owner_count,
+                apply_conservative,
+                specs,
+                forwarded_calls,
+                reverse_offsets,
+                reverse_callers,
+                rows,
+                in_worklist,
+                worklist
+            ),
+        false -> 0u64
+    }
+}
