@@ -3,8 +3,8 @@
 //! layout owner. Import validation and lowered checking use this same rule.
 
 use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
+use crate::slot_worklist::SlotWorklist;
 use crate::{RecordStorageResolver, ReferenceStorageGeometry, StorageGeometryError};
-use arena::IdSet;
 use semantic_vocabulary::{ScalarType, StructuralTypeId};
 use terminal_psi::{
     LayoutApplicationId, StructuralPathSegment, StructuralRecordStorage, StructuralTypeShape,
@@ -409,23 +409,27 @@ fn view_layouts<'module>(
     source: StructuralTypeId,
     referent: StructuralTypeId,
 ) -> Result<ViewLayouts<'module>, &'static str> {
-    let mut pending = vec![(source, true), (referent, true)];
-    let mut visited_outer = IdSet::<StructuralTypeId>::new();
-    let mut visited_inner = IdSet::<StructuralTypeId>::new();
+    // A type reached under a target policy can still establish targets on
+    // another path. Schedule each catalog slot once in each role.
+    let mut outer = SlotWorklist::default();
+    let mut nested = SlotWorklist::default();
+    let enqueue = |work: &mut SlotWorklist, identity| -> Result<(), &'static str> {
+        let slot = types
+            .position(identity)
+            .ok_or("reference geometry lost its declaration")?;
+        work.enqueue_slot(slot);
+        Ok(())
+    };
+    enqueue(&mut outer, source)?;
+    enqueue(&mut outer, referent)?;
     let mut inputs: Option<&[TargetLayoutInput]> = None;
     let mut applications = Vec::new();
-    while let Some((carrier, mut outer)) = pending.pop() {
-        let inserted = if outer {
-            visited_outer.insert(carrier)
-        } else {
-            visited_inner.insert(carrier)
-        };
-        if !inserted {
-            continue;
-        }
-        let declaration = types
-            .find(carrier)
-            .ok_or("reference geometry lost its declaration")?;
+    while let Some((slot, is_outer)) = outer
+        .pop()
+        .map(|slot| (slot, true))
+        .or_else(|| nested.pop().map(|slot| (slot, false)))
+    {
+        let declaration = types.get(slot);
         let application_id = match &declaration.shape {
             StructuralTypeShape::Record {
                 storage: StructuralRecordStorage::TargetLayout(id),
@@ -442,34 +446,38 @@ fn view_layouts<'module>(
                 .layouts
                 .target_layout_applications
                 .iter()
-                .find(|row| row.id == id && row.record == carrier)
+                .find(|row| row.id == id && row.record == declaration.id)
                 .ok_or("reference geometry lost its exact layout application")?;
             if application.target_inputs.is_empty() {
                 return Err("reference view requires target facts for a deferred record layout");
             }
-            if outer {
+            if is_outer {
                 let targets = application.target_inputs.as_slice();
                 if inputs.is_some_and(|expected| expected != targets) {
                     return Err("reference view layouts were prepared for different target inputs");
                 }
                 inputs = Some(targets);
-                outer = false;
             }
             applications.push(application);
         }
+        let children = if is_outer && application_id.is_none() {
+            &mut outer
+        } else {
+            &mut nested
+        };
         match &declaration.shape {
-            StructuralTypeShape::FixedArray { element, .. } => pending.push((*element, outer)),
-            StructuralTypeShape::Reference { referent, .. } => pending.push((*referent, outer)),
+            StructuralTypeShape::FixedArray { element, .. } => enqueue(children, *element)?,
+            StructuralTypeShape::Reference { referent, .. } => enqueue(children, *referent)?,
             _ => {}
         }
-        pending.extend(
-            declaration
-                .shape
-                .fields()
-                .filter(|field| !field.relevance.is_erased())
-                .filter_map(|field| field.field_type.as_structural())
-                .map(|child| (child, outer)),
-        );
+        for child in declaration
+            .shape
+            .fields()
+            .filter(|field| !field.relevance.is_erased())
+            .filter_map(|field| field.field_type.as_structural())
+        {
+            enqueue(children, child)?;
+        }
     }
     Ok(ViewLayouts {
         inputs,
@@ -646,7 +654,6 @@ fn check_bit_patterns(
     qualifications: &terminal_psi::ScalarQualificationCatalog,
     root: ValidityRoot<'_>,
 ) -> Result<bool, &'static str> {
-    use crate::slot_worklist::SlotWorklist;
     use terminal_psi::StructuralFieldType;
 
     let mut pending = SlotWorklist::default();
@@ -1142,8 +1149,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn nested_layouts_must_cover_each_outer_target_with_its_exact_geometry() {
+    fn nested_target_module() -> TerminalModule {
         let mut module = two_target_record_module();
         let StructuralTypeShape::Record { fields, .. } =
             &mut module.types.structural_types[2].shape
@@ -1177,6 +1183,49 @@ mod tests {
         outer.target_inputs.truncate(1);
         outer.realizations.truncate(1);
         module.layouts.target_layout_applications.push(nested);
+        module
+    }
+
+    #[test]
+    fn repeated_fields_cannot_hide_a_later_outer_layout() {
+        let mut module = nested_target_module();
+        let wrapper = 1_000_003;
+        let fields = [3, 3, 3, 6]
+            .into_iter()
+            .enumerate()
+            .map(|(index, child)| StructuralFieldDeclaration {
+                declaration_identity: Default::default(),
+                id: StructuralFieldId::new(index as u64 + 4).unwrap(),
+                identity: TerminalIdentityIndex(index as u32 + 4),
+                field_type: StructuralFieldType::Structural(ty(child)),
+                storage: None,
+                inline_carrier: None,
+                relevance: BindingRelevance::Relevant,
+            })
+            .collect();
+        module.types.structural_types.push(declaration(
+            wrapper,
+            StructuralTypeShape::Record {
+                fields,
+                storage: StructuralRecordStorage::Packed,
+            },
+        ));
+        let types = StructuralTypeIndex::new(&module.types.structural_types);
+        assert!(matches!(
+            view_layouts(&module, &types, ty(wrapper), ty(3)),
+            Err("reference view layouts were prepared for different target inputs")
+        ));
+        module.layouts.target_layout_applications[1]
+            .target_inputs
+            .truncate(1);
+        let layouts = view_layouts(&module, &types, ty(wrapper), ty(wrapper)).unwrap();
+        // Record 6 is both a direct field and nested inside record 3.
+        assert_eq!(layouts.applications.len(), 3);
+    }
+
+    #[test]
+    fn nested_layouts_must_cover_each_outer_target_with_its_exact_geometry() {
+        let mut module = nested_target_module();
         // The second deployment selects the nested record independently.
         assert_eq!(
             reference_view_compatible(&module, ty(3), &[], ty(5), None),
