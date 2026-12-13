@@ -1,6 +1,6 @@
 use super::known_integers::{KnownUnitInteger, insert_known_unit_integer};
 use crate::target_lowering::LoweringError;
-use crate::target_lowering::dense_id_map::DenseIdMap;
+use crate::target_lowering::dense_id_map::{DenseIdMap, ScopedDenseIdMap};
 use abstract_operations::{AbstractOperation, AbstractParameter};
 use semantic_vocabulary::{IntegerType, IntegerValue, MachineId, OperationId, ScalarType, ValueId};
 use target_operations::{
@@ -13,7 +13,7 @@ pub(crate) fn lower_integer_widen(
     machine: MachineId,
     parameters: &[ScalarAbiValue],
     nonreturning_boundary: bool,
-    values: &mut DenseIdMap<ValueId, KnownUnitInteger>,
+    values: &mut ScopedDenseIdMap<ValueId, KnownUnitInteger>,
     operations: &mut Vec<TargetUnitOperation>,
     provenance: &mut TerminalPsiProvenance,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
@@ -141,7 +141,7 @@ pub(crate) fn lower_integer_constant(
     value: IntegerValue,
     nonreturning_boundary: bool,
     integer_constants: &mut DenseIdMap<ValueId, (OperationId, IntegerType, IntegerValue)>,
-    scalar_values: &mut DenseIdMap<ValueId, KnownUnitInteger>,
+    scalar_values: &mut ScopedDenseIdMap<ValueId, KnownUnitInteger>,
     operations: &mut Vec<TargetUnitOperation>,
     provenance: &mut TerminalPsiProvenance,
 ) -> Result<(), LoweringError> {
@@ -179,7 +179,7 @@ pub(crate) fn lower_boolean_constant(
     result: ValueId,
     value: bool,
     nonreturning_boundary: bool,
-    boolean_constants: &mut DenseIdMap<ValueId, (OperationId, bool)>,
+    boolean_constants: &mut ScopedDenseIdMap<ValueId, (OperationId, bool)>,
     operations: &mut Vec<TargetUnitOperation>,
     provenance: &mut TerminalPsiProvenance,
 ) -> Result<(), LoweringError> {
@@ -205,7 +205,7 @@ pub(crate) fn lower_ieee_float_constant(
     result: ValueId,
     value: semantic_vocabulary::IeeeFloatValue,
     nonreturning_boundary: bool,
-    ieee_float_constants: &mut DenseIdMap<
+    ieee_float_constants: &mut ScopedDenseIdMap<
         ValueId,
         (OperationId, semantic_vocabulary::IeeeFloatValue),
     >,

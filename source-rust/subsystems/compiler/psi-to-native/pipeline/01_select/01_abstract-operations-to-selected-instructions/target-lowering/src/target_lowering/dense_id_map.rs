@@ -308,6 +308,10 @@ impl<Id> DenseIdSet<Id> {
         }
     }
 
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.words.is_empty()
+    }
+
     fn trim(&mut self) {
         while self.words.last() == Some(&0) {
             self.words.pop();
@@ -539,7 +543,7 @@ impl<'a, K, V> IntoIterator for &'a SortedMap<K, V> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DenseIdMap, DenseIdSet, SortedMap};
+    use super::{DenseIdMap, DenseIdSet, ScopedDenseIdMap, ScopedIdSet, SortedMap};
     use semantic_vocabulary::PlaceId;
 
     fn place(raw: u64) -> PlaceId {
@@ -601,5 +605,260 @@ mod tests {
             ((2u32, 1u32), "B"),
         ]);
         assert_eq!(m, built);
+    }
+
+    #[test]
+    fn scoped_dense_id_map_rolls_back_and_replays_deltas_cleanly() {
+        let mut scoped = ScopedDenseIdMap::new();
+        scoped.insert(place(1), "entry");
+        let after_entry = scoped.checkpoint();
+
+        scoped.insert(place(2), "branch_a");
+        scoped.insert(place(1), "branch_a_override");
+        scoped.insert(place(3), "transient");
+        scoped.remove(&place(3));
+        let delta = scoped.capture_delta(after_entry);
+
+        assert_eq!(scoped.get(&place(1)), Some(&"branch_a_override"));
+        assert_eq!(scoped.get(&place(2)), Some(&"branch_a"));
+        assert_eq!(scoped.get(&place(3)), None);
+
+        scoped.rollback(after_entry);
+        assert_eq!(scoped.get(&place(1)), Some(&"entry"));
+        assert_eq!(scoped.get(&place(2)), None);
+        assert_eq!(scoped.get(&place(3)), None);
+
+        let before_replay = scoped.checkpoint();
+        scoped.apply_delta(&delta);
+        assert_eq!(scoped.get(&place(1)), Some(&"branch_a_override"));
+        assert_eq!(scoped.get(&place(2)), Some(&"branch_a"));
+        assert_eq!(scoped.get(&place(3)), None);
+
+        scoped.rollback(before_replay);
+        assert_eq!(scoped.get(&place(1)), Some(&"entry"));
+        assert_eq!(scoped.get(&place(2)), None);
+        assert_eq!(scoped.get(&place(3)), None);
+    }
+
+    #[test]
+    fn scoped_id_set_rolls_back_and_replays_deltas_cleanly() {
+        let mut scoped = ScopedIdSet::new();
+        assert!(scoped.insert(place(1)));
+        let mark = scoped.checkpoint();
+
+        assert!(scoped.insert(place(2)));
+        assert!(scoped.remove(place(1)));
+        let delta = scoped.capture_delta(mark);
+        assert!(!scoped.contains(place(1)));
+        assert!(scoped.contains(place(2)));
+
+        scoped.rollback(mark);
+        assert!(scoped.contains(place(1)));
+        assert!(!scoped.contains(place(2)));
+
+        let replay_mark = scoped.checkpoint();
+        scoped.apply_delta(&delta);
+        assert!(!scoped.contains(place(1)));
+        assert!(scoped.contains(place(2)));
+
+        scoped.rollback(replay_mark);
+        assert!(scoped.contains(place(1)));
+        assert!(!scoped.contains(place(2)));
+    }
+}
+
+/// Direct-indexed dense-ID map with O(1) scope checkpoints and O(|writes|)
+/// rollback for dominator-tree control-flow lowering.
+#[derive(Clone)]
+pub(crate) struct ScopedDenseIdMap<Id, T> {
+    inner: DenseIdMap<Id, T>,
+    undo: Vec<(Id, Option<T>)>,
+}
+
+impl<Id, T> Default for ScopedDenseIdMap<Id, T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<Id, T> ScopedDenseIdMap<Id, T> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            inner: DenseIdMap::new(),
+            undo: Vec::new(),
+        }
+    }
+
+    pub(crate) const fn from_dense(inner: DenseIdMap<Id, T>) -> Self {
+        Self {
+            inner,
+            undo: Vec::new(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn checkpoint(&self) -> usize {
+        self.undo.len()
+    }
+}
+
+impl<Id, T> std::ops::Deref for ScopedDenseIdMap<Id, T> {
+    type Target = DenseIdMap<Id, T>;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl<Id: NumericId, T: Clone> ScopedDenseIdMap<Id, T> {
+    #[inline]
+    pub(crate) fn insert(&mut self, id: Id, value: T) -> Option<T> {
+        let previous = self.inner.insert(id, value);
+        self.undo.push((id, previous.clone()));
+        previous
+    }
+
+    #[inline]
+    pub(crate) fn remove(&mut self, id: &Id) -> Option<T> {
+        let previous = self.inner.remove(id);
+        if let Some(ref removed) = previous {
+            self.undo.push((*id, Some(removed.clone())));
+        }
+        previous
+    }
+
+    pub(crate) fn rollback(&mut self, mark: usize) {
+        while self.undo.len() > mark {
+            if let Some((id, previous)) = self.undo.pop() {
+                match previous {
+                    Some(value) => {
+                        self.inner.insert(id, value);
+                    }
+                    None => {
+                        self.inner.remove(&id);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn capture_delta(&self, mark: usize) -> Vec<(Id, Option<T>)> {
+        if self.undo.len() == mark {
+            return Vec::new();
+        }
+        let mut delta = Vec::with_capacity(self.undo.len() - mark);
+        for &(id, _) in &self.undo[mark..] {
+            delta.push((id, self.inner.get(&id).cloned()));
+        }
+        delta
+    }
+
+    pub(crate) fn apply_delta(&mut self, delta: &[(Id, Option<T>)]) {
+        for (id, value) in delta {
+            match value {
+                Some(value) => {
+                    self.insert(*id, value.clone());
+                }
+                None => {
+                    self.remove(id);
+                }
+            }
+        }
+    }
+}
+
+/// Bitset-backed dense-ID set with O(1) scope checkpoints and O(|writes|)
+/// rollback for dominator-tree control-flow lowering.
+#[derive(Clone)]
+pub(crate) struct ScopedIdSet<Id: NumericId> {
+    inner: arena::IdSet<Id>,
+    undo: Vec<(Id, bool)>,
+}
+
+impl<Id: NumericId> Default for ScopedIdSet<Id> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<Id: NumericId> ScopedIdSet<Id> {
+    pub(crate) fn new() -> Self {
+        Self {
+            inner: arena::IdSet::new(),
+            undo: Vec::new(),
+        }
+    }
+
+    pub(crate) const fn from_set(inner: arena::IdSet<Id>) -> Self {
+        Self {
+            inner,
+            undo: Vec::new(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn checkpoint(&self) -> usize {
+        self.undo.len()
+    }
+
+    #[inline]
+    pub(crate) fn insert(&mut self, id: Id) -> bool {
+        let inserted = self.inner.insert(id);
+        if inserted {
+            self.undo.push((id, false));
+        }
+        inserted
+    }
+
+    #[inline]
+    pub(crate) fn remove(&mut self, id: Id) -> bool {
+        let removed = self.inner.remove(id);
+        if removed {
+            self.undo.push((id, true));
+        }
+        removed
+    }
+
+    pub(crate) fn rollback(&mut self, mark: usize) {
+        while self.undo.len() > mark {
+            if let Some((id, was_present)) = self.undo.pop() {
+                if was_present {
+                    self.inner.insert(id);
+                } else {
+                    self.inner.remove(id);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn capture_delta(&self, mark: usize) -> Vec<(Id, bool)> {
+        if self.undo.len() == mark {
+            return Vec::new();
+        }
+        let mut delta = Vec::with_capacity(self.undo.len() - mark);
+        for &(id, _) in &self.undo[mark..] {
+            delta.push((id, self.inner.contains(id)));
+        }
+        delta
+    }
+
+    pub(crate) fn apply_delta(&mut self, delta: &[(Id, bool)]) {
+        for &(id, present) in delta {
+            if present {
+                self.insert(id);
+            } else {
+                self.remove(id);
+            }
+        }
+    }
+}
+
+impl<Id: NumericId> std::ops::Deref for ScopedIdSet<Id> {
+    type Target = arena::IdSet<Id>;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.inner
     }
 }

@@ -1,5 +1,4 @@
-use crate::target_lowering::dense_id_map::DenseIdMap;
-use crate::target_lowering::dense_id_map::DenseIdSet;
+use crate::target_lowering::dense_id_map::{DenseIdMap, DenseIdSet, ScopedDenseIdMap, ScopedIdSet};
 /*
   Common target control-flow graph construction (`lower_control_flow`,
   `LiveDefinitions`, `ReferenceEdgeStorage`), block dominance (`dominance`),
@@ -113,35 +112,203 @@ pub(crate) struct ReferenceEdgeStorage {
     retired_reference_roots: DenseIdSet<PlaceId>,
 }
 
-// Saved block states share unchanged homes. An insertion copies the map only
-// when another state still needs its previous contents.
-pub(crate) type ScalarHomes = std::sync::Arc<DenseIdMap<ValueId, TargetUnitScalarHomeRequirement>>;
+// Dominator-scoped scalar homes undo writes on scope exit instead of cloning
+// the full map at every block.
+pub(crate) type ScalarHomes = ScopedDenseIdMap<ValueId, TargetUnitScalarHomeRequirement>;
 
-#[derive(Clone)]
 pub(crate) struct LiveDefinitions {
     borrowed_reference_sources: references::BorrowedSources,
     stored_reference_effects: references::StoredEffectCatalog,
     reference_position: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
     access_formals: Vec<(PlaceId, terminal_psi::TerminalAccessViewInput)>,
     pub(super) structural_homes:
-        DenseIdMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
-    pub(super) integers: DenseIdMap<ValueId, KnownUnitInteger>,
-    booleans: DenseIdMap<ValueId, (OperationId, bool)>,
+        ScopedDenseIdMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
+    pub(super) integers: ScopedDenseIdMap<ValueId, KnownUnitInteger>,
+    booleans: ScopedDenseIdMap<ValueId, (OperationId, bool)>,
     pub(super) scalar_homes: ScalarHomes,
-    ieee_float_constants: DenseIdMap<ValueId, (OperationId, semantic_vocabulary::IeeeFloatValue)>,
-    scalar_block_parameters: DenseIdMap<ValueId, target_operations::TargetScalarBlockValue>,
-    views: DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
-    pub(super) block_views: IdSet<PlaceId>,
-    pub(super) address_joins: IdSet<PlaceId>,
-    owned_arrivals: IdSet<PlaceId>,
-    lengths: DenseIdMap<ValueId, terminal_psi::StructuralArgument>,
-    trivial_affine_locals: DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
+    ieee_float_constants:
+        ScopedDenseIdMap<ValueId, (OperationId, semantic_vocabulary::IeeeFloatValue)>,
+    scalar_block_parameters: ScopedDenseIdMap<ValueId, target_operations::TargetScalarBlockValue>,
+    views: ScopedDenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
+    pub(super) block_views: ScopedIdSet<PlaceId>,
+    pub(super) address_joins: ScopedIdSet<PlaceId>,
+    owned_arrivals: ScopedIdSet<PlaceId>,
+    lengths: ScopedDenseIdMap<ValueId, terminal_psi::StructuralArgument>,
+    trivial_affine_locals: ScopedDenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
     references: references::ReferenceStorageMap,
     retired_reference_roots: DenseIdSet<PlaceId>,
     reference_edge_exits: Vec<ReferenceEdgeStorage>,
 }
 
+#[derive(Clone, Copy)]
+struct LiveCheckpoint {
+    structural_homes: usize,
+    integers: usize,
+    booleans: usize,
+    scalar_homes: usize,
+    ieee_float_constants: usize,
+    scalar_block_parameters: usize,
+    views: usize,
+    block_views: usize,
+    address_joins: usize,
+    owned_arrivals: usize,
+    lengths: usize,
+    trivial_affine_locals: usize,
+}
+
+struct LiveBlockDelta {
+    structural_homes: Vec<(
+        PlaceId,
+        Option<target_operations::TargetStructuralHomeRequirement>,
+    )>,
+    integers: Vec<(ValueId, Option<KnownUnitInteger>)>,
+    booleans: Vec<(ValueId, Option<(OperationId, bool)>)>,
+    scalar_homes: Vec<(ValueId, Option<TargetUnitScalarHomeRequirement>)>,
+    ieee_float_constants: Vec<(
+        ValueId,
+        Option<(OperationId, semantic_vocabulary::IeeeFloatValue)>,
+    )>,
+    scalar_block_parameters: Vec<(ValueId, Option<target_operations::TargetScalarBlockValue>)>,
+    views: Vec<(PlaceId, Option<(OperationId, StructuralTypeId)>)>,
+    block_views: Vec<(PlaceId, bool)>,
+    address_joins: Vec<(PlaceId, bool)>,
+    owned_arrivals: Vec<(PlaceId, bool)>,
+    lengths: Vec<(ValueId, Option<terminal_psi::StructuralArgument>)>,
+    trivial_affine_locals: Vec<(PlaceId, Option<(OperationId, StructuralTypeId)>)>,
+}
+
+struct ReferenceBlockExit {
+    borrowed_sources: references::BorrowedSources,
+    references: references::ReferenceStorageMap,
+    retired_reference_roots: DenseIdSet<PlaceId>,
+    edge_exits: Vec<ReferenceEdgeStorage>,
+}
+
+impl ReferenceBlockExit {
+    fn reference_arrival(
+        &self,
+        target: semantic_vocabulary::BlockId,
+        function: &AbstractFunction,
+        storage: &IdSet<PlaceId>,
+    ) -> Result<ReferenceEdgeStorage, LoweringError> {
+        let scoped = |mut exit: ReferenceEdgeStorage| {
+            exit.references
+                .retain(|(carrier, _), _| storage.contains(*carrier));
+            exit
+        };
+        if self.edge_exits.is_empty() {
+            return Ok(scoped(ReferenceEdgeStorage {
+                target,
+                borrowed_sources: self.borrowed_sources.clone(),
+                references: self.references.clone(),
+                retired_reference_roots: self.retired_reference_roots.clone(),
+            }));
+        }
+        let mut exits = self.edge_exits.iter().filter(|exit| exit.target == target);
+        let mut arrival = scoped(
+            exits
+                .next()
+                .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?
+                .clone(),
+        );
+        for other in exits {
+            let other = scoped(other.clone());
+            merge_borrowed_arrivals(&mut arrival.borrowed_sources, &other.borrowed_sources);
+            references::merge_arrivals(function, &mut arrival.references, &other.references)?;
+            arrival
+                .retired_reference_roots
+                .intersect_with(&other.retired_reference_roots);
+        }
+        Ok(arrival)
+    }
+}
+
 impl LiveDefinitions {
+    fn checkpoint(&self) -> LiveCheckpoint {
+        LiveCheckpoint {
+            structural_homes: self.structural_homes.checkpoint(),
+            integers: self.integers.checkpoint(),
+            booleans: self.booleans.checkpoint(),
+            scalar_homes: self.scalar_homes.checkpoint(),
+            ieee_float_constants: self.ieee_float_constants.checkpoint(),
+            scalar_block_parameters: self.scalar_block_parameters.checkpoint(),
+            views: self.views.checkpoint(),
+            block_views: self.block_views.checkpoint(),
+            address_joins: self.address_joins.checkpoint(),
+            owned_arrivals: self.owned_arrivals.checkpoint(),
+            lengths: self.lengths.checkpoint(),
+            trivial_affine_locals: self.trivial_affine_locals.checkpoint(),
+        }
+    }
+
+    fn rollback(&mut self, mark: LiveCheckpoint) {
+        self.structural_homes.rollback(mark.structural_homes);
+        self.integers.rollback(mark.integers);
+        self.booleans.rollback(mark.booleans);
+        self.scalar_homes.rollback(mark.scalar_homes);
+        self.ieee_float_constants
+            .rollback(mark.ieee_float_constants);
+        self.scalar_block_parameters
+            .rollback(mark.scalar_block_parameters);
+        self.views.rollback(mark.views);
+        self.block_views.rollback(mark.block_views);
+        self.address_joins.rollback(mark.address_joins);
+        self.owned_arrivals.rollback(mark.owned_arrivals);
+        self.lengths.rollback(mark.lengths);
+        self.trivial_affine_locals
+            .rollback(mark.trivial_affine_locals);
+    }
+
+    fn capture_delta(&self, mark: LiveCheckpoint) -> LiveBlockDelta {
+        LiveBlockDelta {
+            structural_homes: self.structural_homes.capture_delta(mark.structural_homes),
+            integers: self.integers.capture_delta(mark.integers),
+            booleans: self.booleans.capture_delta(mark.booleans),
+            scalar_homes: self.scalar_homes.capture_delta(mark.scalar_homes),
+            ieee_float_constants: self
+                .ieee_float_constants
+                .capture_delta(mark.ieee_float_constants),
+            scalar_block_parameters: self
+                .scalar_block_parameters
+                .capture_delta(mark.scalar_block_parameters),
+            views: self.views.capture_delta(mark.views),
+            block_views: self.block_views.capture_delta(mark.block_views),
+            address_joins: self.address_joins.capture_delta(mark.address_joins),
+            owned_arrivals: self.owned_arrivals.capture_delta(mark.owned_arrivals),
+            lengths: self.lengths.capture_delta(mark.lengths),
+            trivial_affine_locals: self
+                .trivial_affine_locals
+                .capture_delta(mark.trivial_affine_locals),
+        }
+    }
+
+    fn apply_delta(&mut self, delta: &LiveBlockDelta) {
+        self.structural_homes.apply_delta(&delta.structural_homes);
+        self.integers.apply_delta(&delta.integers);
+        self.booleans.apply_delta(&delta.booleans);
+        self.scalar_homes.apply_delta(&delta.scalar_homes);
+        self.ieee_float_constants
+            .apply_delta(&delta.ieee_float_constants);
+        self.scalar_block_parameters
+            .apply_delta(&delta.scalar_block_parameters);
+        self.views.apply_delta(&delta.views);
+        self.block_views.apply_delta(&delta.block_views);
+        self.address_joins.apply_delta(&delta.address_joins);
+        self.owned_arrivals.apply_delta(&delta.owned_arrivals);
+        self.lengths.apply_delta(&delta.lengths);
+        self.trivial_affine_locals
+            .apply_delta(&delta.trivial_affine_locals);
+    }
+
+    fn capture_reference_exit(&mut self) -> ReferenceBlockExit {
+        ReferenceBlockExit {
+            borrowed_sources: std::sync::Arc::clone(&self.borrowed_reference_sources),
+            references: std::mem::take(&mut self.references),
+            retired_reference_roots: std::mem::take(&mut self.retired_reference_roots),
+            edge_exits: std::mem::take(&mut self.reference_edge_exits),
+        }
+    }
+
     fn element_view_backings(&self) -> super::scalar::element_views::ElementViewBackings<'_> {
         super::scalar::element_views::ElementViewBackings::new(
             &self.structural_homes,
@@ -172,39 +339,25 @@ impl LiveDefinitions {
         self.reference_edge_exits = exits;
     }
 
-    fn reference_arrival(
-        &self,
+    /// Run one outgoing branch arm against `self`, capture its post-transfer
+    /// reference exit, and roll back all scoped writes so sibling arms see the
+    /// exact same pre-branch state without cloning `LiveDefinitions`.
+    pub(super) fn with_edge_scope<T>(
+        &mut self,
         target: semantic_vocabulary::BlockId,
-        function: &AbstractFunction,
-        storage: &IdSet<PlaceId>,
-    ) -> Result<ReferenceEdgeStorage, LoweringError> {
-        let scoped = |mut exit: ReferenceEdgeStorage| {
-            exit.references
-                .retain(|(carrier, _), _| storage.contains(*carrier));
-            exit
-        };
-        if self.reference_edge_exits.is_empty() {
-            return Ok(scoped(self.reference_edge_exit(target)));
-        }
-        let mut exits = self
-            .reference_edge_exits
-            .iter()
-            .filter(|exit| exit.target == target);
-        let mut arrival = scoped(
-            exits
-                .next()
-                .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?
-                .clone(),
-        );
-        for other in exits {
-            let other = scoped(other.clone());
-            merge_borrowed_arrivals(&mut arrival.borrowed_sources, &other.borrowed_sources);
-            references::merge_arrivals(function, &mut arrival.references, &other.references)?;
-            arrival
-                .retired_reference_roots
-                .intersect_with(&other.retired_reference_roots);
-        }
-        Ok(arrival)
+        run: impl FnOnce(&mut Self) -> Result<T, LoweringError>,
+    ) -> Result<(T, ReferenceEdgeStorage), LoweringError> {
+        let mark = self.checkpoint();
+        let saved_borrowed = self.borrowed_reference_sources.clone();
+        let saved_references = self.references.clone();
+        let saved_retired = self.retired_reference_roots.clone();
+        let result = run(self);
+        let exit = self.reference_edge_exit(target);
+        self.rollback(mark);
+        self.borrowed_reference_sources = saved_borrowed;
+        self.references = saved_references;
+        self.retired_reference_roots = saved_retired;
+        result.map(|value| (value, exit))
     }
 
     fn structural_observation_type(
@@ -475,10 +628,10 @@ pub(crate) fn lower(
     if !incoming[entry_position].is_empty() {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
-    let schedule = dominance::schedule(&incoming, &outgoing, entry_position)
+    let dom_tree = dominance::DominatorTree::compute(&incoming, &outgoing, entry_position)
         .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
     let mut reference_storage = vec![IdSet::new(); entries.len()];
-    for &(position, dominator) in &schedule {
+    for &(position, dominator) in &dom_tree.preorder {
         let mut storage = match dominator {
             Some(dominator) => {
                 let mut storage = reference_storage[dominator].clone();
@@ -502,26 +655,35 @@ pub(crate) fn lower(
         }
         reference_storage[position] = storage;
     }
-    let mut live_exits: Vec<Option<LiveDefinitions>> = vec![None; entries.len()];
+    let mut reference_exits: Vec<Option<ReferenceBlockExit>> =
+        (0..entries.len()).map(|_| None).collect();
+    let mut block_deltas: Vec<Option<LiveBlockDelta>> = if dom_tree.has_backedge {
+        (0..entries.len()).map(|_| None).collect()
+    } else {
+        Vec::new()
+    };
     let mut reference_entries = vec![None; entries.len()];
     let mut borrowed_entries = vec![None; entries.len()];
     let mut drained_entries = vec![None; entries.len()];
     let mut lowered = vec![None; entries.len()];
     let mut block_provenance = vec![TerminalPsiProvenance::default(); entries.len()];
-    let initial = LiveDefinitions {
+    let mut live = LiveDefinitions {
         borrowed_reference_sources,
         stored_reference_effects,
         reference_position: (entries[entry_position].block, 0),
         access_formals: references::access_formals(function, structural_types)?,
-        structural_homes: DenseIdMap::new(),
-        integers: integer_parameters(function.machine, &prepared.scalar_parameters)?,
-        booleans: DenseIdMap::new(),
-        scalar_homes: ScalarHomes::default(),
-        ieee_float_constants: DenseIdMap::new(),
-        scalar_block_parameters: DenseIdMap::new(),
-        views: DenseIdMap::new(),
-        block_views: IdSet::new(),
-        address_joins: IdSet::new(),
+        structural_homes: ScopedDenseIdMap::new(),
+        integers: ScopedDenseIdMap::from_dense(integer_parameters(
+            function.machine,
+            &prepared.scalar_parameters,
+        )?),
+        booleans: ScopedDenseIdMap::new(),
+        scalar_homes: ScalarHomes::new(),
+        ieee_float_constants: ScopedDenseIdMap::new(),
+        scalar_block_parameters: ScopedDenseIdMap::new(),
+        views: ScopedDenseIdMap::new(),
+        block_views: ScopedIdSet::new(),
+        address_joins: ScopedIdSet::new(),
         owned_arrivals: {
             let mut owned = IdSet::new();
             for parameter in function
@@ -531,45 +693,54 @@ pub(crate) fn lower(
             {
                 owned.insert(parameter.place);
             }
-            owned
+            ScopedIdSet::from_set(owned)
         },
-        lengths: DenseIdMap::new(),
-        trivial_affine_locals: DenseIdMap::new(),
-        references: entry_references.clone(),
+        lengths: ScopedDenseIdMap::new(),
+        trivial_affine_locals: ScopedDenseIdMap::new(),
+        references: entry_references,
         retired_reference_roots: DenseIdSet::new(),
         reference_edge_exits: Vec::new(),
     };
+    enum DomWalkStep {
+        Enter(usize),
+        Exit(LiveCheckpoint),
+    }
+    let mut dfs_stack = Vec::with_capacity(dom_tree.reachable_count.saturating_mul(2));
     let mut pass_index = 0usize;
     let mut single_pass_complete = false;
     loop {
         let mut changed = false;
         let mut deferred = false;
-        let mut all_predecessors_ready = pass_index == 0 && schedule.len() == entries.len();
-        'blocks: for &(position, dominator) in &schedule {
-            if position == entry_position {
+        let mut all_predecessors_ready =
+            pass_index == 0 && dom_tree.reachable_count == entries.len();
+        dfs_stack.clear();
+        dfs_stack.push(DomWalkStep::Enter(dom_tree.entry));
+        'blocks: while let Some(step) = dfs_stack.pop() {
+            let position = match step {
+                DomWalkStep::Exit(mark) => {
+                    live.rollback(mark);
+                    continue;
+                }
+                DomWalkStep::Enter(position) => position,
+            };
+            let children = dom_tree.children(position);
+            let mut unchanged = false;
+            let arrival = if position == entry_position {
                 if reference_entries[position].is_some() {
-                    continue;
+                    unchanged = true;
                 }
+                None
             } else {
-                if let Some(dominator) = dominator
-                    && live_exits[dominator].is_none()
-                {
-                    deferred = true;
-                    all_predecessors_ready = false;
-                    continue;
-                }
                 if all_predecessors_ready
                     && incoming[position]
                         .iter()
-                        .any(|predecessor| live_exits[*predecessor].is_none())
+                        .any(|predecessor| reference_exits[*predecessor].is_none())
                 {
                     all_predecessors_ready = false;
                 }
-            }
-            let arrival = if position != entry_position {
                 let mut predecessors = incoming[position]
                     .iter()
-                    .filter_map(|predecessor| live_exits[*predecessor].as_ref());
+                    .filter_map(|predecessor| reference_exits[*predecessor].as_ref());
                 let Some(predecessor) = predecessors.next() else {
                     deferred = true;
                     all_predecessors_ready = false;
@@ -618,23 +789,26 @@ pub(crate) fn lower(
                     && borrowed_entries[position].as_ref() == Some(&arrival.borrowed_sources)
                     && drained_entries[position].as_ref() == Some(&arrival.retired_reference_roots)
                 {
-                    continue;
+                    unchanged = true;
+                    None
+                } else {
+                    Some(arrival)
                 }
-                Some(arrival)
-            } else {
-                None
             };
-            let mut live = match dominator {
-                None => initial.clone(),
-                Some(dominator) => match live_exits[dominator].as_ref() {
-                    Some(exit) => exit.clone(),
-                    None => {
-                        deferred = true;
-                        all_predecessors_ready = false;
-                        continue;
+            if unchanged {
+                if !children.is_empty() {
+                    let mark = live.checkpoint();
+                    if let Some(delta) = block_deltas.get(position).and_then(Option::as_ref) {
+                        live.apply_delta(delta);
                     }
-                },
-            };
+                    dfs_stack.push(DomWalkStep::Exit(mark));
+                    for &child in children.iter().rev() {
+                        dfs_stack.push(DomWalkStep::Enter(child));
+                    }
+                }
+                continue;
+            }
+            let mark = live.checkpoint();
             if let Some(arrival) = arrival {
                 live.references = arrival.references;
                 live.borrowed_reference_sources = arrival.borrowed_sources;
@@ -769,11 +943,25 @@ pub(crate) fn lower(
                 operations,
                 terminator,
             });
-            live_exits[position] = Some(live);
+            reference_exits[position] = Some(live.capture_reference_exit());
+            if dom_tree.has_backedge && !children.is_empty() {
+                block_deltas[position] = Some(live.capture_delta(mark));
+            }
+            if children.is_empty() {
+                live.rollback(mark);
+            } else {
+                dfs_stack.push(DomWalkStep::Exit(mark));
+                for &child in children.iter().rev() {
+                    dfs_stack.push(DomWalkStep::Enter(child));
+                }
+            }
         }
         if pass_index == 0 && !deferred && all_predecessors_ready {
             single_pass_complete = true;
             break;
+        }
+        if !dom_tree.has_backedge && deferred {
+            return Err(LoweringError::unsupported_control_flow(function.machine));
         }
         if !changed {
             if deferred {
@@ -786,7 +974,7 @@ pub(crate) fn lower(
     if !single_pass_complete {
         for (position, predecessors) in incoming.iter().enumerate() {
             let mut arrivals = predecessors.iter().map(|predecessor| {
-                live_exits[*predecessor]
+                reference_exits[*predecessor]
                     .as_ref()
                     .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?
                     .reference_arrival(

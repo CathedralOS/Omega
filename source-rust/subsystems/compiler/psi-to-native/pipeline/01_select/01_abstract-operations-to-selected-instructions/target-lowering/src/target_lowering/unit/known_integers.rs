@@ -1,5 +1,4 @@
 use crate::target_lowering::LoweringError;
-use crate::target_lowering::dense_id_map::DenseIdMap;
 use semantic_vocabulary::{BlockId, IntegerType, IntegerValue, OperationId, ScalarType, ValueId};
 use target_operations::{TargetUnitScalarArgumentSource, TargetUnitScalarHomeRequirement};
 
@@ -75,7 +74,7 @@ impl KnownUnitInteger {
 }
 
 pub(crate) fn insert_known_unit_integer(
-    values: &mut DenseIdMap<ValueId, KnownUnitInteger>,
+    values: &mut crate::target_lowering::dense_id_map::ScopedDenseIdMap<ValueId, KnownUnitInteger>,
     value: ValueId,
     known: KnownUnitInteger,
 ) -> Result<(), LoweringError> {
@@ -86,7 +85,10 @@ pub(crate) fn insert_known_unit_integer(
 }
 
 pub(crate) fn insert_scalar_home(
-    integers: &mut DenseIdMap<ValueId, KnownUnitInteger>,
+    integers: &mut crate::target_lowering::dense_id_map::ScopedDenseIdMap<
+        ValueId,
+        KnownUnitInteger,
+    >,
     scalar_homes: &mut crate::target_lowering::control_flow::ScalarHomes,
     home: TargetUnitScalarHomeRequirement,
 ) -> Result<(), LoweringError> {
@@ -98,7 +100,7 @@ pub(crate) fn insert_scalar_home(
             if scalar_homes.get(&home.source_value).is_some() {
                 return Err(LoweringError::DuplicateValue(home.source_value));
             }
-            std::sync::Arc::make_mut(scalar_homes).insert(home.source_value, home);
+            scalar_homes.insert(home.source_value, home);
             Ok(())
         }
     }

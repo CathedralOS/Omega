@@ -374,10 +374,7 @@ pub(crate) fn lower_operation(
                 shape: crate::target_lowering::scalar_abi::fixed_native_scalar_shape(scalar_type)
                     .ok_or(LoweringError::ValueTypeMismatch(*result))?,
             };
-            if std::sync::Arc::make_mut(&mut site.live.scalar_homes)
-                .insert(*result, result_home)
-                .is_some()
-            {
+            if site.live.scalar_homes.insert(*result, result_home).is_some() {
                 return Err(LoweringError::DuplicateValue(*result));
             }
             site.provenance.operations.push(*psi_operation);
@@ -411,7 +408,7 @@ pub(crate) fn lower_operation(
                 scalar_type: ScalarType::Boolean,
                 shape: ValueShape::integer(1, 1),
             };
-            std::sync::Arc::make_mut(&mut site.live.scalar_homes).insert(*result, result_home);
+            site.live.scalar_homes.insert(*result, result_home);
             site.provenance.operations.push(*psi_operation);
             site.operations.push(TargetUnitOperation::IeeeFloatCompare {
                 result_home,

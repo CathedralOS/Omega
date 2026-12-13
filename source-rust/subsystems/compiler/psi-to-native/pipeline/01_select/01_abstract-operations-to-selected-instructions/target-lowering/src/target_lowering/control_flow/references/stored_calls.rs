@@ -238,6 +238,43 @@ fn trace_origin(machine: MachineId, origin: &DescriptorStoredOrigin) {
     }
 }
 
+fn type_may_contain_reference(
+    types: &StructuralTypeLookup<'_>,
+    structural_type: StructuralTypeId,
+) -> bool {
+    types.get(structural_type).is_none() || types.contains_reference(structural_type)
+}
+
+fn function_reference_demand(
+    function: &AbstractFunction,
+    types: &StructuralTypeLookup<'_>,
+) -> (bool, bool) {
+    let mut needs_observations = function
+        .structural_parameters
+        .iter()
+        .any(|parameter| type_may_contain_reference(types, parameter.structural_type))
+        || function
+            .block_structural_parameters()
+            .any(|parameter| type_may_contain_reference(types, parameter.structural_type));
+    let mut has_borrow_at = false;
+    for operation in function.operations() {
+        if matches!(operation, AbstractOperation::BorrowAt { .. }) {
+            has_borrow_at = true;
+            needs_observations = true;
+        } else if !needs_observations
+            && operation.structural_result().is_some_and(|(_, result)| {
+                type_may_contain_reference(types, result.structural_type)
+            })
+        {
+            needs_observations = true;
+        }
+        if has_borrow_at && needs_observations {
+            break;
+        }
+    }
+    (needs_observations, has_borrow_at)
+}
+
 pub(crate) fn catalog(
     functions: &DenseIdMap<MachineId, &AbstractFunction>,
     boundaries: &[terminal_psi::BoundaryMachineDeclaration],
@@ -247,11 +284,23 @@ pub(crate) fn catalog(
     settlements: &DenseIdMap<BoundaryMachineId, target_operations::BoundarySettlementBinding>,
 ) -> StoredEffectCatalog {
     let trace_check_sites = std::env::var_os("OMEGA_COMPILER_CHECK_SITES").is_some();
+    let has_access_views = !types.catalog().access_views().is_empty();
     let candidates = functions
         .values()
         .copied()
         .filter(|function| writable_slots(function, types))
         .collect::<Vec<_>>();
+    let mut observations_needed = crate::target_lowering::dense_id_map::DenseIdSet::new();
+    let mut borrow_at_machines = crate::target_lowering::dense_id_map::DenseIdSet::new();
+    for &function in functions.values() {
+        let (needs_observations, has_borrow_at) = function_reference_demand(function, types);
+        if needs_observations {
+            observations_needed.insert(function.machine);
+        }
+        if has_borrow_at {
+            borrow_at_machines.insert(function.machine);
+        }
+    }
     let mut effects = StoredEffects {
         native_roots: SortedMap::new(),
         provider_outputs: SortedMap::new(),
@@ -297,6 +346,16 @@ pub(crate) fn catalog(
                     .insert((boundary.id, position), (*referent, *access));
             }
         }
+    }
+    // Skip descriptor graph reconstruction and dataflow when no machine can
+    // carry writable reference slots, reference observations, native borrows,
+    // or access-view results.
+    if candidates.is_empty()
+        && !has_access_views
+        && observations_needed.is_empty()
+        && borrow_at_machines.is_empty()
+    {
+        return std::sync::Arc::new(effects);
     }
     let mut boundary_occurrences: DenseIdMap<BoundaryMachineId, u8> = DenseIdMap::new();
     for boundary in boundaries {
@@ -376,9 +435,10 @@ else {
     return std::sync::Arc::new(effects);
 };
     let mut analysis = DescriptorAnalysis::with_reference_slots(types.catalog(), &graph);
-    let has_access_views = !types.catalog().access_views().is_empty();
     for machine in &graph {
-        if let Some(function) = functions.get(&machine.id) {
+        if borrow_at_machines.contains(&machine.id)
+            && let Some(function) = functions.get(&machine.id)
+        {
             for block in &function.blocks {
                 for (index, operation) in block.operations.iter().enumerate() {
                     let AbstractOperation::BorrowAt {
@@ -421,9 +481,11 @@ else {
                 }
             }
         }
-        effects
-            .observations
-            .insert(machine.id, analysis.source_observations(machine.id));
+        if observations_needed.contains(&machine.id) {
+            effects
+                .observations
+                .insert(machine.id, analysis.source_observations(machine.id));
+        }
         let result = if has_access_views {
             functions.get(&machine.id).and_then(|function| {
                 let result = function.result.structural()?;

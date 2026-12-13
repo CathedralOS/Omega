@@ -459,7 +459,7 @@ pub(crate) fn lower(
     };
     match scalar_type {
         ScalarType::Callable(_) | ScalarType::IeeeFloat(_) | ScalarType::Boolean => {
-            std::sync::Arc::make_mut(&mut live.scalar_homes).insert(result, home);
+            live.scalar_homes.insert(result, home);
         }
         ScalarType::Integer(_) => {
             live.integers.insert(result, KnownUnitInteger::Home(home));
