@@ -1,0 +1,21 @@
+record	exit	42
+zero	exit	42
+forward	exit	42
+effects	exit	42
+array	exit	42
+multiple	exit	42
+wrong-ref	refuse	1	0	@mutable item
+other	refuse	1	0	@mutable item
+wrong-arity	refuse	1	0	Callback();
+effect	refuse	1	0	Callback: Action
+diverges	refuse	1	0	Callback: Action
+private	refuse	1	0	Callback: Action
+ordinary	refuse	2	0	apply();
+request	refuse	2	0	apply::<
+transfer	refuse	2	0	apply() }
+as-entry	refuse	2	0	main<const
+overlap	refuse	1
+after	refuse	2	0	Callback: Action
+shadow	refuse	2	0	Callback: Action
+shadow-call	refuse	2	0	Callback: Action
+local-error	refuse	2	0	mutable item: Missing

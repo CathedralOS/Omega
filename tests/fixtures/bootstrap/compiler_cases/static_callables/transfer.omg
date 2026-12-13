@@ -1,0 +1,4 @@
+data Action = machine();
+machine apply<const Callback: Action>() { Callback(); }
+machine caller() { transition { _ -> apply() } }
+machine main() -> u8 { 42 }

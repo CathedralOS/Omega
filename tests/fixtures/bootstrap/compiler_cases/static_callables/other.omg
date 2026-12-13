@@ -1,0 +1,8 @@
+public data Cell { value: u8; }
+public data Action = machine(cell: @mutable Cell);
+public machine apply<const Callback: Action>() {
+    mutable item: Other;
+    Callback(@mutable item);
+}
+machine main() -> u8 { 42 }
+data Other { value: u8; }

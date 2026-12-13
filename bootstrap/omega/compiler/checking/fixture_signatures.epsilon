@@ -1,3 +1,139 @@
+// A template's signature lives in its declaring file. Only concrete machines
+// have an Alpha entry. The template body is checked under its declared bounds.
+data OmegaStaticBody {
+    case Concrete;
+    case Template(signature: i32);
+}
+
+machine OmegaScalarCompiler::concrete_machine(@mutable self, owner: i32) -> i32 {
+    transition self.static_bodies[owner] {
+        OmegaStaticBody::Concrete -> return 1
+        _ -> return 0
+    }
+}
+
+machine OmegaScalarCompiler::static_callable_header(@mutable self, row: OmegaMachineStateSyntax) -> i32 {
+    transition (row.static_parameter_count == 1) && (row.lexical_parent < 0) &&
+        (row.parameter_count == 0) && (row.has_return_type == 0) && (row.requirement_count == 0) {
+        true -> binder(self.parser.static_parameters[row.first_static_parameter])
+        _ -> return 0
+    }
+    machine binder(param: OmegaStaticParameterSyntax) {
+        transition param.kind {
+            OmegaStaticParameterKind::Const -> type_name(param.type_reference)
+            _ -> return 0
+        }
+    }
+    machine type_name(index: i32) {
+        transition self.parser.type_references[index].kind { OmegaTypeReferenceKind::Named -> return 1 _ -> return 0 }
+    }
+}
+
+machine OmegaScalarCompiler::check_static_body(@mutable self, source: @[u8], owner: i32,
+    row: OmegaMachineStateSyntax, param: OmegaStaticParameterSyntax) -> i32 {
+    let item: OmegaMachineSyntax = self.parser.machine_items[owner];
+    transition (self.static_callable_header(row) == 1) && (item.state_count == 1) &&
+        (item.is_bodyless == 0) && (row.statement_count > 0) && (self.parser.type_alias_count > 0) {
+        true -> lookup(self.parser.type_references[param.type_reference])
+        _ -> unsupported()
+    }
+    machine lookup(ref: OmegaTypeReferenceSyntax) {
+        let alias: i32 = self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Alias);
+        transition (alias >= 0) && (self.demand.aliases[alias] == 1) {
+            true -> access(alias)
+            _ -> unsupported()
+        }
+    }
+    machine access(alias: i32) {
+        transition self.parser.machine_items[owner].is_public {
+            1 -> exposed(alias, self.public_type(source, param.type_reference))
+            _ -> resolved(self.aliases[alias])
+        }
+    }
+    machine exposed(alias: i32, visibility: OmegaTypeVisibility) {
+        transition visibility {
+            OmegaTypeVisibility::Public -> resolved(self.aliases[alias])
+            OmegaTypeVisibility::Private -> invalid(param.name.start)
+            _ -> unsupported()
+        }
+    }
+    machine resolved(binding: OmegaAliasResolution) {
+        transition binding {
+            OmegaAliasResolution::Callable{declaration} -> declaring_file(declaration)
+            _ -> unsupported()
+        }
+    }
+    machine declaring_file(declaration: i32) {
+        transition self.declaration_unit(OmegaDeclarationKind::Machine, owner) ==
+            self.declaration_unit(OmegaDeclarationKind::Alias, declaration) {
+            true -> target(self.parser.type_references[self.parser.type_aliases[declaration].target])
+            _ -> unsupported()
+        }
+    }
+    machine target(ref: OmegaTypeReferenceSyntax) {
+        transition ref.kind {
+            OmegaTypeReferenceKind::Callable -> effects(ref.payload0, self.parser.callable_signatures[ref.payload0], self.parser.machine_items[owner])
+            _ -> unsupported()
+        }
+    }
+    machine effects(signature: i32, contract: OmegaCallableSignatureSyntax, machine_item: OmegaMachineSyntax) {
+        let allowed: i32 = self.unit_requirement_effects(source, machine_item.first_clause, machine_item.clause_count);
+        let actual: i32 = self.unit_requirement_effects(source, contract.first_clause, contract.clause_count);
+        transition (allowed >= 0) && (actual >= 0) {
+            true -> ceiling(signature, allowed, actual)
+            _ -> unsupported()
+        }
+    }
+    machine ceiling(signature: i32, allowed: i32, actual: i32) {
+        transition (actual & allowed) == actual {
+            true -> statements(signature, 0)
+            _ -> invalid(param.name.start)
+        }
+    }
+    // No fact established before a mutable callback can escape it. Until
+    // callback mutation summaries are supported, require a final invocation.
+    machine statements(signature: i32, offset: i32) {
+        let stmt: OmegaStatementSyntax = self.parser.statements[row.first_statement + offset];
+        transition offset + 1 == row.statement_count {
+            true -> final_call(signature, stmt)
+            _ -> local(signature, offset, stmt)
+        }
+    }
+    machine local(signature: i32, offset: i32, stmt: OmegaStatementSyntax) {
+        transition stmt.kind {
+            OmegaStatementKind::LocalData -> declaration(signature, offset, self.parser.local_data_statements[stmt.item_index])
+            _ -> unsupported()
+        }
+    }
+    machine declaration(signature: i32, offset: i32, value: OmegaLocalDataStatementSyntax) {
+        transition (value.has_initial_value == 0) && (value.is_mutable == 1) &&
+            (self.parser.sources.equal_name(source, param.name, value.name) == 0) {
+            true -> statements(signature, offset + 1)
+            _ -> unsupported()
+        }
+    }
+    machine final_call(signature: i32, stmt: OmegaStatementSyntax) {
+        transition stmt.kind {
+            OmegaStatementKind::Call -> bind(signature, self.parser.call_statements[stmt.item_index])
+            _ -> unsupported()
+        }
+    }
+    machine bind(signature: i32, call: OmegaCallStatementSyntax) {
+        transition (call.owner_type < 0) && (call.receiver_member_count == 0) && (call.name_member_count == 1) &&
+            (call.receiver_starts_at_self == 0) && (call.machine_argument_count == 0) && (call.acknowledgements == 0) &&
+            (self.parser.sources.equal_name(source, param.name, self.parser.members[call.target_member]) == 1) {
+            true -> retain(signature)
+            _ -> unsupported()
+        }
+    }
+    machine retain(signature: i32) {
+        self.static_bodies[owner] = OmegaStaticBody::Template(signature);
+        return 1;
+    }
+    machine invalid(at: i32) { self.record_reject(-1, 4, at); return 0; }
+    machine unsupported() { self.record_incomplete(4, param.name.start); return 0; }
+}
+
 // A supported fixture parameter is an ordinary mutable reference to a known
 // record, scalar or slice. reference_carrier resolves names in their own
 // declaring file and returns the same carrier used by ordinary calls.
