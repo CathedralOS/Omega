@@ -5,8 +5,8 @@
 // 1. Note alignment + leader curves: each wired note is positioned so its key
 //    sits level with the code row it annotates (absolute positioning in the
 //    notes column with collision clamping), and an SVG Bezier curve bridges
-//    the gutter between the code card and the note key. All notes are measured together so
-//    scrolling never changes the heights of earlier chapters.
+//    the gutter between the code card and the note key. Measure all
+//    notes together so scrolling never changes earlier chapter heights.
 // 2. Hover + click-pin pairing: hovering or clicking a note, its code line, or
 //    its key chip lights all three plus the connecting leader wire.
 // 3. Scrollspy: marks the current chapter on the rail.
@@ -72,7 +72,7 @@ function placeStaff({ notesEl, items }) {
   notesEl.style.height = `${Math.max(prevBottom, 0)}px`;
 }
 
-function drawWires({ grid, figure, items }) {
+function prepareWires({ grid, figure, items }) {
   // draw SVG leader wires across the gutter between the code card's right edge
   // and each wired note's numeral badge
   const wires = grid.querySelector(".wires");
@@ -112,10 +112,12 @@ function drawWires({ grid, figure, items }) {
     dot.setAttribute("r", "2.4");
     paths.append(base, draw, dot);
   });
-  wires.setAttribute("viewBox", `0 0 ${w} ${h}`);
-  wires.style.width = `${w}px`;
-  wires.style.height = `${h}px`;
-  wires.append(paths);
+  return () => {
+    wires.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    wires.style.width = `${w}px`;
+    wires.style.height = `${h}px`;
+    wires.append(paths);
+  };
 }
 
 // Resolve every chapter's height before following links. Batch reads and writes
@@ -125,7 +127,7 @@ function placeAll() {
   if (window.matchMedia(STACKED).matches) return;
   const layouts = staves.map(measureStaff);
   layouts.forEach(placeStaff);
-  layouts.forEach(drawWires);
+  layouts.map(prepareWires).forEach(draw => draw?.());
 }
 
 const book = document.querySelector(".book");
