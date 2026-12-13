@@ -1751,7 +1751,7 @@ machine OmegaScalarCompiler::guard_diff_rank(
 
 // A total nested helper state inside a ranked machine can inherit the caller's
 // natural rank when the call forwards the rank subject (and any limit/slice)
-// unchanged or proves a strict decrease of a plain descending natural.
+// unchanged, spends a plain natural or advances a bounded counter.
 // The helper's own entry requirements must establish well-foundedness.
 // Every edge inside the SCC is still checked independently against the rank.
 machine OmegaScalarCompiler::try_inherit_helper_rank(
@@ -1775,35 +1775,47 @@ machine OmegaScalarCompiler::try_inherit_helper_rank(
         transition off < count {
             true -> check_subject(cur, rkind, clim, tf, off,
                 self.immutable_value_source(self.parser.call_arguments[first + off]))
-            _ -> try_descent(cur, rkind, tf)
+            _ -> try_descent(cur, rkind, clim, tf)
         }
     }
-    // Prefer unchanged forwarding. A plain descending natural also stays
-    // well-founded when the caller spends fuel before entering the helper.
-    // Use the normal edge proof, including the initializer of a saved step.
-    machine try_descent(cur: i32, rkind: i32, tf: i32) {
-        transition rkind {
-            0 -> candidate(cur, tf, 0)
+    // Prefer unchanged forwarding. A helper can also receive the next
+    // counter of a limit - counter rank. Find the preserved limit and
+    // require the helper's own entry to prove counter <= limit. Inference
+    // only selects slots. terminal_rank_change still proves the edge.
+    machine try_descent(cur: i32, rkind: i32, clim: i32, tf: i32) {
+        transition (rkind == 0) || (rkind == 3) || (rkind == 4) {
+            true -> candidate(cur, rkind, clim, tf, 0)
             _ -> return 0
         }
     }
-    machine candidate(cur: i32, tf: i32, off: i32) {
+    machine candidate(cur: i32, rkind: i32, clim: i32, tf: i32, off: i32) {
         transition off < count {
-            true -> candidate_type(cur, tf, off)
+            true -> candidate_type(cur, rkind, clim, tf, off)
             _ -> return 0
         }
     }
-    machine candidate_type(cur: i32, tf: i32, off: i32) {
+    machine candidate_type(cur: i32, rkind: i32, clim: i32, tf: i32, off: i32) {
         transition self.parameter_types[tf + off] == self.parameter_types[cur] {
-            true -> descent(cur, tf, off)
-            _ -> candidate(cur, tf, off + 1)
+            true -> step(cur, rkind, clim, tf, off, self.parser.call_arguments[first + off])
+            _ -> candidate(cur, rkind, clim, tf, off + 1)
         }
     }
-    machine descent(cur: i32, tf: i32, off: i32) {
-        transition self.base_rank_change(source, caller, target, before, first, count, guard, truth,
-            self.parser.call_arguments[first + off], cur, 0) {
+    machine step(cur: i32, rkind: i32, clim: i32, tf: i32, off: i32, arg: i32) {
+        transition rkind {
+            0 -> descent(cur, clim, tf, off, arg)
+            _ -> advance(cur, rkind, clim, tf, off, arg)
+        }
+    }
+    machine descent(cur: i32, clim: i32, tf: i32, off: i32, arg: i32) {
+        transition self.base_rank_change(source, caller, target, before, first, count, guard, truth, arg, cur, 0) {
             OmegaRankChange::Strict -> commit(tf + off, 0, -1)
-            _ -> candidate(cur, tf, off + 1)
+            _ -> candidate(cur, 0, clim, tf, off + 1)
+        }
+    }
+    machine advance(cur: i32, rkind: i32, clim: i32, tf: i32, off: i32, arg: i32) {
+        transition self.rank_at_least_entry(source, caller, before, arg, cur, guard, truth, 1, 0) {
+            1 -> dispatch_kind(rkind, clim, tf, off)
+            _ -> candidate(cur, rkind, clim, tf, off + 1)
         }
     }
     machine check_subject(cur: i32, rkind: i32, clim: i32, tf: i32, off: i32, arg: i32) {
@@ -1896,7 +1908,49 @@ machine OmegaScalarCompiler::try_inherit_helper_rank(
         self.rank_limits[target] = t_lim;
         self.rank_scales[target] = 1;
         self.rank_offsets[target] = 0;
+        transition self.state_outgoing[target] >= 0 {
+            true -> deferred()
+            _ -> return 1
+        }
+    }
+    // Only an unranked state can inherit, so each state enters the
+    // machine-local worklist once at most. Tarjan reuses this storage later.
+    machine deferred() {
+        self.cycles.active[self.cycles.active_count] = target;
+        self.cycles.active_count = self.cycles.active_count + 1;
         return 1;
+    }
+}
+
+// An earlier helper can have checked its body before an arrival gave it
+// a measure. Revisit its terminal transfers while this machine still owns
+// the checked arguments. Each new inheritance can enqueue another helper.
+machine OmegaScalarCompiler::finish_helper_ranks(@mutable self, source: @[u8], owner: i32) {
+    transition true { true -> next_state(0) }
+    machine next_state(cursor: i32) {
+        transition cursor < self.cycles.active_count {
+            true -> outgoing(cursor, self.state_outgoing[self.cycles.active[cursor]])
+            _ -> return
+        }
+    }
+    machine outgoing(cursor: i32, edge: i32) {
+        transition edge >= 0 {
+            true -> transfer(cursor, edge, self.state_invocations[edge])
+            _ -> next_state(cursor + 1)
+        }
+    }
+    machine transfer(cursor: i32, edge: i32, row: OmegaStateInvocation) {
+        transition (row.ordinary_call == 0) && (row.retains_caller == 0) &&
+            (self.state_owners[row.target] == owner) && (row.before >= 0) &&
+            (row.first_argument >= 0) && (row.argument_count == self.state_parameter_count(row.target)) {
+            true -> compare(cursor, edge, row)
+            _ -> outgoing(cursor, row.next_from_caller)
+        }
+    }
+    machine compare(cursor: i32, edge: i32, row: OmegaStateInvocation) {
+        self.state_invocations[edge].rank_change = self.terminal_rank_change(source, row.caller, row.target,
+            row.before, row.first_argument, row.argument_count, row.guard, row.truth);
+        transition true { true -> outgoing(cursor, row.next_from_caller) }
     }
 }
 

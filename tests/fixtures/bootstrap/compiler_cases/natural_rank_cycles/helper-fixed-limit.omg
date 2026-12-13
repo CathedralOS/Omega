@@ -1,0 +1,17 @@
+machine main() -> u8 {
+    loop_s(4, 0)
+    machine loop_s(work: u32, step: u32) -> u8
+        requires step <= 4
+        terminates by 4 - step
+    {
+        transition work > 0 && step < 4 {
+            true -> pop(work - 1, step + 1),
+            _ -> 42
+        }
+    }
+    machine pop(left: u32, next: u32) -> u8
+        requires next <= 4
+    {
+        loop_s(left, next)
+    }
+}
