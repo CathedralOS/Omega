@@ -687,6 +687,18 @@ public machine test_authored_scalar_extents()
     check_status(@bytes[..84], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[72] = 8;
     check_status(@bytes[..84], |codec|::CODEC_OK);
+    bytes[81] = 1; // i64 has the same footprint but a different sign
+    check_status(@bytes[..84], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[81] = 2;
+    bytes[68] = 3; // an address cannot use a u64 storage declaration
+    check_status(@bytes[..84], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[68] = 2;
+    bytes[69] = 8;
+    bytes[82] = 8;
+    check_status(@bytes[..84], |codec|::CODEC_OK);
+    bytes[80] = 1; // Boolean storage is not a whole integer
+    check_status(@bytes[..81], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[69] = 64;
     bytes[71] = 3; // even a nonzero stride needs an array field
     bytes[80] = 8;
     bytes[81] = 0;
@@ -762,8 +774,8 @@ public machine test_authored_record_storage_precedes_requirements()
     bytes[91] = 2;
     bytes[99] = 2; // stored scalar at offset zero
     bytes[108] = 2;
-    bytes[109] = 1; // stored i8
-    bytes[110] = 8;
+    bytes[109] = 1; // stored i64
+    bytes[110] = 64;
     bytes[112] = 4; // direct at offset eight
     bytes[113] = 8;
     bytes[121] = 1; // requires
@@ -787,6 +799,23 @@ public machine test_authored_record_storage_precedes_requirements()
     require_true(read.status == |codec|::CODEC_OK && read.next == 158 && read.type_count == 2);
     require_true(rows[0].byte_size == 16 && rows[0].byte_alignment == 8 && rows[0].field_count == 2);
     require_true(rows[0].storage_start == 99 && rows[0].payload_end == 121 && rows[0].clause_count == 1);
+
+    // Follow the record with a sum whose case list starts at byte 264.
+    // The preceding i64 mapping used that value in the same name slot.
+    mutable followed: [u8; 284];
+    mutable writer: |wire|::WireWriter;
+    writer.offset = 106;
+    require_true(|wire|::write_bytes(@mutable writer, @mutable followed[..], @bytes[..153]) == |codec|::CODEC_OK);
+    followed[259] = 3;
+    followed[260] = 1;
+    followed[268] = 1;
+    followed[276] = 1;
+    let linked: |catalog|::CatalogResult = decode_catalog(@followed[..], 106, @mutable rows[..], @mutable scratch);
+    require_true(linked.status == |codec|::CODEC_OK && linked.next == followed.length && rows[1].case_count == 1);
+
+    bytes[110] = 8; // narrower than the declared i64
+    check_catalog_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, 2);
+    bytes[110] = 64;
     bytes[57] = 6; // field name beyond the identity table
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[57] = 2;
