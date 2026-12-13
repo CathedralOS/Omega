@@ -472,6 +472,8 @@ public machine chk_message(
             245 -> "Incomplete code 38 (proof_index_expansion_terms)",
             |ptab|::CHK_INVALID_UTF8 -> "invalid UTF-8",
             |ptab|::CHK_SYNTAX_DEPTH -> "expression or type nesting is too deep (exceeds the maximum of 1024 levels)",
+            |ptab|::CHK_EXPECT_INDEX_CLOSE -> "expected `]`",
+            |ptab|::CHK_INCLUSIVE_RANGE_END -> "inclusive range `..=` requires an end expression",
             |ptab|::CHK_EXPECTED_EXPRESSION -> "expected expression",
             |ptab|::CHK_MISSING_LOCAL_TYPE -> "a named local must declare its type",
             |ptab|::CHK_LET_MUTABLE -> "declare a writable local with `mutable name: T`",

@@ -645,18 +645,25 @@ public machine is_access_ident_tok(
 }
 
 // The enclosing body is implicit. Only an empty stack can start a nested machine.
-// A closer and an array flag share the two bytes formerly used by the token kind.
+// Size the stack by the syntax depth limit, independent of lexer windows.
+const BRACKET_ARRAY: u8 = 1;
+const BRACKET_INDEX: u8 = 2;
+const BRACKET_RANGE: u8 = 3;
+
 public data BodyDelimiter [copy] {
     closer: u8;
-    array_literal: bool;
+    role: u8;
+    angles: u16;
 }
 
 public data BodyDelimiters {
-    expected: [BodyDelimiter; 4096];
+    expected: [BodyDelimiter; 1024];
     count: u64;
     braces: u64;
     previous: u16;
     binding: u8;
+    nested_header: bool;
+    type_head: bool;
     pending: |lex|::Token;
 }
 
@@ -677,6 +684,67 @@ machine starts_array(
         || previous == |lex|::TOK_SEMI || previous == |lex|::TOK_MATCH || previous == |lex|::TOK_TRANSITION || needs_operand(previous)
 }
 
+// Classify the opener once. Only the innermost delimiter owns a comma,
+// so calls and array literals inside an index keep their own grammar.
+machine bracket_role(
+    delimiters: @BodyDelimiters,
+    previous: u16
+) -> u8 {
+    transition {
+        delimiters.binding == LOCAL_RELEVANCE || delimiters.nested_header -> 0,
+        starts_array(previous) -> BRACKET_ARRAY,
+        previous == |lex|::TOK_AS || previous == |lex|::TOK_MUTABLE || previous == |lex|::TOK_IN -> 0,
+        |lex|::is_word_token(previous) || previous == |lex|::TOK_INT || previous == |lex|::TOK_FLOAT || previous == |lex|::TOK_STRING || previous == |lex|::TOK_RPAREN || previous == |lex|::TOK_RBRACKET || previous == |lex|::TOK_RBRACE ->
+            BRACKET_INDEX,
+        _ -> 0
+    }
+}
+
+machine check_index(
+    delimiters: @mutable BodyDelimiters,
+    slot: u64,
+    token: |lex|::Token,
+    program: @mutable |pops|::ProgramArena
+) -> bool
+    requires slot < MAX_SYNTAX_DEPTH
+{
+    let kind: u16 = token.kind;
+    let previous: u16 = delimiters.previous;
+    let angles: u16 = delimiters.expected[slot].angles;
+    let separator: bool = kind == |lex|::TOK_DOT2 || kind == |lex|::TOK_DOT2EQ;
+    let after_separator: bool = previous == |lex|::TOK_DOT2 || previous == |lex|::TOK_DOT2EQ;
+    transition {
+        // In f::<T, U>() and casts the type list owns its commas. An
+        // ordinary less-than comparison must not hide the end of an index.
+        kind == |lex|::TOK_LT && (angles > 0 || previous == |lex|::TOK_COLON2 || delimiters.type_head) && angles < 1024 -> {
+            delimiters.expected[slot].angles = angles + 1;
+            true
+        },
+        angles > 0 -> {
+            delimiters.expected[slot].angles = match {
+                kind == |lex|::TOK_GT -> angles - 1,
+                kind == |lex|::TOK_SHR && angles >= 2 -> angles - 2,
+                _ -> angles
+            };
+            true
+        },
+        kind == |lex|::TOK_RBRACKET && previous == |lex|::TOK_DOT2EQ ->
+            |pops|::fail_program_span(program, |ptab|::CHK_INCLUSIVE_RANGE_END, delimiters.pending.start, delimiters.pending.len),
+        kind == |lex|::TOK_RBRACKET && previous == |lex|::TOK_LBRACKET ->
+            |pops|::fail_program_span(program, |ptab|::CHK_EXPECTED_EXPRESSION, token.start, token.len),
+        (separator || kind == |lex|::TOK_COMMA || kind == |lex|::TOK_SEMI) && (after_separator || needs_operand(previous) || (!separator && previous == |lex|::TOK_LBRACKET)) ->
+            |pops|::fail_program_span(program, |ptab|::CHK_EXPECTED_EXPRESSION, token.start, token.len),
+        kind == |lex|::TOK_COMMA || kind == |lex|::TOK_SEMI || (separator && delimiters.expected[slot].role == BRACKET_RANGE) ->
+            |pops|::fail_program_span(program, |ptab|::CHK_EXPECT_INDEX_CLOSE, token.start, token.len),
+        separator -> {
+            delimiters.expected[slot].role = BRACKET_RANGE;
+            delimiters.pending = token;
+            true
+        },
+        _ -> true
+    }
+}
+
 machine missing_operand(
     delimiters: @BodyDelimiters,
     kind: u16
@@ -685,7 +753,8 @@ machine missing_operand(
     let depth: u64 = delimiters.count;
     transition {
         kind == |lex|::TOK_COMMA && (previous == |lex|::TOK_LPAREN || previous == |lex|::TOK_LBRACKET || previous == |lex|::TOK_COMMA) -> true,
-        kind == |lex|::TOK_RBRACKET && previous == |lex|::TOK_COMMA && depth > 0 && depth <= |lex|::TOK_CAP -> delimiters.expected[depth - 1].array_literal,
+        kind == |lex|::TOK_RBRACKET && previous == |lex|::TOK_COMMA && depth > 0 && depth <= MAX_SYNTAX_DEPTH ->
+            delimiters.expected[depth - 1].role == BRACKET_ARRAY,
         kind == |lex|::TOK_COMMA || kind == |lex|::TOK_SEMI || kind == |lex|::TOK_RPAREN || kind == |lex|::TOK_RBRACKET || kind == |lex|::TOK_RBRACE ->
             needs_operand(previous),
         _ -> false
@@ -711,6 +780,8 @@ public machine start_body(
     delimiters.braces = 0;
     delimiters.previous = |lex|::TOK_LBRACE;
     delimiters.binding = 0;
+    delimiters.nested_header = false;
+    delimiters.type_head = false;
 }
 
 public machine check_body_syntax(
@@ -728,6 +799,7 @@ public machine check_body_syntax(
     let pattern_start: bool = kind == |lex|::TOK_LBRACE || kind == |lex|::TOK_LT;
     let in_properties: bool = binding == LOCAL_RELEVANCE || binding == AFTER_ERASED || binding == AFTER_ERASED_COMMA;
     let path: bool = binding == LOCAL_PATH;
+    let depth: u64 = delimiters.count;
     transition {
         delimiters.count >= MAX_SYNTAX_DEPTH -> |pops|::fail_program_span(program, |ptab|::CHK_SYNTAX_DEPTH, token.start, token.len),
         in_properties -> {
@@ -736,6 +808,8 @@ public machine check_body_syntax(
             next != 0 || |arena|::fail_program(program, token.start)
         },
         missing_operand(delimiters, kind) -> |pops|::fail_program_span(program, |ptab|::CHK_EXPECTED_EXPRESSION, token.start, token.len),
+        depth > 0 && depth <= MAX_SYNTAX_DEPTH && delimiters.expected[depth - 1].role >= BRACKET_INDEX && !check_index(delimiters, depth - 1, token, program) ->
+            false,
         // "let mutable: T" names a local. A following name instead makes
         // mutable the retired modifier, even across a token window.
         binding == LOCAL_AMBIGUOUS_MUTABLE && (|lex|::is_word_token(kind) || kind == |lex|::TOK_AT) ->
@@ -776,6 +850,19 @@ public machine accept_body_token(
 ) -> bool {
     let depth: u64 = delimiters.count;
     let previous: u16 = delimiters.previous;
+    // The whole-file walk also crosses nested machine parameter lists.
+    // Their property brackets are checked when the nested header is indexed.
+    match {
+        kind == |lex|::TOK_MACHINE && depth == 0 && previous != |lex|::TOK_DOT -> {
+            delimiters.nested_header = true;
+        },
+        kind == |lex|::TOK_LBRACE -> {
+            delimiters.nested_header = false;
+        },
+        _ -> {}
+    };
+    delimiters.type_head = kind == |lex|::TOK_AS || kind == |lex|::TOK_IN || (delimiters.type_head && (|lex|::is_word_token(kind) || kind == |lex|::TOK_COLON2
+        || kind == |lex|::TOK_PIPE || kind == |lex|::TOK_AT));
     delimiters.previous = kind;
     let closer: u8 = match kind {
         |lex|::TOK_LBRACE -> |lex|::TOK_RBRACE as u8,
@@ -785,7 +872,7 @@ public machine accept_body_token(
     };
     transition {
         kind == |lex|::TOK_LBRACE && delimiters.braces >= 63 -> false,
-        closer != 0 && depth < |lex|::TOK_CAP -> {
+        closer != 0 && depth < MAX_SYNTAX_DEPTH -> {
             // Reserve one of the 64 brace levels for the enclosing body.
             match kind == |lex|::TOK_LBRACE && delimiters.braces < 63 {
                 true -> {
@@ -793,16 +880,17 @@ public machine accept_body_token(
                 },
                 _ -> {}
             };
-            delimiters.expected[depth] = BodyDelimiter {
-                closer: closer,
-                array_literal: kind == |lex|::TOK_LBRACKET && delimiters.binding != LOCAL_RELEVANCE && starts_array(previous)
+            let role: u8 = match kind == |lex|::TOK_LBRACKET {
+                true -> bracket_role(delimiters, previous),
+                _ -> 0
             };
+            delimiters.expected[depth] = BodyDelimiter { closer: closer, role: role, angles: 0 };
             delimiters.count = depth + 1;
             true
         },
         closer != 0 -> false,
         kind == |lex|::TOK_RBRACE || kind == |lex|::TOK_RPAREN || kind == |lex|::TOK_RBRACKET ->
-            match depth > 0 && depth <= |lex|::TOK_CAP && (delimiters.expected[depth - 1].closer as u16) == kind {
+            match depth > 0 && depth <= MAX_SYNTAX_DEPTH && (delimiters.expected[depth - 1].closer as u16) == kind {
                 true -> {
                     delimiters.count = depth - 1;
                     match kind == |lex|::TOK_RBRACE && delimiters.braces > 0 {

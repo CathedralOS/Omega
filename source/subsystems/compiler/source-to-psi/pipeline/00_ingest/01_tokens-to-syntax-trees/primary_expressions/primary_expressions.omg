@@ -167,21 +167,6 @@ public const PRIMARY_DISPATCH_LIFETIME_REF_TYPE: u32 = 9u32;
 public const PRIMARY_DISPATCH_GROUP: u32 = 10u32;
 public const PRIMARY_DISPATCH_BRACKET: u32 = 11u32;
 
-// Single-dispatch postfix suffix classification matching `expressions/parse.rs::suffixes`.
-public const SUFFIX_TOKEN_COLON_COLON: u32 = 1u32;
-public const SUFFIX_TOKEN_LPAREN: u32 = 2u32;
-public const SUFFIX_TOKEN_LBRACKET: u32 = 3u32;
-public const SUFFIX_TOKEN_DOT: u32 = 4u32;
-public const SUFFIX_TOKEN_KW_AS: u32 = 5u32;
-public const SUFFIX_TOKEN_OTHER: u32 = 6u32;
-
-public const SUFFIX_ACTION_STOP: u32 = 0u32;
-public const SUFFIX_ACTION_GENERIC_CALL: u32 = 1u32;
-public const SUFFIX_ACTION_CALL: u32 = 2u32;
-public const SUFFIX_ACTION_INDEX: u32 = 3u32;
-public const SUFFIX_ACTION_MEMBER: u32 = 4u32;
-public const SUFFIX_ACTION_CAST: u32 = 5u32;
-
 // Mirrors `expressions/parse.rs::primary` single-token dispatch and bare-identifier fast path.
 public machine classify_primary_head(
     token_kind: u32,
@@ -217,30 +202,6 @@ public machine classify_primary_head(
         12u32 -> PRIMARY_DISPATCH_BRACKET,
         13u32 -> PRIMARY_DISPATCH_PATH_HEAD,
         _ -> PRIMARY_DISPATCH_ERR
-    }
-}
-
-// Mirrors `expressions/parse.rs::suffixes` single-token postfix dispatch.
-public machine classify_postfix_suffix(
-    token_kind: u32,
-    at_expression_arguments: bool,
-    after_prefixes: bool
-) -> u32 {
-    match token_kind {
-        1u32 ->
-            match at_expression_arguments {
-                true -> SUFFIX_ACTION_GENERIC_CALL,
-                false -> SUFFIX_ACTION_STOP
-            },
-        2u32 -> SUFFIX_ACTION_CALL,
-        3u32 -> SUFFIX_ACTION_INDEX,
-        4u32 -> SUFFIX_ACTION_MEMBER,
-        5u32 ->
-            match after_prefixes {
-                true -> SUFFIX_ACTION_CAST,
-                false -> SUFFIX_ACTION_STOP
-            },
-        _ -> SUFFIX_ACTION_STOP
     }
 }
 

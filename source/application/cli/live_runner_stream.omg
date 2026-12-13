@@ -3,6 +3,7 @@ use {omega}/language/core/memory/unsafe.omg as foreign_authority;
 // CLI live runner streaming build/check/run orchestration.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {omega_source}/utf8.omg;
 use cli/diagnostics.omg;
 use {compiler_foundation}/program_ops.omg as pops;
@@ -275,6 +276,14 @@ public machine os_handle_source_parse_leaf(
             |lr_hlp|::write_err_u64(pos.column);
             |stderr_svc|::ErrorConsole::write(": ");
             |stderr_svc|::ErrorConsole::write(|diagnostics|::chk_message(prog.err_kind));
+            match prog.err_kind == |ptab|::CHK_EXPECT_INDEX_CLOSE && prog.err_pos <= end && end <= src.length {
+                true -> {
+                    |stderr_svc|::ErrorConsole::write(", found punctuation `");
+                    |stderr_svc|::ErrorConsole::write(@src[prog.err_pos..end]);
+                    |stderr_svc|::ErrorConsole::write("`");
+                },
+                _ -> {}
+            };
             |stderr_svc|::ErrorConsole::write(" (bytes ");
             |lr_hlp|::write_err_u64(prog.err_pos);
             |stderr_svc|::ErrorConsole::write("..");

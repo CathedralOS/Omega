@@ -1348,6 +1348,53 @@ machine index_missing_operands(
     }
 }
 
+machine index_postfix_selectors(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|index|::parse_file("machine f() { a[0][1]; a[..]; a[i..]; a[..j]; a[i..j]; a[..=j]; a[i..=j] }", tokens, program));
+    require_true(|index|::parse_file("machine f() { a[b[0]..=b[1]]; a[[1,2][0]]; a[match v { true -> 1, _ -> 0 }] }", tokens, program));
+    require_true(|index|::parse_file("machine f() { a[get(1,2,)]; a[foo::<Map<T,U>,V>()]; a[i as Pair<T,U>] }", tokens, program));
+    require_true(|index|::parse_file("machine f() { path::call(x).field[i] as u32 }", tokens, program));
+    require_true(|index|::parse_file("machine f() { let a []: [u8;2] = [1,2]; let p: @mutable [u8] = @mutable a[..]; }", tokens, program));
+    require_true(|index|::parse_file("machine f() { machine nested(x [erased,]: Nat) {} }", tokens, program));
+    reject("machine f() { a[0,] }", |tables|::CHK_EXPECT_INDEX_CLOSE, 17, 1, tokens, program);
+    reject("machine f() { a[0,1] }", |tables|::CHK_EXPECT_INDEX_CLOSE, 17, 1, tokens, program);
+    reject("machine f() { a[] }", |tables|::CHK_EXPECTED_EXPRESSION, 16, 1, tokens, program);
+    reject("machine f() { a[0][1,] }", |tables|::CHK_EXPECT_INDEX_CLOSE, 20, 1, tokens, program);
+    reject("machine f() { a[1..=] }", |tables|::CHK_INCLUSIVE_RANGE_END, 17, 3, tokens, program);
+    reject("machine f() { a[..=] }", |tables|::CHK_INCLUSIVE_RANGE_END, 16, 3, tokens, program);
+    reject("machine f() { a[1..= /*c*/ ] }", |tables|::CHK_INCLUSIVE_RANGE_END, 17, 3, tokens, program);
+    reject("machine f() { a[0..,] }", |tables|::CHK_EXPECTED_EXPRESSION, 19, 1, tokens, program);
+    reject("machine f() { a[1..2,3] }", |tables|::CHK_EXPECT_INDEX_CLOSE, 20, 1, tokens, program);
+    reject("machine f() { a[1..2..3] }", |tables|::CHK_EXPECT_INDEX_CLOSE, 20, 2, tokens, program);
+    reject("machine f() { a[1..2..=3] }", |tables|::CHK_EXPECT_INDEX_CLOSE, 20, 3, tokens, program);
+    reject("machine f() { a[0+,] }", |tables|::CHK_EXPECTED_EXPRESSION, 18, 1, tokens, program);
+    reject("machine f() { a[b[1,]] }", |tables|::CHK_EXPECT_INDEX_CLOSE, 19, 1, tokens, program);
+    reject("machine f() { a[0..foo(1, 2),] }", |tables|::CHK_EXPECT_INDEX_CLOSE, 28, 1, tokens, program);
+    reject("machine f() { a[0;1] }", |tables|::CHK_EXPECT_INDEX_CLOSE, 17, 1, tokens, program);
+    reject("machine f() { a[1 /*é*/,2] }", |tables|::CHK_EXPECT_INDEX_CLOSE, 24, 1, tokens, program);
+    reject("machine f() { a[  /* comment */ ] }", |tables|::CHK_EXPECTED_EXPRESSION, 32, 1, tokens, program);
+
+    machine reject(
+        source: @[u8],
+        code: u8,
+        start: u64,
+        length: u64,
+        tokens: @mutable |lex|::TokenStream,
+        program: @mutable |pops|::ProgramArena
+    )
+        crashes? Trap
+        terminates?
+    {
+        require_true(!|index|::parse_file(source, tokens, program) && program.err_kind == code && program.err_pos == start && program.err_len == length);
+    }
+}
+
 machine index_body_delimiters(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena
@@ -1412,6 +1459,14 @@ machine index_delimiters_between_windows(
     require_true(|index|::scan_file(@source[..], tokens, program));
     write(@mutable source[4106..4119], "let x[,]:u8;}", 0);
     require_true(!|index|::scan_file(@source[..], tokens, program));
+
+    // The selector starts in one window and the first invalid punctuation
+    // is in the next. Preserve the inclusive separator across trivia too.
+    write(@mutable source[4106..4119], "a[0,1]      }", 0);
+    require_true(!|index|::parse_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_EXPECT_INDEX_CLOSE && program.err_pos == 4109);
+    write(@mutable source[4106..4119], "a[..= /*x*/]}", 0);
+    require_true(!|index|::parse_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_INCLUSIVE_RANGE_END && program.err_pos == 4108
+        && program.err_len == 3);
 
     // Each tail leaves its comma or first path separator at token 4095.
     write(@mutable source[4106..4119], "[1,]        }", 0);
