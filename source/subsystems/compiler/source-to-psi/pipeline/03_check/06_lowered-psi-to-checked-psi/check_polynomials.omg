@@ -1,5 +1,5 @@
 // Normalize checked integer expressions with an explicit stack. Unsigned
-// order proofs admit only exact steps and immutable parameters. Wrapping
+// order proofs follow exact steps through immutable bindings. Wrapping
 // identities retain observed value keys and never establish an ordering.
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
@@ -75,8 +75,14 @@ machine step_poly(
                     };
                     let magnitude: u64 = state.val_lo[value];
                     let fixed: bool = magnitude == state.val_hi[value] && state.val_lo_neg[value] == state.val_hi_neg[value];
+                    let place: u64 = instruction.arg0;
+                    let source: u64 = match unsigned && instruction.op == |psi|::OP_READ && instruction.type_id == carrier && place > 0 && place < |psi|::MAX_PLACES {
+                        true -> |relations|::immutable_scalar_source(body, state, place, state.val_key[value], definition),
+                        _ -> 0
+                    };
                     transition {
                         unsigned && body.vals[value].type_id != carrier -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. },
+                        source != 0 -> step_poly(program, body, state, carrier, base, true, source, definition, form, frames, depth, remaining - 1),
                         unsigned && !arithmetic -> {
                             let leaf: |polynomial|::PolyResult = normalize_leaf(body, state, instruction, carrier);
                             transition leaf.status == |polynomial|::POLY_OK {
