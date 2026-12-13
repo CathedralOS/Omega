@@ -122,62 +122,39 @@ public machine path_may_overlap(
     path_starts_with(a, b) || path_starts_with(b, a)
 }
 
-machine lower_bound_place_inner(
-    entries: [FrontierEntry; 8],
-    hi: u64,
-    lo: u64,
-    span: u64,
+machine search_place(
+    entries: @[FrontierEntry],
+    start: u64,
+    end: u64,
     place: u64
 ) -> u64
-    requires hi <= MAX_FRONTIER
-    requires lo <= hi
-    requires span <= hi - lo
-    terminates by span
+    requires start <= end && end <= entries.length
+    terminates by end - start
 {
-    match span == 0u64 {
-        true -> lo,
+    match start == end {
+        true -> start,
         false -> {
-            let span_minus_one: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_minus_one && half < hi - lo {
-                false -> lo,
-                true -> {
-                    let mid: u64 = lo + half;
-                    match entries[mid].place < place {
-                        true -> lower_bound_place_inner(entries, hi, mid + 1u64, span_minus_one - half, place),
-                        false -> lower_bound_place_inner(entries, hi, lo, half, place)
-                    }
-                }
+            let middle: u64 = start + (end - start) / 2u64;
+            transition {
+                middle < start || middle >= end -> start,
+                end - (middle + 1u64) >= end - start || middle - start >= end - start -> start,
+                entries[middle].place < place -> search_place(entries, middle + 1u64, end, place),
+                _ -> search_place(entries, start, middle, place)
             }
         }
     }
 }
 
-public machine lower_bound_place_loop(
-    entries: [FrontierEntry; 8],
-    lo: u64,
-    hi: u64,
+public machine lower_bound_place(
+    entries: @[FrontierEntry],
     place: u64
-) -> u64
-    requires hi <= MAX_FRONTIER && lo <= hi
-{
-    match lo == hi {
-        true -> lo,
-        false ->
-            match entries[lo].place >= place {
-                true -> lo,
-                false -> {
-                    let last_index: u64 = hi - 1u64;
-                    match entries[last_index].place < place {
-                        true -> hi,
-                        false ->
-                            match last_index <= lo + 1u64 {
-                                true -> lo + 1u64,
-                                false -> lower_bound_place_inner(entries, last_index, lo + 1u64, last_index - (lo + 1u64), place)
-                            }
-                    }
-                }
-            }
+) -> u64 {
+    transition {
+        entries.length == 0u64 -> 0u64,
+        entries[0u64].place >= place -> 0u64,
+        entries[entries.length - 1u64].place < place -> entries.length,
+        entries.length <= 2u64 -> 1u64,
+        _ -> search_place(entries, 1u64, entries.length - 1u64, place)
     }
 }
 
@@ -247,7 +224,7 @@ public machine remove_affine_root(
                 false -> {
                     let pos: u64 = match place == first_place {
                         true -> 0u64,
-                        false -> lower_bound_place_loop(table.entries, 0u64, cnt, place)
+                        false -> lower_bound_place(@table.entries[..cnt], place)
                     };
                     transition (pos >= cnt) {
                         true -> RemoveRootResult { removed: false, table: table },
@@ -318,7 +295,7 @@ public machine projected_ownership_claims(
 }
 
 // Mirrors `remove_frontier_entries_for_place`: finds the first entry for `target_place`
-// via `lower_bound_place_loop` and removes only entries for `target_place` whose path
+// via `lower_bound_place` and removes only entries for `target_place` whose path
 // starts with `target_prefix` without scanning entries of other places.
 public data RemovePlaceEntriesResult [copy] {
     removed_count: u64;
@@ -366,7 +343,7 @@ public machine remove_frontier_entries_for_place_prefix(
     transition (entry_count == 0u64 || entry_count > MAX_FRONTIER) {
         true -> RemovePlaceEntriesResult { removed_count: 0u64, table: table },
         false -> {
-            let start_index: u64 = lower_bound_place_loop(table.entries, 0u64, entry_count, target_place);
+            let start_index: u64 = lower_bound_place(@table.entries[..entry_count], target_place);
             transition (start_index >= entry_count) {
                 true -> RemovePlaceEntriesResult { removed_count: 0u64, table: table },
                 false -> {

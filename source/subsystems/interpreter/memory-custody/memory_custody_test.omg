@@ -143,15 +143,11 @@ machine test_complete_value_component_prefix()
     };
     let ec: |af|::ClaimEntry = |af|::empty_claim_entry();
 
-    let sub_claims: [|af|::ClaimEntry; 8] = [c_sub, ec, ec, ec, ec, ec, ec, ec];
-    let root_claims: [|af|::ClaimEntry; 8] = [c_root, c_sub, ec, ec, ec, ec, ec, ec];
-
-    let ok_res: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(frontier, sub_claims, 1u64, 4u64, p_f1_0);
-    assert_true(ok_res.has_component && ok_res.prefix.len == 1u64 && ok_res.linear_claims_under_prefix == 1u64);
-
-    // Strict ancestor claim at empty path blocks selecting the component prefix
-    let blk_res: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(frontier, root_claims, 2u64, 4u64, p_f1_0);
-    assert_true(!blk_res.has_component && blk_res.prefix.len == 0u64 && blk_res.linear_claims_under_prefix == 2u64);
+    let claims_at_root: [|af|::ClaimEntry; 2] = [c_root, c_sub];
+    let selected: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@frontier, @claims_at_root[1..], 4u64, p_f1_0);
+    assert_true(selected.has_component && selected.prefix.len == 1u64 && selected.linear_claims_under_prefix == 1u64);
+    let whole: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@frontier, @claims_at_root[..], 4u64, p_f1_0);
+    assert_true(!whole.has_component && whole.prefix.len == 0u64 && whole.linear_claims_under_prefix == 2u64);
 
     // Place-scoped range removal removes only matching prefix entries for the target place
     let p_f2: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 2u64, seg1: 0u64 };
@@ -163,6 +159,44 @@ machine test_complete_value_component_prefix()
         count: 5u64,
         entries: [e_place2, e0, e_place4_f1_0, e_place4_f2, e_place7, z, z, z]
     };
+    let sibling: |af|::ClaimEntry = |af|::ClaimEntry {
+        claim_id: 3u64,
+        has_place: true,
+        place: 4u64,
+        path: p_f2,
+        multiplicity: |af|::MULT_LINEAR
+    };
+    let other: |af|::ClaimEntry = |af|::ClaimEntry {
+        claim_id: 4u64,
+        has_place: true,
+        place: 7u64,
+        path: p_empty,
+        multiplicity: |af|::MULT_LINEAR
+    };
+    let ancestor: |af|::ClaimEntry = |af|::ClaimEntry {
+        claim_id: 5u64,
+        has_place: true,
+        place: 4u64,
+        path: p_empty,
+        multiplicity: |af|::MULT_AFFINE
+    };
+    let exact: |af|::ClaimEntry = |af|::ClaimEntry {
+        claim_id: 6u64,
+        has_place: true,
+        place: 4u64,
+        path: p_f1,
+        multiplicity: |af|::MULT_LINEAR
+    };
+    let claims: [|af|::ClaimEntry; 6] = [c_sub, sibling, other, exact, ec, ancestor];
+    let scoped: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@mixed_frontier, @claims[..5], 4u64, p_f1_0);
+    assert_true(scoped.has_component && |af|::path_eq(scoped.prefix, p_f1) && scoped.linear_claims_under_prefix == 2u64);
+    let blocked: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@mixed_frontier, @claims[..], 4u64, p_f1_0);
+    assert_true(!blocked.has_component && blocked.prefix.len == 0u64 && blocked.linear_claims_under_prefix == 3u64);
+    let missing: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@frontier, @claims[..5], 4u64, p_f2);
+    assert_true(!missing.has_component && missing.linear_claims_under_prefix == 3u64);
+    let empty: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(@mixed_frontier, @claims[..0], 4u64, p_f2);
+    assert_true(empty.has_component && |af|::path_eq(empty.prefix, p_f2) && empty.linear_claims_under_prefix == 0u64);
+
     let prefix_removed: |af|::RemovePlaceEntriesResult = |af|::remove_frontier_entries_for_place_prefix(mixed_frontier, 4u64, p_f1);
     assert_true(prefix_removed.removed_count == 2u64 && prefix_removed.table.count == 3u64);
     assert_true(prefix_removed.table.entries[0u64].place == 2u64);
