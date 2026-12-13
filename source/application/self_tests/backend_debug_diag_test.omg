@@ -23,6 +23,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use cli/diagnostics.omg as diag;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
+use cli/build_report.omg;
 use app_test_fixtures.omg as fix;
 
 machine rd_u16_le(
@@ -560,6 +561,30 @@ machine m22_g5_macho64_debug(
     terminates?
 {
     |fix|::require_true(test_g5_macho64_debug(ts, prog, ir, cs, out));
+}
+
+machine native_publication_report()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable report: |build_report|::Report;
+    mutable native: |build_report|::NativePublication = |build_report|::NativePublication {
+        target: |sa_cor|::TGT_LINUX_X86_64,
+        process_exit: |build_report|::EXCLUDED
+    };
+    let ok: bool = |build_report|::render("a\"b", "a\\b", 3, 104, false, true, true, native, @mutable report);
+    let expected: @[u8] = "{\"status\":\"ok\",\"input\":\"a\\\"b\",\"files\":3,\"bytes\":104,\"floor_only\":false,\"verify\":true,\"native\":{\"executable\":\"a\\\\b\",\"process_exit\":\"excluded\",\"trap\":\"signal 4\"}}\n";
+    |fix|::require_true(ok && |sa_cor|::span_eq(@report.bytes[..], 0, report.len, expected));
+    native.process_exit = |build_report|::POSSIBLE;
+    |fix|::require_true(|build_report|::render("entry", "app", 1, 40, false, false, true, native, @mutable report));
+    |fix|::require_true(slice_contains(@report.bytes[..], report.len, "\"process_exit\":\"possible\""));
+    native.process_exit = |build_report|::UNKNOWN;
+    |fix|::require_true(|build_report|::render("entry", "app", 1, 40, false, false, true, native, @mutable report));
+    |fix|::require_true(slice_contains(@report.bytes[..], report.len, "\"process_exit\":\"unknown\""));
+    let failed: bool = |build_report|::render("a\nb", "unpublished", 0, 0, false, false, false, native, @mutable report);
+    let failure: @[u8] = "{\"status\":\"fail\",\"input\":\"a\\u000ab\",\"files\":0,\"bytes\":0,\"floor_only\":false,\"verify\":false}\n";
+    |fix|::require_true(failed && |sa_cor|::span_eq(@report.bytes[..], 0, report.len, failure));
 }
 
 machine diagnostic_source_site()

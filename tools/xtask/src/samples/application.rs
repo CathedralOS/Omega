@@ -1,5 +1,6 @@
 //! Compare the published host executable with Psi interpretation of the same entry.
 
+mod native_report;
 pub(super) mod process_exit;
 
 use super::file_outputs;
@@ -284,25 +285,14 @@ fn agreement(native: &Observation, psi: &Observation) -> Result<(), String> {
     Ok(())
 }
 
-/// Read only the requested build report, never a path printed by the guest.
-fn report_value<'a>(report: &'a str, prefix: &str) -> Result<&'a str, String> {
-    let mut lines = report.lines().filter_map(|line| line.strip_prefix(prefix));
-    let value = lines
-        .next()
-        .ok_or_else(|| format!("missing {prefix} in build report"))?;
-    if lines.next().is_some() {
-        return Err(format!("ambiguous {prefix} in build report"));
-    }
-    Ok(value)
-}
-
-pub(super) fn published_executable(
+pub(super) fn publication(
     scratch: &Path,
     build: &Path,
-    report: &str,
-) -> Result<std::path::PathBuf, String> {
+    text: &str,
+) -> Result<(std::path::PathBuf, native_report::Publication), String> {
+    let report = native_report::read(text)?;
     let artifact = scratch
-        .join(report_value(report, "published native output to ")?)
+        .join(&report.executable)
         .canonicalize()
         .map_err(|e| format!("published executable: {e}"))?;
     if !artifact.is_file()
@@ -310,7 +300,7 @@ pub(super) fn published_executable(
     {
         return Err("reported executable is outside this sample's native build directory".into());
     }
-    Ok(artifact)
+    Ok((artifact, report))
 }
 
 fn run_artifact(
@@ -347,12 +337,9 @@ fn run_artifact(
         ));
     }
     let report = fs::read_to_string(&report).map_err(|e| format!("{}: {e}", report.display()))?;
-    let artifact = published_executable(scratch, &build, &report)?;
-    let admission = report_value(&report, "process-exit-")?;
-    if !matches!(admission, "excluded" | "possible" | "unknown") {
-        return Err(format!("unknown process-exit admission {admission}"));
-    }
-    let expected_trap = report_value(&report, "trap-presentation: ")?;
+    let (artifact, report) = publication(scratch, &build, &report)?;
+    let admission = report.process_exit.as_str();
+    let expected_trap = report.trap.as_str();
     let (output, explicit_exit, wasm_trapped) = if super::wasm::is_wasm_target(target) {
         let (output, trapped) = super::wasm::run(&artifact, scratch, stdin, evidence, target)?;
         (output, None, trapped)
@@ -379,7 +366,10 @@ fn run_artifact(
         "other"
     };
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    let unit_return_excluded = report.lines().any(|line| line == "unit-return-excluded");
+    let unit_return_excluded = report
+        .records
+        .lines()
+        .any(|line| line == "unit-return-excluded");
     let termination = match explicit_exit {
         Some(process_exit::ExitEvidence::Explicit(code)) => format!("explicit-exit\t{code}"),
         #[cfg(target_os = "macos")]

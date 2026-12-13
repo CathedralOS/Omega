@@ -1,3 +1,4 @@
+use cli/build_report.omg;
 use cli/build_imports.omg;
 use cli/optimization_selection.omg as optsel;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
@@ -2252,7 +2253,8 @@ public machine os_handle_build_loaded(
     validator_mask: u64,
     pol: @mutable |lr_hlp|::BuildPolicyState,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena
+    prog: @mutable |pops|::ProgramArena,
+    publication: @mutable |build_report|::NativePublication
 ) -> i32
     requires pool.len <= |pl_pool|::POOL_CAP
     blocks?
@@ -2320,6 +2322,16 @@ public machine os_handle_build_loaded(
         )) {
         true -> |native|::finish_program(eff_target, main_id, @mutable out),
         _ -> 0
+    };
+    // The same pre-optimization authority facts used by Build exclusions
+    // cover every checked direct body. Foreign and unresolved providers
+    // cannot establish the absence of a process exit.
+    publication.target = eff_target;
+    publication.process_exit = match {
+        (ef.any_direct_std_reach & (1u64 << (|sa_cor|::STD_BIT_PROCESS_EXIT as u64))) != 0 -> |build_report|::POSSIBLE,
+        ef.any_unbound || pol.nat_ffi_count > 0 || pol.elf_imports.spec.import_count > 0 || out.has_dll_import != 0 || |cli|::target_is_wasm(eff_target) ->
+            |build_report|::UNKNOWN,
+        _ -> |build_report|::EXCLUDED
     };
     transition {
         linked > 0 && eff_target == |cli|::TGT_LINUX_X86_64 && pol.elf_imports.spec.call_patch_count > 0 ->
