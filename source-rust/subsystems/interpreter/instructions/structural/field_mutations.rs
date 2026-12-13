@@ -447,7 +447,7 @@ impl TerminalExecution<'_> {
             field,
             StructuralAccess::MutableBorrow,
         )?;
-        if window.aggregate_view {
+        if window.aggregate_view.is_some() {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                 "moving an aggregate storage interpretation",
             ));
@@ -664,7 +664,8 @@ impl TerminalExecution<'_> {
                     backing: selected,
                     structural_type: projection.structural_type,
                     path: projection.path,
-                    aggregate_view: false,
+                    aggregate_view: None,
+                    collection_home: None,
                 },
             )
         } else {
@@ -689,16 +690,26 @@ impl TerminalExecution<'_> {
         };
         let field_type = window.structural_type;
         let hole = StructuralRuntimePlace::from(&window.backing);
-        if window.aggregate_view
+        let record = matches!(
+            self.structural_declaration(field_type)?.shape,
+            StructuralTypeShape::Record { .. }
+        );
+        let bytes = if record
+            && window.aggregate_view.is_none()
+            && self.has_reference_byte_region_for(window.backing.opaque_identity)
+        {
+            self.reference_byte_region(&window.backing)?
+        } else {
+            None
+        };
+        let storage_view = window.aggregate_view.is_some() || bytes.is_some();
+        if storage_view
             && (disposition != terminal_psi::StructuralStoreDisposition::ReplaceDiscardable
-                || !copies_storage
-                || self
-                    .structural_types()
-                    .scalar_array_leaf_shape(field_type)
-                    .is_none())
+                || partial.is_some()
+                || (!record && !copies_storage))
         {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                "non-copy replacement of an aggregate storage interpretation",
+                "incomplete replacement of an aggregate storage interpretation",
             ));
         }
         let (required, projected_required) = if let Some(home) = &reserved {
@@ -834,7 +845,7 @@ impl TerminalExecution<'_> {
             });
         }
         let mut memberships = Vec::new();
-        if !window.aggregate_view {
+        if !storage_view {
             for (frame_index, place, owner) in self
                 .call_stack
                 .stored()
@@ -872,17 +883,30 @@ impl TerminalExecution<'_> {
                 memberships.push((frame_index, *place, repaired));
             }
         }
-        let destination_path = window.path;
         let writes = if initializes_home || reserved.is_some() {
             None
+        } else if storage_view && record {
+            let ConstructorValue::Access(completed) = &child else {
+                return Err(malformed());
+            };
+            Some(
+                self.record_view_writes(
+                    destination,
+                    &window,
+                    bytes.as_ref(),
+                    value.place,
+                    completed,
+                )
+                .map_err(|error| failure("record storage preparation", error))?,
+            )
         } else {
             child
-                .replacement_writes(self, value, destination, &destination_path)
+                .replacement_writes(self, value, destination, &window.path)
                 .map_err(|error| failure("scalar storage preparation", error))?
         };
         if let Some(writes) = writes {
             writes.commit(self)?;
-        } else if window.aggregate_view {
+        } else if storage_view {
             if !self
                 .structural_types()
                 .scalar_array_leaf_shape(field_type)
@@ -953,6 +977,70 @@ impl TerminalExecution<'_> {
         self.local_structural_identities
             .commit_cursor(identity_cursor);
         Ok(OperationFlow::Advance)
+    }
+
+    // A record stored through a representation view has no subtree of
+    // its own. Read the completed value's inline fields and stage all writes
+    // against the original cells before committing any of them.
+    fn record_view_writes(
+        &self,
+        destination: semantic_vocabulary::PlaceId,
+        window: &ResolvedStructuralWindow,
+        bytes: Option<&crate::storage::reference::ReferenceByteRegion>,
+        source: semantic_vocabulary::PlaceId,
+        completed: &TerminalStructuralValue,
+    ) -> Result<crate::storage::primitive_storage::PrimitiveStorageWrites, TerminalInterpretError>
+    {
+        let types = self.structural_types();
+        let root = completed.structural_type;
+        let length = terminal_semantics::reference_storage_size(types, root).ok_or(malformed())?;
+        let fields = crate::storage::reference::scalar_storage_fragments(
+            &types,
+            root,
+            0,
+            length,
+            &mut |_, _| None,
+        )
+        .ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
+            "record replacement without contiguous scalar storage",
+        ))?;
+        let mut writes = crate::storage::primitive_storage::PrimitiveStorageWrites::default();
+        for field in fields {
+            if !field.addressable_cell {
+                return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                    "record replacement with fragmented fields",
+                ));
+            }
+            let scalar = field.scalar.logical_scalar;
+            let canonical =
+                crate::storage::reference::backing_scalar_path(&types, root, &field.path)
+                    .ok_or(malformed())?;
+            let (storage, actual, shared) =
+                self.primitive_view_access(completed, &canonical, scalar, false)?;
+            let value = self.read_primitive_storage(source, storage, actual, scalar, shared)?;
+            let (storage, target) = if let Some(view) = window.aggregate_view {
+                let (storage, target, _) = self.aggregate_view_primitive_access(
+                    &window.backing,
+                    view,
+                    &field.path,
+                    window.collection_home.as_ref().or_else(|| {
+                        self.aggregate_argument_backings
+                            .get(&destination)
+                            .and_then(|backing| backing.collection_home.as_ref())
+                    }),
+                    true,
+                )?;
+                (storage, target)
+            } else {
+                self.captured_byte_region_access(
+                    &window.backing,
+                    bytes.ok_or(malformed())?,
+                    &field.path,
+                )?
+            };
+            writes.stage(self, destination, storage, target, value)?;
+        }
+        Ok(writes)
     }
 
     fn structural_window_requirements(
@@ -1139,13 +1227,15 @@ impl TerminalExecution<'_> {
         if selected_type != projection.structural_type {
             return Err(malformed());
         }
-        let aggregate_view = selected_type != selected.value.structural_type
-            && matches!(selected.view_tip, Some(AggregateViewTip::Aggregate { .. }));
+        let aggregate_view = selected
+            .view_tip
+            .filter(|_| selected_type != selected.value.structural_type);
         Ok(ResolvedStructuralWindow {
             backing: selected.value,
             structural_type: selected_type,
             path: complete_path,
             aggregate_view,
+            collection_home: selected.collection_home,
         })
     }
 

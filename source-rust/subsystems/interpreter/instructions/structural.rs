@@ -46,7 +46,8 @@ struct ResolvedStructuralWindow {
     backing: TerminalStructuralValue,
     structural_type: semantic_vocabulary::StructuralTypeId,
     path: Vec<StructuralPathSegment>,
-    aggregate_view: bool,
+    aggregate_view: Option<AggregateViewTip>,
+    collection_home: Option<crate::storage::element_views::ElementViewHome>,
 }
 
 mod establishment;
