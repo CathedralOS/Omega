@@ -94,8 +94,7 @@ public machine mp_share_body(
             mp.body_node_len = mp.node_len;
             mp.body_shared = true;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -196,8 +195,7 @@ machine mp_intern_u64_span(
                 buf[cur_len + i] = items[i];
                 copy_in(buf, cur_len, items, item_len, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -211,39 +209,71 @@ machine mp_insert_sorted_unique(
         true -> $len,
         _ -> MP_MAX_SCRATCH
     };
-    let pos: u64 = locate(scratch, cur, val, 0u64);
-    let already: bool = match pos < cur && pos < MP_MAX_SCRATCH {
-        true -> scratch[pos] == val,
-        _ -> false
-    };
-    match !already && cur < MP_MAX_SCRATCH && pos <= cur {
+    transition cur == 0u64 {
         true -> {
-            shift(scratch, pos, cur);
-            scratch[pos] = val;
-            $len = cur + 1u64;
+            scratch[0u64] = val;
+            $len = 1u64;
         },
         _ -> {
+            let tail_value: u64 = scratch[cur - 1u64];
+            transition tail_value < val {
+                true -> {
+                    match cur < MP_MAX_SCRATCH {
+                        true -> {
+                            scratch[cur] = val;
+                            $len = cur + 1u64;
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {
+                    transition tail_value == val {
+                        true -> {},
+                        _ -> {
+                            let pos: u64 = locate(scratch, 0u64, cur, val, 8u64);
+                            let already: bool = match pos < cur && pos < MP_MAX_SCRATCH {
+                                true -> scratch[pos] == val,
+                                _ -> false
+                            };
+                            match !already && cur < MP_MAX_SCRATCH && pos <= cur {
+                                true -> {
+                                    shift(scratch, pos, cur);
+                                    scratch[pos] = val;
+                                    $len = cur + 1u64;
+                                },
+                                _ -> {}
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
     machine locate(
         scratch: @[u64; 32],
-        cur: u64,
+        low_index: u64,
+        high_index: u64,
         val: u64,
-        i: u64
+        steps_remaining: u64
     ) -> u64
-        requires i <= cur && cur <= MP_MAX_SCRATCH
-        ensures result <= cur
-        terminates by cur - i
+        requires low_index <= high_index && high_index <= MP_MAX_SCRATCH
+        ensures result <= high_index
+        terminates by steps_remaining
     {
-        transition i < cur {
+        transition low_index < high_index && steps_remaining > 0u64 {
             true -> {
-                transition scratch[i] < val {
-                    true -> locate(scratch, cur, val, i + 1u64),
-                    _ -> i
+                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+                match mid_index >= low_index && mid_index < high_index {
+                    true ->
+                        match scratch[mid_index] < val {
+                            true -> locate(scratch, mid_index + 1u64, high_index, val, steps_remaining - 1u64),
+                            _ -> locate(scratch, low_index, mid_index, val, steps_remaining - 1u64)
+                        },
+                    _ -> low_index
                 }
             },
-            _ -> cur
+            _ -> low_index
         }
     }
 
@@ -260,8 +290,7 @@ machine mp_insert_sorted_unique(
                 scratch[j] = scratch[j - 1u64];
                 shift(scratch, pos, j - 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -360,13 +389,11 @@ public machine mp_intern_binary_values(
             mutable slen: u64 = 0u64;
             match left_val > 0u64 {
                 true -> mp_insert_sorted_unique(@mutable scratch, @mutable slen, left_val),
-                _ -> {
-                }
+                _ -> {}
             };
             match right_val > 0u64 {
                 true -> mp_insert_sorted_unique(@mutable scratch, @mutable slen, right_val),
-                _ -> {
-                }
+                _ -> {}
             };
             let span: PropSpan = mp_intern_u64_span(@mutable mp.input_values, @mutable mp.input_value_len, @scratch, slen);
             mp_intern_node_with_inputs(mp, node, PropInputs { span: span, complete: true })
@@ -498,17 +525,14 @@ machine mp_combine_child_inputs(
                         let sp: PropSpan = mp.inputs[child].span;
                         match sp.start <= MP_MAX_INPUTS && sp.len <= MP_MAX_INPUTS - sp.start {
                             true -> merge_vals(mp, sp.start, sp.len, scratch, slen, 0u64),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 merge_parts(mp, parts, limit, node_limit, scratch, slen, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -529,8 +553,7 @@ machine mp_combine_child_inputs(
                 mp_insert_sorted_unique(scratch, slen, v);
                 merge_vals(mp, start, len, scratch, slen, k + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -634,8 +657,7 @@ public machine mp_conjuncts(
                             out[pos] = root;
                             $out_len = pos + 1u64;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     true
                 },
@@ -666,8 +688,7 @@ public machine mp_conjuncts(
         terminates by 64u64 - idx
     {
         match idx >= 64u64 {
-            true -> {
-            },
+            true -> {},
             _ -> {
                 buf[idx] = 0u8;
                 zero_visited(buf, idx + 1u64)
@@ -684,8 +705,7 @@ public machine mp_conjuncts(
     ) {
         transition start <= MP_MAX_MEMBERS && len <= MP_MAX_MEMBERS - start {
             true -> push_step(mp, start, len, stack, sp),
-            _ -> {
-            }
+            _ -> {}
         }
 
         machine push_step(
@@ -706,8 +726,7 @@ public machine mp_conjuncts(
                     $sp = slot + 1u64;
                     push_step(mp, start, idx, stack, sp)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -747,8 +766,7 @@ public machine mp_conjuncts(
                                         let next_rem: u64 = rem_unvisited - 1u64;
                                         match 33u64 * next_rem + clamped_sp < 33u64 * rem_unvisited + sp_val {
                                             true -> walk(mp, limit, stack, clamped_sp, visited, next_rem, out, out_len),
-                                            _ -> {
-                                            }
+                                            _ -> {}
                                         }
                                     }
                                 },
@@ -759,8 +777,7 @@ public machine mp_conjuncts(
                                         out[pos] = cur;
                                         $out_len = pos + 1u64;
                                     },
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                                 walk(mp, limit, stack, next_sp, visited, rem_unvisited, out, out_len)
                             }
@@ -769,8 +786,7 @@ public machine mp_conjuncts(
                     _ -> walk(mp, limit, stack, next_sp, visited, rem_unvisited, out, out_len)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

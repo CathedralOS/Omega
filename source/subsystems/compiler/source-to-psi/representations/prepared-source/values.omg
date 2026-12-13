@@ -131,18 +131,43 @@ machine insert_wanted_sorted(
 ) -> u64
     requires count <= MAX_WANTED_CONSTANTS
 {
-    let slot: u64 = find_slot(wanted, 0u64, count, sym, 8u64);
-    match slot < count && symbol_key_eq(wanted[slot], sym) {
-        true -> count,
-        _ ->
-            match count < MAX_WANTED_CONSTANTS && slot <= count {
-                true -> {
-                    shift_right(wanted, slot, count);
-                    wanted[slot] = sym;
-                    count + 1u64
-                },
-                _ -> MAX_WANTED_CONSTANTS + 1u64
+    transition count == 0u64 {
+        true -> {
+            wanted[0u64] = sym;
+            1u64
+        },
+        _ -> {
+            let tail_symbol: SymbolKey = wanted[count - 1u64];
+            match symbol_key_lt(tail_symbol, sym) {
+                true ->
+                    match count < MAX_WANTED_CONSTANTS {
+                        true -> {
+                            wanted[count] = sym;
+                            count + 1u64
+                        },
+                        _ -> MAX_WANTED_CONSTANTS + 1u64
+                    },
+                _ ->
+                    match symbol_key_eq(tail_symbol, sym) {
+                        true -> count,
+                        _ -> {
+                            let slot: u64 = find_slot(wanted, 0u64, count, sym, 8u64);
+                            match slot < count && symbol_key_eq(wanted[slot], sym) {
+                                true -> count,
+                                _ ->
+                                    match count < MAX_WANTED_CONSTANTS && slot <= count {
+                                        true -> {
+                                            shift_right(wanted, slot, count);
+                                            wanted[slot] = sym;
+                                            count + 1u64
+                                        },
+                                        _ -> MAX_WANTED_CONSTANTS + 1u64
+                                    }
+                            }
+                        }
+                    }
             }
+        }
     }
 
     machine find_slot(
@@ -184,8 +209,7 @@ machine insert_wanted_sorted(
                 wanted[pos] = wanted[pos - 1u64];
                 shift_right(wanted, slot, pos - 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -380,8 +404,7 @@ public machine resolve_constant_inputs(
                 found[i] = false;
                 init_found(found, i + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
