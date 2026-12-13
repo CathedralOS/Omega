@@ -34,9 +34,9 @@ public const HOST_ATOM_ERR_METADATA_MISMATCH: u8 = 2u8;
 public const HOST_ATOM_ERR_HOME_OVERLAP: u8 = 3u8;
 
 public data CaseDiscriminatorCheck [copy] {
-    expected_case_id: u32;
-    has_stored_case: bool;
-    stored_case_id: u32;
+    expected_case_id: u64;
+    // StructuralCaseId is nonzero. Zero means the storage has no tag.
+    stored_case_id: u64;
     stored_case_is_declared: bool;
 }
 
@@ -83,17 +83,11 @@ public machine evaluate_case_projection_discriminators(
             false -> CASE_PROJ_ACTIVE,
             true -> {
                 let entry: CaseDiscriminatorCheck = checks[step_index];
-                match !entry.has_stored_case {
-                    true -> CASE_PROJ_ERR_MISSING_DISCRIMINATOR,
-                    false ->
-                        match !entry.stored_case_is_declared {
-                            true -> CASE_PROJ_ERR_UNDECLARED_CASE,
-                            false ->
-                                match entry.stored_case_id != entry.expected_case_id {
-                                    true -> CASE_PROJ_INACTIVE,
-                                    false -> check_step(checks, step_index + 1u64)
-                                }
-                        }
+                transition {
+                    entry.stored_case_id == 0u64 -> CASE_PROJ_ERR_MISSING_DISCRIMINATOR,
+                    !entry.stored_case_is_declared -> CASE_PROJ_ERR_UNDECLARED_CASE,
+                    entry.stored_case_id != entry.expected_case_id -> CASE_PROJ_INACTIVE,
+                    _ -> check_step(checks, step_index + 1u64)
                 }
             }
         }

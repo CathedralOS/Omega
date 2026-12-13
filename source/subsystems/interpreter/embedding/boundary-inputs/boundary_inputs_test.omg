@@ -578,15 +578,13 @@ public machine test_case_membership_projections_and_host_atom_overlap()
     // 1. Case discriminator evaluation (active, inactive, missing, undeclared).
     let active_checks: [|cmha|::CaseDiscriminatorCheck; 2] = [
         |cmha|::CaseDiscriminatorCheck {
-            expected_case_id: 1u32,
-            has_stored_case: true,
-            stored_case_id: 1u32,
+            expected_case_id: 1u64,
+            stored_case_id: 1u64,
             stored_case_is_declared: true
         },
         |cmha|::CaseDiscriminatorCheck {
-            expected_case_id: 3u32,
-            has_stored_case: true,
-            stored_case_id: 3u32,
+            expected_case_id: 3u64,
+            stored_case_id: 3u64,
             stored_case_is_declared: true
         }
     ];
@@ -594,24 +592,22 @@ public machine test_case_membership_projections_and_host_atom_overlap()
 
     let inactive_checks: [|cmha|::CaseDiscriminatorCheck; 2] = [
         |cmha|::CaseDiscriminatorCheck {
-            expected_case_id: 1u32,
-            has_stored_case: true,
-            stored_case_id: 2u32,
+            expected_case_id: 1u64,
+            stored_case_id: 2u64,
             stored_case_is_declared: true
         },
         |cmha|::CaseDiscriminatorCheck {
-            expected_case_id: 3u32,
-            has_stored_case: false,
-            stored_case_id: 0u32,
+            expected_case_id: 3u64,
+            stored_case_id: 0u64,
             stored_case_is_declared: false
         }
     ];
     require_true(|cmha|::evaluate_case_projection_discriminators(@inactive_checks[..]) == |cmha|::CASE_PROJ_INACTIVE);
 
-    let missing_checks: [|cmha|::CaseDiscriminatorCheck; 1] = [|cmha|::CaseDiscriminatorCheck { expected_case_id: 1u32, has_stored_case: false, stored_case_id: 0u32, stored_case_is_declared: false }];
+    let missing_checks: [|cmha|::CaseDiscriminatorCheck; 1] = [|cmha|::CaseDiscriminatorCheck { expected_case_id: 1u64, stored_case_id: 0u64, stored_case_is_declared: false }];
     require_true(|cmha|::evaluate_case_projection_discriminators(@missing_checks[..]) == |cmha|::CASE_PROJ_ERR_MISSING_DISCRIMINATOR);
 
-    let undeclared_checks: [|cmha|::CaseDiscriminatorCheck; 1] = [|cmha|::CaseDiscriminatorCheck { expected_case_id: 1u32, has_stored_case: true, stored_case_id: 9u32, stored_case_is_declared: false }];
+    let undeclared_checks: [|cmha|::CaseDiscriminatorCheck; 1] = [|cmha|::CaseDiscriminatorCheck { expected_case_id: 1u64, stored_case_id: 9u64, stored_case_is_declared: false }];
     require_true(|cmha|::evaluate_case_projection_discriminators(@undeclared_checks[..]) == |cmha|::CASE_PROJ_ERR_UNDECLARED_CASE);
 
     // 2. Actual storage path stepping.
@@ -896,4 +892,30 @@ public machine test_type_contents_requirements_bitset_and_union()
     require_true(hit130.known && !hit130.required);
     require_true(hit1_after.known && hit1_after.required);
     require_true(!|sfbc|::type_contents_lookup(@reqs, 4u64).known);
+}
+
+public machine test_case_tags_use_the_full_nonzero_identity()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    let checks: [|cmha|::CaseDiscriminatorCheck; 3] = [
+        |cmha|::CaseDiscriminatorCheck {
+            expected_case_id: 4294967297u64,
+            stored_case_id: 4294967297u64,
+            stored_case_is_declared: true
+        },
+        |cmha|::CaseDiscriminatorCheck {
+            expected_case_id: 1u64,
+            stored_case_id: 4294967297u64,
+            stored_case_is_declared: true
+        },
+        |cmha|::CaseDiscriminatorCheck {
+            expected_case_id: 1u64,
+            stored_case_id: 0u64,
+            stored_case_is_declared: true
+        }
+    ];
+    require_true(|cmha|::evaluate_case_projection_discriminators(@checks[..1]) == |cmha|::CASE_PROJ_ACTIVE);
+    require_true(|cmha|::evaluate_case_projection_discriminators(@checks[..]) == |cmha|::CASE_PROJ_INACTIVE);
+    require_true(|cmha|::evaluate_case_projection_discriminators(@checks[2..]) == |cmha|::CASE_PROJ_ERR_MISSING_DISCRIMINATOR);
 }
