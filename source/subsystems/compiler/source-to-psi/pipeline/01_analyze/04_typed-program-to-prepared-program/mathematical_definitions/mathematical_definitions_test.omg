@@ -16,8 +16,7 @@ machine assert_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -310,4 +309,109 @@ public machine test_two_phase_definition_selection_skips_name_format_on_hit()
     );
     assert_true(hit.validation_error == 0u64 && hit.cache_hit && !hit.needs_name_formatting);
     assert_true(|math_defs|::symbol_key_equals(hit.instance, inst) && hit.has_formula && hit.formula == 77u64);
+}
+
+public machine test_open_addressed_definition_key_lookup_and_insert()
+    satisfies Stage04MathematicalDefinitionsTests::run
+    crashes? Trap
+{
+    let empty_key: |math_defs|::SymbolKey = |math_defs|::SymbolKey { arena_index: 0u64, generation: 0u64 };
+    let empty_entry: |math_defs|::GeneratedDefinitionEntry = |math_defs|::GeneratedDefinitionEntry {
+        template: empty_key,
+        actual_start: 0u64,
+        actual_count: 0u64,
+        instance: empty_key,
+        has_deferred_formula: false,
+        deferred_formula: 0u64
+    };
+    mutable entries: [|math_defs|::GeneratedDefinitionEntry; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
+    mutable actual_pool: [|math_defs|::SymbolKey; 4] = [empty_key, empty_key, empty_key, empty_key];
+    mutable key_occupied: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable key_slots: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let tmpl_a: |math_defs|::SymbolKey = |math_defs|::SymbolKey { arena_index: 4u64, generation: 1u64 };
+    let tmpl_b: |math_defs|::SymbolKey = |math_defs|::SymbolKey { arena_index: 2u64, generation: 1u64 };
+    let arg_x: |math_defs|::SymbolKey = |math_defs|::SymbolKey { arena_index: 10u64, generation: 1u64 };
+    let arg_y: |math_defs|::SymbolKey = |math_defs|::SymbolKey { arena_index: 11u64, generation: 1u64 };
+    let inst_a: |math_defs|::SymbolKey = |math_defs|::SymbolKey { arena_index: 20u64, generation: 1u64 };
+    let inst_b: |math_defs|::SymbolKey = |math_defs|::SymbolKey { arena_index: 21u64, generation: 1u64 };
+
+    actual_pool[0u64] = arg_x;
+    actual_pool[1u64] = arg_y;
+    actual_pool[2u64] = arg_x;
+    entries[0u64] = |math_defs|::GeneratedDefinitionEntry {
+        template: tmpl_a,
+        actual_start: 0u64,
+        actual_count: 2u64,
+        instance: inst_a,
+        has_deferred_formula: true,
+        deferred_formula: 30u64
+    };
+    entries[1u64] = |math_defs|::GeneratedDefinitionEntry {
+        template: tmpl_b,
+        actual_start: 2u64,
+        actual_count: 1u64,
+        instance: inst_b,
+        has_deferred_formula: true,
+        deferred_formula: 31u64
+    };
+
+    let q_a: [|math_defs|::SymbolKey; 2] = [arg_x, arg_y];
+    let q_b: [|math_defs|::SymbolKey; 1] = [arg_x];
+    assert_true(|math_defs|::insert_definition_slot_open(@mutable key_occupied[..], @mutable key_slots[..], 8u64, tmpl_a, @q_a[..], 2u64, 0u64));
+    assert_true(|math_defs|::insert_definition_slot_open(@mutable key_occupied[..], @mutable key_slots[..], 8u64, tmpl_b, @q_b[..], 1u64, 1u64));
+
+    let hit_a1: |math_defs|::DefinitionLookupOutcome = |math_defs|::lookup_and_take_definition_open(
+        @mutable entries[..],
+        2u64,
+        @actual_pool[..],
+        @key_occupied[..],
+        @key_slots[..],
+        8u64,
+        tmpl_a,
+        @q_a[..],
+        2u64
+    );
+    assert_true(hit_a1.found && |math_defs|::symbol_key_equals(hit_a1.instance, inst_a) && hit_a1.has_formula && hit_a1.formula == 30u64);
+
+    // Second lookup for `tmpl_a(arg_x, arg_y)` hits without returning the taken formula again.
+    let hit_a2: |math_defs|::DefinitionLookupOutcome = |math_defs|::lookup_and_take_definition_open(
+        @mutable entries[..],
+        2u64,
+        @actual_pool[..],
+        @key_occupied[..],
+        @key_slots[..],
+        8u64,
+        tmpl_a,
+        @q_a[..],
+        2u64
+    );
+    assert_true(hit_a2.found && |math_defs|::symbol_key_equals(hit_a2.instance, inst_a) && !hit_a2.has_formula);
+
+    let hit_b: |math_defs|::DefinitionLookupOutcome = |math_defs|::lookup_and_take_definition_open(
+        @mutable entries[..],
+        2u64,
+        @actual_pool[..],
+        @key_occupied[..],
+        @key_slots[..],
+        8u64,
+        tmpl_b,
+        @q_b[..],
+        1u64
+    );
+    assert_true(hit_b.found && |math_defs|::symbol_key_equals(hit_b.instance, inst_b) && hit_b.has_formula && hit_b.formula == 31u64);
+
+    // Unknown query misses cleanly.
+    let miss: |math_defs|::DefinitionLookupOutcome = |math_defs|::lookup_and_take_definition_open(
+        @mutable entries[..],
+        2u64,
+        @actual_pool[..],
+        @key_occupied[..],
+        @key_slots[..],
+        8u64,
+        tmpl_b,
+        @q_a[..],
+        2u64
+    );
+    assert_true(!miss.found);
 }

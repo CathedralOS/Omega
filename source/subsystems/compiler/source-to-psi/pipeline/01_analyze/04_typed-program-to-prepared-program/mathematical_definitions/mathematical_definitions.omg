@@ -293,8 +293,7 @@ machine shift_u64_right_loop(
     terminates by cursor_index - insert_slot
 {
     match cursor_index > insert_slot {
-        false -> {
-        },
+        false -> {},
         true -> {
             values[cursor_index] = values[cursor_index - 1u64];
             shift_u64_right_loop(values, insert_slot, cursor_index - 1u64)
@@ -312,8 +311,7 @@ machine shift_instance_rows_right_loop(
     terminates by cursor_index - insert_slot
 {
     match cursor_index > insert_slot {
-        false -> {
-        },
+        false -> {},
         true -> {
             rows[cursor_index] = rows[cursor_index - 1u64];
             shift_instance_rows_right_loop(rows, insert_slot, cursor_index - 1u64)
@@ -372,8 +370,7 @@ machine copy_actuals_to_pool_loop(
     terminates by query_count - offset
 {
     match offset < query_count {
-        false -> {
-        },
+        false -> {},
         true -> {
             actual_pool[pool_start + offset] = query_actuals[offset];
             copy_actuals_to_pool_loop(query_actuals, query_count, offset + 1u64, actual_pool, pool_start)
@@ -420,8 +417,7 @@ public machine insert_generated_definition(
             shift_instance_rows_right_loop(by_instance, instance_slot, entry_count);
             by_instance[instance_slot] = InstanceIndexRow { instance: instance, entry_index: entry_count };
         },
-        false -> {
-        }
+        false -> {}
     };
     entry_count + 1u64
 }
@@ -812,4 +808,222 @@ public machine plan_definition_selection_fast_path(
             }
         }
     }
+}
+
+machine definition_key_hash_actuals_loop(
+    actuals: @[SymbolKey],
+    actual_count: u64,
+    actual_index: u64,
+    current_hash: u64
+) -> u64
+    requires actual_count <= actuals.length
+    requires actual_index <= actual_count
+    terminates by actual_count - actual_index
+{
+    match actual_index >= actual_count {
+        true -> current_hash ^ (current_hash >> 33u64) ^ (current_hash >> 16u64),
+        false -> {
+            let symbol: SymbolKey = actuals[actual_index];
+            let low: u64 = symbol.arena_index & 4294967295u64;
+            let generation_part: u64 = symbol.generation & 4294967295u64;
+            let hash_low: u64 = current_hash & 144115188075855871u64;
+            let mixed: u64 = (hash_low << 7u64) ^ (current_hash >> 11u64) ^ (low << 13u64) ^ (generation_part << 23u64) ^ low;
+            let next_hash: u64 = mixed ^ (mixed >> 31u64);
+            definition_key_hash_actuals_loop(actuals, actual_count, actual_index + 1u64, next_hash)
+        }
+    }
+}
+
+// Mirrors `mathematical_definitions.rs::definition_key_hash`.
+public machine definition_key_slot_hash(
+    template: SymbolKey,
+    actuals: @[SymbolKey],
+    actual_count: u64
+) -> u64
+    requires actual_count <= actuals.length
+{
+    let tmpl_low: u64 = template.arena_index & 4294967295u64;
+    let tmpl_gen: u64 = template.generation & 4294967295u64;
+    let seed: u64 = (tmpl_low << 17u64) ^ (tmpl_low >> 7u64) ^ (tmpl_gen << 29u64) ^ actual_count;
+    definition_key_hash_actuals_loop(actuals, actual_count, 0u64, seed)
+}
+
+machine probe_definition_lookup_open(
+    entries: @mutable [GeneratedDefinitionEntry],
+    entry_count: u64,
+    actual_pool: @[SymbolKey],
+    key_occupied: @[bool],
+    key_slots: @[u64],
+    table_len: u64,
+    slot_index: u64,
+    query_template: SymbolKey,
+    query_actuals: @[SymbolKey],
+    query_count: u64,
+    remaining_probes: u64
+) -> DefinitionLookupOutcome
+    requires entry_count <= entries.length
+    requires table_len > 0u64
+    requires table_len <= key_occupied.length
+    requires table_len <= key_slots.length
+    requires slot_index < table_len
+    requires query_count <= query_actuals.length
+    terminates by remaining_probes
+{
+    let empty_key: SymbolKey = SymbolKey { arena_index: 0u64, generation: 0u64 };
+    match remaining_probes == 0u64 {
+        true -> DefinitionLookupOutcome {
+                found: false,
+                key_slot: slot_index,
+                entry_index: 0u64,
+                instance: empty_key,
+                has_formula: false,
+                formula: 0u64
+            },
+        false ->
+            match key_occupied[slot_index] {
+                false ->
+                    DefinitionLookupOutcome {
+                        found: false,
+                        key_slot: slot_index,
+                        entry_index: 0u64,
+                        instance: empty_key,
+                        has_formula: false,
+                        formula: 0u64
+                    },
+                true -> {
+                    let candidate_index: u64 = key_slots[slot_index];
+                    let is_match: bool = match candidate_index < entry_count && candidate_index < entries.length {
+                        false -> false,
+                        true -> compare_entry_with_query(entries[candidate_index], actual_pool, query_template, query_actuals, query_count) == ORDER_EQUAL
+                    };
+                    match is_match && candidate_index < entry_count && candidate_index < entries.length {
+                        true -> {
+                            let existing: GeneratedDefinitionEntry = entries[candidate_index];
+                            entries[candidate_index] = GeneratedDefinitionEntry {
+                                template: existing.template,
+                                actual_start: existing.actual_start,
+                                actual_count: existing.actual_count,
+                                instance: existing.instance,
+                                has_deferred_formula: false,
+                                deferred_formula: 0u64
+                            };
+                            DefinitionLookupOutcome {
+                                found: true,
+                                key_slot: slot_index,
+                                entry_index: candidate_index,
+                                instance: existing.instance,
+                                has_formula: existing.has_deferred_formula,
+                                formula: existing.deferred_formula
+                            }
+                        },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < table_len {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            probe_definition_lookup_open(
+                                entries,
+                                entry_count,
+                                actual_pool,
+                                key_occupied,
+                                key_slots,
+                                table_len,
+                                next_slot,
+                                query_template,
+                                query_actuals,
+                                query_count,
+                                remaining_probes - 1u64
+                            )
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `GeneratedDefinitions::lookup_and_take_formula` over open-addressed `key_slots`.
+public machine lookup_and_take_definition_open(
+    entries: @mutable [GeneratedDefinitionEntry],
+    entry_count: u64,
+    actual_pool: @[SymbolKey],
+    key_occupied: @[bool],
+    key_slots: @[u64],
+    table_len: u64,
+    query_template: SymbolKey,
+    query_actuals: @[SymbolKey],
+    query_count: u64
+) -> DefinitionLookupOutcome
+    requires entry_count <= entries.length
+    requires table_len > 0u64
+    requires table_len <= key_occupied.length
+    requires table_len <= key_slots.length
+    requires query_count <= query_actuals.length
+{
+    let start_slot: u64 = definition_key_slot_hash(query_template, query_actuals, query_count) % table_len;
+    probe_definition_lookup_open(
+        entries,
+        entry_count,
+        actual_pool,
+        key_occupied,
+        key_slots,
+        table_len,
+        start_slot,
+        query_template,
+        query_actuals,
+        query_count,
+        table_len
+    )
+}
+
+machine insert_definition_slot_open_loop(
+    key_occupied: @mutable [bool],
+    key_slots: @mutable [u64],
+    table_len: u64,
+    slot_index: u64,
+    entry_index: u64,
+    remaining_probes: u64
+) -> bool
+    requires table_len > 0u64
+    requires table_len <= key_occupied.length
+    requires table_len <= key_slots.length
+    requires slot_index < table_len
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> false,
+        false ->
+            match key_occupied[slot_index] {
+                false -> {
+                    key_occupied[slot_index] = true;
+                    key_slots[slot_index] = entry_index;
+                    true
+                },
+                true -> {
+                    let next_slot: u64 = match slot_index + 1u64 < table_len {
+                        true -> slot_index + 1u64,
+                        false -> 0u64
+                    };
+                    insert_definition_slot_open_loop(key_occupied, key_slots, table_len, next_slot, entry_index, remaining_probes - 1u64)
+                }
+            }
+    }
+}
+
+// Mirrors `GeneratedDefinitions::insert_slot` into an open-addressed linear-probing table.
+public machine insert_definition_slot_open(
+    key_occupied: @mutable [bool],
+    key_slots: @mutable [u64],
+    table_len: u64,
+    template: SymbolKey,
+    actuals: @[SymbolKey],
+    actual_count: u64,
+    entry_index: u64
+) -> bool
+    requires table_len > 0u64
+    requires table_len <= key_occupied.length
+    requires table_len <= key_slots.length
+    requires actual_count <= actuals.length
+{
+    let start_slot: u64 = definition_key_slot_hash(template, actuals, actual_count) % table_len;
+    insert_definition_slot_open_loop(key_occupied, key_slots, table_len, start_slot, entry_index, table_len)
 }

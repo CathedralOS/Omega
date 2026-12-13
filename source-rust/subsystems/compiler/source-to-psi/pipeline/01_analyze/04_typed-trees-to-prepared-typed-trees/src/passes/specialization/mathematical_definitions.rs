@@ -15,8 +15,6 @@ use source_text::SourceSpan;
 use symbols::{SymbolHandle, SymbolKind};
 use typed_trees::static_operand_binding::{Served, Stop, unserved};
 
-use std::cmp::Ordering;
-
 #[derive(Clone, Copy)]
 struct BinderArgSpec {
     kind: PropositionBinderArgumentKind,
@@ -42,24 +40,26 @@ fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
     (symbol.arena_index(), symbol.generation())
 }
 
-fn compare_definition_key(
-    left_template: SymbolHandle,
-    left_actuals: &[SymbolHandle],
-    right_template: SymbolHandle,
-    right_actuals: &[SymbolHandle],
-) -> Ordering {
-    symbol_key(left_template)
-        .cmp(&symbol_key(right_template))
-        .then_with(|| left_actuals.len().cmp(&right_actuals.len()))
-        .then_with(|| {
-            left_actuals
-                .iter()
-                .map(|symbol| symbol_key(*symbol))
-                .cmp(right_actuals.iter().map(|symbol| symbol_key(*symbol)))
-        })
+fn definition_key_hash(template: SymbolHandle, actuals: &[SymbolHandle]) -> u64 {
+    let template_low = template.arena_index() as u64;
+    let template_gen = template.generation() as u64;
+    let mut hash =
+        (template_low << 17) ^ (template_low >> 7) ^ (template_gen << 29) ^ (actuals.len() as u64);
+    for &symbol in actuals {
+        let low = symbol.arena_index() as u64;
+        let generation_part = symbol.generation() as u64;
+        let mixed = ((hash & 0x01FF_FFFF_FFFF_FFFF) << 7)
+            ^ (hash >> 11)
+            ^ (low << 13)
+            ^ (generation_part << 23)
+            ^ low;
+        hash = mixed ^ (mixed >> 31);
+    }
+    hash ^ (hash >> 33) ^ (hash >> 16)
 }
 
 struct GeneratedDefinitionEntry {
+    key_hash: u64,
     template: SymbolHandle,
     actuals: Vec<SymbolHandle>,
     instance: SymbolHandle,
@@ -72,7 +72,7 @@ struct GeneratedDefinitionEntry {
 #[derive(Default)]
 pub(super) struct GeneratedDefinitions {
     entries: Vec<GeneratedDefinitionEntry>,
-    by_key: Vec<usize>,
+    key_slots: Vec<Option<usize>>,
     by_instance: Vec<((u32, u32), usize)>,
 }
 
@@ -81,35 +81,74 @@ impl GeneratedDefinitions {
         &mut self,
         template: SymbolHandle,
         actuals: &[SymbolHandle],
-    ) -> Result<(SymbolHandle, Option<ExpressionHandle>), usize> {
-        let slot = self.by_key.binary_search_by(|&entry_index| {
-            let entry = &self.entries[entry_index];
-            compare_definition_key(entry.template, &entry.actuals, template, actuals)
-        });
-        match slot {
-            Ok(key_slot) => {
-                let entry = &mut self.entries[self.by_key[key_slot]];
-                Ok((entry.instance, entry.formula.take()))
+    ) -> Result<(SymbolHandle, Option<ExpressionHandle>), u64> {
+        let key_hash = definition_key_hash(template, actuals);
+        if self.key_slots.is_empty() {
+            return Err(key_hash);
+        }
+        let mask = self.key_slots.len() - 1;
+        let mut slot_index = (key_hash as usize) & mask;
+        loop {
+            match self.key_slots[slot_index] {
+                None => return Err(key_hash),
+                Some(entry_index) => {
+                    let entry = &mut self.entries[entry_index];
+                    if entry.key_hash == key_hash
+                        && entry.template == template
+                        && entry.actuals.as_slice() == actuals
+                    {
+                        return Ok((entry.instance, entry.formula.take()));
+                    }
+                    slot_index = (slot_index + 1) & mask;
+                }
             }
-            Err(insert_slot) => Err(insert_slot),
         }
     }
 
-    fn insert_at(
+    fn insert_slot(&mut self, key_hash: u64, entry_index: usize) {
+        if self.key_slots.is_empty() {
+            self.rehash_key_slots(8);
+        } else if self.entries.len() * 2 > self.key_slots.len() {
+            self.rehash_key_slots(self.key_slots.len() * 2);
+        }
+        let mask = self.key_slots.len() - 1;
+        let mut slot_index = (key_hash as usize) & mask;
+        while self.key_slots[slot_index].is_some() {
+            slot_index = (slot_index + 1) & mask;
+        }
+        self.key_slots[slot_index] = Some(entry_index);
+    }
+
+    fn rehash_key_slots(&mut self, new_slot_count: usize) {
+        let mut next_slots = vec![None; new_slot_count];
+        let mask = new_slot_count - 1;
+        for entry_index in self.key_slots.drain(..).flatten() {
+            let key_hash = self.entries[entry_index].key_hash;
+            let mut slot_index = (key_hash as usize) & mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_slots[slot_index] = Some(entry_index);
+        }
+        self.key_slots = next_slots;
+    }
+
+    fn insert_with_hash(
         &mut self,
-        key_slot: usize,
+        key_hash: u64,
         template: SymbolHandle,
         actuals: Vec<SymbolHandle>,
         instance: SymbolHandle,
     ) {
         let entry_index = self.entries.len();
         self.entries.push(GeneratedDefinitionEntry {
+            key_hash,
             template,
             actuals,
             instance,
             formula: None,
         });
-        self.by_key.insert(key_slot, entry_index);
+        self.insert_slot(key_hash, entry_index);
         let instance_key = symbol_key(instance);
         if self
             .by_instance
@@ -303,9 +342,9 @@ fn select_parts(
         actuals.push(argument.symbol);
         substitutions.push((binder.symbol, actual));
     }
-    let key_slot = match generated.lookup_and_take_formula(definition_symbol, &actuals) {
+    let key_hash = match generated.lookup_and_take_formula(definition_symbol, &actuals) {
         Ok(found) => return Ok(found),
-        Err(insert_slot) => insert_slot,
+        Err(hash) => hash,
     };
     let definition = program
         .mathematical_definition_by_symbol(proposition)
@@ -338,7 +377,7 @@ fn select_parts(
         }
     };
     program.push_mathematical_definition(copied);
-    generated.insert_at(key_slot, definition.symbol, actuals, instance);
+    generated.insert_with_hash(key_hash, definition.symbol, actuals, instance);
     Ok((instance, Some(formula)))
 }
 
@@ -523,15 +562,15 @@ mod tests {
         let formula_a = ExpressionHandle::from_parts(30, 1);
         let formula_b = ExpressionHandle::from_parts(31, 1);
 
-        let slot_a = generated
+        let hash_a = generated
             .lookup_and_take_formula(template_a, &[arg_x, arg_y])
             .unwrap_err();
-        generated.insert_at(slot_a, template_a, vec![arg_x, arg_y], instance_a);
+        generated.insert_with_hash(hash_a, template_a, vec![arg_x, arg_y], instance_a);
 
-        let slot_b = generated
+        let hash_b = generated
             .lookup_and_take_formula(template_b, &[arg_x])
             .unwrap_err();
-        generated.insert_at(slot_b, template_b, vec![arg_x], instance_b);
+        generated.insert_with_hash(hash_b, template_b, vec![arg_x], instance_b);
 
         generated.defer(instance_b, formula_b);
         generated.defer(instance_a, formula_a);
@@ -548,6 +587,25 @@ mod tests {
         assert_eq!(
             generated.lookup_and_take_formula(template_b, &[arg_x]),
             Ok((instance_b, Some(formula_b)))
+        );
+
+        // Force multiple open-addressed rehashes while preserving exact key lookups.
+        for i in 0..24u32 {
+            let tmpl = SymbolHandle::from_parts(100 + i, 1);
+            let inst = SymbolHandle::from_parts(200 + i, 1);
+            let h = generated
+                .lookup_and_take_formula(tmpl, &[arg_x])
+                .unwrap_err();
+            generated.insert_with_hash(h, tmpl, vec![arg_x], inst);
+            assert_eq!(
+                generated.lookup_and_take_formula(tmpl, &[arg_x]),
+                Ok((inst, None))
+            );
+        }
+        assert!(generated.key_slots.len() >= 64);
+        assert_eq!(
+            generated.lookup_and_take_formula(template_a, &[arg_x, arg_y]),
+            Ok((instance_a, None))
         );
     }
 }
