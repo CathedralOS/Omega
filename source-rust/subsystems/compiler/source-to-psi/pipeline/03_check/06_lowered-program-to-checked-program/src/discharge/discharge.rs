@@ -307,6 +307,8 @@ pub(crate) enum DischargeRetention {
     ReleaseProofEvidence {
         seal_operations: bool,
         retain_branch_warnings: bool,
+        eager_branch_warnings: bool,
+        release_obligations: bool,
     },
 }
 
@@ -1354,6 +1356,8 @@ pub(crate) fn finish_discharge<'m>(
             if let DischargeRetention::ReleaseProofEvidence {
                 seal_operations,
                 retain_branch_warnings,
+                eager_branch_warnings,
+                release_obligations,
             } = retention
             {
                 let all_ok = result.verdicts.values().all(Result::is_ok)
@@ -1376,9 +1380,46 @@ pub(crate) fn finish_discharge<'m>(
                 if all_ok {
                     result.uses = Vec::new();
                     result.windows = Vec::new();
-                    if !retain_branch_warnings || inputs.branches.is_empty() {
+                    if retain_branch_warnings
+                        && eager_branch_warnings
+                        && !inputs.branches.is_empty()
+                    {
+                        let mut advisory_activity = ProofSearchActivity::default();
+                        let _ = result.branch_warnings.materialize(
+                            lowered,
+                            tables,
+                            inputs.branches,
+                            &mut advisory_activity,
+                        );
+                    }
+                    if !retain_branch_warnings
+                        || inputs.branches.is_empty()
+                        || eager_branch_warnings
+                    {
                         tables.knowledge = Default::default();
                         tables.propositions = Default::default();
+                        tables.places = Default::default();
+                        tables.roots = Default::default();
+                        tables.values = Default::default();
+                        tables.edges = Default::default();
+                        tables.collection_contracts = Default::default();
+                        tables.erased_field_terms = Vec::new();
+                        tables.mutable_omission_constructions = Vec::new();
+                        tables.mutable_omission_stores = Vec::new();
+                        tables.omitted_field_initializations = Vec::new();
+                        tables.omission_scope_exits = Vec::new();
+                        tables.quotient_soundness = Vec::new();
+                        tables.applied_operations = Vec::new();
+                        tables.restated_ensures = Vec::new();
+                        tables.realized_guarantees = Vec::new();
+                        tables.record_index_equalities = Vec::new();
+                        tables.index_arguments = None;
+                        tables.crash_summaries = Vec::new();
+                        tables.forwarded_suppliers = Vec::new();
+                    }
+                    if release_obligations && lowered.ranked_scc.is_none() {
+                        tables.obligations = Default::default();
+                        result.verdicts = IdTable::default();
                     }
                 }
             }

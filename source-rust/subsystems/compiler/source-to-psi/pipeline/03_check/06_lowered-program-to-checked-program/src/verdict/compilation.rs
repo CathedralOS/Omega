@@ -55,6 +55,45 @@ pub(crate) struct PassOneReuse {
     pub(crate) post_forms_exhausted_steps: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CompilationJudgmentOptions {
+    pub(crate) retain_all: bool,
+    pub(crate) seal_operations: bool,
+    pub(crate) eager_branch_warnings: bool,
+    pub(crate) release_obligations: bool,
+}
+
+impl CompilationJudgmentOptions {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) const RETAIN_ALL: Self = Self {
+        retain_all: true,
+        seal_operations: true,
+        eager_branch_warnings: false,
+        release_obligations: false,
+    };
+
+    pub(crate) const PRODUCTION_LAZY_ADVISORIES: Self = Self {
+        retain_all: false,
+        seal_operations: true,
+        eager_branch_warnings: false,
+        release_obligations: false,
+    };
+
+    pub(crate) const PRODUCTION_EAGER_ADVISORIES: Self = Self {
+        retain_all: false,
+        seal_operations: true,
+        eager_branch_warnings: true,
+        release_obligations: false,
+    };
+
+    pub(crate) const CHECK_ONLY: Self = Self {
+        retain_all: false,
+        seal_operations: false,
+        eager_branch_warnings: true,
+        release_obligations: true,
+    };
+}
+
 /// Judges the complete prepared Terminal compilation without consulting typed
 /// source or invoking a preceding stage. Forms are discharged before reuse by
 /// their concrete instances; every demanded conformance still gets a verdict.
@@ -67,7 +106,7 @@ pub fn judge_compilation(
         input,
         &mut crate::ProofSearchActivity::with_mode(policy.automatic_discharge),
         policy,
-        true,
+        CompilationJudgmentOptions::RETAIN_ALL,
         false,
     )
     .0
@@ -85,7 +124,7 @@ pub fn judge_compilation_with_policy(
         input,
         &mut crate::ProofSearchActivity::with_mode(policy.automatic_discharge),
         policy,
-        true,
+        CompilationJudgmentOptions::RETAIN_ALL,
         false,
     )
     .0
@@ -97,16 +136,17 @@ pub fn judge_compilation_with_policy(
 /// from root, form, arrival, or law failures. When `retain_reuse` is true, also
 /// returns the Pass 1 metadata needed to re-check an optimized root closure
 /// without cloning or re-checking forms, witnesses, arrivals, or laws.
-pub(crate) fn judge_compilation_judgment_with_policy_and_reuse(
+pub(crate) fn judge_compilation_judgment_with_options_and_reuse(
     input: terminal_check_tables::compilation::TerminalCompilation,
     policy: crate::ProofWorkPolicy,
+    options: CompilationJudgmentOptions,
     retain_reuse: bool,
 ) -> (CompilationJudgment, Option<PassOneReuse>) {
     judge_compilation_with_activity_and_policy(
         input,
         &mut crate::ProofSearchActivity::with_mode(policy.automatic_discharge),
         policy,
-        false,
+        options,
         retain_reuse,
     )
 }
@@ -207,6 +247,8 @@ pub(crate) fn rejudge_optimized_closure(
         let retention = crate::discharge::DischargeRetention::ReleaseProofEvidence {
             seal_operations: optimized.generic_binders.is_empty(),
             retain_branch_warnings: false,
+            eager_branch_warnings: false,
+            release_obligations: false,
         };
         examine_with_retention(
             Ok(optimized),
@@ -279,7 +321,7 @@ pub(crate) fn judge_compilation_with_activity(
         input,
         activity,
         crate::ProofWorkPolicy::default(),
-        true,
+        CompilationJudgmentOptions::RETAIN_ALL,
         false,
     )
     .0
@@ -290,7 +332,7 @@ fn judge_compilation_with_activity_and_policy(
     input: terminal_check_tables::compilation::TerminalCompilation,
     activity: &mut crate::ProofSearchActivity,
     policy: crate::ProofWorkPolicy,
-    retain_all: bool,
+    options: CompilationJudgmentOptions,
     retain_reuse: bool,
 ) -> (CompilationJudgment, Option<PassOneReuse>) {
     use terminal_check_tables::compilation::TerminalCompilation;
@@ -330,7 +372,7 @@ fn judge_compilation_with_activity_and_policy(
         &prepared.selection_witnesses,
         laws,
         &identities,
-        retain_all,
+        options,
         activity,
         &mut further,
     );
@@ -347,12 +389,14 @@ fn judge_compilation_with_activity_and_policy(
                 &examined_witnesses,
             );
             let carried = carried(&closure, &forms, &witnesses, &prepared.specializations);
-            let retention = if retain_all {
+            let retention = if options.retain_all {
                 crate::discharge::DischargeRetention::RetainAll
             } else {
                 crate::discharge::DischargeRetention::ReleaseProofEvidence {
-                    seal_operations: closure.generic_binders.is_empty(),
+                    seal_operations: options.seal_operations && closure.generic_binders.is_empty(),
                     retain_branch_warnings: true,
+                    eager_branch_warnings: options.eager_branch_warnings,
+                    release_obligations: options.release_obligations,
                 }
             };
             match examine_with_retention(
@@ -570,7 +614,7 @@ fn examine_forms_and_witnesses(
     selection_witnesses: &[(usize, usize)],
     laws: &[crate::laws::LawJudgment],
     identities: &[terminal_check_tables::mathematics::IdentityTable],
-    retain_all: bool,
+    options: CompilationJudgmentOptions,
     activity: &mut crate::ProofSearchActivity,
     further: &mut Vec<Refusal>,
 ) -> (Vec<GenericForm>, Vec<WitnessExamination>) {
@@ -580,7 +624,9 @@ fn examine_forms_and_witnesses(
         &forms,
         selection_witnesses,
         laws,
-        retain_all,
+        options.retain_all,
+        options.eager_branch_warnings,
+        options.release_obligations,
         activity,
     );
     let mut examined_witnesses = Vec::with_capacity(examined.len());

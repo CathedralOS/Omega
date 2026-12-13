@@ -83,8 +83,8 @@ pub use compilation::CompilationRefusal;
 #[cfg(test)]
 pub(crate) use compilation::judge_compilation_with_activity;
 pub(crate) use compilation::{
-    CompilationJudgment, PassOneReuse, judge_compilation_judgment_with_policy_and_reuse,
-    rejudge_optimized_closure,
+    CompilationJudgment, CompilationJudgmentOptions, PassOneReuse,
+    judge_compilation_judgment_with_options_and_reuse, rejudge_optimized_closure,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use compilation::{judge_compilation, judge_compilation_with_policy};
