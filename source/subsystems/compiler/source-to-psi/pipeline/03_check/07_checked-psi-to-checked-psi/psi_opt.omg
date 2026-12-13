@@ -46,7 +46,10 @@ public const OPT_ALL_CORE: u32 = 63; // Bits 0..=5
 // Unimplemented passes — explicitly refused with CHK_OPT_UNSUPPORTED (182):
 public const OPT_STATE_SPECIALIZATION: u32 = 64;
 public const OPT_REPR_SPECIALIZATION: u32 = 128;
+
+// Supported loop optimization pass:
 public const OPT_LICM: u32 = 256;
+public const OPT_SUPPORTED_MASK: u32 = 319; // OPT_ALL_CORE (63) | OPT_LICM (256)
 
 // The driver uses zero-based Psi pass bits. Global catalog tags stay in Build.
 public const OPT_ALL_MASK: u64 = 511u64;
@@ -62,6 +65,7 @@ public data PsiOptStats [copy] {
     gvn_eliminated: u32;
     dead_eliminated: u32;
     proofs_elided: u32;
+    licm_hoisted: u32;
     preopt_slot: u64;
 }
 
@@ -78,6 +82,7 @@ public machine empty_opt_stats(
         gvn_eliminated: 0,
         dead_eliminated: 0,
         proofs_elided: 0,
+        licm_hoisted: 0,
         preopt_slot: 0
     }
 }
@@ -85,7 +90,7 @@ public machine empty_opt_stats(
 public machine validate_opt_mask(
     req_mask: u32
 ) -> u8 {
-    transition (req_mask & (~63u32)) != 0 {
+    transition (req_mask & (~OPT_SUPPORTED_MASK)) != 0 {
         true -> |cst|::CHK_OPT_UNSUPPORTED,
         _ -> |cst|::CHK_OK
     }
@@ -3082,6 +3087,405 @@ public machine psi_opt_effective_mask(
 // publication sealing (03_check/08) are orchestrated by `driver/driver.omg`
 // so this stage stays strictly decoupled from `03_check/06`.
 
+// --- Pass (6): Loop-Invariant Scalar Motion (OPT_LICM) ---
+
+machine licm_op_arity(
+    op: u8
+) -> u8 {
+    transition op {
+        1 -> 0, // OP_CONST_INT
+        30 -> 1, // OP_LOG_NOT
+        40 -> 1, // OP_BIT_NOT
+        7 -> 2, // OP_CMP_LT
+        8 -> 2, // OP_CMP_LE
+        9 -> 2, // OP_CMP_EQ
+        10 -> 2, // OP_CMP_NEQ
+        22 -> 2, // OP_BIT_AND
+        23 -> 2, // OP_BIT_OR
+        28 -> 2, // OP_LOG_AND
+        29 -> 2, // OP_LOG_OR
+        33 -> 2, // OP_ADD_WRAP
+        34 -> 2, // OP_SUB_WRAP
+        41 -> 2, // OP_BIT_XOR
+        179 -> 2, // OP_INT_BIT_OP
+        _ -> 255
+    }
+}
+
+machine block_targets_target(
+    ir: @|psi|::TerminalMachine,
+    block_id: u64,
+    target_block: u64
+) -> bool
+    requires block_id < |psi|::MAX_BLOCKS
+{
+    let term_id: u64 = ir.blocks[block_id].term_inst;
+    transition term_id > 0 && term_id <= ir.inst_count && term_id < |psi|::MAX_INSTS {
+        true -> {
+            let term: |psi|::Inst = ir.insts[term_id];
+            (term.op == |psi|::OP_JUMP && term.arg0 == target_block) || (term.op == |psi|::OP_BRANCH && (term.arg1 == target_block || term.imm == target_block))
+        },
+        _ -> false
+    }
+}
+
+machine block_is_direct_jump_to(
+    ir: @|psi|::TerminalMachine,
+    block_id: u64,
+    target_block: u64
+) -> bool
+    requires block_id < |psi|::MAX_BLOCKS
+{
+    let term_id: u64 = ir.blocks[block_id].term_inst;
+    transition term_id > 0 && term_id <= ir.inst_count && term_id < |psi|::MAX_INSTS {
+        true -> {
+            let term: |psi|::Inst = ir.insts[term_id];
+            term.op == |psi|::OP_JUMP && term.arg0 == target_block
+        },
+        _ -> false
+    }
+}
+
+public machine opt_pass_licm_buf(
+    ir: @mutable |psi|::TerminalMachine,
+    st: @mutable PsiOptStats,
+    inv_val: @mutable [u8]
+)
+    requires inv_val.length >= |psi|::MAX_VALS
+{
+    transition ir.block_count >= 2 && ir.block_count < |psi|::MAX_BLOCKS && ir.inst_count >= 2 && ir.inst_count < |psi|::MAX_INSTS && ir.val_count < |psi|::MAX_VALS
+            && ir.contract_group_count == 0 && ir.crossing_count == 0 {
+        true -> scan_headers(ir, st, inv_val, 2),
+        _ -> {}
+    }
+
+    machine scan_headers(
+        ir: @mutable |psi|::TerminalMachine,
+        st: @mutable PsiOptStats,
+        inv_val: @mutable [u8],
+        header: u64
+    )
+        requires inv_val.length >= |psi|::MAX_VALS, header >= 2, header <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - header
+    {
+        transition header <= ir.block_count && header < |psi|::MAX_BLOCKS {
+            true -> {
+                try_loop_header(ir, st, inv_val, header);
+                scan_headers(ir, st, inv_val, header + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine try_loop_header(
+        ir: @mutable |psi|::TerminalMachine,
+        st: @mutable PsiOptStats,
+        inv_val: @mutable [u8],
+        header: u64
+    )
+        requires inv_val.length >= |psi|::MAX_VALS, header >= 2, header < |psi|::MAX_BLOCKS
+    {
+        let preheader: u64 = find_unique_preheader(ir, header, 1, 0, 0);
+        let max_tail: u64 = find_max_backedge(ir, header, header, 0);
+        transition preheader > 0 && preheader < header && max_tail >= header && max_tail <= ir.block_count && max_tail < |psi|::MAX_BLOCKS && block_is_direct_jump_to(
+                ir,
+                preheader,
+                header
+            ) && body_has_no_outside_entry(ir, header, max_tail, header + 1) {
+            true -> {
+                let header_first: u64 = ir.blocks[header].first_inst;
+                init_invariant_vals(ir, header_first, inv_val, 0);
+                hoist_loop_blocks(ir, st, inv_val, preheader, header, max_tail, header)
+            },
+            _ -> {}
+        }
+    }
+
+    machine find_unique_preheader(
+        ir: @|psi|::TerminalMachine,
+        header: u64,
+        candidate: u64,
+        found_count: u64,
+        found_block: u64
+    ) -> u64
+        requires header < |psi|::MAX_BLOCKS, candidate <= header
+        terminates by header - candidate
+    {
+        transition candidate < header {
+            true ->
+                match block_targets_target(ir, candidate, header) {
+                    true ->
+                        match found_count == 0 {
+                            true -> find_unique_preheader(ir, header, candidate + 1, 1, candidate),
+                            _ -> 0
+                        },
+                    _ -> find_unique_preheader(ir, header, candidate + 1, found_count, found_block)
+                },
+            _ ->
+                match found_count == 1 {
+                    true -> found_block,
+                    _ -> 0
+                }
+        }
+    }
+
+    machine find_max_backedge(
+        ir: @|psi|::TerminalMachine,
+        header: u64,
+        candidate: u64,
+        best: u64
+    ) -> u64
+        requires header < |psi|::MAX_BLOCKS, candidate <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - candidate
+    {
+        transition candidate <= ir.block_count && candidate < |psi|::MAX_BLOCKS {
+            true -> {
+                let next_best: u64 = match block_targets_target(ir, candidate, header) {
+                    true -> candidate,
+                    _ -> best
+                };
+                find_max_backedge(ir, header, candidate + 1, next_best)
+            },
+            _ -> best
+        }
+    }
+
+    machine body_has_no_outside_entry(
+        ir: @|psi|::TerminalMachine,
+        header: u64,
+        max_tail: u64,
+        body_block: u64
+    ) -> bool
+        requires header < |psi|::MAX_BLOCKS, max_tail < |psi|::MAX_BLOCKS, body_block <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - body_block
+    {
+        transition body_block <= max_tail && body_block < |psi|::MAX_BLOCKS {
+            true ->
+                match block_has_outside_pred(ir, header, body_block, 1) {
+                    true -> false,
+                    _ -> body_has_no_outside_entry(ir, header, max_tail, body_block + 1)
+                },
+            _ -> true
+        }
+    }
+
+    machine block_has_outside_pred(
+        ir: @|psi|::TerminalMachine,
+        header: u64,
+        body_block: u64,
+        pred: u64
+    ) -> bool
+        requires header < |psi|::MAX_BLOCKS, pred <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - pred
+    {
+        transition pred < header && pred < |psi|::MAX_BLOCKS {
+            true ->
+                match block_targets_target(ir, pred, body_block) {
+                    true -> true,
+                    _ -> block_has_outside_pred(ir, header, body_block, pred + 1)
+                },
+            _ -> false
+        }
+    }
+
+    machine init_invariant_vals(
+        ir: @|psi|::TerminalMachine,
+        header_first: u64,
+        inv_val: @mutable [u8],
+        val_id: u64
+    )
+        requires inv_val.length >= |psi|::MAX_VALS, val_id <= |psi|::MAX_VALS
+        terminates by |psi|::MAX_VALS - val_id
+    {
+        transition val_id <= ir.val_count && val_id < |psi|::MAX_VALS {
+            true -> {
+                let def_inst: u64 = ir.vals[val_id].def_inst;
+                inv_val[val_id] = match val_id > 0 && (def_inst == 0 || def_inst < header_first) {
+                    true -> 1,
+                    _ -> 0
+                };
+                init_invariant_vals(ir, header_first, inv_val, val_id + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine hoist_loop_blocks(
+        ir: @mutable |psi|::TerminalMachine,
+        st: @mutable PsiOptStats,
+        inv_val: @mutable [u8],
+        preheader: u64,
+        header: u64,
+        max_tail: u64,
+        block_id: u64
+    )
+        requires inv_val.length >= |psi|::MAX_VALS, preheader < header, header <= max_tail, max_tail < |psi|::MAX_BLOCKS, preheader < block_id, block_id <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - block_id
+    {
+        transition block_id <= max_tail && block_id < |psi|::MAX_BLOCKS {
+            true -> {
+                let first: u64 = ir.blocks[block_id].first_inst;
+                let term: u64 = ir.blocks[block_id].term_inst;
+                match first > 0 && first < term && term <= ir.inst_count && term < |psi|::MAX_INSTS {
+                    true -> hoist_block_insts(ir, st, inv_val, preheader, block_id, first, term),
+                    _ -> {}
+                };
+                hoist_loop_blocks(ir, st, inv_val, preheader, header, max_tail, block_id + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine hoist_block_insts(
+        ir: @mutable |psi|::TerminalMachine,
+        st: @mutable PsiOptStats,
+        inv_val: @mutable [u8],
+        preheader: u64,
+        src_block: u64,
+        inst_id: u64,
+        term_inst: u64
+    )
+        requires inv_val.length >= |psi|::MAX_VALS, preheader < src_block, src_block < |psi|::MAX_BLOCKS, inst_id <= term_inst, term_inst < |psi|::MAX_INSTS
+        terminates by term_inst - inst_id
+    {
+        transition inst_id < term_inst {
+            true -> {
+                let ins: |psi|::Inst = ir.insts[inst_id];
+                let arity: u8 = licm_op_arity(ins.op);
+                let dst_ok: bool = ir.inst_flags[inst_id] == 0 && ins.dst > 0 && ins.dst <= ir.val_count && ins.dst < |psi|::MAX_VALS && arity != 255;
+                let arg0_ok: bool = match arity >= 1 {
+                    true -> ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && inv_val[ins.arg0] == 1,
+                    _ -> true
+                };
+                let arg1_ok: bool = match arity >= 2 {
+                    true -> ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS && inv_val[ins.arg1] == 1,
+                    _ -> true
+                };
+                let dst_idx: u64 = ir.blocks[preheader].term_inst;
+                transition dst_ok && arg0_ok && arg1_ok && dst_idx > 0 && dst_idx < inst_id {
+                    true -> {
+                        hoist_inst_to_preheader(ir, preheader, src_block, dst_idx, inst_id);
+                        inv_val[ins.dst] = 1;
+                        st.licm_hoisted = st.licm_hoisted +% 1;
+                        hoist_block_insts(ir, st, inv_val, preheader, src_block, inst_id + 1, term_inst)
+                    },
+                    _ -> hoist_block_insts(ir, st, inv_val, preheader, src_block, inst_id + 1, term_inst)
+                }
+            },
+            _ -> {}
+        }
+    }
+
+    machine hoist_inst_to_preheader(
+        ir: @mutable |psi|::TerminalMachine,
+        preheader: u64,
+        src_block: u64,
+        dst_idx: u64,
+        src_idx: u64
+    )
+        requires preheader < src_block, src_block < |psi|::MAX_BLOCKS, dst_idx > 0, dst_idx < src_idx, src_idx < |psi|::MAX_INSTS
+    {
+        let saved_inst: |psi|::Inst = ir.insts[src_idx];
+        let saved_flag: u8 = ir.inst_flags[src_idx];
+        let saved_fidx: u16 = ir.inst_field_idx[src_idx];
+        let saved_fval: u8 = ir.inst_field_valid[src_idx];
+        let saved_acc: u8 = ir.inst_acc_op[src_idx];
+        let saved_con: u64 = ir.inst_contract[src_idx];
+        let saved_inv: u8 = ir.inst_invoke_bit[src_idx];
+        let saved_ret: u16 = ir.call_ret_expected_elem[src_idx];
+        shift_insts_right(ir, dst_idx, src_idx);
+        ir.insts[dst_idx] = saved_inst;
+        ir.inst_flags[dst_idx] = saved_flag;
+        ir.inst_field_idx[dst_idx] = saved_fidx;
+        ir.inst_field_valid[dst_idx] = saved_fval;
+        ir.inst_acc_op[dst_idx] = saved_acc;
+        ir.inst_contract[dst_idx] = saved_con;
+        ir.inst_invoke_bit[dst_idx] = saved_inv;
+        ir.call_ret_expected_elem[dst_idx] = saved_ret;
+        remap_val_defs(ir, dst_idx, src_idx, 1);
+        ir.blocks[preheader].inst_count = ir.blocks[preheader].inst_count +% 1;
+        ir.blocks[preheader].term_inst = ir.blocks[preheader].term_inst +% 1;
+        shift_mid_blocks(ir, preheader + 1, src_block);
+        ir.blocks[src_block].first_inst = ir.blocks[src_block].first_inst +% 1;
+        transition ir.blocks[src_block].inst_count > 0 {
+            true -> {
+                ir.blocks[src_block].inst_count = ir.blocks[src_block].inst_count - 1;
+            },
+            _ -> {}
+        }
+    }
+
+    machine shift_insts_right(
+        ir: @mutable |psi|::TerminalMachine,
+        dst_idx: u64,
+        cursor: u64
+    )
+        requires dst_idx <= cursor, cursor < |psi|::MAX_INSTS
+        terminates by cursor - dst_idx
+    {
+        transition cursor > dst_idx {
+            true -> {
+                let prev: u64 = cursor - 1;
+                ir.insts[cursor] = ir.insts[prev];
+                ir.inst_flags[cursor] = ir.inst_flags[prev];
+                ir.inst_field_idx[cursor] = ir.inst_field_idx[prev];
+                ir.inst_field_valid[cursor] = ir.inst_field_valid[prev];
+                ir.inst_acc_op[cursor] = ir.inst_acc_op[prev];
+                ir.inst_contract[cursor] = ir.inst_contract[prev];
+                ir.inst_invoke_bit[cursor] = ir.inst_invoke_bit[prev];
+                ir.call_ret_expected_elem[cursor] = ir.call_ret_expected_elem[prev];
+                shift_insts_right(ir, dst_idx, prev)
+            },
+            _ -> {}
+        }
+    }
+
+    machine remap_val_defs(
+        ir: @mutable |psi|::TerminalMachine,
+        dst_idx: u64,
+        src_idx: u64,
+        val_id: u64
+    )
+        requires val_id <= |psi|::MAX_VALS
+        terminates by |psi|::MAX_VALS - val_id
+    {
+        transition val_id <= ir.val_count && val_id < |psi|::MAX_VALS {
+            true -> {
+                let def_inst: u64 = ir.vals[val_id].def_inst;
+                match {
+                    def_inst == src_idx -> {
+                        ir.vals[val_id].def_inst = dst_idx;
+                    },
+                    def_inst >= dst_idx && def_inst < src_idx -> {
+                        ir.vals[val_id].def_inst = def_inst +% 1;
+                    },
+                    _ -> {}
+                };
+                remap_val_defs(ir, dst_idx, src_idx, val_id + 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine shift_mid_blocks(
+        ir: @mutable |psi|::TerminalMachine,
+        block_id: u64,
+        src_block: u64
+    )
+        requires block_id <= src_block, src_block < |psi|::MAX_BLOCKS
+        terminates by src_block - block_id
+    {
+        transition block_id < src_block {
+            true -> {
+                ir.blocks[block_id].first_inst = ir.blocks[block_id].first_inst +% 1;
+                ir.blocks[block_id].term_inst = ir.blocks[block_id].term_inst +% 1;
+                shift_mid_blocks(ir, block_id + 1, src_block)
+            },
+            _ -> {}
+        }
+    }
+}
+
 public machine optimize_checked_ir(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,
@@ -3113,6 +3517,7 @@ public machine optimize_checked_ir(
             gvn_eliminated: st.gvn_eliminated,
             dead_eliminated: st.dead_eliminated,
             proofs_elided: st.proofs_elided,
+            licm_hoisted: st.licm_hoisted,
             preopt_slot: st.preopt_slot
         }
     }
@@ -3153,6 +3558,7 @@ public machine optimize_checked_ir(
             gvn_eliminated: st.gvn_eliminated,
             dead_eliminated: st.dead_eliminated,
             proofs_elided: st.proofs_elided,
+            licm_hoisted: st.licm_hoisted,
             preopt_slot: st.preopt_slot
         }
     }
@@ -3216,6 +3622,16 @@ public machine optimize_checked_ir(
             },
             _ -> {}
         };
+        match (eff_mask & OPT_LICM) != 0 {
+            true -> {
+                match ir.block_count > 1 {
+                    true -> opt_pass_licm_buf(ir, st, @mutable cs.work_scratch.opt_is_const[..]),
+                    _ -> {}
+                };
+                st.passes_run = st.passes_run | OPT_LICM;
+            },
+            _ -> {}
+        };
         st.ok = true;
         st.err_code = |cst|::CHK_OK;
         PsiOptStats {
@@ -3229,6 +3645,7 @@ public machine optimize_checked_ir(
             gvn_eliminated: st.gvn_eliminated,
             dead_eliminated: st.dead_eliminated,
             proofs_elided: st.proofs_elided,
+            licm_hoisted: st.licm_hoisted,
             preopt_slot: st.preopt_slot
         }
     }
