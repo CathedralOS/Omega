@@ -155,56 +155,6 @@ public machine validate_vacant_structural_local(
     }
 }
 
-// Active path for carried writable referents.
-data IdStack [copy] {
-    len: u64;
-    items: [u64; 32];
-}
-
-machine empty_id_stack(
-) -> IdStack
-    ensures result.len <= 32u64
-{
-    IdStack { .. }
-}
-
-machine stack_contains_loop(
-    st: IdStack,
-    target: u64,
-    idx: u64
-) -> bool
-    requires st.len <= 32u64
-    requires idx <= st.len
-    terminates by st.len - idx
-{
-    transition (idx >= st.len) {
-        true -> false,
-        false -> {
-            transition (st.items[idx] == target) {
-                true -> true,
-                false -> stack_contains_loop(st, target, idx + 1u64)
-            }
-        }
-    }
-}
-
-machine stack_push(
-    st: IdStack,
-    val: u64
-) -> IdStack
-    requires st.len <= 32u64
-    ensures result.len <= 32u64
-{
-    transition (st.len >= 32u64) {
-        true -> st,
-        false -> {
-            mutable arr: [u64; 32] = st.items;
-            arr[st.len] = val;
-            IdStack { len: st.len + 1u64, items: arr }
-        }
-    }
-}
-
 machine find_type_idx_loop(
     decls: @[TypeDeclRow],
     target_id: u64,
@@ -397,314 +347,137 @@ public data CarriedWritableSummary [copy] {
     element_view_count: u64;
 }
 
-data WalkItem [copy] {
-    is_pop: bool;
-    type_id: u64;
-    multiplier: u64;
-    rem_depth: u64;
+// A zero multiplier validates the subtree without counting its paths.
+// An open or excessive extent only matters if a writable path reaches it.
+// A nested empty array cuts off that obligation, but still checks its element.
+data WritableScale [copy] {
+    copies: u64;
+    invalid: bool;
 }
 
-data WalkStack [copy] {
-    len: u64;
-    items: [WalkItem; 32];
-}
-
-machine walk_node_weight(
-    rem_depth: u64
-) -> u64 {
-    transition (rem_depth <= 32u64) {
-        true -> (4u64 << rem_depth) - 2u64,
-        false -> 0u64
-    }
-}
-
-machine empty_walk_stack(
-) -> WalkStack
-    ensures result.len <= 32u64
-{
-    let z: WalkItem = WalkItem {
-        is_pop: false,
-        type_id: 0u64,
-        multiplier: 1u64,
-        rem_depth: 0u64
-    };
-    mutable arr: [WalkItem; 32];
-    arr[0u64] = z;
-    arr[1u64] = z;
-    arr[2u64] = z;
-    arr[3u64] = z;
-    arr[4u64] = z;
-    arr[5u64] = z;
-    arr[6u64] = z;
-    arr[7u64] = z;
-    arr[8u64] = z;
-    arr[9u64] = z;
-    arr[10u64] = z;
-    arr[11u64] = z;
-    arr[12u64] = z;
-    arr[13u64] = z;
-    arr[14u64] = z;
-    arr[15u64] = z;
-    arr[16u64] = z;
-    arr[17u64] = z;
-    arr[18u64] = z;
-    arr[19u64] = z;
-    arr[20u64] = z;
-    arr[21u64] = z;
-    arr[22u64] = z;
-    arr[23u64] = z;
-    arr[24u64] = z;
-    arr[25u64] = z;
-    arr[26u64] = z;
-    arr[27u64] = z;
-    arr[28u64] = z;
-    arr[29u64] = z;
-    arr[30u64] = z;
-    arr[31u64] = z;
-    WalkStack { len: 0u64, items: arr }
-}
-
-machine wstack_push(
-    st: WalkStack,
-    item: WalkItem
-) -> WalkStack
-    requires st.len <= 32u64
-    ensures result.len <= 32u64
-{
-    transition (st.len >= 32u64) {
-        true -> st,
-        false -> {
-            mutable arr: [WalkItem; 32] = st.items;
-            arr[st.len] = item;
-            WalkStack { len: st.len + 1u64, items: arr }
+machine scale_elements(
+    scale: WritableScale,
+    length: u64,
+    literal: bool
+) -> WritableScale {
+    transition {
+        !literal || length > 4096u64 -> WritableScale { invalid: true, .. },
+        length == 0u64 -> WritableScale { .. },
+        scale.invalid -> scale,
+        _ -> {
+            let limit: u64 = 18446744073709551615u64 / length;
+            transition scale.copies > limit {
+                true -> WritableScale { invalid: true, .. },
+                false -> WritableScale { copies: scale.copies *% length, .. }
+            }
         }
     }
 }
 
-machine wstack_push_nonzero(
-    st: WalkStack,
-    type_id: u64,
-    mult: u64,
-    rem_depth: u64
-) -> WalkStack
-    requires st.len <= 32u64
-    ensures result.len <= 32u64
+data WritableFrame [copy] {
+    type_id: u64;
+    sibling: u64;
+    scale: WritableScale;
+}
+
+data WritableWalk {
+    frames: [WritableFrame; 65];
+    exact_count: u64;
+    element_view_count: u64;
+}
+
+machine on_writable_branch(
+    work: @WritableWalk,
+    identity: u64,
+    depth: u64
+) -> bool
+    requires depth <= 65u64
+    terminates by depth
 {
-    transition (type_id == 0u64) {
-        true -> st,
-        false -> wstack_push(st, WalkItem { is_pop: false, type_id: type_id, multiplier: mult, rem_depth: rem_depth })
+    transition {
+        depth == 0u64 -> false,
+        work.frames[depth - 1u64].type_id == identity -> true,
+        _ -> on_writable_branch(work, identity, depth - 1u64)
     }
 }
 
-machine active_pop(
-    st: IdStack
-) -> IdStack
-    requires st.len <= 32u64
-    ensures result.len <= 32u64
-{
-    transition (st.len == 0u64) {
-        true -> st,
-        false -> IdStack { len: st.len - 1u64, items: st.items }
-    }
-}
-
+// Zero denotes a completed branch. Required targets are checked before
+// descent, while absent record fields need no work.
 machine carried_walk_loop(
-    decls: @[TypeDeclRow],
+    declarations: @[TypeDeclRow],
     upgrade: bool,
-    st: WalkStack,
-    active: IdStack,
-    exact_acc: u64,
-    view_acc: u64,
-    stack_weight: u64
-) -> CarriedWritableSummary
-    requires st.len <= 32u64
-    requires active.len <= 32u64
-    terminates by stack_weight
+    work: @mutable WritableWalk,
+    identity: u64,
+    scale: WritableScale,
+    depth: u64,
+    remaining: u64
+) -> bool
+    requires depth <= 65u64
+    terminates by remaining
 {
-    transition (st.len == 0u64) {
-        true -> CarriedWritableSummary {
-                finite: true,
-                exact_count: exact_acc,
-                element_view_count: view_acc
-            },
-        false -> {
-            let top_idx: u64 = st.len - 1u64;
-            let item: WalkItem = st.items[top_idx];
-            let popped: WalkStack = WalkStack { len: top_idx, items: st.items };
-            transition (item.is_pop) {
-                true -> {
-                    transition (stack_weight >= 1u64) {
-                        true -> carried_walk_loop(decls, upgrade, popped, active_pop(active), exact_acc, view_acc, stack_weight - 1u64),
-                        false -> CarriedWritableSummary { finite: false, exact_count: 0u64, element_view_count: 0u64 }
-                    }
-                },
+    transition {
+        identity == 0u64 && depth == 0u64 -> true,
+        remaining == 0u64 -> false,
+        identity == 0u64 && depth > 0u64 -> {
+            let parent: WritableFrame = work.frames[depth - 1u64];
+            transition parent.sibling == 0u64 {
+                true -> carried_walk_loop(declarations, upgrade, work, 0u64, parent.scale, depth - 1u64, remaining - 1u64),
                 false -> {
-                    let mult: u64 = item.multiplier;
-                    transition (stack_contains_loop(active, item.type_id, 0u64) || active.len >= 32u64 || popped.len >= 28u64 || item.rem_depth == 0u64
-                            || item.rem_depth > 32u64) {
-                        true -> CarriedWritableSummary { finite: false, exact_count: 0u64, element_view_count: 0u64 },
-                        false -> {
-                            let w_cur: u64 = walk_node_weight(item.rem_depth);
-                            let child_depth: u64 = item.rem_depth -% 1u64;
-                            let w_child: u64 = walk_node_weight(child_depth);
-                            let w_pop_drop: u64 = w_cur -% 1u64;
-                            let w_one_drop: u64 = w_cur -% (1u64 +% w_child);
-                            let w_two_drop: u64 = w_cur -% (1u64 +% w_child +% w_child);
-                            transition (mult <= 4096u64 && exact_acc <= 1000000u64 && view_acc <= 1000000u64 && w_cur <= stack_weight && w_pop_drop >= 1u64
-                                    && w_pop_drop <= stack_weight && w_one_drop >= 1u64 && w_one_drop <= stack_weight && w_two_drop >= 1u64 && w_two_drop <= stack_weight) {
-                                false -> CarriedWritableSummary { finite: false, exact_count: 0u64, element_view_count: 0u64 },
+                    work.frames[depth - 1u64].sibling = 0u64;
+                    carried_walk_loop(declarations, upgrade, work, parent.sibling, parent.scale, depth, remaining - 1u64)
+                }
+            }
+        },
+        depth >= 65u64 || on_writable_branch(work, identity, depth) -> false,
+        _ -> {
+            let found: TypeLookup = find_type_idx_loop(declarations, identity, 0u64);
+            transition found.count == 1u64 && found.idx < declarations.length {
+                false -> false,
+                true -> {
+                    let row: TypeDeclRow = declarations[found.idx];
+                    let record: bool = row.shape_kind == 0u64 || row.shape_kind == 1u64;
+                    let follow: bool = row.shape_kind == 2u64 && (row.ref_or_elem_access == 1u64 || (upgrade && row.ref_or_elem_access == 2u64));
+                    let exact: bool = follow || (row.shape_kind == 2u64 && row.ref_or_elem_access == 3u64);
+                    let view: bool = row.shape_kind == 4u64 && row.has_ref_or_elem_access && (upgrade || row.ref_or_elem_access == 1u64);
+                    let array: bool = row.shape_kind == 3u64;
+                    let target_required: bool = array || view || follow;
+                    let limit: u64 = 18446744073709551615u64 - scale.copies;
+                    transition {
+                        target_required && row.target_type == 0u64 -> false,
+                        exact && (scale.invalid || work.exact_count > limit) -> false,
+                        view && (scale.invalid || work.element_view_count > limit) -> false,
+                        _ -> {
+                            match exact {
                                 true -> {
-                                    let lu: TypeLookup = find_type_idx_loop(decls, item.type_id, 0u64);
-                                    transition (lu.count == 1u64 && lu.idx < decls.length) {
-                                        false -> CarriedWritableSummary { finite: false, exact_count: 0u64, element_view_count: 0u64 },
-                                        true -> {
-                                            let d: TypeDeclRow = decls[lu.idx];
-                                            let next_active: IdStack = stack_push(active, item.type_id);
-                                            let st_pop: WalkStack = wstack_push(
-                                                popped,
-                                                WalkItem {
-                                                    is_pop: true,
-                                                    type_id: item.type_id,
-                                                    multiplier: 1u64,
-                                                    rem_depth: 0u64
-                                                }
-                                            );
-                                            let w_after_pop_only: u64 = stack_weight - w_pop_drop;
-                                            let w_after_one: u64 = stack_weight - w_one_drop;
-                                            let w_after_two: u64 = stack_weight - w_two_drop;
-                                            transition (d.shape_kind) {
-                                                2u64 -> {
-                                                    // Reference
-                                                    let can_walk_ref: bool = (d.ref_or_elem_access == 1u64) || (upgrade && d.ref_or_elem_access == 2u64);
-                                                    transition (can_walk_ref) {
-                                                        true -> {
-                                                            let next_w: u64 = match d.target_type == 0u64 {
-                                                                true -> w_after_pop_only,
-                                                                false -> w_after_one
-                                                            };
-                                                            carried_walk_loop(
-                                                                decls,
-                                                                upgrade,
-                                                                wstack_push_nonzero(st_pop, d.target_type, mult, child_depth),
-                                                                next_active,
-                                                                exact_acc + mult,
-                                                                view_acc,
-                                                                next_w
-                                                            )
-                                                        },
-                                                        false -> {
-                                                            transition (d.ref_or_elem_access == 3u64) {
-                                                                true ->
-                                                                    carried_walk_loop(
-                                                                        decls,
-                                                                        upgrade,
-                                                                        st_pop,
-                                                                        next_active,
-                                                                        exact_acc + mult,
-                                                                        view_acc,
-                                                                        w_after_pop_only
-                                                                    ),
-                                                                false ->
-                                                                    carried_walk_loop(
-                                                                        decls,
-                                                                        upgrade,
-                                                                        st_pop,
-                                                                        next_active,
-                                                                        exact_acc,
-                                                                        view_acc,
-                                                                        w_after_pop_only
-                                                                    )
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                4u64 -> {
-                                                    // ElementView
-                                                    let writable_view: bool = d.has_ref_or_elem_access && (upgrade || d.ref_or_elem_access == 1u64);
-                                                    transition (writable_view) {
-                                                        true -> {
-                                                            let next_w: u64 = match d.target_type == 0u64 {
-                                                                true -> w_after_pop_only,
-                                                                false -> w_after_one
-                                                            };
-                                                            carried_walk_loop(
-                                                                decls,
-                                                                upgrade,
-                                                                wstack_push_nonzero(st_pop, d.target_type, 0u64, child_depth),
-                                                                next_active,
-                                                                exact_acc,
-                                                                view_acc + mult,
-                                                                next_w
-                                                            )
-                                                        },
-                                                        false -> carried_walk_loop(decls, upgrade, st_pop, next_active, exact_acc, view_acc, w_after_pop_only)
-                                                    }
-                                                },
-                                                3u64 -> {
-                                                    // FixedArray
-                                                    let alen: u64 = d.array_literal_len;
-                                                    transition (d.array_has_literal_len && alen <= 4096u64) {
-                                                        false -> CarriedWritableSummary { finite: false, exact_count: 0u64, element_view_count: 0u64 },
-                                                        true -> {
-                                                            let scaled: u64 = mult * alen;
-                                                            let next_w: u64 = match d.target_type == 0u64 {
-                                                                true -> w_after_pop_only,
-                                                                false -> w_after_one
-                                                            };
-                                                            carried_walk_loop(
-                                                                decls,
-                                                                upgrade,
-                                                                wstack_push_nonzero(st_pop, d.target_type, scaled, child_depth),
-                                                                next_active,
-                                                                exact_acc,
-                                                                view_acc,
-                                                                next_w
-                                                            )
-                                                        }
-                                                    }
-                                                },
-                                                0u64 -> {
-                                                    // Record
-                                                    let s1: WalkStack = wstack_push_nonzero(st_pop, d.child_a, item.multiplier, child_depth);
-                                                    let s2: WalkStack = wstack_push_nonzero(s1, d.child_b, item.multiplier, child_depth);
-                                                    let next_w: u64 = match d.child_a == 0u64 {
-                                                        true ->
-                                                            match d.child_b == 0u64 {
-                                                                true -> w_after_pop_only,
-                                                                false -> w_after_one
-                                                            },
-                                                        false ->
-                                                            match d.child_b == 0u64 {
-                                                                true -> w_after_one,
-                                                                false -> w_after_two
-                                                            }
-                                                    };
-                                                    carried_walk_loop(decls, upgrade, s2, next_active, exact_acc, view_acc, next_w)
-                                                },
-                                                1u64 -> {
-                                                    // Sum / Mixed
-                                                    let s1: WalkStack = wstack_push_nonzero(st_pop, d.child_a, item.multiplier, child_depth);
-                                                    let s2: WalkStack = wstack_push_nonzero(s1, d.child_b, item.multiplier, child_depth);
-                                                    let next_w: u64 = match d.child_a == 0u64 {
-                                                        true ->
-                                                            match d.child_b == 0u64 {
-                                                                true -> w_after_pop_only,
-                                                                false -> w_after_one
-                                                            },
-                                                        false ->
-                                                            match d.child_b == 0u64 {
-                                                                true -> w_after_one,
-                                                                false -> w_after_two
-                                                            }
-                                                    };
-                                                    carried_walk_loop(decls, upgrade, s2, next_active, exact_acc, view_acc, next_w)
-                                                },
-                                                _ -> carried_walk_loop(decls, upgrade, st_pop, next_active, exact_acc, view_acc, w_after_pop_only)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                                    work.exact_count = work.exact_count +% scale.copies;
+                                },
+                                false -> {}
+                            };
+                            match view {
+                                true -> {
+                                    work.element_view_count = work.element_view_count +% scale.copies;
+                                },
+                                false -> {}
+                            };
+                            let child: u64 = match {
+                                target_required -> row.target_type,
+                                record -> row.child_a,
+                                _ -> 0u64
+                            };
+                            // Two fields of the same type contribute twice, with one descent.
+                            let repeated: bool = record && child != 0u64 && child == row.child_b;
+                            let sibling: u64 = match record && !repeated {
+                                true -> row.child_b,
+                                false -> 0u64
+                            };
+                            let child_scale: WritableScale = match {
+                                array -> scale_elements(scale, row.array_literal_len, row.array_has_literal_len),
+                                repeated -> scale_elements(scale, 2u64, true),
+                                view -> WritableScale { .. },
+                                _ -> scale
+                            };
+                            work.frames[depth] = WritableFrame { type_id: identity, sibling: sibling, scale: scale };
+                            carried_walk_loop(declarations, upgrade, work, child, child_scale, depth + 1u64, remaining - 1u64)
                         }
                     }
                 }
@@ -721,11 +494,21 @@ public machine carried_writable_referents(
     upgrade: bool
 ) -> CarriedWritableSummary {
     let grants_walk: bool = access == 0u64 || access == 1u64 || (upgrade && access == 2u64);
-    transition (grants_walk) {
-        false -> CarriedWritableSummary { finite: true, exact_count: 0u64, element_view_count: 0u64 },
-        true -> {
-            let st0: WalkStack = wstack_push(empty_walk_stack(), WalkItem { is_pop: false, type_id: structural_type, multiplier: 1u64, rem_depth: 32u64 });
-            carried_walk_loop(decls, upgrade, st0, empty_id_stack(), 0u64, 0u64, walk_node_weight(32u64))
+    transition {
+        !grants_walk -> CarriedWritableSummary { finite: true, .. },
+        structural_type == 0u64 -> CarriedWritableSummary { .. },
+        _ -> {
+            mutable work: WritableWalk = WritableWalk { .. };
+            let scale: WritableScale = WritableScale { copies: 1u64, .. };
+            let finite: bool = carried_walk_loop(decls, upgrade, @mutable work, structural_type, scale, 0u64, 18446744073709551615u64);
+            transition finite {
+                false -> CarriedWritableSummary { .. },
+                true -> CarriedWritableSummary {
+                        finite: true,
+                        exact_count: work.exact_count,
+                        element_view_count: work.element_view_count
+                    }
+            }
         }
     }
 }

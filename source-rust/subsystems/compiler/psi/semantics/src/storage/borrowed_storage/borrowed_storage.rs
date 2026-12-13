@@ -69,84 +69,107 @@ pub fn carried_writable_referents_indexed(
         StructuralTypeShape,
     };
 
+    // Root plus 64 descents. A case and its field take at most two
+    // segments per level. Only the occupied prefix belongs to this branch.
+    const LEVELS: usize = 65;
+    struct WritableWalk {
+        active: [Option<semantic_vocabulary::StructuralTypeId>; LEVELS],
+        prefix: [Segment; 2 * LEVELS],
+        found: CarriedWritableReferents,
+        upgrade: bool,
+    }
+
+    fn repeat_element(
+        paths: &mut Vec<Vec<Segment>>,
+        first: usize,
+        prefix_len: usize,
+        length: u64,
+    ) -> Option<()> {
+        let end = paths.len();
+        if end == first || length <= 1 {
+            return Some(());
+        }
+        let additional = (end - first).checked_mul(length as usize - 1)?;
+        paths.try_reserve(additional).ok()?;
+        for index in 1..length {
+            for position in first..end {
+                let mut path = paths[position].clone();
+                path[prefix_len] = Segment::FixedIndex(index);
+                paths.push(path);
+            }
+        }
+        Some(())
+    }
+
+    // Even when a view absorbs the paths, an enclosing array needs to
+    // distinguish an empty element from one that requires a literal extent.
     fn walk(
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
         structural_type: semantic_vocabulary::StructuralTypeId,
-        active: &mut Vec<semantic_vocabulary::StructuralTypeId>,
-        upgrade: bool,
-    ) -> Option<CarriedWritableReferents> {
-        if active.contains(&structural_type) || active.len() > 64 {
+        work: &mut WritableWalk,
+        depth: usize,
+        prefix_len: usize,
+        emit: bool,
+    ) -> Option<bool> {
+        if depth == LEVELS || work.active[..depth].contains(&Some(structural_type)) {
             return None;
         }
         let declaration = types.find(structural_type)?;
-        active.push(structural_type);
-        let mut found = CarriedWritableReferents::default();
-        let beneath = |prefix: &[Segment],
-                       child: CarriedWritableReferents,
-                       found: &mut CarriedWritableReferents| {
-            found.exact.extend(
-                child
-                    .exact
-                    .into_iter()
-                    .map(|path| prefix.iter().copied().chain(path).collect()),
-            );
-            found.element_views.extend(
-                child
-                    .element_views
-                    .into_iter()
-                    .map(|path| prefix.iter().copied().chain(path).collect()),
-            );
-        };
+        work.active[depth] = Some(structural_type);
         match &declaration.shape {
-            StructuralTypeShape::Reference { referent, access } => match access {
-                StructuralAccess::MutableBorrow | StructuralAccess::SharedBorrow
-                    if upgrade || *access == StructuralAccess::MutableBorrow =>
-                {
-                    found.exact.push(vec![Segment::Referent]);
-                    let paths = walk(types, *referent, active, upgrade)?;
-                    beneath(&[Segment::Referent], paths, &mut found);
+            StructuralTypeShape::Reference { referent, access } => {
+                let descend = *access == StructuralAccess::MutableBorrow
+                    || (work.upgrade && *access == StructuralAccess::SharedBorrow);
+                if !descend && *access != StructuralAccess::WriteOnlyBorrow {
+                    return Some(false);
                 }
-                StructuralAccess::WriteOnlyBorrow => found.exact.push(vec![Segment::Referent]),
-                _ => {}
-            },
+                work.prefix[prefix_len] = Segment::Referent;
+                if emit {
+                    work.found.exact.push(work.prefix[..=prefix_len].to_vec());
+                }
+                if descend {
+                    walk(types, *referent, work, depth + 1, prefix_len + 1, emit)?;
+                }
+                return Some(true);
+            }
             StructuralTypeShape::FixedArray { element, length } => {
-                let element = walk(types, *element, active, upgrade)?;
-                if !element.is_empty() {
-                    let length = length.literal().filter(|length| *length <= 4096)?;
-                    for index in 0..length {
-                        for path in &element.exact {
-                            found.exact.push(
-                                [Segment::FixedIndex(index)]
-                                    .into_iter()
-                                    .chain(path.iter().copied())
-                                    .collect(),
-                            );
-                        }
-                        for path in &element.element_views {
-                            found.element_views.push(
-                                [Segment::FixedIndex(index)]
-                                    .into_iter()
-                                    .chain(path.iter().copied())
-                                    .collect(),
-                            );
-                        }
-                    }
+                let length = length.literal().filter(|length| *length <= 4096);
+                let expand = emit && length.is_some_and(|length| length > 0);
+                let first_exact = work.found.exact.len();
+                let first_view = work.found.element_views.len();
+                work.prefix[prefix_len] = Segment::FixedIndex(0);
+                if !walk(types, *element, work, depth + 1, prefix_len + 1, expand)? {
+                    return Some(false);
                 }
+                let length = length?;
+                if expand {
+                    repeat_element(&mut work.found.exact, first_exact, prefix_len, length)?;
+                    repeat_element(
+                        &mut work.found.element_views,
+                        first_view,
+                        prefix_len,
+                        length,
+                    )?;
+                }
+                return Some(length > 0);
             }
             StructuralTypeShape::ElementView {
                 element,
                 access: Some(access),
-            } if upgrade || *access == StructuralAccess::MutableBorrow => {
-                // The callee can store into the view's own elements, as
-                // `emit` stores into `partitions[selected].records`, even
-                // when those elements carry no references of their own. The
-                // element walk still refuses an element type whose
-                // referents have no finite list.
-                walk(types, *element, active, upgrade)?;
-                found.element_views.push(Vec::new());
+            } if work.upgrade || *access == StructuralAccess::MutableBorrow => {
+                // Writes through the view invalidate the backing, including
+                // everything its elements carry. Still reject non-finite elements.
+                walk(types, *element, work, depth + 1, prefix_len, false)?;
+                if emit {
+                    work.found
+                        .element_views
+                        .push(work.prefix[..prefix_len].to_vec());
+                }
+                return Some(true);
             }
             _ => {}
         }
+        let mut carries = false;
         for (case, field) in declaration.shape.fields_with_case() {
             let StructuralFieldType::Structural(child) = field.field_type else {
                 continue;
@@ -154,15 +177,15 @@ pub fn carried_writable_referents_indexed(
             if field.relevance.is_erased() {
                 continue;
             }
-            let prefix: &[Segment] = match case {
-                Some(case) => &[Segment::Case(case.id), Segment::Field(field.id)],
-                None => &[Segment::Field(field.id)],
-            };
-            let paths = walk(types, child, active, upgrade)?;
-            beneath(prefix, paths, &mut found);
+            let mut field_position = prefix_len;
+            if let Some(case) = case {
+                work.prefix[field_position] = Segment::Case(case.id);
+                field_position += 1;
+            }
+            work.prefix[field_position] = Segment::Field(field.id);
+            carries |= walk(types, child, work, depth + 1, field_position + 1, emit)?;
         }
-        active.pop();
-        Some(found)
+        Some(carries)
     }
 
     match access {
@@ -171,7 +194,14 @@ pub fn carried_writable_referents_indexed(
         | StructuralAccess::SharedBorrow
             if upgrade || access != StructuralAccess::SharedBorrow =>
         {
-            walk(types, structural_type, &mut Vec::new(), upgrade)
+            let mut work = WritableWalk {
+                active: [None; LEVELS],
+                prefix: [Segment::Referent; 2 * LEVELS],
+                found: CarriedWritableReferents::default(),
+                upgrade,
+            };
+            walk(types, structural_type, &mut work, 0, 0, true)?;
+            Some(work.found)
         }
         _ => Some(CarriedWritableReferents::default()),
     }
