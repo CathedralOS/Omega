@@ -1,26 +1,8 @@
 /*
-Mechanism (Notes Last Updated: 2026-12-11)
-
-This file is the anchor driver for the Omega-written target-neutral
-`source-to-psi` pipeline. It orchestrates the four numbered phase buckets over
-caller-owned arenas (`ProgramArena`, `BodyAst`, `TerminalMachine`, `CheckState`)
-and disjoint additive side-tables (`BodySymbols`, `BodyTypes`, `BodyPrepared`):
-  - `00_ingest`: pull-stream lexing (`00`), declaration indexing (`01`), and
-    symbol resolution (`02`) via `ingest_source_with_stats` /
-    `resolve_body_with_view_stats`.
-  - `01_analyze`: body type checking (`03`) and monomorphic specialization
-    preparation (`04`).
-  - `02_lower`: lowering prepared bodies into `TerminalMachine` (`05`) via
-    `analyze_and_lower_body_with_stats`, immediately dropping frontend scratch
-    tables once the body is lowered.
-  - `03_check`: lowered-form proof/ownership/progress checking (`06`), optional
-    checked Psi optimization (`07`, bypassed when `disable_opt = true`), and
-    canonical Psi publication (`08`).
-
-Both single-file runs (`check_source*`) and multi-file loaded projects
-(`check_loaded_program*`) execute the same body selection, lowering, and stage
-06 checking path before handing `TerminalMachine` + `CheckState` to the backend
-or interpreter.
+Source checks index declarations into ProgramArena. A loaded project supplies
+the same arena and its selected providers. Each selected body goes through
+compile_body_prov, which lowers the monomorphic body with return origins,
+checks it, and publishes checked Psi with the requested optimizations.
 */
 /*
 Scope Boundary
@@ -43,22 +25,16 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi}/psi.omg;
-use representations/ingest.omg as ing;
-use representations/analyze.omg as an;
 use representations/mono.omg;
 use representations/mono_core.omg as mcor;
 use pipeline/00_ingest/00_source-bytes-to-token-stream/cursor.omg as cur00;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as icor;
-use pipeline/00_ingest/02_parsed-program-to-resolved-program/resolve.omg as res02;
-use pipeline/01_analyze/03_resolved-program-to-typed-program/typecheck.omg as tc00;
-use pipeline/01_analyze/04_typed-program-to-prepared-program/prepare.omg as prep01;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_data_init.omg as ldin;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/plan_eval.omg as peval;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/projected_writes.omg as projection;
-use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_from_prepared.omg as lprep00;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/pipeline_ir.omg as pir;
@@ -75,134 +51,6 @@ public machine count_source_tokens(
     |cur00|::cursor_drain_count(src, 0, src.length).tokens_yielded
 }
 
-public machine resolve_body_with_view_stats(
-    src: @[u8],
-    prog: @|pops|::ProgramArena,
-    view: @mutable |slab|::ProgramView,
-    decl_kinds: @mutable [u8],
-    decl_hashes: @mutable [u64],
-    buckets: @mutable [u32],
-    ast: @|pir|::BodyAst,
-    syms: @mutable |pir|::BodySymbols,
-    stats: @mutable |pir|::PipelineStats
-) -> |ing|::ResolvedProgramSummary
-    terminates?
-{
-    let idx_ok: bool = |res02|::index_program_into_view(src, prog, view, decl_kinds, decl_hashes, buckets);
-    transition !idx_ok {
-        true ->
-            |ing|::ResolvedProgramSummary {
-                ok: false,
-                err_code: |ing|::INGEST_ERR_PARSE,
-                file_count: 0,
-                decl_count: view.decl_count,
-                resolved_expr_syms: 0,
-                unresolved_expr_syms: 0
-            },
-        _ -> {
-            let res: |ing|::ResolvedProgramSummary = |res02|::resolve_body_symbols_indexed(src, view, decl_hashes, buckets, ast, syms);
-            stats.decls_count = view.decl_count;
-            let bytes_used: u64 = ((view.decl_cap as u64) * 9) + ((view.bucket_cap as u64) * 4);
-            |pir|::pipeline_stats_record_alloc(stats, bytes_used, bytes_used);
-            res
-        }
-    }
-}
-
-public machine ingest_source_with_stats(
-    src: @[u8],
-    ts: @mutable |lex|::TokenStream,
-    prog: @mutable |pops|::ProgramArena,
-    stats: @mutable |pir|::PipelineStats
-) -> |ing|::ResolvedProgramSummary
-    terminates?
-{
-    stats.source_bytes = |pir|::sat_add_u64(stats.source_bytes, src.length);
-    let scanned: bool = |index|::scan_file(src, ts, prog);
-    let res: |ing|::ResolvedProgramSummary = match scanned {
-        true -> |res02|::resolve_parsed_program(prog),
-        _ ->
-            |ing|::ResolvedProgramSummary {
-                ok: false,
-                err_code: |ing|::INGEST_ERR_PARSE,
-                file_count: 0,
-                decl_count: 0,
-                resolved_expr_syms: 0,
-                unresolved_expr_syms: 0
-            }
-    };
-    match res.ok {
-        true -> {
-            stats.files_count = res.file_count;
-            stats.decls_count = res.decl_count;
-        },
-        _ -> {}
-    };
-    res
-}
-
-// Orchestrate `01_analyze/03` (typecheck) -> `01_analyze/04` (prepare spec) ->
-// `02_lower/05` (lower to TerminalMachine and drop frontend scratch tables) with stats.
-public machine analyze_and_lower_body_with_stats(
-    src: @[u8],
-    prog: @|pops|::ProgramArena,
-    ast: @|pir|::BodyAst,
-    syms: @mutable |pir|::BodySymbols,
-    tys: @mutable |pir|::BodyTypes,
-    spec: |pir|::SpecId,
-    mt: @|mcor|::MonoTable,
-    prep: @mutable |pir|::BodyPrepared,
-    ir: @mutable |psi|::TerminalMachine,
-    stats: @mutable |pir|::PipelineStats
-) -> |an|::LoweredBodySummary
-    terminates?
-{
-    let tc: |an|::TypedBodySummary = |tc00|::typecheck_body(src, prog, ast, syms, tys);
-    transition !tc.ok {
-        true -> |an|::LoweredBodySummary {
-                ok: false,
-                err_code: tc.err_code,
-                inst_count: 0,
-                dropped_frontend_tables: false
-            },
-        _ -> step_prep(src, prog, ast, syms, tys, spec, mt, prep, ir, stats)
-    }
-
-    machine step_prep(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        ast: @|pir|::BodyAst,
-        syms: @mutable |pir|::BodySymbols,
-        tys: @mutable |pir|::BodyTypes,
-        spec: |pir|::SpecId,
-        mt: @|mcor|::MonoTable,
-        prep: @mutable |pir|::BodyPrepared,
-        ir: @mutable |psi|::TerminalMachine,
-        stats: @mutable |pir|::PipelineStats
-    ) -> |an|::LoweredBodySummary
-        terminates?
-    {
-        let pr: |an|::PreparedBodySummary = |prep01|::prepare_body_spec(src, prog, ast, syms, tys, spec, mt, prep);
-        transition !pr.ok {
-            true -> |an|::LoweredBodySummary {
-                    ok: false,
-                    err_code: pr.err_code,
-                    inst_count: 0,
-                    dropped_frontend_tables: false
-                },
-            _ -> {
-                stats.specs_count = match stats.specs_count < 4294967295u32 {
-                    true -> stats.specs_count + 1,
-                    _ -> stats.specs_count
-                };
-                let lo: |an|::LoweredBodySummary = |lprep00|::lower_prepared_body_and_drop(ast, syms, tys, prep, ir);
-                stats.psi_ops_count = |pir|::sat_add_u64(stats.psi_ops_count, lo.inst_count as u64);
-                lo
-            }
-        }
-    }
-}
-
 public machine check_source(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
@@ -212,9 +60,8 @@ public machine check_source(
 ) -> bool
     terminates?
 {
-    mutable empty_prov: |ptab|::ProviderTable;
-    |arena|::reset_providers(@mutable empty_prov, 1);
-    |index|::scan_file(src, ts, prog) && check_program(src, false, ts, prog, @empty_prov, ir, cs)
+    mutable stats: |pir|::PipelineStats = |pir|::pipeline_stats_init();
+    check_source_with_stats(src, ts, prog, ir, cs, true, @mutable stats)
 }
 
 public machine check_source_with_stats(
@@ -230,9 +77,17 @@ public machine check_source_with_stats(
 {
     mutable empty_prov: |ptab|::ProviderTable;
     |arena|::reset_providers(@mutable empty_prov, 1);
-    let res: |ing|::ResolvedProgramSummary = ingest_source_with_stats(src, ts, prog, stats);
+    stats.source_bytes = |pir|::sat_add_u64(stats.source_bytes, src.length);
+    let indexed: bool = |index|::scan_file(src, ts, prog) && prog.ok;
     stats.opt_bypassed = disable_opt || prog.psi_optimizations == 0;
-    res.ok && check_program_with_stats(src, false, ts, prog, @empty_prov, ir, cs, disable_opt, stats)
+    transition indexed {
+        true -> {
+            stats.files_count = bounded_stats_count(prog.file_count);
+            stats.decls_count = bounded_stats_count(prog.decl_count);
+            check_program_with_stats(src, false, ts, prog, @empty_prov, ir, cs, disable_opt, stats)
+        },
+        _ -> false
+    }
 }
 
 public machine check_loaded_program(
