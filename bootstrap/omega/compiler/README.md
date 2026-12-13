@@ -2184,6 +2184,12 @@ For standalone process entry lowering (`source/application/construction/main.omg
   Each executed binding retains the resolved machine declaration in its
   target's slot. The request must match both its file and its name. Only
   an executed Alpha choice supplies the standalone process.
+  An embedding can call `Main::plan_deployment(deployment, roots, target)`
+  with the same exact v2 frame and roots and one concrete target ordinal
+  from `build_target`. It returns the root declaration span after replaying
+  the package graph. A plan stops before Product admission, provider
+  execution, optimization or tape publication. The guest input cannot
+  choose the purpose or target. The construction entry always selects Alpha.
   The [entry test](../../../tests/bootstrap/independent/build_target_rows.epsilon)
   binds two identically named machines from different files and repeats the
   Build without Alpha. The [hosted observer](../../../tests/bootstrap/independent/hosted_requests.epsilon)

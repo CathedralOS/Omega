@@ -28,7 +28,7 @@ machine Main::check(@mutable self, source: @[u8], alpha: i32) {
     let requested: OmegaRelativeSpan = self.compiler.parser.sources.units[0].path;
     requested.start = 37;
     requested.end = 48;
-    let result: i32 = self.compiler.check_ground_application(source, 2, 0, requested, 1);
+    let result: i32 = self.compiler.check_ground_application(source, 2, 0, requested, 1, 0);
     assert result == alpha;
     assert self.compiler.bound_entry_matches(source, 0, 0, requested) == alpha;
     assert self.compiler.bound_entry_matches(source, 0, 1, requested) == 0;
@@ -37,8 +37,19 @@ machine Main::check(@mutable self, source: @[u8], alpha: i32) {
     assert self.compiler.bound_entry_matches(source, 4, 1, requested) == 0;
     assert self.compiler.bound_entry_matches(source, 13, 1, requested) == 0;
     assert self.compiler.bound_entry_matches(source, -1, 1, requested) == 0;
+    assert self.compiler.check_ground_application(source, 2, 1, requested, 1, 2) == 1;
+    assert self.compiler.build.entry_definition.start == 67;
+    assert self.compiler.build.entry_definition.end == 78;
+    assert self.compiler.check_ground_application(source, 2, 0, requested, 1, 2) == 0;
+    assert self.compiler.build.entry_definition.end == 0;
+    assert self.compiler.check_ground_application(source, 2, 1, requested, 1, 4) == 0;
     requested.end = requested.end - 1;
     assert self.compiler.bound_entry_matches(source, 2, 1, requested) == 0;
+    assert self.compiler.check_ground_application(source, 2, 1, requested, 1, 2) == 0;
+    requested.end = requested.end + 1;
+    assert self.compiler.check_ground_application(source, 2, 1, requested, 1, -1) == 0;
+    assert self.compiler.check_ground_application(source, 2, 1, requested, 1, 13) == 0;
+    assert self.compiler.check_ground_application(source, 2, 1, requested, 1, 2) == 1;
 }
 
 machine Main::main(@mutable self) {
