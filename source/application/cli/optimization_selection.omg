@@ -34,4 +34,5 @@ public machine supported(
 ) -> bool {
     let native: u64 = |catalog|::OPT_PHASE_MASK_PRE_ALLOCATION | |catalog|::OPT_PHASE_MASK_TARGET_OPERATIONS | |catalog|::opt_bit(|catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING) | |catalog|::opt_bit(|catalog|::OPT_SELECTED_PACKED_VECTOR_PROMOTION) | |catalog|::opt_bit(|catalog|::OPT_X86_THREAD_DIRECT_BRANCHES) | |catalog|::opt_bit(|catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS);
     (bit & native) != 0 || (bit >= |catalog|::opt_bit(|catalog|::OPT_CONTROL_FLOW_CLEANUP) && bit <= |catalog|::opt_bit(|catalog|::OPT_PROOF_CHECK_ELISION))
+        || bit == |catalog|::opt_bit(|catalog|::OPT_LOOP_INVARIANT_SCALAR_MOTION)
 }

@@ -177,7 +177,7 @@ machine test_g2_unsupported_and_recheck_defect(
     let s1: |popt|::PsiOptStats = |s2p_drv|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_STATE_SPECIALIZATION, false);
     // Negative twin 2: RepresentationSpecialization refused
     let s2: |popt|::PsiOptStats = |s2p_drv|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_REPR_SPECIALIZATION, false);
-    // Negative twin 3: LoopInvariantScalarMotion refused
+    // Positive twin 3: LoopInvariantScalarMotion accepted and rollback disables it cleanly
     let s3: |popt|::PsiOptStats = |s2p_drv|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_LICM, false);
 
     let disabled: |popt|::PsiOptStats = |s2p_drv|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_LICM, true);
@@ -187,7 +187,7 @@ machine test_g2_unsupported_and_recheck_defect(
     ir.insts[1].op = 250;
     let rc_bad: u8 = |s2p_drv|::recheck_opt_ir(prog, ir, cs);
 
-    !s1.ok && s1.err_code == |cst|::CHK_OPT_UNSUPPORTED && !s2.ok && s2.err_code == |cst|::CHK_OPT_UNSUPPORTED && !s3.ok && s3.err_code == |cst|::CHK_OPT_UNSUPPORTED
+    !s1.ok && s1.err_code == |cst|::CHK_OPT_UNSUPPORTED && !s2.ok && s2.err_code == |cst|::CHK_OPT_UNSUPPORTED && s3.ok && (s3.passes_run & |popt|::OPT_LICM) != 0
         && disabled.ok && disabled.rolled_back && disabled.passes_run == 0 && s_ok.ok && rc_bad == |cst|::CHK_OPT_DEFECT && !cs.ok && cs.err_kind == |cst|::CHK_OPT_DEFECT
 }
 
@@ -233,10 +233,11 @@ machine named_layout_rollbacks(
     let first: u64 = |optsel|::named_rule(@thread[..], 0, 23);
     let second: u64 = |optsel|::named_rule(@elide[..], 0, 24);
     let licm: u64 = |optsel|::named_rule("LoopInvariantScalarMotion", 0, 25);
+    let spec: u64 = |optsel|::named_rule("StateSpecialization", 0, 19);
     let native: u64 = |optsel|::named_rule("SelectedIncomingU12ExactAddImmediate", 0, 36);
     first == |catalog|::opt_bit(|catalog|::OPT_X86_THREAD_DIRECT_BRANCHES) && second == |catalog|::opt_bit(|catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS)
-        && native != 0 && |optsel|::psi_passes(first | second | native) == 0 && |optsel|::psi_passes(licm | native) == |popt|::OPT_LICM && !|optsel|::supported(licm)
-        && |optsel|::named_rule("CopyPropagation", 1, 15) == 0
+        && native != 0 && |optsel|::psi_passes(first | second | native) == 0 && |optsel|::psi_passes(licm | native) == |popt|::OPT_LICM && |optsel|::supported(licm)
+        && !|optsel|::supported(spec) && |optsel|::named_rule("CopyPropagation", 1, 15) == 0
 }
 
 // --- G4: Lock-Order Acyclic Total Order, Self-Loop (184) & Multi-Worker Cycle (185) ---
@@ -1009,13 +1010,17 @@ machine build_selects_psi_passes(
     |fix|::require_true(config.bad_opt_len == 0 && |optsel|::psi_passes(config.optimizations) == (|popt|::OPT_CFG_CLEANUP | |popt|::OPT_COPY_PROP));
     |fix|::require_true(|popt|::psi_opt_effective_mask(|optsel|::psi_passes(config.optimizations), |popt|::OPT_COPY_PROP as u64) == |popt|::OPT_CFG_CLEANUP);
     let motion: @[u8] = "machine build(builder: @mutable BuildPlan) { Optimizations::enable(@mutable builder.optimizations, Optimization::LoopInvariantScalarMotion); }";
-    let disabled: u64 = |catalog|::opt_bit(|catalog|::OPT_LOOP_INVARIANT_SCALAR_MOTION);
+    let licm_bit: u64 = |catalog|::opt_bit(|catalog|::OPT_LOOP_INVARIANT_SCALAR_MOTION);
     |fix|::require_true(|build_scan|::parse_build_file_policies(motion, tokens, @mutable config, @mutable providers, 0));
-    |fix|::require_true(config.bad_opt_len == 25);
-    |fix|::require_true(|build_scan|::parse_build_file_policies(motion, tokens, @mutable config, @mutable providers, disabled));
-    |fix|::require_true(config.bad_opt_len == 0 && config.optimizations == disabled);
+    |fix|::require_true(config.bad_opt_len == 0 && config.optimizations == licm_bit);
+    let unsupported: @[u8] = "machine build(builder: @mutable BuildPlan) { Optimizations::enable(@mutable builder.optimizations, Optimization::StateSpecialization); }";
+    let spec_bit: u64 = |catalog|::opt_bit(|catalog|::OPT_STATE_SPECIALIZATION);
+    |fix|::require_true(|build_scan|::parse_build_file_policies(unsupported, tokens, @mutable config, @mutable providers, 0));
+    |fix|::require_true(config.bad_opt_len == 19);
+    |fix|::require_true(|build_scan|::parse_build_file_policies(unsupported, tokens, @mutable config, @mutable providers, spec_bit));
+    |fix|::require_true(config.bad_opt_len == 0 && config.optimizations == spec_bit);
     let typo: @[u8] = "machine build(builder: @mutable BuildPlan) { Optimizations::enable(@mutable builder.optimizations, Optimization::LoopInvariantScalarMotoin); }";
-    |fix|::require_true(|build_scan|::parse_build_file_policies(typo, tokens, @mutable config, @mutable providers, disabled));
+    |fix|::require_true(|build_scan|::parse_build_file_policies(typo, tokens, @mutable config, @mutable providers, licm_bit));
     |fix|::require_true(config.bad_opt_len == 25);
     let empty: @[u8] = "machine build(builder: @mutable BuildPlan) {}";
     |fix|::require_true(|cli|::parse_build_file_policies(empty, tokens, @mutable config, @mutable providers));
