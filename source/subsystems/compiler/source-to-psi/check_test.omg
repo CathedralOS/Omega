@@ -3462,7 +3462,10 @@ machine test_check_independent_contract_guards_pos(
     let p_dom: [u8; 140] = "domain u16::DivTen requires 10u16 / self > 0 && self != 0; machine inspect(v: u16) requires v in DivTen {} machine main() { inspect(2u16); }";
     let ok7: bool = compile_and_check_mono(@p_dom[..], ts, prog, mono, ir, cs);
 
-    ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7
+    // The first occurrence of 1 is past the unformed division. The guard
+    // must own a usable definition before that division can be checked.
+    let shared: @[u8] = "machine inspect(v:u16) requires 10u16 / v > 1 && v >= 1 {} machine main() { inspect(2u16); }";
+    ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && compile_and_check_mono(shared, ts, prog, mono, ir, cs)
 }
 
 machine test_check_independent_contract_guards_neg(
