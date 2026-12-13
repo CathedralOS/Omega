@@ -65,7 +65,7 @@ public machine sort_and_dedup_bindings(
             match is_strictly_ascending(@items[..], len, 1u64) {
                 true -> len,
                 _ -> {
-                    insertion_sort(items, len, 1u64);
+                    sort_bindings_heapsort(items, len);
                     dedup(items, len, 1u64, 1u64)
                 }
             }
@@ -89,50 +89,91 @@ public machine sort_and_dedup_bindings(
         }
     }
 
-    machine done() {
-    }
-
-    machine insertion_sort(
+    machine sift_down_bindings(
         xs: @mutable [BindingPair],
-        n: u64,
-        i: u64
+        heap_len: u64,
+        root_index: u64,
+        steps_remaining: u64
     )
-        requires n <= xs.length && i <= n
-        terminates by n - i
+        requires heap_len <= xs.length && root_index < heap_len
+        terminates by steps_remaining
     {
-        transition i < n {
+        transition steps_remaining > 0u64 && root_index < 1073741824u64 {
             true -> {
-                let key: BindingPair = xs[i];
-                shift(xs, key, i);
-                insertion_sort(xs, n, i + 1u64)
+                let left_child: u64 = (root_index * 2u64) + 1u64;
+                match left_child < heap_len && left_child < xs.length {
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let largest_child: u64 = match right_child < heap_len && right_child < xs.length && binding_pair_lt(xs[left_child], xs[right_child]) {
+                            true -> right_child,
+                            false -> left_child
+                        };
+                        match largest_child < heap_len && largest_child < xs.length && binding_pair_lt(xs[root_index], xs[largest_child]) {
+                            true -> {
+                                let tmp: BindingPair = xs[root_index];
+                                xs[root_index] = xs[largest_child];
+                                xs[largest_child] = tmp;
+                                sift_down_bindings(xs, heap_len, largest_child, steps_remaining - 1u64)
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                }
             },
-            _ -> done()
+            false -> {}
         }
     }
 
-    machine shift(
+    machine build_bindings_heap(
         xs: @mutable [BindingPair],
-        key: BindingPair,
-        j: u64
+        count: u64,
+        remaining: u64
     )
-        requires j < xs.length
-        terminates by j
+        requires count <= xs.length && remaining <= count
+        terminates by remaining
     {
-        transition j > 0u64 {
+        transition remaining > 0u64 {
             true -> {
-                let prev: BindingPair = xs[j - 1u64];
-                match binding_pair_lt(key, prev) {
-                    true -> {
-                        xs[j] = prev;
-                        shift(xs, key, j - 1u64)
-                    },
-                    _ -> {
-                        xs[j] = key;
-                    }
-                }
+                let node_index: u64 = remaining - 1u64;
+                sift_down_bindings(xs, count, node_index, count);
+                build_bindings_heap(xs, count, node_index)
             },
-            _ -> {
-                xs[0u64] = key;
+            false -> {}
+        }
+    }
+
+    machine extract_bindings_heap(
+        xs: @mutable [BindingPair],
+        heap_len: u64
+    )
+        requires heap_len <= xs.length
+        terminates by heap_len
+    {
+        transition heap_len > 1u64 {
+            true -> {
+                let last_index: u64 = heap_len - 1u64;
+                let top_item: BindingPair = xs[0u64];
+                xs[0u64] = xs[last_index];
+                xs[last_index] = top_item;
+                sift_down_bindings(xs, last_index, 0u64, last_index);
+                extract_bindings_heap(xs, last_index)
+            },
+            false -> {}
+        }
+    }
+
+    machine sort_bindings_heapsort(
+        xs: @mutable [BindingPair],
+        count: u64
+    )
+        requires count <= xs.length
+    {
+        match count <= 1u64 {
+            true -> {},
+            false -> {
+                build_bindings_heap(xs, count, count / 2u64);
+                extract_bindings_heap(xs, count)
             }
         }
     }

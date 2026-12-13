@@ -49,51 +49,77 @@ machine copy_valid_bounds_loop(
     }
 }
 
-machine insert_bound_loop(
+machine sift_down_bounds(
     bounds: @mutable [CellBoundRow],
-    pos: u64,
-    key: CellBoundRow
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < bounds.length
-    terminates by pos
+    requires heap_len <= bounds.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition pos > 0u64 {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            let prev_idx: u64 = pos - 1u64;
-            let prev: CellBoundRow = bounds[prev_idx];
-            transition prev.index > key.index {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            transition left_child < heap_len && left_child < bounds.length {
                 true -> {
-                    bounds[pos] = prev;
-                    insert_bound_loop(bounds, prev_idx, key)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < bounds.length && bounds[right_child].index > bounds[left_child].index {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    transition largest_child < heap_len && largest_child < bounds.length && bounds[largest_child].index > bounds[root_index].index {
+                        true -> {
+                            let tmp: CellBoundRow = bounds[root_index];
+                            bounds[root_index] = bounds[largest_child];
+                            bounds[largest_child] = tmp;
+                            sift_down_bounds(bounds, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                    bounds[pos] = key;
-                }
+                false -> {}
             }
         },
-        false -> {
-            bounds[0u64] = key;
-        }
+        false -> {}
     }
 }
 
-machine sort_bounds_loop(
+machine build_bounds_heap(
     bounds: @mutable [CellBoundRow],
     count: u64,
-    idx: u64
+    remaining: u64
 )
-    requires count <= bounds.length
-    requires idx <= count
-    terminates by count - idx
+    requires count <= bounds.length && remaining <= count
+    terminates by remaining
 {
-    transition idx < count {
+    transition remaining > 0u64 {
         true -> {
-            let key: CellBoundRow = bounds[idx];
-            insert_bound_loop(bounds, idx, key);
-            sort_bounds_loop(bounds, count, idx + 1u64)
+            let node_index: u64 = remaining - 1u64;
+            sift_down_bounds(bounds, count, node_index, count);
+            build_bounds_heap(bounds, count, node_index)
         },
-        false -> {
-        }
+        false -> {}
+    }
+}
+
+machine extract_bounds_heap(
+    bounds: @mutable [CellBoundRow],
+    heap_len: u64
+)
+    requires heap_len <= bounds.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_row: CellBoundRow = bounds[0u64];
+            bounds[0u64] = bounds[last_index];
+            bounds[last_index] = top_row;
+            sift_down_bounds(bounds, last_index, 0u64, last_index);
+            extract_bounds_heap(bounds, last_index)
+        },
+        false -> {}
     }
 }
 
@@ -105,10 +131,10 @@ machine sort_bounds_if_many(
 {
     transition count > 1u64 {
         true -> {
-            sort_bounds_loop(bounds, count, 1u64);
+            build_bounds_heap(bounds, count, count / 2u64);
+            extract_bounds_heap(bounds, count)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
