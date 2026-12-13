@@ -98,31 +98,26 @@ public machine psi_selections_contains(
     }
 }
 
+const VALID_PSI_OPT_MASK: u16 = 1022u16;
+
 public machine psi_selections_count(
     sel: PsiOptimizationSelections
 ) -> u64
     ensures result <= 9u64
 {
-    count_loop(sel.mask, 1u8, 0u64)
+    count_loop(sel.mask & VALID_PSI_OPT_MASK, 0u64, 0u64)
 
     machine count_loop(
         mask: u16,
-        tag: u8,
+        step_index: u64,
         acc: u64
     ) -> u64
-        requires tag >= 1u8 && tag <= 10u8
-        requires acc <= (tag - 1u8) as u64
+        requires step_index <= 9u64 && acc <= step_index
         ensures result <= 9u64
-        terminates by 10u8 - tag
+        terminates by 9u64 - step_index
     {
-        transition tag <= 9u8 {
-            true -> {
-                let next_acc: u64 = match (mask & psi_opt_bit(tag)) != 0u16 {
-                    true -> acc + 1u64,
-                    _ -> acc
-                };
-                count_loop(mask, tag + 1u8, next_acc)
-            },
+        transition mask != 0u16 && step_index < 9u64 {
+            true -> count_loop(mask & (mask - 1u16), step_index + 1u64, acc + 1u64),
             _ -> acc
         }
     }
@@ -185,7 +180,7 @@ public machine psi_selections_from_tags(
         requires tag >= 1u8 && tag <= 10u8
         terminates by 10u8 - tag
     {
-        transition tag <= 9u8 {
+        transition tag <= 9u8 && (mask >>(tag as u16)) != 0u16 {
             true ->
                 match (mask & psi_opt_bit(tag)) != 0u16 {
                     true -> tag,
@@ -203,7 +198,7 @@ public machine psi_selections_to_tags(
     requires out.length >= 9u64
     ensures result <= 9u64
 {
-    emit(sel.mask, 1u8, out, 0u64)
+    emit(sel.mask & VALID_PSI_OPT_MASK, 1u8, out, 0u64)
 
     machine emit(
         mask: u16,
@@ -217,7 +212,7 @@ public machine psi_selections_to_tags(
         ensures result <= 9u64
         terminates by 10u8 - tag
     {
-        transition tag <= 9u8 {
+        transition tag <= 9u8 && (mask >>(tag as u16)) != 0u16 {
             true ->
                 match (mask & psi_opt_bit(tag)) != 0u16 {
                     true -> {
@@ -250,7 +245,7 @@ public machine psi_selections_encode(
             out[13u64] = cnt_bytes[1u64];
             out[14u64] = cnt_bytes[2u64];
             out[15u64] = cnt_bytes[3u64];
-            let written: u64 = emit_tags(sel.mask, 1u8, out, 16u64, total);
+            let written: u64 = emit_tags(sel.mask & VALID_PSI_OPT_MASK, 1u8, out, 16u64, total);
             PsiEncodeResult { ok: true, written: written }
         },
         _ -> PsiEncodeResult { ok: false, written: 0u64 }
@@ -268,8 +263,7 @@ public machine psi_selections_encode(
                 out[byte_index] = PSI_ENCODING_MAGIC[byte_index];
                 copy_magic(out, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -284,7 +278,7 @@ public machine psi_selections_encode(
         requires pos <= limit && limit <= out.length
         terminates by 10u8 - tag
     {
-        transition tag <= 9u8 {
+        transition tag <= 9u8 && (mask >>(tag as u16)) != 0u16 {
             true ->
                 match (mask & psi_opt_bit(tag)) != 0u16 {
                     true ->
