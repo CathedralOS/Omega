@@ -73,45 +73,92 @@ machine copy_cohort_machine_ids_loop(
     }
 }
 
-machine shift_machine_ids_loop(
+machine sift_down_machine_ids(
     scratch: @mutable UnitAdapterScratch,
-    key_machine_id: u64,
-    shift_index: u64
-) -> u64
-    requires shift_index < |flow_ops|::MAX_COHORT_FUNCTIONS
-    ensures result <= shift_index
-    terminates by shift_index
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= |flow_ops|::MAX_COHORT_FUNCTIONS && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition shift_index > 0u64 {
-        true ->
-            match scratch.sorted_machine_ids[shift_index - 1u64] > key_machine_id {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < |flow_ops|::MAX_COHORT_FUNCTIONS {
                 true -> {
-                    scratch.sorted_machine_ids[shift_index] = scratch.sorted_machine_ids[shift_index - 1u64];
-                    shift_machine_ids_loop(scratch, key_machine_id, shift_index - 1u64)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < |flow_ops|::MAX_COHORT_FUNCTIONS && scratch.sorted_machine_ids[right_child] > scratch.sorted_machine_ids[left_child] {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < |flow_ops|::MAX_COHORT_FUNCTIONS && scratch.sorted_machine_ids[largest_child] > scratch.sorted_machine_ids[root_index] {
+                        true -> {
+                            let tmp: u64 = scratch.sorted_machine_ids[root_index];
+                            scratch.sorted_machine_ids[root_index] = scratch.sorted_machine_ids[largest_child];
+                            scratch.sorted_machine_ids[largest_child] = tmp;
+                            sift_down_machine_ids(scratch, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                _ -> shift_index
-            },
-        _ -> 0u64
+                false -> {}
+            }
+        },
+        false -> {}
     }
 }
 
-machine sort_machine_ids_insertion_loop(
+machine build_machine_ids_heap(
     scratch: @mutable UnitAdapterScratch,
-    current_index: u64,
+    machine_count: u64,
+    remaining: u64
+)
+    requires machine_count <= |flow_ops|::MAX_COHORT_FUNCTIONS && remaining <= machine_count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_machine_ids(scratch, machine_count, node_index, machine_count);
+            build_machine_ids_heap(scratch, machine_count, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_machine_ids_heap(
+    scratch: @mutable UnitAdapterScratch,
+    heap_len: u64
+)
+    requires heap_len <= |flow_ops|::MAX_COHORT_FUNCTIONS
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_id: u64 = scratch.sorted_machine_ids[0u64];
+            scratch.sorted_machine_ids[0u64] = scratch.sorted_machine_ids[last_index];
+            scratch.sorted_machine_ids[last_index] = top_id;
+            sift_down_machine_ids(scratch, last_index, 0u64, last_index);
+            extract_machine_ids_heap(scratch, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_machine_ids_heapsort(
+    scratch: @mutable UnitAdapterScratch,
     machine_count: u64
 )
     requires machine_count <= |flow_ops|::MAX_COHORT_FUNCTIONS
-    requires current_index <= machine_count
-    terminates by machine_count - current_index
 {
-    transition current_index < machine_count {
-        true -> {
-            let key_machine_id: u64 = scratch.sorted_machine_ids[current_index];
-            let insert_index: u64 = shift_machine_ids_loop(scratch, key_machine_id, current_index);
-            scratch.sorted_machine_ids[insert_index] = key_machine_id;
-            sort_machine_ids_insertion_loop(scratch, current_index + 1u64, machine_count)
-        },
-        _ -> {}
+    match machine_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_machine_ids_heap(scratch, machine_count, machine_count / 2u64);
+            extract_machine_ids_heap(scratch, machine_count)
+        }
     }
 }
 
@@ -151,7 +198,7 @@ public machine validate_cohort_machine_ids(
                     copy_cohort_machine_ids_loop(cohort_functions, scratch, 0u64);
                     match cohort_functions.length > 1u64 {
                         true -> {
-                            sort_machine_ids_insertion_loop(scratch, 1u64, cohort_functions.length);
+                            sort_machine_ids_heapsort(scratch, cohort_functions.length);
                         },
                         _ -> {}
                     };
@@ -238,45 +285,92 @@ machine copy_place_declarations_loop(
     }
 }
 
-machine shift_place_declarations_loop(
+machine sift_down_place_declarations(
     scratch: @mutable UnitAdapterScratch,
-    key_row: |flow_ops|::StructuralPlaceDeclarationRow,
-    shift_index: u64
-) -> u64
-    requires shift_index < |flow_ops|::MAX_UNIT_PLACES
-    ensures result <= shift_index
-    terminates by shift_index
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= |flow_ops|::MAX_UNIT_PLACES && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition shift_index > 0u64 {
-        true ->
-            match scratch.sorted_place_declarations[shift_index - 1u64].place_id > key_row.place_id {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < |flow_ops|::MAX_UNIT_PLACES {
                 true -> {
-                    scratch.sorted_place_declarations[shift_index] = scratch.sorted_place_declarations[shift_index - 1u64];
-                    shift_place_declarations_loop(scratch, key_row, shift_index - 1u64)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < |flow_ops|::MAX_UNIT_PLACES && scratch.sorted_place_declarations[right_child].place_id > scratch.sorted_place_declarations[left_child].place_id {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < |flow_ops|::MAX_UNIT_PLACES && scratch.sorted_place_declarations[largest_child].place_id > scratch.sorted_place_declarations[root_index].place_id {
+                        true -> {
+                            let tmp: |flow_ops|::StructuralPlaceDeclarationRow = scratch.sorted_place_declarations[root_index];
+                            scratch.sorted_place_declarations[root_index] = scratch.sorted_place_declarations[largest_child];
+                            scratch.sorted_place_declarations[largest_child] = tmp;
+                            sift_down_place_declarations(scratch, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                _ -> shift_index
-            },
-        _ -> 0u64
+                false -> {}
+            }
+        },
+        false -> {}
     }
 }
 
-machine sort_place_declarations_insertion_loop(
+machine build_place_declarations_heap(
     scratch: @mutable UnitAdapterScratch,
-    current_index: u64,
+    declaration_count: u64,
+    remaining: u64
+)
+    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES && remaining <= declaration_count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_place_declarations(scratch, declaration_count, node_index, declaration_count);
+            build_place_declarations_heap(scratch, declaration_count, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_place_declarations_heap(
+    scratch: @mutable UnitAdapterScratch,
+    heap_len: u64
+)
+    requires heap_len <= |flow_ops|::MAX_UNIT_PLACES
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_row: |flow_ops|::StructuralPlaceDeclarationRow = scratch.sorted_place_declarations[0u64];
+            scratch.sorted_place_declarations[0u64] = scratch.sorted_place_declarations[last_index];
+            scratch.sorted_place_declarations[last_index] = top_row;
+            sift_down_place_declarations(scratch, last_index, 0u64, last_index);
+            extract_place_declarations_heap(scratch, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_place_declarations_heapsort(
+    scratch: @mutable UnitAdapterScratch,
     declaration_count: u64
 )
     requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
-    requires current_index <= declaration_count
-    terminates by declaration_count - current_index
 {
-    transition current_index < declaration_count {
-        true -> {
-            let key_row: |flow_ops|::StructuralPlaceDeclarationRow = scratch.sorted_place_declarations[current_index];
-            let insert_index: u64 = shift_place_declarations_loop(scratch, key_row, current_index);
-            scratch.sorted_place_declarations[insert_index] = key_row;
-            sort_place_declarations_insertion_loop(scratch, current_index + 1u64, declaration_count)
-        },
-        _ -> {}
+    match declaration_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_place_declarations_heap(scratch, declaration_count, declaration_count / 2u64);
+            extract_place_declarations_heap(scratch, declaration_count)
+        }
     }
 }
 
@@ -296,7 +390,7 @@ public machine prepare_place_declarations_lookup(
             copy_place_declarations_loop(declarations, offset, declaration_count, scratch, 0u64);
             match declaration_count > 1u64 {
                 true -> {
-                    sort_place_declarations_insertion_loop(scratch, 1u64, declaration_count);
+                    sort_place_declarations_heapsort(scratch, declaration_count);
                 },
                 _ -> {}
             };
@@ -976,47 +1070,99 @@ machine are_registered_places_sorted_loop(
     }
 }
 
-machine shift_registered_places_loop(
+machine sift_down_registered_places(
     output: @mutable |flow_ops|::UnitGraphOutput,
-    key_place: |flow_ops|::DescriptorPlaceRow,
-    shift_index: u64
-) -> u64
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
     requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
-    requires shift_index < output.place_count
-    ensures result <= shift_index
+    requires heap_len <= output.place_count && root_index < heap_len
     ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
-    terminates by shift_index
+    terminates by steps_remaining
 {
-    transition shift_index > 0u64 {
-        true ->
-            match output.places[shift_index - 1u64].place_id > key_place.place_id {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < |flow_ops|::MAX_UNIT_PLACES {
                 true -> {
-                    output.places[shift_index] = output.places[shift_index - 1u64];
-                    shift_registered_places_loop(output, key_place, shift_index - 1u64)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < |flow_ops|::MAX_UNIT_PLACES && output.places[right_child].place_id > output.places[left_child].place_id {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < |flow_ops|::MAX_UNIT_PLACES && output.places[largest_child].place_id > output.places[root_index].place_id {
+                        true -> {
+                            let tmp: |flow_ops|::DescriptorPlaceRow = output.places[root_index];
+                            output.places[root_index] = output.places[largest_child];
+                            output.places[largest_child] = tmp;
+                            sift_down_registered_places(output, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                _ -> shift_index
-            },
-        _ -> 0u64
+                false -> {}
+            }
+        },
+        false -> {}
     }
 }
 
-machine sort_registered_places_insertion_loop(
+machine build_registered_places_heap(
     output: @mutable |flow_ops|::UnitGraphOutput,
-    current_index: u64
+    count: u64,
+    remaining: u64
 )
     requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
-    requires current_index <= output.place_count
+    requires count <= output.place_count && remaining <= count
     ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
-    terminates by output.place_count - current_index
+    terminates by remaining
 {
-    transition current_index < output.place_count {
+    transition remaining > 0u64 {
         true -> {
-            let key_place: |flow_ops|::DescriptorPlaceRow = output.places[current_index];
-            let insert_index: u64 = shift_registered_places_loop(output, key_place, current_index);
-            output.places[insert_index] = key_place;
-            sort_registered_places_insertion_loop(output, current_index + 1u64)
+            let node_index: u64 = remaining - 1u64;
+            sift_down_registered_places(output, count, node_index, count);
+            build_registered_places_heap(output, count, node_index)
         },
-        _ -> {}
+        false -> {}
+    }
+}
+
+machine extract_registered_places_heap(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    heap_len: u64
+)
+    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires heap_len <= output.place_count
+    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_place: |flow_ops|::DescriptorPlaceRow = output.places[0u64];
+            output.places[0u64] = output.places[last_index];
+            output.places[last_index] = top_place;
+            sift_down_registered_places(output, last_index, 0u64, last_index);
+            extract_registered_places_heap(output, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_registered_places_heapsort(
+    output: @mutable |flow_ops|::UnitGraphOutput
+)
+    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+{
+    let count: u64 = output.place_count;
+    match count <= 1u64 {
+        true -> {},
+        false -> {
+            build_registered_places_heap(output, count, count / 2u64);
+            extract_registered_places_heap(output, count)
+        }
     }
 }
 
@@ -1090,7 +1236,7 @@ public machine register_unit_structural_places(
                                 _ -> {
                                     match output.place_count > 1u64 && !are_registered_places_sorted_loop(output, 0u64) {
                                         true -> {
-                                            sort_registered_places_insertion_loop(output, 1u64);
+                                            sort_registered_places_heapsort(output);
                                         },
                                         _ -> {}
                                     };
@@ -1131,47 +1277,99 @@ machine are_index_literals_sorted_loop(
     }
 }
 
-machine shift_index_literals_loop(
+machine sift_down_index_literals(
     output: @mutable |flow_ops|::UnitGraphOutput,
-    key_literal: |flow_ops|::UnsignedIndexLiteralRow,
-    shift_index: u64
-) -> u64
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
     requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
-    requires shift_index < output.index_literal_count
-    ensures result <= shift_index
+    requires heap_len <= output.index_literal_count && root_index < heap_len
     ensures output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
-    terminates by shift_index
+    terminates by steps_remaining
 {
-    transition shift_index > 0u64 {
-        true ->
-            match output.index_literals[shift_index - 1u64].value_id > key_literal.value_id {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < |flow_ops|::MAX_INDEX_LITERALS {
                 true -> {
-                    output.index_literals[shift_index] = output.index_literals[shift_index - 1u64];
-                    shift_index_literals_loop(output, key_literal, shift_index - 1u64)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < |flow_ops|::MAX_INDEX_LITERALS && output.index_literals[right_child].value_id > output.index_literals[left_child].value_id {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < |flow_ops|::MAX_INDEX_LITERALS && output.index_literals[largest_child].value_id > output.index_literals[root_index].value_id {
+                        true -> {
+                            let tmp: |flow_ops|::UnsignedIndexLiteralRow = output.index_literals[root_index];
+                            output.index_literals[root_index] = output.index_literals[largest_child];
+                            output.index_literals[largest_child] = tmp;
+                            sift_down_index_literals(output, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                _ -> shift_index
-            },
-        _ -> 0u64
+                false -> {}
+            }
+        },
+        false -> {}
     }
 }
 
-machine sort_index_literals_insertion_loop(
+machine build_index_literals_heap(
     output: @mutable |flow_ops|::UnitGraphOutput,
-    current_index: u64
+    count: u64,
+    remaining: u64
 )
     requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
-    requires current_index <= output.index_literal_count
+    requires count <= output.index_literal_count && remaining <= count
     ensures output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
-    terminates by output.index_literal_count - current_index
+    terminates by remaining
 {
-    transition current_index < output.index_literal_count {
+    transition remaining > 0u64 {
         true -> {
-            let key_literal: |flow_ops|::UnsignedIndexLiteralRow = output.index_literals[current_index];
-            let insert_index: u64 = shift_index_literals_loop(output, key_literal, current_index);
-            output.index_literals[insert_index] = key_literal;
-            sort_index_literals_insertion_loop(output, current_index + 1u64)
+            let node_index: u64 = remaining - 1u64;
+            sift_down_index_literals(output, count, node_index, count);
+            build_index_literals_heap(output, count, node_index)
         },
-        _ -> {}
+        false -> {}
+    }
+}
+
+machine extract_index_literals_heap(
+    output: @mutable |flow_ops|::UnitGraphOutput,
+    heap_len: u64
+)
+    requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    requires heap_len <= output.index_literal_count
+    ensures output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_literal: |flow_ops|::UnsignedIndexLiteralRow = output.index_literals[0u64];
+            output.index_literals[0u64] = output.index_literals[last_index];
+            output.index_literals[last_index] = top_literal;
+            sift_down_index_literals(output, last_index, 0u64, last_index);
+            extract_index_literals_heap(output, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_index_literals_heapsort(
+    output: @mutable |flow_ops|::UnitGraphOutput
+)
+    requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    ensures output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+{
+    let count: u64 = output.index_literal_count;
+    match count <= 1u64 {
+        true -> {},
+        false -> {
+            build_index_literals_heap(output, count, count / 2u64);
+            extract_index_literals_heap(output, count)
+        }
     }
 }
 
@@ -1205,7 +1403,7 @@ public machine finish_index_literals(
 {
     match output.index_literal_count > 1u64 && !are_index_literals_sorted_loop(output, 0u64) {
         true -> {
-            sort_index_literals_insertion_loop(output, 1u64);
+            sort_index_literals_heapsort(output);
         },
         _ -> {}
     };
