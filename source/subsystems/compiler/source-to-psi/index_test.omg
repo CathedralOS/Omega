@@ -7,6 +7,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use representations/mono_core.omg as mcor;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/integer_constants.omg as integers;
 
 machine test_index_file(
     ts: @mutable |lex|::TokenStream,
@@ -1528,4 +1529,39 @@ machine index_literal_constant_casts(
     require_true(declarations.entries[3].ret_ty == |psi|::TY_U8 && declarations.entries[3].const_val == 7);
     require_true(|index|::scan_file("const WIDTH: u<7> = 5u7;", tokens, program));
     require_true(!|index|::scan_file("const BAD = 2u16 + 3u16 as u64;", tokens, program));
+}
+
+machine index_constant_operand_types(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "const MASK = 2u8 + 3; const FLIPPED = 3 + 2u8; const VALUE = (MASK + FLIPPED) * 2; const DIV = (5u16 / 2) * 2; const BIG = (256 - 255) + 1u8;";
+    require_true(|index|::scan_file(source, tokens, program) && program.decl_count == 5);
+    require_true(program.decls[1].ret_type_start == 14 && program.decls[1].alias_type_len == 0);
+    require_true(program.decls[2].ret_type_start == 43 && program.decls[2].alias_type_len == 0);
+    require_true(program.decls[3].alias_type_len == 0 && program.decls[3].const_val == 20);
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    |arena|::stream_decl_record_batch(source, program, 0, 1, true, @mutable declarations);
+    require_true(declarations.count == 5 && declarations.overflow_count == 0);
+    require_true(declarations.entries[1].ret_ty == |psi|::TY_U8 && declarations.entries[1].const_val == 5);
+    require_true(declarations.entries[2].ret_ty == |psi|::TY_U8 && declarations.entries[2].const_val == 5);
+    require_true(declarations.entries[3].ret_ty == |psi|::TY_U8 && declarations.entries[3].const_val == 20);
+    require_true(declarations.entries[4].ret_ty == |psi|::TY_U16 && declarations.entries[4].const_val == 4);
+    require_true(declarations.entries[5].ret_ty == |psi|::TY_U8 && declarations.entries[5].const_val == 2);
+    require_true(!|index|::scan_file("const BAD = 2u8 + 3u16;", tokens, program) && program.err_pos == 12);
+    require_true(!|index|::scan_file("const BAD = 255u8 + 1 - 1;", tokens, program));
+    require_true(!|index|::scan_file("const BAD = 2u8 + ;", tokens, program));
+
+    // A domain cast still needs typing. The literal reader must not
+    // publish its operand's type as if this were a plain cast.
+    let domain_cast: @[u8] = "5u32 as +Metres";
+    require_true(|lex|::lex_slice(domain_cast, tokens));
+    let count: u64 = tokens.count;
+    require_true(count > 0 && count < |lex|::TOK_LAST && !|integers|::read_literal(domain_cast, tokens, 1, count + 1).recognized);
+    |lex|::reset_tokens(tokens);
 }

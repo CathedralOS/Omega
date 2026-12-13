@@ -1438,7 +1438,7 @@ public machine scan_const(
                     _ -> |icor|::fail_zero_kind(prog, diagnostic, number.start)
                 }
             },
-            t_l == 0 -> |icor|::fail_zero(prog, |icor|::tok_start(ts, original)),
+            t_l == 0 -> finish_expression(src, ts, original, semi_i, flags, n_s, n_l, t_s, t_l, prog),
             first == last && k == |lex|::TOK_IDENT -> {
                 let name: |lex|::Token = ts.tokens[first];
                 let id: u64 = previous_scalar(src, prog, name, prog.decl_count);
@@ -1560,7 +1560,8 @@ public machine scan_const(
             _ -> 0
         };
         transition {
-            ev.ok && state.exact -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, 0, 0, cv, prog),
+            ev.ok && state.exact && state.type_length > 0 -> push_c(semi_i + 1, flags, n_s, n_l, state.type_start, state.type_length, 0, 0, cv, prog),
+            t_l == 0 -> |icor|::fail_zero(prog, es),
             ee >= es -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, es, ee - es, cv, prog),
             _ -> |icor|::fail_zero(prog, n_s)
         }

@@ -1,7 +1,5 @@
-// Stage 01 single-dispatch unary prefix parsing, unannotated constant shown-type
-// classification, capability member/contract dispatch, and import fast paths.
-// Mirrors `01_tokens-to-syntax-trees/src/{expressions/operators.rs,
-// declarations/{constants.rs,capabilities.rs,imports.rs}}`.
+// Stage 01 unary prefix parsing, capability member and contract dispatch,
+// and import fast paths. Constant typing lives in the declaration scanner.
 
 public const TOKEN_EOF: u32 = 0u32;
 public const TOKEN_IDENTIFIER: u32 = 1u32;
@@ -57,28 +55,6 @@ public const MODALITY_NEVER: u32 = 0u32;
 public const MODALITY_ALWAYS: u32 = 1u32;
 public const MODALITY_MAYBE: u32 = 2u32;
 
-public const EXPR_INTEGER_LANDED: u32 = 0u32;
-public const EXPR_INTEGER_ANONYMOUS: u32 = 1u32;
-public const EXPR_FLOAT_LANDED: u32 = 2u32;
-public const EXPR_FLOAT_ANONYMOUS: u32 = 3u32;
-public const EXPR_BOOLEAN: u32 = 4u32;
-public const EXPR_CAST_PLAIN: u32 = 5u32;
-public const EXPR_CAST_DOMAIN: u32 = 6u32;
-public const EXPR_UNARY: u32 = 7u32;
-public const EXPR_BINARY: u32 = 8u32;
-public const EXPR_OTHER: u32 = 9u32;
-
-public const SHOWN_NAMED: u32 = 0u32;
-public const SHOWN_CAST: u32 = 1u32;
-public const SHOWN_ANONYMOUS: u32 = 2u32;
-public const SHOWN_NEEDS_TYPING: u32 = 3u32;
-
-public const TYPE_NONE: u32 = 0u32;
-public const TYPE_BOOL: u32 = 1u32;
-public const TYPE_U8: u32 = 2u32;
-public const TYPE_U64: u32 = 3u32;
-public const TYPE_F64: u32 = 4u32;
-
 public const CAP_MEMBER_FIELD: u32 = 0u32;
 public const CAP_MEMBER_STATE: u32 = 1u32;
 public const CAP_MEMBER_ERR_REMOVED_ENTRY: u32 = 2u32;
@@ -100,18 +76,6 @@ public data UnaryPrefixResult [copy] {
     suspend_modality: u32;
     block_modality: u32;
     next_index: u64;
-}
-
-public data ConstantExprNode [copy] {
-    kind: u32;
-    type_code: u32;
-    left_index: u64;
-    right_index: u64;
-}
-
-public data ShownTypeResult [copy] {
-    kind: u32;
-    type_code: u32;
 }
 
 machine prefix_none(
@@ -480,100 +444,6 @@ machine classify_blocks_prefix(
                 }
             }
         }
-    }
-}
-
-machine peel_unary_root(
-    nodes: @[ConstantExprNode],
-    node_index: u64
-) -> u64
-    requires node_index < nodes.length
-    ensures result < nodes.length
-    terminates by node_index
-{
-    let node: ConstantExprNode = nodes[node_index];
-    transition node.kind == EXPR_UNARY && node.left_index < node_index {
-        true -> peel_unary_root(nodes, node.left_index),
-        false -> node_index
-    }
-}
-
-machine bit_is_set(
-    mask: u64,
-    bit_index: u64
-) -> bool
-    requires bit_index < 64u64
-{
-    ((mask >> bit_index) & 1u64) != 0u64
-}
-
-machine mark_anonymous_mask(
-    nodes: @[ConstantExprNode],
-    root_index: u64,
-    scan_index: u64,
-    anonymous_mask: u64
-) -> u64
-    requires root_index < nodes.length, root_index < 64u64, scan_index <= root_index + 1u64
-    terminates by (root_index + 1u64 - scan_index)
-{
-    transition scan_index <= root_index {
-        false -> anonymous_mask,
-        true -> {
-            let node: ConstantExprNode = nodes[scan_index];
-            let is_anon: bool = match node.kind {
-                1u32 -> true,
-                3u32 -> true,
-                7u32 ->
-                    match node.left_index < scan_index {
-                        true -> bit_is_set(anonymous_mask, node.left_index),
-                        false -> false
-                    },
-                8u32 ->
-                    match node.left_index < scan_index && node.right_index < scan_index {
-                        true -> (bit_is_set(anonymous_mask, node.left_index) && bit_is_set(anonymous_mask, node.right_index)),
-                        false -> false
-                    },
-                _ -> false
-            };
-            let next_mask: u64 = match is_anon {
-                true -> (anonymous_mask | (1u64 << scan_index)),
-                false -> anonymous_mask
-            };
-            mark_anonymous_mask(nodes, root_index, scan_index + 1u64, next_mask)
-        }
-    }
-}
-
-// Mirrors `declarations/constants.rs::shown_type` using static type codes
-// without heap allocation.
-public machine classify_constant_shown_type(
-    nodes: @[ConstantExprNode],
-    node_index: u64
-) -> ShownTypeResult
-    requires node_index < nodes.length
-{
-    let root_index: u64 = peel_unary_root(nodes, node_index);
-    let node: ConstantExprNode = nodes[root_index];
-    match node.kind {
-        0u32 -> ShownTypeResult { kind: SHOWN_NAMED, type_code: node.type_code },
-        1u32 -> ShownTypeResult { kind: SHOWN_ANONYMOUS, type_code: TYPE_NONE },
-        2u32 -> ShownTypeResult { kind: SHOWN_NAMED, type_code: node.type_code },
-        3u32 -> ShownTypeResult { kind: SHOWN_ANONYMOUS, type_code: TYPE_NONE },
-        4u32 -> ShownTypeResult { kind: SHOWN_NAMED, type_code: TYPE_BOOL },
-        5u32 -> ShownTypeResult { kind: SHOWN_CAST, type_code: node.type_code },
-        6u32 -> ShownTypeResult { kind: SHOWN_NEEDS_TYPING, type_code: TYPE_NONE },
-        8u32 ->
-            match root_index < 64u64 && node.left_index < root_index && node.right_index < root_index {
-                true -> {
-                    let anonymous_mask: u64 = mark_anonymous_mask(nodes, root_index, 0u64, 0u64);
-                    match bit_is_set(anonymous_mask, root_index) {
-                        true -> ShownTypeResult { kind: SHOWN_ANONYMOUS, type_code: TYPE_NONE },
-                        false -> ShownTypeResult { kind: SHOWN_NEEDS_TYPING, type_code: TYPE_NONE }
-                    }
-                },
-                false -> ShownTypeResult { kind: SHOWN_NEEDS_TYPING, type_code: TYPE_NONE }
-            },
-        _ -> ShownTypeResult { kind: SHOWN_NEEDS_TYPING, type_code: TYPE_NONE }
     }
 }
 

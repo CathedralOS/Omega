@@ -159,6 +159,8 @@ public machine read_literal(
 // the streamed reader can supply a declaration from an earlier file batch.
 public data Evaluation {
     values: [u64; 32];
+    types: [OperandType; 32];
+    infer: bool;
     operators: [u8; 32];
     type_start: u64;
     type_length: u64;
@@ -176,20 +178,106 @@ public machine begin(
     length: u64
 ) -> Evaluation {
     let ty: u16 = |ptab|::resolve_stream_scalar_ty(src, start, length);
-    let limit: u64 = match ty {
-        |psi|::TY_U8 -> 255,
-        |psi|::TY_U16 -> 65535,
-        |psi|::TY_U32 -> 4294967295,
-        |psi|::TY_U64 -> 18446744073709551615,
-        _ -> 0
-    };
+    let limit: u64 = unsigned_limit(ty);
     Evaluation {
         type_start: start,
         type_length: length,
         carrier: ty,
         limit: limit,
-        exact: limit > 0,
+        infer: length == 0,
+        exact: length == 0 || limit > 0,
         ..
+    }
+}
+
+machine unsigned_limit(
+    ty: u16
+) -> u64 {
+    match ty {
+        |psi|::TY_U8 -> 255,
+        |psi|::TY_U16 -> 65535,
+        |psi|::TY_U32 -> 4294967295,
+        |psi|::TY_U64 -> 18446744073709551615,
+        _ -> 0
+    }
+}
+
+// Keep the spelling beside the value so each reduction can select its
+// result type without a second pass over tokens. Zero length is anonymous.
+data OperandType [copy] {
+    start: u64;
+    length: u64;
+    carrier: u16;
+}
+
+machine record_number(
+    src: @[u8],
+    token: |lex|::Token,
+    parsed: |lex|::ParsedInt,
+    slot: u64,
+    state: @mutable Evaluation
+)
+    requires slot < 32
+{
+    transition {
+        !state.infer -> {
+            state.exact = state.exact && parsed.val <= state.limit && |icor|::const_suffix_ok(src, state.type_start, state.type_length, parsed.suf_kind);
+        },
+        parsed.suf_kind == |lex|::INT_SUF_NONE -> {
+            state.types[slot] = OperandType { .. };
+        },
+        token.start <= src.length && token.len <= src.length - token.start -> {
+            let length: u64 = integer_suffix_length(src, token, parsed.suf_kind);
+            let after: u64 = token.start + token.len;
+            match length > 0 && length <= after {
+                true -> {
+                    let ty: u16 = |ptab|::resolve_stream_scalar_ty(src, after - length, length);
+                    state.types[slot] = OperandType { start: after - length, length: length, carrier: ty };
+                    state.exact = state.exact && fits(ty, false, parsed.val);
+                },
+                _ -> {
+                    state.exact = false;
+                }
+            };
+        },
+        _ -> {
+            state.exact = false;
+        }
+    }
+}
+
+machine combine_types(
+    state: @mutable Evaluation,
+    vn: u64,
+    op: u8
+) -> u64
+    requires vn >= 2, vn <= 32
+{
+    let left: OperandType = state.types[vn - 2];
+    let right: OperandType = state.types[vn - 1];
+    let result: OperandType = match left.length > 0 {
+        true -> left,
+        _ -> right
+    };
+    state.types[vn - 2] = result;
+    let a: u64 = state.values[vn - 2];
+    let b: u64 = state.values[vn - 1];
+    transition result.length == 0 {
+        true -> {
+            // Anonymous division must stay integral until landing. Bitwise
+            // operations need at least one typed operand.
+            state.exact = state.exact && op > 6 && (op != 10 || (b > 0 && a % b == 0));
+            18446744073709551615
+        },
+        _ -> {
+            let limit: u64 = unsigned_limit(result.carrier);
+            let compatible: bool = match op == 5 || op == 6 {
+                true -> b < |psi|::int_bit_width(result.carrier),
+                _ -> left.length == 0 || right.length == 0 || left.carrier == right.carrier
+            };
+            state.exact = state.exact && limit > 0 && compatible;
+            limit
+        }
     }
 }
 
@@ -240,7 +328,13 @@ machine apply_top(
 {
     let a: u64 = state.values[vn - 2];
     let b: u64 = state.values[vn - 1];
-    let limit: u64 = state.limit;
+    // An anonymous subtree stays exact until it meets a typed peer. A
+    // suffix elsewhere in the expression cannot select integer division here.
+    let limit: u64 = match
+    state.infer {
+        true -> combine_types(state, vn, op), _ -> state.limit
+    }
+    ;
     let fits: bool = match {
         a > limit || b > limit -> false,
         op == 5 -> b < 64 && a <= (limit >> b),
@@ -381,7 +475,8 @@ public machine evaluate(
                     let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, |icor|::tok_start(ts, i + 1), ts.tokens[i + 1].len);
                     transition pi.ok {
                         true -> {
-                            state.exact = false;
+                            state.exact = state.exact && state.infer && pi.val == 0;
+                            record_number(src, ts.tokens[i + 1], pi, vn, state);
                             state.values[vn] = 0u64 -% pi.val;
                             evaluate(src, ts, prog, prior, i + 2, end_i, false, state, vn + 1, on)
                         },
@@ -392,7 +487,7 @@ public machine evaluate(
                     let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, |icor|::tok_start(ts, i), ts.tokens[i].len);
                     transition pi.ok {
                         true -> {
-                            state.exact = state.exact && pi.val <= state.limit && |icor|::const_suffix_ok(src, state.type_start, state.type_length, pi.suf_kind);
+                            record_number(src, ts.tokens[i], pi, vn, state);
                             state.values[vn] = pi.val;
                             evaluate(src, ts, prog, prior, i + 1, end_i, false, state, vn + 1, on)
                         },
@@ -406,11 +501,18 @@ public machine evaluate(
                     transition cid > 0 && cid < |arena|::MAX_DECLS && !|ptab|::pending_boolean(src, prog.decls[cid]) {
                         true -> {
                             let d: |ptab|::Decl = prog.decls[cid];
-                            state.exact = state.exact && d.alias_type_len == 0 && d.const_val <= state.limit && |ptab|::resolve_stream_scalar_ty(
-                                src,
-                                d.ret_type_start,
-                                d.ret_type_len
-                            ) == state.carrier;
+                            let ty: u16 = |ptab|::resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len);
+                            state.exact = state.exact && d.alias_type_len == 0;
+                            match state.infer {
+                                true -> {
+                                    state.types[vn] = OperandType { start: d.ret_type_start, length: d.ret_type_len, carrier: ty };
+                                    state.exact = state.exact && (d.file_id == 0 || d.file_id == prog.file_count) && (d.flags & |ptab|::FLAG_CONST_NEGATIVE) == 0
+                                        && fits(ty, false, d.const_val);
+                                },
+                                _ -> {
+                                    state.exact = state.exact && d.const_val <= state.limit && ty == state.carrier;
+                                }
+                            };
                             state.values[vn] = d.const_val;
                             evaluate(src, ts, prog, prior, i + 1, end_i, false, state, vn + 1, on)
                         },
@@ -464,7 +566,18 @@ machine drain(
     };
     transition {
         want_val -> |icor|::ConstTokRes { ok: false, val: 0, next_i: 0 },
-        on == 0 && vn == 1 -> |icor|::ConstTokRes { ok: true, val: state.values[0], next_i: 0 },
+        on == 0 && vn == 1 -> {
+            match state.infer {
+                true -> {
+                    let result: OperandType = state.types[0];
+                    state.type_start = result.start;
+                    state.type_length = result.length;
+                    state.exact = state.exact && unsigned_limit(result.carrier) > 0;
+                },
+                _ -> {}
+            };
+            |icor|::ConstTokRes { ok: true, val: state.values[0], next_i: 0 }
+        },
         on > 0 && top != 1 && vn >= 2 && apply_top(state, vn, top) -> drain(false, state, vn - 1, on - 1),
         _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: 0 }
     }

@@ -13,8 +13,7 @@ machine assert_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -111,74 +110,6 @@ public machine test_unary_prefixes()
         tok(|upc|::TOKEN_COLON, |upc|::WORD_OTHER, false)
     ];
     assert_true(|upc|::classify_unary_prefix(@move_colon[..], 0u64, false).prefix_kind == |upc|::PREFIX_NONE);
-}
-
-public machine test_constant_shown_types()
-    satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap
-{
-    let nodes: [|upc|::ConstantExprNode; 8] = [
-        |upc|::ConstantExprNode {
-            kind: |upc|::EXPR_INTEGER_LANDED,
-            type_code: |upc|::TYPE_U8,
-            left_index: 0u64,
-            right_index: 0u64
-        },
-        |upc|::ConstantExprNode {
-            kind: |upc|::EXPR_INTEGER_ANONYMOUS,
-            type_code: |upc|::TYPE_NONE,
-            left_index: 0u64,
-            right_index: 0u64
-        },
-        |upc|::ConstantExprNode {
-            kind: |upc|::EXPR_FLOAT_LANDED,
-            type_code: |upc|::TYPE_F64,
-            left_index: 0u64,
-            right_index: 0u64
-        },
-        |upc|::ConstantExprNode {
-            kind: |upc|::EXPR_BOOLEAN,
-            type_code: |upc|::TYPE_BOOL,
-            left_index: 0u64,
-            right_index: 0u64
-        },
-        |upc|::ConstantExprNode {
-            kind: |upc|::EXPR_CAST_PLAIN,
-            type_code: |upc|::TYPE_U64,
-            left_index: 0u64,
-            right_index: 0u64
-        },
-        |upc|::ConstantExprNode {
-            kind: |upc|::EXPR_CAST_DOMAIN,
-            type_code: |upc|::TYPE_U64,
-            left_index: 0u64,
-            right_index: 0u64
-        },
-        |upc|::ConstantExprNode {
-            kind: |upc|::EXPR_BINARY,
-            type_code: |upc|::TYPE_NONE,
-            left_index: 1u64,
-            right_index: 1u64
-        },
-        |upc|::ConstantExprNode {
-            kind: |upc|::EXPR_BINARY,
-            type_code: |upc|::TYPE_NONE,
-            left_index: 0u64,
-            right_index: 1u64
-        }
-    ];
-    let int_res: |upc|::ShownTypeResult = |upc|::classify_constant_shown_type(@nodes[..], 0u64);
-    assert_true(int_res.kind == |upc|::SHOWN_NAMED && int_res.type_code == |upc|::TYPE_U8);
-    assert_true(|upc|::classify_constant_shown_type(@nodes[..], 1u64).kind == |upc|::SHOWN_ANONYMOUS);
-    let float_res: |upc|::ShownTypeResult = |upc|::classify_constant_shown_type(@nodes[..], 2u64);
-    assert_true(float_res.kind == |upc|::SHOWN_NAMED && float_res.type_code == |upc|::TYPE_F64);
-    let bool_res: |upc|::ShownTypeResult = |upc|::classify_constant_shown_type(@nodes[..], 3u64);
-    assert_true(bool_res.kind == |upc|::SHOWN_NAMED && bool_res.type_code == |upc|::TYPE_BOOL);
-    let cast_res: |upc|::ShownTypeResult = |upc|::classify_constant_shown_type(@nodes[..], 4u64);
-    assert_true(cast_res.kind == |upc|::SHOWN_CAST && cast_res.type_code == |upc|::TYPE_U64);
-    assert_true(|upc|::classify_constant_shown_type(@nodes[..], 5u64).kind == |upc|::SHOWN_NEEDS_TYPING);
-    assert_true(|upc|::classify_constant_shown_type(@nodes[..], 6u64).kind == |upc|::SHOWN_ANONYMOUS);
-    assert_true(|upc|::classify_constant_shown_type(@nodes[..], 7u64).kind == |upc|::SHOWN_NEEDS_TYPING);
 }
 
 public machine test_capabilities_and_imports()
