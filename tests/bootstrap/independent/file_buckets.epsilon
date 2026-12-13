@@ -1,0 +1,60 @@
+boundary trait Console {
+    machine exit_process(return_code: i32) -> never;
+    machine write_byte(value: i32);
+    machine read_byte() -> i32;
+    machine write_line(text: @[u8]);
+}
+
+data Main {
+    console: Console;
+    compiler: OmegaScalarCompiler;
+}
+
+machine Main::unit(@mutable self, index: i32, package: i32, start: i32) {
+    self.compiler.parser.sources.units[index].package = package;
+    self.compiler.parser.sources.units[index].path.start = start;
+    self.compiler.parser.sources.units[index].path.end = start + 5;
+}
+
+machine Main::main(@mutable self) {
+    let source: @[u8] = "appdepa.omgd.omga.omgc.omg";
+    self.compiler.parser.sources.package_count = 2;
+    self.compiler.parser.sources.packages[0].name.end = 3;
+    self.compiler.parser.sources.packages[1].name.start = 3;
+    self.compiler.parser.sources.packages[1].name.end = 6;
+    self.compiler.parser.sources.unit_count = 3;
+    self.unit(0, 0, 6);
+    self.unit(1, 0, 11);
+    self.unit(2, 1, 16);
+    assert self.compiler.parser.sources.valid(source) == 1;
+    let a: OmegaRelativeSpan = self.compiler.parser.sources.units[2].path;
+    let d: OmegaRelativeSpan = self.compiler.parser.sources.units[1].path;
+    let c: OmegaRelativeSpan = a;
+    c.start = 21;
+    c.end = 26;
+    assert self.compiler.package_file(source, 0, a) == 0;
+
+    // a.omg and d.omg collide modulo three. Neither is demanded yet.
+    self.compiler.reset_demand(source);
+    assert self.compiler.package_file(source, 0, a) == 0;
+    assert self.compiler.package_file(source, 0, d) == 1;
+    assert self.compiler.package_file(source, 1, a) == 2;
+    assert self.compiler.package_file(source, 0, c) == -1;
+    assert self.compiler.parser.sources.unit_included(1) == 0;
+
+    // Temporarily hiding the final row must also hide its binding.
+    self.compiler.parser.sources.unit_count = 2;
+    assert self.compiler.package_file(source, 1, a) == -1;
+    self.compiler.parser.sources.unit_count = 3;
+    self.compiler.parser.sources.demand_active = 0;
+    self.unit(2, 0, 16);
+    self.compiler.reset_demand(source);
+    assert self.compiler.package_file(source, 0, a) == -2;
+    assert self.compiler.package_file(source, 1, a) == -1;
+
+    self.compiler.parser.sources.single(0);
+    self.compiler.reset_demand(source);
+    assert self.compiler.package_file(source, 0, self.compiler.parser.sources.units[0].path) == 0;
+    assert self.compiler.package_file(source, 0, a) == -1;
+    self.console.exit_process(42);
+}

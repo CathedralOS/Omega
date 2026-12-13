@@ -2,20 +2,39 @@
 // Follow explicit `use` edges from the active Build file or from all files of
 // the subject package (plus Build-selected providers and reach-ceiling sites),
 // skipping unreferenced files in dependency packages.
-machine OmegaScalarCompiler::reset_demand(@mutable self) {
+machine OmegaScalarCompiler::reset_demand(@mutable self, source: @[u8]) {
     self.parser.sources.demand_active = 1;
     self.construction.demand_head = 0;
     self.construction.demand_tail = 0;
+    self.construction.file_count = 0;
     transition true { true -> clear(0) }
     machine clear(index: i32) {
         transition index < self.parser.sources.unit_count {
             true -> zero(index)
-            _ -> return
+            _ -> link(index)
         }
     }
     machine zero(index: i32) {
         self.parser.sources.unit_demanded[index] = 0;
+        self.construction.file_heads[index] = 0;
         transition true { true -> clear(index + 1) }
+    }
+    // Insert backwards so candidates retain source order. Include every
+    // unit, even before it is demanded: duplicate paths must stay ambiguous.
+    machine link(remaining: i32) {
+        transition remaining > 0 {
+            true -> add(remaining - 1, self.parser.sources.units[remaining - 1])
+            _ -> ready()
+        }
+    }
+    machine add(index: i32, unit: OmegaSourceUnit) {
+        let bucket: i32 = omega_file_bucket(source, unit.package, unit.path, self.parser.sources.unit_count);
+        self.construction.file_links[index] = self.construction.file_heads[bucket];
+        self.construction.file_heads[bucket] = index + 1;
+        transition true { true -> link(index) }
+    }
+    machine ready() {
+        self.construction.file_count = self.parser.sources.unit_count;
     }
 }
 
@@ -144,7 +163,7 @@ machine OmegaScalarCompiler::expand_demanded_units(@mutable self, source: @[u8],
 // A Build activation demands only its own Build unit and the Product units
 // reached through its explicit `use` edges.
 machine OmegaScalarCompiler::discover_build_demand(@mutable self, source: @[u8], config: i32) {
-    self.reset_demand();
+    self.reset_demand(source);
     self.enqueue_demanded_unit(config, config + 1);
     self.expand_demanded_units(source, config);
     self.parser.reset_syntax();
@@ -156,7 +175,7 @@ machine OmegaScalarCompiler::discover_build_demand(@mutable self, source: @[u8],
 machine OmegaScalarCompiler::discover_product_demand(@mutable self, source: @[u8]) {
     let count: i32 = self.parser.sources.unit_count;
     let subject: i32 = self.parser.sources.units[self.entry_unit].package;
-    self.reset_demand();
+    self.reset_demand(source);
     transition true { true -> subject_unit(0, count, subject) }
     machine subject_unit(index: i32, count: i32, subject: i32) {
         transition index < count {
