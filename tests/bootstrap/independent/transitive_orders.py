@@ -12915,6 +12915,174 @@ machine main() -> u8 {
     )
 
 
+def slice_local_floor_i64_min_add_diff_pair_and_result_sum_eq_cases():
+    from compiler_cases import application_packet
+
+    pos_src = rb"""
+machine local_floor_head(keys: @mutable [u32], count: u64) -> u32 {
+    let limit: u64 = match count <= keys.length {
+        true -> count,
+        false -> keys.length
+    };
+    transition limit <= 1u64 {
+        true -> 0u32,
+        false -> keys[0u64]
+    }
+}
+machine param_floor_head(keys: @[u32], limit: u64) -> u32
+    requires limit <= keys.length
+{
+    transition limit <= 1u64 {
+        true -> 0u32,
+        false -> keys[0u64]
+    }
+}
+machine safe_add_nonpos(left: i64, right: i64) -> i64 {
+    let min_i64: i64 = -9223372036854775807i64 - 1i64;
+    match right > 0i64 {
+        true -> 0i64,
+        false -> match left >= min_i64 - right {
+            true -> left + right,
+            false -> 0i64
+        }
+    }
+}
+machine merge_steps(a: @[u8], d_idx: u64, d_len: u64, b: @[u8], r_idx: u64, r_len: u64) -> u64
+    requires d_idx <= d_len && d_len <= a.length && d_len <= 64u64
+    requires r_idx <= r_len && r_len <= b.length && r_len <= 64u64
+    terminates by d_len - d_idx + (r_len - r_idx)
+{
+    transition d_idx < d_len && r_idx < r_len {
+        true -> match a[d_idx] == b[r_idx] {
+            true -> merge_steps(a, d_idx + 1u64, d_len, b, r_idx + 1u64, r_len),
+            false -> match a[d_idx] < b[r_idx] {
+                true -> merge_steps(a, d_idx + 1u64, d_len, b, r_idx, r_len),
+                false -> merge_steps(a, d_idx, d_len, b, r_idx + 1u64, r_len)
+            }
+        },
+        false -> (d_len - d_idx) + (r_len - r_idx)
+    }
+}
+machine append_step(dst: @mutable [u64], add: @[u64], base: u64, idx: u64) -> u64
+    requires base <= dst.length && add.length <= dst.length - base && idx <= add.length
+    ensures result == base + add.length
+    terminates by add.length - idx
+{
+    match idx >= add.length {
+        true -> base + add.length,
+        false -> {
+            dst[base + idx] = add[idx];
+            append_step(dst, add, base, idx + 1u64)
+        }
+    }
+}
+machine append_wrap(dst: @mutable [u64], base: u64, add: @[u64]) -> u64
+    requires base <= dst.length && add.length <= dst.length - base
+    ensures result == base + add.length
+{
+    append_step(dst, add, base, 0u64)
+}
+machine main() -> u8 {
+    mutable keys: [u32; 3];
+    keys[0u64] = 17u32;
+    let h1: u32 = local_floor_head(@mutable keys[..], 5u64);
+    let h2: u32 = param_floor_head(@keys[..], 2u64);
+    let min_i64: i64 = -9223372036854775807i64 - 1i64;
+    let s1: i64 = safe_add_nonpos(min_i64, 0i64);
+    let rem: u64 = merge_steps("ace", 0u64, 3u64, "bcde", 0u64, 4u64);
+    mutable dst: [u64; 5];
+    let add: [u64; 2] = [10u64, 20u64];
+    let n: u64 = append_wrap(@mutable dst[..], 2u64, @add[..]);
+    match h1 == 17u32 && h2 == 17u32 && s1 == min_i64 && rem == 0u64 && n == 4u64 && dst[2u64] == 10u64 && dst[3u64] == 20u64 {
+        true -> 42u8,
+        false -> 7u8
+    }
+}
+"""
+
+    def neg_case(name, src, status, needle):
+        pkt = application_packet(src.decode())
+        return (name, pkt, (status, 7 + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "slice-local-floor-sibling-arm-refused",
+            rb"machine f(keys: @[u32], flag: bool) -> u32 {" + b"\n"
+            + rb"    match flag { true -> { let lim: u64 = keys.length; transition lim > 1u64 { true -> 1u32, false -> 0u32 } }, false -> keys[0u64] }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"keys[0u64]",
+        ),
+        neg_case(
+            "slice-local-floor-mutated-local-refused",
+            rb"machine f(keys: @[u32]) -> u32 {" + b"\n"
+            + rb"    mutable lim: u64 = 0u64;" + b"\n"
+            + rb"    lim = 5u64;" + b"\n"
+            + rb"    transition lim > 1u64 { true -> keys[0u64], false -> 0u32 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"keys[0u64]",
+        ),
+        neg_case(
+            "i64-min-add-positive-right-refused",
+            rb"machine f(left: i64, right: i64) -> i64 {" + b"\n"
+            + rb"    let m: i64 = -9223372036854775807i64 - 1i64;" + b"\n"
+            + rb"    match right > 1i64 { true -> 0i64, false -> match left >= m - right { true -> left + right, false -> 0i64 } }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"- right {",
+        ),
+        neg_case(
+            "diff-pair-rank-no-upper-bound-refused",
+            rb"machine f(a: u64, b: u64, c: u64, d: u64) -> u64" + b"\n"
+            + rb"    requires a <= b && c <= d" + b"\n"
+            + rb"    terminates by b - a + (d - c)" + b"\n"
+            + rb"{ match a < b { true -> f(a + 1u64, b, c, d), false -> 0u64 } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            1,
+            b"machine f(",
+        ),
+        neg_case(
+            "diff-pair-rank-no-progress-refused",
+            rb"machine f(a: u64, b: u64, c: u64, d: u64) -> u64" + b"\n"
+            + rb"    requires a <= b && b <= 64u64 && c <= d && d <= 64u64" + b"\n"
+            + rb"    terminates by b - a + (d - c)" + b"\n"
+            + rb"{ match a < b { true -> f(a, b, c, d), false -> 0u64 } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"f(a, b, c, d)",
+        ),
+        neg_case(
+            "result-sum-eq-wrong-param-refused",
+            rb"machine f(a: u64, b: u64, s: @[u64]) -> u64" + b"\n"
+            + rb"    requires a <= 100u64 && b <= 100u64 && s.length <= 100u64" + b"\n"
+            + rb"    ensures result == a + s.length" + b"\n"
+            + rb"{ b + s.length }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures result == a + s.length",
+        ),
+        neg_case(
+            "result-sum-eq-wrong-arm-refused",
+            rb"machine f(a: u64, s: @[u64], flag: bool) -> u64" + b"\n"
+            + rb"    requires a <= 100u64 && s.length <= 100u64" + b"\n"
+            + rb"    ensures result == a + s.length" + b"\n"
+            + rb"{ match flag { true -> a + s.length, false -> a } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures result == a + s.length",
+        ),
+    ]
+
+    return (
+        [("slice-local-floor-i64-min-add-diff-pair-and-result-sum-eq", application_packet(pos_src.decode()), 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -13164,6 +13332,9 @@ if __name__ == "__main__":
     fs_pr82_pos, fs_pr82_neg = full_subrange_reborrow_case_match_joined_lower_and_i64_min_cases()
     programs.extend(fs_pr82_pos)
     refusals.extend(fs_pr82_neg)
+    sl_pr83_pos, sl_pr83_neg = slice_local_floor_i64_min_add_diff_pair_and_result_sum_eq_cases()
+    programs.extend(sl_pr83_pos)
+    refusals.extend(sl_pr83_neg)
     run_cases(__doc__, programs, refusals)
 
 
