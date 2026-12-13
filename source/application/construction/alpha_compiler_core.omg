@@ -32,26 +32,32 @@ public const OWNED: u8 = 0;
 public const SHARED: u8 = 1;
 public const EXCLUSIVE: u8 = 2;
 
-public const EXPR_BOOL: u64 = 1;
 public const EXPR_EXCLUSIVE: u64 = 2;
 public const EXPR_RECORD: u64 = 3;
 public const EXPR_EXCLUSIVE_RECORD: u64 = 4;
 public const EXPR_IMPLICIT_RECORD: u64 = 5;
 public const EXPR_CALL: u64 = 6;
-public const EXPR_NONBYTE: u64 = 7;
-// Only a literal zero can be negated directly in a byte context.
-// A second negation is an operation on a value, not a signed literal.
-public const EXPR_LITERAL_ZERO: u64 = 8;
-public const EXPR_REQUIRES_WIDE: u64 = 9;
-// Untyped integers can still take their width from the destination.
-public const EXPR_INTEGER: u64 = 10;
-// A declared byte cannot fill a wider slot without an explicit cast.
-public const EXPR_BYTE: u64 = 11;
+// Keep the literal boundary until a preceding minus has been reduced.
+// A typed constant also keeps its exact type when it cannot fit a byte.
+const EXPR_LITERAL_ZERO: u64 = 7;
+const EXPR_I32_BOUNDARY: u64 = 8;
+const EXPR_U64_ONLY: u64 = 9;
+public const LARGE_I32: u64 = 10;
+public const LARGE_U32: u64 = 11;
+public const LARGE_U64: u64 = 12;
 
-// Named scalar slots occupy eight bytes. Retain their type for byte uses and Boolean casts.
-public const BYTE_SLOT: u64 = 5;
-public const NONBYTE_SLOT: u64 = 6;
-public const BOOL_SLOT: u64 = 7;
+// Parameter shapes below MAX_DATAS identify records. MAX_DATAS denotes
+// an unclassified scalar. Integer constraints precede the concrete types
+// so merging compatible observations retains the more specific one.
+const EXPR_INTEGER: u64 = 17;
+const WIDE_INTEGER: u64 = 18;
+const UNSIGNED_WIDE: u64 = 19;
+// Use the same concrete tags for slots, expressions, parameters and results.
+public const SCALAR_U8: u64 = 20;
+public const SCALAR_I32: u64 = 21;
+public const SCALAR_U32: u64 = 22;
+public const SCALAR_U64: u64 = 23;
+public const SCALAR_BOOL: u64 = 24;
 
 // Token kinds.
 public const TK_EOF: u64 = 0;
@@ -1056,21 +1062,33 @@ machine lex_int(
 public machine integer_kind(
     value: u64
 ) -> u64 {
-    // Normalize Alpha's signed remainder before comparing with the word.
+    // Alpha compares signed words. Rule out a high limb before
+    // comparing the low limb with the positive i32 and u8 limits.
     transition {
         value == 0 -> EXPR_LITERAL_ZERO,
-        value == (value % 256 + 256) % 256 -> EXPR_INTEGER,
-        _ -> EXPR_REQUIRES_WIDE
+        value != normalized_limb(value) -> EXPR_U64_ONLY,
+        value > 2147483648 -> UNSIGNED_WIDE,
+        value == 2147483648 -> EXPR_I32_BOUNDARY,
+        value > 255 -> WIDE_INTEGER,
+        _ -> EXPR_INTEGER
     }
 }
 
-machine negated_kind(
-    kind: u64
-) -> u64 {
-    transition kind == EXPR_LITERAL_ZERO {
+machine negate_operand(
+    st: @mutable CompilerState
+) {
+    let kind: u64 = st.last_expr_kind;
+    // A direct -0 remains polymorphic. Only the magnitude of the
+    // signed minimum can exceed i32::MAX under a single minus.
+    match kind != EXPR_I32_BOUNDARY {
+        true -> check_scalar_value(st, SCALAR_I32),
+        _ -> {}
+    };
+    let result: u64 = match kind == EXPR_LITERAL_ZERO {
         true -> EXPR_INTEGER,
-        _ -> EXPR_REQUIRES_WIDE
-    }
+        _ -> LARGE_I32
+    };
+    st.last_expr_kind = result;
 }
 
 machine lex_str(
@@ -1797,13 +1815,36 @@ public machine check_arity(
     }
 }
 
-// Shapes below MAX_DATAS identify records. MAX_DATAS is an unclassified
-// scalar. An integer argument may fit either integer class. The other
-// three shapes are mutually exclusive. Keep the most specific shape.
-public const INTEGER_ARGUMENT: u64 = 17;
-public const BYTE_PARAMETER: u64 = 18;
-public const WIDE_INTEGER: u64 = 19;
-public const BOOLEAN_SCALAR: u64 = 20;
+public machine scalar_shape(
+    kind: u64
+) -> u64 {
+    transition {
+        kind == EXPR_LITERAL_ZERO -> EXPR_INTEGER,
+        kind == EXPR_I32_BOUNDARY -> UNSIGNED_WIDE,
+        kind == LARGE_I32 -> SCALAR_I32,
+        kind == LARGE_U32 -> SCALAR_U32,
+        kind == LARGE_U64 || kind == EXPR_U64_ONLY -> SCALAR_U64,
+        kind >= EXPR_INTEGER && kind <= SCALAR_BOOL -> kind,
+        _ -> 0
+    }
+}
+
+machine accepts_shape(
+    required: u64,
+    supplied: u64
+) -> bool {
+    let integer: bool = supplied >= WIDE_INTEGER && supplied <= SCALAR_U64;
+    let wide: bool = supplied == UNSIGNED_WIDE || (supplied >= SCALAR_I32 && supplied <= SCALAR_U64);
+    let unsigned: bool = supplied == SCALAR_U32 || supplied == SCALAR_U64;
+    transition {
+        required == supplied -> true,
+        required == MAX_DATAS && supplied >= MAX_DATAS -> true,
+        required == EXPR_INTEGER -> integer,
+        required == WIDE_INTEGER -> wide,
+        required == UNSIGNED_WIDE -> unsigned,
+        _ -> false
+    }
+}
 
 // A call without exclusive access rules out a writable parameter. An
 // exclusive argument can also satisfy a reader. Accumulate the constraint
@@ -1818,7 +1859,7 @@ public machine constrain_parameter(
     access: u8,
     shape: u64
 ) {
-    transition machine_index < MAX_MACHINES && position < MAX_VARS && shape <= BOOLEAN_SCALAR && access <= EXCLUSIVE {
+    transition machine_index < MAX_MACHINES && position < MAX_VARS && shape <= SCALAR_BOOL && access <= EXCLUSIVE {
         true -> constrain(compiler, machine_index, position, access, shape),
         _ -> set_err(compiler, ERR_CAPACITY)
     }
@@ -1830,21 +1871,19 @@ public machine constrain_parameter(
         access: u8,
         shape: u64
     )
-        requires machine_index < MAX_MACHINES, position < MAX_VARS, shape <= BOOLEAN_SCALAR, access <= EXCLUSIVE
+        requires machine_index < MAX_MACHINES, position < MAX_VARS, shape <= SCALAR_BOOL, access <= EXCLUSIVE
     {
         let slot: u64 = machine_index * MAX_VARS + position;
         let packed: u64 = compiler.m_param[slot] as u64;
         let previous_tag: u64 = packed / 4;
         let prior: u64 = packed % 4;
         let tag: u64 = shape + 1;
-        let any_scalar: u64 = MAX_DATAS + 1;
-        let integer: u64 = INTEGER_ARGUMENT + 1;
-        let different: bool = previous_tag != 0 && previous_tag != tag;
+        let previous: u64 = match previous_tag > 0 {
+            true -> previous_tag - 1,
+            _ -> shape
+        };
         transition {
-            different && (previous_tag < any_scalar || tag < any_scalar) -> set_err(compiler, ERR_TYPING),
-            different && previous_tag > integer && tag > integer -> set_err(compiler, ERR_TYPING),
-            previous_tag == integer && tag == BOOLEAN_SCALAR + 1 -> set_err(compiler, ERR_TYPING),
-            tag == integer && previous_tag == BOOLEAN_SCALAR + 1 -> set_err(compiler, ERR_TYPING),
+            !accepts_shape(previous, shape) && !accepts_shape(shape, previous) -> set_err(compiler, ERR_TYPING),
             prior != 0 && access != 0 && prior != access as u64 -> set_err(compiler, ERR_CHECKING),
             _ -> {
                 // Retain each restriction independently across later calls.
@@ -2258,27 +2297,27 @@ machine parse_array_type(
     res
 }
 
+machine scalar_type(
+    st: @CompilerState
+) -> u64 {
+    transition {
+        tok_is2(st, 117, 56) -> SCALAR_U8,
+        tok_is3(st, 105, 51, 50) -> SCALAR_I32,
+        tok_is3(st, 117, 51, 50) -> SCALAR_U32,
+        tok_is3(st, 117, 54, 52) -> SCALAR_U64,
+        tok_is4(st, 98, 111, 111, 108) -> SCALAR_BOOL,
+        _ -> 0
+    }
+}
+
 machine parse_named_type(
     st: @mutable CompilerState
 ) -> u64 {
-    let is_byte: bool = tok_is2(st, 117, 56);
-    let boolean: bool = tok_is4(st, 98, 111, 111, 108);
-    let is_scalar: bool = is_byte || boolean || tok_is3(st, 117, 51, 50) || tok_is3(st, 105, 51, 50) || tok_is3(st, 117, 54, 52);
+    let slot: u64 = scalar_type(st);
     mutable res: u64 = 8;
-    match is_scalar {
+    match slot != 0 && slot <= SCALAR_BOOL {
         true -> {
-            match is_byte {
-                true -> {
-                    res = BYTE_SLOT * 1000000 + 8;
-                },
-                _ -> {
-                    let slot: u64 = match boolean {
-                        true -> BOOL_SLOT,
-                        _ -> NONBYTE_SLOT
-                    };
-                    res = slot * 1000000 + 8;
-                }
-            };
+            res = slot * 1000000 + 8;
             next_tok(st);
         },
         _ -> {
@@ -2575,7 +2614,7 @@ machine apply_top_op_ok(
     // the input of ! must be Boolean before their result replaces them.
     match k == OPK_NOT || k == OPK_AND || k == OPK_OR {
         true -> {
-            check_scalar_value(st, BOOL_SLOT);
+            check_scalar_value(st, SCALAR_BOOL);
         },
         _ -> {}
     };
@@ -2587,20 +2626,16 @@ machine apply_top_op_ok(
             patch_here(st, p1);
             emit_imm(st, 0, 1);
             patch_here(st, p2);
-            st.last_expr_kind = EXPR_BOOL;
+            st.last_expr_kind = SCALAR_BOOL;
         },
         _ -> {}
     };
     match k == OPK_NEG {
         true -> {
-            match st.last_expr_kind == EXPR_BYTE || st.last_expr_kind == EXPR_BOOL {
-                true -> set_err(st, ERR_TYPING),
-                _ -> {}
-            };
+            negate_operand(st);
             emit_imm(st, 1, 0);
             emit_rr(st, OP_SUB, 1, 0);
             emit_rr(st, OP_MOV, 0, 1);
-            st.last_expr_kind = negated_kind(st.last_expr_kind);
         },
         _ -> {}
     };
@@ -2613,7 +2648,7 @@ machine apply_top_op_ok(
             patch_here(st, p2);
             emit_imm(st, 0, 0);
             patch_here(st, pend);
-            st.last_expr_kind = EXPR_BOOL;
+            st.last_expr_kind = SCALAR_BOOL;
         },
         _ -> {}
     };
@@ -2626,7 +2661,7 @@ machine apply_top_op_ok(
             patch_here(st, p2);
             emit_imm(st, 0, 1);
             patch_here(st, pend);
-            st.last_expr_kind = EXPR_BOOL;
+            st.last_expr_kind = SCALAR_BOOL;
         },
         _ -> {}
     };
@@ -2691,7 +2726,7 @@ machine apply_binop(
             patch_here(st, p1);
             emit_imm(st, 0, 1);
             patch_here(st, p2);
-            st.last_expr_kind = EXPR_BOOL;
+            st.last_expr_kind = SCALAR_BOOL;
         },
         _ -> {}
     };
@@ -2703,7 +2738,7 @@ machine apply_binop(
             patch_here(st, p1);
             emit_imm(st, 0, 0);
             patch_here(st, p2);
-            st.last_expr_kind = EXPR_BOOL;
+            st.last_expr_kind = SCALAR_BOOL;
         },
         _ -> {}
     };
@@ -2715,7 +2750,7 @@ machine apply_binop(
             patch_here(st, p1);
             emit_imm(st, 0, 1);
             patch_here(st, p2);
-            st.last_expr_kind = EXPR_BOOL;
+            st.last_expr_kind = SCALAR_BOOL;
         },
         _ -> {}
     };
@@ -2727,7 +2762,7 @@ machine apply_binop(
             patch_here(st, p1);
             emit_imm(st, 0, 1);
             patch_here(st, p2);
-            st.last_expr_kind = EXPR_BOOL;
+            st.last_expr_kind = SCALAR_BOOL;
         },
         _ -> {}
     };
@@ -2739,7 +2774,7 @@ machine apply_binop(
             patch_here(st, p1);
             emit_imm(st, 0, 0);
             patch_here(st, p2);
-            st.last_expr_kind = EXPR_BOOL;
+            st.last_expr_kind = SCALAR_BOOL;
         },
         _ -> {}
     };
@@ -2751,7 +2786,7 @@ machine apply_binop(
             patch_here(st, p1);
             emit_imm(st, 0, 0);
             patch_here(st, p2);
-            st.last_expr_kind = EXPR_BOOL;
+            st.last_expr_kind = SCALAR_BOOL;
         },
         _ -> {}
     };
@@ -2792,19 +2827,10 @@ public machine reduce_ops(
 // A use can precede the signature. A cast needs a value and an integer
 // pattern needs an integer. Keep those requirements separate from the
 // narrower result constraints of typed bindings and parameters.
-public const BYTE_RESULT: u8 = 1;
-public const BOOL_RESULT: u8 = 2;
-public const OTHER_RESULT: u8 = 3;
+const OTHER_RESULT: u8 = 3;
 public const UNIT_RESULT: u8 = 4;
 const VALUE_RESULT: u8 = 5;
-public const WIDE_RESULT: u8 = 6;
 const INTEGER_RESULT: u8 = 7;
-
-machine incompatible_byte(
-    kind: u64
-) -> bool {
-    kind == EXPR_BOOL || kind == EXPR_NONBYTE || kind == EXPR_REQUIRES_WIDE
-}
 
 // A call may precede its signature. Other known operands can be
 // checked immediately. Zero still denotes an unclassified expression.
@@ -2813,16 +2839,15 @@ public machine check_scalar_value(
     slot: u64
 ) {
     let kind: u64 = st.last_expr_kind;
+    let shape: u64 = scalar_shape(kind);
     transition {
-        slot != BYTE_SLOT && slot != BOOL_SLOT && slot != NONBYTE_SLOT -> {},
+        slot < SCALAR_U8 || slot > SCALAR_BOOL -> {},
         kind == EXPR_CALL -> {
             let callee: u64 = st.last_callee;
-            let required: u8 = slot_result(slot);
-            constrain_result(st, callee, required);
+            constrain_result(st, callee, slot_result(slot));
         },
-        slot == BYTE_SLOT && incompatible_byte(kind) -> set_err(st, ERR_TYPING),
-        slot == NONBYTE_SLOT && (kind == EXPR_BOOL || kind == EXPR_BYTE) -> set_err(st, ERR_TYPING),
-        slot == BOOL_SLOT && kind != 0 && kind != EXPR_BOOL -> set_err(st, ERR_TYPING),
+        shape != 0 && !accepts_shape(shape, slot) -> set_err(st, ERR_TYPING),
+        slot == SCALAR_BOOL && kind != 0 && kind != SCALAR_BOOL -> set_err(st, ERR_TYPING),
         _ -> {}
     }
 }
@@ -2830,10 +2855,8 @@ public machine check_scalar_value(
 public machine slot_result(
     slot: u64
 ) -> u8 {
-    transition {
-        slot == BYTE_SLOT -> BYTE_RESULT,
-        slot == BOOL_SLOT -> BOOL_RESULT,
-        slot == NONBYTE_SLOT -> WIDE_RESULT,
+    transition slot >= SCALAR_U8 && slot <= SCALAR_BOOL {
+        true -> slot as u8,
         _ -> OTHER_RESULT
     }
 }
@@ -2844,7 +2867,7 @@ public machine check_integer_subject(
     let callee: u64 = st.last_callee;
     transition {
         st.last_expr_kind == EXPR_CALL -> constrain_result(st, callee, INTEGER_RESULT),
-        st.last_expr_kind == EXPR_BOOL -> set_err(st, ERR_TYPING),
+        st.last_expr_kind == SCALAR_BOOL -> set_err(st, ERR_TYPING),
         _ -> {}
     }
 }
@@ -2854,7 +2877,8 @@ machine accepts_result(
     required: u8,
     supplied: u8
 ) -> bool {
-    required == supplied || (required == VALUE_RESULT && supplied != UNIT_RESULT) || (required == INTEGER_RESULT && (supplied == BYTE_RESULT || supplied == WIDE_RESULT))
+    required == supplied || (required == VALUE_RESULT && supplied != UNIT_RESULT) || (required == INTEGER_RESULT && supplied as u64 >= SCALAR_U8
+        && supplied as u64 <= SCALAR_U64)
 }
 
 public machine constrain_result(
@@ -2941,43 +2965,43 @@ machine compile_cast_step(
             };
         },
         _ -> {
-            let is_u8: bool = tok_is2(st, 117, 56);
-            let boolean: bool = tok_is4(st, 98, 111, 111, 108);
+            let target: u64 = scalar_type(st);
+            let boolean: bool = target == SCALAR_BOOL;
             match st.last_expr_kind == EXPR_CALL {
                 true -> {
                     let callee: u64 = st.last_callee;
                     let required: u8 = match boolean {
-                        true -> BOOL_RESULT,
+                        true -> SCALAR_BOOL as u8,
                         _ -> VALUE_RESULT
                     };
                     constrain_result(st, callee, required);
                 },
                 _ -> {
-                    match boolean && st.last_expr_kind != EXPR_BOOL {
+                    match boolean && st.last_expr_kind != SCALAR_BOOL {
                         true -> set_err(st, ERR_TYPING),
                         _ -> {}
                     };
                 }
             };
             next_tok(st);
-            match is_u8 {
+            match target == SCALAR_U8 {
                 true -> {
-                    match st.last_expr_kind == EXPR_REQUIRES_WIDE {
+                    let kind: u64 = st.last_expr_kind;
+                    match kind == WIDE_INTEGER || kind == UNSIGNED_WIDE || kind == EXPR_I32_BOUNDARY || kind == EXPR_U64_ONLY || kind == LARGE_I32
+                            || kind == LARGE_U32 || kind == LARGE_U64 {
                         true -> set_err(st, ERR_TYPING),
                         _ -> {}
                     };
                     emit_imm(st, 1, 256);
                     emit_rr(st, OP_MOD, 0, 1);
-                    st.last_expr_kind = EXPR_BYTE;
                 },
-                _ -> {
-                    let result: u64 = match boolean {
-                        true -> EXPR_BOOL,
-                        _ -> EXPR_NONBYTE
-                    };
-                    st.last_expr_kind = result;
-                }
+                _ -> {}
             };
+            let result: u64 = match target == 0 {
+                true -> WIDE_INTEGER,
+                _ -> target
+            };
+            st.last_expr_kind = result;
         }
     };
 }

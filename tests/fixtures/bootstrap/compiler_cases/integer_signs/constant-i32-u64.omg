@@ -1,0 +1,6 @@
+const TOP: u64 = 256;
+
+machine main() -> u8 {
+    let n: i32 = TOP;
+    42
+}

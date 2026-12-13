@@ -701,7 +701,7 @@ machine expr_lit_bool(
     terminates by 24 * fuel + 12
 {
     |acor|::emit_imm(st, 0, val);
-    st.last_expr_kind = |acor|::EXPR_BOOL;
+    st.last_expr_kind = |acor|::SCALAR_BOOL;
     |acor|::next_tok(st);
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
@@ -870,10 +870,8 @@ machine operand_exclusive(
 machine scalar_read_kind(
     slot: u64
 ) -> u64 {
-    transition {
-        slot == |acor|::BYTE_SLOT -> |acor|::EXPR_BYTE,
-        slot == |acor|::BOOL_SLOT -> |acor|::EXPR_BOOL,
-        slot == |acor|::NONBYTE_SLOT -> |acor|::EXPR_NONBYTE,
+    transition slot >= |acor|::SCALAR_U8 && slot <= |acor|::SCALAR_BOOL {
+        true -> slot,
         _ -> 0
     }
 }
@@ -1180,7 +1178,7 @@ machine expr_push_binop(
     // Check the reduced left operand before parsing the right one.
     match bop == |acor|::OPK_AND || bop == |acor|::OPK_OR {
         true -> {
-            |acor|::check_scalar_value(st, |acor|::BOOL_SLOT);
+            |acor|::check_scalar_value(st, |acor|::SCALAR_BOOL);
             let branch: u8 = match bop == |acor|::OPK_AND {
                 true -> |acor|::OP_JZ,
                 _ -> |acor|::OP_JNZ
@@ -1463,11 +1461,9 @@ machine argument_shape(
     kind: u64,
     record: u64
 ) -> u64 {
-    transition {
-        kind == |acor|::EXPR_BOOL -> |acor|::BOOLEAN_SCALAR,
-        kind == |acor|::EXPR_BYTE -> |acor|::BYTE_PARAMETER,
-        kind == |acor|::EXPR_NONBYTE || kind == |acor|::EXPR_REQUIRES_WIDE -> |acor|::WIDE_INTEGER,
-        kind == |acor|::EXPR_INTEGER || kind == |acor|::EXPR_LITERAL_ZERO -> |acor|::INTEGER_ARGUMENT,
+    let shape: u64 = |acor|::scalar_shape(kind);
+    transition shape != 0 {
+        true -> shape,
         _ -> record
     }
 }
@@ -1991,14 +1987,14 @@ machine compile_arm_test(
 ) -> u64 {
     match kind == BOOL_ARM {
         true -> {
-            |acor|::check_scalar_value(st, |acor|::BOOL_SLOT);
+            |acor|::check_scalar_value(st, |acor|::SCALAR_BOOL);
         },
         _ -> {}
     };
     transition {
         kind == GUARD_ARM -> {
             compile_expr(st);
-            |acor|::check_scalar_value(st, |acor|::BOOL_SLOT);
+            |acor|::check_scalar_value(st, |acor|::SCALAR_BOOL);
             |acor|::emit_jcc(st, |acor|::OP_JZ, 0, 0)
         },
         kind == INT_ARM && st.tok_kind == |acor|::TK_INT -> {
@@ -2702,10 +2698,8 @@ machine parse_const_decl(
     let l: u64 = st.tok_len;
     |acor|::expect(st, |acor|::TK_IDENT);
     |acor|::expect(st, |acor|::TK_COLON);
-    let signed: bool = |acor|::tok_is3(st, 105, 51, 50);
-    let narrow: bool = signed || |acor|::tok_is3(st, 117, 51, 50);
     let kind: u64 = |acor|::parse_type_and_size(st) / 1000000;
-    let boolean: bool = kind == |acor|::BOOL_SLOT;
+    let boolean: bool = kind == |acor|::SCALAR_BOOL;
     |acor|::expect(st, |acor|::TK_EQ);
     let negative: bool = st.tok_kind == |acor|::TK_MINUS;
     match negative {
@@ -2719,12 +2713,12 @@ machine parse_const_decl(
     |acor|::next_tok(st);
     |acor|::expect(st, |acor|::TK_SEMI);
     transition {
-        !boolean && kind != |acor|::BYTE_SLOT && kind != |acor|::NONBYTE_SLOT -> |acor|::set_err(st, |acor|::ERR_UNSUPPORTED),
+        scalar_read_kind(kind) == 0 -> |acor|::set_err(st, |acor|::ERR_UNSUPPORTED),
         !logical && !integer -> |acor|::set_err(st, |acor|::ERR_PARSING),
         logical != boolean || (logical && negative) -> |acor|::set_err(st, |acor|::ERR_TYPING),
-        truth -> |acor|::add_const(st, s, l, 1, |acor|::EXPR_BOOL as u8),
-        logical -> |acor|::add_const(st, s, l, 0, |acor|::EXPR_BOOL as u8),
-        _ -> add_integer_const(st, s, l, kind, signed, narrow, negative, magnitude)
+        truth -> |acor|::add_const(st, s, l, 1, |acor|::SCALAR_BOOL as u8),
+        logical -> |acor|::add_const(st, s, l, 0, |acor|::SCALAR_BOOL as u8),
+        _ -> add_integer_const(st, s, l, kind, negative, magnitude)
     }
 }
 
@@ -2735,26 +2729,25 @@ machine add_integer_const(
     s: u64,
     l: u64,
     kind: u64,
-    signed: bool,
-    narrow: bool,
     negative: bool,
     magnitude: u64
 ) {
-    let byte: bool = kind == |acor|::BYTE_SLOT;
-    let range: u64 = |acor|::integer_kind(magnitude);
+    let signed: bool = kind == |acor|::SCALAR_I32;
+    let narrow: bool = signed || kind == |acor|::SCALAR_U32;
     transition {
         negative && !signed && magnitude != 0 -> |acor|::set_err(st, |acor|::ERR_TYPING),
         narrow && magnitude != |acor|::normalized_limb(magnitude) -> |acor|::set_err(st, |acor|::ERR_TYPING),
         signed && (magnitude > 2147483648 || (!negative && magnitude == 2147483648)) -> |acor|::set_err(st, |acor|::ERR_TYPING),
-        byte && range == |acor|::EXPR_REQUIRES_WIDE -> |acor|::set_err(st, |acor|::ERR_TYPING),
         negative && magnitude != 0 -> {
             let zero: u64 = 0;
             let value: u64 = ((zero as + |numeric_policy|::Wrapping) - magnitude) as - |numeric_policy|::Wrapping;
-            |acor|::add_const(st, s, l, value, |acor|::EXPR_REQUIRES_WIDE as u8);
+            |acor|::add_const(st, s, l, value, |acor|::LARGE_I32 as u8);
         },
-        range == |acor|::EXPR_REQUIRES_WIDE -> |acor|::add_const(st, s, l, magnitude, |acor|::EXPR_REQUIRES_WIDE as u8),
-        !byte -> |acor|::add_const(st, s, l, magnitude, |acor|::EXPR_NONBYTE as u8),
-        _ -> |acor|::add_const(st, s, l, magnitude, |acor|::EXPR_BYTE as u8)
+        magnitude == (magnitude % 256 + 256) % 256 && kind <= |acor|::SCALAR_U64 -> |acor|::add_const(st, s, l, magnitude, kind as u8),
+        kind == |acor|::SCALAR_I32 -> |acor|::add_const(st, s, l, magnitude, |acor|::LARGE_I32 as u8),
+        kind == |acor|::SCALAR_U32 -> |acor|::add_const(st, s, l, magnitude, |acor|::LARGE_U32 as u8),
+        kind == |acor|::SCALAR_U64 -> |acor|::add_const(st, s, l, magnitude, |acor|::LARGE_U64 as u8),
+        _ -> |acor|::set_err(st, |acor|::ERR_TYPING)
     }
 }
 
@@ -3040,18 +3033,6 @@ machine set_machine_defined_ok(
     st.m_defined[idx] = 1;
 }
 
-machine parameter_shape(
-    kind: u64,
-    record: u64
-) -> u64 {
-    transition {
-        kind == |acor|::BOOL_SLOT -> |acor|::BOOLEAN_SCALAR,
-        kind == |acor|::BYTE_SLOT -> |acor|::BYTE_PARAMETER,
-        kind == |acor|::NONBYTE_SLOT -> |acor|::WIDE_INTEGER,
-        _ -> record
-    }
-}
-
 machine parse_params(
     st: @mutable |acor|::CompilerState,
     count: u64,
@@ -3090,7 +3071,7 @@ machine parse_param_one(
         true -> |acor|::EXCLUSIVE,
         _ -> 0
     };
-    let shape: u64 = parameter_shape(kind, record);
+    let shape: u64 = argument_shape(scalar_read_kind(kind), record);
     // By-value record parameters need a copy, not a borrowed address.
     match kind == 2 {
         true -> |acor|::set_err(st, |acor|::ERR_UNSUPPORTED),
@@ -3240,10 +3221,8 @@ machine check_argument_result(
         true -> {
             // Both declarations are available by the time calls are patched.
             let tag: u64 = st.m_param[slot] as u64 / 4;
-            transition {
-                tag == |acor|::BYTE_PARAMETER + 1 -> |acor|::constrain_result(st, callee, |acor|::BYTE_RESULT),
-                tag == |acor|::BOOLEAN_SCALAR + 1 -> |acor|::constrain_result(st, callee, |acor|::BOOL_RESULT),
-                tag == |acor|::WIDE_INTEGER + 1 -> |acor|::constrain_result(st, callee, |acor|::WIDE_RESULT),
+            transition tag >= |acor|::SCALAR_U8 + 1 && tag <= |acor|::SCALAR_BOOL + 1 {
+                true -> |acor|::constrain_result(st, callee, |acor|::slot_result(tag - 1)),
                 _ -> {}
             }
         },
