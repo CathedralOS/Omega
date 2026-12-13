@@ -37,10 +37,13 @@ uses 98,304 frames to reach the last available slot below the call-depth
 limit. With input byte zero it prints `*`. Byte one requires another slot
 and must exit 3 with empty output.
 
-The [collector fixture](../../../tests/bootstrap/independent/fixtures/stack_roots.gamma)
-fills the nursery as the two children of a pair reach the top of the stack.
-It forces a collection and overwrites the nursery before reading all four
-values. Both pair policies must print `*` with empty input.
+The pair constructor keeps both tagged slots on the stack until it has room
+for a complete pair. After collection it reloads the nursery position and
+copies both updated slots into the new pair. The [collector fixture](../../../tests/bootstrap/independent/fixtures/stack_roots.gamma)
+fills the nursery as the two children reach the top of the stack. It forces
+a collection and overwrites the nursery before checking each of the four
+values in its original position. Both pair policies must print `*` with
+empty input.
 
 Local reads and writes copy a value and its tag together between the frame
 and the operand stack. The [frame test](../../../tests/bootstrap/independent/fixtures/frame_slots.gamma)

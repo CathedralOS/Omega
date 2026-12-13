@@ -167,7 +167,8 @@
 (def n_collect_pairs ((s Int) (top Int) (cell Int) (young_end Int) (forward_tag Int)) Int
   (let ((walk Int (n_trace_pairs s top cell))
         (compact Int (n_collect_old_pairs walk top young_end))
-        (initialized Int (i_jnz (n_start_refill (s_mark compact 48)) top 50))
+        (boundary Int (i_imm (s_mark compact 48) young_end (n_young_end)))
+        (initialized Int (i_jnz (n_start_refill boundary) top 50))
         (initial_top Int (i_mov initialized top young_end))
         (marker Int (i_imm (s_mark initial_top 50) forward_tag -1))
         (collected Int (n_evacuate_nursery marker top))
@@ -214,14 +215,33 @@
         (value Int (i_field addr 4 2839555401))) ; ldp x9, x11, [x10]
     (i_ret (i_address (i_field value 4 3019898955) 1)))) ; cbz x11, +8; bl trap
 
+; The nursery cursor advances in whole 32-byte pairs. On exhaustion both
+; operands must still be visible to the collector as tagged stack roots.
+; Re-enter at 55 to read the reset cursor and the relocated children.
+(def n_pair_slots ((s Int)) Int
+  (let ((cursor Int (n_load_a (s_mark (n_push_lr s) 55) 248))
+        (end Int (n_load_u32_b cursor (n_young_end)))
+        (test Int (i_field end 4 3943301439)) ; cmp x9, x10
+        (valid Int (i_address (i_field test 4 1409286217) 3)) ; b.ls +8; bl overflow
+        (space Int (i_address (i_field valid 4 1409286209) 48)) ; b.ne +8; bl collect
+        (dest Int (i_field space 4 2332623500)) ; add x12, x20, x9
+        (pop Int (i_field dest 4 3506455320)) ; sub x24, x24, #16
+        (addr Int (i_field pop 4 2333606541)) ; add x13, x20, x24
+        (left Int (i_field addr 4 2843684266)) ; ldp x10, x11, [x13, #-16]
+        (first Int (i_field left 4 2835361162)) ; stp x10, x11, [x12]
+        (right Int (i_field first 4 2839555498)) ; ldp x10, x11, [x13]
+        (second Int (i_field right 4 2835426698)) ; stp x10, x11, [x12, #16]
+        (tag Int (i_field second 4 3531604011)) ; movz x11, #1
+        (result Int (i_field tag 4 2839489961)) ; stp x9, x11, [x13, #-16]
+        (next Int (i_field result 4 2432729385))) ; add x9, x9, #32
+    (i_ret (n_pop_lr (n_store next 248)))))
+
 ; Labels 27..39 implement the primitive kinds 7..19.
 (def n_primitive_helper ((s Int) (kind Int)) Int
   (if (+ (lt kind 10) (+ (eq kind 12) (eq kind 13))) (n_binary_slots s kind)
-    (if (+ (eq kind 17) (eq kind 18)) (n_project s kind)
-      (let ((entry Int (n_push_lr s))
-            (space Int (if (eq kind 14)
-              (s_mark (i_jeq (i_imm entry 190 (n_young_end)) 248 190 48) 55) entry)))
-        (i_ret (n_pop_lr (e_primitive_body space kind)))))))
+    (if (eq kind 14) (n_pair_slots s)
+      (if (+ (eq kind 17) (eq kind 18)) (n_project s kind)
+        (i_ret (n_pop_lr (e_primitive_body (n_push_lr s) kind)))))))
 
 (def n_primitive_helpers ((s Int) (kind Int)) Int
   (if (eq kind 20) s
