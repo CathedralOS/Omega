@@ -397,47 +397,77 @@ public machine permission_less(
     }
 }
 
-machine insert_permission_step(
+machine sift_down_permissions(
     rows: @mutable [AuthorityPermissionRow],
-    pos: u64
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < rows.length
-    terminates by pos
+    requires heap_len <= rows.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition (pos == 0u64) {
+    transition (steps_remaining > 0u64 && root_index < 1073741824u64) {
         true -> {
-        },
-        false -> {
-            let prev: AuthorityPermissionRow = rows[pos - 1u64];
-            let cur: AuthorityPermissionRow = rows[pos];
-            transition (permission_less(cur, prev)) {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            transition (left_child < heap_len && left_child < rows.length) {
                 true -> {
-                    rows[pos - 1u64] = cur;
-                    rows[pos] = prev;
-                    insert_permission_step(rows, pos - 1u64)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match (right_child < heap_len && right_child < rows.length && permission_less(rows[left_child], rows[right_child])) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    transition (largest_child < heap_len && largest_child < rows.length && permission_less(rows[root_index], rows[largest_child])) {
+                        true -> {
+                            let tmp: AuthorityPermissionRow = rows[root_index];
+                            rows[root_index] = rows[largest_child];
+                            rows[largest_child] = tmp;
+                            sift_down_permissions(rows, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                }
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine sort_permissions_loop(
+machine build_permissions_heap(
     rows: @mutable [AuthorityPermissionRow],
     len: u64,
-    idx: u64
+    remaining: u64
 )
-    requires len <= rows.length && idx <= len
-    terminates by len - idx
+    requires len <= rows.length && remaining <= len
+    terminates by remaining
 {
-    transition (idx >= len) {
+    transition (remaining > 0u64) {
         true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_permissions(rows, len, node_index, len);
+            build_permissions_heap(rows, len, node_index)
         },
-        false -> {
-            insert_permission_step(rows, idx);
-            sort_permissions_loop(rows, len, idx + 1u64)
-        }
+        false -> {}
+    }
+}
+
+machine extract_permissions_heap(
+    rows: @mutable [AuthorityPermissionRow],
+    heap_len: u64
+)
+    requires heap_len <= rows.length
+    terminates by heap_len
+{
+    transition (heap_len > 1u64) {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_row: AuthorityPermissionRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_permissions(rows, last_index, 0u64, last_index);
+            extract_permissions_heap(rows, last_index)
+        },
+        false -> {}
     }
 }
 
@@ -448,8 +478,10 @@ public machine sort_authority_permissions(
     requires len <= rows.length
 {
     transition (len <= 1u64) {
-        true -> {
-        },
-        false -> sort_permissions_loop(rows, len, 1u64)
+        true -> {},
+        false -> {
+            build_permissions_heap(rows, len, len / 2u64);
+            extract_permissions_heap(rows, len)
+        }
     }
 }

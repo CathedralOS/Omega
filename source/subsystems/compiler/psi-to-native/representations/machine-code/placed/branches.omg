@@ -57,13 +57,15 @@ public machine sort_branch_spans_by_instruction(
     rows: @mutable [CheckedBranchSpan]
 ) {
     transition rows.length <= 1u64 {
-        true -> {
-        },
+        true -> {},
         _ -> {
             transition is_sorted(rows, 1u64) {
-                true -> {
-                },
-                _ -> insertion_sort(rows, 1u64)
+                true -> {},
+                _ -> {
+                    let row_count: u64 = rows.length;
+                    build_heap(rows, row_count, row_count / 2u64);
+                    extract_heap(rows, row_count)
+                }
             }
         }
     }
@@ -86,48 +88,77 @@ public machine sort_branch_spans_by_instruction(
         }
     }
 
-    machine shift_row(
+    machine sift_down(
         buf: @mutable [CheckedBranchSpan],
-        j: u64,
-        key: CheckedBranchSpan
+        heap_len: u64,
+        root_index: u64,
+        steps_remaining: u64
     )
-        requires j < buf.length
-        terminates by j
+        requires heap_len <= buf.length && root_index < heap_len
+        terminates by steps_remaining
     {
-        transition j > 0u64 {
+        transition steps_remaining > 0u64 && root_index < 1073741824u64 {
             true -> {
-                let prev: CheckedBranchSpan = buf[j - 1u64];
-                transition prev.instruction > key.instruction {
+                let left_child: u64 = (root_index * 2u64) + 1u64;
+                transition left_child < heap_len && left_child < buf.length {
                     true -> {
-                        buf[j] = prev;
-                        shift_row(buf, j - 1u64, key)
+                        let right_child: u64 = left_child + 1u64;
+                        let largest_child: u64 = match right_child < heap_len && right_child < buf.length && buf[right_child].instruction > buf[left_child].instruction {
+                            true -> right_child,
+                            false -> left_child
+                        };
+                        transition largest_child < heap_len && largest_child < buf.length && buf[largest_child].instruction > buf[root_index].instruction {
+                            true -> {
+                                let tmp: CheckedBranchSpan = buf[root_index];
+                                buf[root_index] = buf[largest_child];
+                                buf[largest_child] = tmp;
+                                sift_down(buf, heap_len, largest_child, steps_remaining - 1u64)
+                            },
+                            _ -> {}
+                        }
                     },
-                    _ -> {
-                        buf[j] = key;
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-                buf[0u64] = key;
-            }
+            _ -> {}
         }
     }
 
-    machine insertion_sort(
+    machine build_heap(
         buf: @mutable [CheckedBranchSpan],
-        i: u64
+        count: u64,
+        remaining: u64
     )
-        requires i <= buf.length
-        terminates by buf.length - i
+        requires count <= buf.length && remaining <= count
+        terminates by remaining
     {
-        transition i < buf.length {
+        transition remaining > 0u64 {
             true -> {
-                let key: CheckedBranchSpan = buf[i];
-                shift_row(buf, i, key);
-                insertion_sort(buf, i + 1u64)
+                let node_index: u64 = remaining - 1u64;
+                sift_down(buf, count, node_index, count);
+                build_heap(buf, count, node_index)
             },
-            _ -> {
-            }
+            _ -> {}
+        }
+    }
+
+    machine extract_heap(
+        buf: @mutable [CheckedBranchSpan],
+        heap_len: u64
+    )
+        requires heap_len <= buf.length
+        terminates by heap_len
+    {
+        transition heap_len > 1u64 {
+            true -> {
+                let last_index: u64 = heap_len - 1u64;
+                let top_row: CheckedBranchSpan = buf[0u64];
+                buf[0u64] = buf[last_index];
+                buf[last_index] = top_row;
+                sift_down(buf, last_index, 0u64, last_index);
+                extract_heap(buf, last_index)
+            },
+            _ -> {}
         }
     }
 }

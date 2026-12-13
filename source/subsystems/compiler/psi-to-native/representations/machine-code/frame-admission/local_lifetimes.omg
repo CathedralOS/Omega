@@ -216,66 +216,90 @@ machine sort_accesses(
     requires count <= MAX_LIFETIME_ACCESSES
 {
     match count > 1u64 {
-        true -> outer(accesses, count, 1u64),
+        true -> {
+            build_heap(accesses, count, count / 2u64);
+            extract_heap(accesses, count)
+        },
         false -> {}
     }
 
-    machine outer(
+    machine sift_down(
         accesses: @mutable [LocalAccess; 32],
-        count: u64,
-        outer_index: u64
+        heap_len: u64,
+        root_index: u64,
+        steps_remaining: u64
     )
-        requires outer_index <= count && count <= MAX_LIFETIME_ACCESSES
-        terminates by count - outer_index
+        requires heap_len <= MAX_LIFETIME_ACCESSES && root_index < heap_len
+        terminates by steps_remaining
     {
-        transition outer_index < count {
-            false -> {},
+        transition steps_remaining > 0u64 && root_index < 1073741824u64 {
             true -> {
-                transition outer_index > 0u64 {
+                let left_child: u64 = (root_index * 2u64) + 1u64;
+                match left_child < heap_len && left_child < MAX_LIFETIME_ACCESSES {
                     true -> {
-                        let prev_index: u64 = outer_index - 1u64;
-                        let prev_val: LocalAccess = accesses[prev_index];
-                        let key: LocalAccess = accesses[outer_index];
-                        transition access_comes_before(key, prev_val) {
+                        let right_child: u64 = left_child + 1u64;
+                        let largest_child: u64 = match right_child < heap_len && right_child < MAX_LIFETIME_ACCESSES && access_comes_before(
+                                accesses[left_child],
+                                accesses[right_child]
+                            ) {
+                            true -> right_child,
+                            false -> left_child
+                        };
+                        match largest_child < heap_len && largest_child < MAX_LIFETIME_ACCESSES && access_comes_before(
+                                accesses[root_index],
+                                accesses[largest_child]
+                            ) {
                             true -> {
-                                accesses[outer_index] = prev_val;
-                                insert_sorted(accesses, prev_index, key);
-                                outer(accesses, count, outer_index + 1u64)
+                                let tmp: LocalAccess = accesses[root_index];
+                                accesses[root_index] = accesses[largest_child];
+                                accesses[largest_child] = tmp;
+                                sift_down(accesses, heap_len, largest_child, steps_remaining - 1u64)
                             },
-                            false -> outer(accesses, count, outer_index + 1u64)
+                            false -> {}
                         }
                     },
-                    false -> outer(accesses, count, outer_index + 1u64)
+                    false -> {}
                 }
-            }
+            },
+            false -> {}
         }
     }
 
-    machine insert_sorted(
+    machine build_heap(
         accesses: @mutable [LocalAccess; 32],
-        hole_index: u64,
-        key: LocalAccess
+        count: u64,
+        remaining: u64
     )
-        requires hole_index < MAX_LIFETIME_ACCESSES
-        terminates by hole_index
+        requires count <= MAX_LIFETIME_ACCESSES && remaining <= count
+        terminates by remaining
     {
-        transition hole_index > 0u64 {
-            false -> {
-                accesses[0u64] = key;
-            },
+        transition remaining > 0u64 {
             true -> {
-                let prev_index: u64 = hole_index - 1u64;
-                let prev_val: LocalAccess = accesses[prev_index];
-                transition access_comes_before(key, prev_val) {
-                    false -> {
-                        accesses[hole_index] = key;
-                    },
-                    true -> {
-                        accesses[hole_index] = prev_val;
-                        insert_sorted(accesses, prev_index, key)
-                    }
-                }
-            }
+                let node_index: u64 = remaining - 1u64;
+                sift_down(accesses, count, node_index, count);
+                build_heap(accesses, count, node_index)
+            },
+            false -> {}
+        }
+    }
+
+    machine extract_heap(
+        accesses: @mutable [LocalAccess; 32],
+        heap_len: u64
+    )
+        requires heap_len <= MAX_LIFETIME_ACCESSES
+        terminates by heap_len
+    {
+        transition heap_len > 1u64 {
+            true -> {
+                let last_index: u64 = heap_len - 1u64;
+                let top_item: LocalAccess = accesses[0u64];
+                accesses[0u64] = accesses[last_index];
+                accesses[last_index] = top_item;
+                sift_down(accesses, last_index, 0u64, last_index);
+                extract_heap(accesses, last_index)
+            },
+            false -> {}
         }
     }
 }
@@ -287,66 +311,84 @@ machine sort_boundaries_u32(
     requires count <= MAX_LIFETIME_BOUNDARIES
 {
     match count > 1u64 {
-        true -> outer(values, count, 1u64),
+        true -> {
+            build_heap(values, count, count / 2u64);
+            extract_heap(values, count)
+        },
         false -> {}
     }
 
-    machine outer(
+    machine sift_down(
         values: @mutable [u32; 64],
-        count: u64,
-        outer_index: u64
+        heap_len: u64,
+        root_index: u64,
+        steps_remaining: u64
     )
-        requires outer_index <= count && count <= MAX_LIFETIME_BOUNDARIES
-        terminates by count - outer_index
+        requires heap_len <= MAX_LIFETIME_BOUNDARIES && root_index < heap_len
+        terminates by steps_remaining
     {
-        transition outer_index < count {
-            false -> {},
+        transition steps_remaining > 0u64 && root_index < 1073741824u64 {
             true -> {
-                transition outer_index > 0u64 {
+                let left_child: u64 = (root_index * 2u64) + 1u64;
+                match left_child < heap_len && left_child < MAX_LIFETIME_BOUNDARIES {
                     true -> {
-                        let prev_index: u64 = outer_index - 1u64;
-                        let prev_val: u32 = values[prev_index];
-                        let key: u32 = values[outer_index];
-                        transition key < prev_val {
+                        let right_child: u64 = left_child + 1u64;
+                        let largest_child: u64 = match right_child < heap_len && right_child < MAX_LIFETIME_BOUNDARIES && values[right_child] > values[left_child] {
+                            true -> right_child,
+                            false -> left_child
+                        };
+                        match largest_child < heap_len && largest_child < MAX_LIFETIME_BOUNDARIES && values[largest_child] > values[root_index] {
                             true -> {
-                                values[outer_index] = prev_val;
-                                insert_sorted(values, prev_index, key);
-                                outer(values, count, outer_index + 1u64)
+                                let tmp: u32 = values[root_index];
+                                values[root_index] = values[largest_child];
+                                values[largest_child] = tmp;
+                                sift_down(values, heap_len, largest_child, steps_remaining - 1u64)
                             },
-                            false -> outer(values, count, outer_index + 1u64)
+                            false -> {}
                         }
                     },
-                    false -> outer(values, count, outer_index + 1u64)
+                    false -> {}
                 }
-            }
+            },
+            false -> {}
         }
     }
 
-    machine insert_sorted(
+    machine build_heap(
         values: @mutable [u32; 64],
-        hole_index: u64,
-        key: u32
+        count: u64,
+        remaining: u64
     )
-        requires hole_index < MAX_LIFETIME_BOUNDARIES
-        terminates by hole_index
+        requires count <= MAX_LIFETIME_BOUNDARIES && remaining <= count
+        terminates by remaining
     {
-        transition hole_index > 0u64 {
-            false -> {
-                values[0u64] = key;
-            },
+        transition remaining > 0u64 {
             true -> {
-                let prev_index: u64 = hole_index - 1u64;
-                let prev_val: u32 = values[prev_index];
-                transition key < prev_val {
-                    false -> {
-                        values[hole_index] = key;
-                    },
-                    true -> {
-                        values[hole_index] = prev_val;
-                        insert_sorted(values, prev_index, key)
-                    }
-                }
-            }
+                let node_index: u64 = remaining - 1u64;
+                sift_down(values, count, node_index, count);
+                build_heap(values, count, node_index)
+            },
+            false -> {}
+        }
+    }
+
+    machine extract_heap(
+        values: @mutable [u32; 64],
+        heap_len: u64
+    )
+        requires heap_len <= MAX_LIFETIME_BOUNDARIES
+        terminates by heap_len
+    {
+        transition heap_len > 1u64 {
+            true -> {
+                let last_index: u64 = heap_len - 1u64;
+                let top_val: u32 = values[0u64];
+                values[0u64] = values[last_index];
+                values[last_index] = top_val;
+                sift_down(values, last_index, 0u64, last_index);
+                extract_heap(values, last_index)
+            },
+            false -> {}
         }
     }
 }
@@ -409,66 +451,87 @@ machine sort_occupied_ranges(
     requires count <= MAX_LIFETIME_RANGES
 {
     match count > 1u64 {
-        true -> outer(ranges, count, 1u64),
+        true -> {
+            build_heap(ranges, count, count / 2u64);
+            extract_heap(ranges, count)
+        },
         false -> {}
     }
 
-    machine outer(
+    machine sift_down(
         ranges: @mutable [OccupiedRange; 64],
-        count: u64,
-        outer_index: u64
+        heap_len: u64,
+        root_index: u64,
+        steps_remaining: u64
     )
-        requires outer_index <= count && count <= MAX_LIFETIME_RANGES
-        terminates by count - outer_index
+        requires heap_len <= MAX_LIFETIME_RANGES && root_index < heap_len
+        terminates by steps_remaining
     {
-        transition outer_index < count {
-            false -> {},
+        transition steps_remaining > 0u64 && root_index < 1073741824u64 {
             true -> {
-                transition outer_index > 0u64 {
+                let left_child: u64 = (root_index * 2u64) + 1u64;
+                match left_child < heap_len && left_child < MAX_LIFETIME_RANGES {
                     true -> {
-                        let prev_index: u64 = outer_index - 1u64;
-                        let prev_val: OccupiedRange = ranges[prev_index];
-                        let key: OccupiedRange = ranges[outer_index];
-                        transition range_comes_before(key, prev_val) {
+                        let right_child: u64 = left_child + 1u64;
+                        let largest_child: u64 = match right_child < heap_len && right_child < MAX_LIFETIME_RANGES && range_comes_before(
+                                ranges[left_child],
+                                ranges[right_child]
+                            ) {
+                            true -> right_child,
+                            false -> left_child
+                        };
+                        match largest_child < heap_len && largest_child < MAX_LIFETIME_RANGES && range_comes_before(ranges[root_index], ranges[largest_child]) {
                             true -> {
-                                ranges[outer_index] = prev_val;
-                                insert_sorted(ranges, prev_index, key);
-                                outer(ranges, count, outer_index + 1u64)
+                                let tmp: OccupiedRange = ranges[root_index];
+                                ranges[root_index] = ranges[largest_child];
+                                ranges[largest_child] = tmp;
+                                sift_down(ranges, heap_len, largest_child, steps_remaining - 1u64)
                             },
-                            false -> outer(ranges, count, outer_index + 1u64)
+                            false -> {}
                         }
                     },
-                    false -> outer(ranges, count, outer_index + 1u64)
+                    false -> {}
                 }
-            }
+            },
+            false -> {}
         }
     }
 
-    machine insert_sorted(
+    machine build_heap(
         ranges: @mutable [OccupiedRange; 64],
-        hole_index: u64,
-        key: OccupiedRange
+        count: u64,
+        remaining: u64
     )
-        requires hole_index < MAX_LIFETIME_RANGES
-        terminates by hole_index
+        requires count <= MAX_LIFETIME_RANGES && remaining <= count
+        terminates by remaining
     {
-        transition hole_index > 0u64 {
-            false -> {
-                ranges[0u64] = key;
-            },
+        transition remaining > 0u64 {
             true -> {
-                let prev_index: u64 = hole_index - 1u64;
-                let prev_val: OccupiedRange = ranges[prev_index];
-                transition range_comes_before(key, prev_val) {
-                    false -> {
-                        ranges[hole_index] = key;
-                    },
-                    true -> {
-                        ranges[hole_index] = prev_val;
-                        insert_sorted(ranges, prev_index, key)
-                    }
-                }
-            }
+                let node_index: u64 = remaining - 1u64;
+                sift_down(ranges, count, node_index, count);
+                build_heap(ranges, count, node_index)
+            },
+            false -> {}
+        }
+    }
+
+    machine extract_heap(
+        ranges: @mutable [OccupiedRange; 64],
+        heap_len: u64
+    )
+        requires heap_len <= MAX_LIFETIME_RANGES
+        terminates by heap_len
+    {
+        transition heap_len > 1u64 {
+            true -> {
+                let last_index: u64 = heap_len - 1u64;
+                let top_range: OccupiedRange = ranges[0u64];
+                ranges[0u64] = ranges[last_index];
+                ranges[last_index] = top_range;
+                sift_down(ranges, last_index, 0u64, last_index);
+                extract_heap(ranges, last_index)
+            },
+            false -> {}
         }
     }
 }
