@@ -1027,8 +1027,7 @@ public machine scan_data(
                 prog.decls[child].parent_decl = owner;
                 bind_inline_sums(prog, child + 1, owner)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

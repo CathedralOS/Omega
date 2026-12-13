@@ -2718,9 +2718,7 @@ public machine resolve_base_tid(
         owner: u64,
         start: u64,
         len: u64
-    ) -> u16
-        terminates?
-    {
+    ) -> u16 {
         transition owner > 1 && owner < |arena|::MAX_DECLS {
             true -> find_inline_sum(prog, owner, owner - 1, start, len),
             _ -> intern_inline_data(prog)
@@ -2734,12 +2732,12 @@ public machine resolve_base_tid(
         len: u64
     ) -> u16
         requires child < |arena|::MAX_DECLS
-        terminates?
+        terminates by child
     {
         let declaration: |ptab|::Decl = prog.decls[child];
         transition {
             child == 0 || declaration.parent_decl != owner || declaration.kind != |arena|::DECL_DATA -> intern_inline_data(prog),
-            declaration.name_start >= start && declaration.name_start - start < len -> intern_rec(prog, child),
+            declaration.name_start >= start && declaration.name_start - start < len -> intern_data_type(prog, child),
             child > 0 -> find_inline_sum(prog, owner, child - 1, start, len),
             _ -> 0
         }
