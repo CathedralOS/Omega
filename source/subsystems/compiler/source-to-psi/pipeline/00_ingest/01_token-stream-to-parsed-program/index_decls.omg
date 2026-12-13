@@ -2641,7 +2641,7 @@ machine step_contract_token(
         _ -> 0
     };
     // A pending predicate consumes a value even when its first word can
-    // also introduce a clause. Only a comma continues the predicate list.
+    // also introduce a clause. The expression reader owns its separators.
     transition {
         cur_kind == |arena|::CONTRACT_REQUIRES && k == |lex|::TOK_MACHINE -> do_req_machine(ts, cur, eff, term, se_s, se_l),
         cur_kind != |arena|::CONTRACT_NONE -> do_expr(src, ts, cur, cur_kind, true, first_p, p_cnt, fgp, gpc, grp, eff, term, se_s, se_l, prog),
@@ -3382,7 +3382,10 @@ machine step_contract_token(
         terminates?
     {
         let oc: |icor|::OneClauseRes = |ilay|::scan_one_contract_clause(src, ts, cur, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, grp, prog);
-        let more: bool = oc.next_tok > 0 && oc.next_tok < |lex|::TOK_LAST && |icor|::tok_kind(ts, oc.next_tok) == |lex|::TOK_COMMA;
+        // A leading type equation is recorded separately from the remaining
+        // conjunction. Both separators continue the same predicate kind.
+        let separator: u16 = |icor|::tok_kind(ts, oc.next_tok);
+        let more: bool = oc.next_tok > 0 && oc.next_tok < |lex|::TOK_LAST && (separator == |lex|::TOK_COMMA || separator == |lex|::TOK_AMP2);
         let ag: u64 = match oc.added_req > 0 && oc.added_contract == 0 {
             true -> 1,
             _ -> 0

@@ -910,6 +910,10 @@ machine index_contextual_contract_names(
     require_true((prog.effects.decl_op_flags[1] & |arena|::EFF_HAS_BLOCKS) != 0);
     let field: @[u8] = "data Row [copy] { blocks: bool; } machine f(row: Row) -> bool requires row.blocks ensures result { true }";
     require_true(|index|::scan_file(field, ts, prog) && prog.contract_count == 2 && prog.contracts[1].len == 10);
+    let split: @[u8] = "machine f<Kind>(blocks: bool) -> bool requires Kind == u8 && blocks ensures result { true }";
+    require_true(|index|::scan_file(split, ts, prog));
+    require_true(prog.decls[1].req_count == 1 && prog.contract_count == 2 && prog.contracts[1].len == 6 && prog.contracts[1].kind == |arena|::CONTRACT_REQUIRES
+        && prog.contracts[2].kind == |arena|::CONTRACT_ENSURES);
     require_true(!|index|::scan_file("machine f(x: bool) requires x blocks false {}", ts, prog));
 }
 
