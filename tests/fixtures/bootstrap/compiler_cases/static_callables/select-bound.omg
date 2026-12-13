@@ -1,0 +1,11 @@
+data Cell { value: u8; }
+data Action = machine(cell: @mutable Cell) crashes? Trap terminates?;
+machine apply<const Callback: Action>(item: @mutable Cell) crashes? Trap terminates? {
+    Callback(item);
+}
+machine write(cell: @mutable Cell) { cell.value = 42; }
+machine main() -> u8 crashes? Trap terminates? {
+    mutable result: Cell;
+    apply::<write>(@mutable result);
+    result.value
+}

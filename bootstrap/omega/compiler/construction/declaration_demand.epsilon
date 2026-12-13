@@ -7,6 +7,7 @@
 // while skipping body/layout/signature checks and Alpha emission.
 data OmegaDeclarationDemand {
     machines: [i32; 4096];
+    selections: [OmegaCallbackSelection; 4096];
     types: [i32; 4096];
     consts: [i32; 4096];
     aliases: [i32; 4096];
@@ -511,7 +512,15 @@ machine OmegaScalarCompiler::demand_statement(@mutable self, source: @[u8], stmt
         }
     }
     machine call_qualified(row: OmegaCallStatementSyntax, start: i32, end: i32) {
-        self.demand_machine(self.resolve_machine(source, start, end));
+        let callee: i32 = self.resolve_machine(source, start, end);
+        self.demand_machine(callee);
+        transition (callee >= 0) && (row.machine_argument_count == 1) && (row.receiver_member_count == 0) {
+            true -> selection(row, callee, self.static_callback_target(source, row))
+            _ -> call_args(row.first_argument, row.argument_count)
+        }
+    }
+    machine selection(row: OmegaCallStatementSyntax, callee: i32, target: i32) {
+        self.demand_callback(callee, target);
         transition true { true -> call_args(row.first_argument, row.argument_count) }
     }
     machine call_args(first: i32, count: i32) {
@@ -598,6 +607,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     }
     machine zero_machine(index: i32) {
         self.demand.machines[index] = 0;
+        self.demand.selections[index] = OmegaCallbackSelection::Absent;
         transition true { true -> clear_machines(index + 1) }
     }
     machine clear_data(index: i32) {

@@ -432,8 +432,18 @@ remain visible through their lexical owner.
 A structural callable alias stores the signature on the right of `= machine`.
 The parser uses the same signature record for trait requirements. Parameters,
 result, predicates, and effect rows belong to that signature. An outer alias
-binder and a static parameter of the signature have separate ranges. Executable
-construction with these callable types still reports `Incomplete`.
+binder and a static parameter of the signature have separate ranges.
+
+For a Unit machine with one static callback, construction checks a final
+invocation after any mutable local declarations. The callback alias may take
+mutable references. Its argument types and effect ceilings also constrain a
+selected implementation. An unused template is checked without allocating
+an entry label. For a statement such as `apply::<write>(@mutable result);`,
+the compiler resolves the local selection before assigning labels and
+emits ordinary direct calls to the adapter and to `write`. Repeating the
+same selection shares that body. Different selections of one adapter,
+cross-file selections and runtime callable values still report `Incomplete`.
+[Static callback cases](../../../tests/fixtures/bootstrap/compiler_cases/static_callables) ·
 [Callable contracts](../../../wiki/spec/language/machine_values.md)
 
 A transparent type alias owns its target type expression. Scalar and nominal

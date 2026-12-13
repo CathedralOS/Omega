@@ -63,7 +63,7 @@ def require_rung_identities(directory, adapter):
     require_identity("execution adapter", adapter, 2150,
                      "ab79416b4278d3b132a4fd432485f1b90e868c0549af96e604e2e8da570d1baa")
     compiler = (directory / "omega_compiler.epsilon").read_bytes()
-    require_identity("D", compiler, 3407491, "e3b7b42eae61d2055195d11b69b9875da77a2c2d9edca0b9aa951fe0dcca846c")
+    require_identity("D", compiler, 3415225, "ab0805c22f068e5545a1f375aa30223dc1b2283a8aa495994fe5eaafaddaf4e6")
     return compiler, epsilon
 
 

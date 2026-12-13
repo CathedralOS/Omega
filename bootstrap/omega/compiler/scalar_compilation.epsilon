@@ -1418,9 +1418,9 @@ machine OmegaScalarCompiler::value_cell(
 }
 
 machine OmegaScalarCompiler::retain_state_invocation(
-    @mutable self, caller: i32, target: i32, coordinate: i32, acknowledgements: i32
+    @mutable self, caller: i32, target: i32, coordinate: i32, acknowledgements: i32, selected: i32
 ) -> i32 {
-    transition (self.state_owners[target] >= 0) && (self.concrete_machine(self.state_owners[target]) == 0) {
+    transition (self.state_owners[target] < 0) || (self.matches_selection(self.state_owners[target], selected) == 0) {
         true -> abstract_target()
         _ -> capacity()
     }
@@ -2427,7 +2427,7 @@ machine OmegaScalarCompiler::check_value(
     }
     machine checked_call(call: OmegaCallExpressionSyntax, target: i32) {
         transition self.check_ordinary_call(source, state_index, before, target, call.first_argument,
-            call.argument_count, call.start, call.acknowledgements) {
+            call.argument_count, call.start, call.acknowledgements, -1) {
             1 -> retain(OmegaCheckedValueKind::Call, target)
             _ -> return 0
         }
@@ -3993,7 +3993,7 @@ machine OmegaScalarCompiler::check_transition_target(
     machine record(row: OmegaTransitionStatementSyntax, target: i32, guard: i32, truth: i32, retain: i32) {
         self.transition_targets[row_index] = target;
         self.transition_retains_caller[row_index] = retain;
-        transition self.retain_state_invocation(state_index, target, row.target.start, row.acknowledgements) {
+        transition self.retain_state_invocation(state_index, target, row.target.start, row.acknowledgements, -1) {
             1 -> context(row, target, guard, truth, retain)
             _ -> return 0
         }
@@ -5576,7 +5576,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     // The per-file path emits the entry adapter before checking the first
     // body. Both paths need a concrete signature before reserving labels.
     machine signature_ready(index: i32, name: OmegaRelativeSpan) {
-        transition (self.concrete_machine(index) == 0) &&
+        transition (self.matches_selection(index, -1) == 0) &&
             (self.parser.sources.unit_at(name.start) == self.entry_unit) &&
             (self.span_equals(source, name.start, name.end, entry) == 1) {
             true -> incomplete(4, name.start)

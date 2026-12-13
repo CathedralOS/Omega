@@ -3,7 +3,7 @@
 // same argument, contract and effect checks.
 machine OmegaScalarCompiler::check_ordinary_call(
     @mutable self, source: @[u8], caller: i32, before: i32, target: i32,
-    first: i32, count: i32, coordinate: i32, acknowledgements: i32
+    first: i32, count: i32, coordinate: i32, acknowledgements: i32, selected: i32
 ) -> i32 {
     transition count == self.state_parameter_count(target) {
         true -> arguments()
@@ -45,7 +45,7 @@ machine OmegaScalarCompiler::check_ordinary_call(
         }
     }
     machine edge(condition: i32, truth: i32) {
-        transition self.retain_state_invocation(caller, target, coordinate, acknowledgements) {
+        transition self.retain_state_invocation(caller, target, coordinate, acknowledgements, selected) {
             1 -> recorded(condition, truth)
             _ -> return 0
         }
