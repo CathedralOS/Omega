@@ -1,0 +1,10 @@
+use {constants}/tags.omg;
+
+machine main() -> u8 {
+    let tag: u8 = 9;
+    match tag {
+        |tags|::TAG -> 42,
+        0 -> 7,
+        _ -> 8
+    }
+}

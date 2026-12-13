@@ -7055,6 +7055,45 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine retain_named_pattern(frame: i32) {
+        transition (self.transition_guard.path_member_count == 1) &&
+            (source[self.transition_guard.start] == '|') &&
+            ((self.match_frames[frame].first_arm < 0) || (self.match_frames[frame].integer_subject >= 0)) {
+            true -> selected_pattern(frame)
+            _ -> case_pattern(frame)
+        }
+    }
+    // A file-qualified constant tests a value. A case selected on a
+    // qualified type has a further path member and stays a case pattern.
+    machine selected_pattern(frame: i32) {
+        transition self.expression_count < 16384 {
+            true -> retain_selected_pattern(frame)
+            _ -> resource_failure(OmegaParserResource::Expressions, 16384, self.expression_count + 1)
+        }
+    }
+    machine retain_selected_pattern(frame: i32) {
+        transition self.match_frames[frame].integer_subject < 0 {
+            true -> first_selected_pattern(frame)
+            _ -> selected_condition(frame)
+        }
+    }
+    machine first_selected_pattern(frame: i32) {
+        self.match_frames[frame].integer_subject = self.match_frames[frame].subject;
+        self.match_frames[frame].named_patterns = 0;
+        transition true { true -> selected_condition(frame) }
+    }
+    machine selected_condition(frame: i32) {
+        self.write_path_expression(self.transition_guard.first_path_member, 1, OmegaPathExpressionKind::Name, 0, 1);
+        self.match_frames[frame].subject = self.expression_count;
+        self.expression_count = self.expression_count + 1;
+        transition true { true -> finish_pattern(frame) }
+    }
+    machine case_pattern(frame: i32) {
+        transition self.match_frames[frame].integer_subject < 0 {
+            true -> finish_pattern(frame)
+            _ -> incomplete_root()
+        }
+    }
+    machine finish_pattern(frame: i32) {
         self.match_frames[frame].pending_pattern = self.transition_guard;
         self.transition_guard = self.match_frames[frame].enclosing_pattern;
         self.match_frames[frame].reading_pattern = 0;
@@ -7424,7 +7463,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> integer_match_next_pattern() }
     }
     machine integer_match_next_pattern() {
-        transition self.scan.token_kind {
+        transition self.reference_token(source) {
             OmegaTokenKind::Integer -> integer_pattern(OmegaIntegerPatternSite::Match, OmegaPatternSign::UnsignedSpelling)
             OmegaTokenKind::Punctuation -> signed_match_pattern()
             OmegaTokenKind::Identifier -> integer_match_id()
@@ -7432,6 +7471,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine integer_match_id() {
+        transition source[self.scan.token_start] == '|' {
+            true -> save_enclosing_pattern()
+            _ -> integer_match_local()
+        }
+    }
+    machine integer_match_local() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "_") {
             1 -> match_false_guard_ok()
             _ -> integer_match_binder()
