@@ -1,4 +1,5 @@
 use cli/build_imports.omg;
+use cli/diagnostics.omg as diag;
 use cli/project_capture.omg as capture;
 // Project loader pool, path resolution, and build token inspection.
 use {omega_source}/lexer.omg as lex;
@@ -3140,6 +3141,8 @@ public data StreamPassStats {
     fail_stage: u8;
     fail_err_kind: u8;
     fail_carrier: u16;
+    window_origin: |diag|::SourceCursor;
+    failure_site: |diag|::SourceCursor;
     fail_pos: u64;
     ok: bool;
     file_fail_stage: [u8; MAX_LOADED_FILES];
@@ -3198,6 +3201,8 @@ public machine reset_stream_pass_stats(
     stats.fail_stage = STREAM_FAIL_NONE;
     stats.fail_err_kind = 0;
     stats.fail_carrier = 0;
+    stats.window_origin = |diag|::start_cursor();
+    stats.failure_site = |diag|::SourceCursor { .. };
     stats.fail_pos = 0;
     stats.fail_log_count = 0;
     stats.ok = true;

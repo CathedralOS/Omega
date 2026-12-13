@@ -1099,6 +1099,7 @@ machine os_handle_stream_nonbuild(
             match !ok {
                 true ->
                     |lr_hlp|::report_stream_fail_error(
+                        pool,
                         match is_build {
                             true -> "build",
                             _ -> "--check"
@@ -1223,7 +1224,7 @@ machine link_build(
     );
     |lr_hlp|::report_stream_pass_stats(pool, sidx, @st, true);
     match !ok {
-        true -> |lr_hlp|::report_stream_fail_error("build", path, @st),
+        true -> |lr_hlp|::report_stream_fail_error(pool, "build", path, @st),
         _ -> {}
     };
     let is_x64: bool = eff_target == |cli|::TGT_LINUX_X86_64 || eff_target == |cli|::TGT_WINDOWS_X86_64 || eff_target == |cli|::TGT_MACOS_X86_64;

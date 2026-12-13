@@ -817,28 +817,48 @@ public machine write_project_site(
     reaches |process_authority|::StandardError
     terminates?
 {
-    transition file < pool.file_count && file < |pl_pool|::MAX_LOADED_FILES && position > 0 {
-        true -> write_site(pool, file, position),
+    let file_start: u64 = match file < |pl_pool|::MAX_LOADED_FILES {
+        true -> pool.file_src_start[file],
+        _ -> |pl_pool|::POOL_CAP
+    };
+    match position > 0 && file_start <= position && position < |pl_pool|::POOL_CAP {
+        true -> {
+            let pos: |diag|::LineSpan = |diag|::resolve_line_col(@pool.buf[file_start..position + 1], position - file_start);
+            write_project_location(pool, file, pos.line, pos.col)
+        },
+        _ -> {}
+    }
+}
+
+machine write_project_location(
+    pool: @|pl_pool|::ProjectPool,
+    file: u64,
+    line: u32,
+    col: u16
+)
+    reaches |process_authority|::StandardError
+    terminates?
+{
+    transition file < pool.file_count && file < |pl_pool|::MAX_LOADED_FILES && line != 0 {
+        true -> write_site(pool, file, line, col),
         _ -> {}
     }
 
     machine write_site(
         pool: @|pl_pool|::ProjectPool,
         file: u64,
-        site: u64
+        line: u32,
+        col: u16
     )
         requires file < |pl_pool|::MAX_LOADED_FILES
         reaches |process_authority|::StandardError
         terminates?
     {
-        let start: u64 = pool.file_src_start[file];
         let pkg: u64 = pool.file_pkg[file] as u64;
         let rel_start: u64 = pool.file_path_start[file];
         let rel_len: u64 = pool.file_path_len[file];
-        transition rel_len > 0 && start <= site && site < |pl_pool|::POOL_CAP && pkg < |pl_pool|::MAX_PKG_ROOTS && rel_start <= |pl_pool|::POOL_CAP
-                && rel_len <= |pl_pool|::POOL_CAP - rel_start {
+        transition rel_len > 0 && pkg < |pl_pool|::MAX_PKG_ROOTS && rel_start <= |pl_pool|::POOL_CAP && rel_len <= |pl_pool|::POOL_CAP - rel_start {
             true -> {
-                let pos: |diag|::LineSpan = |diag|::resolve_line_col(@pool.buf[start..site + 1], site - start);
                 let dir_start: u64 = pool.pkg_dir_start[pkg];
                 let dir_len: u64 = pool.pkg_dir_len[pkg];
                 let dir_end: u64 = match dir_start <= |pl_pool|::POOL_CAP && dir_len <= |pl_pool|::POOL_CAP && dir_len <= |pl_pool|::POOL_CAP - dir_start {
@@ -858,9 +878,9 @@ public machine write_project_site(
                 };
                 |stderr_svc|::ErrorConsole::write(@pool.buf[rel_start..rel_start + rel_len]);
                 |stderr_svc|::ErrorConsole::write(":");
-                write_err_u64(pos.line as u64);
+                write_err_u64(line as u64);
                 |stderr_svc|::ErrorConsole::write(":");
-                write_err_u64(pos.col as u64);
+                write_err_u64(col as u64);
                 |stderr_svc|::ErrorConsole::write_line("");
             },
             _ -> {}
@@ -3479,6 +3499,7 @@ public machine report_stream_pass_stats(
 }
 
 public machine report_stream_fail_error(
+    pool: @|pl_pool|::ProjectPool,
     cmd_name: @[u8],
     path: @[u8],
     st: @|pl_pool|::StreamPassStats
@@ -3504,6 +3525,7 @@ public machine report_stream_fail_error(
     write_err_u64(st.fail_pos);
     |stderr_svc|::ErrorConsole::write("): ");
     write_stream_failure_message(st.fail_stage, st.fail_err_kind, st.fail_carrier);
+    write_project_location(pool, st.fail_file_idx, st.failure_site.line, st.failure_site.col);
 }
 
 public machine report_scan_stats(

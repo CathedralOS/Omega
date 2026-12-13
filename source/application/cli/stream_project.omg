@@ -1131,6 +1131,25 @@ machine compile_batch(
         }
     }
 }
+// Capture before shifting the tail. Scan mode can continue into other
+// windows after a failure, so keep only the first reported site.
+machine capture_window_site(
+    pool: @|pl_pool|::ProjectPool,
+    stats: @mutable |pl_pool|::StreamPassStats,
+    file: u64,
+    win_len: u64
+)
+    requires win_len <= |pl_pool|::STREAM_WIN_CAP
+{
+    let pos: u64 = stats.fail_pos;
+    match stats.fail_stage != 0 && stats.fail_file_idx == file && stats.failure_site.line == 0 && pos >= |pl_pool|::STREAM_BASE && pos < |pl_pool|::STREAM_BASE + win_len {
+        true -> {
+            stats.failure_site = |diag|::advance_cursor(stats.window_origin, @pool.buf[|pl_pool|::STREAM_BASE..pos]);
+        },
+        _ -> {}
+    }
+}
+
 machine refill_window(
     pool: @mutable |pl_pool|::ProjectPool,
     sidx: @mutable |pops|::StreamDeclIndex,
@@ -1204,7 +1223,11 @@ machine refill_window(
     let win_end: u64 = |pl_pool|::STREAM_BASE + win_len;
     let rem: u64 = win_end - tail_s;
     transition fl_ok && tail_s <= |pl_pool|::POOL_CAP && rem <= |pl_pool|::STREAM_WIN_CAP && rem <= |pl_pool|::POOL_CAP - tail_s {
-        true -> blocks? |lr_pol|::do_refill(pool, sidx, fidx, pkg_id, file, tail_s, rem, prog, stats),
+        true -> {
+            capture_window_site(pool, stats, fidx, win_len);
+            stats.window_origin = |diag|::advance_cursor(stats.window_origin, @pool.buf[|pl_pool|::STREAM_BASE..tail_s]);
+            blocks? |lr_pol|::do_refill(pool, sidx, fidx, pkg_id, file, tail_s, rem, prog, stats)
+        },
         _ -> |lr_hlp|::PolStreamStep {
                 cont: false,
                 ok: false,
@@ -1624,8 +1647,8 @@ machine walk_items(
             }
     };
     transition {
-        done_eof && has_items ->
-            blocks? compile_batch(
+        done_eof && has_items -> {
+            let ok: bool = blocks? compile_batch(
                 pool,
                 sidx,
                 prov,
@@ -1653,7 +1676,10 @@ machine walk_items(
                 fk,
                 fp,
                 ft
-            ),
+            );
+            capture_window_site(pool, stats, fidx, win_len);
+            ok
+        },
         done_eof -> true,
         st.cont && st.win_len <= |pl_pool|::STREAM_WIN_CAP && st.cur >= |pl_pool|::STREAM_BASE && st.cur <= |pl_pool|::STREAM_BASE + st.win_len ->
             blocks? walk_items(
@@ -1689,7 +1715,10 @@ machine walk_items(
                 fp,
                 ft
             ),
-        _ -> st.ok
+        _ -> {
+            capture_window_site(pool, stats, fidx, win_len);
+            st.ok
+        }
     }
 }
 machine start_batch(
@@ -1800,6 +1829,7 @@ machine stream_file(
     terminates?
 {
     pool.stream_line_comment = false;
+    stats.window_origin = |diag|::start_cursor();
     mutable win_len: u64 = 0;
     mutable eof: bool = false;
     let rd_ok: bool = blocks? |pl_stm|::fill_source_window(pool, file, |pl_pool|::STREAM_BASE, 0, @mutable win_len, @mutable eof);
