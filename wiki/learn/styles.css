@@ -31,10 +31,8 @@ html {
   /* fluid root: 16px through ~1440px, ~18px at 2560px, 20px at 4K —
      uses a big monitor's space without forcing the reader to zoom */
   font-size: clamp(16px, 0.2vw + 13.1px, 20px);
-  scroll-behavior: smooth;
   scrollbar-color: rgba(107, 97, 84, 0.42) var(--paper);
 }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 
 body {
   margin: 0;
@@ -183,7 +181,8 @@ body { position: relative; }
 
 /* ---- staff: the facing-page unit ---- */
 
-.staff { margin: 0 auto 4.5rem; max-width: 82.5rem; content-visibility: auto; contain-intrinsic-size: auto 60vh; }
+/* Native fragment links need the actual height of every preceding lesson. */
+.staff { display: flow-root; margin: 0 auto 4.5rem; max-width: 82.5rem; }
 .chapter .foot, .ch-head { max-width: 82.5rem; margin-inline: auto; }
 /* keep chapter-opening text clear of the absolute vignette ornament */
 .chapter .ch-head { padding-right: clamp(12.5rem, 21vw, 21.25rem); }
@@ -648,13 +647,12 @@ body { position: relative; }
 /* ---- print: the field guide survives paper ---- */
 
 @media print {
-  html { scroll-behavior: auto; }
   body { background: #f7f4ea; }
   .rail, .wires { display: none; }
   .book { margin-left: 0; padding: 0; max-width: none; }
   .chapter { padding-top: 2rem; }
   .vignette { width: 120px; }
-  .staff { content-visibility: visible; contain-intrinsic-size: none; break-inside: avoid; }
+  .staff { break-inside: avoid; }
   .staff-grid { grid-template-columns: 1fr; }
   .notes { margin-top: 0.8rem; }
   .note { position: static !important; top: auto !important; }
@@ -701,7 +699,8 @@ body { position: relative; }
   }
   .rnum { min-width: auto; }
   .book { margin-left: 0; padding: 2.5vh 5vw 8vh; }
-  .chapter { scroll-margin-top: 3.4rem; padding-top: 4.5vh; }
+  .chapter, .endmatter, #frontispiece, #endpaper { scroll-margin-top: 4rem; }
+  .chapter { padding-top: 4.5vh; }
   .vignette { position: static; float: right; width: 115px; margin: 0 0 0.8rem 1rem; }
   .chapter .ch-head { padding-right: 0; }
   .toc-row {
