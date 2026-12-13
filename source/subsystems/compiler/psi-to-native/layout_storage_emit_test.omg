@@ -13,6 +13,7 @@ use pipeline/03_emit/05_machine-program-to-verified-image/wasm/lower_wasm.omg as
 use representations/regalloc_plan.omg as ra;
 use representations/output_buffer.omg as obuf;
 use pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
+use pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use driver/x64_test_fixture.omg as x64_fixture;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg as xops;
@@ -300,8 +301,7 @@ machine check_hosted_targets(
                 _ -> check_hosted_targets(prog, ir, cs, plan, out, target + 1)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1291,6 +1291,64 @@ machine g3_console_write_byte_x64_emit(
     require_true(i1 == 1 && i2 == 2 && i3 == 3 && bid == 1 && ok_sysv && ok_win);
 }
 
+machine linked_pe_large_text(
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    |obuf|::reset_output(out);
+    out.len = |obuf|::OUT_BUF_CAP;
+    require_true(!|xops|::push_u8(out, 195) && out.len == |obuf|::OUT_BUF_CAP);
+    |obuf|::reset_output(out);
+    out.extended_pe = true;
+    out.len = |obuf|::X64_CODE_CAP - 8;
+    require_true(|xops|::push_u64_le(out, 0x8877665544332211u64) && out.len == |obuf|::X64_CODE_CAP && out.bytes[131064] == 17 && out.bytes[131071] == 136);
+    require_true(!|xops|::push_u8(out, 195) && out.len == |obuf|::X64_CODE_CAP);
+    |obuf|::reset_output(out);
+    out.extended_pe = true;
+    out.len = 65536;
+    out.decl_emitted[1] = 1;
+    out.decl_offsets[1] = 65536;
+    out.decl_emitted[2] = 1;
+    out.decl_offsets[2] = 0;
+    out.dirty_decl_max = 2;
+    let backwards: bool = |xops|::push_u8(out, 232) && |xops|::push_u32_le(out, 0) && |xops|::push_fixup(out, |obuf|::FIXUP_CALL, 65537, 2);
+    let imported: bool = |xops|::push_u8(out, 232) && |xops|::push_u32_le(out, 0) && |xops|::push_fixup(out, |obuf|::FIXUP_DLL_IMPORT, 65541, 0);
+    let exit_call: bool = |xops|::push_u8(out, 255) && |xops|::push_u8(out, 21) && |xops|::push_u32_le(out, 0) && |xops|::push_fixup(
+        out,
+        |obuf|::FIXUP_IAT_EXIT_PROCESS,
+        65548,
+        0
+    );
+    out.has_iat_fixup = 1;
+    out.has_dll_import = 1;
+    out.dll_imp_mask = 1;
+    require_true(backwards && imported && exit_call && out.len == 65552 && |xops|::patch_call_fixups(out));
+    require_true(|lp|::read_u32_le(@out.bytes[..], 65537) == 0xfffefffbu32);
+    mutable image: [u8; 147456];
+    mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 147456, 0);
+    let layout: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_from_output_linked(out, 1, @mutable view, @mutable image[..]);
+    let file: u64 = layout.user_code_file as u64;
+    let address: u64 = layout.user_code_rva as u64;
+    require_true(layout.ok && view.ok && file < 8192 && address <= 8192 && view.len >= file + 65552);
+    require_true(file < 8192 && address <= 8192 && |lp|::read_u32_le(@image[..], file + 65537) == 0xfffefffbu32 && (|lp|::read_u32_le(@image[..], file + 65542) as u64) + address + 65546 == 4294967296 + (layout.thunk_rvas[0] as u64)
+        && (|lp|::read_u32_le(@image[..], file + 65548) as u64) + address + 65552 == (layout.iat_rvas[0] as u64));
+    out.fixed_pe_io = true;
+    require_true(!|pe64|::emit_pe64_from_output_linked(out, 1, @mutable view, @mutable image[..]).ok);
+    out.fixed_pe_io = false;
+    view = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 147456, 0);
+    out.fixups[2].patch_pos = 65549;
+    require_true(!|pe64|::emit_pe64_from_output_linked(out, 1, @mutable view, @mutable image[..]).ok && !view.ok && view.len == 0);
+    out.fixups[0].patch_pos = 65549;
+    require_true(!|xops|::patch_call_fixups(out));
+    |obuf|::reset_output(out);
+    require_true(!out.extended_pe && !out.fixed_pe_io && out.len == 0);
+}
+
 machine versioned_elf_tail_call(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,
@@ -1478,8 +1536,7 @@ machine save_code(
             b[i] = a[i];
             save_code(a, b, size, i + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1542,8 +1599,7 @@ machine check_slice_carrier(
             require_true(out.len != size || !same_code(@expected[..], @out.bytes[..], size, 0));
             check_slice_carrier(prog, ir, cs, out, wrapped, target + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

@@ -17,7 +17,7 @@ public machine push_u8(
     out: @mutable |obuf|::OutputBuffer,
     b: u8
 ) -> bool {
-    transition out.len < |obuf|::OUT_BUF_CAP {
+    transition out.len < |obuf|::X64_CODE_CAP && (out.extended_pe || out.len < |obuf|::OUT_BUF_CAP) {
         true -> write_b(out, b),
         _ -> fail_out(out)
     }
@@ -25,7 +25,7 @@ public machine push_u8(
         out: @mutable |obuf|::OutputBuffer,
         b: u8
     ) -> bool
-        requires out.len < |obuf|::OUT_BUF_CAP
+        requires out.len < |obuf|::X64_CODE_CAP
     {
         let pos: u64 = out.len;
         out.bytes[pos] = b;
@@ -44,7 +44,7 @@ public machine push_u32_le(
     out: @mutable |obuf|::OutputBuffer,
     v: u32
 ) -> bool {
-    transition out.len <= 65532 {
+    transition out.len <= |obuf|::X64_CODE_CAP - 4 && (out.extended_pe || out.len <= |obuf|::OUT_BUF_CAP - 4) {
         true -> write_4(out, v),
         _ -> fail_4(out)
     }
@@ -52,7 +52,7 @@ public machine push_u32_le(
         out: @mutable |obuf|::OutputBuffer,
         v: u32
     ) -> bool
-        requires out.len <= 65532
+        requires out.len <= |obuf|::X64_CODE_CAP - 4
     {
         let pos: u64 = out.len;
         out.bytes[pos] = (v & 255) as u8;
@@ -74,7 +74,7 @@ public machine push_u64_le(
     out: @mutable |obuf|::OutputBuffer,
     v: u64
 ) -> bool {
-    transition out.len <= 65528 {
+    transition out.len <= |obuf|::X64_CODE_CAP - 8 && (out.extended_pe || out.len <= |obuf|::OUT_BUF_CAP - 8) {
         true -> write_8(out, v),
         _ -> fail_8(out)
     }
@@ -82,7 +82,7 @@ public machine push_u64_le(
         out: @mutable |obuf|::OutputBuffer,
         v: u64
     ) -> bool
-        requires out.len <= 65528
+        requires out.len <= |obuf|::X64_CODE_CAP - 8
     {
         let pos: u64 = out.len;
         out.bytes[pos] = (v & 255) as u8;
@@ -126,8 +126,10 @@ public machine emit_rbp_rex_byte(
     byte_off: u64
 ) -> bool {
     transition {
-        byte_off > 0 && byte_off <= 128 && (modrm & 192) == 128 && out.len <= 65532 -> write_op8(out, rex, op_byte, modrm, byte_off),
-        byte_off > 0 && byte_off <= 33554432 && out.len <= 65529 -> write_op32(out, rex, op_byte, modrm, byte_off),
+        byte_off > 0 && byte_off <= 128 && (modrm & 192) == 128 && out.len <= |obuf|::X64_CODE_CAP - 4 && (out.extended_pe || out.len <= |obuf|::OUT_BUF_CAP - 4) ->
+            write_op8(out, rex, op_byte, modrm, byte_off),
+        byte_off > 0 && byte_off <= 33554432 && out.len <= |obuf|::X64_CODE_CAP - 7 && (out.extended_pe || out.len <= |obuf|::OUT_BUF_CAP - 7) ->
+            write_op32(out, rex, op_byte, modrm, byte_off),
         _ -> fail_op(out)
     }
     machine write_op8(
@@ -137,7 +139,7 @@ public machine emit_rbp_rex_byte(
         modrm: u8,
         byte_off: u64
     ) -> bool
-        requires byte_off > 0, byte_off <= 128, (modrm & 192) == 128, out.len <= 65532
+        requires byte_off > 0, byte_off <= 128, (modrm & 192) == 128, out.len <= |obuf|::X64_CODE_CAP - 4
     {
         let pos: u64 = out.len;
         out.bytes[pos] = rex;
@@ -154,7 +156,7 @@ public machine emit_rbp_rex_byte(
         modrm: u8,
         byte_off: u64
     ) -> bool
-        requires byte_off > 0, byte_off <= 33554432, out.len <= 65529
+        requires byte_off > 0, byte_off <= 33554432, out.len <= |obuf|::X64_CODE_CAP - 7
     {
         let d: u64 = 4294967296 - byte_off;
         let pos: u64 = out.len;
@@ -930,7 +932,7 @@ public machine emit_prologue(
     out: @mutable |obuf|::OutputBuffer,
     frame_bytes: u32
 ) -> bool {
-    transition out.len <= 65525 {
+    transition out.len <= |obuf|::X64_CODE_CAP - 11 && (out.extended_pe || out.len <= |obuf|::OUT_BUF_CAP - 11) {
         true -> write_p(out, frame_bytes),
         _ -> fail_p(out)
     }
@@ -938,7 +940,7 @@ public machine emit_prologue(
         out: @mutable |obuf|::OutputBuffer,
         fb: u32
     ) -> bool
-        requires out.len <= 65525
+        requires out.len <= |obuf|::X64_CODE_CAP - 11
     {
         let pos: u64 = out.len;
         out.bytes[pos] = 85;
@@ -966,14 +968,14 @@ public machine emit_prologue(
 public machine emit_epilogue(
     out: @mutable |obuf|::OutputBuffer
 ) -> bool {
-    transition out.len <= 65531 {
+    transition out.len <= |obuf|::X64_CODE_CAP - 5 && (out.extended_pe || out.len <= |obuf|::OUT_BUF_CAP - 5) {
         true -> write_e(out),
         _ -> fail_e(out)
     }
     machine write_e(
         out: @mutable |obuf|::OutputBuffer
     ) -> bool
-        requires out.len <= 65531
+        requires out.len <= |obuf|::X64_CODE_CAP - 5
     {
         let pos: u64 = out.len;
         out.bytes[pos] = 72;
@@ -1000,7 +1002,7 @@ public machine emit_const(
     neg_flag: u64,
     imm: u64
 ) -> bool {
-    transition vb <= 16777216 && dst_v > 0 && dst_v <= |psi|::MAX_VALS && out.len <= 65519 {
+    transition vb <= 16777216 && dst_v > 0 && dst_v <= |psi|::MAX_VALS && out.len <= |obuf|::X64_CODE_CAP - 17 && (out.extended_pe || out.len <= |obuf|::OUT_BUF_CAP - 17) {
         true -> do_emit(out, val_off(plan, vb, dst_v), neg_flag, imm),
         _ -> fail_c(out)
     }
@@ -1016,7 +1018,7 @@ public machine emit_const(
         neg_flag: u64,
         imm: u64
     ) -> bool
-        requires dst_off <= 33554432, out.len <= 65519
+        requires dst_off <= 33554432, out.len <= |obuf|::X64_CODE_CAP - 17
     {
         let z: u64 in |numeric_policy|::Wrapping = 0u64 as + |numeric_policy|::Wrapping;
         let m: u64 in |numeric_policy|::Wrapping = imm as + |numeric_policy|::Wrapping;
@@ -1054,7 +1056,8 @@ public machine emit_qword_mov2(
     src_off: u64,
     dst_off: u64
 ) -> bool {
-    transition src_off > 0 && src_off <= 33554432 && dst_off > 0 && dst_off <= 33554432 && out.len <= 65522 {
+    transition src_off > 0 && src_off <= 33554432 && dst_off > 0 && dst_off <= 33554432 && out.len <= |obuf|::X64_CODE_CAP - 14 && (out.extended_pe
+            || out.len <= |obuf|::OUT_BUF_CAP - 14) {
         true -> write14(out, src_off, dst_off),
         _ -> fail14(out)
     }
@@ -1063,7 +1066,7 @@ public machine emit_qword_mov2(
         s_off: u64,
         d_off: u64
     ) -> bool
-        requires s_off > 0, s_off <= 33554432, d_off > 0, d_off <= 33554432, out.len <= 65522
+        requires s_off > 0, s_off <= 33554432, d_off > 0, d_off <= 33554432, out.len <= |obuf|::X64_CODE_CAP - 14
     {
         let ds: u64 = 4294967296 - s_off;
         let dd: u64 = 4294967296 - d_off;
@@ -1751,7 +1754,8 @@ public machine emit_binop(
     a1: u64,
     alu_op: u8
 ) -> bool {
-    transition vb <= 16777216 && dst_v > 0 && dst_v <= |psi|::MAX_VALS && a0 > 0 && a0 <= |psi|::MAX_VALS && a1 > 0 && a1 <= |psi|::MAX_VALS && out.len <= 65515 {
+    transition vb <= 16777216 && dst_v > 0 && dst_v <= |psi|::MAX_VALS && a0 > 0 && a0 <= |psi|::MAX_VALS && a1 > 0 && a1 <= |psi|::MAX_VALS && out.len <= |obuf|::X64_CODE_CAP - 21
+            && (out.extended_pe || out.len <= |obuf|::OUT_BUF_CAP - 21) {
         true -> write_b3(out, val_off(plan, vb, a0), val_off(plan, vb, a1), val_off(plan, vb, dst_v), alu_op),
         _ -> fail_b3(out)
     }
@@ -1762,7 +1766,7 @@ public machine emit_binop(
         od: u64,
         alu_op: u8
     ) -> bool
-        requires o0 <= 33554432, o1 <= 33554432, od <= 33554432, out.len <= 65515
+        requires o0 <= 33554432, o1 <= 33554432, od <= 33554432, out.len <= |obuf|::X64_CODE_CAP - 21
     {
         let d0: u64 = 4294967296 - o0;
         let d1: u64 = 4294967296 - o1;
@@ -1852,7 +1856,7 @@ machine emit_cmp(
         out: @mutable |obuf|::OutputBuffer,
         setcc_op: u8
     ) -> bool {
-        transition out.len <= 65530 {
+        transition out.len <= |obuf|::X64_CODE_CAP - 6 && (out.extended_pe || out.len <= |obuf|::OUT_BUF_CAP - 6) {
             true -> write_s(out, setcc_op),
             _ -> fail_s(out)
         }
@@ -1861,7 +1865,7 @@ machine emit_cmp(
         out: @mutable |obuf|::OutputBuffer,
         setcc_op: u8
     ) -> bool
-        requires out.len <= 65530
+        requires out.len <= |obuf|::X64_CODE_CAP - 6
     {
         let pos: u64 = out.len;
         out.bytes[pos] = 15;
@@ -1887,7 +1891,7 @@ public machine push_fixup(
     patch_pos: u64,
     target_id: u64
 ) -> bool {
-    transition out.fixup_count < |obuf|::OUT_MAX_FIXUPS && patch_pos <= |obuf|::OUT_BUF_CAP && target_id <= 4294967295 {
+    transition out.fixup_count < |obuf|::OUT_MAX_FIXUPS && patch_pos <= |obuf|::X64_CODE_CAP && target_id <= 4294967295 {
         true -> write_f(out, kind, patch_pos as u32, target_id as u32),
         _ -> false
     }
@@ -2037,9 +2041,10 @@ public machine emit_make_slice(
             true -> ir.vals[dst_v].def_inst,
             _ -> 0
         };
-        let ok: bool = arr_len <= |obuf|::OUT_BUF_CAP && push_u8(out, 233) && push_u32_le(out, arr_len as u32);
+        let ok: bool = arr_len <= |obuf|::X64_CODE_CAP && push_u8(out, 233) && push_u32_le(out, arr_len as u32);
         let start: u64 = out.len;
-        transition ok && arr_len <= |obuf|::OUT_BUF_CAP && start <= |obuf|::OUT_BUF_CAP && arr_len <= |obuf|::OUT_BUF_CAP - start {
+        transition ok && arr_len <= |obuf|::X64_CODE_CAP && start <= |obuf|::X64_CODE_CAP && arr_len <= |obuf|::X64_CODE_CAP - start && (out.extended_pe
+                || start + arr_len <= |obuf|::OUT_BUF_CAP) {
             true -> {
                 let placed: bool = write_static_backing(ir, arr_p, at, start, arr_len, out);
                 finish_ms(placed, out, plan, vb, dst_v, h_off, arr_len)
@@ -2056,7 +2061,7 @@ public machine emit_make_slice(
         len: u64,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool
-        requires start <= |obuf|::OUT_BUF_CAP, len <= |obuf|::OUT_BUF_CAP, len <= |obuf|::OUT_BUF_CAP - start
+        requires start <= |obuf|::X64_CODE_CAP, len <= |obuf|::X64_CODE_CAP, len <= |obuf|::X64_CODE_CAP - start
     {
         let end: u64 = start + len;
         let disp: u32 = (4294967296 - (len + 7)) as u32;
@@ -2625,6 +2630,7 @@ public machine emit_io_call(
     ) -> bool
         requires vb <= 16777216, ins.dst <= |psi|::MAX_VALS, tgt_rva <= 70000, cur_len <= 65180
     {
+        out.fixed_pe_io = true;
         let next_rva: u32 in |numeric_policy|::Wrapping = ((4437 + cur_len) as u32) as + |numeric_policy|::Wrapping;
         let tgt: u32 in |numeric_policy|::Wrapping = (tgt_rva as u32) as + |numeric_policy|::Wrapping;
         let rel: u32 = (tgt - next_rva) as - |numeric_policy|::Wrapping;
@@ -2642,7 +2648,7 @@ public machine write_rel32_at(
     pos: u64,
     target_off: u64
 ) -> bool
-    requires pos <= 65532, target_off <= |obuf|::OUT_BUF_CAP
+    requires pos <= |obuf|::X64_CODE_CAP - 4, target_off <= |obuf|::X64_CODE_CAP
 {
     let tgt: u32 in |numeric_policy|::Wrapping = (target_off as u32) as + |numeric_policy|::Wrapping;
     let next_pc: u32 in |numeric_policy|::Wrapping = ((pos + 4) as u32) as + |numeric_policy|::Wrapping;
@@ -2683,7 +2689,7 @@ public machine append_code_layout_metadata(
         requires fixup_index < |obuf|::OUT_MAX_FIXUPS
     {
         let metadata_offset: u64 = out.len;
-        transition declaration > 0 && declaration < |arena|::MAX_DECLS && metadata_offset <= |obuf|::OUT_BUF_CAP - 16 && patch_position <= |obuf|::OUT_BUF_CAP - 4
+        transition declaration > 0 && declaration < |arena|::MAX_DECLS && metadata_offset <= |obuf|::X64_CODE_CAP - 16 && patch_position <= |obuf|::X64_CODE_CAP - 4
                 && patch_position + 4 <= metadata_offset {
             true -> {
                 let entry_offset: u64 = out.decl_offsets[declaration];
@@ -2702,8 +2708,7 @@ public machine append_code_layout_metadata(
                             true -> {
                                 out.fixups[fixup_index].kind = |obuf|::FIXUP_RESOLVED_CODE_LAYOUT;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         written
                     },
@@ -2774,7 +2779,7 @@ public machine patch_block_fixups(
         let tblk: u64 = f.target_id as u64;
         transition {
             f.kind != |obuf|::FIXUP_BLOCK -> walk(out, i + 1),
-            tblk < |psi|::MAX_BLOCKS && pos <= 65532 && pos + 4 <= out.len && patch_one_blk(out, pos, tblk) -> walk(out, i + 1),
+            tblk < |psi|::MAX_BLOCKS && pos <= |obuf|::X64_CODE_CAP - 4 && pos + 4 <= out.len && patch_one_blk(out, pos, tblk) -> walk(out, i + 1),
             _ -> false
         }
     }
@@ -2783,10 +2788,10 @@ public machine patch_block_fixups(
         pos: u64,
         tblk: u64
     ) -> bool
-        requires pos <= 65532, tblk < |psi|::MAX_BLOCKS
+        requires pos <= |obuf|::X64_CODE_CAP - 4, tblk < |psi|::MAX_BLOCKS
     {
         let tgt_off: u64 = out.block_offsets[tblk];
-        tgt_off <= |obuf|::OUT_BUF_CAP && write_rel32_at(out, pos, tgt_off)
+        tgt_off <= |obuf|::X64_CODE_CAP && write_rel32_at(out, pos, tgt_off)
     }
 }
 
@@ -2851,7 +2856,8 @@ machine patch_call_fixups_mode(
         let did: u64 = f.target_id as u64;
         transition {
             f.kind != |obuf|::FIXUP_CALL -> walk(out, i + 1, allow_lea),
-            did > 0 && did < |arena|::MAX_DECLS && pos <= 65532 && pos + 4 <= out.len && patch_one_call(out, pos, did, allow_lea) -> walk(out, i + 1, allow_lea),
+            did > 0 && did < |arena|::MAX_DECLS && pos <= |obuf|::X64_CODE_CAP - 4 && pos + 4 <= out.len && patch_one_call(out, pos, did, allow_lea) ->
+                walk(out, i + 1, allow_lea),
             _ -> false
         }
     }
@@ -2861,12 +2867,12 @@ machine patch_call_fixups_mode(
         did: u64,
         allow_lea: bool
     ) -> bool
-        requires pos <= 65532, did < |arena|::MAX_DECLS
+        requires pos <= |obuf|::X64_CODE_CAP - 4, did < |arena|::MAX_DECLS
     {
         let tgt_off: u64 = out.decl_offsets[did];
         let is_lea: bool = allow_lea && pos >= 3 && out.bytes[pos - 3] == 72 && out.bytes[pos - 2] == 141 && out.bytes[pos - 1] == 5;
         transition out.decl_emitted[did] == 1 {
-            true -> (tgt_off <= |obuf|::OUT_BUF_CAP && write_rel32_at(out, pos, tgt_off)),
+            true -> (tgt_off <= |obuf|::X64_CODE_CAP && write_rel32_at(out, pos, tgt_off)),
             _ -> is_lea
         }
     }
@@ -3832,7 +3838,7 @@ public machine emit_win64_prologue_checked(
         out: @mutable |obuf|::OutputBuffer,
         fb: u32
     ) -> bool {
-        transition out.len <= 65494 {
+        transition out.len <= |obuf|::X64_CODE_CAP - 42 && (out.extended_pe || out.len <= |obuf|::OUT_BUF_CAP - 42) {
             true -> write_probe(out, fb),
             _ -> fail_pr(out)
         }
@@ -3841,7 +3847,7 @@ public machine emit_win64_prologue_checked(
         out: @mutable |obuf|::OutputBuffer,
         fb: u32
     ) -> bool
-        requires out.len <= 65494
+        requires out.len <= |obuf|::X64_CODE_CAP - 42
     {
         let pos: u64 = out.len;
         // 0..4: push rbp (55); mov rbp, rsp (48 89 E5)

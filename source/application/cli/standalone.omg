@@ -3417,6 +3417,7 @@ public machine cli_build_loaded_prog_unlinked(
 {
     |sa_cor|::reset_excl_facts(ef);
     |emit|::reset_output(out);
+    out.extended_pe = target == TGT_WINDOWS_X86_64;
     |psi|::set_machine_address_bytes(ir, |sa_cor|::target_addr_bytes(target));
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);

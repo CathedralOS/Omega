@@ -56,6 +56,7 @@ public const WIN32_IMP_DELETE_FILE_A: u32 = 31; // KERNEL32.dll!DeleteFileA
 public const WIN32_IMP_MOVE_FILE_EX_A: u32 = 32; // KERNEL32.dll!MoveFileExA
 public const WIN32_IMP_COUNT: u64 = 33;
 public const OUT_BUF_CAP: u64 = 65536;
+public const X64_CODE_CAP: u64 = 131072;
 public const OUT_MAX_FIXUPS: u64 = 2048;
 
 public data Fixup [copy] {
@@ -65,8 +66,10 @@ public data Fixup [copy] {
 }
 
 public data OutputBuffer {
-    bytes: [u8; 65536]; // Flat emitted machine code bytes (0..len).
-    len: u64; // Always <= 65536.
+    bytes: [u8; 131072]; // Flat emitted machine code bytes (0..len).
+    len: u64; // Bounded by OUT_BUF_CAP unless the PE linker requests a second code window.
+    extended_pe: bool;
+    fixed_pe_io: bool;
     block_offsets: [u64; 512]; // Start byte offset in bytes[] per BlockId (current machine).
     decl_offsets: [u64; 4096]; // Start byte offset in bytes[] per emitted DeclId (1..4095).
     decl_code_lengths: [u32; 4096]; // Instruction bytes emitted by each body, excluding the metadata pool.
@@ -117,6 +120,8 @@ public machine reset_output(
 ) {
     let lim: u64 = out.dirty_decl_max;
     out.len = 0;
+    out.extended_pe = false;
+    out.fixed_pe_io = false;
     out.tracked_code_end = 0;
     out.tracked_fixup_end = 0;
     out.progress_bound = false;
@@ -140,8 +145,7 @@ public machine reset_output(
     {
         transition lim > 0 && i <= lim && i < |arena|::MAX_DECLS {
             true -> do_c(out, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_c(

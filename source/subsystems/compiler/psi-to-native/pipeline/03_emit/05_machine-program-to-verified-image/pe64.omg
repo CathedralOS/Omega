@@ -47,6 +47,7 @@ use representations/output_buffer.omg as obuf;
 use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;
 
 public const PE64_IMAGE_SIZE: u64 = 66560;
+public const CLASSIC_CODE_CAP: u64 = 65072;
 public const PE64_LEGACY_CODE_CAP: u64 = PE64_IMAGE_SIZE - 64;
 public const PE_IMP_MAP_CAP: u64 = 36;
 
@@ -66,8 +67,7 @@ public machine reset_pe64(
     img.dirty_code_end = 0;
     transition end_c > 0 {
         true -> zero_dirty(img, end_c),
-        _ -> {
-        }
+        _ -> {}
     }
     machine zero_dirty(
         img: @mutable Pe64Image,
@@ -89,8 +89,7 @@ public machine reset_pe64(
     {
         transition i < end_i {
             true -> step64(img, i, end_i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step64(
@@ -167,8 +166,7 @@ public machine reset_pe64(
         img.bytes[i + 63] = 0;
         transition i + 64 < end_i && i + 64 <= PE64_LEGACY_CODE_CAP {
             true -> step64(img, i + 64, end_i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -240,8 +238,7 @@ machine copy_slice(
                     _ -> walk(img, dst_pos, src, i + 1)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -622,7 +619,7 @@ machine write_text(
     main_off: u64,
     write_stubs: bool
 ) -> bool {
-    transition out.ok && out.len <= 65072 && main_off < out.len {
+    transition out.ok && out.len <= CLASSIC_CODE_CAP && main_off < out.len {
         true -> do_write(img, out, main_off, write_stubs),
         _ -> false
     }
@@ -632,7 +629,7 @@ machine write_text(
         main_off: u64,
         write_stubs: bool
     ) -> bool
-        requires out.len <= 65072, main_off < out.len
+        requires out.len <= CLASSIC_CODE_CAP, main_off < out.len
     {
         put_u8(img, 512, 72);
         put_u8(img, 513, 131);
@@ -648,15 +645,13 @@ machine write_text(
             true -> {
                 write_rt_stubs(img);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         write_console_stub(img);
         copy_code(img, out, 0);
         match out.has_iat_fixup != 0 {
             true -> patch_iat_fixups(img, out, 0),
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -670,8 +665,7 @@ machine write_text(
     {
         transition i < out.fixup_count && i < |emit|::OUT_MAX_FIXUPS {
             true -> step_iat(img, out, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_iat(
@@ -696,8 +690,7 @@ machine write_text(
     ) {
         transition kind == |emit|::FIXUP_IAT_EXIT_PROCESS && p <= 65192 {
             true -> do_patch_iat(img, p),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_patch_iat(
@@ -719,8 +712,7 @@ machine write_text(
         transition {
             i <= 65168 && i + 32 <= out.len -> step32(img, out, i),
             i < out.len && i < 65200 -> step(img, out, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step32(
@@ -795,8 +787,7 @@ machine zero_pe64_code(
     ) {
         transition i < end_i && i <= 65984 {
             true -> step64(img, i, end_i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step64(
@@ -873,8 +864,7 @@ machine zero_pe64_code(
         img.bytes[i + 63] = 0;
         transition i + 64 < end_i && i + 64 <= 65984 {
             true -> step64(img, i + 64, end_i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1035,8 +1025,7 @@ public machine emit_uefi_pe64(
     {
         transition i < code.len && i < |emit|::OUT_BUF_CAP {
             true -> step_cc(code, img, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_cc(
@@ -1569,8 +1558,7 @@ public machine emit_pe64_debug(
     {
         transition i < out.len && i < 63152 {
             true -> step_c(img, out, i),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_c(
             img: @mutable Pe64Image,
@@ -2220,8 +2208,7 @@ public machine compute_pe64_linked_layout(
         };
         match has_idata {
             true -> assign_iat_rvas(spec, iat_rva_val, @mutable i_rvas, 0, 0),
-            _ -> {
-            }
+            _ -> {}
         };
 
         Pe64LinkedLayout {
@@ -2276,8 +2263,7 @@ public machine compute_pe64_linked_layout(
     {
         transition i < ic && i < PE_MAX_IMPORTS && base_rva <= PE_MAX_LINKED_RVA {
             true -> step_tr(ic, base_rva, stride, out, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_tr(
@@ -2310,8 +2296,7 @@ public machine compute_pe64_linked_layout(
                 let next_slot: u64 = scan_dll(spec, iat_base, out, d, 0, slot);
                 assign_iat_rvas(spec, iat_base, out, d + 1, next_slot + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine scan_dll(
@@ -2348,8 +2333,7 @@ public machine compute_pe64_linked_layout(
             true -> {
                 out[i] = (iat_base + slot * 8) as u32;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let nslot: u64 = match is_d {
             true -> slot + 1,
@@ -3011,8 +2995,7 @@ public machine write_pe64_linked_tables(
     {
         transition i < ec && i < PE_MAX_EXPORTS {
             true -> step_io(ec, ord, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_io(
@@ -3042,8 +3025,7 @@ public machine write_pe64_linked_tables(
                 insert_one(spec, ord, i);
                 sort_order(spec, ec, ord, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine insert_one(
@@ -3056,8 +3038,7 @@ public machine write_pe64_linked_tables(
     {
         transition j > 0 {
             true -> chk_swap(spec, ord, j),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine chk_swap(
@@ -3076,13 +3057,11 @@ public machine write_pe64_linked_tables(
                 ord[j] = b_idx;
                 ord[j - 1] = a;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition do_swap {
             true -> insert_one(spec, ord, j - 1),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine emit_exp_funcs(
@@ -3505,8 +3484,7 @@ public machine pe_link_populate_runtime_imports(
     {
         transition i < PE_IMP_MAP_CAP {
             true -> step_im(m, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_im(
@@ -3535,8 +3513,7 @@ public machine pe_link_populate_runtime_imports(
             true -> {
                 m[id] = pe_link_add_import_name(spec, dll_idx, sym);
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine add_ucrt_imports(
@@ -4054,7 +4031,8 @@ public machine emit_pe64_from_output_linked(
     img: @mutable |slab|::ImageView,
     b: @mutable [u8]
 ) -> Pe64LinkedLayout {
-    transition out.ok && out.len > 0 && out.len <= |emit|::OUT_BUF_CAP && main_decl_id > 0 && main_decl_id < |arena|::MAX_DECLS {
+    transition out.ok && !out.fixed_pe_io && out.fixup_count <= |obuf|::OUT_MAX_FIXUPS && out.len > 0 && out.len <= |obuf|::X64_CODE_CAP && (out.extended_pe
+            || out.len <= |obuf|::OUT_BUF_CAP) && main_decl_id > 0 && main_decl_id < |arena|::MAX_DECLS {
         true -> check_main(out, main_decl_id, img, b),
         _ -> fail_out(img)
     }
@@ -4072,7 +4050,7 @@ public machine emit_pe64_from_output_linked(
         img: @mutable |slab|::ImageView,
         b: @mutable [u8]
     ) -> Pe64LinkedLayout
-        requires out.len > 0, out.len <= |emit|::OUT_BUF_CAP, did < |arena|::MAX_DECLS
+        requires out.len > 0, out.len <= |obuf|::X64_CODE_CAP, did < |arena|::MAX_DECLS
     {
         let main_off: u64 = out.decl_offsets[did];
         transition out.decl_emitted[did] == 1 && |obuf|::progress_entry_matches(out, did) && main_off < out.len {
@@ -4086,7 +4064,7 @@ public machine emit_pe64_from_output_linked(
         img: @mutable |slab|::ImageView,
         b: @mutable [u8]
     ) -> Pe64LinkedLayout
-        requires out.len > 0, out.len <= |emit|::OUT_BUF_CAP, main_off < out.len
+        requires out.len > 0, out.len <= |obuf|::X64_CODE_CAP, main_off < out.len
     {
         mutable spec: PeLinkSpec;
         pe_link_spec_init(PE_SUBSYS_CONSOLE, false, false, @mutable spec);
@@ -4105,7 +4083,7 @@ public machine emit_pe64_from_output_linked(
         img: @mutable |slab|::ImageView,
         b: @mutable [u8]
     ) -> Pe64LinkedLayout
-        requires out.len > 0, out.len <= |emit|::OUT_BUF_CAP, main_off < out.len
+        requires out.len > 0, out.len <= |obuf|::X64_CODE_CAP, main_off < out.len
     {
         let lay: Pe64LinkedLayout = emit_pe64_linked(spec, @out.bytes[..], out.len, main_off, img, b);
         let fix_ok: bool = lay.ok && patch_out_fixups(out, lay, imp_map, img, b, 0);
@@ -4160,7 +4138,7 @@ public machine emit_pe64_from_output_linked(
             true -> write_dll_call(lay, imp_map, f.patch_pos as u64, f.target_id as u64, out.len, img, b),
             _ ->
                 match f.kind == |emit|::FIXUP_IAT_EXIT_PROCESS {
-                    true -> write_iat_disp(lay, f.patch_pos as u64, img, b),
+                    true -> (f.patch_pos as u64) + 4 <= out.len && write_iat_disp(lay, f.patch_pos as u64, img, b),
                     _ -> true
                 }
         };
@@ -4178,7 +4156,7 @@ public machine emit_pe64_from_output_linked(
         img: @mutable |slab|::ImageView,
         b: @mutable [u8]
     ) -> bool {
-        transition coff <= 65531 && coff + 5 <= clen && tid < PE_IMP_MAP_CAP {
+        transition coff <= |obuf|::X64_CODE_CAP - 5 && coff + 5 <= clen && tid < PE_IMP_MAP_CAP {
             true -> do_dc(lay, imp_map, coff, tid, img, b),
             _ -> false
         }
@@ -4190,7 +4168,7 @@ public machine emit_pe64_from_output_linked(
             img: @mutable |slab|::ImageView,
             b: @mutable [u8]
         ) -> bool
-            requires coff <= 65531, tid < PE_IMP_MAP_CAP
+            requires coff <= |obuf|::X64_CODE_CAP - 5, tid < PE_IMP_MAP_CAP
         {
             let imp_i: u64 = imp_map[tid] as u64;
             let site_f: u64 = (lay.user_code_file as u64) + coff;
@@ -4209,7 +4187,7 @@ public machine emit_pe64_from_output_linked(
         img: @mutable |slab|::ImageView,
         b: @mutable [u8]
     ) -> bool {
-        transition p <= 65532 {
+        transition p <= |obuf|::X64_CODE_CAP - 4 {
             true -> {
                 let iat0: u64 = lay.iat_rvas[0] as u64;
                 let next_ip: u64 = (lay.user_code_rva as u64) + p + 4;

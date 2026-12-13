@@ -1925,7 +1925,7 @@ machine emit_select_plan(
         body_start: u64
     ) -> bool {
         let end_pos: u64 = out.len;
-        transition jz_pos < |obuf|::OUT_BUF_CAP && end_pos >= body_start && end_pos - body_start <= 127 {
+        transition jz_pos < |obuf|::X64_CODE_CAP && end_pos >= body_start && end_pos - body_start <= 127 {
             true -> do_p8(out, jz_pos, (end_pos - body_start) as u8),
             _ -> false
         }
@@ -1934,7 +1934,7 @@ machine emit_select_plan(
             pos: u64,
             d: u8
         ) -> bool
-            requires pos < |obuf|::OUT_BUF_CAP
+            requires pos < |obuf|::X64_CODE_CAP
         {
             out.bytes[pos] = d;
             true
@@ -3821,17 +3821,15 @@ public machine emit_x64_with_ready_plan(
             _ -> out.dirty_decl_max
         };
         let ok: bool = begin_emit(prog, ir, start_fix, abi, plan, out);
-        match ok && out.len >= body_start && out.len <= |obuf|::OUT_BUF_CAP {
+        match ok && out.len >= body_start && out.len <= |obuf|::X64_CODE_CAP {
             true -> {
                 out.decl_code_lengths[did] = (out.len - body_start) as u32;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match ok && abi == |obuf|::ABI_SYSV64 && prog.access_policies.dirty != 0 {
             true -> record_issued_results(prog, ir, out, 1),
-            _ -> {
-            }
+            _ -> {}
         };
         match ok && track && start_fix <= |obuf|::OUT_MAX_FIXUPS && out.fixup_count <= |obuf|::OUT_MAX_FIXUPS {
             true -> {
@@ -3841,7 +3839,7 @@ public machine emit_x64_with_ready_plan(
                 out.tracked_fixup_end = out.fixup_count;
             },
             _ -> {
-                out.tracked_code_end = |obuf|::OUT_BUF_CAP + 1;
+                out.tracked_code_end = |obuf|::X64_CODE_CAP + 1;
             }
         };
         ok
@@ -3871,17 +3869,14 @@ public machine emit_x64_with_ready_plan(
                             true -> {
                                 out.dirty_decl_max = target;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 record_issued_results(prog, ir, out, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -4141,8 +4136,7 @@ public machine emit_x64_with_ready_plan(
             |psi|::FIELD_INFO_IS_ERASED -> {
                 native_instruction.imm = 4;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             erased -> walk_insts(prog, ir, plan, blk_id, idx + 1, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
@@ -4442,7 +4436,7 @@ public machine emit_x64_with_ready_plan(
                 && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 255) && |xops|::push_u8(out, 193) && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 131)
                 && |xops|::push_u8(out, 249) && |xops|::push_u8(out, lanes);
             let cur_len: u64 = out.len;
-            transition ok_step && cur_len <= 65534 {
+            transition ok_step && cur_len <= |obuf|::X64_CODE_CAP - 2 {
                 true -> finish_jb(out, cur_len + 2, loop_pos),
                 _ -> false
             }
@@ -4860,7 +4854,7 @@ public machine record_x64_debug(
         lm: @mutable |ud|::LineMapTable
     ) -> bool {
         let vb: u64 = |xops|::val_base(ir);
-        transition vb <= 16777216 && ir.val_count <= |psi|::MAX_VALS && start_off <= |obuf|::OUT_BUF_CAP && code_len <= |obuf|::OUT_BUF_CAP {
+        transition vb <= 16777216 && ir.val_count <= |psi|::MAX_VALS && start_off <= |obuf|::X64_CODE_CAP && code_len <= |obuf|::X64_CODE_CAP {
             true -> do_record_bounded(src, prog, ir, plan, abi, file_id, start_off, code_len, vb, out, ut, lm),
             _ -> false
         }
@@ -4880,7 +4874,7 @@ public machine record_x64_debug(
         ut: @mutable |ud|::UnwindTable,
         lm: @mutable |ud|::LineMapTable
     ) -> bool
-        requires vb <= 16777216, ir.val_count <= |psi|::MAX_VALS, start_off <= |obuf|::OUT_BUF_CAP, code_len <= |obuf|::OUT_BUF_CAP
+        requires vb <= 16777216, ir.val_count <= |psi|::MAX_VALS, start_off <= |obuf|::X64_CODE_CAP, code_len <= |obuf|::X64_CODE_CAP
     {
         let fp: |xops|::FramePlan = scan_frame_plan(prog, ir, abi);
         let ret_sz: u64 = |xops|::aggregate_result_size(prog, ir.decl_id, ir.ret_type);
@@ -5172,8 +5166,7 @@ public machine patch_linux_entry_calls(
                 seen[i] = 0;
                 clear_seen(seen, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -5278,7 +5271,8 @@ public machine patch_linux_entry_calls(
     ) -> bool {
         // A successful walk already proved every reachable relocation resolved.
         // Keep its offsets stable and leave a trap in the unused branch's slot.
-        transition i < |obuf|::OUT_MAX_FIXUPS && pos > 0 && pos <= 65532 && pos + 4 <= out.len && (out.bytes[pos - 1] == 232 || out.bytes[pos - 1] == 233) {
+        transition i < |obuf|::OUT_MAX_FIXUPS && pos > 0 && pos <= |obuf|::X64_CODE_CAP - 4 && pos + 4 <= out.len && (out.bytes[pos - 1] == 232
+                || out.bytes[pos - 1] == 233) {
             true -> {
                 out.bytes[pos - 1] = 15;
                 out.bytes[pos] = 11;
