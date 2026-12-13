@@ -112,8 +112,7 @@ public machine test_orbit_3bit_exhaustive_differential()
                     require_true(got.kind == sim.kind);
                     match got.has_post {
                         true -> require_true(sim.has_post && got.post == sim.post),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     let is_stuck: bool = sim.kind == |orb|::TRIP_STUCK;
                     let is_ret: bool = sim.kind == |orb|::TRIP_RETURNS;
@@ -135,12 +134,10 @@ public machine test_orbit_3bit_exhaustive_differential()
                                     require_true(all_ret);
                                     match unk.has_post {
                                         true -> require_true(same_post && unk.post == first_post),
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             }
                     };
                 }
@@ -166,8 +163,7 @@ public machine test_orbit_3bit_exhaustive_differential()
                 check_case(op, is_signed, order, positive, step, pivot, mask);
                 check_pivots(op, is_signed, order, positive, step, mask, pivot + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -189,8 +185,7 @@ public machine test_orbit_3bit_exhaustive_differential()
                 check_pivots(op, is_signed, order, positive, step, 0u64, 0u64);
                 check_steps(op, is_signed, order, positive, step + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -209,8 +204,7 @@ public machine test_orbit_3bit_exhaustive_differential()
                 check_steps(op, is_signed, order, false, 0u64);
                 check_orders(op, is_signed, order + 1u32)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -227,8 +221,7 @@ public machine test_orbit_3bit_exhaustive_differential()
                 check_orders(op, true, 0u32);
                 check_ops(op + 1u32)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -395,6 +388,49 @@ public machine test_masked_cycles_all_five_cases()
     require_true(|mc|::masked_subgraph_is_acyclic(4u64, 3u64, @e5[..], 4u64));
 }
 
+public machine test_masked_parallel_edges_at_block_limit()
+    satisfies SynchronizationTests::run
+    crashes? Trap
+{
+    let all_blocks: u64 = 18446744073709551615u64;
+    let edges: [|mc|::MaskedCfgEdge; 5] = [
+        |mc|::MaskedCfgEdge {
+            from: 0,
+            to: 63,
+            must_unmask: false,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 63,
+            to: 0,
+            must_unmask: true,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 63,
+            to: 0,
+            must_unmask: false,
+            consumed_wake_edge: true
+        },
+        |mc|::MaskedCfgEdge {
+            from: 64,
+            to: 64,
+            must_unmask: false,
+            consumed_wake_edge: false
+        },
+        |mc|::MaskedCfgEdge {
+            from: 63,
+            to: 0,
+            must_unmask: false,
+            consumed_wake_edge: false
+        }
+    ];
+    require_true(|mc|::masked_subgraph_is_acyclic(0, all_blocks, @edges[..], 5));
+    require_true(|mc|::masked_subgraph_is_acyclic(63, all_blocks, @edges[..], 5));
+    require_true(|mc|::masked_subgraph_is_acyclic(64, all_blocks, @edges[..], 4));
+    require_true(!|mc|::masked_subgraph_is_acyclic(64, all_blocks, @edges[..], 5));
+}
+
 public machine test_predicates_soundness_and_meet()
     satisfies SynchronizationTests::run
     crashes? Trap
@@ -472,8 +508,7 @@ public machine test_predicates_soundness_and_meet()
                 require_true(eval_pred(pred, eval_eff(eff, v)));
                 check_states(eff, pred, v + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -485,8 +520,7 @@ public machine test_predicates_soundness_and_meet()
     {
         match |pr|::effect_implies(eff, pred) {
             true -> check_states(eff, pred, 0u64),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -505,8 +539,7 @@ public machine test_predicates_soundness_and_meet()
                 verify_pair(eff, |pr|::pred_mask_ne(m, k));
                 check_masks(eff, k, m + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -525,8 +558,7 @@ public machine test_predicates_soundness_and_meet()
                 check_masks(eff, k, 0u64);
                 check_ks(eff, k + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -544,8 +576,7 @@ public machine test_predicates_soundness_and_meet()
                 check_ks(eff, 0u64);
                 check_eff_vals(kind, c + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -561,8 +592,7 @@ public machine test_predicates_soundness_and_meet()
                 check_eff_vals(kind, 0u64);
                 check_eff_kinds(kind + 1u32)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

@@ -451,15 +451,28 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             visit_order[block] = position;
         }
 
+        // Conditions are fixed for the analysis. Keep one slot per feasible arm
+        // in binding order, including missing targets, so case indices stay stable.
         let mut loop_headers = vec![false; block_count];
-        for &i in &rpo_order {
-            for edge in crate::control_graph::feasible_bindings(&machine.blocks[i], conditions[i]) {
-                if let Some(&target) = block_indices.get(&edge.target)
-                    && visit_order[target] <= visit_order[i]
+        let mut successor_ranges = vec![0..0; block_count];
+        let mut successors = Vec::with_capacity(rpo_order.len().saturating_sub(1));
+        for &source in &rpo_order {
+            let start = successors.len();
+            for edge in
+                crate::control_graph::feasible_bindings(&machine.blocks[source], conditions[source])
+            {
+                let target = block_indices.get(&edge.target).copied();
+                if let Some(target) = target
+                    && visit_order[target] <= visit_order[source]
                 {
                     loop_headers[target] = true;
                 }
+                successors.push(MaskedCfgEdge {
+                    target,
+                    ..Default::default()
+                });
             }
+            successor_ranges[source] = start..successors.len();
         }
         let mut incoming_edges = vec![Vec::new(); block_count];
         // Allocate stable local IDs per (block_idx, op_idx) so revisiting a block
@@ -501,8 +514,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut block_incoming_predicate: Vec<
             Option<Option<(LockResource, ValuePredicate, bool)>>,
         > = vec![None; block_count];
-        let mut block_masked_edges: Vec<Vec<(MaskedCfgEdge, Option<LockResource>)>> =
-            vec![Vec::new(); block_count];
+
         let mut non_zero_written_resources: Vec<LockResource> = Vec::new();
 
         reachable[entry_idx] = true;
@@ -629,7 +641,6 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             let mut events: Vec<ProtocolEvent<LockResource>> = Vec::new();
             let mut may_have_crashed = block_may_have_crashed[b_idx];
             let alloc_base = next_alloc_base[b_idx];
-            block_masked_edges[b_idx].clear();
 
             for (op_idx, op) in block.operations.iter().enumerate() {
                 if let Some(value) = constant(op) {
@@ -1575,10 +1586,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 Terminator::Jump { .. }
                 | Terminator::Conditional { .. }
                 | Terminator::StructuralCase { .. } => {
-                    let feasible: Vec<_> =
-                        crate::control_graph::feasible_bindings(block, conditions[b_idx]).collect();
-                    let multi_arm = feasible.len() > 1;
-                    for (arm, edge) in feasible.into_iter().enumerate() {
+                    let outgoing = &mut successors[successor_ranges[b_idx].clone()];
+                    let multi_arm = outgoing.len() > 1;
+                    let feasible =
+                        crate::control_graph::feasible_bindings(block, conditions[b_idx]);
+                    for (arm, edge) in feasible.enumerate() {
+                        let masked_edge = &mut outgoing[arm];
                         let (mut cleaned_held, mut cleaned_stores, mut cleaned_mask);
                         let (edge_held, edge_stores, edge_mask) = if edge.cleanup_actions.is_empty()
                         {
@@ -1622,7 +1635,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             }
                             (&cleaned_held, &cleaned_stores, cleaned_mask)
                         };
-                        let Some(&successor) = block_indices.get(&edge.target) else {
+                        let Some(successor) = masked_edge.target else {
                             continue;
                         };
                         let incoming = (b_idx, arm);
@@ -1724,7 +1737,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 }
                             }
                         };
-                        let mut consumed_wake_subject: Option<LockResource> = None;
+                        masked_edge.must_unmask = saw_must_unmasked;
+                        masked_edge.consumed_wake = None;
                         if let Terminator::StructuralCase { source, cases, .. } = &block.terminator
                             && let Some(case_edge) = cases.get(arm)
                             && let Some(preds) = place_returned_case_preds.get(source)
@@ -1733,25 +1747,25 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 if entry.consumed_to_zero
                                     && WriteEffect::StoreConst(0).implies(entry.predicate.negate())
                                 {
-                                    let wp = (entry.subject.clone(), entry.predicate);
-                                    if !wait_predicates.contains(&wp) {
-                                        wait_predicates.push(wp);
-                                    }
+                                    // Predicate slots stay stable through the cycle check.
+                                    let predicate_index = wait_predicates
+                                        .iter()
+                                        .position(|(resource, predicate)| {
+                                            resource == &entry.subject
+                                                && *predicate == entry.predicate
+                                        })
+                                        .unwrap_or_else(|| {
+                                            let index = wait_predicates.len();
+                                            wait_predicates
+                                                .push((entry.subject.clone(), entry.predicate));
+                                            index
+                                        });
                                     if multi_arm {
-                                        consumed_wake_subject = Some(entry.subject.clone());
+                                        masked_edge.consumed_wake = Some(predicate_index);
                                     }
                                 }
                             }
                         }
-                        block_masked_edges[b_idx].push((
-                            MaskedCfgEdge {
-                                from: b_idx,
-                                to: successor,
-                                must_unmask: saw_must_unmasked,
-                                consumed_wake_edge: consumed_wake_subject.is_some(),
-                            },
-                            consumed_wake_subject,
-                        ));
                         let crash_changed = may_have_crashed && !block_may_have_crashed[successor];
                         if crash_changed {
                             block_may_have_crashed[successor] = true;
@@ -2102,33 +2116,27 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         // `idx`'s `WriteSignal` before `b_wait`'s wait. Clear `guaranteed` there.
         let mut preceded_by_later_rpo_wait = vec![false; block_count];
         if block_may_block.iter().any(|&b| b) {
-            let mut rpo_pos = vec![usize::MAX; block_count];
-            for (pos, &idx) in rpo_order.iter().enumerate() {
-                rpo_pos[idx] = pos;
-            }
             let mut seen = vec![false; block_count];
             let mut stack = Vec::new();
-            for wait_idx in 0..block_count {
-                if !reachable[wait_idx] || !block_may_block[wait_idx] {
+            for wait_block in 0..block_count {
+                if !reachable[wait_block] || !block_may_block[wait_block] {
                     continue;
                 }
-                let wait_pos = rpo_pos[wait_idx];
+                let wait_position = visit_order[wait_block];
                 seen.fill(false);
                 stack.clear();
-                stack.push(wait_idx);
-                seen[wait_idx] = true;
-                while let Some(u) = stack.pop() {
-                    for edge in
-                        crate::control_graph::feasible_bindings(&machine.blocks[u], conditions[u])
-                    {
-                        if let Some(&next) = block_indices.get(&edge.target)
-                            && !seen[next]
+                stack.push(wait_block);
+                seen[wait_block] = true;
+                while let Some(source) = stack.pop() {
+                    for edge in &successors[successor_ranges[source].clone()] {
+                        if let Some(target) = edge.target
+                            && !seen[target]
                         {
-                            seen[next] = true;
-                            if rpo_pos[next] < wait_pos {
-                                preceded_by_later_rpo_wait[next] = true;
+                            seen[target] = true;
+                            if visit_order[target] < wait_position {
+                                preceded_by_later_rpo_wait[target] = true;
                             }
-                            stack.push(next);
+                            stack.push(target);
                         }
                     }
                 }
@@ -2308,23 +2316,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 .collect();
         super::types::sort_dedup_if_needed(&mut formal_returned_case_predicates);
         let own_cycle_wait = spin_cycle_failure.is_some() || own_shared_cycle;
-        let has_unmasked_cycle = own_cycle_wait && {
-            let all_masked_edges: Vec<MaskedCfgEdge> = block_masked_edges
-                .into_iter()
-                .flatten()
-                .map(|(mut edge, subject)| {
-                    if let Some(subj) = subject
-                        && non_zero_written_resources
-                            .iter()
-                            .any(|w| w.conflicts_with(&subj))
-                    {
-                        edge.consumed_wake_edge = false;
-                    }
-                    edge
-                })
-                .collect();
-            masked_subgraph_is_acyclic(block_count, &reachable, &all_masked_edges)
-        };
+        let masked_cycles_excluded = !own_cycle_wait
+            || masked_subgraph_is_acyclic(
+                &reachable,
+                &successor_ranges,
+                &successors,
+                &wait_predicates,
+                &non_zero_written_resources,
+            );
         if let Some(failure) = spin_cycle_failure {
             unresolved_binding.get_or_insert(failure);
         }
@@ -2344,7 +2343,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         super::types::sort_dedup_if_needed(&mut formal_interrupt_wait_predicates);
         let interrupt_wait_subjects = if !spin_state.non_interrupt_unresolved
             && (unresolved_binding.is_some() || !cycle_wait_formals.is_empty())
-            && (!own_cycle_wait || has_unmasked_cycle)
+            && masked_cycles_excluded
         {
             let mut combined: Option<Vec<LockSubject>> = Some(Vec::new());
             if own_cycle_wait {

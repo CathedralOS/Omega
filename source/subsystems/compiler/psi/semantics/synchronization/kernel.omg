@@ -74,7 +74,11 @@ public machine check_lock_order_acyclic(
     let valid: u64 = node_mask(node_count, 0);
     let result: u32 = expand_edges(node_count, conflict_masks, edges, edge_count, @mutable targets[..], valid);
     transition result == RES_OK {
-        true -> rank_layers(@targets[..], node_count, valid, node_count),
+        true ->
+            match |mc|::successor_masks_are_acyclic(@targets[..], node_count, valid) {
+                true -> RES_OK,
+                _ -> RES_LOCK_ORDER_CYCLE
+            },
         _ -> result
     }
 
@@ -146,50 +150,6 @@ public machine check_lock_order_acyclic(
                 }
             },
             _ -> RES_OK
-        }
-    }
-
-    machine rank_layers(
-        targets: @[u64],
-        count: u64,
-        pending: u64,
-        fuel: u64
-    ) -> u32
-        requires count <= targets.length
-        terminates by fuel
-    {
-        transition {
-            pending == 0 -> RES_OK,
-            fuel == 0 -> RES_UNPROVED,
-            _ -> {
-                let next: u64 = unresolved(targets, count, pending, 0);
-                transition next == pending {
-                    true -> RES_LOCK_ORDER_CYCLE,
-                    _ -> rank_layers(targets, count, next, fuel - 1)
-                }
-            }
-        }
-    }
-
-    machine unresolved(
-        targets: @[u64],
-        remaining: u64,
-        pending: u64,
-        accumulated: u64
-    ) -> u64
-        requires remaining <= targets.length
-        terminates by remaining
-    {
-        transition remaining > 0 {
-            true -> {
-                let node: u64 = remaining - 1;
-                let blocked: u64 = match (targets[node] & pending) != 0 {
-                    true -> pending & |mc|::bit_u64(node),
-                    _ -> 0
-                };
-                unresolved(targets, node, pending, accumulated | blocked)
-            },
-            _ -> accumulated
         }
     }
 }
@@ -493,8 +453,7 @@ public machine check_protocol_progress(
         terminates by n
     {
         match n > 0u64 {
-            false -> {
-            },
+            false -> {},
             true -> {
                 dst[n - 1u64] = src[n - 1u64];
                 copy_caps(src, dst, n - 1u64)
@@ -511,8 +470,7 @@ public machine check_protocol_progress(
         terminates by n
     {
         match n > 0u64 {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let p: ParticipantSlice = src[n - 1u64];
                 dst[n - 1u64] = |sm|::ParticipantProtocolRow { step_start: p.start, step_len: p.len };
@@ -531,8 +489,7 @@ public machine check_protocol_progress(
         terminates by src.length - i
     {
         match i < src.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let st: ProtocolStep = src[i];
                 let wait: bool = st.kind == STEP_WAIT_SIGNAL || st.kind == STEP_WAIT_ALT;
