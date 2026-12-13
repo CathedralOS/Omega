@@ -928,6 +928,7 @@ impl Prover<'_> {
                 }
             }
         }
+        self.fill_guided_endpoint_models(id, integer, &prep, &seeds, candidates, &mut models);
         models
     }
 

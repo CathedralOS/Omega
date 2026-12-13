@@ -665,6 +665,7 @@ impl Prover<'_> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn try_guided_assignment(
         &self,
         prep: &AssignmentPrep,
@@ -674,7 +675,8 @@ impl Prover<'_> {
         stagger: bool,
         has_structural_reads: bool,
         goal: &Proposition,
-    ) -> Result<(), Option<usize>> {
+        observe: Option<ValueId>,
+    ) -> Result<Option<semantic_vocabulary::IntegerValue>, Option<usize>> {
         let extremal = |id: ValueId| {
             if prep.is_defined.get(id) == Some(&true) {
                 return None;
@@ -852,6 +854,9 @@ impl Prover<'_> {
                 continue;
             }
             if let Some(Some(range)) = hints.intervals.get(id) {
+                if hints.is_join_output(id) && !range.is_point() {
+                    continue;
+                }
                 let picked = if stagger {
                     let offset = stagger_offset;
                     stagger_offset = stagger_offset.saturating_add(1);
@@ -917,14 +922,16 @@ impl Prover<'_> {
         //    with filling join-defined SSA outputs and static array-load aliases
         //    from non-falsified disjunction arms.
         let no_fallback = |_: ValueId| None;
-        for _ in 0..4 {
+        for _ in 0..8 {
             prep.equation_graph
                 .propagate_values(self, &mut values, &no_fallback);
             if !self.fill_disjunction_join_outputs(
                 &mut values,
                 &mut read_values,
+                &hints.intervals,
                 None,
                 None,
+                upper,
                 has_structural_reads,
             ) {
                 break;
@@ -933,12 +940,14 @@ impl Prover<'_> {
         // 3. Fill remaining non-defined inputs via `extremal`, resolve array-load
         //    and join-output disjunctions using concrete extremal values, and
         //    finish equation propagation.
-        for _ in 0..2 {
+        for _ in 0..4 {
             let changed = self.fill_disjunction_join_outputs(
                 &mut values,
                 &mut read_values,
+                &hints.intervals,
                 Some(&extremal),
                 Some(upper),
+                upper,
                 has_structural_reads,
             );
             prep.equation_graph
@@ -968,15 +977,18 @@ impl Prover<'_> {
                 return Err(None);
             }
         }
-        Ok(())
+        Ok(observe.and_then(|id| assigned(id)?.integer_value().map(|(_, n)| n)))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn fill_disjunction_join_outputs(
         &self,
         values: &mut ValueRows<Option<ScalarTerm>>,
         read_values: &mut Vec<(StructuralReadKey, ScalarTerm)>,
+        intervals: &ValueRows<Option<TightRange>>,
         fallback: Option<&dyn Fn(ValueId) -> Option<ScalarTerm>>,
         read_upper: Option<bool>,
+        prefer_last_arm: bool,
         has_structural_reads: bool,
     ) -> bool {
         let mut changed = false;
@@ -1003,11 +1015,20 @@ impl Prover<'_> {
             if eval_now(assumption, values, read_values) == Some(true) {
                 continue;
             }
-            for arm in arms {
-                if eval_now(arm, values, read_values) == Some(false) {
-                    continue;
+            let find_arm = |require_interval: bool| {
+                let matches = |arm: &&Proposition| {
+                    eval_now(arm, values, read_values) != Some(false)
+                        && (!require_interval || arm_compatible_with_intervals(arm, intervals, 4))
+                };
+                if prefer_last_arm {
+                    arms.iter().rev().find(matches)
+                } else {
+                    arms.iter().find(matches)
                 }
-                if self.assign_arm_equalities(
+            };
+            let chosen_arm = find_arm(true).or_else(|| find_arm(false));
+            if let Some(arm) = chosen_arm
+                && self.assign_arm_equalities(
                     arm,
                     values,
                     read_values,
@@ -1015,10 +1036,9 @@ impl Prover<'_> {
                     read_upper,
                     has_structural_reads,
                     6,
-                ) {
-                    changed = true;
-                }
-                break;
+                )
+            {
+                changed = true;
             }
         }
         changed
@@ -1182,6 +1202,216 @@ impl Prover<'_> {
         }
     }
 
+    fn collect_negated_goal_hints(&self, goal: &Proposition, hints: &mut GuidedHints) -> bool {
+        match goal {
+            Proposition::Falsehood => true,
+            Proposition::Truth => false,
+            Proposition::LessOrEqual(left, right) => self.collect_proposition_hints(
+                &Proposition::LessThan(right.clone(), left.clone()),
+                hints,
+                false,
+                8,
+            ),
+            Proposition::LessThan(left, right) => self.collect_proposition_hints(
+                &Proposition::LessOrEqual(right.clone(), left.clone()),
+                hints,
+                false,
+                8,
+            ),
+            Proposition::Equal(left, right) => match left.scalar_type() {
+                ScalarType::Boolean => {
+                    if let Some(ScalarTerm::Boolean(lit)) =
+                        self.resolve_const_scalar(right, &hints.forced, 8)
+                    {
+                        self.collect_term_truth(left, !lit, hints, 8)
+                    } else if let Some(ScalarTerm::Boolean(lit)) =
+                        self.resolve_const_scalar(left, &hints.forced, 8)
+                    {
+                        self.collect_term_truth(right, !lit, hints, 8)
+                    } else {
+                        if let (ScalarTerm::Value { id: a, .. }, ScalarTerm::Value { id: b, .. }) =
+                            (left, right)
+                        {
+                            let a = self.unwrap_value_alias(*a);
+                            let b = self.unwrap_value_alias(*b);
+                            if a != b && hints.distinct_booleans.len() < 16 {
+                                hints.distinct_booleans.push((a, b));
+                            }
+                        }
+                        true
+                    }
+                }
+                ScalarType::Integer(integer) => {
+                    self.collect_integer_equality_hint(integer, left, right, false, hints, 8)
+                }
+                _ => true,
+            },
+            Proposition::Disjunction(parts) => parts
+                .iter()
+                .all(|part| self.collect_negated_goal_hints(part, hints)),
+            _ => true,
+        }
+    }
+
+    pub(super) fn fill_guided_endpoint_models(
+        &self,
+        id: ValueId,
+        integer: IntegerType,
+        prep: &AssignmentPrep,
+        seeds: &[Seed],
+        candidates: &[semantic_vocabulary::IntegerValue],
+        models: &mut [Option<semantic_vocabulary::IntegerValue>; 2],
+    ) {
+        let needs_low = candidates.first().is_some_and(|&c| {
+            models[0].is_none_or(|v| integer.compare(c, v) == Some(Ordering::Less))
+        });
+        let needs_high = candidates.last().is_some_and(|&c| {
+            models[1].is_none_or(|v| integer.compare(c, v) == Some(Ordering::Greater))
+        });
+        if !needs_low && !needs_high {
+            return;
+        }
+        let has_disjunction = self
+            .assumptions
+            .iter()
+            .chain(self.axioms)
+            .any(|p| matches!(p, Proposition::Disjunction(_)));
+        if !has_disjunction {
+            return;
+        }
+        let has_structural_reads = self
+            .assumptions
+            .iter()
+            .chain(self.axioms)
+            .any(proposition_has_structural_read);
+        let mut base_hints = GuidedHints::new(&self.definitions);
+        for assumption in self.assumptions.iter().chain(self.axioms) {
+            if let Proposition::Disjunction(arms) = assumption {
+                for arm in arms {
+                    mark_arm_join_outputs(arm, &mut base_hints.join_outputs, 4);
+                }
+            } else {
+                let _ = self.collect_proposition_hints(assumption, &mut base_hints, false, 8);
+            }
+        }
+        let record_model =
+            |found: semantic_vocabulary::IntegerValue,
+             models: &mut [Option<semantic_vocabulary::IntegerValue>; 2]| {
+                if models[0].is_none_or(|v| integer.compare(found, v) == Some(Ordering::Less)) {
+                    models[0] = Some(found);
+                }
+                if models[1].is_none_or(|v| integer.compare(found, v) == Some(Ordering::Greater)) {
+                    models[1] = Some(found);
+                }
+            };
+        let try_with_hints = |hints: &GuidedHints,
+                              upper: bool,
+                              models: &mut [Option<semantic_vocabulary::IntegerValue>; 2]|
+         -> Result<bool, Option<usize>> {
+            match self.try_guided_assignment(
+                prep,
+                seeds,
+                hints,
+                upper,
+                false,
+                has_structural_reads,
+                &Proposition::Falsehood,
+                Some(id),
+            ) {
+                Ok(Some(found)) => {
+                    record_model(found, models);
+                    Ok(true)
+                }
+                Ok(None) => Ok(false),
+                Err(fail) => Err(fail),
+            }
+        };
+        // 1. Fast unconstrained low/high guided passes through the disjunction chain.
+        let mut first_fail = None;
+        for upper in [false, true] {
+            if let Err(fail) = try_with_hints(&base_hints, upper, models)
+                && first_fail.is_none()
+            {
+                first_fail = fail;
+            }
+        }
+        // 2. If the weakest lower or upper candidate is still unrefuted, steer
+        //    the disjunction search directly toward values that refute it.
+        let subject = ScalarTerm::value(id, ScalarType::Integer(integer));
+        let mut targets: Vec<(bool, Proposition)> = Vec::with_capacity(2);
+        if let Some(&first) = candidates.first()
+            && models[0].is_none_or(|v| integer.compare(first, v) == Some(Ordering::Less))
+            && let Ok(lit) = ScalarTerm::integer(integer, first)
+        {
+            targets.push((false, Proposition::LessThan(subject.clone(), lit)));
+        }
+        if let Some(&last) = candidates.last()
+            && models[1].is_none_or(|v| integer.compare(last, v) == Some(Ordering::Greater))
+            && let Ok(lit) = ScalarTerm::integer(integer, last)
+        {
+            targets.push((true, Proposition::LessThan(lit, subject)));
+        }
+        let assumption_at = |idx: usize| -> Option<&Proposition> {
+            self.assumptions.original.get(idx).or_else(|| {
+                idx.checked_sub(self.assumptions.original.len())
+                    .and_then(|offset| self.assumptions.local.get(offset).copied())
+            })
+        };
+        let relevant_disj = self
+            .assumptions
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                matches!(p, Proposition::Disjunction(_)) && p.any_value_id(|v| v == id)
+            })
+            .map(|(idx, _)| idx)
+            .last();
+        for (upper, target_prop) in targets {
+            let mut target_hints = base_hints.clone();
+            if !self.collect_proposition_hints(&target_prop, &mut target_hints, false, 8) {
+                continue;
+            }
+            let fail = match try_with_hints(&target_hints, upper, models) {
+                Ok(true) => continue,
+                Ok(false) => None,
+                Err(fail) => fail,
+            };
+            let seed_idx = fail
+                .filter(|&idx| {
+                    assumption_at(idx).is_some_and(|p| matches!(p, Proposition::Disjunction(_)))
+                })
+                .or(relevant_disj)
+                .or(first_fail.filter(|&idx| {
+                    assumption_at(idx).is_some_and(|p| matches!(p, Proposition::Disjunction(_)))
+                }));
+            let Some(seed_idx) = seed_idx else {
+                continue;
+            };
+            let Some(Proposition::Disjunction(seed_arms)) = assumption_at(seed_idx) else {
+                continue;
+            };
+            let mut tried = 0usize;
+            for arm in seed_arms {
+                if tried >= 2 {
+                    break;
+                }
+                if known_predicate_with_literals(arm, |v| target_hints.forced.get(v)?.clone())
+                    == Some(false)
+                {
+                    continue;
+                }
+                let mut hints = target_hints.clone();
+                if !self.collect_proposition_hints(arm, &mut hints, true, 8) {
+                    continue;
+                }
+                tried += 1;
+                if matches!(try_with_hints(&hints, upper, models), Ok(true)) {
+                    break;
+                }
+            }
+        }
+    }
+
     pub(super) fn find_guided_scalar_counterexample(
         &self,
         prep: &AssignmentPrep,
@@ -1189,13 +1419,21 @@ impl Prover<'_> {
         goal: &Proposition,
     ) -> bool {
         let is_falsehood = matches!(goal, Proposition::Falsehood);
+        let is_speculative_scalar = self.speculative_step_limit.is_some()
+            && matches!(
+                goal,
+                Proposition::LessOrEqual(..) | Proposition::LessThan(..) | Proposition::Equal(..)
+            );
         let disjunction_count = self
             .assumptions
             .iter()
             .chain(self.axioms)
             .filter(|p| matches!(p, Proposition::Disjunction(_)))
             .count();
-        if !is_falsehood && disjunction_count < 2 {
+        if !is_falsehood && !is_speculative_scalar && disjunction_count < 2 {
+            return false;
+        }
+        if is_speculative_scalar && disjunction_count == 0 {
             return false;
         }
         let has_structural_reads = self
@@ -1214,10 +1452,20 @@ impl Prover<'_> {
                 let _ = self.collect_proposition_hints(assumption, &mut base_hints, false, 8);
             }
         }
-        // For non-`Falsehood` goals, most obligations reaching `split` are
-        // genuinely provable, so spend at most 2 fast guided trials to avoid
-        // paying repair-loop overhead on provable splits.
-        let mut budget = if is_falsehood { 10usize } else { 2usize };
+        if !is_falsehood && !self.collect_negated_goal_hints(goal, &mut base_hints) {
+            return false;
+        }
+        // For non-`Falsehood`, non-speculative goals, most obligations reaching
+        // `split` are genuinely provable, so spend at most 2 fast guided trials.
+        // Speculative scalar bounds (`literal_bounds` / weakenable scalar joins)
+        // run the arm-repair loop guided by `not(goal)` to prune false splits.
+        let mut budget = if is_falsehood {
+            10usize
+        } else if is_speculative_scalar {
+            8usize
+        } else {
+            2usize
+        };
         let mut first_fail = None;
         let base_passes: &[(bool, bool)] = if is_falsehood {
             &[(false, false), (false, true), (true, false)]
@@ -1237,8 +1485,9 @@ impl Prover<'_> {
                 stagger,
                 has_structural_reads,
                 goal,
+                None,
             ) {
-                Ok(()) => return true,
+                Ok(_) => return true,
                 Err(fail) => {
                     if first_fail.is_none() {
                         first_fail = fail;
@@ -1255,10 +1504,31 @@ impl Prover<'_> {
                     .and_then(|offset| self.assumptions.local.get(offset).copied())
             })
         };
+        let goal_disj = (!is_falsehood).then(|| {
+            let mut goal_vals = Vec::new();
+            goal.visit_value_ids(|id| {
+                if !goal_vals.contains(&id) {
+                    goal_vals.push(id);
+                }
+            });
+            if goal_vals.is_empty() {
+                return None;
+            }
+            self.assumptions
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| {
+                    matches!(p, Proposition::Disjunction(_))
+                        && p.any_value_id(|id| goal_vals.contains(&id))
+                })
+                .map(|(idx, _)| idx)
+                .last()
+        });
         let seed_disj = first_fail
             .filter(|&idx| {
                 assumption_at(idx).is_some_and(|p| matches!(p, Proposition::Disjunction(_)))
             })
+            .or_else(|| goal_disj.flatten())
             .or_else(|| {
                 self.assumptions
                     .iter()
@@ -1270,8 +1540,14 @@ impl Prover<'_> {
         let Some(Proposition::Disjunction(seed_arms)) = assumption_at(seed_idx) else {
             return false;
         };
-        for arm in seed_arms.iter().take(3) {
-            if budget == 0 {
+        let max_arms = if is_speculative_scalar {
+            4usize
+        } else {
+            3usize
+        };
+        let mut tried_arms = 0usize;
+        for arm in seed_arms {
+            if budget == 0 || tried_arms >= max_arms {
                 return false;
             }
             if known_predicate_with_literals(arm, |id| base_hints.forced.get(id)?.clone())
@@ -1283,6 +1559,7 @@ impl Prover<'_> {
             if !self.collect_proposition_hints(arm, &mut hints, true, 8) {
                 continue;
             }
+            tried_arms += 1;
             for _repair in 0..3 {
                 if budget == 0 {
                     return false;
@@ -1299,8 +1576,9 @@ impl Prover<'_> {
                     stagger,
                     has_structural_reads,
                     goal,
+                    None,
                 ) {
-                    Ok(()) => return true,
+                    Ok(_) => return true,
                     Err(Some(fail_idx)) => {
                         let Some(Proposition::Disjunction(next_arms)) = assumption_at(fail_idx)
                         else {
@@ -1315,6 +1593,7 @@ impl Prover<'_> {
                                         stagger,
                                         has_structural_reads,
                                         goal,
+                                        None,
                                     )
                                     .is_ok()
                                 {
@@ -1354,6 +1633,7 @@ impl Prover<'_> {
                                     stagger,
                                     has_structural_reads,
                                     goal,
+                                    None,
                                 )
                                 .is_ok()
                             {
@@ -1384,6 +1664,34 @@ fn is_static_read_path(path: &[semantic_vocabulary::ScalarReadProjection]) -> bo
             semantic_vocabulary::ScalarReadProjection::Static(_)
         )
     })
+}
+
+fn arm_compatible_with_intervals(
+    prop: &Proposition,
+    intervals: &ValueRows<Option<TightRange>>,
+    depth: u8,
+) -> bool {
+    if depth == 0 {
+        return true;
+    }
+    match prop {
+        Proposition::Conjunction(parts) => parts
+            .iter()
+            .all(|part| arm_compatible_with_intervals(part, intervals, depth - 1)),
+        Proposition::Equal(left, right) => {
+            for (lhs, rhs) in [(left, right), (right, left)] {
+                if let ScalarTerm::Value { id, .. } = lhs
+                    && let Some((_, lit)) = rhs.integer_value()
+                    && let Some(Some(range)) = intervals.get(*id)
+                    && !range.contains_integer(lit)
+                {
+                    return false;
+                }
+            }
+            true
+        }
+        _ => true,
+    }
 }
 
 fn find_read_value(
@@ -1759,6 +2067,25 @@ enum TightRange {
 }
 
 impl TightRange {
+    fn is_point(&self) -> bool {
+        match self {
+            TightRange::Unsigned(_, lo, hi) => lo == hi,
+            TightRange::Signed(_, lo, hi) => lo == hi,
+        }
+    }
+
+    fn contains_integer(&self, value: semantic_vocabulary::IntegerValue) -> bool {
+        match (self, value) {
+            (TightRange::Unsigned(_, lo, hi), semantic_vocabulary::IntegerValue::Unsigned(v)) => {
+                v >= *lo && v <= *hi
+            }
+            (TightRange::Signed(_, lo, hi), semantic_vocabulary::IntegerValue::Signed(v)) => {
+                v >= *lo && v <= *hi
+            }
+            _ => true,
+        }
+    }
+
     fn carrier(integer: IntegerType) -> Option<Self> {
         let width = u32::from(integer.bits()?);
         if width == 0 || width > 128 {
@@ -2459,5 +2786,126 @@ mod tests {
         let mut activity = ProofSearchActivity::default();
         let prover = Prover::new(&context, &unsat, &axioms, &values, &mut activity);
         assert!(!prover.has_scalar_counterexample(&Proposition::Falsehood));
+    }
+
+    #[test]
+    fn guided_goal_negation_finds_later_falsifying_arm_and_respects_all_zero_twin() {
+        let int = u64_ty();
+        let u64s = ScalarType::Integer(int);
+        let (values, context) = make_table(&[(1, ScalarType::Boolean), (2, u64s), (3, u64s)]);
+        let flag = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Boolean);
+        let tag = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(int));
+        let out = ScalarTerm::value(ValueId::new(3).unwrap(), ScalarType::Integer(int));
+        // Five arms where arms 0..=3 assign `out == 0`, while arm 4 assigns `out == 16`.
+        let join_with_16 = Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![
+                Proposition::Equal(flag.clone(), ScalarTerm::Boolean(false)),
+                Proposition::Equal(out.clone(), u64_lit(0)),
+            ]),
+            Proposition::Conjunction(vec![
+                Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
+                Proposition::Equal(tag.clone(), u64_lit(1)),
+                Proposition::Equal(out.clone(), u64_lit(0)),
+            ]),
+            Proposition::Conjunction(vec![
+                Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
+                Proposition::Equal(tag.clone(), u64_lit(2)),
+                Proposition::Equal(out.clone(), u64_lit(0)),
+            ]),
+            Proposition::Conjunction(vec![
+                Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
+                Proposition::Equal(tag.clone(), u64_lit(3)),
+                Proposition::Equal(out.clone(), u64_lit(0)),
+            ]),
+            Proposition::Conjunction(vec![
+                Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
+                Proposition::Equal(tag.clone(), u64_lit(4)),
+                Proposition::Equal(out.clone(), u64_lit(16)),
+            ]),
+        ]);
+        let goal = Proposition::LessOrEqual(out.clone(), u64_lit(0));
+        let sat = [join_with_16];
+        let mut activity = ProofSearchActivity::default();
+        let prover =
+            Prover::new(&context, &sat, &[], &values, &mut activity).with_speculative_join_budget();
+        assert!(prover.has_scalar_counterexample(&goal));
+
+        // Negative twin: every arm assigns `out == 0`, so `out <= 0` has no counterexample.
+        let join_all_zero = Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![
+                Proposition::Equal(flag.clone(), ScalarTerm::Boolean(false)),
+                Proposition::Equal(out.clone(), u64_lit(0)),
+            ]),
+            Proposition::Conjunction(vec![
+                Proposition::Equal(flag, ScalarTerm::Boolean(true)),
+                Proposition::Equal(tag, u64_lit(4)),
+                Proposition::Equal(out, u64_lit(0)),
+            ]),
+        ]);
+        let unsat = [join_all_zero];
+        let mut activity = ProofSearchActivity::default();
+        let prover = Prover::new(&context, &unsat, &[], &values, &mut activity)
+            .with_speculative_join_budget();
+        assert!(!prover.has_scalar_counterexample(&goal));
+    }
+
+    #[test]
+    fn guided_endpoint_models_witness_low_and_high_across_chained_disjunctions() {
+        let int = u64_ty();
+        let u64s = ScalarType::Integer(int);
+        let (values, context) = make_table(&[(1, ScalarType::Boolean), (2, u64s), (3, u64s)]);
+        let cond = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Boolean);
+        let mid = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(int));
+        let out_id = ValueId::new(3).unwrap();
+        let out = ScalarTerm::value(out_id, ScalarType::Integer(int));
+        let step1 = Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![
+                Proposition::Equal(cond.clone(), ScalarTerm::Boolean(false)),
+                Proposition::Equal(mid.clone(), u64_lit(10)),
+            ]),
+            Proposition::Conjunction(vec![
+                Proposition::Equal(cond.clone(), ScalarTerm::Boolean(true)),
+                Proposition::Equal(mid.clone(), u64_lit(20)),
+            ]),
+        ]);
+        let step2 = Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![
+                Proposition::Equal(mid.clone(), u64_lit(10)),
+                Proposition::Equal(out.clone(), u64_lit(10)),
+            ]),
+            Proposition::Conjunction(vec![
+                Proposition::Equal(mid, u64_lit(20)),
+                Proposition::Equal(out.clone(), u64_lit(20)),
+            ]),
+        ]);
+        let assumptions = [step1, step2];
+        let mut activity = ProofSearchActivity::default();
+        let prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+        let cands = [
+            semantic_vocabulary::IntegerValue::Unsigned(9),
+            semantic_vocabulary::IntegerValue::Unsigned(10),
+            semantic_vocabulary::IntegerValue::Unsigned(20),
+            semantic_vocabulary::IntegerValue::Unsigned(21),
+        ];
+        let models = prover.validated_endpoint_values(
+            out_id,
+            &out,
+            int,
+            semantic_vocabulary::IntegerValue::Unsigned(0),
+            semantic_vocabulary::IntegerValue::Unsigned(u64::MAX as u128),
+            &cands,
+        );
+        // Positive: concrete models witness both 10 and 20 through the two chained disjunctions.
+        assert_eq!(
+            models[0],
+            Some(semantic_vocabulary::IntegerValue::Unsigned(10))
+        );
+        assert_eq!(
+            models[1],
+            Some(semantic_vocabulary::IntegerValue::Unsigned(20))
+        );
+        // Negative invariant: validated models never fabricate values outside [10, 20].
+        assert!(models[0].unwrap() >= semantic_vocabulary::IntegerValue::Unsigned(10));
+        assert!(models[1].unwrap() <= semantic_vocabulary::IntegerValue::Unsigned(20));
     }
 }
