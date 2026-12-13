@@ -390,6 +390,94 @@ fn folded_parameter_extent_matches(
     saw_actual
 }
 
+const VISITED_TYPE_PAIR_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn type_pair_hash(
+    actual: semantic_vocabulary::StructuralTypeId,
+    expected: semantic_vocabulary::StructuralTypeId,
+) -> u64 {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one((actual.get(), expected.get()))
+}
+
+#[derive(Default)]
+struct VisitedTypePairSet {
+    rows: Vec<(
+        semantic_vocabulary::StructuralTypeId,
+        semantic_vocabulary::StructuralTypeId,
+    )>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl VisitedTypePairSet {
+    fn contains(
+        &self,
+        pair: (
+            semantic_vocabulary::StructuralTypeId,
+            semantic_vocabulary::StructuralTypeId,
+        ),
+    ) -> bool {
+        if let Some(slots) = &self.slots {
+            let mask = slots.len() - 1;
+            let mut slot_position = (type_pair_hash(pair.0, pair.1) as usize) & mask;
+            while let Some(row_position) = slots[slot_position] {
+                if self.rows[row_position] == pair {
+                    return true;
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+            false
+        } else {
+            self.rows.contains(&pair)
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (row_position, &(actual, expected)) in self.rows.iter().enumerate() {
+            let mut slot_position = (type_pair_hash(actual, expected) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn insert(
+        &mut self,
+        pair: (
+            semantic_vocabulary::StructuralTypeId,
+            semantic_vocabulary::StructuralTypeId,
+        ),
+    ) -> bool {
+        if self.contains(pair) {
+            return false;
+        }
+        let row_position = self.rows.len();
+        self.rows.push(pair);
+        if let Some(slots) = &mut self.slots {
+            if self.rows.len() * 2 >= slots.len() {
+                let next_slot_count = slots.len() * 2;
+                self.rebuild_slots(next_slot_count);
+                return true;
+            }
+            let mask = slots.len() - 1;
+            let mut slot_position = (type_pair_hash(pair.0, pair.1) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        } else if self.rows.len() > VISITED_TYPE_PAIR_INLINE_LIMIT {
+            let initial_slot_count = (self.rows.len() * 2).next_power_of_two().max(64);
+            self.rebuild_slots(initial_slot_count);
+        }
+        true
+    }
+}
+
 fn dependent_argument_matches(
     module: &terminal_psi::TerminalModule,
     caller: &terminal_psi::TerminalMachine,
@@ -406,11 +494,10 @@ fn dependent_argument_matches(
         return false;
     }
     let mut pending = vec![(actual, expected)];
-    let mut visited = Vec::new();
+    let mut visited = VisitedTypePairSet::default();
     while let Some((actual, expected)) = pending.pop() {
-        match visited.binary_search(&(actual, expected)) {
-            Ok(_) => continue,
-            Err(pos) => visited.insert(pos, (actual, expected)),
+        if !visited.insert((actual, expected)) {
+            continue;
         }
         let identical = actual == expected;
         let (Some(actual), Some(expected)) = (
@@ -819,3 +906,27 @@ fn rebind_requirements_paths(
 }
 
 pub mod callable_refinement;
+
+#[cfg(test)]
+mod visited_type_pair_set_tests {
+    use super::VisitedTypePairSet;
+    use semantic_vocabulary::StructuralTypeId;
+
+    #[test]
+    fn visited_type_pair_set_promotes_past_inline_threshold() {
+        let mut visited = VisitedTypePairSet::default();
+        for raw_id in (1u64..=32u64).rev() {
+            let a = StructuralTypeId::new(raw_id).unwrap();
+            let b = StructuralTypeId::new(raw_id + 100).unwrap();
+            assert!(visited.insert((a, b)));
+            assert!(!visited.insert((a, b)));
+        }
+        assert!(visited.slots.is_some());
+        for raw_id in 1u64..=32u64 {
+            let a = StructuralTypeId::new(raw_id).unwrap();
+            let b = StructuralTypeId::new(raw_id + 100).unwrap();
+            assert!(!visited.insert((a, b)));
+            assert!(visited.insert((b, a)));
+        }
+    }
+}

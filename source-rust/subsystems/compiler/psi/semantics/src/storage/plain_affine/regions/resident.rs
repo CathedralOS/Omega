@@ -93,20 +93,17 @@ impl Contents {
         if self.0.is_empty() {
             return Ok(());
         }
-        let mut installed: Vec<semantic_vocabulary::ClaimId> = Vec::new();
+        let mut installed: arena::IdSet<semantic_vocabulary::ClaimId> = arena::IdSet::new();
         for (_, field) in &self.0 {
             if let Field::Installed(bindings) = field {
                 if bindings.is_empty() {
                     continue;
                 }
                 for binding in bindings {
-                    match installed.binary_search(&binding.claim) {
-                        Ok(_) => {
-                            return Err(Error::malformed(
-                                "two resident fields hold the same logical claim",
-                            ));
-                        }
-                        Err(position) => installed.insert(position, binding.claim),
+                    if !installed.insert(binding.claim) {
+                        return Err(Error::malformed(
+                            "two resident fields hold the same logical claim",
+                        ));
                     }
                 }
             }
@@ -114,7 +111,7 @@ impl Contents {
         if !installed.is_empty()
             && locals
                 .live()
-                .any(|binding| installed.binary_search(&binding.identity).is_ok())
+                .any(|binding| installed.contains(binding.identity))
         {
             return Err(Error::malformed(
                 "a logical claim is live in both resident and local storage",
