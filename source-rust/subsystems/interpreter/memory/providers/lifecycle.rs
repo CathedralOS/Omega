@@ -9,7 +9,8 @@ use crate::engine::custody::{bind_result_claim, projected_ownership_claims};
 use crate::engine::execution::{TerminalExecution, operation_kind};
 use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
 use crate::storage::record::storage::{ConstructorStorage, ConstructorValue};
-use semantic_vocabulary::IntegerValue;
+use semantic_vocabulary::{ClaimId, IntegerValue};
+use std::hash::BuildHasher;
 use terminal_psi::{
     BoundaryMachineDeclaration, Operation, OperationKind, StructuralAccess,
     StructuralAffineDiscard, StructuralMultiplicity, StructuralOperationResult,
@@ -17,6 +18,102 @@ use terminal_psi::{
     TerminalAccessLifecyclePlan, TerminalAccessOwner,
 };
 use terminal_semantics::{AccessResultContract, access_result_contract};
+
+const TRANSPORTED_CLAIM_INLINE_LIMIT: usize = 16;
+
+#[derive(Default)]
+struct TransportedClaimTable {
+    entries: Vec<(u64, Vec<StructuralPathSegment>, Option<ClaimId>)>,
+    slots: Option<Box<[Option<usize>]>>,
+    remaining: usize,
+}
+
+impl TransportedClaimTable {
+    fn find_index_with_hash(
+        &self,
+        key_hash: u64,
+        segments: &[StructuralPathSegment],
+    ) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self.entries.iter().position(|(entry_hash, existing, _)| {
+                *entry_hash == key_hash && existing.as_slice() == segments
+            });
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (entry_hash, existing, _) = &self.entries[entry_index];
+            if *entry_hash == key_hash && existing.as_slice() == segments {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn insert_unique(
+        &mut self,
+        segments: Vec<StructuralPathSegment>,
+        claim: ClaimId,
+    ) -> Result<(), TerminalInterpretError> {
+        let key_hash = arena::BuildIndexHasher.hash_one(segments.as_slice());
+        if self.find_index_with_hash(key_hash, &segments).is_some() {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((key_hash, segments, Some(claim)));
+        self.remaining += 1;
+        if self.slots.is_some() {
+            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+                self.rehash();
+            } else {
+                self.place_slot(entry_index);
+            }
+        } else if self.entries.len() > TRANSPORTED_CLAIM_INLINE_LIMIT {
+            self.rehash();
+        }
+        Ok(())
+    }
+
+    fn take(&mut self, segments: &[StructuralPathSegment]) -> Option<ClaimId> {
+        let key_hash = arena::BuildIndexHasher.hash_one(segments);
+        let entry_index = self.find_index_with_hash(key_hash, segments)?;
+        let claim = self.entries[entry_index].2.take()?;
+        self.remaining -= 1;
+        Some(claim)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.remaining == 0
+    }
+
+    fn rehash(&mut self) {
+        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn place_slot(&mut self, entry_index: usize) {
+        let key_hash = self.entries[entry_index].0;
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+}
 
 impl TerminalExecution<'_> {
     pub(crate) fn complete_access_initialization(
@@ -317,8 +414,7 @@ impl TerminalExecution<'_> {
         storage.stage_case(root, result.structural_type, rejected.id)?;
         let mut frontier = self.live_affine_frontier.clone();
         let mut consumed = Vec::new();
-        let mut transported: Vec<(Vec<StructuralPathSegment>, semantic_vocabulary::ClaimId)> =
-            Vec::new();
+        let mut transported = TransportedClaimTable::default();
         for (position, (source, field)) in [extent, original].into_iter().zip(returned).enumerate()
         {
             let parameter = boundary
@@ -361,46 +457,7 @@ impl TerminalExecution<'_> {
             for (identity, claim) in &source_claims {
                 let mut path = destination_path.clone();
                 path.extend_from_slice(&claim.path);
-                if let Some((last_path, _)) = transported.last() {
-                    let last_index = transported.len() - 1;
-                    match path.cmp(last_path) {
-                        std::cmp::Ordering::Greater => transported.push((path, *identity)),
-                        std::cmp::Ordering::Equal => {
-                            return Err(TerminalInterpretError::ClaimTransferMismatch);
-                        }
-                        std::cmp::Ordering::Less => {
-                            let insert_at = if last_index == 0 {
-                                0
-                            } else {
-                                match path.cmp(&transported[0].0) {
-                                    std::cmp::Ordering::Less => 0,
-                                    std::cmp::Ordering::Equal => {
-                                        return Err(TerminalInterpretError::ClaimTransferMismatch);
-                                    }
-                                    std::cmp::Ordering::Greater => {
-                                        if last_index <= 1 {
-                                            1
-                                        } else {
-                                            match transported[1..last_index].binary_search_by(
-                                                |(existing, _)| existing.cmp(&path),
-                                            ) {
-                                                Ok(_) => {
-                                                    return Err(
-                                                        TerminalInterpretError::ClaimTransferMismatch,
-                                                    );
-                                                }
-                                                Err(offset) => offset + 1,
-                                            }
-                                        }
-                                    }
-                                }
-                            };
-                            transported.insert(insert_at, (path, *identity));
-                        }
-                    }
-                } else {
-                    transported.push((path, *identity));
-                }
+                transported.insert_unique(path, *identity)?;
             }
             let (whole, projected) = child.memberships();
             let expected = StructuralOperationResult {
@@ -461,86 +518,22 @@ impl TerminalExecution<'_> {
             structural_arguments,
             completion_receipts,
         )?;
-        let mut received = Vec::new();
+        let mut received: arena::IdSet<ClaimId> = arena::IdSet::new();
+        let mut received_count = 0usize;
         for binding in &result.claims {
             if !self.constructor_claim_is_active(result, &binding.path, &selected)? {
                 continue;
             }
-            let pos = {
-                let first = transported
-                    .first()
-                    .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
-                match first.0.cmp(&binding.path) {
-                    std::cmp::Ordering::Equal => 0,
-                    std::cmp::Ordering::Greater => {
-                        return Err(TerminalInterpretError::ClaimTransferMismatch);
-                    }
-                    std::cmp::Ordering::Less => {
-                        let last_index = transported.len() - 1;
-                        if last_index == 0 {
-                            return Err(TerminalInterpretError::ClaimTransferMismatch);
-                        }
-                        match transported[last_index].0.cmp(&binding.path) {
-                            std::cmp::Ordering::Equal => last_index,
-                            std::cmp::Ordering::Less => {
-                                return Err(TerminalInterpretError::ClaimTransferMismatch);
-                            }
-                            std::cmp::Ordering::Greater => {
-                                if last_index <= 1 {
-                                    return Err(TerminalInterpretError::ClaimTransferMismatch);
-                                }
-                                1 + transported[1..last_index]
-                                    .binary_search_by(|(existing, _)| existing.cmp(&binding.path))
-                                    .map_err(|_| TerminalInterpretError::ClaimTransferMismatch)?
-                            }
-                        }
-                    }
-                }
-            };
-            let original_identity = transported.remove(pos).1;
-            if let Some(&last_identity) = received.last() {
-                let last_index = received.len() - 1;
-                match original_identity.cmp(&last_identity) {
-                    std::cmp::Ordering::Greater => received.push(original_identity),
-                    std::cmp::Ordering::Equal => {
-                        return Err(TerminalInterpretError::ClaimTransferMismatch);
-                    }
-                    std::cmp::Ordering::Less => {
-                        let insert_at = if last_index == 0 {
-                            0
-                        } else {
-                            match original_identity.cmp(&received[0]) {
-                                std::cmp::Ordering::Less => 0,
-                                std::cmp::Ordering::Equal => {
-                                    return Err(TerminalInterpretError::ClaimTransferMismatch);
-                                }
-                                std::cmp::Ordering::Greater => {
-                                    if last_index <= 1 {
-                                        1
-                                    } else {
-                                        match received[1..last_index]
-                                            .binary_search(&original_identity)
-                                        {
-                                            Ok(_) => {
-                                                return Err(
-                                                    TerminalInterpretError::ClaimTransferMismatch,
-                                                );
-                                            }
-                                            Err(offset) => offset + 1,
-                                        }
-                                    }
-                                }
-                            }
-                        };
-                        received.insert(insert_at, original_identity);
-                    }
-                }
-            } else {
-                received.push(original_identity);
+            let original_identity = transported
+                .take(&binding.path)
+                .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
+            if !received.insert(original_identity) {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
             }
+            received_count += 1;
             bind_result_claim(&mut claims, binding, result)?;
         }
-        if !transported.is_empty() || received.len() != completion_receipts.len() {
+        if !transported.is_empty() || received_count != completion_receipts.len() {
             return Err(TerminalInterpretError::CompletionReceiptMismatch);
         }
         self.stage_result_affine_frontier(result, &mut frontier, &selected)?;
@@ -551,5 +544,29 @@ impl TerminalExecution<'_> {
         self.local_structural_identities
             .commit_cursor(identity_cursor);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transported_claim_table_rehashes_rejects_duplicates_and_drains() {
+        let mut table = TransportedClaimTable::default();
+        for step in (1u64..=36).rev() {
+            let claim = ClaimId::new(step).unwrap();
+            let segments = vec![StructuralPathSegment::FixedIndex(step)];
+            table.insert_unique(segments.clone(), claim).unwrap();
+            assert!(table.insert_unique(segments, claim).is_err());
+        }
+        assert!(table.slots.is_some());
+        assert!(!table.is_empty());
+        for step in 1u64..=36 {
+            let segments = vec![StructuralPathSegment::FixedIndex(step)];
+            assert_eq!(table.take(&segments), ClaimId::new(step));
+            assert_eq!(table.take(&segments), None);
+        }
+        assert!(table.is_empty());
     }
 }

@@ -19,8 +19,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -542,4 +541,57 @@ machine test_owned_cleanup_opened_contracts_and_byte_argument_routes()
         qualifications_hold: true
     };
     assert_true(|oc|::classify_byte_sequence_argument_route(bounded_over_capacity) == |oc|::BYTE_ARG_ROUTE_MALFORMED);
+}
+
+machine fill_scalar_addresses_loop(
+    table: @mutable |csa|::ScalarAddressTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let key_id: u64 = (48u64 - step) * 11u64;
+            let address: u64 = key_id * 8u64;
+            assert_true(|csa|::scalar_address_table_insert(table, key_id, address) == |csa|::ADDR_OK);
+            assert_true(|csa|::scalar_address_table_insert(table, key_id, address) == |csa|::ADDR_OK);
+            assert_true(|csa|::scalar_address_table_insert(table, key_id, address + 1u64) == |csa|::ADDR_CONFLICT);
+            fill_scalar_addresses_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_scalar_addresses_loop(
+    table: @|csa|::ScalarAddressTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let key_id: u64 = (48u64 - step) * 11u64;
+            let hit: |csa|::ScalarAddressLookup = |csa|::scalar_address_table_get(table, key_id);
+            assert_true(hit.found && hit.address == key_id * 8u64);
+            verify_scalar_addresses_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+machine test_scalar_address_table_rehash_and_conflict()
+    satisfies InterpreterCallFramesTests::run
+    crashes? Trap
+{
+    mutable addresses: |csa|::ScalarAddressTable = |csa|::scalar_address_table_empty();
+    fill_scalar_addresses_loop(@mutable addresses, 0u64, 30u64);
+    assert_true(addresses.use_slots && addresses.entry_count == 30u64);
+    verify_scalar_addresses_loop(@addresses, 0u64, 30u64);
+    assert_true(!|csa|::scalar_address_table_get(@addresses, 999999u64).found);
 }
