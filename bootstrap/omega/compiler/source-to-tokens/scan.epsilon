@@ -1574,8 +1574,8 @@ machine OmegaLexScan::validated_import_extent(
     }
 
     // Whole-view admission consumes the same identifier and trivia extents
-    // without constructing tokens. Only u can start use. A leading r can
-    // introduce an out-of-profile raw string and takes the ordinary token path.
+    // without constructing tokens. Only u can start use. Check a leading
+    // r for a raw string before consuming it as an ordinary identifier.
     machine check_byte(cursor: i32, byte: i32, extent: i32) {
         transition omega_is_whitespace(byte) {
             1 -> scan(omega_whitespace_end(source, cursor + 1), extent)
@@ -1583,16 +1583,26 @@ machine OmegaLexScan::validated_import_extent(
         }
     }
     machine check_identifier(cursor: i32, byte: i32, extent: i32) {
-        transition (byte != 'r') && (omega_is_identifier_start(byte) == 1) {
+        transition (omega_is_identifier_start(byte) == 1) &&
+            ((byte != 'r') || (self.raw_candidate_end(source, cursor) < 0)) {
             true -> identifier(cursor, byte, omega_identifier_end(source, cursor + 1), extent)
             _ -> delimiter(cursor, byte, extent)
         }
     }
-    // These delimiters always occupy one byte. They cannot start a
-    // comment, string, number, longer punctuation token or use keyword.
-    // Token queries still retain the exact punctuation kind.
+    // Each byte in this set is valid punctuation by itself. Every longer
+    // token starting here consists only of bytes in the same set, so
+    // validation can advance one byte without changing the next possible
+    // import or error. Token queries still consume the longest spelling.
+    // A slash may open a comment. A dot can start a number or a range.
     machine delimiter(cursor: i32, byte: i32, extent: i32) {
         transition byte {
+            ':' -> scan(cursor + 1, extent)
+            '.' -> dot(cursor, extent)
+            '=' -> scan(cursor + 1, extent)
+            '|' -> scan(cursor + 1, extent)
+            '>' -> scan(cursor + 1, extent)
+            '<' -> scan(cursor + 1, extent)
+            '-' -> scan(cursor + 1, extent)
             '(' -> scan(cursor + 1, extent)
             ')' -> scan(cursor + 1, extent)
             ',' -> scan(cursor + 1, extent)
@@ -1602,7 +1612,32 @@ machine OmegaLexScan::validated_import_extent(
             '[' -> scan(cursor + 1, extent)
             ']' -> scan(cursor + 1, extent)
             '@' -> scan(cursor + 1, extent)
+            '+' -> scan(cursor + 1, extent)
+            '*' -> scan(cursor + 1, extent)
+            '&' -> scan(cursor + 1, extent)
+            '!' -> scan(cursor + 1, extent)
+            '%' -> scan(cursor + 1, extent)
+            '?' -> scan(cursor + 1, extent)
+            '^' -> scan(cursor + 1, extent)
+            '~' -> scan(cursor + 1, extent)
+            '$' -> scan(cursor + 1, extent)
+            '#' -> scan(cursor + 1, extent)
+            '\\' -> scan(cursor + 1, extent)
+            '\x27' -> scan(cursor + 1, extent)
             _ -> token(cursor, extent)
+        }
+    }
+    // Keep a range together so its second dot cannot start a fraction.
+    machine dot(cursor: i32, extent: i32) {
+        transition source.len - cursor > 1 {
+            true -> after_dot(cursor, source[cursor + 1], extent)
+            _ -> scan(cursor + 1, extent)
+        }
+    }
+    machine after_dot(cursor: i32, next: i32, extent: i32) {
+        transition (next == '.') || ((next >= '0') && (next <= '9')) {
+            true -> token(cursor, extent)
+            _ -> scan(cursor + 1, extent)
         }
     }
     machine identifier(cursor: i32, byte: i32, end: i32, extent: i32) {

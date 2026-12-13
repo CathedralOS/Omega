@@ -1,0 +1,2 @@
+public machine value()->u8 { |root|::answer() }
+use leaf.omg as root;

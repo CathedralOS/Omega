@@ -1,0 +1,6 @@
+data Row [copy] { ready: bool; }
+machine main()->u8 {
+    let record:Row=Row{ready:true};
+    transition record.ready&&|reader|::value()==42 {true->42,_ -> 1}
+}
+use {lib}/bridge.omg as reader;

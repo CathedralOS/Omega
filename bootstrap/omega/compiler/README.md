@@ -92,13 +92,15 @@ token from end of input and an internal failure. The scalar compiler checks
 the parsed declarations and bodies and calls the Alpha encoder directly.
 These stages share one Epsilon translation unit. Whole-file lexical validation
 and token production use the same identifier and whitespace extents.
-Validation advances one byte over grouping delimiters, commas, semicolons
-and `@`. Each is a complete punctuation token in every context where
-scanning begins at a token boundary. Token production retains their kinds
-and classifies keywords. When the parser asks for a significant
-token, it advances past a whitespace run using that same extent. At the end of
-the file it preserves the scanner's trailing whitespace and end observations. A leading `r` goes through the full
-scanner in both passes because it can introduce a raw string.
+Validation can advance through punctuation one byte at a time when every
+possible longer spelling consists of valid punctuation bytes. For example,
+both bytes in `::` are valid on their own and neither can start an import.
+The token scanner still reports `::` as one token. Validation delegates a
+slash to the scanner because it can open a comment. It keeps a range
+together so the second dot of `0..3` cannot start a fraction. Both passes
+check a leading `r` for a raw string before treating it as an identifier.
+When the parser asks for a significant token, it skips a whitespace run
+and preserves the scanner's trailing whitespace and end observations.
 
 | Stage | Input and result | Implementation |
 | --- | --- | --- |
