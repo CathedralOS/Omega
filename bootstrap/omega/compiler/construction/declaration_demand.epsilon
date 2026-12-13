@@ -39,7 +39,7 @@ machine OmegaScalarCompiler::declaration_unit(@mutable self, kind: OmegaDeclarat
             OmegaDeclarationKind::Machine -> return self.construction.machines[index].unit
             OmegaDeclarationKind::Data -> return self.construction.types[index].unit
             OmegaDeclarationKind::Service -> return self.construction.services[index].unit
-            OmegaDeclarationKind::OrdinaryTrait -> return -1
+            OmegaDeclarationKind::OrdinaryTrait -> return self.construction.traits[index].unit
             OmegaDeclarationKind::Const -> return self.construction.consts[index].unit
             OmegaDeclarationKind::Alias -> return self.construction.aliases[index].unit
             OmegaDeclarationKind::BoundaryMachine -> return self.construction.boundary_machines[index].unit

@@ -5299,7 +5299,21 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine unit_import_check(unit: i32) {
         transition self.validate_imports(source, -1) {
-            1 -> unit_imports(unit + 1)
+            1 -> unit_traits(unit, 0)
+            _ -> return
+        }
+    }
+    // Subject requirements are checked even if no machine satisfies them.
+    // Dependency requirements are checked when a satisfier selects them.
+    machine unit_traits(unit: i32, index: i32) {
+        transition (index < self.parser.ordinary_trait_count) && (self.is_subject_unit(unit) == 1) {
+            true -> unit_trait(unit, index)
+            _ -> unit_imports(unit + 1)
+        }
+    }
+    machine unit_trait(unit: i32, index: i32) {
+        transition self.check_unit_trait(source, self.parser.ordinary_traits[index]) {
+            1 -> unit_traits(unit, index + 1)
             _ -> return
         }
     }

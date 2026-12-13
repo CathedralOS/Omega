@@ -2,11 +2,10 @@
 // blocks?, terminates?, nested blocks?/terminates?, and blocks? calls.
 //
 // Stdin selector byte:
-//   'p' -> terminates?? negative control + positive 2-unit per-file compilation
-//          (emits 'S' + Alpha tape bytes, exit 0)
-//   'n' -> two 2-unit per-file negative controls: missing blocks?
-//          acknowledgement and reaches-none calling O-reaching helper
-//          (emits 'N', exit 0)
+//   p -> ordinary trait satisfaction across files, the terminates?? refusal
+//        and the executable boundary call (S followed by the Alpha tape).
+//   n -> missing blocks? acknowledgement, excess reach and a same-layout
+//        record from the wrong file (N after all three refusals).
 boundary trait Console {
     machine exit_process(return_code: i32) -> never;
     machine write_byte(value: i32);
@@ -17,6 +16,7 @@ boundary trait Console {
 data Main {
     console: Console;
     compiler: OmegaScalarCompiler;
+    program: [u8; 32768];
 }
 
 machine Main::setup_two_unit(@mutable self, u0_end: i32, u1_end: i32) {
@@ -38,21 +38,70 @@ machine Main::setup_two_unit(@mutable self, u0_end: i32, u1_end: i32) {
     self.compiler.parser.sources.units[1].end = u1_end;
 }
 
+// Two small files would use the pooled parser. Put 250 constant initializers
+// of 33 expressions apiece in each file. Both files fit independently, but
+// their 16,500 expressions force the ordinary per-file compilation path.
+machine Main::compile_parts(@mutable self, helper: @[u8], caller: @[u8]) {
+    let start: i32 = self.copy_source(0, "ah.omgm.omg");
+    let split: i32 = self.constants(self.copy_source(start, helper), 0);
+    let end: i32 = self.constants(self.copy_source(split, caller), 250);
+    self.setup_two_unit(split, end);
+    self.compiler.compile_set(self.program[0..end], 1, "m");
+    assert self.compiler.construction.active == 1;
+}
+machine Main::copy_source(@mutable self, offset: i32, text: @[u8]) -> i32 {
+    transition true { true -> copy(0) }
+    machine copy(index: i32) {
+        transition index < text.len {
+            true -> put(index)
+            _ -> return offset + index
+        }
+    }
+    machine put(index: i32) {
+        self.program[offset + index] = text[index];
+        transition true { true -> copy(index + 1) }
+    }
+}
+machine Main::constants(@mutable self, offset: i32, first: i32) -> i32 {
+    transition true { true -> next(offset, first) }
+    machine next(cursor: i32, number: i32) {
+        transition number < first + 250 {
+            true -> append(cursor, number)
+            _ -> return cursor
+        }
+    }
+    machine append(cursor: i32, number: i32) {
+        let end: i32 = self.copy_source(cursor, " const C000:u32=1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1;");
+        self.program[cursor + 8] = 48 + number / 100;
+        self.program[cursor + 9] = 48 + (number / 10) % 10;
+        self.program[cursor + 10] = 48 + number % 10;
+        transition true { true -> next(end, number + 1) }
+    }
+}
+
 machine Main::run_positive(@mutable self) {
-    // Negative 1: double question mark terminates?? rejects with no output.
-    self.compiler.compile("machine m()->u8 terminates??{1}", "m");
+    self.compile_parts("public data Cell { value:u8; }public trait Checks { machine run(c:@mutable Cell) crashes? Trap terminates?; }",
+        "use h.omg;machine set(c:@mutable |h|::Cell) satisfies |h|::Checks::run {c.value=42;}machine m()->u8{mutable c:|h|::Cell;set(@mutable c);c.value}");
     transition self.compiler.status {
-        OmegaScalarCompilationStatus::Reject -> positive_multi_unit()
-        _ -> self.console.exit_process(30)
+        OmegaScalarCompilationStatus::Complete -> syntax_control()
+        _ -> self.console.exit_process(34)
+    }
+    machine syntax_control() {
+        assert self.compiler.tape.finalized == 1;
+        // Negative 1: double question mark terminates?? rejects with no output.
+        self.compiler.compile("machine m()->u8 terminates??{1}", "m");
+        transition self.compiler.status {
+            OmegaScalarCompilationStatus::Reject -> positive_multi_unit()
+            _ -> self.console.exit_process(30)
+        }
     }
     machine positive_multi_unit() {
         assert self.compiler.tape.finalized == 0;
         assert self.compiler.tape.payload_length() == 0;
         // Positive: 2-unit program with cross-file boundary trait, reaches,
         // blocks?, terminates?, nested blocks?/terminates?, and blocks? |h|::w().
-        let src: @[u8] = "ah.omgm.omgpublic boundary trait O{}public machine w()->u8 reaches O blocks? terminates?{transition true{true->blocks? k(),_->0}machine k()->u8 blocks? terminates?{42}}use h.omg;machine m()->u8 reaches |h|::O blocks? terminates?{blocks? |h|::w()}";
-        self.setup_two_unit(168, src.len);
-        self.compiler.compile_set(src, 1, "m");
+        self.compile_parts("public boundary trait O{}public machine w()->u8 reaches O blocks? terminates?{transition true{true->blocks? k(),_->0}machine k()->u8 blocks? terminates?{42}}",
+            "use h.omg;machine m()->u8 reaches |h|::O blocks? terminates?{blocks? |h|::w()}");
         transition self.compiler.status {
             OmegaScalarCompilationStatus::Complete -> publish_header()
             _ -> self.console.exit_process(33)
@@ -79,9 +128,8 @@ machine Main::run_positive(@mutable self) {
 
 machine Main::run_negatives(@mutable self) {
     // Negative 2: missing blocks? acknowledgement on cross-file blocks? callee rejects.
-    let src: @[u8] = "ah.omgm.omgpublic boundary trait O{}public machine w()->u8 reaches O blocks? terminates?{42}use h.omg;machine m()->u8 reaches |h|::O blocks? terminates?{|h|::w()}";
-    self.setup_two_unit(92, src.len);
-    self.compiler.compile_set(src, 1, "m");
+    self.compile_parts("public boundary trait O{}public machine w()->u8 reaches O blocks? terminates?{42}",
+        "use h.omg;machine m()->u8 reaches |h|::O blocks? terminates?{|h|::w()}");
     transition self.compiler.status {
         OmegaScalarCompilationStatus::Reject -> neg_excess_reach()
         _ -> self.console.exit_process(31)
@@ -91,9 +139,8 @@ machine Main::run_negatives(@mutable self) {
         assert self.compiler.tape.finalized == 0;
         assert self.compiler.tape.payload_length() == 0;
         // Negative 3: reaches none calling O-reaching helper rejects in per-file mode.
-        let src: @[u8] = "ah.omgm.omgpublic boundary trait O{}public machine w()->u8 reaches O{42}use h.omg;machine m()->u8 reaches none{|h|::w()}";
-        self.setup_two_unit(72, src.len);
-        self.compiler.compile_set(src, 1, "m");
+        self.compile_parts("public boundary trait O{}public machine w()->u8 reaches O{42}",
+            "use h.omg;machine m()->u8 reaches none{|h|::w()}");
         transition self.compiler.status {
             OmegaScalarCompilationStatus::Reject -> done()
             _ -> self.console.exit_process(32)
@@ -101,6 +148,17 @@ machine Main::run_negatives(@mutable self) {
     }
     machine done() {
         assert self.compiler.construction.active == 1;
+        assert self.compiler.tape.finalized == 0;
+        assert self.compiler.tape.payload_length() == 0;
+        // Matching layout cannot satisfy the requirement on another Cell.
+        self.compile_parts("public data Cell { value:u8; }public trait Checks { machine run(c:@mutable Cell); }",
+            "use h.omg;data Cell { value:u8; }machine set(c:@mutable Cell) satisfies |h|::Checks::run {c.value=42;}machine m()->u8{42}");
+        transition self.compiler.status {
+            OmegaScalarCompilationStatus::Reject -> mismatch()
+            _ -> self.console.exit_process(35)
+        }
+    }
+    machine mismatch() {
         assert self.compiler.tape.finalized == 0;
         assert self.compiler.tape.payload_length() == 0;
         self.console.write_byte(78);
