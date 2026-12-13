@@ -212,58 +212,60 @@ fn compute_machine_must(
     }
 
     let mut in_must = vec![UNREACHED; block_count];
+    let mut in_worklist = vec![false; block_count];
+    let mut worklist = Vec::with_capacity(block_count);
     in_must[entry_idx] = 0u8;
+    in_worklist[entry_idx] = true;
+    worklist.push(entry_idx);
 
-    loop {
-        let mut changed = false;
-        for (idx, block) in blocks.iter().enumerate() {
-            let entry_mask = in_must[idx];
-            if entry_mask == UNREACHED {
-                continue;
-            }
-            let cur = entry_mask | total_gen[idx];
-            let mut visit_successor = |target| {
-                if let Some(target_idx) = block_index.get(blocks, target) {
-                    let prev = in_must[target_idx];
-                    if prev == UNREACHED {
-                        in_must[target_idx] = cur;
-                        changed = true;
+    while let Some(block_position) = worklist.pop() {
+        in_worklist[block_position] = false;
+        let entry_mask = in_must[block_position];
+        let cur = entry_mask | total_gen[block_position];
+        let mut visit_successor = |target| {
+            if let Some(target_idx) = block_index.get(blocks, target) {
+                let prev = in_must[target_idx];
+                let updated = if prev == UNREACHED {
+                    in_must[target_idx] = cur;
+                    true
+                } else {
+                    let next = prev & cur;
+                    if next != prev {
+                        in_must[target_idx] = next;
+                        true
                     } else {
-                        let next = prev & cur;
-                        if next != prev {
-                            in_must[target_idx] = next;
-                            changed = true;
-                        }
+                        false
                     }
+                };
+                if updated && !in_worklist[target_idx] {
+                    in_worklist[target_idx] = true;
+                    worklist.push(target_idx);
                 }
-            };
-            match &block.terminator {
-                Terminator::Jump { target, .. } => visit_successor(*target),
-                Terminator::Conditional {
-                    when_true,
-                    when_false,
-                    ..
-                } => {
-                    visit_successor(when_true.target);
-                    visit_successor(when_false.target);
-                }
-                Terminator::StructuralCase { cases, .. } => {
-                    for case in cases {
-                        visit_successor(case.target);
-                    }
-                }
-                Terminator::Return { .. }
-                | Terminator::ReturnUnit { .. }
-                | Terminator::ReturnStructural { .. }
-                | Terminator::Crash { .. }
-                | Terminator::PrivilegeExit { .. }
-                | Terminator::EliminateEmpty { .. }
-                | Terminator::InvokeNoNormal { .. }
-                | Terminator::ExternalCompletion { .. } => {}
             }
-        }
-        if !changed {
-            break;
+        };
+        match &blocks[block_position].terminator {
+            Terminator::Jump { target, .. } => visit_successor(*target),
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                visit_successor(when_true.target);
+                visit_successor(when_false.target);
+            }
+            Terminator::StructuralCase { cases, .. } => {
+                for case in cases {
+                    visit_successor(case.target);
+                }
+            }
+            Terminator::Return { .. }
+            | Terminator::ReturnUnit { .. }
+            | Terminator::ReturnStructural { .. }
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. }
+            | Terminator::EliminateEmpty { .. }
+            | Terminator::InvokeNoNormal { .. }
+            | Terminator::ExternalCompletion { .. } => {}
         }
     }
 
@@ -289,6 +291,78 @@ fn compute_machine_must(
     } else {
         [false, false]
     }
+}
+
+struct CallEnvelopeRecord {
+    fixed_flags: [bool; 2],
+    callee_start: usize,
+    callee_end: usize,
+}
+
+fn build_reverse_caller_csr(
+    machine_count: usize,
+    reverse_edges: &mut Vec<(usize, usize)>,
+) -> (Vec<usize>, Vec<usize>) {
+    reverse_edges.sort_unstable();
+    reverse_edges.dedup();
+    let mut offsets = vec![0usize; machine_count + 1];
+    for &(callee_position, _) in reverse_edges.iter() {
+        offsets[callee_position + 1] += 1;
+    }
+    for machine_position in 0..machine_count {
+        offsets[machine_position + 1] += offsets[machine_position];
+    }
+    let callers = reverse_edges
+        .iter()
+        .map(|&(_, caller_position)| caller_position)
+        .collect();
+    (offsets, callers)
+}
+
+fn propagate_inferred_operational_worklist(
+    declared_flags: &[[Option<bool>; 2]],
+    base_flags: &[[bool; 2]],
+    reverse_offsets: &[usize],
+    reverse_callers: &[usize],
+) -> Vec<[bool; 2]> {
+    let machine_count = declared_flags.len();
+    let mut inferred = Vec::with_capacity(machine_count);
+    let mut in_worklist = vec![false; machine_count];
+    let mut worklist = Vec::with_capacity(machine_count);
+    for machine_position in 0..machine_count {
+        let initial = [
+            declared_flags[machine_position][0].unwrap_or(base_flags[machine_position][0]),
+            declared_flags[machine_position][1].unwrap_or(base_flags[machine_position][1]),
+        ];
+        inferred.push(initial);
+        if initial[0] || initial[1] {
+            in_worklist[machine_position] = true;
+            worklist.push(machine_position);
+        }
+    }
+    while let Some(callee_position) = worklist.pop() {
+        in_worklist[callee_position] = false;
+        let callee_flags = inferred[callee_position];
+        let start = reverse_offsets[callee_position];
+        let end = reverse_offsets[callee_position + 1];
+        for &caller_position in &reverse_callers[start..end] {
+            let mut updated = false;
+            for axis in 0..2 {
+                if callee_flags[axis]
+                    && declared_flags[caller_position][axis].is_none()
+                    && !inferred[caller_position][axis]
+                {
+                    inferred[caller_position][axis] = true;
+                    updated = true;
+                }
+            }
+            if updated && !in_worklist[caller_position] {
+                in_worklist[caller_position] = true;
+                worklist.push(caller_position);
+            }
+        }
+    }
+    inferred
 }
 
 fn declared(machine: &TerminalMachine) -> [Option<bool>; 2] {
@@ -422,12 +496,6 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
             .binary_search_by_key(&id, |(machine, _)| machine.id)
             .ok()
     };
-    // Explicit bounds are fixed interfaces, including conservative `true`.
-    // Omitted private clauses begin at false and grow through checked calls.
-    let mut inferred: Vec<_> = machines
-        .iter()
-        .map(|(machine, _)| declared(machine).map(|bound| bound.unwrap_or(false)))
-        .collect();
     let has_selected = machines.iter().any(|(_, calls)| {
         calls
             .iter()
@@ -474,128 +542,163 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
         }
         Ok(possibilities)
     };
-    let envelope = |call: &Call, summaries: &[[bool; 2]], caller, site| -> Checked<[bool; 2]> {
-        if let (Callee::Declared(TargetMachineCallable::Machine(body)), Some(required)) =
-            (call.callee, call.required_contract)
-        {
-            module
-                .invocation_machine_contract(body, Some(required))
-                .ok_or_else(|| {
-                    fault(
-                        caller,
-                        site,
-                        "selected call has no matching public operational contract",
-                    )
-                })?;
-            let envelope = module
-                .execution
-                .callables
-                .declaration_envelope(required)
-                .ok_or_else(|| {
-                    fault(
-                        caller,
-                        site,
-                        "selected public contract has no complete operational envelope",
-                    )
-                })?;
-            return Ok([envelope.suspends, envelope.blocks]);
-        }
-        match call.callee {
-            Callee::Declared(TargetMachineCallable::Machine(id)) => index(id)
-                .map(|position| summaries[position])
-                .ok_or_else(|| fault(caller, site, "operational callee is unavailable")),
-            Callee::Declared(TargetMachineCallable::Boundary(id)) => {
-                crate::boundary_envelope_or_generated(module, id)
-                    .map(|envelope| [envelope.suspends, envelope.blocks])
-                    .ok_or_else(|| {
-                        fault(
-                            caller,
-                            site,
-                            "boundary has no complete operational contract",
-                        )
-                    })
+    let machine_count = machines.len();
+    let mut declared_flags = Vec::with_capacity(machine_count);
+    let mut base_flags = vec![[false; 2]; machine_count];
+    let mut call_records: Vec<CallEnvelopeRecord> = Vec::new();
+    let mut machine_call_ranges: Vec<(usize, usize)> = Vec::with_capacity(machine_count);
+    let mut call_callee_positions: Vec<usize> = Vec::new();
+    let mut inferred_reverse_edges: Vec<(usize, usize)> = Vec::new();
+    let mut direct_reverse_edges: Vec<(usize, usize)> = Vec::new();
+
+    for (position, (machine, calls)) in machines.iter().enumerate() {
+        declared_flags.push(declared(machine));
+        let record_start = call_records.len();
+        for call in calls {
+            let site = at(call.site);
+            if let Callee::Declared(TargetMachineCallable::Machine(id)) = call.callee
+                && let Some(callee_position) = index(id)
+            {
+                direct_reverse_edges.push((callee_position, position));
             }
-            Callee::Selected { callable } => {
-                let contract = call.contract.ok_or_else(|| {
-                    fault(
-                        caller,
-                        site,
-                        "selected call has no complete operational contract",
-                    )
-                })?;
-                let possibilities = resolve_selected(caller, callable, contract, site)?;
-                let mut flags = [false; 2];
-                for descriptor_id in &possibilities.descriptors {
-                    let descriptor = module
-                        .execution
-                        .callables
-                        .descriptor(*descriptor_id)
+            let callee_start = call_callee_positions.len();
+            let fixed_flags =
+                if let (Callee::Declared(TargetMachineCallable::Machine(body)), Some(required)) =
+                    (call.callee, call.required_contract)
+                {
+                    module
+                        .invocation_machine_contract(body, Some(required))
                         .ok_or_else(|| {
-                            fault(caller, site, "invoked value names no exact descriptor")
+                            fault(
+                                machine.id,
+                                site,
+                                "selected call has no matching public operational contract",
+                            )
                         })?;
-                    let position = index(descriptor.machine).ok_or_else(|| {
-                        fault(caller, site, "invoked descriptor machine is unavailable")
-                    })?;
-                    flags[0] |= summaries[position][0];
-                    flags[1] |= summaries[position][1];
-                }
-                for input in &possibilities.inputs {
-                    let env = &module
+                    let envelope = module
                         .execution
                         .callables
-                        .contract(input.contract)
+                        .declaration_envelope(required)
                         .ok_or_else(|| {
                             fault(
-                                caller,
+                                machine.id,
                                 site,
-                                "selected call has no complete operational contract",
+                                "selected public contract has no complete operational envelope",
                             )
-                        })?
-                        .envelope;
-                    flags[0] |= env.suspends;
-                    flags[1] |= env.blocks;
-                }
-                for ceiling in &possibilities.unresolved_ceilings {
-                    let env = &module
-                        .execution
-                        .callables
-                        .contract(*ceiling)
-                        .ok_or_else(|| {
-                            fault(
-                                caller,
-                                site,
-                                "selected call has no complete operational contract",
-                            )
-                        })?
-                        .envelope;
-                    flags[0] |= env.suspends;
-                    flags[1] |= env.blocks;
-                }
-                Ok(flags)
-            }
+                        })?;
+                    [envelope.suspends, envelope.blocks]
+                } else {
+                    match call.callee {
+                        Callee::Declared(TargetMachineCallable::Machine(id)) => {
+                            let callee_position = index(id).ok_or_else(|| {
+                                fault(machine.id, site, "operational callee is unavailable")
+                            })?;
+                            call_callee_positions.push(callee_position);
+                            inferred_reverse_edges.push((callee_position, position));
+                            [false, false]
+                        }
+                        Callee::Declared(TargetMachineCallable::Boundary(id)) => {
+                            crate::boundary_envelope_or_generated(module, id)
+                                .map(|envelope| [envelope.suspends, envelope.blocks])
+                                .ok_or_else(|| {
+                                    fault(
+                                        machine.id,
+                                        site,
+                                        "boundary has no complete operational contract",
+                                    )
+                                })?
+                        }
+                        Callee::Selected { callable } => {
+                            let contract = call.contract.ok_or_else(|| {
+                                fault(
+                                    machine.id,
+                                    site,
+                                    "selected call has no complete operational contract",
+                                )
+                            })?;
+                            let possibilities =
+                                resolve_selected(machine.id, callable, contract, site)?;
+                            let mut flags = [false; 2];
+                            for descriptor_id in &possibilities.descriptors {
+                                let descriptor = module
+                                    .execution
+                                    .callables
+                                    .descriptor(*descriptor_id)
+                                    .ok_or_else(|| {
+                                        fault(
+                                            machine.id,
+                                            site,
+                                            "invoked value names no exact descriptor",
+                                        )
+                                    })?;
+                                let callee_position =
+                                    index(descriptor.machine).ok_or_else(|| {
+                                        fault(
+                                            machine.id,
+                                            site,
+                                            "invoked descriptor machine is unavailable",
+                                        )
+                                    })?;
+                                call_callee_positions.push(callee_position);
+                                inferred_reverse_edges.push((callee_position, position));
+                            }
+                            for input in &possibilities.inputs {
+                                let env = &module
+                                    .execution
+                                    .callables
+                                    .contract(input.contract)
+                                    .ok_or_else(|| {
+                                        fault(
+                                            machine.id,
+                                            site,
+                                            "selected call has no complete operational contract",
+                                        )
+                                    })?
+                                    .envelope;
+                                flags[0] |= env.suspends;
+                                flags[1] |= env.blocks;
+                            }
+                            for ceiling in &possibilities.unresolved_ceilings {
+                                let env = &module
+                                    .execution
+                                    .callables
+                                    .contract(*ceiling)
+                                    .ok_or_else(|| {
+                                        fault(
+                                            machine.id,
+                                            site,
+                                            "selected call has no complete operational contract",
+                                        )
+                                    })?
+                                    .envelope;
+                                flags[0] |= env.suspends;
+                                flags[1] |= env.blocks;
+                            }
+                            flags
+                        }
+                    }
+                };
+            let callee_end = call_callee_positions.len();
+            base_flags[position][0] |= fixed_flags[0];
+            base_flags[position][1] |= fixed_flags[1];
+            call_records.push(CallEnvelopeRecord {
+                fixed_flags,
+                callee_start,
+                callee_end,
+            });
         }
-    };
-    loop {
-        let mut changed = false;
-        for (position, (machine, calls)) in machines.iter().enumerate() {
-            let mut contributes = [false; 2];
-            for call in calls {
-                let flags = envelope(call, &inferred, machine.id, at(call.site))?;
-                for axis in 0..2 {
-                    contributes[axis] |= flags[axis];
-                }
-            }
-            let expected =
-                std::array::from_fn(|axis| declared(machine)[axis].unwrap_or(contributes[axis]));
-            if inferred[position] != expected {
-                inferred[position] = expected;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
+        machine_call_ranges.push((record_start, call_records.len()));
     }
+
+    let (inferred_rev_offsets, inferred_rev_callers) =
+        build_reverse_caller_csr(machine_count, &mut inferred_reverse_edges);
+    let inferred = propagate_inferred_operational_worklist(
+        &declared_flags,
+        &base_flags,
+        &inferred_rev_offsets,
+        &inferred_rev_callers,
+    );
+
     // Greatest fixed point for must-suspend / must-block on every normal return path.
     let mut must_summaries: Vec<[bool; 2]> = machines
         .iter()
@@ -616,19 +719,42 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
             }
         }
     };
-    loop {
-        let mut changed = false;
-        for (position, (machine, calls)) in machines.iter().enumerate() {
-            let derived = compute_machine_must(machine, calls, |call| {
-                call_must_flags(call, &must_summaries)
-            });
-            if must_summaries[position] != derived {
-                must_summaries[position] = derived;
-                changed = true;
+    let (direct_rev_offsets, direct_rev_callers) =
+        build_reverse_caller_csr(machine_count, &mut direct_reverse_edges);
+    let mut must_in_worklist = vec![false; machine_count];
+    let mut must_worklist = Vec::with_capacity(machine_count);
+    for (position, (machine, calls)) in machines.iter().enumerate() {
+        let derived = compute_machine_must(machine, calls, |call| {
+            call_must_flags(call, &must_summaries)
+        });
+        if must_summaries[position] != derived {
+            must_summaries[position] = derived;
+            let start = direct_rev_offsets[position];
+            let end = direct_rev_offsets[position + 1];
+            for &caller_position in &direct_rev_callers[start..end] {
+                if !must_in_worklist[caller_position] {
+                    must_in_worklist[caller_position] = true;
+                    must_worklist.push(caller_position);
+                }
             }
         }
-        if !changed {
-            break;
+    }
+    while let Some(position) = must_worklist.pop() {
+        must_in_worklist[position] = false;
+        let (machine, calls) = &machines[position];
+        let derived = compute_machine_must(machine, calls, |call| {
+            call_must_flags(call, &must_summaries)
+        });
+        if must_summaries[position] != derived {
+            must_summaries[position] = derived;
+            let start = direct_rev_offsets[position];
+            let end = direct_rev_offsets[position + 1];
+            for &caller_position in &direct_rev_callers[start..end] {
+                if !must_in_worklist[caller_position] {
+                    must_in_worklist[caller_position] = true;
+                    must_worklist.push(caller_position);
+                }
+            }
         }
     }
 
@@ -678,7 +804,8 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
                 "callable declaration and body disagree on their operational contract",
             ));
         }
-        for call in calls {
+        let (record_start, record_end) = machine_call_ranges[position];
+        for (call, record) in calls.iter().zip(&call_records[record_start..record_end]) {
             let site = at(call.site);
             let refuse_call = |reason, detail| {
                 let span = elaboration.sources.get(machine.id).and_then(|sources| {
@@ -695,7 +822,11 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
                 refusal(reason, machine.id, site, detail).with_source_span(span)
             };
             let violation = |detail| refuse_call(RefusalReason::Violation, detail);
-            let flags = envelope(call, &inferred, machine.id, site)?;
+            let mut flags = record.fixed_flags;
+            for &callee_position in &call_callee_positions[record.callee_start..record.callee_end] {
+                flags[0] |= inferred[callee_position][0];
+                flags[1] |= inferred[callee_position][1];
+            }
             let must_flags = call_must_flags(call, &must_summaries);
             let ack = call.acknowledgement;
             if ack.origin == CallOrigin::Authored
@@ -799,12 +930,16 @@ fn crossings_are_stated(
 ) -> Checked<()> {
     use terminal_semantics::suspension_frontier::{MachineFrontiers, call_site};
     let module = &elaboration.module;
+    let mut sorted_expected = expected.to_vec();
+    sorted_expected.sort_unstable();
     let mut stated = 0usize;
     for machine in &module.machines {
         let mut frontiers = None;
         for operation in machine.operations() {
             let site = Construct::Operation(operation.id);
-            let owed = expected.contains(&(machine.id, operation.id));
+            let owed = sorted_expected
+                .binary_search(&(machine.id, operation.id))
+                .is_ok();
             let Some(crossing) = operation.suspension_crossing else {
                 if owed {
                     return Err(fault(
@@ -864,4 +999,66 @@ fn crossings_are_stated(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{build_reverse_caller_csr, propagate_inferred_operational_worklist};
+
+    #[test]
+    fn inferred_operational_worklist_propagates_chains_cycles_and_respects_declared_ceilings() {
+        // Call graph:
+        //   0 -> 1 -> 2 -> 3 (suspends via boundary)
+        //   1 <-> 4 (cycle, blocks via 4's boundary)
+        //   5 -> 1 (declared suspends = Some(false), blocks = None)
+        //   6 -> 5 (inherits blocks from 5, does NOT inherit suspends because 5 declares Some(false))
+        let declared_flags = [
+            [None, None],
+            [None, None],
+            [None, None],
+            [None, None],
+            [None, None],
+            [Some(false), None],
+            [None, None],
+        ];
+        let base_flags = [
+            [false, false],
+            [false, false],
+            [false, false],
+            [true, false],
+            [false, true],
+            [false, false],
+            [false, false],
+        ];
+        let mut reverse_edges = vec![
+            (1, 0),
+            (2, 1),
+            (3, 2),
+            (4, 1),
+            (1, 4),
+            (1, 5),
+            (5, 6),
+            // Duplicate edge to test dedup
+            (2, 1),
+        ];
+        let (offsets, callers) = build_reverse_caller_csr(declared_flags.len(), &mut reverse_edges);
+        let inferred = propagate_inferred_operational_worklist(
+            &declared_flags,
+            &base_flags,
+            &offsets,
+            &callers,
+        );
+        assert_eq!(
+            inferred,
+            vec![
+                [true, true],
+                [true, true],
+                [true, false],
+                [true, false],
+                [true, true],
+                [false, true],
+                [false, true],
+            ]
+        );
+    }
 }
