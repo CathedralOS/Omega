@@ -427,7 +427,13 @@ public machine compute_loop_peak_live_bits(
     blocks.length && n <= live_in.length && n <= live_out.length
 {
     init_sets(blocks, n, live_in, live_out, 0u64);
-    iterate(blocks, n, live_in, live_out, n + 1u64);
+    mutable pred_masks: [u64; 64];
+    build_pred_masks(blocks, n, 0u64, @mutable pred_masks);
+    mutable worklist: [u64; 64];
+    mutable in_worklist: [bool; 64];
+    seed_worklist(n, 0u64, @mutable worklist, @mutable in_worklist);
+    let step_budget: u64 = n * 65u64;
+    drain_worklist(blocks, @pred_masks, n, @mutable worklist, @mutable in_worklist, n, step_budget, live_in, live_out);
     scan_peak(@live_in[..], @live_out[..], n, 0u64, 0u64)
 
     machine init_sets(
@@ -448,6 +454,96 @@ public machine compute_loop_peak_live_bits(
                 init_sets(blocks, n, live_in, live_out, i + 1u64)
             },
             _ -> {}
+        }
+    }
+
+    machine add_pred_edges(
+        succ_mask: u64,
+        pred_block: u64,
+        n: u64,
+        target_block: u64,
+        pred_masks: @mutable [u64; 64]
+    )
+        requires n <= 64u64 && pred_block < n && target_block <= n
+        terminates by n - target_block
+    {
+        transition target_block < n {
+            false -> {},
+            true -> {
+                match (succ_mask & bit_u64(target_block)) != 0u64 {
+                    true -> {
+                        pred_masks[target_block] = pred_masks[target_block] | bit_u64(pred_block);
+                    },
+                    false -> {}
+                };
+                add_pred_edges(succ_mask, pred_block, n, target_block + 1u64, pred_masks)
+            }
+        }
+    }
+
+    machine build_pred_masks(
+        blocks: @[BlockLivenessBits],
+        n: u64,
+        block_index: u64,
+        pred_masks: @mutable [u64; 64]
+    )
+        requires n <= 64u64 && n <=
+        blocks.length && block_index <= n
+        terminates by n - block_index
+    {
+        transition block_index < n {
+            false -> {},
+            true -> {
+                add_pred_edges(blocks[block_index].succ_mask, block_index, n, 0u64, pred_masks);
+                build_pred_masks(blocks, n, block_index + 1u64, pred_masks)
+            }
+        }
+    }
+
+    machine seed_worklist(
+        n: u64,
+        block_index: u64,
+        worklist: @mutable [u64; 64],
+        in_worklist: @mutable [bool; 64]
+    )
+        requires n <= 64u64 && block_index <= n
+        terminates by n - block_index
+    {
+        transition block_index < n {
+            false -> {},
+            true -> {
+                worklist[block_index] = block_index;
+                in_worklist[block_index] = true;
+                seed_worklist(n, block_index + 1u64, worklist, in_worklist)
+            }
+        }
+    }
+
+    machine enqueue_preds(
+        pred_mask: u64,
+        n: u64,
+        pred_index: u64,
+        worklist: @mutable [u64; 64],
+        in_worklist: @mutable [bool; 64],
+        worklist_len: u64
+    ) -> u64
+        requires n <= 64u64 && pred_index <= n && worklist_len <= 64u64
+        ensures result <= 64u64
+        terminates by n - pred_index
+    {
+        transition pred_index < n {
+            false -> worklist_len,
+            true -> {
+                let next_len: u64 = match (pred_mask & bit_u64(pred_index)) != 0u64 && !in_worklist[pred_index] && worklist_len < 64u64 {
+                    true -> {
+                        in_worklist[pred_index] = true;
+                        worklist[worklist_len] = pred_index;
+                        worklist_len + 1u64
+                    },
+                    false -> worklist_len
+                };
+                enqueue_preds(pred_mask, n, pred_index + 1u64, worklist, in_worklist, next_len)
+            }
         }
     }
 
@@ -475,52 +571,46 @@ public machine compute_loop_peak_live_bits(
         }
     }
 
-    machine pass_rev(
+    machine drain_worklist(
         blocks: @[BlockLivenessBits],
+        pred_masks: @[u64; 64],
         n: u64,
+        worklist: @mutable [u64; 64],
+        in_worklist: @mutable [bool; 64],
+        worklist_len: u64,
+        remaining_steps: u64,
         live_in: @mutable [u64],
-        live_out: @mutable [u64],
-        rem: u64,
-        changed: bool
-    ) -> bool
-        requires n <= 64u64 && n <=
-        blocks.length && n <= live_in.length && n <= live_out.length && rem <= n
-        terminates by rem
-    {
-        transition rem > 0u64 {
-            true -> {
-                let b: u64 = rem - 1u64;
-                let row: BlockLivenessBits = blocks[b];
-                let from_succs: u64 = union_succs(blocks, @live_in[..], row.succ_mask, n, 0u64, row.exit_live);
-                let out_bits: u64 = from_succs | row.edge_out_uses;
-                let in_bits: u64 = row.uses | (out_bits & (row.defs ^ ALL_BITS_U64));
-                let did_change: bool = out_bits != live_out[b] || in_bits != live_in[b];
-                live_out[b] = out_bits;
-                live_in[b] = in_bits;
-                pass_rev(blocks, n, live_in, live_out, b, changed || did_change)
-            },
-            _ -> changed
-        }
-    }
-
-    machine iterate(
-        blocks: @[BlockLivenessBits],
-        n: u64,
-        live_in: @mutable [u64],
-        live_out: @mutable [u64],
-        rem: u64
+        live_out: @mutable [u64]
     )
         requires n <= 64u64 && n <=
-        blocks.length && n <= live_in.length && n <= live_out.length
-        terminates by rem
+        blocks.length && n <= live_in.length && n <= live_out.length && worklist_len <= 64u64
+        terminates by remaining_steps
     {
-        transition rem > 0u64 {
-            true ->
-                match pass_rev(blocks, n, live_in, live_out, n, false) {
-                    true -> iterate(blocks, n, live_in, live_out, rem - 1u64),
-                    _ -> {}
-                },
-            _ -> {}
+        transition remaining_steps > 0u64 && worklist_len > 0u64 {
+            false -> {},
+            true -> {
+                let popped_len: u64 = worklist_len - 1u64;
+                let block_index: u64 = worklist[popped_len];
+                let next_len: u64 = match block_index < n {
+                    false -> popped_len,
+                    true -> {
+                        in_worklist[block_index] = false;
+                        let row: BlockLivenessBits = blocks[block_index];
+                        let from_succs: u64 = union_succs(blocks, @live_in[..], row.succ_mask, n, 0u64, row.exit_live);
+                        let out_bits: u64 = from_succs | row.edge_out_uses;
+                        let in_bits: u64 = row.uses | (out_bits & (row.defs ^ ALL_BITS_U64));
+                        live_out[block_index] = out_bits;
+                        match in_bits != live_in[block_index] {
+                            false -> popped_len,
+                            true -> {
+                                live_in[block_index] = in_bits;
+                                enqueue_preds(pred_masks[block_index], n, 0u64, worklist, in_worklist, popped_len)
+                            }
+                        }
+                    }
+                };
+                drain_worklist(blocks, pred_masks, n, worklist, in_worklist, next_len, remaining_steps - 1u64, live_in, live_out)
+            }
         }
     }
 

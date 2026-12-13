@@ -261,3 +261,45 @@ public machine test_pointer_origins_escapes_and_loop_write_summary()
     require_true(writes.has_any_write && !writes.has_unknown_write && writes.written_locals_mask == (1u64 << 3u64) && writes.written_places_mask == (1u64 << 5u64)
         && writes.written_descriptor_places_mask == 0u64);
 }
+
+public machine test_loop_pressure_liveness_worklist_backedges_and_params()
+    satisfies LicmTests::run
+    crashes? Trap
+{
+    // Local 0 -> {1}, exit_live = bit 5 (32), params = bit 0 (1), defs = bit 0|2 (5).
+    // Local 1 -> {2, 0}, uses = bit 0|1 (3), edge_out_uses = bit 4 (16).
+    // Local 2 -> {0}, uses = bit 3 (8), defs = bit 1 (2).
+    let blocks: [|licm|::BlockLivenessBits; 3] = [
+        |licm|::BlockLivenessBits {
+            uses: 0u64,
+            defs: 5u64,
+            params: 1u64,
+            edge_out_uses: 0u64,
+            exit_live: 32u64,
+            succ_mask: 2u64
+        },
+        |licm|::BlockLivenessBits {
+            uses: 3u64,
+            defs: 0u64,
+            params: 0u64,
+            edge_out_uses: 16u64,
+            exit_live: 0u64,
+            succ_mask: 5u64
+        },
+        |licm|::BlockLivenessBits {
+            uses: 8u64,
+            defs: 2u64,
+            params: 0u64,
+            edge_out_uses: 0u64,
+            exit_live: 0u64,
+            succ_mask: 1u64
+        }
+    ];
+    mutable live_in: [u64; 3];
+    mutable live_out: [u64; 3];
+    let peak: u64 = |licm|::compute_loop_peak_live_bits(@blocks[..], 3u64, @mutable live_in[..], @mutable live_out[..]);
+    // live_out = [59, 58, 58], live_in = [58, 59, 56], peak popcount = popcount(59) = 5.
+    require_true(live_out[0u64] == 59u64 && live_out[1u64] == 58u64 && live_out[2u64] == 58u64);
+    require_true(live_in[0u64] == 58u64 && live_in[1u64] == 59u64 && live_in[2u64] == 56u64);
+    require_true(peak == 5u64);
+}

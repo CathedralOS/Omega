@@ -329,8 +329,25 @@ public machine compute_chunk_liveness(
         && num_blocks <= live_in_out.length
 {
     init_live(num_blocks, live_in_out, 0u64);
-    let max_rounds: u64 = num_blocks + 1u64;
-    run_fixpoint(num_blocks, succ_masks, chunk_use_masks, chunk_kill_masks, edge_read_masks, live_in_out, max_rounds);
+    mutable pred_masks: [u64; 64];
+    build_pred_masks(num_blocks, succ_masks, 0u64, @mutable pred_masks);
+    mutable worklist: [u64; 64];
+    mutable in_worklist: [bool; 64];
+    seed_worklist(num_blocks, 0u64, @mutable worklist, @mutable in_worklist);
+    let step_budget: u64 = num_blocks * 65u64;
+    drain_worklist(
+        num_blocks,
+        succ_masks,
+        @pred_masks,
+        chunk_use_masks,
+        chunk_kill_masks,
+        edge_read_masks,
+        @mutable worklist,
+        @mutable in_worklist,
+        num_blocks,
+        step_budget,
+        live_in_out
+    );
 
     machine init_live(
         num_blocks: u64,
@@ -346,6 +363,95 @@ public machine compute_chunk_liveness(
                 init_live(num_blocks, live_in_out, block_index + 1u64)
             },
             false -> {}
+        }
+    }
+
+    machine add_pred_edges(
+        num_blocks: u64,
+        succ_mask: u64,
+        pred_block: u64,
+        target_block: u64,
+        pred_masks: @mutable [u64; 64]
+    )
+        requires num_blocks <= 64u64 && pred_block < num_blocks && target_block <= num_blocks
+        terminates by num_blocks - target_block
+    {
+        transition target_block < num_blocks {
+            false -> {},
+            true -> {
+                match (succ_mask & bit_u64(target_block)) != 0u64 {
+                    true -> {
+                        pred_masks[target_block] = pred_masks[target_block] | bit_u64(pred_block);
+                    },
+                    false -> {}
+                };
+                add_pred_edges(num_blocks, succ_mask, pred_block, target_block + 1u64, pred_masks)
+            }
+        }
+    }
+
+    machine build_pred_masks(
+        num_blocks: u64,
+        succ_masks: @[u64],
+        block_index: u64,
+        pred_masks: @mutable [u64; 64]
+    )
+        requires num_blocks <= 64u64 && num_blocks <= succ_masks.length && block_index <= num_blocks
+        terminates by num_blocks - block_index
+    {
+        transition block_index < num_blocks {
+            false -> {},
+            true -> {
+                add_pred_edges(num_blocks, succ_masks[block_index], block_index, 0u64, pred_masks);
+                build_pred_masks(num_blocks, succ_masks, block_index + 1u64, pred_masks)
+            }
+        }
+    }
+
+    machine seed_worklist(
+        num_blocks: u64,
+        block_index: u64,
+        worklist: @mutable [u64; 64],
+        in_worklist: @mutable [bool; 64]
+    )
+        requires num_blocks <= 64u64 && block_index <= num_blocks
+        terminates by num_blocks - block_index
+    {
+        transition block_index < num_blocks {
+            false -> {},
+            true -> {
+                worklist[block_index] = block_index;
+                in_worklist[block_index] = true;
+                seed_worklist(num_blocks, block_index + 1u64, worklist, in_worklist)
+            }
+        }
+    }
+
+    machine enqueue_preds(
+        num_blocks: u64,
+        pred_mask: u64,
+        pred_index: u64,
+        worklist: @mutable [u64; 64],
+        in_worklist: @mutable [bool; 64],
+        worklist_len: u64
+    ) -> u64
+        requires num_blocks <= 64u64 && pred_index <= num_blocks && worklist_len <= 64u64
+        ensures result <= 64u64
+        terminates by num_blocks - pred_index
+    {
+        transition pred_index < num_blocks {
+            false -> worklist_len,
+            true -> {
+                let next_len: u64 = match (pred_mask & bit_u64(pred_index)) != 0u64 && !in_worklist[pred_index] && worklist_len < 64u64 {
+                    true -> {
+                        in_worklist[pred_index] = true;
+                        worklist[worklist_len] = pred_index;
+                        worklist_len + 1u64
+                    },
+                    false -> worklist_len
+                };
+                enqueue_preds(num_blocks, pred_mask, pred_index + 1u64, worklist, in_worklist, next_len)
+            }
         }
     }
 
@@ -371,55 +477,18 @@ public machine compute_chunk_liveness(
         }
     }
 
-    machine sweep_reverse(
+    machine drain_worklist(
         num_blocks: u64,
         succ_masks: @[u64],
+        pred_masks: @[u64; 64],
         chunk_use_masks: @[u64],
         chunk_kill_masks: @[u64],
         edge_read_masks: @[u64],
-        live_in_out: @mutable [u64],
-        remaining: u64,
-        changed: bool
-    ) -> bool
-        requires num_blocks <= 64u64
-            && num_blocks <= succ_masks.length
-            && num_blocks <= chunk_use_masks.length
-            && num_blocks <= chunk_kill_masks.length
-            && num_blocks <= edge_read_masks.length
-            && num_blocks <= live_in_out.length
-            && remaining <= num_blocks
-        terminates by remaining
-    {
-        transition remaining == 0u64 {
-            true -> changed,
-            false -> {
-                let block_index: u64 = remaining - 1u64;
-                let out_mask: u64 = union_succ_live(num_blocks, succ_masks[block_index], @live_in_out[..], 0u64, edge_read_masks[block_index]);
-                let next_in: u64 = chunk_use_masks[block_index] | (out_mask & (~chunk_kill_masks[block_index]));
-                let block_changed: bool = next_in != live_in_out[block_index];
-                live_in_out[block_index] = next_in;
-                sweep_reverse(
-                    num_blocks,
-                    succ_masks,
-                    chunk_use_masks,
-                    chunk_kill_masks,
-                    edge_read_masks,
-                    live_in_out,
-                    remaining - 1u64,
-                    changed || block_changed
-                )
-            }
-        }
-    }
-
-    machine run_fixpoint(
-        num_blocks: u64,
-        succ_masks: @[u64],
-        chunk_use_masks: @[u64],
-        chunk_kill_masks: @[u64],
-        edge_read_masks: @[u64],
-        live_in_out: @mutable [u64],
-        remaining_rounds: u64
+        worklist: @mutable [u64; 64],
+        in_worklist: @mutable [bool; 64],
+        worklist_len: u64,
+        remaining_steps: u64,
+        live_in_out: @mutable [u64]
     )
         requires num_blocks <= 64u64
             && num_blocks <= succ_masks.length
@@ -427,16 +496,42 @@ public machine compute_chunk_liveness(
             && num_blocks <= chunk_kill_masks.length
             && num_blocks <= edge_read_masks.length
             && num_blocks <= live_in_out.length
-        terminates by remaining_rounds
+            && worklist_len <= 64u64
+        terminates by remaining_steps
     {
-        transition remaining_rounds == 0u64 {
-            true -> {},
-            false -> {
-                let changed: bool = sweep_reverse(num_blocks, succ_masks, chunk_use_masks, chunk_kill_masks, edge_read_masks, live_in_out, num_blocks, false);
-                match changed {
-                    true -> run_fixpoint(num_blocks, succ_masks, chunk_use_masks, chunk_kill_masks, edge_read_masks, live_in_out, remaining_rounds - 1u64),
-                    false -> {}
-                }
+        transition remaining_steps > 0u64 && worklist_len > 0u64 {
+            false -> {},
+            true -> {
+                let popped_len: u64 = worklist_len - 1u64;
+                let block_index: u64 = worklist[popped_len];
+                let next_len: u64 = match block_index < num_blocks {
+                    false -> popped_len,
+                    true -> {
+                        in_worklist[block_index] = false;
+                        let out_mask: u64 = union_succ_live(num_blocks, succ_masks[block_index], @live_in_out[..], 0u64, edge_read_masks[block_index]);
+                        let next_in: u64 = chunk_use_masks[block_index] | (out_mask & (~chunk_kill_masks[block_index]));
+                        match next_in != live_in_out[block_index] {
+                            false -> popped_len,
+                            true -> {
+                                live_in_out[block_index] = next_in;
+                                enqueue_preds(num_blocks, pred_masks[block_index], 0u64, worklist, in_worklist, popped_len)
+                            }
+                        }
+                    }
+                };
+                drain_worklist(
+                    num_blocks,
+                    succ_masks,
+                    pred_masks,
+                    chunk_use_masks,
+                    chunk_kill_masks,
+                    edge_read_masks,
+                    worklist,
+                    in_worklist,
+                    next_len,
+                    remaining_steps - 1u64,
+                    live_in_out
+                )
             }
         }
     }
