@@ -26,6 +26,7 @@ Should we invest in a shared mechanism for tracking identities and edits, keep t
 | [Experimental design](experimental_design.md) | How do we separate a better design from a local bug fix? |
 | [Acceptance criteria](acceptance_criteria.md) | Which outcomes stop, narrow or advance the work? |
 | [Independent review](independent_review.md) | Where do the 18 historical concerns fit? |
+| [Phase 0 · Ground Truth](phase0/README.md) | What is actually reachable, compatible, stubbed, and live-reproduced today? ([interactive dashboard](phase0/dashboard.html)) |
 
 The initial RFC changes documentation only. Experiments do not change the governing [language specification](../../../spec/) or authorize deployment. Production repairs and Linux self-host qualification can proceed independently.
 

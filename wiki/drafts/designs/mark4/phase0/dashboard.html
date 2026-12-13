@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mark IV Phase 0 — Omega Compiler Ground Truth Dashboard</title>
+<style>
+  :root {
+    --bg: #0d1117; --card: #161b22; --card2: #1c222b; --border: #30363d;
+    --fg: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+    --ok: #3fb950; --warn: #d29922; --err: #f85149; --purple: #bc8cff;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f6f8fa; --card: #ffffff; --card2: #f0f3f6; --border: #d0d7de;
+      --fg: #1f2328; --muted: #59636e; --accent: #0969da;
+      --ok: #1a7f37; --warn: #9a6700; --err: #cf222e; --purple: #8250df;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg); }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 20px; }
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 14px; margin-bottom: 18px; }
+  h1 { margin: 0; font-size: 20px; }
+  .meta { font-size: 12px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .kpi .label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .kpi .val { font-size: 26px; font-weight: 700; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+  .kpi .sub { font-size: 12px; color: var(--muted); }
+  .tabs { display: flex; gap: 6px; overflow-x: auto; border-bottom: 1px solid var(--border); margin-bottom: 16px; padding-bottom: 8px; }
+  .tab { background: transparent; color: var(--muted); border: 1px solid transparent; padding: 7px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px; white-space: nowrap; }
+  .tab:hover { color: var(--fg); background: var(--card2); }
+  .tab.active { color: var(--fg); background: var(--card); border-color: var(--border); }
+  .panel { display: none; }
+  .panel.active { display: block; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: center; }
+  input[type=search], select { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 7px; padding: 6px 10px; font-size: 13px; }
+  input[type=search] { min-width: 240px; flex: 1; max-width: 380px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; background: var(--card2); position: sticky; top: 0; }
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .b-ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+  .b-warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+  .b-err { background: color-mix(in srgb, var(--err) 18%, transparent); color: var(--err); }
+  .b-info { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+  .b-purple { background: color-mix(in srgb, var(--purple) 18%, transparent); color: var(--purple); }
+  .b-muted { background: var(--card2); color: var(--muted); }
+  code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+  .bar-row { display: grid; grid-template-columns: 200px 1fr 110px; gap: 10px; align-items: center; margin: 8px 0; font-size: 13px; }
+  .bar-track { height: 14px; background: var(--card2); border-radius: 999px; overflow: hidden; display: flex; }
+  .seg-imp { background: var(--ok); }
+  .seg-rel { background: var(--accent); }
+  .seg-unr { background: color-mix(in srgb, var(--err) 65%, var(--card2)); }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
+  .verdict { border-left: 4px solid var(--accent); padding: 12px 16px; background: var(--card2); border-radius: 0 8px 8px 0; margin-bottom: 14px; }
+  @media (max-width: 640px) { .bar-row { grid-template-columns: 1fr; gap: 4px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Mark IV Phase 0 — Omega Compiler Ground Truth</h1>
+      <div class="meta">branch: work/docs-mark4-rfc · baseline: f9eac5c732d · CP1: 952b63fd7c6 · CP2: 1bc60458de2 · Rust control: 8c6bed13ff4</div>
+    </div>
+    <span class="badge b-warn">EXPERIMENT ONLY · DO NOT MERGE</span>
+  </header>
+
+  <div class="verdict">
+    <strong>Updated Verdict:</strong> Reject Mark IV as a new cross-stage architecture. Static + live evidence shows <code>source/subsystems/compiler/</code> contains <strong>two parallel compiler trees</strong> (34 reached flat-arena packages vs. 1,128 unreachable Rust-mirror packages) and <strong>31 production stubs/false-success sites</strong>. Keep Mark IV's adversarial testing discipline (<code>IV-E</code>) and execute P0 (honest measurements) → P1 (compatible wiring + fork resolution) → P2 (independent obligations &amp; translation validation).
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="label">Compiler Package Reachability</div><div class="val" style="color:var(--err)">2.9%</div><div class="sub">22 imported + 12 relative <code>use</code> · 1,128 / 1,162 unreachable</div></div>
+    <div class="kpi"><div class="label">Stubs &amp; False-Success Sites</div><div class="val" style="color:var(--warn)">31</div><div class="sub">4 fake-pass validators · 5 no-op/unimpl opts · 5 error resets</div></div>
+    <div class="kpi"><div class="label">Baseline Live Reproductions</div><div class="val" style="color:var(--ok)">6 / 6</div><div class="sub">Psi + Native x86-64 · 170 files · 123.68s · 0/6 fixed on main</div></div>
+    <div class="kpi"><div class="label">Integration Experiments (CP2)</div><div class="val" style="color:var(--accent)">3 / 3</div><div class="sub">Psi + Native x86-64 · 195 files · 64.43s · Exp A/B/C verified</div></div>
+  </div>
+
+  <div class="tabs" role="tablist">
+    <button class="tab active" data-tab="reach">1. Reachability (1,162 Pkgs)</button>
+    <button class="tab" data-tab="stubs">2. Stubs &amp; False-Success (31)</button>
+    <button class="tab" data-tab="compat">3. Interface Compatibility (10)</button>
+    <button class="tab" data-tab="repro">4. Live Repros &amp; Experiments</button>
+    <button class="tab" data-tab="plan">5. Rust vs Omega &amp; P0–P3 Plan</button>
+  </div>
+
+  <section id="tab-reach" class="panel active">
+    <div class="card">
+      <h3 style="margin-top:0">Unimported vs Reached Compiler Packages by Subsystem (Total: 1,162)</h3>
+      <div id="pkg-bars"></div>
+      <div class="meta" style="margin-top:10px"><span style="color:var(--ok)">■</span> Imported via build.omg (22) &nbsp; <span style="color:var(--accent)">■</span> Reached via relative use (12) &nbsp; <span style="color:var(--err)">■</span> Completely unreachable (1,128)</div>
+    </div>
+    <div class="card">
+      <div class="controls">
+        <input id="reach-q" type="search" placeholder="Filter CLI commands, stages, passes, validators..." />
+        <select id="reach-cat">
+          <option value="">All 9 Classifications</option>
+          <option>Reachable and fully implemented</option>
+          <option>Reachable and partially implemented</option>
+          <option>Reachable and stubbed</option>
+          <option>Reachable and incorrectly reporting success</option>
+          <option>Implemented but unreachable</option>
+          <option>Test-only by design</option>
+          <option>Superseded or redundant</option>
+          <option>Missing</option>
+          <option>Unresolved</option>
+        </select>
+      </div>
+      <div class="table-wrap"><table id="reach-tbl"><thead><tr><th>Surface / Stage</th><th>Kind</th><th>Classification</th><th>Proof</th><th>Notes</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+
+  <section id="tab-stubs" class="panel">
+    <div class="card">
+      <div class="controls">
+        <input id="stub-q" type="search" placeholder="Search ID, file, function, or behavior..." />
+        <select id="stub-grp">
+          <option value="">All Categories</option>
+          <option>Fake-Pass Validators</option>
+          <option>No-Op / Unimplemented Opts</option>
+          <option>Error Resets</option>
+          <option>Silent Truncations</option>
+          <option>CLI Stubs &amp; Ignored Flags</option>
+        </select>
+        <select id="stub-st">
+          <option value="">All Statuses</option>
+          <option>Fixed on branch</option>
+          <option>Open</option>
+        </select>
+      </div>
+      <div class="table-wrap"><table id="stub-tbl"><thead><tr><th>ID</th><th>Category</th><th>Location</th><th>Claim vs Reality</th><th>Status</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+
+  <section id="tab-compat" class="panel">
+    <div class="card">
+      <div class="controls">
+        <select id="compat-cls">
+          <option value="">All 5 Compatibility Classes</option>
+          <option>Minor interface adaptation</option>
+          <option>Representation conversion</option>
+          <option>Structural redesign</option>
+          <option>Replacement or retirement</option>
+        </select>
+      </div>
+      <div class="table-wrap"><table id="compat-tbl"><thead><tr><th>Disconnected Family</th><th>Classification</th><th>Competing Representation / Seam Friction</th><th>CP2 Outcome</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+
+  <section id="tab-repro" class="panel">
+    <div class="grid2">
+      <div class="card">
+        <h3 style="margin-top:0">Checkpoint 1 — Baseline Live Reproductions (<code>952b63fd7c6</code>)</h3>
+        <div class="meta" style="margin-bottom:10px">omega build --tests mark4_phase0_repro/build.omg · 170 files · 123.68s · Rust 8c6bed13ff4</div>
+        <div class="table-wrap"><table id="repro-tbl"><thead><tr><th>Test</th><th>Defect Confirmed</th><th>Psi/Native</th><th>On main?</th></tr></thead><tbody></tbody></table></div>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0">Checkpoint 2 — Integration Experiments (<code>1bc60458de2</code>)</h3>
+        <div class="meta" style="margin-bottom:10px">--group Mark4Phase0IntegrationTests::run · 195 files · 64.43s · Rust 8c6bed13ff4</div>
+        <div class="table-wrap"><table id="exp-tbl"><thead><tr><th>Exp</th><th>Diff / Scratch</th><th>Measured Result</th><th>Psi/Native</th></tr></thead><tbody></tbody></table></div>
+        <div style="margin-top:12px;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--card2);font-size:12px">
+          <strong>Rust Control Anomaly Recorded:</strong> Feature binary <code>worker-83</code> (<code>e90c1c1ba7f</code>) panicked in <code>guided.rs:1989:51</code> (<code>min &gt; max. min = 128, max = 127</code>) during counterexample-guided proof search. Confirmed Rust is a differential control, not infallible.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-plan" class="panel">
+    <div class="card">
+      <div class="controls">
+        <select id="plan-phase">
+          <option value="">All Phases (P0–P3)</option>
+          <option>P0</option><option>P1</option><option>P2</option><option>P3</option>
+        </select>
+      </div>
+      <div class="table-wrap"><table id="plan-tbl"><thead><tr><th>ID</th><th>Phase</th><th>Action</th><th>Effort Class</th><th>Verification Gate</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+</div>
+<script>
+const SUBSYS = [
+  { name: "source-to-psi/", imp: 2, rel: 2, unr: 415 },
+  { name: "psi/", imp: 10, rel: 9, unr: 333 },
+  { name: "psi-to-native/", imp: 4, rel: 1, unr: 329 },
+  { name: "build/", imp: 4, rel: 0, unr: 50 },
+  { name: "foundation + math-kernel + facade", imp: 2, rel: 0, unr: 1 }
+];
+const REACH = [
+  ["omega --version", "CLI", "Reachable and fully implemented", "Static", "Prints omega 0.1.0"],
+  ["omega check <path>", "CLI", "Reachable and partially implemented", "Static", "Swallows layout errors via prog.ok=true reset; 8 KiB use-scan cap"],
+  ["omega build <path> (6 hosted targets)", "CLI", "Reachable and partially implemented", "Executed (driver)", "Stage 02/04 no-op opts; validator bits 1-5 false PASS; default Windows x64"],
+  ["omega build --target wasm/uefi", "CLI", "Reachable and stubbed", "Static", "Runs ARM64 fixups then dispatch_img rejects unsupported target"],
+  ["omega build --compare-tests", "CLI", "Reachable and stubbed", "Static", "Unconditionally exits 2 (no native test runner)"],
+  ["omega run <artifact.psi>", "CLI", "Reachable and partially implemented", "Static", "Bypasses PSIART v4 & authorization.omg; legacy private PsiModule"],
+  ["omega psi inspect --artifact", "CLI", "Reachable and partially implemented", "Static", "Uses real envelope/module_catalog/operation_evidence; scalar-only, refuses seals"],
+  ["omega packages audit", "CLI", "Reachable and incorrectly reporting success", "Static", "Never walks dir; fabricates 1-entry build.omg SnapTree & passes zeros"],
+  ["00_ingest/00..01 (lexer + index)", "Stage", "Reachable and partially implemented", "Executed", "Active flat-arena frontend; layout errors reset by loader"],
+  ["00_ingest/02 + 01_analyze/03..04 (68 pkgs)", "Stage", "Implemented but unreachable", "Static", "0 files reached from main.omg"],
+  ["02_lower/05 (lower.omg)", "Stage", "Reachable and fully implemented", "Static", "Direct TokenStream -> TerminalMachine (82 mirror subpkgs unused)"],
+  ["03_check/06 (check.omg)", "Stage", "Reachable and partially implemented", "Executed", "Trusts inline OP_ASSERT_REQ & forged OP_ASSUME (repro5)"],
+  ["03_check/06_lowered-program (6 pkgs)", "Stage", "Superseded or redundant", "Static", "Duplicate Rust mirror with conflicting enum discriminants"],
+  ["03_check/07 (psi_opt.omg)", "Stage", "Reachable and partially implemented", "Executed", "GVN OP_FFMA bug (repro3) & LICM field_borrows bug (repro4)"],
+  ["01_select/02 optimize_target_operations", "Pass", "Reachable and incorrectly reporting success", "Executed", "No-op returning opt_applied=true (repro2); optimize_target_ir unreachable"],
+  ["02_allocate/04 optimize_machine_body", "Pass", "Reachable and incorrectly reporting success", "Executed", "No-op returning opt_applied=true (repro2)"],
+  ["OPT_SELECTED_ACYCLIC_CALL_INLINING / VECTOR_PROMO", "Pass", "Reachable and incorrectly reporting success", "Static", "Accepted in optimization_selection.omg:78; 0 backend code"],
+  ["OPT_X86_SCALED_INDEXED_LOAD / STATE+REPR SPEC", "Pass", "Missing", "Static", "0 implementation in backend / explicitly refused in psi_opt.omg"],
+  ["VAL_INSTALLATION/PROVIDER_ADMISSION/CORRESP (1..3)", "Validator", "Reachable and incorrectly reporting success", "Executed", "Falls through to _ -> CHK_OK on 0 bytes (repro1)"],
+  ["VAL_TARGET_OP/FIXED_FRAME_CORRESPONDENCE (4..5)", "Validator", "Reachable and incorrectly reporting success", "Executed", "Aliases to container header check (repro1); real validators Missing"],
+  ["Self-test suites (self_tests/, pipeline/*/tests/)", "Tests", "Test-only by design", "Executed", "Unit tests exercise unreachable passes/validators"],
+  ["Hosted --compare-tests child runner", "Execution", "Unresolved", "Static", "Requires native process runner architecture"]
+];
+const STUBS = [
+  ["S-01","Fake-Pass Validators","obj_verify.omg:1346-1359","Bits 1..=3 fall through to _ -> CHK_OK on 0 bytes","Fixed on branch"],
+  ["S-02","Fake-Pass Validators","obj_verify.omg:1352,1402","Bits 4..=5 alias to container header check only","Fixed on branch"],
+  ["S-03","Fake-Pass Validators","live_runner_stream.omg:1029","Streaming build ignores plan.validator_mask","Open"],
+  ["S-04","Fake-Pass Validators","live_runner.omg:488,893","--verify skipped in streaming/check/run; source-only in build","Open"],
+  ["S-05","No-Op / Unimplemented Opts","01_select/02/opt.omg:22-44","optimize_target_operations copies summary & sets opt_applied=true","Fixed on branch"],
+  ["S-06","No-Op / Unimplemented Opts","02_allocate/04/opt.omg:9-30","optimize_machine_body copies summary & sets opt_applied=true","Fixed on branch"],
+  ["S-07","No-Op / Unimplemented Opts","optimization_selection.omg:78","Advertises tags 57-58 & pre-alloc/target masks with 0 backend code","Open"],
+  ["S-08","No-Op / Unimplemented Opts","psi-to-native/driver.omg:67","emit_body_with_plan hardcodes disable_opt=false","Open"],
+  ["S-09","No-Op / Unimplemented Opts","emit_arm64.omg:5636","Runs optimize_a64_block_in_buffer ignoring disable_opt","Open"],
+  ["S-10","Error Resets","project_loader_stream.omg:2060","prepare_stream_batch_stubs resets prog.ok=true; err_kind=0","Open"],
+  ["S-11","Error Resets","project_loader.omg:1166","index_batch resets prog.ok=true; err_kind=0","Open"],
+  ["S-12","Error Resets","project_loader.omg:985,1469","Suppresses bundled-file scan/index errors","Open"],
+  ["S-13","Error Resets","live_runner_policy.omg:809,827","Ignores dep build.omg parse failure & policy _rc","Open"],
+  ["S-14","Error Resets","live_runner_policy.omg:3784","Discards cli_stream_patch_calls return bool","Open"],
+  ["S-15","Silent Truncations","project_loader.omg:587-590","discover_uses caps use-scanning at first 8,192 bytes","Open"],
+  ["S-16","Silent Truncations","standalone.omg:4294-4297","Silently disables Psi opts when ir.block_count >= 256","Open"],
+  ["S-17","Silent Truncations","live_runner_policy.omg:1466","merge_excl_targets drops exclusion targets past 16","Open"],
+  ["S-18","Silent Truncations","live_runner_stream.omg:1874","Manifest lines > 512 B silently truncated","Open"],
+  ["S-19","Silent Truncations","live_runner_helpers.omg:747,779","--dump-psi error dump capped at 120 insts / 32 loans","Open"],
+  ["S-20","Silent Truncations","live_registered_tests.omg:1146","Psi test stdout/stderr truncated at 4,096 B","Open"],
+  ["S-21","Silent Truncations","source_format_cmd.omg:1035","Clamps collected files to FMT_MAX_FILES","Open"],
+  ["S-22","Silent Truncations","command_spec.omg:2086,2120","Unreachable batch TSV drops writes past 4,096 B","Open"],
+  ["S-23","Silent Truncations","live_runner.omg:530,policy:127","Hardcodes default target & REPL emit to TGT_WINDOWS_X86_64","Open"],
+  ["S-24","Silent Truncations","target_names.omg:105-117","Multi-target mask drops target IDs > 6","Open"],
+  ["S-25","CLI Stubs & Ignored Flags","live_runner_helpers.omg:2578","omega packages audit fabricates 1-entry build.omg snapshot","Open"],
+  ["S-26","CLI Stubs & Ignored Flags","live_runner.omg:780-891","--dump-* prints 1-line summary counters only","Open"],
+  ["S-27","CLI Stubs & Ignored Flags","live_registered_tests.omg:1390","--compare-tests unconditionally exits 2","Open"],
+  ["S-28","CLI Stubs & Ignored Flags","command_spec.omg:609,1192-1323","--keep, --network-*, --program* paths/timeouts discarded","Open"],
+  ["S-29","CLI Stubs & Ignored Flags","live_runner_stream.omg:1421","--floor-only hardcoded false in streaming; ignored in build/run","Open"],
+  ["S-30","CLI Stubs & Ignored Flags","live_runner_policy.omg:2370,2586","Wasm/UEFI run ARM64 fixups then fail unsupported target","Open"],
+  ["S-31","CLI Stubs & Ignored Flags","command_spec.omg:1456,1516","test/fmt/doc/source rewrite parsed then rejected exit 64","Open"]
+];
+const COMPAT = [
+  ["build/settings/optimization_requests.omg","Minor interface adaptation","Shared 1..=60 u64 catalog bitmask; thin wrapper from raw u64 to OptimizationSelections","Exp A PASS (+28/-5 LOC)"],
+  ["01_select/02/opt.omg::optimize_target_ir + admit_value_ranges","Minor interface adaptation","Needs @mutable TerminalMachine, running BEFORE select_target_operations, +30.6 KiB scratch","Exp B PASS (+62/-33 LOC, x86 diff verified)"],
+  ["psi/artifact/authorization.omg + closed_module custody","Minor interface adaptation","HostTrustIssuer/AdmittedTerminalArtifact vs raw u8 exit codes in cli_verify_saved_psi","Deferred"],
+  ["psi_opt.omg::opt_pass_simd_fusion","Minor interface adaptation","Matches TerminalMachine & native emitters, BUT faults in psi_wire_exec.omg (5 missing ops)","Not wired (trap documented)"],
+  ["psi/artifact/{envelope,module_catalog,operation_evidence} -> omega run","Representation conversion","Live in psi inspect (scalar), but omega run uses private PsiModule codec","Not wired"],
+  ["03_check/06/bounded_proof.omg","Representation conversion","Expects [i64;8] AffineChain & concrete f64 bits vs CheckState SmInt & symbolic SSA floats","Not wired"],
+  ["build/providers/acceptance.omg + build/evaluation/*","Structural redesign","Needs coroutine Build stepper, 32B schema digests, full consent records vs 7 CLI scalars","Not wired"],
+  ["psi-to-native/verification/verify_published_objects.omg","Structural redesign","Expects 15+ retained per-stage ABI/origin/encoding hashes live backend never builds","Exp C failed closed (+6/-5 LOC)"],
+  ["06_lowered-program (6) + 06_lowered-psi subpkgs (12) + AST/HIR/TIR mirrors","Structural redesign","3 competing checkers (conflicting enums 0u8 vs 1u8); generational HandleKey vs flat arrays","Not wired (retire dup)"],
+  ["02_allocate/04/opt.omg & arena_slab.omg (ProgramView, TokenStreamView)","Replacement or retirement","Summary-only no-op; ProgramView misses 95% of ProgramArena fields (OutputView/ImageView live)","Exp B honest false"]
+];
+const REPROS = [
+  ["repro1_backend_validator_false_pass","Bits 1-3 CHK_OK on 0B; bits 4-5 CHK_OK on raw ELF64","PASS / PASS","Yes"],
+  ["repro2_native_opt_noop_false_applied","Stage 02/04 opt_applied=true with 0 IR change vs optimize_target_ir","PASS / PASS","Yes"],
+  ["repro3_psi_opt_gvn_ffma_dangling_arg","GVN rewrites OP_FFMA.imm but leaves OP_FFMA.arg0 on OP_NOP","PASS / PASS","Yes"],
+  ["repro4_psi_opt_licm_field_borrows_desync","LICM shifts OP_BORROW 4->5 leaving field_borrows[4] on OP_JUMP","PASS / PASS","Yes"],
+  ["repro5_check_forged_assume_silent_accept","Forged OP_ASSUME with 0 requires bypasses OOB rejection","PASS / PASS","Yes"],
+  ["repro6_stream_decl_index_drops_data_contracts","StreamDeclIndex zeroes DECL_DATA ContractSpan","PASS / PASS","Yes"]
+];
+const EXPS = [
+  ["Exp A (int1): build/settings"," +28/-5 LOC · 0 B retained","Rollback settlement + exact receipt prefix verified","PASS / PASS"],
+  ["Exp B (int2): optimize_target_ir","+62/-33 LOC · +30.6 KiB scratch","x*8 -> x<<3 rewrote IR & emitted bytewise-different x86-64","PASS / PASS"],
+  ["Exp C (int3): obj_verify fail-closed","+6/-5 LOC · 0 B","Bits 1-3 & 4-5 fail closed; PublishedObject valid ELF passes","PASS / PASS"]
+];
+const PLAN = [
+  ["P0.1","P0","Fail-closed run_backend_validators + streaming validator refusal","Direct fix","int3 + streaming --validator negative test"],
+  ["P0.2","P0","Honest opt_applied=false + stop advertising unimplemented tags 57-58","Direct fix","int2 + Build selection negative test"],
+  ["P0.3","P0","Remove unconditional prog.ok=true resets in project_loader*.omg","Direct fix","Layout / contract overflow negative test"],
+  ["P0.4","P0","Fix or fail-closed omega packages audit fake 1-entry SnapTree","Direct fix","Extra corrupt file in package fails audit"],
+  ["P0.5","P0","Honor disable_opt in emit_body_with_plan & emit_arm64.omg:5636","Direct fix","--no-opt binary diff on x86-64 & ARM64"],
+  ["P1.1","P1","Fix psi_opt.omg operand visitor (OP_FFMA + 30 ops) & LICM field_borrows/formation","Owner-local repair","repro3/4 inverted + Stage-2 LICM err=189"],
+  ["P1.2","P1","Land Exp A (build/settings) + print rollback receipt in CLI","Minor adaptation","int1 + CLI receipt format test"],
+  ["P1.3","P1","Land Exp B (optimize_target_ir in driver) gated by Build rules","Minor adaptation","int2 + --compare-tests parity"],
+  ["P1.4","P1","Fix StreamDeclIndex record_trait_ops overflow/wrap, unscoped hashes, 8 KiB use cap, DECL_DATA contracts","Owner-local repair","repro6 inverted + cross-pkg collision test"],
+  ["P1.5","P1","Resolve 1,128-pkg two-codebase fork (retire conflicting 06_lowered-program mirror & ProgramView)","Governance","Reachability ratchet in xtask"],
+  ["P1.6","P1","Finish PSIART v4 structural/service publish + wire authorization.omg into omega run","Representation conv.","Cross-compiler 2x2 saved-Psi gate"],
+  ["P2.1","P2","Authenticate OP_ASSUME provenance & cross-check lowered OP_ASSERT_REQ/ENS in check.omg","Owner-local harden","repro5 inverted + obligation-omission tests"],
+  ["P2.2","P2","Close 5 Rust minted.rs/laws.rs holes, 2 Rust wire receiver holes & guided.rs:1989 clamp panic","Targeted Rust PRs","ObligationKind sweep + saved_psi_calls.py"],
+  ["P2.3","P2","Promote Rust #[cfg(test)] aegraph/byte_replay/correspondence to --validator (Stages 05-06)","Feature promotion","Same-cost literal swap & proof-token tests"],
+  ["P2.4","P2","Remove Rust TerminalModule clone & double seal hashing in PublishedPsi","Targeted perf","bench gate on scale_joins & source/application"],
+  ["P3.1","P3","Re-evaluate Mark IV only if multi-boundary defect persists after P0-P2","Research gate","Paired B vs C on generics_heavy & Stage-2"]
+];
+
+function badge(text) {
+  const t = text.toLowerCase();
+  if (t.includes("fully") || t.includes("pass") || t.includes("fixed") || t.includes("minor")) return `<span class="badge b-ok">${text}</span>`;
+  if (t.includes("incorrectly") || t.includes("structural") || t.includes("missing") || t.includes("superseded")) return `<span class="badge b-err">${text}</span>`;
+  if (t.includes("stubbed") || t.includes("partially") || t.includes("conversion") || t.includes("open")) return `<span class="badge b-warn">${text}</span>`;
+  if (t.includes("unreachable") || t.includes("retirement") || t.includes("purple")) return `<span class="badge b-purple">${text}</span>`;
+  return `<span class="badge b-info">${text}</span>`;
+}
+
+// Render subsystem bars
+const barBox = document.getElementById("pkg-bars");
+SUBSYS.forEach(s => {
+  const tot = s.imp + s.rel + s.unr;
+  barBox.innerHTML += `<div class="bar-row"><code>${s.name}</code><div class="bar-track"><div class="seg-imp" style="width:${(s.imp/tot*100).toFixed(2)}%"></div><div class="seg-rel" style="width:${(s.rel/tot*100).toFixed(2)}%"></div><div class="seg-unr" style="width:${(s.unr/tot*100).toFixed(2)}%"></div></div><span class="meta">${s.imp+s.rel} / ${tot}</span></div>`;
+});
+
+function renderReach() {
+  const q = document.getElementById("reach-q").value.toLowerCase();
+  const c = document.getElementById("reach-cat").value;
+  document.querySelector("#reach-tbl tbody").innerHTML = REACH
+    .filter(r => (!c || r[2] === c) && (!q || r.join(" ").toLowerCase().includes(q)))
+    .map(r => `<tr><td><code>${r[0]}</code></td><td>${r[1]}</td><td>${badge(r[2])}</td><td>${r[3]}</td><td>${r[4]}</td></tr>`).join("");
+}
+function renderStubs() {
+  const q = document.getElementById("stub-q").value.toLowerCase();
+  const g = document.getElementById("stub-grp").value;
+  const s = document.getElementById("stub-st").value;
+  document.querySelector("#stub-tbl tbody").innerHTML = STUBS
+    .filter(r => (!g || r[1] === g) && (!s || r[4] === s) && (!q || r.join(" ").toLowerCase().includes(q)))
+    .map(r => `<tr><td><strong>${r[0]}</strong></td><td>${r[1]}</td><td><code>${r[2]}</code></td><td>${r[3]}</td><td>${badge(r[4])}</td></tr>`).join("");
+}
+function renderCompat() {
+  const c = document.getElementById("compat-cls").value;
+  document.querySelector("#compat-tbl tbody").innerHTML = COMPAT
+    .filter(r => !c || r[1] === c)
+    .map(r => `<tr><td><code>${r[0]}</code></td><td>${badge(r[1])}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join("");
+}
+function renderPlan() {
+  const p = document.getElementById("plan-phase").value;
+  document.querySelector("#plan-tbl tbody").innerHTML = PLAN
+    .filter(r => !p || r[1] === p)
+    .map(r => `<tr><td><strong>${r[0]}</strong></td><td>${badge(r[1])}</td><td>${r[2]}</td><td>${r[3]}</td><td><code>${r[4]}</code></td></tr>`).join("");
+}
+
+document.querySelector("#repro-tbl tbody").innerHTML = REPROS.map(r => `<tr><td><code>${r[0]}</code></td><td>${r[1]}</td><td>${badge(r[2])}</td><td>${badge(r[3] === "Yes" ? "Open" : "Fixed")}</td></tr>`).join("");
+document.querySelector("#exp-tbl tbody").innerHTML = EXPS.map(r => `<tr><td><strong>${r[0]}</strong></td><td><code>${r[1]}</code></td><td>${r[2]}</td><td>${badge(r[3])}</td></tr>`).join("");
+
+document.querySelectorAll(".tab").forEach(btn => btn.addEventListener("click", () => {
+  document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
+  document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+  btn.classList.add("active");
+  document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+}));
+["reach-q","reach-cat"].forEach(id => document.getElementById(id).addEventListener("input", renderReach));
+["stub-q","stub-grp","stub-st"].forEach(id => document.getElementById(id).addEventListener("input", renderStubs));
+document.getElementById("compat-cls").addEventListener("change", renderCompat);
+document.getElementById("plan-phase").addEventListener("change", renderPlan);
+renderReach(); renderStubs(); renderCompat(); renderPlan();
+</script>
+</body>
+</html>
