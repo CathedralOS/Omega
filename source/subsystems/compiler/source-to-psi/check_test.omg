@@ -5169,8 +5169,10 @@ machine check_nested_array_and_tag(
 {
     let nested: @[u8] = "machine start() -> i32 { let packet: Packet = Packet { header: 8, values: Vec { items: [150, 0 - 2, 0, 0], length: 2 }, depth: 0 - 64 }; packet.values.items[1] } data Packet { header:u64; values:Vec<i32,4>; depth:i32; } data Vec<Element,const Size:u64> { items:[Element;Size]; length:u64; }";
     require_true(compile_and_check_mono(nested, tokens, program, mono, ir, state) && state.ok);
+    let zeros: @[u8] = "machine start() -> i32 { let packet: Packet = Packet { header: 8, values: Vec { items: [0, 0, 0, 0], length: 2 }, depth: 0 - 64 }; packet.depth } data Packet { header:u64; values:Vec<i32,4>; depth:i32; } data Vec<Element,const Size:u64> { items:[Element;Size]; length:u64; }";
+    require_true(compile_and_check_mono(zeros, tokens, program, mono, ir, state) && state.ok);
     let repeat: @[u8] = "machine start() -> i32 { let packet: Packet = Packet { header: 8, values: Vec { items: [0; 4], length: 2 }, depth: 0 - 64 }; packet.depth } data Packet { header:u64; values:Vec<i32,4>; depth:i32; } data Vec<Element,const Size:u64> { items:[Element;Size]; length:u64; }";
-    require_true(compile_and_check_mono(repeat, tokens, program, mono, ir, state) && state.ok);
+    require_true(!compile_and_check_mono(repeat, tokens, program, mono, ir, state) && ir.err_diag == 186);
     let short: @[u8] = "machine start() -> i32 { let packet: Packet = Packet { header: 8, values: Vec { items: [150, 0 - 2, 0], length: 2 }, depth: 0 - 64 }; packet.depth } data Packet { header:u64; values:Vec<i32,4>; depth:i32; } data Vec<Element,const Size:u64> { items:[Element;Size]; length:u64; }";
     require_true(!compile_and_check_mono(short, tokens, program, mono, ir, state));
     let long: @[u8] = "machine start() -> i32 { let packet: Packet = Packet { header: 8, values: Vec { items: [150, 0 - 2, 0, 0, 0], length: 2 }, depth: 0 - 64 }; packet.depth } data Packet { header:u64; values:Vec<i32,4>; depth:i32; } data Vec<Element,const Size:u64> { items:[Element;Size]; length:u64; }";
@@ -5178,7 +5180,7 @@ machine check_nested_array_and_tag(
     let wrong_element: @[u8] = "machine start() -> i32 { let packet: Packet = Packet { header: 8, values: Vec { items: [150, false, 0, 0], length: 2 }, depth: 0 - 64 }; packet.depth } data Packet { header:u64; values:Vec<i32,4>; depth:i32; } data Vec<Element,const Size:u64> { items:[Element;Size]; length:u64; }";
     require_true(!compile_and_check_mono(wrong_element, tokens, program, mono, ir, state));
     let wrong_count: @[u8] = "machine start() -> i32 { let packet: Packet = Packet { header: 8, values: Vec { items: [0; 3], length: 2 }, depth: 0 - 64 }; packet.depth } data Packet { header:u64; values:Vec<i32,4>; depth:i32; } data Vec<Element,const Size:u64> { items:[Element;Size]; length:u64; }";
-    require_true(!compile_and_check_mono(wrong_count, tokens, program, mono, ir, state));
+    require_true(!compile_and_check_mono(wrong_count, tokens, program, mono, ir, state) && ir.err_diag == 186);
     let equal: @[u8] = "data PacketVerdict { case Invalid; case Sound; } data Main { verdict: PacketVerdict; count:u64; } machine start(root:@mutable Main) { let ready:bool = root.verdict == PacketVerdict::Sound && root.count == 13; transition ready { true -> check_fields(root), false -> check_fields(root) } machine check_fields(root:@mutable Main) {} }";
     require_true(compile_and_check_mono(equal, tokens, program, mono, ir, state) && state.ok);
     let different: @[u8] = "data PacketVerdict { case Invalid; case Sound; } data Main { verdict: PacketVerdict; count:u64; } machine start(root:@mutable Main) { let ready:bool = root.verdict != PacketVerdict::Sound && root.count == 13; transition ready { true -> check_fields(root), false -> check_fields(root) } machine check_fields(root:@mutable Main) {} }";
@@ -5189,7 +5191,7 @@ machine check_nested_array_and_tag(
     require_true(!compile_and_check_mono(explicit_move, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_RESTORE_MISSING);
     let taken_field: @[u8] = "data PacketVerdict { case Invalid; case Sound; } data Main { verdict: PacketVerdict; count:u64; } machine start(root:@mutable Main) { let taken: PacketVerdict = move root.verdict; let ready:bool = root.count == 13; transition ready { true -> check_fields(root), false -> check_fields(root) } machine check_fields(root:@mutable Main) {} }";
     require_true(!compile_and_check_mono(taken_field, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_RESTORE_MISSING);
-    let payload: @[u8] = "data PacketVerdict { case Invalid { data_value:u64; } case Sound; } data Main { verdict: PacketVerdict; count:u64; } machine start(root:@mutable Main) { let ready:bool = root.verdict == PacketVerdict::Sound && root.count == 13; transition ready { true -> check_fields(root), false -> check_fields(root) } machine check_fields(root:@mutable Main) {} }";
+    let payload: @[u8] = "data PacketVerdict { case Invalid(data_value:u64); case Sound; } data Main { verdict: PacketVerdict; count:u64; } machine start(root:@mutable Main) { let ready:bool = root.verdict == PacketVerdict::Sound && root.count == 13; transition ready { true -> check_fields(root), false -> check_fields(root) } machine check_fields(root:@mutable Main) {} }";
     // Missing equality is now refused before control can reach the later loan check.
     require_true(!compile_and_check_mono(payload, tokens, program, mono, ir, state) && ir.err_diag == 172);
     let payload_move: @[u8] = "data PacketVerdict { case Invalid(data_value:u64); case Sound; } data Main { verdict: PacketVerdict; count:u64; } machine start(root:@mutable Main) { let taken:PacketVerdict = root.verdict; let ready:bool = root.count == 13; transition ready { true -> check_fields(root), false -> check_fields(root) } machine check_fields(root:@mutable Main) {} }";
