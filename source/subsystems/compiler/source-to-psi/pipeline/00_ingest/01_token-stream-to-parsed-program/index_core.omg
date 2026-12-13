@@ -633,6 +633,58 @@ public machine is_access_ident_tok(
     cur < 4094 && tok_kind(ts, cur) == |lex|::TOK_IDENT && span_eq_lit(src, tok_start(ts, cur), ts.tokens[cur].len, @k_access[..])
 }
 
+// Keep only the pending closers. The enclosing body is implicit, so an
+// empty stack also identifies where nested machine declarations may start.
+public data BodyDelimiters {
+    expected: [u16; 4096];
+    count: u64;
+    braces: u64;
+}
+
+public machine accept_body_token(
+    delimiters: @mutable BodyDelimiters,
+    kind: u16
+) -> bool {
+    let depth: u64 = delimiters.count;
+    let closer: u16 = match kind {
+        |lex|::TOK_LBRACE -> |lex|::TOK_RBRACE,
+        |lex|::TOK_LPAREN -> |lex|::TOK_RPAREN,
+        |lex|::TOK_LBRACKET -> |lex|::TOK_RBRACKET,
+        _ -> 0
+    };
+    transition {
+        kind == |lex|::TOK_LBRACE && delimiters.braces >= 63 -> false,
+        closer != 0 && depth < |lex|::TOK_CAP -> {
+            // Reserve one of the 64 brace levels for the enclosing body.
+            match kind == |lex|::TOK_LBRACE && delimiters.braces < 63 {
+                true -> {
+                    delimiters.braces = delimiters.braces + 1;
+                },
+                _ -> {}
+            };
+            delimiters.expected[depth] = closer;
+            delimiters.count = depth + 1;
+            true
+        },
+        closer != 0 -> false,
+        kind == |lex|::TOK_RBRACE || kind == |lex|::TOK_RPAREN || kind == |lex|::TOK_RBRACKET ->
+            match depth > 0 && depth <= |lex|::TOK_CAP && delimiters.expected[depth - 1] == kind {
+                true -> {
+                    delimiters.count = depth - 1;
+                    match kind == |lex|::TOK_RBRACE && delimiters.braces > 0 {
+                        true -> {
+                            delimiters.braces = delimiters.braces - 1;
+                        },
+                        _ -> {}
+                    };
+                    true
+                },
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
 public machine skip_braced_body(
     ts: @|lex|::TokenStream,
     lbrace_idx: u64,
@@ -641,27 +693,28 @@ public machine skip_braced_body(
     requires lbrace_idx < |lex|::TOK_LAST
 {
     let b_start: u64 = tok_start(ts, lbrace_idx);
-    walk(ts, lbrace_idx + 1, 1, b_start, prog)
+    mutable delimiters: BodyDelimiters;
+    delimiters.count = 0;
+    delimiters.braces = 0;
+    walk(ts, lbrace_idx + 1, @mutable delimiters, b_start, prog)
 
     machine walk(
         ts: @|lex|::TokenStream,
         i: u64,
-        depth: u64,
+        delimiters: @mutable BodyDelimiters,
         b_start: u64,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
-        requires i <= |lex|::TOK_CAP, depth > 0
+        requires i <= |lex|::TOK_CAP
         terminates by |lex|::TOK_CAP - i
     {
         transition i <= ts.count && i < |lex|::TOK_CAP {
             true -> {
-                let k: u16 = ts.tokens[i].kind;
+                let kind: u16 = ts.tokens[i].kind;
                 transition {
-                    k == |lex|::TOK_LBRACE && depth < 64 -> walk(ts, i + 1, depth + 1, b_start, prog),
-                    k == |lex|::TOK_LBRACE -> fail_zero(prog, ts.tokens[i].start),
-                    k == |lex|::TOK_RBRACE && depth == 1 -> (i + 1),
-                    k == |lex|::TOK_RBRACE -> walk(ts, i + 1, depth - 1, b_start, prog),
-                    _ -> walk(ts, i + 1, depth, b_start, prog)
+                    kind == |lex|::TOK_RBRACE && delimiters.count == 0 -> i + 1,
+                    accept_body_token(delimiters, kind) -> walk(ts, i + 1, delimiters, b_start, prog),
+                    _ -> fail_zero(prog, ts.tokens[i].start)
                 }
             },
             _ -> fail_zero(prog, b_start)

@@ -1018,18 +1018,79 @@ machine index_wide_parameters(
             _ -> {}
         }
     }
-    machine write(
-        destination: @mutable [u8],
-        bytes: @[u8],
-        offset: u64
+}
+
+machine write(
+    destination: @mutable [u8],
+    bytes: @[u8],
+    offset: u64
+)
+    requires offset <= bytes.length
+    terminates by bytes.length - offset
+{
+    transition offset < bytes.length && offset < destination.length {
+        true -> {
+            destination[offset] = bytes[offset];
+            write(destination, bytes, offset + 1)
+        },
+        _ -> {}
+    }
+}
+
+machine index_body_delimiters(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(!|index|::scan_file("machine f() -> u32 { (10 + 3 }", tokens, program) && program.err_pos == 29);
+    require_true(!|index|::scan_file("machine f() { let x: u32 = (1]; }", tokens, program) && program.err_pos == 29);
+    require_true(!|index|::scan_file("machine f() { g([(1, 2])); }", tokens, program) && program.err_pos == 22);
+    require_true(!|index|::scan_file("machine f() { g([1)]; }", tokens, program) && program.err_pos == 18);
+    require_true(!|index|::scan_file("machine f() { g(] ); }", tokens, program) && program.err_pos == 16);
+    require_true(!|index|::scan_file("machine f() { ] }", tokens, program) && program.err_pos == 14);
+    require_true(|index|::scan_file("machine f() { g([1,2], (3 + 4)); }", tokens, program));
+    require_true(|index|::scan_file("machine f() { g(\"]}\", /* ] */ [1, 2]); }", tokens, program));
+    require_true(|index|::scan_file("machine f() { match true { true -> { g(1); }, _ -> {} } }", tokens, program));
+    require_true(|index|::scan_file(
+        "machine f() { g(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))); }",
+        tokens,
+        program
+    ));
+}
+
+machine index_delimiters_between_windows(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1023 calls consume 4092 body tokens. The next two open parentheses
+    // land at the end of the first window and both close in the second.
+    mutable source: [u8; 4119];
+    write(@mutable source[0..14], "machine f() { ", 0);
+    calls(@mutable source, 0);
+    write(@mutable source[4106..4119], "g((1 + 1)); }", 0);
+    require_true(|index|::scan_file(@source[..], tokens, program));
+    source[4115] = 93;
+    require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_pos == 4115);
+
+    machine calls(
+        source: @mutable [u8; 4119],
+        call_index: u64
     )
-        requires offset <= bytes.length
-        terminates by bytes.length - offset
+        requires call_index <= 1023
+        terminates by 1023 - call_index
     {
-        transition offset < bytes.length && offset < destination.length {
+        transition call_index < 1023 {
             true -> {
-                destination[offset] = bytes[offset];
-                write(destination, bytes, offset + 1)
+                let start: u64 = 14 + call_index * 4;
+                write(@mutable source[start..start + 4], "g();", 0);
+                calls(source, call_index + 1)
             },
             _ -> {}
         }
