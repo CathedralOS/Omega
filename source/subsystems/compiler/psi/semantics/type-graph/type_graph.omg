@@ -1,6 +1,6 @@
 // 1:1 Omega port of `storage/type_graph.rs`:
 // - `validate_sorted_unique_ids` & `find_row` (dense O(1) fast path + binary search)
-// - `validate_acyclic` (iterative 3-color explicit-stack DFS over CSR owned-child edges)
+// - `validate_acyclic` (declaration-order traversal over owned-child rows)
 // - `storage_reachable_from` (owned-storage reachability bitmask)
 // - `storage_dependents` (reverse owned-storage reachability bitmask)
 
@@ -10,6 +10,7 @@ public const GRAPH_OK: u32 = 0u32;
 public const GRAPH_ERR_DUPLICATE: u32 = 1u32;
 public const GRAPH_ERR_MISSING: u32 = 2u32;
 public const GRAPH_ERR_CYCLE: u32 = 3u32;
+public const GRAPH_ERR_INVALID_SPAN: u32 = 4u32;
 
 public data GraphCheckResult [copy] {
     status: u32;
@@ -153,754 +154,110 @@ public machine find_row(
     }
 }
 
-/// 1:1 port of `StorageTypeGraph::validate_acyclic` using an explicit DFS stack
-/// with Enter/Finish markers over CSR owned-child edges (`child_offsets`, `child_ids`).
-/// Preserves exact declaration-order DFS cycle / missing-type diagnostics.
+const UNSEEN: u8 = 0u8;
+const ACTIVE: u8 = 1u8;
+const COMPLETE: u8 = 2u8;
+
+data TypeVisit [copy] {
+    parent: u64;
+    next_child: u64;
+    state: u8;
+}
+
+/// Check owned children in declaration order. Each active row keeps its
+/// next edge and a one-based parent handle. A root has no parent.
 public machine validate_acyclic(
     row_ids: @[u64],
     num_types: u64,
     child_offsets: @[u64],
     child_ids: @[u64]
 ) -> GraphCheckResult
-    requires num_types <= MAX_TYPES && num_types <= row_ids.length && num_types + 1u64 <= child_offsets.length && child_ids.length <= 256u64
+    requires num_types <= MAX_TYPES
+        && num_types <= row_ids.length
+        && num_types < child_offsets.length
+        && child_ids.length <= 18446744073709551615u64 - num_types
 {
-    // visit state: 0 = Unseen, 1 = Active, 2 = Complete.
-    mutable visits: [u32; 64] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
-    ];
-    // Explicit stack of up to 256 entries: `stack_is_finish[i]` distinguishes
-    // Finish(row) from Enter(type_id).
-    mutable stack_val: [u64; 256] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable stack_fin: [bool; 256] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-    ];
-    walk_roots(row_ids, num_types, child_offsets, child_ids, @mutable visits[..], @mutable stack_val[..], @mutable stack_fin[..], 0u64)
-
-    // Push children in reverse order so the LIFO stack pops them in declaration order.
-    machine push_children_rev(
-        child_ids: @[u64],
-        start: u64,
-        rem: u64,
-        stack_val: @mutable [u64],
-        stack_fin: @mutable [bool],
-        sp: u64
-    ) -> u64
-        requires child_ids.length <= 256u64
-            && start <= rem
-            && rem <= child_ids.length
-            && stack_val.length == 256u64
-            && stack_fin.length == 256u64
-            && sp <= 256u64
-        ensures result <= 256u64
-        terminates by rem - start
-    {
-        transition rem > start {
-            true -> {
-                let idx: u64 = rem - 1u64;
-                match sp < 256u64 {
-                    true -> {
-                        stack_val[sp] = child_ids[idx];
-                        stack_fin[sp] = false;
-                        push_children_rev(child_ids, start, idx, stack_val, stack_fin, sp + 1u64)
-                    },
-                    _ -> sp
-                }
-            },
-            _ -> sp
-        }
-    }
-
-    machine dfs(
-        row_ids: @[u64],
-        num_types: u64,
-        child_offsets: @[u64],
-        child_ids: @[u64],
-        visits: @mutable [u32],
-        stack_val: @mutable [u64],
-        stack_fin: @mutable [bool],
-        sp: u64,
-        unseen: u64
-    ) -> GraphCheckResult
-        requires num_types <= MAX_TYPES
-            && num_types <= row_ids.length
-            && num_types + 1u64 <= child_offsets.length
-            && child_ids.length <= 256u64
-            && visits.length == MAX_TYPES
-            && stack_val.length == 256u64
-            && stack_fin.length == 256u64
-            && sp <= 256u64
-            && unseen <= MAX_TYPES
-        terminates by 257u64 * unseen + sp
-    {
-        transition sp > 0u64 {
-            true -> {
-                let top: u64 = sp - 1u64;
-                let val: u64 = stack_val[top];
-                let fin: bool = stack_fin[top];
-                match fin {
-                    true -> {
-                        match val < MAX_TYPES {
-                            true -> {
-                                visits[val] = 2u32;
-                            },
-                            _ -> {
-                            }
-                        };
-                        dfs(row_ids, num_types, child_offsets, child_ids, visits, stack_val, stack_fin, top, unseen)
-                    },
-                    _ -> {
-                        let r: u64 = find_row(row_ids, num_types, val);
-                        match r < num_types && r < MAX_TYPES {
-                            false -> GraphCheckResult { status: GRAPH_ERR_MISSING, offending_id: val },
-                            _ -> {
-                                let vst: u32 = visits[r];
-                                match vst == 2u32 {
-                                    true -> dfs(row_ids, num_types, child_offsets, child_ids, visits, stack_val, stack_fin, top, unseen),
-                                    _ ->
-                                        match vst == 1u32 {
-                                            true -> GraphCheckResult { status: GRAPH_ERR_CYCLE, offending_id: row_ids[r] },
-                                            _ ->
-                                                match unseen > 0u64 {
-                                                    false -> GraphCheckResult { status: GRAPH_OK, offending_id: 0u64 },
-                                                    true -> {
-                                                        let next_u: u64 = unseen - 1u64;
-                                                        visits[r] = 1u32;
-                                                        stack_val[top] = r;
-                                                        stack_fin[top] = true;
-                                                        let cstart: u64 = child_offsets[r];
-                                                        let cend: u64 = child_offsets[r + 1u64];
-                                                        let next_sp: u64 = match cstart <= cend && cend <= child_ids.length {
-                                                            true -> push_children_rev(child_ids, cstart, cend, stack_val, stack_fin, top + 1u64),
-                                                            _ -> top + 1u64
-                                                        };
-                                                        match 257u64 * next_u + next_sp < 257u64 * unseen + sp {
-                                                            true ->
-                                                                dfs(row_ids, num_types, child_offsets, child_ids, visits, stack_val, stack_fin, next_sp, next_u),
-                                                            false -> GraphCheckResult { status: GRAPH_OK, offending_id: 0u64 }
-                                                        }
-                                                    }
-                                                }
-                                        }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            _ -> GraphCheckResult { status: GRAPH_OK, offending_id: 0u64 }
-        }
-    }
+    mutable visits: [TypeVisit; 64] = zero_value::<[TypeVisit; 64]>();
+    walk_roots(row_ids, num_types, child_offsets, child_ids, @mutable visits[..], 0u64)
 
     machine walk_roots(
         row_ids: @[u64],
         num_types: u64,
-        child_offsets: @[u64],
-        child_ids: @[u64],
-        visits: @mutable [u32],
-        stack_val: @mutable [u64],
-        stack_fin: @mutable [bool],
-        root_row: u64
+        offsets: @[u64],
+        children: @[u64],
+        visits: @mutable [TypeVisit],
+        root: u64
     ) -> GraphCheckResult
         requires num_types <= MAX_TYPES
             && num_types <= row_ids.length
-            && num_types + 1u64 <= child_offsets.length
-            && child_ids.length <= 256u64
-            && visits.length == MAX_TYPES
-            && stack_val.length == 256u64
-            && stack_fin.length == 256u64
-            && root_row <= num_types
-        terminates by num_types - root_row
+            && num_types < offsets.length
+            && num_types <= visits.length
+            && root <= num_types
+            && children.length <= 18446744073709551615u64 - num_types
+        terminates by num_types - root
     {
-        transition root_row < num_types {
-            true ->
-                match visits[root_row] == 2u32 {
-                    true -> walk_roots(row_ids, num_types, child_offsets, child_ids, visits, stack_val, stack_fin, root_row + 1u64),
+        transition {
+            root == num_types -> GraphCheckResult { .. },
+            visits[root].state == COMPLETE -> walk_roots(row_ids, num_types, offsets, children, visits, root + 1u64),
+            _ -> {
+                visits[root] = TypeVisit { next_child: offsets[root], state: ACTIVE, .. };
+                // Each step consumes an edge or finishes a declaration.
+                let checked: GraphCheckResult = walk(row_ids, num_types, offsets, children, visits, root + 1u64, children.length + num_types);
+                transition checked.status == GRAPH_OK {
+                    true -> walk_roots(row_ids, num_types, offsets, children, visits, root + 1u64),
+                    false -> checked
+                }
+            }
+        }
+    }
+
+    machine walk(
+        row_ids: @[u64],
+        num_types: u64,
+        offsets: @[u64],
+        children: @[u64],
+        visits: @mutable [TypeVisit],
+        handle: u64,
+        remaining: u64
+    ) -> GraphCheckResult
+        requires num_types <= MAX_TYPES && num_types <= row_ids.length && num_types < offsets.length && num_types <= visits.length
+        terminates by remaining
+    {
+        transition {
+            handle == 0u64 -> GraphCheckResult { .. },
+            handle > num_types || remaining == 0u64 -> GraphCheckResult { status: GRAPH_ERR_INVALID_SPAN, .. },
+            _ -> {
+                let row: u64 = handle - 1u64;
+                let cursor: u64 = visits[row].next_child;
+                let end: u64 = offsets[handle];
+                transition {
+                    end > children.length -> GraphCheckResult { status: GRAPH_ERR_INVALID_SPAN, offending_id: row_ids[row] },
+                    cursor == end -> {
+                        let parent: u64 = visits[row].parent;
+                        visits[row].state = COMPLETE;
+                        walk(row_ids, num_types, offsets, children, visits, parent, remaining - 1u64)
+                    },
+                    cursor >= end || cursor >= children.length -> GraphCheckResult { status: GRAPH_ERR_INVALID_SPAN, offending_id: row_ids[row] },
                     _ -> {
-                        stack_val[0u64] = row_ids[root_row];
-                        stack_fin[0u64] = false;
-                        let res: GraphCheckResult = dfs(row_ids, num_types, child_offsets, child_ids, visits, stack_val, stack_fin, 1u64, MAX_TYPES);
-                        match res.status != GRAPH_OK {
-                            true -> res,
-                            _ -> walk_roots(row_ids, num_types, child_offsets, child_ids, visits, stack_val, stack_fin, root_row + 1u64)
+                        let child: u64 = children[cursor];
+                        let child_row: u64 = find_row(row_ids, num_types, child);
+                        visits[row].next_child = cursor + 1u64;
+                        transition {
+                            child_row >= num_types -> GraphCheckResult { status: GRAPH_ERR_MISSING, offending_id: child },
+                            visits[child_row].state == ACTIVE -> GraphCheckResult { status: GRAPH_ERR_CYCLE, offending_id: child },
+                            visits[child_row].state == UNSEEN -> {
+                                visits[child_row] = TypeVisit {
+                                    parent: handle,
+                                    next_child: offsets[child_row],
+                                    state: ACTIVE
+                                };
+                                walk(row_ids, num_types, offsets, children, visits, child_row + 1u64, remaining - 1u64)
+                            },
+                            _ -> walk(row_ids, num_types, offsets, children, visits, handle, remaining - 1u64)
                         }
                     }
-                },
-            _ -> GraphCheckResult { status: GRAPH_OK, offending_id: 0u64 }
+                }
+            }
         }
     }
 }

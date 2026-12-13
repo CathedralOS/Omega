@@ -2,8 +2,8 @@
 //!
 //! Artifact and native validators share this graph so records, case payloads and
 //! arrays have one containment rule. Sparse semantic identities are mapped onto
-//! sorted declaration rows; traversal state is sized to the catalog, not its
-//! largest identity. Explicit work stacks keep artifact depth off the Rust stack.
+//! sorted declaration rows. Iterative traversal keeps artifact depth off the
+//! Rust stack and sizes cycle detection to the number of declarations.
 
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{StructuralTypeDeclaration, StructuralTypeShape};
@@ -30,11 +30,11 @@ impl<'types> StorageTypeGraph<'types> {
             rows.sort_unstable_by_key(|declaration| declaration.id);
         }
         let mut dense = true;
-        for (idx, row) in rows.iter().enumerate() {
-            if idx > 0 && rows[idx - 1].id == row.id {
+        for (position, row) in rows.iter().enumerate() {
+            if position > 0 && rows[position - 1].id == row.id {
                 return Err(StorageGraphError::DuplicateType(row.id));
             }
-            if row.id.get() != (idx as u64) + 1 {
+            if row.id.get() != (position as u64) + 1 {
                 dense = false;
             }
         }
@@ -136,46 +136,47 @@ impl<'types> StorageTypeGraph<'types> {
 
     /// Rejects missing by-value children and cycles, including zero-length arrays.
     pub fn validate_acyclic(&self) -> Result<(), StorageGraphError> {
-        #[derive(Clone, Copy, PartialEq, Eq)]
+        #[derive(Clone, Copy)]
         enum Visit {
             Unseen,
-            Active,
+            Active {
+                parent: usize,
+                children: OwnedChildCursor,
+            },
             Complete,
         }
-        #[derive(Clone, Copy)]
-        enum Pending {
-            Enter(StructuralTypeId),
-            Finish(usize),
-        }
+
+        // Suspend each parent at its next field. Even a record with many
+        // repeated children needs only one entry in the declaration table.
         let mut visits = vec![Visit::Unseen; self.rows.len()];
-        let mut pending = Vec::with_capacity(self.rows.len());
-        for root_row in 0..self.rows.len() {
-            if visits[root_row] == Visit::Complete {
+        for root in 0..self.rows.len() {
+            if matches!(visits[root], Visit::Complete) {
                 continue;
             }
-            pending.push(Pending::Enter(self.rows[root_row].id));
-            while let Some(item) = pending.pop() {
-                match item {
-                    Pending::Finish(row) => {
-                        visits[row] = Visit::Complete;
-                    }
-                    Pending::Enter(identity) => {
-                        let row = self.row(identity)?;
-                        match visits[row] {
-                            Visit::Complete => continue,
-                            Visit::Active => {
-                                return Err(StorageGraphError::Cycle(self.rows[row].id));
-                            }
-                            Visit::Unseen => visits[row] = Visit::Active,
-                        }
-                        pending.push(Pending::Finish(row));
-                        let children_start = pending.len();
-                        for_each_owned_child(&self.rows[row].shape, |child| {
-                            pending.push(Pending::Enter(child));
-                            Ok(())
-                        })?;
-                        // Preserve declaration-order depth-first diagnostics with a LIFO work stack.
-                        pending[children_start..].reverse();
+            // Completing the root resumes at its own completed row and
+            // ends the walk without reserving a sentinel row.
+            let mut row = root;
+            visits[root] = Visit::Active {
+                parent: root,
+                children: OwnedChildCursor::default(),
+            };
+            while let Visit::Active { parent, children } = &mut visits[row] {
+                let Some(child) = children.next(&self.rows[row].shape) else {
+                    let finished = row;
+                    row = *parent;
+                    visits[finished] = Visit::Complete;
+                    continue;
+                };
+                let child_row = self.row(child)?;
+                match visits[child_row] {
+                    Visit::Complete => continue,
+                    Visit::Active { .. } => return Err(StorageGraphError::Cycle(child)),
+                    Visit::Unseen => {
+                        visits[child_row] = Visit::Active {
+                            parent: row,
+                            children: OwnedChildCursor::default(),
+                        };
+                        row = child_row;
                     }
                 }
             }
@@ -213,51 +214,62 @@ impl StorageReachability<'_, '_> {
     }
 }
 
+/// Group zero holds direct fields. Later groups are case payloads in
+/// declaration order. References and element views have no owned children.
+#[derive(Clone, Copy, Default)]
+struct OwnedChildCursor {
+    group: usize,
+    field: usize,
+}
+
+impl OwnedChildCursor {
+    fn next(&mut self, shape: &StructuralTypeShape) -> Option<StructuralTypeId> {
+        match shape {
+            StructuralTypeShape::FixedArray { element, .. } => {
+                if self.field != 0 {
+                    return None;
+                }
+                self.field = 1;
+                return Some(*element);
+            }
+            StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. } => {}
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::TypeParameter
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::ElementView { .. } => return None,
+        }
+        loop {
+            let fields = if self.group == 0 {
+                shape.direct_fields().unwrap_or_default()
+            } else {
+                &shape.cases().get(self.group - 1)?.fields
+            };
+            while let Some(field) = fields.get(self.field) {
+                self.field += 1;
+                if let Some(child) = field.field_type.as_structural() {
+                    return Some(child);
+                }
+            }
+            self.group += 1;
+            self.field = 0;
+        }
+    }
+}
+
 fn for_each_owned_child(
     shape: &StructuralTypeShape,
     mut visit: impl FnMut(StructuralTypeId) -> Result<(), StorageGraphError>,
 ) -> Result<(), StorageGraphError> {
-    let mut fields =
-        |fields: &[terminal_psi::StructuralFieldDeclaration]| -> Result<(), StorageGraphError> {
-            for field in fields {
-                if let Some(child) = field.field_type.as_structural() {
-                    visit(child)?;
-                }
-            }
-            Ok(())
-        };
-    match shape {
-        StructuralTypeShape::Record {
-            fields: members, ..
-        } => fields(members)?,
-        StructuralTypeShape::Sum { cases } => {
-            for case in cases {
-                fields(&case.fields)?;
-            }
-        }
-        StructuralTypeShape::Mixed {
-            fields: members,
-            cases,
-        }
-        | StructuralTypeShape::TargetSum {
-            fields: members,
-            cases,
-            ..
-        } => {
-            fields(members)?;
-            for case in cases {
-                fields(&case.fields)?;
-            }
-        }
-        StructuralTypeShape::FixedArray { element, .. } => visit(*element)?,
-        StructuralTypeShape::Opaque
-        | StructuralTypeShape::BorrowingOpaque { .. }
-        | StructuralTypeShape::TypeParameter
-        | StructuralTypeShape::PrimitiveScalar(_)
-        | StructuralTypeShape::AtomicCell(_)
-        | StructuralTypeShape::ByteSequence(_)
-        | StructuralTypeShape::Reference { .. }
-        | StructuralTypeShape::ElementView { .. } => {}
+    let mut children = OwnedChildCursor::default();
+    while let Some(child) = children.next(shape) {
+        visit(child)?;
     }
     Ok(())
 }
@@ -340,22 +352,23 @@ mod tests {
         assert_eq!(graph.storage_reachable_from([id(1)]), Ok(vec![id(1)]));
     }
 
-    #[test]
-    fn records_and_case_payloads_share_the_owned_storage_rule() {
-        use semantic_vocabulary::{StructuralCaseId, StructuralFieldId};
-        use terminal_psi::{
-            BindingRelevance, StructuralAccess, StructuralCaseDeclaration,
-            StructuralFieldDeclaration, StructuralFieldType, StructuralRecordStorage,
-        };
-        let field = |child| StructuralFieldDeclaration {
+    fn owned_field(ordinal: u32, child: u64) -> terminal_psi::StructuralFieldDeclaration {
+        terminal_psi::StructuralFieldDeclaration {
             declaration_identity: Default::default(),
             inline_carrier: None,
-            id: StructuralFieldId::new(1).unwrap(),
-            identity: TerminalIdentityIndex(1),
-            relevance: BindingRelevance::Relevant,
-            field_type: StructuralFieldType::Structural(id(child)),
+            id: semantic_vocabulary::StructuralFieldId::new(u64::from(ordinal)).unwrap(),
+            identity: TerminalIdentityIndex(ordinal),
+            relevance: terminal_psi::BindingRelevance::Relevant,
+            field_type: terminal_psi::StructuralFieldType::Structural(id(child)),
             storage: None,
-        };
+        }
+    }
+
+    #[test]
+    fn records_and_case_payloads_share_the_owned_storage_rule() {
+        use semantic_vocabulary::StructuralCaseId;
+        use terminal_psi::{StructuralAccess, StructuralCaseDeclaration, StructuralRecordStorage};
+        let field = |child| owned_field(1, child);
         let case = |child| StructuralCaseDeclaration {
             declaration_identity: Default::default(),
             id: StructuralCaseId::new(1).unwrap(),
@@ -423,7 +436,42 @@ mod tests {
     }
 
     #[test]
-    fn deep_graphs_use_an_explicit_stack_and_cycles_still_reject() {
+    fn first_field_of_a_wide_record_controls_the_diagnostic() {
+        let check = |first, second| {
+            let fields = (1..=256)
+                .map(|ordinal| {
+                    owned_field(
+                        ordinal,
+                        match ordinal {
+                            1 => first,
+                            2 => second,
+                            _ => 20,
+                        },
+                    )
+                })
+                .collect();
+            let rows = [
+                declaration(
+                    10,
+                    StructuralTypeShape::Record {
+                        fields,
+                        storage: terminal_psi::StructuralRecordStorage::Packed,
+                    },
+                ),
+                declaration(
+                    20,
+                    StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+                ),
+            ];
+            StorageTypeGraph::new(&rows).unwrap().validate_acyclic()
+        };
+        assert_eq!(check(20, 20), Ok(()));
+        assert_eq!(check(10, 20), Err(StorageGraphError::Cycle(id(10))));
+        assert_eq!(check(999, 10), Err(StorageGraphError::MissingType(id(999))));
+    }
+
+    #[test]
+    fn deep_graphs_and_zero_length_cycles_are_checked_iteratively() {
         let mut rows: Vec<_> = (1..4096).map(|raw| array(raw, raw + 1)).collect();
         rows.push(declaration(
             4096,
