@@ -9,6 +9,10 @@ measures without termination escapes.
 */
 
 public const MAX_MACHINES: u64 = 16;
+public const SUMMARY_INLINE_LIMIT: u64 = 16;
+public const MAX_SUMMARIES: u64 = 32;
+public const SUMMARY_SLOT_COUNT: u64 = 64;
+const SUMMARY_EMPTY_SLOT: u64 = 18446744073709551615u64;
 public const MAX_VALUES: u64 = 32;
 public const MAX_FORMALS: u64 = 8;
 public const MAX_RESULTS: u64 = 8;
@@ -101,7 +105,9 @@ public data SummaryEntry [copy] {
 
 public data ReturnSources [copy] {
     summary_count: u64;
-    summaries: [SummaryEntry; 16];
+    using_open_slots: bool;
+    summaries: [SummaryEntry; 32];
+    slots: [u64; 64];
 }
 
 public data BodyCatalog [copy] {
@@ -266,8 +272,7 @@ public machine project_storage(
                 dst[bl + i] = suffix[i];
                 append_path(dst, bl, suffix, sl, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -382,8 +387,7 @@ machine insert_sorted_u64_8(
                 arr[j] = arr[j - 1];
                 shift_right(arr, j - 1, stop)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -396,8 +400,7 @@ public machine normalize_body(
     body.def_count = dc;
     match dc > 1 && !defs_sorted(@body.definitions, dc) {
         true -> sort_defs(@mutable body.definitions, dc, 1),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine defs_sorted(
@@ -444,8 +447,7 @@ public machine normalize_body(
                 shift(defs, i, key);
                 sort_defs(defs, n, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
 
         machine shift(
@@ -515,43 +517,140 @@ machine find_def_slot(
     }
 }
 
-machine find_summary_slot(
+machine return_summary_hash(
+    machine_id: u64
+) -> u64 {
+    let step_one: u64 = machine_id ^ (machine_id >> 30u64);
+    let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
+    step_two ^ (step_two >> 31u64)
+}
+
+machine summary_clear_slots_step(
+    sources: @mutable ReturnSources,
+    slot_index: u64
+)
+    requires slot_index <= SUMMARY_SLOT_COUNT
+    terminates by SUMMARY_SLOT_COUNT - slot_index
+{
+    transition slot_index == SUMMARY_SLOT_COUNT {
+        true -> {},
+        false -> {
+            sources.slots[slot_index] = SUMMARY_EMPTY_SLOT;
+            summary_clear_slots_step(sources, slot_index + 1u64)
+        }
+    }
+}
+
+machine summary_place_slot_step(
+    sources: @mutable ReturnSources,
+    probe_step: u64,
+    slot_index: u64,
+    row_position: u64
+)
+    requires slot_index < SUMMARY_SLOT_COUNT
+    requires probe_step <= SUMMARY_SLOT_COUNT
+    terminates by SUMMARY_SLOT_COUNT - probe_step
+{
+    transition probe_step == SUMMARY_SLOT_COUNT {
+        true -> {},
+        false ->
+            match sources.slots[slot_index] == SUMMARY_EMPTY_SLOT {
+                true -> {
+                    sources.slots[slot_index] = row_position;
+                },
+                false -> {
+                    let next_slot: u64 = (slot_index + 1u64) & 63u64;
+                    summary_place_slot_step(sources, probe_step + 1u64, next_slot, row_position)
+                }
+            }
+    }
+}
+
+machine summary_rebuild_slots_step(
+    sources: @mutable ReturnSources,
+    row_position: u64,
+    row_count: u64
+)
+    requires row_count <= MAX_SUMMARIES
+    requires row_position <= row_count
+    terminates by row_count - row_position
+{
+    transition row_position == row_count {
+        true -> {},
+        false -> {
+            let start_slot: u64 = return_summary_hash(sources.summaries[row_position].machine_id) & 63u64;
+            summary_place_slot_step(sources, 0u64, start_slot, row_position);
+            summary_rebuild_slots_step(sources, row_position + 1u64, row_count)
+        }
+    }
+}
+
+machine summary_find_linear_step(
+    sources: @ReturnSources,
+    row_position: u64,
+    row_count: u64,
+    machine_id: u64
+) -> u64
+    requires row_count <= MAX_SUMMARIES
+    requires row_position <= row_count
+    ensures result <= MAX_SUMMARIES
+    terminates by row_count - row_position
+{
+    transition row_position == row_count {
+        true -> MAX_SUMMARIES,
+        false ->
+            match sources.summaries[row_position].machine_id == machine_id {
+                true -> row_position,
+                false -> summary_find_linear_step(sources, row_position + 1u64, row_count, machine_id)
+            }
+    }
+}
+
+machine summary_find_open_step(
+    sources: @ReturnSources,
+    probe_step: u64,
+    slot_index: u64,
+    row_count: u64,
+    machine_id: u64
+) -> u64
+    requires row_count <= MAX_SUMMARIES
+    requires slot_index < SUMMARY_SLOT_COUNT
+    requires probe_step <= SUMMARY_SLOT_COUNT
+    ensures result <= MAX_SUMMARIES
+    terminates by SUMMARY_SLOT_COUNT - probe_step
+{
+    transition probe_step == SUMMARY_SLOT_COUNT {
+        true -> MAX_SUMMARIES,
+        false -> {
+            let candidate_row: u64 = sources.slots[slot_index];
+            match candidate_row == SUMMARY_EMPTY_SLOT {
+                true -> MAX_SUMMARIES,
+                false ->
+                    match candidate_row < row_count && sources.summaries[candidate_row].machine_id == machine_id {
+                        true -> candidate_row,
+                        false -> {
+                            let next_slot: u64 = (slot_index + 1u64) & 63u64;
+                            summary_find_open_step(sources, probe_step + 1u64, next_slot, row_count, machine_id)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine find_summary_slot(
     sources: @ReturnSources,
     machine_id: u64
 ) -> u64
-    ensures result <= MAX_MACHINES
+    ensures result <= MAX_SUMMARIES
 {
-    let sc: u64 = clamp_u64(sources.summary_count, MAX_MACHINES);
-    let pos: u64 = pp(sources, 0, sc, machine_id);
-    match pos < sc && sources.summaries[pos].machine_id == machine_id {
-        true -> pos,
-        _ -> MAX_MACHINES
-    }
-
-    machine pp(
-        sources: @ReturnSources,
-        lo: u64,
-        hi: u64,
-        target: u64
-    ) -> u64
-        requires hi <= MAX_MACHINES, lo <= hi
-        ensures result <= hi
-        terminates by hi - lo
-    {
-        transition lo < hi {
-            true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
-                match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
-                    true ->
-                        match sources.summaries[mid].machine_id < target {
-                            true -> pp(sources, mid + 1, hi, target),
-                            _ -> pp(sources, lo, mid, target)
-                        },
-                    _ -> lo
-                }
-            },
-            _ -> lo
-        }
+    let sc: u64 = clamp_u64(sources.summary_count, MAX_SUMMARIES);
+    match sources.using_open_slots {
+        true -> {
+            let start_slot: u64 = return_summary_hash(machine_id) & 63u64;
+            summary_find_open_step(sources, 0u64, start_slot, sc, machine_id)
+        },
+        false -> summary_find_linear_step(sources, 0u64, sc, machine_id)
     }
 }
 
@@ -616,8 +715,7 @@ public machine substitute_summary(
                 };
                 sub_params(summary, pc, call, call_sc, i + 1, out)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -658,8 +756,7 @@ public machine substitute_summary(
                 };
                 sub_storage(summary, sc, call, call_st, i + 1, out)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -690,8 +787,7 @@ machine trace_local_value(
                 stack[t] = v;
                 $top = t + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -717,8 +813,7 @@ machine trace_local_value(
                 };
                 push_incoming(def, ic, i + 1, stack, top, out)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -737,8 +832,7 @@ machine trace_local_value(
                 push_stack(stack, top, act.values[i]);
                 push_actuals(act, vc, i + 1, stack, top)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -766,8 +860,7 @@ machine trace_local_value(
                 };
                 push_sources(act, sc, i + 1, out)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -808,8 +901,7 @@ machine trace_local_value(
                                                 out.opaque = true;
                                                 out.exact = false;
                                             },
-                                            _ -> {
-                                            }
+                                            _ -> {}
                                         }
                                     },
                                     def.kind == DEF_FORWARD -> push_stack(stack, @mutable top, def.arg0),
@@ -824,15 +916,14 @@ machine trace_local_value(
                                             true -> {
                                                 out.exact = false;
                                             },
-                                            _ -> {
-                                            }
+                                            _ -> {}
                                         };
                                         push_incoming(@def, ic, 0, stack, @mutable top, out);
                                     },
                                     def.kind == DEF_CALL -> {
                                         let sslot: u64 = find_summary_slot(sources, def.call.callee_id);
                                         mutable empty_sum: ReturnInputs;
-                                        let act: ReturnedActuals = match sslot < MAX_MACHINES {
+                                        let act: ReturnedActuals = match sslot < MAX_SUMMARIES {
                                             true -> substitute_summary(true, @sources.summaries[sslot].inputs, @def.call),
                                             _ -> substitute_summary(false, @empty_sum, @def.call)
                                         };
@@ -867,8 +958,7 @@ machine trace_local_value(
                         }
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -933,8 +1023,7 @@ machine compute_body_inputs(
                 };
                 merge_sources(origin, sc, i + 1, out)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -962,8 +1051,7 @@ machine compute_body_inputs(
                 };
                 merge_params(body, fc, origin, pc, i + 1, out)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -990,98 +1078,55 @@ machine compute_body_inputs(
                 merge_params(body, fc, @origin, pc, 0, out);
                 walk_results(body, sources, rc, i + 1, out)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
 
-// Upserts `(machine_id, summary)` into `sources.summaries` keeping sorted order,
-// using O(1) ascending-tail push fast path. Returns true iff the summary changed.
-machine upsert_summary(
+// Upserts `(machine_id, summary)` into `sources` using an inline-16-to-open-addressed
+// slot index (matching `ReturnSources::upsert_summary`). Returns true iff changed.
+public machine upsert_summary(
     sources: @mutable ReturnSources,
     machine_id: u64,
     summary: ReturnInputs
 ) -> bool {
-    let sc: u64 = clamp_u64(sources.summary_count, MAX_MACHINES);
+    let sc: u64 = clamp_u64(sources.summary_count, MAX_SUMMARIES);
     sources.summary_count = sc;
-    transition sc == 0 || sources.summaries[sc - 1].machine_id < machine_id {
+    let existing_slot: u64 = find_summary_slot(sources, machine_id);
+    match existing_slot < sc {
         true ->
-            match sc < MAX_MACHINES {
-                true -> {
-                    sources.summaries[sc] = SummaryEntry { machine_id: machine_id, inputs: summary };
-                    sources.summary_count = sc + 1;
+            match return_inputs_eq(@sources.summaries[existing_slot].inputs, @summary) {
+                true -> false,
+                false -> {
+                    sources.summaries[existing_slot].inputs = summary;
                     true
-                },
-                _ -> false
-            },
-        _ -> {
-            let pos: u64 = pp(sources, 0, sc, machine_id);
-            match pos < sc && sources.summaries[pos].machine_id == machine_id {
-                true ->
-                    match return_inputs_eq(@sources.summaries[pos].inputs, @summary) {
-                        true -> false,
-                        _ -> {
-                            sources.summaries[pos].inputs = summary;
-                            true
-                        }
-                    },
-                _ ->
-                    match sc < MAX_MACHINES {
-                        true -> {
-                            shift_right(@mutable sources.summaries, sc, pos);
-                            sources.summaries[pos] = SummaryEntry { machine_id: machine_id, inputs: summary };
-                            sources.summary_count = sc + 1;
-                            true
-                        },
-                        _ -> false
-                    }
-            }
-        }
-    }
-
-    machine pp(
-        sources: @ReturnSources,
-        lo: u64,
-        hi: u64,
-        target: u64
-    ) -> u64
-        requires hi <= MAX_MACHINES, lo <= hi
-        ensures result <= hi
-        terminates by hi - lo
-    {
-        transition lo < hi {
-            true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
-                match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
-                    true ->
-                        match sources.summaries[mid].machine_id < target {
-                            true -> pp(sources, mid + 1, hi, target),
-                            _ -> pp(sources, lo, mid, target)
-                        },
-                    _ -> lo
                 }
             },
-            _ -> lo
-        }
-    }
-
-    machine shift_right(
-        arr: @mutable [SummaryEntry; 16],
-        j: u64,
-        stop: u64
-    )
-        requires j < MAX_MACHINES, stop <= j
-        terminates by j - stop
-    {
-        transition j > stop {
-            true -> {
-                arr[j] = arr[j - 1];
-                shift_right(arr, j - 1, stop)
-            },
-            _ -> {
+        false ->
+            match sc < MAX_SUMMARIES {
+                false -> false,
+                true -> {
+                    sources.summaries[sc] = SummaryEntry { machine_id: machine_id, inputs: summary };
+                    let next_count: u64 = sc + 1u64;
+                    sources.summary_count = next_count;
+                    match sources.using_open_slots {
+                        true -> {
+                            let start_slot: u64 = return_summary_hash(machine_id) & 63u64;
+                            summary_place_slot_step(sources, 0u64, start_slot, sc);
+                        },
+                        false ->
+                            match next_count > SUMMARY_INLINE_LIMIT {
+                                true -> {
+                                    summary_clear_slots_step(sources, 0u64);
+                                    summary_rebuild_slots_step(sources, 0u64, next_count);
+                                    sources.using_open_slots = true;
+                                },
+                                false -> {}
+                            }
+                    };
+                    true
+                }
             }
-        }
     }
 }
 
@@ -1093,14 +1138,13 @@ public machine resolve_returned_actuals(
     call: @AddressCall
 ) -> ReturnedActuals {
     let callee_id: u64 = call.callee_id;
-    match find_summary_slot(sources, callee_id) >= MAX_MACHINES {
+    match find_summary_slot(sources, callee_id) >= MAX_SUMMARIES {
         true -> solve_component(sources, catalog, callee_id),
-        _ -> {
-        }
+        _ -> {}
     };
     let sslot: u64 = find_summary_slot(sources, callee_id);
     mutable empty_sum: ReturnInputs;
-    match sslot < MAX_MACHINES {
+    match sslot < MAX_SUMMARIES {
         true -> substitute_summary(true, @sources.summaries[sslot].inputs, call),
         _ -> substitute_summary(false, @empty_sum, call)
     }
@@ -1159,8 +1203,7 @@ public machine resolve_returned_actuals(
                 init_work(@mutable queue, @mutable in_work, ac, 0);
                 fixpoint_loop(sources, catalog, @active_slots, ac, @edges, clamp_u64(edge_count, MAX_EDGES), @mutable queue, 0, ac, @mutable in_work, 0);
             },
-            _ -> {
-            }
+            _ -> {}
         }
 
         machine collect_edges(
@@ -1186,8 +1229,7 @@ public machine resolve_returned_actuals(
                                     edges[cur_ec] = Edge { callee_id: def.call.callee_id, caller_id: body.machine_id };
                                     $ec = cur_ec + 1;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             let cur_top: u64 = clamp_u64($dtop, 32);
                             match cur_top < 32 {
@@ -1195,17 +1237,14 @@ public machine resolve_returned_actuals(
                                     discover[cur_top] = def.call.callee_id;
                                     $dtop = cur_top + 1;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             }
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     collect_edges(body, dc, i + 1, discover, dtop, edges, ec)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
 
@@ -1230,7 +1269,7 @@ public machine resolve_returned_actuals(
                     mutable dtop: u64 = dtop_in - 1;
                     let mid: u64 = discover[dtop];
                     let cslot: u64 = find_catalog_slot(catalog, bc, mid, 0);
-                    match cslot < bc && !active[cslot] && find_summary_slot(sources, mid) >= MAX_MACHINES {
+                    match cslot < bc && !active[cslot] && find_summary_slot(sources, mid) >= MAX_SUMMARIES {
                         true -> {
                             active[cslot] = true;
                             let ac_cur: u64 = clamp_u64($active_count, MAX_MACHINES);
@@ -1239,19 +1278,16 @@ public machine resolve_returned_actuals(
                                     active_slots[ac_cur] = cslot;
                                     $active_count = ac_cur + 1;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             let dc: u64 = clamp_u64(catalog.bodies[cslot].def_count, MAX_VALUES);
                             collect_edges(@catalog.bodies[cslot], dc, 0, discover, @mutable dtop, edges, edge_count);
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     discover_loop(sources, catalog, bc, discover, clamp_u64(dtop, 32), active, active_slots, active_count, edges, edge_count, steps + 1)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
 
@@ -1270,8 +1306,7 @@ public machine resolve_returned_actuals(
                     in_work[i] = true;
                     init_work(queue, in_work, ac, i + 1)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
 
@@ -1325,17 +1360,14 @@ public machine resolve_returned_actuals(
                                     queue[qt] = row;
                                     $qtail = qt + 1;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             }
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     enqueue_callers(catalog, active_slots, ac, edges, ec, target_id, i + 1, queue, qtail, in_work)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
 
@@ -1370,21 +1402,17 @@ public machine resolve_returned_actuals(
                                     let changed: bool = upsert_summary(sources, mid, summary);
                                     match changed && ec > 0 {
                                         true -> enqueue_callers(catalog, active_slots, ac, edges, ec, mid, 0, queue, @mutable qtail, in_work),
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     }
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             }
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     fixpoint_loop(sources, catalog, active_slots, ac, edges, ec, queue, qhead + 1, clamp_u64(qtail, 256), in_work, steps + 1)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
