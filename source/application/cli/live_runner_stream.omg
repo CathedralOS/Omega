@@ -799,6 +799,10 @@ public machine os_handle_run_psi_file(
             |lr_hlp|::report_err_simple("run", path, "portable Psi execution is not supported by this interpreter");
             1
         },
+        |saved|::SavedInput::ModuleReport { written as _ } -> {
+            |lr_hlp|::report_err_simple("run", path, "a Psi inspection report cannot be executed");
+            1
+        },
         |saved|::SavedInput::Refused { reason } -> |saved|::report("run", path, reason)
     }
 }

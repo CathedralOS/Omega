@@ -2861,6 +2861,14 @@ public machine os_handle_psi_inspect_artifact(
                 _ -> reject(art_path, "saved Psi exceeds inspector resources")
             }
         },
+        |saved|::SavedInput::ModuleReport { written } ->
+            match written > 0 && written <= workspace.report.length {
+                true -> {
+                    |console|::Console::write(@workspace.report[0..written]);
+                    0
+                },
+                _ -> reject(art_path, "saved Psi exceeds inspector resources")
+            },
         |saved|::SavedInput::Refused { reason } -> |saved|::report("psi inspect", art_path, reason)
     }
     machine reject(

@@ -25,6 +25,9 @@ use {psi_artifact_wire}/access_and_calling_catalog.omg as access_calling;
 use {psi_artifact_wire}/provider_and_schema_catalog.omg as provider_schema;
 use {psi_artifact_wire}/callable_and_contract_catalog.omg as callable_contract;
 use module_inspection.omg as mi;
+use closed_module.omg as closed;
+use {psi_artifact_wire}/scalar_module_declarations.omg as scope;
+use {psi_publication_records}/published_entry.omg as publication;
 
 const SIGN_BIT_U64: u64 = 9223372036854775808u64;
 const MAX_U64: u64 = 18446744073709551615u64;
@@ -58,6 +61,31 @@ data ContractReportOffsets [copy] {
     erased_proofs_offset: u64;
 }
 
+// Inspection can report non-scalar declarations without constructing a
+// runnable program. Never use this path to retry a rejected scalar body.
+// A seal matching an operand does not establish the typed proof goal.
+public machine inspect_non_scalar(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    out: @mutable [u8]
+) -> ReportWriteResult {
+    mutable identities: [|prefix|::IdentitySlot; 8192];
+    mutable metadata: |publication|::PublishedEntryMetadata;
+    mutable tables: |catalog|::ModuleCatalogTables;
+    // Declaration decoding finishes before formatting can reuse this buffer.
+    match |mi|::read(bytes, limits, @mutable identities[..], out, @mutable metadata, @mutable tables) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            let start: u64 = summary.sections.semantic_start;
+            let len: u64 = summary.sections.semantic_len;
+            match summary.seal_count == 0 && !|scope|::scalar_shape(@summary.counts) && start <= bytes.length && len <= bytes.length - start {
+                true -> format_summary(@bytes[start..start + len], @identities[..], @summary, @tables, true, out),
+                _ -> ReportWriteResult { ok: false, written: 0 }
+            }
+        },
+        _ -> ReportWriteResult { ok: false, written: 0 }
+    }
+}
+
 // Format a validated module's summary lines and lowercase hex fingerprint into
 // `out`. Fails closed on any invalid identity span, out-of-bounds table count,
 // malformed semantic payload span, or insufficient `out` capacity.
@@ -66,6 +94,17 @@ public machine format_module_summary(
     identities: @[|prefix|::IdentitySlot],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    out: @mutable [u8]
+) -> ReportWriteResult {
+    format_summary(semantic, identities, summary, tables, false, out)
+}
+
+machine format_summary(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    artifact: bool,
     out: @mutable [u8]
 ) -> ReportWriteResult {
     let counts: |catalog|::ModuleSectionCounts = summary.counts;
@@ -89,7 +128,7 @@ public machine format_module_summary(
                 false -> ReportWriteResult { ok: false, written: 0u64 },
                 true -> {
                     mutable cursor: ReportCursor = ReportCursor { pos: 0u64, ok: true };
-                    write_header(@mutable cursor, out, summary.entry);
+                    write_header(@mutable cursor, out, summary.entry, artifact);
                     write_provider_candidates(@mutable cursor, out, semantic, live_identities, @tables.provider_candidates[0u64..pc_count], 0u64);
                     write_structural_types(@mutable cursor, out, semantic, live_identities, live_types, 0u64);
                     write_structural_domains(@mutable cursor, out, semantic, live_identities, @tables.structural_domains[0u64..sd_count], 0u64);
@@ -352,9 +391,13 @@ machine write_attachment_identity(
 machine write_header(
     cursor: @mutable ReportCursor,
     out: @mutable [u8],
-    entry: |prefix|::CallableEntry
+    entry: |prefix|::CallableEntry,
+    artifact: bool
 ) {
-    write_slice(cursor, out, "psi selected_machine=None entry=");
+    match artifact {
+        true -> write_slice(cursor, out, "psi selected_machine=artifact entry="),
+        _ -> write_slice(cursor, out, "psi selected_machine=None entry=")
+    };
     match entry {
         |prefix|::CallableEntry::None -> write_slice(cursor, out, "None\n"),
         |prefix|::CallableEntry::Machine { id } -> {
