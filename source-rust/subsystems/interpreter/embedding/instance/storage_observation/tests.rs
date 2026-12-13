@@ -282,6 +282,7 @@ fn whole_borrowed_marker_copies_keep_the_issued_value_and_distinct_homes() {
     for (atoms, expected) in [
         (vec![marker.clone(), other], Some(&marker.value)),
         (vec![marker.clone(), different.clone()], Some(&marker.value)),
+        (vec![different.clone(), marker.clone()], Some(&marker.value)),
         (vec![different], None),
     ] {
         let mut instance = projected_instance(&program, &atoms).unwrap();
@@ -413,6 +414,24 @@ fn projected_host_observation_preserves_absence_and_replacement() {
         absent.borrowed_entry_host_atom(0, &atom.path).unwrap(),
         None
     );
+}
+
+#[test]
+fn projected_host_copies_preserve_reservation_error_order() {
+    let (program, atom) = projected_fixture(true);
+    // The supplied root already owns 42. The repeated affine atom at 100
+    // would also fail, but reservations must report the lower identity first.
+    let mut collision = atom.clone();
+    collision.value.opaque_identity = 42;
+    for atoms in [
+        [collision.clone(), atom.clone(), atom.clone()],
+        [atom.clone(), collision, atom.clone()],
+    ] {
+        assert!(matches!(
+            projected_instance(&program, &atoms),
+            Err(TerminalInterpretError::StructuralArgumentAliasing(42))
+        ));
+    }
 }
 
 #[test]
