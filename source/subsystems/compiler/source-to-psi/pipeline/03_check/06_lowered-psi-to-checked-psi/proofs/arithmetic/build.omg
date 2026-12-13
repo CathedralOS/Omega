@@ -1,10 +1,13 @@
-// Build plan for Stage 06 parameter-width endpoints, offset isolation, and arithmetic range propagation.
+// Build plan for Stage 06 parameter-width endpoints, offset isolation,
+// arithmetic range propagation, and linear arithmetic proving.
 
 use arithmetic_test.omg as test_mod;
+use linear_test.omg as linear_test_mod;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_proof_arithmetic" };
     _ = builder.tests.group::<|test_mod|::ArithmeticTests::run>();
+    _ = builder.tests.group::<|linear_test_mod|::LinearArithmeticTests::run>();
 }
