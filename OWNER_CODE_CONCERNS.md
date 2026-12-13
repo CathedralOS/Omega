@@ -75,6 +75,13 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### The direct self-host requests core optimizations for an empty Build selection
+- Category: One idea, several implementations.
+- Where: [live_runner.omg:1138](source/application/cli/live_runner.omg#L1138), [standalone.omg:2761](source/application/cli/standalone.omg#L2761), [exact selection](wiki/spec/build/optimizations.md#exact-selection)
+- Saw: Direct dispatch forwards the CLI disable mask and requests `OPT_ALL_CORE`. With the unchanged Wire Protocol Build and a helper returning `transition { false -> true, _ -> false }`, two Windows self-hosts published four operations by default, six with `--no-opt` and five with `--disable-optimization ControlFlowCleanup`.
+- Cost: A Build that selects no rules gets transformed code. Pass its resolved selection through both native and Psi publication and test that rollback can only subtract requested rules.
+- Reported: 2026-12-12, Codex, while checking Windows self-host instruction selection.
+
 ### Omega lowering calls earlier compiler stages for contract and parameter lookups
 - Category: Knowledge crossing a boundary.
 - Where: [lower.omg:1017](source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg#L1017), [lower_rank.omg:387](source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_rank.omg#L387)

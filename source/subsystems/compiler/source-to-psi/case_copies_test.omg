@@ -395,6 +395,86 @@ machine checked_branch_outcomes(
     require_true(joined.ok && ir.insts[6].op == |psi|::OP_BRANCH);
 }
 
+// A proved branch can retire the only definition feeding the other
+// arm's return. Native consumers still inspect all block terminators.
+machine retired_return_operand(
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    |arena|::reset_program(program);
+    |psi|::reset_terminal_machine(body);
+    body.ret_type = |psi|::TY_BOOL;
+    let condition: u64 = value(body, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_BOOL, 0, 0, 0);
+    instruction(body, |psi|::OP_BRANCH, |psi|::TY_BOOL, 0, condition, 2, 3, 0);
+    block(body, 1, 2);
+    let discarded: u64 = value(body, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_BOOL, 0, 0, 1);
+    instruction(body, |psi|::OP_RETURN, |psi|::TY_BOOL, 0, discarded, 0, 0, 17);
+    block(body, 3, 4);
+    let selected: u64 = value(body, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_BOOL, 0, 0, 0);
+    instruction(body, |psi|::OP_RETURN, |psi|::TY_BOOL, 0, selected, 0, 0, 29);
+    block(body, 5, 6);
+    body.ok = body.inst_count == 6 && body.block_count == 3 && body.val_count == 3;
+    require_true(body.ok && |checker|::check_machine(program, body, state));
+    let disabled: |optimizer|::PsiOptStats = |optimizer|::optimize_checked_ir(program, body, state, |optimizer|::OPT_CFG_CLEANUP, |optimizer|::OPT_ALL_MASK);
+    require_true(disabled.ok && disabled.rolled_back && body.insts[4].op == |psi|::OP_RETURN && body.insts[4].arg0 == discarded);
+    let enabled: |optimizer|::PsiOptStats = |optimizer|::optimize_checked_ir(program, body, state, |optimizer|::OPT_CFG_CLEANUP, 0);
+    require_true(enabled.ok && body.insts[2].op == |psi|::OP_JUMP && body.insts[2].arg0 == 3);
+    let retired: |psi|::Inst = body.insts[4];
+    require_true(retired.op == |psi|::OP_UNREACHABLE && retired.type_id == |psi|::TY_NEVER && retired.src_tok == 17);
+    require_true(retired.arg0 == 0 && retired.arg1 == 0 && retired.imm == 0 && retired.dst == 0);
+    require_true(body.insts[5].op == |psi|::OP_CONST_INT && body.insts[5].imm == 0 && body.insts[6].op == |psi|::OP_RETURN && body.insts[6].arg0 == selected);
+    require_true(|checker|::check_machine(program, body, state));
+    body.insts[2].arg0 = 2;
+    require_true(!|checker|::check_machine(program, body, state) && state.err_kind == |cst|::CHK_NON_EXHAUSTIVE);
+}
+
+// A backward numbering of an acyclic chain can expose only one new
+// block per reachability round. The exit is live even after 128 rounds.
+machine reverse_numbered_exit(
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    |arena|::reset_program(program);
+    |psi|::reset_terminal_machine(body);
+    body.ret_type = |psi|::TY_UNIT;
+    instruction(body, |psi|::OP_JUMP, |psi|::TY_UNIT, 0, 132, 0, 0, 0);
+    block(body, 1, 1);
+    instruction(body, |psi|::OP_RETURN, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
+    block(body, 2, 2);
+    add_jumps(body, 3);
+    require_true(body.inst_count == 132 && body.block_count == 132);
+    mutable stats: |optimizer|::PsiOptStats = |optimizer|::empty_opt_stats();
+    |optimizer|::opt_pass_cfg_cleanup_buf(body, @mutable stats, @state.cfg.foldable_branch_edges[..], @mutable state.work_scratch.reached[..]);
+    require_true(state.work_scratch.reached[2] == 1 && body.insts[2].op == |psi|::OP_RETURN && stats.cfg_cleaned == 0);
+
+    machine add_jumps(
+        body: @mutable |psi|::TerminalMachine,
+        index: u64
+    )
+        requires index >= 3, index <= 133
+        terminates by 133u64 - index
+    {
+        transition index <= 132 {
+            true -> {
+                instruction(body, |psi|::OP_JUMP, |psi|::TY_UNIT, 0, index - 1, 0, 0, 0);
+                block(body, index, index);
+                add_jumps(body, index + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
 machine run_backedge_ir(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,
@@ -440,8 +520,7 @@ machine run_backedge_ir(
         true -> {
             ir.block_flags[2] = |psi|::BLK_ASM_CYCLE_HEADER;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     // Block 3: backedge jump to block 2 (inst 4)
     instruction(ir, |psi|::OP_JUMP, |psi|::TY_UNIT, 0, 2, 0, jump_imm, 0);
@@ -511,8 +590,7 @@ machine check_late_lock_acquisition(
                 block(ir, i + 1, i + 1);
                 chain(ir, i + 1)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 }
