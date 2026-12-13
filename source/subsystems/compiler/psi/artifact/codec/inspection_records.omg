@@ -90,7 +90,9 @@ public machine read_with_declarations(
                             transition {
                                 !optimization_matches(optimization, @mutable enc, module) -> InspectionRecords::InvalidOptimization,
                                 !at.has_publication -> InspectionRecords::PendingModuleValidation { layout: layout },
-                                _ -> read_publication(bytes, layout, declaration_scratch, metadata)
+                                identity_count > identities.length -> InspectionRecords::ResourceLimit,
+                                // Keep ordered text spans live and reuse the prefix hash area.
+                                _ -> read_publication(bytes, layout, declaration_scratch, metadata, @mutable identities[identity_count..])
                             }
                         },
                         _ -> InspectionRecords::InvalidSemanticPrefix
@@ -120,7 +122,8 @@ machine read_publication(
     bytes: @[u8],
     layout: RecordLayout,
     scratch: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    keys: @mutable [|prefix|::IdentitySlot]
 ) -> InspectionRecords {
     let at: |envelope|::EnvelopeSlices = layout.sections;
     transition {
@@ -134,16 +137,22 @@ machine read_publication(
                     transition {
                         !at.has_pub_evidence -> InspectionRecords::PendingModuleValidation { layout: layout },
                         at.pub_evidence_start > bytes.length || at.pub_evidence_len > bytes.length - at.pub_evidence_start -> InspectionRecords::InvalidEnvelope,
-                        _ ->
-                            match |evidence|::read(@bytes[at.pub_evidence_start..at.pub_evidence_start + at.pub_evidence_len], layout.semantic_identity) {
+                        _ -> {
+                            mutable read: RecordLayout = layout;
+                            match |evidence|::read(
+                                    @bytes[at.pub_evidence_start..at.pub_evidence_start + at.pub_evidence_len],
+                                    layout.semantic_identity,
+                                    keys,
+                                    @mutable read.work
+                                ) {
                                 |evidence|::Receipt::Invalid -> InspectionRecords::InvalidEvidence,
                                 |evidence|::Receipt::ResourceLimit -> InspectionRecords::ResourceLimit,
                                 |evidence|::Receipt::Intact { seal_count } -> {
-                                    mutable read: RecordLayout = layout;
                                     read.seal_count = seal_count;
                                     InspectionRecords::PendingModuleValidation { layout: read }
                                 }
                             }
+                        }
                     }
                 }
             }
