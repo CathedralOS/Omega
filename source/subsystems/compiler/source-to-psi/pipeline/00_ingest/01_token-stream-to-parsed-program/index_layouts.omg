@@ -544,7 +544,7 @@ public machine scan_param_list(
         let delimiter: u64 = |ityp|::scan_one_param(src, ts, cursor, prog);
         transition {
             delimiter == 0 -> |icor|::ParamListRes { next_tok: 0, first_p: 0, p_cnt: 0 },
-            delimiter > cursor && delimiter < |lex|::TOK_LAST - 1 && |icor|::tok_kind(ts, delimiter) == |lex|::TOK_COMMA ->
+            delimiter < |lex|::TOK_LAST - 1 && |icor|::tok_kind(ts, delimiter) == |lex|::TOK_COMMA && |lex|::TOK_LAST - (delimiter + 1) < |lex|::TOK_LAST - cursor ->
                 walk(src, ts, delimiter + 1, base, prog),
             delimiter < |lex|::TOK_LAST && |icor|::tok_kind(ts, delimiter) == |lex|::TOK_RPAREN && prog.param_count > base ->
                 |icor|::ParamListRes {
