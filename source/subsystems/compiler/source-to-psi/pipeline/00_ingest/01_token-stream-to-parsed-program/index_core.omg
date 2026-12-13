@@ -2636,6 +2636,7 @@ public machine check_op_gparams_conform(
         transition {
             required_callable > 0 && required_callable < |arena|::MAX_DECLS && implementation_callable > 0 && implementation_callable < |arena|::MAX_DECLS -> {
                 prog.decls[required_callable].ret_lifetime_origin == prog.decls[implementation_callable].ret_lifetime_origin && prog.ret_lifetime_mask[required_callable] == prog.ret_lifetime_mask[implementation_callable]
+                    && prog.ret_projected_mask[required_callable] == prog.ret_projected_mask[implementation_callable]
             },
             _ -> false
         }

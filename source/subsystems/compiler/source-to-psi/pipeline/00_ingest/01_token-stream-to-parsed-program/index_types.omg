@@ -3317,6 +3317,7 @@ public machine resolve_machine_lifetimes(
         true -> prog.decls[d.parent_decl].lifetime_count,
         _ -> d.lifetime_count
     };
+    prog.ret_projected_mask[did] = 0;
     let ret_is_ref: bool = d.ret_type_len > 0 && d.ret_type_start < src.length && src[d.ret_type_start] == 64;
     let ret_lt_id: u8 = match {
         ret_is_ref -> |icor|::match_span_lifetime_id(src, prog, eff_flt, eff_ltc, d.ret_type_start, d.ret_type_len),
@@ -3370,7 +3371,17 @@ public machine resolve_machine_lifetimes(
                     true -> p_idx,
                     _ -> last_ref_p
                 };
-                let is_hit: bool = ret_lt_id > 0 && plt == ret_lt_id;
+                // In @'outer Record<'inner>, copying a view from the record
+                // can retain 'inner without allowing the reference to escape.
+                let projected: bool = is_ref && !ret_is_ref && ret_lt_id > 0 && plt != ret_lt_id && k < 16 && p.type_start < src.length && p.type_len <= src.length - p.type_start
+                    && match_agg_ret_lifetime_id(src, prog, flt, ltc, p.type_start, p.type_start + p.type_len) == ret_lt_id;
+                match projected && k < 16 {
+                    true -> {
+                        prog.ret_projected_mask[did] = prog.ret_projected_mask[did] | ((1u64 << k) as u16);
+                    },
+                    _ -> {}
+                };
+                let is_hit: bool = projected || (ret_lt_id > 0 && plt == ret_lt_id);
                 let n_mp: u8 = match is_hit && match_p == 0 {
                     true -> p_idx,
                     _ -> match_p

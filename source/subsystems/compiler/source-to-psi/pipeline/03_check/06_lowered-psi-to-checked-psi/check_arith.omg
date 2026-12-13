@@ -2707,7 +2707,9 @@ public machine check_return_inst(
             true -> ((1u64 << ((orig - 1) as u64)) as u16),
             _ -> 0
         };
-        let mask_ok: bool = orig == 255 || (req_mask != 0 && (req_mask & orig_bit) != 0) || (req_mask == 0 && orig == req_orig);
+        let view_only: bool = (prog.ret_projected_mask[did] & orig_bit) != 0;
+        let origin_ok: bool = !view_only || (orig > 0 && orig <= 16 && cs.param_view_loan[orig as u64] as u64 == lid);
+        let mask_ok: bool = orig == 255 || (origin_ok && ((req_mask != 0 && (req_mask & orig_bit) != 0) || (req_mask == 0 && orig == req_orig)));
         let bad_lt: bool = (req_orig == 255 && orig != 255) || (req_orig > 0 && req_orig < 255 && !mask_ok);
         transition {
             orig == 0 -> |cint|::reject(cs, |cst|::CHK_ESCAPE_LOCAL, idx, ins.src_tok),

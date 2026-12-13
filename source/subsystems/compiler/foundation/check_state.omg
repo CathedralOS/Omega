@@ -432,6 +432,9 @@ public data CheckState {
     place_init_mask: [u64; 128]; // bit f == 1 iff field f (or bit 0 for scalar) is initialized
     place_linear_mask: [u64; 128]; // bit f == 1 iff field f holds an undischarged [linear] obligation
     place_rest_mask: [u64; 128]; // bit f == 1 iff @mutable borrow has open restoration window on field f
+    // Entry loans for views with a lifetime independent of the enclosing
+    // parameter. Their identities are fixed before the first branch.
+    param_view_loan: [u8; 128];
     place_loan_id: [u8; 128]; // LoanId (1..=31) currently held by this borrow-typed Place, else 0
     // Field slots and owning places have independent indices. The first
     // field can share a number with the borrow used to write the record.
