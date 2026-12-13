@@ -470,10 +470,12 @@ impl Coverage {
             self.visit(serial, architecture, machine, sites);
             let remaining = self.expected.len() - start;
             let operands = fields.next().expect("missing operand stream");
-            if let Some(calls) = &mut self.calls {
+            let scalars = if let Some(calls) = &mut self.calls {
                 assert!(fields.next().is_none(), "trailing visit fields");
-                calls.bind(serial, machine, TARGETS[architecture], sites, operands);
-            }
+                calls.bind(serial, machine, TARGETS[architecture], sites, operands)
+            } else {
+                Vec::new()
+            };
 
             let arguments = self
                 .plans
@@ -483,8 +485,9 @@ impl Coverage {
                 .and_then(|plan| plan.arguments.as_mut().map(|table| (plan.serial, table)));
             self.passes.last_mut().unwrap().1.argument_owner =
                 arguments.as_ref().map(|(owner, _)| *owner);
-            if remaining != 0 || (arguments.is_some() && operands != "!!") {
+            if remaining != 0 || !scalars.is_empty() || (arguments.is_some() && operands != "!!") {
                 let input = bindings::Input::new(serial, remaining, sites, operands);
+                input.check_scalar_inputs(&scalars);
                 if let Some((_, arguments)) = arguments {
                     arguments.observe(machine, &input, operands);
                 }

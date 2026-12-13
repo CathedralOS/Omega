@@ -271,6 +271,26 @@ impl Input {
         }
     }
 
+    // A matching ValueId and type are insufficient if a different
+    // instruction actually writes the argument. Require a unique write
+    // before this call in the same block. The census includes edge writes.
+    pub(super) fn check_scalar_inputs(&self, scalars: &[super::visits::ScalarInput]) {
+        for input in scalars {
+            let register = &self.registers[input.register];
+            assert_eq!(register.definitions, 1, "ambiguous scalar call input");
+            let producer = register.producer.expect("missing scalar call producer");
+            assert_eq!(
+                self.rows[producer].id, input.producer,
+                "wrong scalar call producer"
+            );
+            let block = self.blocks.partition_point(|&start| start <= input.call) - 1;
+            assert!(
+                (self.blocks[block]..input.call).contains(&producer),
+                "scalar call producer outside earlier block instructions"
+            );
+        }
+    }
+
     // Prove zero through a single chain, never by following both sides of
     // a computation. Each step must be earlier, uniquely defined and in
     // the same bank. The AND remains the producer of its own result.
