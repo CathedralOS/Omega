@@ -1998,17 +1998,14 @@ machine index_stream_integer_operands(
     |index|::resolve_stream_const_expr(bits, tokens, program, @declarations);
     require_true(program.decls[1].alias_type_len == 0 && program.decls[1].const_val == 9);
 
-    let converted: @[u8] = "use limits.omg; const A: u16 = |limits|::WIDTH as u16; const B: u64 = 3 + (|limits|::SMALL as u64); const C: u16 = (|limits|::WIDTH + 2) as u16;";
-    require_true(|index|::scan_file(converted, tokens, program));
-    |index|::resolve_stream_const_expr(converted, tokens, program, @declarations);
-    require_true(program.decls[1].alias_type_len == 0 && program.decls[1].const_val == 8);
-    require_true(program.decls[2].alias_type_len == 0 && program.decls[2].const_val == 7);
-    require_true(program.decls[3].alias_type_len == 0 && program.decls[3].const_val == 10);
+    // The stream loader resolves the newest declaration after each item.
+    require_true(resolves("use limits.omg; const A: u16 = |limits|::WIDTH as u16;", true, 8, tokens, program, @declarations));
+    require_true(resolves("use limits.omg; const B: u64 = 3 + (|limits|::SMALL as u64);", true, 7, tokens, program, @declarations));
+    require_true(resolves("use limits.omg; const C: u16 = (|limits|::WIDTH + 2) as u16;", true, 10, tokens, program, @declarations));
     // A later widening cannot rescue a failed cast or an overflowing sum.
-    let invalid: @[u8] = "use limits.omg; const A: u64 = (|limits|::WIDTH + 248) as u8 as u64; const B: u64 = (|limits|::SMALL + 252) as u64; const C: u16 = |limits|::WIDTH as u32;";
-    require_true(|index|::scan_file(invalid, tokens, program));
-    |index|::resolve_stream_const_expr(invalid, tokens, program, @declarations);
-    require_true(program.decls[1].alias_type_len > 0 && program.decls[2].alias_type_len > 0 && program.decls[3].alias_type_len > 0);
+    require_true(resolves("use limits.omg; const A: u64 = (|limits|::WIDTH + 248) as u8 as u64;", false, 0, tokens, program, @declarations));
+    require_true(resolves("use limits.omg; const B: u64 = (|limits|::SMALL + 252) as u64;", false, 0, tokens, program, @declarations));
+    require_true(resolves("use limits.omg; const C: u16 = |limits|::WIDTH as u32;", false, 0, tokens, program, @declarations));
 
     let pending: @[u8] = "use limits.omg; const TOTAL: u64 = 1 + |limits|::BAD;";
     require_true(|index|::scan_file(pending, tokens, program));
@@ -2026,6 +2023,21 @@ machine index_stream_integer_operands(
     require_true(|index|::scan_file(unknown, tokens, program));
     |index|::resolve_stream_const_expr(unknown, tokens, program, @declarations);
     require_true(program.decls[2].alias_type_len > 0);
+
+    machine resolves(
+        src: @[u8],
+        exact: bool,
+        value: u64,
+        tokens: @mutable |lex|::TokenStream,
+        program: @mutable |pops|::ProgramArena,
+        declarations: @|pops|::StreamDeclIndex
+    ) -> bool
+        terminates?
+    {
+        let ok: bool = |index|::scan_file(src, tokens, program);
+        |index|::resolve_stream_const_expr(src, tokens, program, declarations);
+        ok && program.decl_count == 1 && (program.decls[1].alias_type_len == 0) == exact && program.decls[1].const_val == value
+    }
 }
 
 machine index_literal_constant_carriers(
