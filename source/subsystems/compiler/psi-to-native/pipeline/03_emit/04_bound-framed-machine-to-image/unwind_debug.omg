@@ -1,4 +1,5 @@
 use {omega}/language/core/numeric/numeric_policy.omg;
+use {image_pe}/unwind.omg as pe_unw;
 /*
 Mechanism (Notes Last Updated: 2026-11-30)
 
@@ -1200,9 +1201,79 @@ public machine write_dwarf_debug_line(
     }
 }
 
+// Validate that all `ut` function ranges have non-zero, non-wrapping RVA spans
+// in strictly increasing non-overlapping order using `{image_pe}/unwind.omg`.
+machine pe_ranges_valid(
+    ut: @UnwindTable,
+    crva: u32
+) -> bool
+    requires ut.count <= MAX_UNWIND_FNS
+{
+    scan(ut, crva, 0, false, 0u32, 0u32)
+
+    machine scan(
+        ut: @UnwindTable,
+        crva: u32,
+        i: u64,
+        has_prev: bool,
+        prev_begin: u32,
+        prev_end: u32
+    ) -> bool
+        requires ut.count <= MAX_UNWIND_FNS, i <= MAX_UNWIND_FNS
+        terminates by MAX_UNWIND_FNS - i
+    {
+        transition i < ut.count && i < MAX_UNWIND_FNS {
+            false -> true,
+            _ -> {
+                let start_off: u32 = ut.code_start[i];
+                let code_len: u32 = ut.code_len[i];
+                transition code_len == 0u32 || start_off > 4294967295u32 - crva {
+                    true -> false,
+                    _ -> {
+                        let begin_rva: u32 = crva + start_off;
+                        transition code_len > 4294967295u32 - begin_rva {
+                            true -> false,
+                            _ -> {
+                                let end_rva: u32 = begin_rva + code_len;
+                                let pair_ok: bool = match has_prev {
+                                    false -> true,
+                                    _ -> {
+                                        let pair: [|pe_unw|::FunctionRangeSpan; 2] = [
+                                            |pe_unw|::FunctionRangeSpan { begin: prev_begin, end: prev_end },
+                                            |pe_unw|::FunctionRangeSpan { begin: begin_rva, end: end_rva }
+                                        ];
+                                        |pe_unw|::ranges_sorted_non_overlapping(@pair[..])
+                                    }
+                                };
+                                transition pair_ok {
+                                    true -> scan(ut, crva, i + 1, true, begin_rva, end_rva),
+                                    _ -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine zero_frame_step(
+) -> |pe_unw|::FrameProtocolStep {
+    |pe_unw|::FrameProtocolStep {
+        end_offset: 0u32,
+        effect_kind: |pe_unw|::EFFECT_UNCHANGED,
+        bytes_or_offset: 0u32,
+        reg_class: 0u8,
+        reg_num: 0u8,
+        reg2_class: 0u8,
+        reg2_num: 0u8
+    }
+}
+
 // --- Windows PE64 x64 `.pdata` + `.xdata` Lowering ---
 // Writes N 12-byte `RUNTIME_FUNCTION` entries into `pdata_off..pdata_cap` and
-// corresponding `UNWIND_INFO` v1 records (descending `CodeOffset`) into `xdata_off..xdata_cap`.
+// corresponding `UNWIND_INFO` v1 records via `{image_pe}/unwind.omg` into `xdata_off..xdata_cap`.
 // Returns bytes written to `.pdata` (`ut.count * 12`) on success, 0 on failure.
 public machine write_pe64_x64_pdata_xdata(
     ut: @UnwindTable,
@@ -1214,7 +1285,8 @@ public machine write_pe64_x64_pdata_xdata(
     xdata_off: u64,
     xdata_cap: u64
 ) -> u64 {
-    transition ut.count <= MAX_UNWIND_FNS && pdata_off <= pdata_cap && pdata_cap <= dst.length && xdata_off <= xdata_cap && xdata_cap <= dst.length {
+    transition ut.count <= MAX_UNWIND_FNS && pdata_off <= pdata_cap && pdata_cap <= dst.length && xdata_off <= xdata_cap && xdata_cap <= dst.length
+            && pe_ranges_valid(ut, code_rva_base) {
         true -> walk(ut, code_rva_base, xdata_rva_base, dst, pdata_off, pdata_cap, xdata_off, xdata_off, xdata_cap, 0),
         _ -> 0
     }
@@ -1230,7 +1302,7 @@ public machine write_pe64_x64_pdata_xdata(
         x_cap: u64,
         i: u64
     ) -> u64
-        requires ut.count <= MAX_UNWIND_FNS, i <= MAX_UNWIND_FNS
+        requires ut.count <= MAX_UNWIND_FNS, i <= MAX_UNWIND_FNS, x_cap <= dst.length
         terminates by MAX_UNWIND_FNS - i
     {
         transition i < ut.count && i < MAX_UNWIND_FNS {
@@ -1250,7 +1322,7 @@ public machine write_pe64_x64_pdata_xdata(
         x_cap: u64,
         i: u64
     ) -> u64
-        requires ut.count <= MAX_UNWIND_FNS, i < MAX_UNWIND_FNS
+        requires ut.count <= MAX_UNWIND_FNS, i < MAX_UNWIND_FNS, x_cap <= dst.length
     {
         let begin_rva: u32 = ((crva as + |numeric_policy|::Wrapping) + (ut.code_start[i] as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
         let end_rva: u32 = ((begin_rva as + |numeric_policy|::Wrapping) + (ut.code_len[i] as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
@@ -1278,7 +1350,6 @@ public machine write_pe64_x64_pdata_xdata(
             _ -> 0
         }
     }
-    // Emit UNWIND_INFO v1 with descending CodeOffset opcodes, padded to 4-byte alignment.
     machine emit_unwind_info(
         dst: @mutable [u8],
         pos: u64,
@@ -1287,150 +1358,89 @@ public machine write_pe64_x64_pdata_xdata(
         alloc: u32,
         freg: u8,
         leaf: u8
-    ) -> u64 {
-        let prol_u8: u8 = match prol <= 255 {
-            true -> prol as u8,
-            _ -> 255
-        };
-        transition leaf != 0 || prol == 0 {
-            true -> emit_leaf_ui(dst, pos, cap),
-            _ -> emit_framed_ui(dst, pos, cap, prol_u8, alloc, freg)
-        }
-    }
-    machine emit_leaf_ui(
-        dst: @mutable [u8],
-        pos: u64,
-        cap: u64
-    ) -> u64 {
-        // Version=1 (Flags=0), SizeOfProlog=0, CountOfCodes=0, FrameRegister=0
-        let p1: u64 = s_put_u8(dst, pos, cap, 1);
-        let p2: u64 = match p1 > 0 {
-            true -> s_put_u8(dst, p1, cap, 0),
-            _ -> 0
-        };
-        let p3: u64 = match p2 > 0 {
-            true -> s_put_u8(dst, p2, cap, 0),
-            _ -> 0
-        };
-        match p3 > 0 {
-            true -> s_put_u8(dst, p3, cap, 0),
-            _ -> 0
-        }
-    }
-    machine emit_framed_ui(
-        dst: @mutable [u8],
-        pos: u64,
-        cap: u64,
-        prol: u8,
-        alloc: u32,
-        freg: u8
-    ) -> u64 {
-        // Opcodes in descending CodeOffset order:
-        //   1. UWOP_ALLOC_SMALL (op=2) if 8 <= alloc <= 128, or UWOP_ALLOC_LARGE (op=1, 2 slots) if alloc > 128
-        //   2. UWOP_SET_FPREG (op=3, code_off = 4)
-        //   3. UWOP_PUSH_NONVOL RBP (op=0, info=5, code_off = 1)
-        let small_alloc: bool = alloc >= 8 && alloc <= 128;
-        let large_alloc: bool = alloc > 128;
-        let n_codes: u8 = match small_alloc {
-            true -> 3,
-            _ ->
-                match large_alloc {
-                    true -> 4,
-                    _ -> 2
-                }
-        };
-        let fp_byte: u8 = match freg == FRAME_REG_X64_RBP {
-            true -> 5,
-            _ -> 0
-        };
-        let p1: u64 = s_put_u8(dst, pos, cap, 1); // Version=1, Flags=0
-        let p2: u64 = match p1 > 0 {
-            true -> s_put_u8(dst, p1, cap, prol),
-            _ -> 0
-        };
-        let p3: u64 = match p2 > 0 {
-            true -> s_put_u8(dst, p2, cap, n_codes),
-            _ -> 0
-        };
-        let p4: u64 = match p3 > 0 {
-            true -> s_put_u8(dst, p3, cap, fp_byte),
-            _ -> 0
-        };
-        // Slot(s) for stack allocation at `prol`:
-        let p5: u64 = match p4 > 0 && small_alloc {
-            true -> emit_alloc_small(dst, p4, cap, prol, alloc),
-            _ ->
-                match p4 > 0 && large_alloc {
-                    true -> emit_alloc_large(dst, p4, cap, prol, alloc),
-                    _ -> p4
-                }
-        };
-        // UWOP_SET_FPREG at offset 4 (`mov rbp, rsp` ends at byte 4):
-        let set_fp_off: u8 = match prol >= 4 {
-            true -> 4,
-            _ -> prol
-        };
-        let p6: u64 = match p5 > 0 {
-            true -> s_put_u8(dst, p5, cap, set_fp_off),
-            _ -> 0
-        };
-        let p7: u64 = match p6 > 0 {
-            true -> s_put_u8(dst, p6, cap, 3),
-            _ -> 0
-        }; // UWOP_SET_FPREG (op=3, info=0)
-        // UWOP_PUSH_NONVOL RBP at offset 1 (`push rbp` ends at byte 1):
-        let p8: u64 = match p7 > 0 {
-            true -> s_put_u8(dst, p7, cap, 1),
-            _ -> 0
-        };
-        let p9: u64 = match p8 > 0 {
-            true -> s_put_u8(dst, p8, cap, 80),
-            _ -> 0
-        }; // (5 << 4) | 0 = 0x50
-        match p9 > 0 {
-            true -> s_pad_align(dst, p9, cap, 4),
-            _ -> 0
-        }
-    }
-    machine emit_alloc_small(
-        dst: @mutable [u8],
-        pos: u64,
-        cap: u64,
-        prol: u8,
-        alloc: u32
     ) -> u64
-        requires alloc >= 8
+        requires cap <= dst.length
     {
-        let info: u8 = (((alloc - 8) >> 3) & 15) as u8;
-        let p1: u64 = s_put_u8(dst, pos, cap, prol);
-        match p1 > 0 {
-            true -> s_put_u8(dst, p1, cap, (info << 4) | 2),
-            _ -> 0
-        }
-    }
-    machine emit_alloc_large(
-        dst: @mutable [u8],
-        pos: u64,
-        cap: u64,
-        prol: u8,
-        alloc: u32
-    ) -> u64 {
-        let scaled: u16 = ((alloc >> 3) & 65535) as u16;
-        let p1: u64 = s_put_u8(dst, pos, cap, prol);
-        let p2: u64 = match p1 > 0 {
-            true -> s_put_u8(dst, p1, cap, 1),
-            _ -> 0
-        }; // op=1, info=0 (scaled by 8)
-        match p2 > 0 {
-            true -> s_put_u16(dst, p2, cap, scaled),
-            _ -> 0
+        transition leaf != 0 || prol == 0 {
+            true -> {
+                let empty: [|pe_unw|::FrameProtocolStep; 1] = [zero_frame_step()];
+                let res: |pe_unw|::UnwindEmitResult = |pe_unw|::x64_append_unwind_info(
+                    @empty[0..0],
+                    0u32,
+                    0u32,
+                    false,
+                    0u32,
+                    0u32,
+                    0u32,
+                    @mutable dst[0..cap],
+                    pos
+                );
+                match res.ok {
+                    true -> res.written,
+                    _ -> 0
+                }
+            },
+            _ -> {
+                let prol_u32: u32 = match prol <= 255 {
+                    true -> prol as u32,
+                    _ -> 255u32
+                };
+                let push_rbp: |pe_unw|::FrameProtocolStep = |pe_unw|::FrameProtocolStep {
+                    end_offset: 1u32,
+                    effect_kind: |pe_unw|::EFFECT_PUSH_POP_REGISTER,
+                    bytes_or_offset: 0u32,
+                    reg_class: |pe_unw|::REG_X86_GPR,
+                    reg_num: 5u8,
+                    reg2_class: 0u8,
+                    reg2_num: 0u8
+                };
+                let sub_rsp: |pe_unw|::FrameProtocolStep = |pe_unw|::FrameProtocolStep {
+                    end_offset: prol_u32,
+                    effect_kind: |pe_unw|::EFFECT_ADJUST_STACK,
+                    bytes_or_offset: alloc,
+                    reg_class: 0u8,
+                    reg_num: 0u8,
+                    reg2_class: 0u8,
+                    reg2_num: 0u8
+                };
+                let has_rbp: bool = freg == FRAME_REG_X64_RBP;
+                let has_alloc: bool = alloc > 0u32;
+                let res: |pe_unw|::UnwindEmitResult = match has_rbp && has_alloc {
+                    true -> {
+                        let steps: [|pe_unw|::FrameProtocolStep; 2] = [push_rbp, sub_rsp];
+                        |pe_unw|::x64_append_unwind_info(@steps[..], 0u32, prol_u32, false, 0u32, 0u32, 0u32, @mutable dst[0..cap], pos)
+                    },
+                    _ ->
+                        match has_rbp {
+                            true -> {
+                                let steps: [|pe_unw|::FrameProtocolStep; 1] = [push_rbp];
+                                |pe_unw|::x64_append_unwind_info(@steps[..], 0u32, prol_u32, false, 0u32, 0u32, 0u32, @mutable dst[0..cap], pos)
+                            },
+                            _ ->
+                                match has_alloc {
+                                    true -> {
+                                        let steps: [|pe_unw|::FrameProtocolStep; 1] = [sub_rsp];
+                                        |pe_unw|::x64_append_unwind_info(@steps[..], 0u32, prol_u32, false, 0u32, 0u32, 0u32, @mutable dst[0..cap], pos)
+                                    },
+                                    _ -> {
+                                        let empty: [|pe_unw|::FrameProtocolStep; 1] = [zero_frame_step()];
+                                        |pe_unw|::x64_append_unwind_info(@empty[0..0], 0u32, prol_u32, false, 0u32, 0u32, 0u32, @mutable dst[0..cap], pos)
+                                    }
+                                }
+                        }
+                };
+                match res.ok {
+                    true -> res.written,
+                    _ -> 0
+                }
+            }
         }
     }
 }
 
 // --- Windows PE64 ARM64 `.pdata` (8B RUNTIME_FUNCTION) + `.xdata` Lowering ---
-// Emits 8-byte RUNTIME_FUNCTION records and ARM64 `.xdata` records (`alloc_s`/`alloc_m`,
-// `set_fp` = 0xE1, `save_fplr_x` = 0x81, `end` = 0xE4).
+// Emits 8-byte RUNTIME_FUNCTION records and standard ARM64 `.xdata` records via
+// `{image_pe}/unwind.omg` (`alloc_s`/`alloc_m`/`alloc_l`, `save_fplr`, `end` + dynamic `CodeWords`).
 // Returns bytes written to `.pdata` (`ut.count * 8`) on success, 0 on failure.
 public machine write_pe64_arm64_pdata_xdata(
     ut: @UnwindTable,
@@ -1442,7 +1452,8 @@ public machine write_pe64_arm64_pdata_xdata(
     xdata_off: u64,
     xdata_cap: u64
 ) -> u64 {
-    transition ut.count <= MAX_UNWIND_FNS && pdata_off <= pdata_cap && pdata_cap <= dst.length && xdata_off <= xdata_cap && xdata_cap <= dst.length {
+    transition ut.count <= MAX_UNWIND_FNS && pdata_off <= pdata_cap && pdata_cap <= dst.length && xdata_off <= xdata_cap && xdata_cap <= dst.length
+            && pe_ranges_valid(ut, code_rva_base) {
         true -> walk(ut, code_rva_base, xdata_rva_base, dst, pdata_off, pdata_cap, xdata_off, xdata_off, xdata_cap, 0),
         _ -> 0
     }
@@ -1458,7 +1469,7 @@ public machine write_pe64_arm64_pdata_xdata(
         x_cap: u64,
         i: u64
     ) -> u64
-        requires ut.count <= MAX_UNWIND_FNS, i <= MAX_UNWIND_FNS
+        requires ut.count <= MAX_UNWIND_FNS, i <= MAX_UNWIND_FNS, x_cap <= dst.length
         terminates by MAX_UNWIND_FNS - i
     {
         transition i < ut.count && i < MAX_UNWIND_FNS {
@@ -1478,9 +1489,10 @@ public machine write_pe64_arm64_pdata_xdata(
         x_cap: u64,
         i: u64
     ) -> u64
-        requires ut.count <= MAX_UNWIND_FNS, i < MAX_UNWIND_FNS
+        requires ut.count <= MAX_UNWIND_FNS, i < MAX_UNWIND_FNS, x_cap <= dst.length
     {
         let begin_rva: u32 = ((crva as + |numeric_policy|::Wrapping) + (ut.code_start[i] as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+        let end_rva: u32 = ((begin_rva as + |numeric_policy|::Wrapping) + (ut.code_len[i] as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
         let x_delta: u32 = match x_pos >= x_base {
             true -> ((x_pos - x_base) & 4294967295) as u32,
             _ -> 0
@@ -1493,7 +1505,7 @@ public machine write_pe64_arm64_pdata_xdata(
             _ -> 0
         };
         let next_x: u64 = match pp2 > 0 {
-            true -> emit_a64_xdata(dst, x_pos, x_cap, ut.code_len[i], ut.stack_alloc_bytes[i], ut.is_leaf[i]),
+            true -> emit_a64_xdata(dst, x_pos, x_cap, begin_rva, end_rva, ut.stack_alloc_bytes[i], ut.is_leaf[i]),
             _ -> 0
         };
         transition pp2 > 0 && next_x > 0 {
@@ -1505,102 +1517,63 @@ public machine write_pe64_arm64_pdata_xdata(
         dst: @mutable [u8],
         pos: u64,
         cap: u64,
-        code_len: u32,
+        begin_rva: u32,
+        end_rva: u32,
         alloc: u32,
         leaf: u8
-    ) -> u64 {
-        // ARM64 .xdata header (32-bit LE):
-        //   bits 0..17:  FunctionLength / 4
-        //   bits 18..19: Vers = 0
-        //   bit  20:     X = 0
-        //   bit  21:     E = 1 (single epilog matches prolog)
-        //   bits 22..26: EpilogCount = 0
-        //   bits 27..31: CodeWords = 1 (4 bytes of unwind codes)
-        let fn_words: u32 = (code_len >> 2) & 262143;
-        let hdr: u32 = fn_words | 2097152u32 | 134217728u32; // E=1 (1<<21), CodeWords=1 (1<<27)
-        let p1: u64 = s_put_u32(dst, pos, cap, hdr);
-        transition p1 > 0 {
-            true -> emit_a64_codes(dst, p1, cap, alloc, leaf),
-            _ -> 0
-        }
-    }
-    machine emit_a64_codes(
-        dst: @mutable [u8],
-        pos: u64,
-        cap: u64,
-        alloc: u32,
-        leaf: u8
-    ) -> u64 {
-        transition leaf != 0 {
-            true -> emit_leaf_codes(dst, pos, cap),
-            _ -> emit_frame_codes(dst, pos, cap, alloc)
-        }
-    }
-    machine emit_leaf_codes(
-        dst: @mutable [u8],
-        pos: u64,
-        cap: u64
-    ) -> u64 {
-        // end (0xE4), nop/end padding to 4 bytes
-        let p1: u64 = s_put_u8(dst, pos, cap, 228);
-        let p2: u64 = match p1 > 0 {
-            true -> s_put_u8(dst, p1, cap, 228),
-            _ -> 0
+    ) -> u64
+        requires cap <= dst.length
+    {
+        let empty_steps: [|pe_unw|::FrameProtocolStep; 1] = [zero_frame_step()];
+        let empty_offs: [u32; 1] = [0u32];
+        let res: |pe_unw|::UnwindEmitResult = match leaf != 0 {
+            true -> |pe_unw|::arm64_append_xdata(begin_rva, end_rva, @empty_steps[0..0], @empty_steps[0..0], @empty_offs[0..0], @mutable dst[0..cap], pos),
+            _ -> {
+                // Forward prologue order (arm64_append_xdata reverses prologue steps into unwind order):
+                //   1. Allocate 16 bytes for (x29, x30) save (`stp fp, lr, [sp, #-16]!`).
+                //   2. Save (x29, x30) at [sp, #0].
+                //   3. Allocate extra local stack `alloc` if non-zero (`sub sp, sp, #alloc`).
+                let save_slot: |pe_unw|::FrameProtocolStep = |pe_unw|::FrameProtocolStep {
+                    end_offset: 4u32,
+                    effect_kind: |pe_unw|::EFFECT_ADJUST_STACK,
+                    bytes_or_offset: 16u32,
+                    reg_class: 0u8,
+                    reg_num: 0u8,
+                    reg2_class: 0u8,
+                    reg2_num: 0u8
+                };
+                let save_fplr: |pe_unw|::FrameProtocolStep = |pe_unw|::FrameProtocolStep {
+                    end_offset: 4u32,
+                    effect_kind: |pe_unw|::EFFECT_REGISTER_PAIR,
+                    bytes_or_offset: 0u32,
+                    reg_class: |pe_unw|::REG_ARM64_X,
+                    reg_num: 29u8,
+                    reg2_class: |pe_unw|::REG_ARM64_X,
+                    reg2_num: 30u8
+                };
+                match alloc > 0u32 {
+                    true -> {
+                        let extra_alloc: |pe_unw|::FrameProtocolStep = |pe_unw|::FrameProtocolStep {
+                            end_offset: 12u32,
+                            effect_kind: |pe_unw|::EFFECT_ADJUST_STACK,
+                            bytes_or_offset: alloc,
+                            reg_class: 0u8,
+                            reg_num: 0u8,
+                            reg2_class: 0u8,
+                            reg2_num: 0u8
+                        };
+                        let pro: [|pe_unw|::FrameProtocolStep; 3] = [save_slot, save_fplr, extra_alloc];
+                        |pe_unw|::arm64_append_xdata(begin_rva, end_rva, @pro[..], @empty_steps[0..0], @empty_offs[0..0], @mutable dst[0..cap], pos)
+                    },
+                    _ -> {
+                        let pro: [|pe_unw|::FrameProtocolStep; 2] = [save_slot, save_fplr];
+                        |pe_unw|::arm64_append_xdata(begin_rva, end_rva, @pro[..], @empty_steps[0..0], @empty_offs[0..0], @mutable dst[0..cap], pos)
+                    }
+                }
+            }
         };
-        let p3: u64 = match p2 > 0 {
-            true -> s_put_u8(dst, p2, cap, 228),
-            _ -> 0
-        };
-        match p3 > 0 {
-            true -> s_put_u8(dst, p3, cap, 228),
-            _ -> 0
-        }
-    }
-    machine emit_frame_codes(
-        dst: @mutable [u8],
-        pos: u64,
-        cap: u64,
-        alloc: u32
-    ) -> u64 {
-        // Reverse order of prologue (`stp fp, lr, [sp, #-16]!`; `mov fp, sp`; `sub sp, sp, #alloc`):
-        //   1. alloc_s (0x00..0x1F = alloc/16 when <= 496) or alloc_m (0xC0..0xC7 + u8 when > 496)
-        //   2. set_fp (0xE1)
-        //   3. save_fplr_x (0x81 = pre-indexed 16B stp x29, x30, [sp, #-16]!)
-        //   4. end (0xE4)
-        let small: bool = alloc <= 496;
-        let units16: u32 = (alloc >> 4) & 2047;
-        let p1: u64 = match small {
-            true -> s_put_u8(dst, pos, cap, (units16 & 31) as u8),
-            _ -> emit_alloc_m(dst, pos, cap, units16)
-        };
-        let p2: u64 = match p1 > 0 {
-            true -> s_put_u8(dst, p1, cap, 225),
-            _ -> 0
-        }; // set_fp (0xE1)
-        let p3: u64 = match p2 > 0 {
-            true -> s_put_u8(dst, p2, cap, 129),
-            _ -> 0
-        }; // save_fplr_x (0x81)
-        let p4: u64 = match p3 > 0 {
-            true -> s_put_u8(dst, p3, cap, 228),
-            _ -> 0
-        }; // end (0xE4)
-        match p4 > 0 {
-            true -> s_pad_align(dst, p4, cap, 4),
-            _ -> 0
-        }
-    }
-    machine emit_alloc_m(
-        dst: @mutable [u8],
-        pos: u64,
-        cap: u64,
-        units16: u32
-    ) -> u64 {
-        let hi: u8 = (192 | (((units16 >> 8) & 7) as u8)); // 0xC0 | high3
-        let lo: u8 = (units16 & 255) as u8;
-        let p1: u64 = s_put_u8(dst, pos, cap, hi);
-        match p1 > 0 {
-            true -> s_put_u8(dst, p1, cap, lo),
+        match res.ok {
+            true -> res.written,
             _ -> 0
         }
     }
