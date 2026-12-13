@@ -14,8 +14,7 @@ machine assert_true(
     ensures cond
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -508,4 +507,65 @@ public machine test_method_parameter_contracts_and_callbacks()
 
     // Conformance bound count disagreement rejected.
     assert_true(|pm|::check_method_parameters(@pub_p, 3u64, @priv_p, 3u64, @tmpl_p, true, 1u64, 2u64).status == |pm|::err_total_conformance_bounds());
+}
+
+machine insert_req_entries_loop(
+    table: @mutable |pkg|::RequirementTable,
+    visited: @mutable |pkg|::VisitedHandleSet,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step < limit {
+        false -> {},
+        true -> {
+            let key: |pkg|::SymbolKey = |pkg|::sym_key(step as u32, ((step % 3u64) + 1u64) as u32);
+            assert_true(|pkg|::requirement_table_insert_unique(table, key, step + 100u64, step * 10u64));
+            assert_true(!|pkg|::requirement_table_insert_unique(table, key, step + 200u64, step * 10u64 + 1u64));
+            assert_true(|pkg|::visited_handle_set_insert(visited, key));
+            assert_true(!|pkg|::visited_handle_set_insert(visited, key));
+            insert_req_entries_loop(table, visited, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_req_take_loop(
+    table: @mutable |pkg|::RequirementTable,
+    visited: @mutable |pkg|::VisitedHandleSet,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step < limit {
+        false -> {},
+        true -> {
+            let key: |pkg|::SymbolKey = |pkg|::sym_key(step as u32, ((step % 3u64) + 1u64) as u32);
+            let taken: |pkg|::RequirementTakeResult = |pkg|::requirement_table_take(table, key);
+            assert_true(taken.found && taken.owner_trait_id == step + 100u64 && taken.signature_id == step * 10u64);
+            let second_take: |pkg|::RequirementTakeResult = |pkg|::requirement_table_take(table, key);
+            assert_true(!second_take.found);
+            assert_true(!|pkg|::visited_handle_set_insert(visited, key));
+            verify_req_take_loop(table, visited, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_requirement_table_and_visited_handle_set_rehash()
+    satisfies Stage05SupplyPackagesAndProvidersTests::run
+    crashes? Trap
+{
+    mutable requirements: |pkg|::RequirementTable = |pkg|::requirement_table_empty();
+    mutable visited: |pkg|::VisitedHandleSet = |pkg|::visited_handle_set_empty();
+    insert_req_entries_loop(@mutable requirements, @mutable visited, 0u64, 32u64);
+    assert_true(requirements.entry_count == 32u64 && requirements.use_slots);
+    assert_true(visited.entry_count == 32u64 && visited.use_slots);
+    verify_req_take_loop(@mutable requirements, @mutable visited, 0u64, 32u64);
+    let missing: |pkg|::RequirementTakeResult = |pkg|::requirement_table_take(@mutable requirements, |pkg|::sym_key(99u32, 1u32));
+    assert_true(!missing.found);
 }

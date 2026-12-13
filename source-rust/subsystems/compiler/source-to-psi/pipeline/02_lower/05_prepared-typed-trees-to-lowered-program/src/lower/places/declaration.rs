@@ -765,7 +765,7 @@ pub(crate) fn declare<'a, 'b>(
     }
     // Pick one canonical plain primitive type per scalar so references to
     // scalar fields capture existing field storage instead of creating new types.
-    let mut primitive_carriers: Vec<(ScalarType, StructuralTypeId)> = Vec::new();
+    let mut primitive_carriers = PrimitiveCarrierMap::default();
     for declaration in &structural_types {
         if let StructuralTypeShape::PrimitiveScalar(scalar) = declaration.shape
             && declaration.scalar_restriction.is_none()
@@ -775,12 +775,7 @@ pub(crate) fn declare<'a, 'b>(
             && declaration.no_code_affine_cleanup
             && declaration.descriptor_cleanup
         {
-            match primitive_carriers.binary_search_by_key(&scalar, |(existing, _)| *existing) {
-                Ok(index) => {
-                    primitive_carriers[index].1 = primitive_carriers[index].1.min(declaration.id);
-                }
-                Err(index) => primitive_carriers.insert(index, (scalar, declaration.id)),
-            }
+            primitive_carriers.record_min(scalar, declaration.id);
         }
     }
     if !primitive_carriers.is_empty() {
@@ -801,10 +796,7 @@ pub(crate) fn declare<'a, 'b>(
                 if field.inline_carrier.is_none()
                     && let StructuralFieldType::Scalar(scalar) = field.field_type
                 {
-                    field.inline_carrier = primitive_carriers
-                        .binary_search_by_key(&scalar, |(existing, _)| *existing)
-                        .ok()
-                        .map(|index| primitive_carriers[index].1);
+                    field.inline_carrier = primitive_carriers.get(scalar);
                 }
             }
         }
@@ -1468,5 +1460,116 @@ impl Records<'_> {
             detail: String::from("a scalar place's exact primitive type is not uniquely declared"),
             obligation: None,
         })
+    }
+}
+
+const PRIMITIVE_CARRIER_INLINE_LIMIT: usize = 16;
+
+fn scalar_type_hash(scalar_key: ScalarType) -> u64 {
+    std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, scalar_key)
+}
+
+#[derive(Default)]
+struct PrimitiveCarrierMap {
+    entries: Vec<(ScalarType, StructuralTypeId)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl PrimitiveCarrierMap {
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn find_entry(&self, scalar_key: ScalarType) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|(existing_key, _)| *existing_key == scalar_key);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (scalar_type_hash(scalar_key) as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.entries[entry_index].0 == scalar_key {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, (scalar_key, _)) in self.entries.iter().copied().enumerate() {
+            let mut slot_position = (scalar_type_hash(scalar_key) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn record_min(&mut self, scalar_key: ScalarType, carrier_type_id: StructuralTypeId) {
+        if let Some(entry_index) = self.find_entry(scalar_key) {
+            self.entries[entry_index].1 = self.entries[entry_index].1.min(carrier_type_id);
+            return;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((scalar_key, carrier_type_id));
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if self.entries.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(32);
+                self.rebuild_slots(next_slot_count);
+            } else {
+                let slot_mask = slots.len() - 1;
+                let mut slot_position = (scalar_type_hash(scalar_key) as usize) & slot_mask;
+                while slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                slots[slot_position] = Some(entry_index);
+            }
+        } else if self.entries.len() > PRIMITIVE_CARRIER_INLINE_LIMIT {
+            self.rebuild_slots(64);
+        }
+    }
+
+    fn get(&self, scalar_key: ScalarType) -> Option<StructuralTypeId> {
+        let entry_index = self.find_entry(scalar_key)?;
+        Some(self.entries[entry_index].1)
+    }
+}
+
+#[cfg(test)]
+mod primitive_carrier_tests {
+    use super::*;
+    use semantic_vocabulary::CallableContractId;
+
+    #[test]
+    fn primitive_carrier_map_tracks_min_type_id_across_rehash() {
+        let mut carriers = PrimitiveCarrierMap::default();
+        assert!(carriers.is_empty());
+
+        let scalar_bool = ScalarType::Boolean;
+        carriers.record_min(scalar_bool, StructuralTypeId::new(20).unwrap());
+        carriers.record_min(scalar_bool, StructuralTypeId::new(5).unwrap());
+        carriers.record_min(scalar_bool, StructuralTypeId::new(12).unwrap());
+        assert_eq!(carriers.get(scalar_bool), StructuralTypeId::new(5));
+
+        for step in 1u64..=30 {
+            let scalar = ScalarType::Callable(CallableContractId::new(step).unwrap());
+            carriers.record_min(scalar, StructuralTypeId::new(100 + step).unwrap());
+            carriers.record_min(scalar, StructuralTypeId::new(50 + step).unwrap());
+            carriers.record_min(scalar, StructuralTypeId::new(200 + step).unwrap());
+        }
+        assert!(carriers.slots.is_some());
+        assert_eq!(carriers.get(scalar_bool), StructuralTypeId::new(5));
+        for step in 1u64..=30 {
+            let scalar = ScalarType::Callable(CallableContractId::new(step).unwrap());
+            assert_eq!(carriers.get(scalar), StructuralTypeId::new(50 + step));
+        }
+        let missing = ScalarType::Callable(CallableContractId::new(999).unwrap());
+        assert_eq!(carriers.get(missing), None);
     }
 }
