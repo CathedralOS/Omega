@@ -1,0 +1,1363 @@
+// Verification suite for Stage 06 mathematical equality declaration resolution,
+// refusal classification, discharge filters, bounded congruence/transitivity search,
+// ground completion, finite-sum equality rules, and product decomposition.
+
+use abstraction.omg;
+use rearrangement.omg;
+use declarations_and_search.omg as equality_core;
+
+public trait DeclarationsAndSearchTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_constant_node(
+    payload: u64
+) -> |abstraction|::TermNode {
+    |abstraction|::TermNode {
+        kind: |abstraction|::TERM_CONST,
+        payload: payload,
+        left: |abstraction|::NO_TERM,
+        right: |abstraction|::NO_TERM
+    }
+}
+
+machine make_variable_node(
+    variable_index: u64
+) -> |abstraction|::TermNode {
+    |abstraction|::TermNode {
+        kind: |abstraction|::TERM_VAR,
+        payload: variable_index,
+        left: |abstraction|::NO_TERM,
+        right: |abstraction|::NO_TERM
+    }
+}
+
+machine make_apply_node(
+    function_term: u64,
+    argument_term: u64
+) -> |abstraction|::TermNode {
+    |abstraction|::TermNode {
+        kind: |abstraction|::TERM_APPLY,
+        payload: 0u64,
+        left: function_term,
+        right: argument_term
+    }
+}
+
+machine make_lambda_node(
+    domain_term: u64,
+    body_term: u64
+) -> |abstraction|::TermNode {
+    |abstraction|::TermNode {
+        kind: |abstraction|::TERM_LAMBDA,
+        payload: 0u64,
+        left: domain_term,
+        right: body_term
+    }
+}
+
+machine make_two_node(
+) -> |abstraction|::TermNode {
+    |abstraction|::TermNode {
+        kind: |abstraction|::TERM_TWO,
+        payload: 0u64,
+        left: |abstraction|::NO_TERM,
+        right: |abstraction|::NO_TERM
+    }
+}
+
+machine make_int_scalar(
+    is_signed: bool,
+    bit_width: u64,
+    is_address: bool
+) -> |equality_core|::ScalarTypeSpec {
+    |equality_core|::ScalarTypeSpec {
+        kind: |equality_core|::SCALAR_KIND_INTEGER,
+        is_signed: is_signed,
+        bit_width: bit_width,
+        is_address: is_address
+    }
+}
+
+machine make_bool_scalar(
+) -> |equality_core|::ScalarTypeSpec {
+    |equality_core|::ScalarTypeSpec {
+        kind: |equality_core|::SCALAR_KIND_BOOLEAN,
+        is_signed: false,
+        bit_width: 1u64,
+        is_address: false
+    }
+}
+
+machine make_float_scalar(
+    bit_width: u64
+) -> |equality_core|::ScalarTypeSpec {
+    |equality_core|::ScalarTypeSpec {
+        kind: |equality_core|::SCALAR_KIND_IEEE_FLOAT,
+        is_signed: true,
+        bit_width: bit_width,
+        is_address: false
+    }
+}
+
+machine make_structural_carrier(
+    structural_type_id: u64
+) -> |equality_core|::FieldCarrierSpec {
+    |equality_core|::FieldCarrierSpec {
+        kind: |equality_core|::FIELD_CARRIER_CLAUSE_STRUCTURAL,
+        scalar_type: make_bool_scalar(),
+        structural_type_id: structural_type_id,
+        field_id: 0u64,
+        erased_identity: 0u64
+    }
+}
+
+machine make_scalar_carrier(
+    scalar_type: |equality_core|::ScalarTypeSpec
+) -> |equality_core|::FieldCarrierSpec {
+    |equality_core|::FieldCarrierSpec {
+        kind: |equality_core|::FIELD_CARRIER_CLAUSE_SCALAR,
+        scalar_type: scalar_type,
+        structural_type_id: 0u64,
+        field_id: 0u64,
+        erased_identity: 0u64
+    }
+}
+
+machine make_no_supplier(
+) -> |equality_core|::SupplierId {
+    |equality_core|::SupplierId { has_supplier: false, arena_index: 0u64, generation: 0u64 }
+}
+
+machine make_supplier(
+    arena_index: u64,
+    generation: u64
+) -> |equality_core|::SupplierId {
+    |equality_core|::SupplierId {
+        has_supplier: true,
+        arena_index: arena_index,
+        generation: generation
+    }
+}
+
+public machine test_bridged_integer_and_refusal_classification()
+    satisfies DeclarationsAndSearchTests::run
+    crashes? Trap
+{
+    // 1:1 with Rust `the_bridge_takes_only_two_operands_of_one_integer_type`.
+    let narrow_i32: |equality_core|::ScalarTypeSpec = make_int_scalar(true, 32u64, false);
+    let wide_i64: |equality_core|::ScalarTypeSpec = make_int_scalar(true, 64u64, false);
+    let unsigned_u32: |equality_core|::ScalarTypeSpec = make_int_scalar(false, 32u64, false);
+    let address_usize: |equality_core|::ScalarTypeSpec = make_int_scalar(false, 64u64, true);
+
+    assert_true(|equality_core|::is_bridged_integer(narrow_i32, narrow_i32, narrow_i32));
+    assert_true(!|equality_core|::is_bridged_integer(narrow_i32, narrow_i32, wide_i64));
+    assert_true(!|equality_core|::is_bridged_integer(wide_i64, narrow_i32, wide_i64));
+    assert_true(!|equality_core|::is_bridged_integer(narrow_i32, narrow_i32, unsigned_u32));
+    assert_true(!|equality_core|::is_bridged_integer(address_usize, address_usize, address_usize));
+
+    // 1:1 with Rust `declaration_refusal_separates_foreign_table_defects_from_unserved_forms`.
+    assert_true(|equality_core|::classify_declaration_refusal(|equality_core|::DECL_ERR_LAW_NOT_IN_TABLE) == |equality_core|::REFUSAL_REASON_FOREIGN_IDENTITY);
+    assert_true(|equality_core|::classify_declaration_refusal(|equality_core|::DECL_ERR_OPERATION_NOT_IN_TABLE) == |equality_core|::REFUSAL_REASON_FOREIGN_IDENTITY);
+    assert_true(|equality_core|::classify_declaration_refusal(|equality_core|::DECL_ERR_CITATION_CHANGED_ENDPOINTS) == |equality_core|::REFUSAL_REASON_FOREIGN_IDENTITY);
+    assert_true(|equality_core|::classify_declaration_refusal(|equality_core|::DECL_ERR_LAW_FOREIGN_FORMAL) == |equality_core|::REFUSAL_REASON_FOREIGN_IDENTITY);
+    assert_true(|equality_core|::classify_declaration_refusal(|equality_core|::DECL_ERR_INPUT_ROOT_NO_RECORD) == |equality_core|::REFUSAL_REASON_FOREIGN_IDENTITY);
+    assert_true(|equality_core|::classify_declaration_refusal(|equality_core|::DECL_ERR_NON_FIELD_PATH_STEP) == |equality_core|::REFUSAL_REASON_UNSUPPORTED);
+    assert_true(|equality_core|::classify_declaration_refusal(|equality_core|::DECL_ERR_PRODUCT_NO_FIELDS) == |equality_core|::REFUSAL_REASON_UNSUPPORTED);
+    assert_true(|equality_core|::classify_declaration_refusal(|equality_core|::DECL_ERR_NO_WHOLE_VALUE_OPERAND) == |equality_core|::REFUSAL_REASON_UNSUPPORTED);
+
+    // BudgetLimit -> UnprovedCause mapping and CoreError -> SearchStatus mapping.
+    let known_expansion: |equality_core|::UnprovedCauseInfo = |equality_core|::budget_limit_to_unproved_cause(|equality_core|::BudgetLimitInfo {
+        kind: |equality_core|::BUDGET_LIMIT_INDEX_EXPANSION_TERMS,
+        expansion_limit: 64u64,
+        summands_known: true,
+        summands_count: 128u64
+    });
+    assert_true(known_expansion.cause == |equality_core|::UNPROVED_CAUSE_INDEX_EXPANSION_EXHAUSTED);
+    assert_true(known_expansion.limit == 64u64 && known_expansion.requested == 128u64);
+
+    let overflow_expansion: |equality_core|::UnprovedCauseInfo = |equality_core|::budget_limit_to_unproved_cause(|equality_core|::BudgetLimitInfo {
+        kind: |equality_core|::BUDGET_LIMIT_INDEX_EXPANSION_TERMS,
+        expansion_limit: 64u64,
+        summands_known: false,
+        summands_count: 0u64
+    });
+    assert_true(overflow_expansion.cause == |equality_core|::UNPROVED_CAUSE_INDEX_EXPANSION_EXHAUSTED);
+    assert_true(overflow_expansion.requested == |equality_core|::UNBOUNDED_REQUESTED_SUMMANDS);
+
+    let search_limit_cause: |equality_core|::UnprovedCauseInfo = |equality_core|::budget_limit_to_unproved_cause(|equality_core|::BudgetLimitInfo {
+        kind: |equality_core|::BUDGET_LIMIT_SEARCH_STEPS,
+        expansion_limit: 0u64,
+        summands_known: false,
+        summands_count: 0u64
+    });
+    assert_true(search_limit_cause.cause == |equality_core|::UNPROVED_CAUSE_BUDGET_EXHAUSTED);
+
+    assert_true(|equality_core|::map_core_error_to_search_status(|equality_core|::CORE_ERROR_STEP_CEILING) == |equality_core|::SEARCH_STATUS_BUDGET);
+    assert_true(|equality_core|::map_core_error_to_search_status(|equality_core|::CORE_ERROR_OTHER) == |equality_core|::SEARCH_STATUS_KERNEL_ERROR);
+}
+
+public machine test_declaration_table_gating_and_type_checks()
+    satisfies DeclarationsAndSearchTests::run
+    crashes? Trap
+{
+    mutable nodes: [|abstraction|::TermNode; 32];
+    mutable entries: [|equality_core|::DeclarationEntry; 16];
+    // 0: TypeA, 1: TypeB
+    nodes[0u64] = make_constant_node(100u64);
+    nodes[1u64] = make_constant_node(200u64);
+
+    let supplier_one: |equality_core|::SupplierId = make_supplier(7u64, 1u64);
+    let supplier_other: |equality_core|::SupplierId = make_supplier(9u64, 1u64);
+    let suppliers: [|equality_core|::SupplierId; 1] = [supplier_one];
+    let dummy_carrier: |equality_core|::FieldCarrierSpec = make_structural_carrier(0u64);
+
+    let op_key: |equality_core|::NamedKey = |equality_core|::NamedKey {
+        kind: |equality_core|::NAMED_OPERATION,
+        primary_id: 11u64,
+        secondary_id: 0u64,
+        path_hash: 0u64,
+        supplier: supplier_one,
+        carrier: dummy_carrier
+    };
+    // Without supplier table gating, declaring op_key succeeds.
+    let inserted_first: |equality_core|::DeclarationInsertResult = |equality_core|::declare_named_entry(
+        @mutable nodes[..],
+        2u64,
+        @mutable entries[..],
+        0u64,
+        false,
+        @suppliers[..],
+        1u64,
+        op_key,
+        0u64
+    );
+    assert_true(inserted_first.error_code == |equality_core|::DECL_ERR_NONE);
+    assert_true(inserted_first.next_entry_count == 1u64 && inserted_first.next_node_count == 3u64);
+
+    // Re-declaring the same key with the same type reuses the existing handle.
+    let reused: |equality_core|::DeclarationInsertResult = |equality_core|::declare_named_entry(
+        @mutable nodes[..],
+        3u64,
+        @mutable entries[..],
+        1u64,
+        true,
+        @suppliers[..],
+        1u64,
+        op_key,
+        0u64
+    );
+    assert_true(reused.error_code == |equality_core|::DECL_ERR_NONE);
+    assert_true(reused.term_handle == inserted_first.term_handle);
+
+    // Re-declaring the same key with a different type fails with DECL_ERR_ENTRY_TYPE_MISMATCH.
+    let mismatched: |equality_core|::DeclarationInsertResult = |equality_core|::declare_named_entry(
+        @mutable nodes[..],
+        3u64,
+        @mutable entries[..],
+        1u64,
+        true,
+        @suppliers[..],
+        1u64,
+        op_key,
+        1u64
+    );
+    assert_true(mismatched.error_code == |equality_core|::DECL_ERR_ENTRY_TYPE_MISMATCH);
+
+    // With supplier table gating active, a new operation from a listed supplier is refused.
+    let unlisted_supplier_op: |equality_core|::NamedKey = |equality_core|::NamedKey {
+        kind: |equality_core|::NAMED_OPERATION,
+        primary_id: 12u64,
+        secondary_id: 0u64,
+        path_hash: 0u64,
+        supplier: supplier_one,
+        carrier: dummy_carrier
+    };
+    let blocked_op: |equality_core|::DeclarationInsertResult = |equality_core|::declare_named_entry(
+        @mutable nodes[..],
+        3u64,
+        @mutable entries[..],
+        1u64,
+        true,
+        @suppliers[..],
+        1u64,
+        unlisted_supplier_op,
+        0u64
+    );
+    assert_true(blocked_op.error_code == |equality_core|::DECL_ERR_OPERATION_NOT_IN_TABLE);
+
+    // An unlisted law is refused when supplier table gating is active.
+    let unlisted_law: |equality_core|::NamedKey = |equality_core|::NamedKey {
+        kind: |equality_core|::NAMED_LAW,
+        primary_id: 5u64,
+        secondary_id: 0u64,
+        path_hash: 0u64,
+        supplier: make_no_supplier(),
+        carrier: dummy_carrier
+    };
+    let blocked_law: |equality_core|::DeclarationInsertResult = |equality_core|::declare_named_entry(
+        @mutable nodes[..],
+        3u64,
+        @mutable entries[..],
+        1u64,
+        true,
+        @suppliers[..],
+        1u64,
+        unlisted_law,
+        0u64
+    );
+    assert_true(blocked_law.error_code == |equality_core|::DECL_ERR_LAW_NOT_IN_TABLE);
+
+    // An operation from an unlisted supplier is still allowed.
+    let foreign_op: |equality_core|::NamedKey = |equality_core|::NamedKey {
+        kind: |equality_core|::NAMED_OPERATION,
+        primary_id: 13u64,
+        secondary_id: 0u64,
+        path_hash: 0u64,
+        supplier: supplier_other,
+        carrier: dummy_carrier
+    };
+    let allowed_op: |equality_core|::DeclarationInsertResult = |equality_core|::declare_named_entry(
+        @mutable nodes[..],
+        3u64,
+        @mutable entries[..],
+        1u64,
+        true,
+        @suppliers[..],
+        1u64,
+        foreign_op,
+        0u64
+    );
+    assert_true(allowed_op.error_code == |equality_core|::DECL_ERR_NONE);
+    assert_true(allowed_op.next_entry_count == 2u64);
+}
+
+public machine test_product_tuples_field_paths_and_cycles()
+    satisfies DeclarationsAndSearchTests::run
+    crashes? Trap
+{
+    mutable nodes: [|abstraction|::TermNode; 64];
+    nodes[0u64] = make_constant_node(1u64);
+    nodes[1u64] = make_constant_node(2u64);
+    nodes[2u64] = make_constant_node(3u64);
+
+    // Cycle check.
+    let declaring: [u64; 2] = [10u64, 20u64];
+    assert_true(|equality_core|::check_record_cycle(@declaring[..], 2u64, 20u64));
+    assert_true(!|equality_core|::check_record_cycle(@declaring[..], 2u64, 30u64));
+
+    // Product record eligibility.
+    let ordinary_record: |equality_core|::ProductRecordSpec = |equality_core|::ProductRecordSpec {
+        record_type_id: 100u64,
+        has_quotient_carrier: false,
+        has_scalar_restriction: false,
+        field_start: 0u64,
+        field_count: 2u64
+    };
+    let quotient_record: |equality_core|::ProductRecordSpec = |equality_core|::ProductRecordSpec {
+        record_type_id: 101u64,
+        has_quotient_carrier: true,
+        has_scalar_restriction: false,
+        field_start: 0u64,
+        field_count: 2u64
+    };
+    assert_true(|equality_core|::is_product_record(ordinary_record));
+    assert_true(!|equality_core|::is_product_record(quotient_record));
+
+    // Build 3-tuple and project through nested record path Outer(100).inner(field 2 -> Inner 200).leaf(field 1 -> i32).
+    let tuple_components: [u64; 3] = [0u64, 1u64, 2u64];
+    let built_tuple: |abstraction|::ArenaWriteResult = |equality_core|::build_tuple_term(@mutable nodes[..], 3u64, @tuple_components[..], 3u64);
+    assert_true(built_tuple.ok);
+
+    let int_carrier: |equality_core|::FieldCarrierSpec = make_scalar_carrier(make_int_scalar(true, 32u64, false));
+    let inner_carrier: |equality_core|::FieldCarrierSpec = make_structural_carrier(200u64);
+    let outer_carrier: |equality_core|::FieldCarrierSpec = make_structural_carrier(100u64);
+    let erased_carrier: |equality_core|::FieldCarrierSpec = |equality_core|::FieldCarrierSpec {
+        kind: |equality_core|::FIELD_CARRIER_ERASED,
+        scalar_type: make_bool_scalar(),
+        structural_type_id: 0u64,
+        field_id: 0u64,
+        erased_identity: 999u64
+    };
+
+    let records: [|equality_core|::ProductRecordSpec; 2] = [
+        ordinary_record,
+        |equality_core|::ProductRecordSpec {
+            record_type_id: 200u64,
+            has_quotient_carrier: false,
+            has_scalar_restriction: false,
+            field_start: 2u64,
+            field_count: 2u64
+        }
+    ];
+    let fields: [|equality_core|::ProductFieldSpec; 4] = [
+        |equality_core|::ProductFieldSpec {
+            field_id: 1u64,
+            field_identity: 1001u64,
+            carrier: int_carrier
+        },
+        |equality_core|::ProductFieldSpec {
+            field_id: 2u64,
+            field_identity: 1002u64,
+            carrier: inner_carrier
+        },
+        |equality_core|::ProductFieldSpec {
+            field_id: 1u64,
+            field_identity: 2001u64,
+            carrier: int_carrier
+        },
+        |equality_core|::ProductFieldSpec {
+            field_id: 2u64,
+            field_identity: 2002u64,
+            carrier: erased_carrier
+        }
+    ];
+
+    let valid_path: [|equality_core|::PathSegmentSpec; 2] = [
+        |equality_core|::PathSegmentSpec { kind: |equality_core|::PATH_SEGMENT_FIELD, field_id: 2u64 },
+        |equality_core|::PathSegmentSpec { kind: |equality_core|::PATH_SEGMENT_FIELD, field_id: 1u64 }
+    ];
+    let resolved: |equality_core|::FieldPathResult = |equality_core|::resolve_field_path(
+        @mutable nodes[..],
+        built_tuple.next_len,
+        @records[..],
+        2u64,
+        @fields[..],
+        4u64,
+        0u64,
+        outer_carrier,
+        @valid_path[..],
+        2u64
+    );
+    assert_true(resolved.error_code == |equality_core|::DECL_ERR_NONE);
+    assert_true(|equality_core|::field_carriers_equal(resolved.result_carrier, int_carrier));
+
+    // Reject non-field path segment.
+    let bad_segment_path: [|equality_core|::PathSegmentSpec; 1] = [|equality_core|::PathSegmentSpec { kind: |equality_core|::PATH_SEGMENT_OTHER, field_id: 1u64 }];
+    let bad_segment_result: |equality_core|::FieldPathResult = |equality_core|::resolve_field_path(
+        @mutable nodes[..],
+        resolved.next_node_count,
+        @records[..],
+        2u64,
+        @fields[..],
+        4u64,
+        0u64,
+        outer_carrier,
+        @bad_segment_path[..],
+        1u64
+    );
+    assert_true(bad_segment_result.error_code == |equality_core|::DECL_ERR_NON_FIELD_PATH_STEP);
+
+    // Reject erased field with no clause carrier.
+    let erased_path: [|equality_core|::PathSegmentSpec; 2] = [
+        |equality_core|::PathSegmentSpec { kind: |equality_core|::PATH_SEGMENT_FIELD, field_id: 2u64 },
+        |equality_core|::PathSegmentSpec { kind: |equality_core|::PATH_SEGMENT_FIELD, field_id: 2u64 }
+    ];
+    let erased_result: |equality_core|::FieldPathResult = |equality_core|::resolve_field_path(
+        @mutable nodes[..],
+        resolved.next_node_count,
+        @records[..],
+        2u64,
+        @fields[..],
+        4u64,
+        0u64,
+        outer_carrier,
+        @erased_path[..],
+        2u64
+    );
+    assert_true(erased_result.error_code == |equality_core|::DECL_ERR_FIELD_NO_CLAUSE_TYPE);
+}
+
+public machine test_law_citation_validation_and_identity_table_laws()
+    satisfies DeclarationsAndSearchTests::run
+    crashes? Trap
+{
+    mutable nodes: [|abstraction|::TermNode; 64];
+    // 0: law_handle, 1: arg_a, 2: arg_b, 3: add_op, 4: mul_op, 5: law_comm, 6: law_assoc, 7: law_dist, 8: law_unit
+    nodes[0u64] = make_constant_node(50u64);
+    nodes[1u64] = make_constant_node(51u64);
+    nodes[2u64] = make_constant_node(52u64);
+    nodes[3u64] = make_constant_node(53u64);
+    nodes[4u64] = make_constant_node(54u64);
+    nodes[5u64] = make_constant_node(55u64);
+    nodes[6u64] = make_constant_node(56u64);
+    nodes[7u64] = make_constant_node(57u64);
+    nodes[8u64] = make_constant_node(58u64);
+
+    let int_carrier: |equality_core|::FieldCarrierSpec = make_scalar_carrier(make_int_scalar(true, 64u64, false));
+    let struct_carrier: |equality_core|::FieldCarrierSpec = make_structural_carrier(77u64);
+
+    let binders: [|equality_core|::LawBinderSpec; 2] = [
+        |equality_core|::LawBinderSpec {
+            kind: |equality_core|::LAW_BINDER_STRUCTURAL,
+            binder_id: 10u64
+        },
+        |equality_core|::LawBinderSpec { kind: |equality_core|::LAW_BINDER_SCALAR, binder_id: 20u64 }
+    ];
+    let original_values: [|equality_core|::ClauseValueSpec; 2] = [
+        |equality_core|::ClauseValueSpec {
+            operand_kind: |equality_core|::OPERAND_INPUT,
+            root_or_value_id: 10u64,
+            path_is_empty: true,
+            carrier: struct_carrier,
+            resolved_term: 1u64
+        },
+        |equality_core|::ClauseValueSpec {
+            operand_kind: |equality_core|::OPERAND_SCALAR_VALUE,
+            root_or_value_id: 20u64,
+            path_is_empty: true,
+            carrier: int_carrier,
+            resolved_term: 2u64
+        }
+    ];
+    let actual_values: [|equality_core|::ClauseValueSpec; 2] = [
+        |equality_core|::ClauseValueSpec {
+            operand_kind: |equality_core|::OPERAND_INPUT,
+            root_or_value_id: 99u64,
+            path_is_empty: true,
+            carrier: struct_carrier,
+            resolved_term: 1u64
+        },
+        |equality_core|::ClauseValueSpec {
+            operand_kind: |equality_core|::OPERAND_SCALAR_VALUE,
+            root_or_value_id: 88u64,
+            path_is_empty: true,
+            carrier: int_carrier,
+            resolved_term: 2u64
+        }
+    ];
+    mutable args_out: [u64; 4];
+    let cited_ok: |equality_core|::LawCitationResult = |equality_core|::validate_and_instantiate_law_citation(
+        @mutable nodes[..],
+        9u64,
+        true,
+        0u64,
+        1u64,
+        0u64,
+        1u64,
+        @original_values[..],
+        2u64,
+        @actual_values[..],
+        2u64,
+        @binders[..],
+        2u64,
+        0u64,
+        @mutable args_out[..]
+    );
+    assert_true(cited_ok.error_code == |equality_core|::DECL_ERR_NONE);
+    assert_true(cited_ok.argument_count == 2u64);
+    assert_true(args_out[0u64] == 1u64 && args_out[1u64] == 2u64);
+
+    // Reject changed endpoints.
+    let bad_endpoints: |equality_core|::LawCitationResult = |equality_core|::validate_and_instantiate_law_citation(
+        @mutable nodes[..],
+        cited_ok.next_node_count,
+        true,
+        0u64,
+        1u64,
+        1u64,
+        0u64,
+        @original_values[..],
+        2u64,
+        @actual_values[..],
+        2u64,
+        @binders[..],
+        2u64,
+        0u64,
+        @mutable args_out[..]
+    );
+    assert_true(bad_endpoints.error_code == |equality_core|::DECL_ERR_CITATION_CHANGED_ENDPOINTS);
+
+    // Classify Identity table laws: merge commutes + associates, admit supplier-matched distribution, collect unit law.
+    let supplier_a: |equality_core|::SupplierId = make_supplier(1u64, 1u64);
+    let supplier_b: |equality_core|::SupplierId = make_supplier(2u64, 1u64);
+    let laws: [|equality_core|::IdentityTableLawSpec; 5] = [
+        |equality_core|::IdentityTableLawSpec {
+            law_term: 5u64,
+            carrier: 1u64,
+            formal_count: 2u64,
+            supplier: supplier_a,
+            shape: |equality_core|::OPERAND_LAW_COMMUTES,
+            operation_term: 3u64,
+            operation_supplier: supplier_a,
+            inner_operation_term: |abstraction|::NO_TERM,
+            inner_operation_supplier: make_no_supplier(),
+            left_nested_first: false,
+            from_left: false,
+            product_first: false
+        },
+        |equality_core|::IdentityTableLawSpec {
+            law_term: 6u64,
+            carrier: 1u64,
+            formal_count: 3u64,
+            supplier: supplier_a,
+            shape: |equality_core|::OPERAND_LAW_ASSOCIATES,
+            operation_term: 3u64,
+            operation_supplier: supplier_a,
+            inner_operation_term: |abstraction|::NO_TERM,
+            inner_operation_supplier: make_no_supplier(),
+            left_nested_first: true,
+            from_left: false,
+            product_first: false
+        },
+        |equality_core|::IdentityTableLawSpec {
+            law_term: 7u64,
+            carrier: 1u64,
+            formal_count: 3u64,
+            supplier: supplier_a,
+            shape: |equality_core|::OPERAND_LAW_DISTRIBUTES,
+            operation_term: 4u64,
+            operation_supplier: supplier_a,
+            inner_operation_term: 3u64,
+            inner_operation_supplier: supplier_a,
+            left_nested_first: false,
+            from_left: true,
+            product_first: true
+        },
+        // Mismatched operation supplier -> skipped.
+        |equality_core|::IdentityTableLawSpec {
+            law_term: 7u64,
+            carrier: 1u64,
+            formal_count: 2u64,
+            supplier: supplier_a,
+            shape: |equality_core|::OPERAND_LAW_COMMUTES,
+            operation_term: 4u64,
+            operation_supplier: supplier_b,
+            inner_operation_term: |abstraction|::NO_TERM,
+            inner_operation_supplier: make_no_supplier(),
+            left_nested_first: false,
+            from_left: false,
+            product_first: false
+        },
+        |equality_core|::IdentityTableLawSpec {
+            law_term: 8u64,
+            carrier: 1u64,
+            formal_count: 1u64,
+            supplier: supplier_a,
+            shape: |equality_core|::OPERAND_LAW_NONE,
+            operation_term: |abstraction|::NO_TERM,
+            operation_supplier: make_no_supplier(),
+            inner_operation_term: |abstraction|::NO_TERM,
+            inner_operation_supplier: make_no_supplier(),
+            left_nested_first: false,
+            from_left: false,
+            product_first: false
+        }
+    ];
+    mutable licenses_out: [|equality_core|::OperationLicense; 4];
+    mutable distributions_out: [|rearrangement|::DistributionLaw; 4];
+    mutable unit_laws_out: [u64; 4];
+    let classified: |equality_core|::IdentityTableClassificationResult = |equality_core|::classify_identity_table_laws(
+        @nodes[..],
+        cited_ok.next_node_count,
+        @laws[..],
+        5u64,
+        @mutable licenses_out[..],
+        @mutable distributions_out[..],
+        @mutable unit_laws_out[..]
+    );
+    assert_true(classified.license_count == 1u64);
+    assert_true(licenses_out[0u64].has_commutes && licenses_out[0u64].has_associates);
+    assert_true(licenses_out[0u64].commutes_law == 5u64 && licenses_out[0u64].associates_law == 6u64);
+    assert_true(classified.distribution_count == 1u64);
+    assert_true(distributions_out[0u64].outer_op == 4u64 && distributions_out[0u64].inner_op == 3u64);
+    assert_true(classified.unit_law_count == 1u64 && unit_laws_out[0u64] == 8u64);
+}
+
+public machine test_discharge_filters_and_connected_scalar_closure()
+    satisfies DeclarationsAndSearchTests::run
+    crashes? Trap
+{
+    let i32_type: |equality_core|::ScalarTypeSpec = make_int_scalar(true, 32u64, false);
+    let f64_type: |equality_core|::ScalarTypeSpec = make_float_scalar(64u64);
+    let dummy_type: |equality_core|::ScalarTypeSpec = make_bool_scalar();
+
+    // Freshness rules.
+    assert_true(|equality_core|::is_callee_premise_fresh(false, true, false, false, false, false));
+    assert_true(!|equality_core|::is_callee_premise_fresh(true, true, false, false, false, false));
+    assert_true(|equality_core|::is_callee_premise_fresh(true, true, false, true, false, true));
+    assert_true(|equality_core|::is_callee_premise_fresh(true, true, true, true, true, false));
+    assert_true(!|equality_core|::is_callee_premise_fresh(false, true, true, true, false, true));
+
+    // Copy/literal axiom admission: floats admitted unconditionally; integers require named values.
+    let float_val_left: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
+        kind: |equality_core|::SCALAR_TERM_VALUE,
+        term_id: 1u64,
+        scalar_type: f64_type,
+        left_kind: 0u8,
+        left_type: dummy_type,
+        right_kind: 0u8,
+        right_type: dummy_type
+    };
+    let float_lit_right: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
+        kind: |equality_core|::SCALAR_TERM_FLOAT_LITERAL,
+        term_id: 2u64,
+        scalar_type: f64_type,
+        left_kind: 0u8,
+        left_type: dummy_type,
+        right_kind: 0u8,
+        right_type: dummy_type
+    };
+    assert_true(|equality_core|::should_admit_copy_axiom(float_val_left, float_lit_right, false, false));
+
+    let int_val_left: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
+        kind: |equality_core|::SCALAR_TERM_VALUE,
+        term_id: 10u64,
+        scalar_type: i32_type,
+        left_kind: 0u8,
+        left_type: dummy_type,
+        right_kind: 0u8,
+        right_type: dummy_type
+    };
+    let int_lit_right: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
+        kind: |equality_core|::SCALAR_TERM_INTEGER_LITERAL,
+        term_id: 20u64,
+        scalar_type: i32_type,
+        left_kind: 0u8,
+        left_type: dummy_type,
+        right_kind: 0u8,
+        right_type: dummy_type
+    };
+    assert_true(!|equality_core|::should_admit_copy_axiom(int_val_left, int_lit_right, false, false));
+    assert_true(|equality_core|::should_admit_copy_axiom(int_val_left, int_lit_right, true, false));
+
+    // Connected scalar equality fixpoint: initial={10}; premise0 (10==20, realized); premise1 (20==30); premise2 (40==50 disconnected).
+    let term_20: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
+        kind: |equality_core|::SCALAR_TERM_VALUE,
+        term_id: 20u64,
+        scalar_type: i32_type,
+        left_kind: 0u8,
+        left_type: dummy_type,
+        right_kind: 0u8,
+        right_type: dummy_type
+    };
+    let term_30: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
+        kind: |equality_core|::SCALAR_TERM_VALUE,
+        term_id: 30u64,
+        scalar_type: i32_type,
+        left_kind: 0u8,
+        left_type: dummy_type,
+        right_kind: 0u8,
+        right_type: dummy_type
+    };
+    let term_40: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
+        kind: |equality_core|::SCALAR_TERM_VALUE,
+        term_id: 40u64,
+        scalar_type: i32_type,
+        left_kind: 0u8,
+        left_type: dummy_type,
+        right_kind: 0u8,
+        right_type: dummy_type
+    };
+    let term_50: |equality_core|::ScalarTermSummary = |equality_core|::ScalarTermSummary {
+        kind: |equality_core|::SCALAR_TERM_VALUE,
+        term_id: 50u64,
+        scalar_type: i32_type,
+        left_kind: 0u8,
+        left_type: dummy_type,
+        right_kind: 0u8,
+        right_type: dummy_type
+    };
+    let premises: [|equality_core|::ScalarEqualityPremise; 3] = [
+        |equality_core|::ScalarEqualityPremise {
+            row_id: 101u64,
+            justification_kind: |equality_core|::JUSTIFICATION_CALLEE_GUARANTEE,
+            left: int_val_left,
+            right: term_20
+        },
+        |equality_core|::ScalarEqualityPremise {
+            row_id: 102u64,
+            justification_kind: |equality_core|::JUSTIFICATION_ENTRY_REQUIREMENT,
+            left: term_20,
+            right: term_30
+        },
+        |equality_core|::ScalarEqualityPremise {
+            row_id: 103u64,
+            justification_kind: |equality_core|::JUSTIFICATION_ENTRY_REQUIREMENT,
+            left: term_40,
+            right: term_50
+        }
+    ];
+    mutable connected: [u64; 16];
+    mutable admitted: [u64; 16];
+    connected[0u64] = 10u64;
+    let closure: |equality_core|::ScalarClosureResult = |equality_core|::collect_connected_scalar_equalities(
+        @premises[..],
+        3u64,
+        @mutable connected[..],
+        1u64,
+        @mutable admitted[..]
+    );
+    assert_true(closure.admitted_count == 2u64);
+    assert_true(closure.connected_count == 3u64);
+    assert_true(admitted[0u64] == 101u64 && admitted[1u64] == 102u64);
+}
+
+public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
+    satisfies DeclarationsAndSearchTests::run
+    crashes? Trap
+{
+    mutable nodes: [|abstraction|::TermNode; 64];
+    // 0: f, 1: a, 2: b, 3: f(a), 4: f(b), 5: Two, 6: Var(0), 7: lam(Two, f(a)), 8: f(Var(0)), 9: lam(Two, f(Var(0)))
+    nodes[0u64] = make_constant_node(10u64);
+    nodes[1u64] = make_constant_node(1u64);
+    nodes[2u64] = make_constant_node(2u64);
+    nodes[3u64] = make_apply_node(0u64, 1u64);
+    nodes[4u64] = make_apply_node(0u64, 2u64);
+    nodes[5u64] = make_two_node();
+    nodes[6u64] = make_variable_node(0u64);
+    nodes[7u64] = make_lambda_node(5u64, 3u64);
+    nodes[8u64] = make_apply_node(0u64, 6u64);
+    nodes[9u64] = make_lambda_node(5u64, 8u64);
+
+    // Proper subterm check (`occurs`).
+    assert_true(|equality_core|::occurs_proper_subterm(@nodes[..], 10u64, 1u64, 3u64));
+    assert_true(!|equality_core|::occurs_proper_subterm(@nodes[..], 10u64, 1u64, 1u64));
+
+    // Term size and total lexicographic order (`larger`).
+    assert_true(|equality_core|::is_larger_term(@nodes[..], 10u64, 3u64, 1u64));
+    assert_true(|equality_core|::is_larger_term(@nodes[..], 10u64, 2u64, 1u64));
+    assert_true(!|equality_core|::is_larger_term(@nodes[..], 10u64, 1u64, 2u64));
+
+    // `find_first_rewrite` matches outside binders (`f(a)`) and skips inside lambda body (`lam Two. f(a)`).
+    let rules: [|equality_core|::EqualityRule; 1] = [|equality_core|::EqualityRule { carrier: 5u64, from_term: 1u64, to_term: 2u64, proof_id: 1u64 }];
+    mutable slots_out: [u8; 8];
+    let matched_outside: |equality_core|::RewriteMatch = |equality_core|::find_first_rewrite(@nodes[..], 10u64, @rules[..], 1u64, 3u64, @mutable slots_out[..]);
+    assert_true(matched_outside.found && matched_outside.slot_count == 1u64 && slots_out[0u64] == 1u8);
+
+    mutable skipped_slots: [u8; 8];
+    let skipped_under_binder: |equality_core|::RewriteMatch = |equality_core|::find_first_rewrite(
+        @nodes[..],
+        10u64,
+        @rules[..],
+        1u64,
+        7u64,
+        @mutable skipped_slots[..]
+    );
+    assert_true(!skipped_under_binder.found);
+
+    // `apply_slot_rewrite` rewrites `f(a)` at slot [1] to `f(b)`.
+    let rewritten: |abstraction|::ArenaWriteResult = |equality_core|::apply_slot_rewrite(@mutable nodes[..], 10u64, 3u64, @slots_out[..], 1u64, 2u64);
+    assert_true(rewritten.ok);
+    assert_true(|abstraction|::structurally_equal_shifted(@nodes[..], rewritten.next_len, rewritten.handle, 4u64, 0u64));
+
+    // `instantiate_quantified_citations`: instantiate 1-arg lemma at matching typed subterms.
+    let subterms: [|equality_core|::TypedSubterm; 2] = [
+        |equality_core|::TypedSubterm { term: 1u64, type_handle: 5u64 },
+        |equality_core|::TypedSubterm { term: 2u64, type_handle: 5u64 }
+    ];
+    let quantified: [|equality_core|::QuantifiedCitation; 1] = [|equality_core|::QuantifiedCitation { proof_handle: 0u64, domain_type: 5u64, codomain_is_pi: false, codomain_domain_type: |abstraction|::NO_TERM }];
+    mutable instances_out: [u64; 8];
+    let inst_res: |equality_core|::InstantiationResult = |equality_core|::instantiate_quantified_citations(
+        @mutable nodes[..],
+        rewritten.next_len,
+        @subterms[..],
+        2u64,
+        @quantified[..],
+        1u64,
+        @mutable instances_out[..]
+    );
+    assert_true(inst_res.count == 2u64);
+    assert_true(|abstraction|::structurally_equal_shifted(@nodes[..], inst_res.next_node_count, instances_out[0u64], 3u64, 0u64));
+    assert_true(|abstraction|::structurally_equal_shifted(@nodes[..], inst_res.next_node_count, instances_out[1u64], 4u64, 0u64));
+}
+
+public machine test_bounded_congruence_transitivity_ac_search_and_completion()
+    satisfies DeclarationsAndSearchTests::run
+    crashes? Trap
+{
+    mutable nodes: [|abstraction|::TermNode; 256];
+    // 0: f, 1: a, 2: b, 3: c, 4: d, 5: Two, 6: f(a), 7: f(d), 8: lam(Two, f(a)), 9: lam(Two, f(d))
+    // 10: add, 11: mul, 12: zero, 13: add(a, zero)
+    nodes[0u64] = make_constant_node(100u64);
+    nodes[1u64] = make_constant_node(1u64);
+    nodes[2u64] = make_constant_node(2u64);
+    nodes[3u64] = make_constant_node(3u64);
+    nodes[4u64] = make_constant_node(4u64);
+    nodes[5u64] = make_two_node();
+    nodes[6u64] = make_apply_node(0u64, 1u64);
+    nodes[7u64] = make_apply_node(0u64, 4u64);
+    nodes[8u64] = make_lambda_node(5u64, 6u64);
+    nodes[9u64] = make_lambda_node(5u64, 7u64);
+    nodes[10u64] = make_constant_node(200u64);
+    nodes[11u64] = make_constant_node(300u64);
+    nodes[12u64] = make_constant_node(0u64);
+    // 13: add(a), 14: add(a)(zero)
+    nodes[13u64] = make_apply_node(10u64, 1u64);
+    nodes[14u64] = make_apply_node(13u64, 12u64);
+
+    mutable empty_licenses: [|equality_core|::OperationLicense; 1];
+    let chain_rules: [|equality_core|::EqualityRule; 3] = [
+        |equality_core|::EqualityRule {
+            carrier: 5u64,
+            from_term: 1u64,
+            to_term: 2u64,
+            proof_id: 1u64
+        },
+        |equality_core|::EqualityRule {
+            carrier: 5u64,
+            from_term: 2u64,
+            to_term: 3u64,
+            proof_id: 2u64
+        },
+        |equality_core|::EqualityRule {
+            carrier: 5u64,
+            from_term: 3u64,
+            to_term: 4u64,
+            proof_id: 3u64
+        }
+    ];
+
+    // 1. Bidirectional transitivity + congruence under lambda binder: lam Two. f(a) == lam Two. f(d).
+    let under_binder: |equality_core|::EqualitySearchResult = |equality_core|::search_equality_bounded(
+        @mutable nodes[..],
+        15u64,
+        5u64,
+        8u64,
+        9u64,
+        @chain_rules[..],
+        3u64,
+        @empty_licenses[..],
+        0u64,
+        4096u64
+    );
+    assert_true(under_binder.status == |equality_core|::SEARCH_STATUS_PROVED);
+
+    // 2. Non-embedding filter handles `a = add(a, zero)` without infinite self-expansion.
+    let self_embed_rules: [|equality_core|::EqualityRule; 1] = [|equality_core|::EqualityRule { carrier: 5u64, from_term: 1u64, to_term: 14u64, proof_id: 10u64 }];
+    let proved_unit: |equality_core|::EqualitySearchResult = |equality_core|::search_equality_bounded(
+        @mutable nodes[..],
+        under_binder.next_node_count,
+        5u64,
+        14u64,
+        1u64,
+        @self_embed_rules[..],
+        1u64,
+        @empty_licenses[..],
+        0u64,
+        1024u64
+    );
+    assert_true(proved_unit.status == |equality_core|::SEARCH_STATUS_PROVED);
+
+    // 3. Budget exhaustion triggers SEARCH_STATUS_BUDGET with BUDGET_LIMIT_SEARCH_STEPS.
+    let budget_hit: |equality_core|::EqualitySearchResult = |equality_core|::search_equality_bounded(
+        @mutable nodes[..],
+        proved_unit.next_node_count,
+        5u64,
+        6u64,
+        7u64,
+        @chain_rules[..],
+        3u64,
+        @empty_licenses[..],
+        0u64,
+        1u64
+    );
+    assert_true(budget_hit.status == |equality_core|::SEARCH_STATUS_BUDGET);
+    assert_true(budget_hit.budget_limit.kind == |equality_core|::BUDGET_LIMIT_SEARCH_STEPS);
+
+    // 4. Ground Knuth-Bendix completion proves `f(a) == f(d)` from chain rules.
+    let completed: |equality_core|::EqualitySearchResult = |equality_core|::complete_equality_bounded(
+        @mutable nodes[..],
+        budget_hit.next_node_count,
+        5u64,
+        6u64,
+        7u64,
+        @chain_rules[..],
+        3u64,
+        @empty_licenses[..],
+        0u64,
+        4096u64
+    );
+    assert_true(completed.status == |equality_core|::SEARCH_STATUS_PROVED);
+
+    // 5. AC canonicalization proves `add(c, add(a, b)) == add(a, add(b, c))` directly.
+    let base_index: u64 = completed.next_node_count;
+    match base_index <= 220u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            // add(a, b) -> base+0, base+1; add(c, add(a, b)) -> base+2, base+3
+            nodes[base_index] = make_apply_node(10u64, 1u64);
+            nodes[base_index + 1u64] = make_apply_node(base_index, 2u64);
+            nodes[base_index + 2u64] = make_apply_node(10u64, 3u64);
+            nodes[base_index + 3u64] = make_apply_node(base_index + 2u64, base_index + 1u64);
+            // add(b, c) -> base+4, base+5; add(a, add(b, c)) -> base+6, base+7
+            nodes[base_index + 4u64] = make_apply_node(10u64, 2u64);
+            nodes[base_index + 5u64] = make_apply_node(base_index + 4u64, 3u64);
+            nodes[base_index + 6u64] = make_apply_node(10u64, 1u64);
+            nodes[base_index + 7u64] = make_apply_node(base_index + 6u64, base_index + 5u64);
+
+            let ac_licenses: [|equality_core|::OperationLicense; 1] = [|equality_core|::OperationLicense { operation: 10u64, carrier: 5u64, has_associates: true, associates_law: 0u64, left_nested_first: true, has_commutes: true, commutes_law: 0u64 }];
+            let ac_proved: |equality_core|::EqualitySearchResult = |equality_core|::search_equality_bounded(
+                @mutable nodes[..],
+                base_index + 8u64,
+                5u64,
+                base_index + 3u64,
+                base_index + 7u64,
+                @chain_rules[..],
+                0u64,
+                @ac_licenses[..],
+                1u64,
+                1024u64
+            );
+            assert_true(ac_proved.status == |equality_core|::SEARCH_STATUS_PROVED);
+
+            // 6. Integer identity bridge: given `eq(a, b) == TwoZero`, bridge emits `a == b`.
+            let bridge_base: u64 = ac_proved.next_node_count;
+            match bridge_base <= 240u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    // bridge_base: eq_op, bridge_base+1: TwoZero, bridge_base+2: eq(a), bridge_base+3: eq(a)(b)
+                    nodes[bridge_base] = make_constant_node(|equality_core|::BUILTIN_INTEGER_EQUAL);
+                    nodes[bridge_base + 1u64] = make_constant_node(|equality_core|::BUILTIN_TWO_ZERO);
+                    nodes[bridge_base + 2u64] = make_apply_node(bridge_base, 1u64);
+                    nodes[bridge_base + 3u64] = make_apply_node(bridge_base + 2u64, 2u64);
+                    let cmp_citations: [|equality_core|::EqualityRule; 1] = [|equality_core|::EqualityRule { carrier: 5u64, from_term: bridge_base + 3u64, to_term: bridge_base + 1u64, proof_id: 99u64 }];
+                    let comparisons: [|equality_core|::IntegerComparisonSpec; 1] = [|equality_core|::IntegerComparisonSpec { integer_type: make_int_scalar(true, 64u64, false), left_term: 1u64, right_term: 2u64, applied_term: bridge_base + 3u64 }];
+                    mutable bridged_out: [|equality_core|::EqualityRule; 8];
+                    let bridged: |equality_core|::IntegerBridgeResult = |equality_core|::collect_integer_bridge_rules(
+                        @mutable nodes[..],
+                        bridge_base + 4u64,
+                        5u64,
+                        5u64,
+                        bridge_base,
+                        @comparisons[..],
+                        1u64,
+                        @cmp_citations[..],
+                        1u64,
+                        @mutable bridged_out[..]
+                    );
+                    // Expect 2 reflexivity rules (eq(a,a)=true, eq(b,b)=true) + 1 bridged identity (a=b).
+                    assert_true(bridged.rule_count == 3u64);
+                    assert_true(bridged_out[2u64].from_term == 1u64 && bridged_out[2u64].to_term == 2u64);
+                }
+            }
+        }
+    }
+}
+
+public machine test_finite_sum_equality_product_decomposition_and_quotient_fallback()
+    satisfies DeclarationsAndSearchTests::run
+    crashes? Trap
+{
+    mutable nodes: [|abstraction|::TermNode; 256];
+    // 0: Two, 1: left_sum, 2: right_sum, 3: TwoZero, 4: left_rec, 5: right_rec, 6: rep_left, 7: rep_right
+    nodes[0u64] = make_two_node();
+    nodes[1u64] = make_constant_node(11u64);
+    nodes[2u64] = make_constant_node(12u64);
+    nodes[3u64] = make_constant_node(|equality_core|::BUILTIN_TWO_ZERO);
+    nodes[4u64] = make_constant_node(14u64);
+    nodes[5u64] = make_constant_node(15u64);
+    nodes[6u64] = make_constant_node(16u64);
+    nodes[7u64] = make_constant_node(17u64);
+
+    // Build a 3-case payload-free enum sum (record_type_id = 500) and a payload-carrying sum (record_type_id = 501).
+    let enum_case_ids: [u64; 3] = [1u64, 2u64, 3u64];
+    let enum_arities: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable sum_cases: [|equality_core|::FiniteSumCaseSpec; 8];
+    let enum_built: |equality_core|::FiniteSumBuildResult = |equality_core|::build_finite_sum(
+        @mutable nodes[..],
+        8u64,
+        500u64,
+        0u64,
+        @enum_case_ids[..],
+        @enum_arities[..],
+        3u64,
+        @mutable sum_cases[..],
+        0u64
+    );
+    assert_true(enum_built.ok && enum_built.sum.has_reconstruction);
+    assert_true(enum_built.next_case_count == 3u64);
+
+    let payload_case_ids: [u64; 2] = [1u64, 2u64];
+    let payload_arities: [u64; 2] = [0u64, 1u64];
+    let payload_built: |equality_core|::FiniteSumBuildResult = |equality_core|::build_finite_sum(
+        @mutable nodes[..],
+        enum_built.next_node_count,
+        501u64,
+        0u64,
+        @payload_case_ids[..],
+        @payload_arities[..],
+        2u64,
+        @mutable sum_cases[..],
+        enum_built.next_case_count
+    );
+    assert_true(payload_built.ok && !payload_built.sum.has_reconstruction);
+
+    // Rebuild canonical nested CaseTwo term from observed test bits.
+    let bits: [u64; 3] = [3u64, 3u64, 3u64];
+    let rebuilt_sum: |abstraction|::ArenaWriteResult = |equality_core|::rebuild_finite_sum_term(
+        @mutable nodes[..],
+        payload_built.next_node_count,
+        @sum_cases[..],
+        0u64,
+        3u64,
+        @bits[..]
+    );
+    assert_true(rebuilt_sum.ok);
+
+    // 1. Prove enum equality from first n-1 case test equalities: test0(left)==test0(right), test1(left)==test1(right).
+    let base: u64 = rebuilt_sum.next_len;
+    match base <= 220u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let test0: u64 = sum_cases[0u64].test_handle;
+            let test1: u64 = sum_cases[1u64].test_handle;
+            nodes[base] = make_apply_node(test0, 1u64);
+            nodes[base + 1u64] = make_apply_node(test0, 2u64);
+            nodes[base + 2u64] = make_apply_node(test1, 1u64);
+            nodes[base + 3u64] = make_apply_node(test1, 2u64);
+
+            let bit_citations: [|equality_core|::EqualityRule; 2] = [
+                |equality_core|::EqualityRule {
+                    carrier: 0u64,
+                    from_term: base,
+                    to_term: base + 1u64,
+                    proof_id: 1u64
+                },
+                |equality_core|::EqualityRule {
+                    carrier: 0u64,
+                    from_term: base + 2u64,
+                    to_term: base + 3u64,
+                    proof_id: 2u64
+                }
+            ];
+            let proved_by_bits: |equality_core|::EqualitySearchResult = |equality_core|::prove_finite_sum_from_case_tests(
+                @mutable nodes[..],
+                base + 4u64,
+                enum_built.sum,
+                @sum_cases[..],
+                payload_built.next_case_count,
+                0u64,
+                1u64,
+                2u64,
+                @bit_citations[..],
+                2u64,
+                4096u64
+            );
+            assert_true(proved_by_bits.status == |equality_core|::SEARCH_STATUS_PROVED);
+
+            // 2. Fallback to `prove_same_constructor`: test1(left) == TwoZero && test1(right) == TwoZero proves left == right.
+            let same_ctor_citations: [|equality_core|::EqualityRule; 2] = [
+                |equality_core|::EqualityRule {
+                    carrier: 0u64,
+                    from_term: base + 2u64,
+                    to_term: 3u64,
+                    proof_id: 3u64
+                },
+                |equality_core|::EqualityRule {
+                    carrier: 0u64,
+                    from_term: base + 3u64,
+                    to_term: 3u64,
+                    proof_id: 4u64
+                }
+            ];
+            let proved_by_ctor: |equality_core|::EqualitySearchResult = |equality_core|::prove_finite_sum_from_case_tests(
+                @mutable nodes[..],
+                proved_by_bits.next_node_count,
+                enum_built.sum,
+                @sum_cases[..],
+                payload_built.next_case_count,
+                0u64,
+                1u64,
+                2u64,
+                @same_ctor_citations[..],
+                2u64,
+                4096u64
+            );
+            assert_true(proved_by_ctor.status == |equality_core|::SEARCH_STATUS_PROVED);
+
+            // 3. Product record decomposition tracks exact outermost-first first unproved field path!
+            let int_carrier: |equality_core|::FieldCarrierSpec = make_scalar_carrier(make_int_scalar(true, 32u64, false));
+            let inner_carrier: |equality_core|::FieldCarrierSpec = make_structural_carrier(601u64);
+            let outer_carrier: |equality_core|::FieldCarrierSpec = make_structural_carrier(600u64);
+            let records: [|equality_core|::ProductRecordSpec; 2] = [
+                |equality_core|::ProductRecordSpec {
+                    record_type_id: 600u64,
+                    has_quotient_carrier: false,
+                    has_scalar_restriction: false,
+                    field_start: 0u64,
+                    field_count: 1u64
+                },
+                |equality_core|::ProductRecordSpec {
+                    record_type_id: 601u64,
+                    has_quotient_carrier: false,
+                    has_scalar_restriction: false,
+                    field_start: 1u64,
+                    field_count: 2u64
+                }
+            ];
+            let fields: [|equality_core|::ProductFieldSpec; 3] = [
+                |equality_core|::ProductFieldSpec {
+                    field_id: 1u64,
+                    field_identity: 7001u64,
+                    carrier: inner_carrier
+                },
+                |equality_core|::ProductFieldSpec {
+                    field_id: 1u64,
+                    field_identity: 8001u64,
+                    carrier: int_carrier
+                },
+                |equality_core|::ProductFieldSpec {
+                    field_id: 2u64,
+                    field_identity: 8002u64,
+                    carrier: int_carrier
+                }
+            ];
+            let sums: [|equality_core|::FiniteSumSpec; 1] = [enum_built.sum];
+            mutable empty_licenses: [|equality_core|::OperationLicense; 1];
+            mutable unproved_path: [u64; 8];
+
+            let unproved_rec: |equality_core|::IdentityProveResult = |equality_core|::prove_identity_with_decomposition(
+                @mutable nodes[..],
+                proved_by_ctor.next_node_count,
+                outer_carrier,
+                0u64,
+                0u64,
+                4u64,
+                5u64,
+                @bit_citations[..],
+                0u64,
+                @empty_licenses[..],
+                0u64,
+                @records[..],
+                2u64,
+                @fields[..],
+                3u64,
+                @sums[..],
+                1u64,
+                @sum_cases[..],
+                payload_built.next_case_count,
+                1024u64,
+                @mutable unproved_path[..]
+            );
+            assert_true(unproved_rec.status == |equality_core|::SEARCH_STATUS_NO_PROOF);
+            assert_true(unproved_rec.unproved_field_depth == 2u64);
+            assert_true(unproved_path[0u64] == 7001u64 && unproved_path[1u64] == 8001u64);
+
+            // 4. Quotient soundness fallback discharges `4 == 5` via proved representative relation `6 == 7`.
+            let quotient_citations: [|equality_core|::EqualityRule; 1] = [|equality_core|::EqualityRule { carrier: 0u64, from_term: 6u64, to_term: 7u64, proof_id: 50u64 }];
+            let quotient_carrier: |equality_core|::FieldCarrierSpec = make_structural_carrier(900u64);
+            let quotient_proved: |equality_core|::IdentityProveResult = |equality_core|::prove_identity_with_quotient_fallback(
+                @mutable nodes[..],
+                unproved_rec.next_node_count,
+                quotient_carrier,
+                0u64,
+                0u64,
+                4u64,
+                5u64,
+                true,
+                int_carrier,
+                0u64,
+                6u64,
+                7u64,
+                @quotient_citations[..],
+                1u64,
+                @empty_licenses[..],
+                0u64,
+                @records[..],
+                2u64,
+                @fields[..],
+                3u64,
+                @sums[..],
+                1u64,
+                @sum_cases[..],
+                payload_built.next_case_count,
+                1024u64,
+                @mutable unproved_path[..]
+            );
+            assert_true(quotient_proved.status == |equality_core|::SEARCH_STATUS_PROVED);
+            assert_true(quotient_proved.used_quotient_soundness);
+        }
+    }
+}
+
+public machine test_licensed_multi_attempt_and_expansion_budget()
+    satisfies DeclarationsAndSearchTests::run
+    crashes? Trap
+{
+    mutable nodes: [|abstraction|::TermNode; 64];
+    // 0: add, 1: mul, 2: a, 3: b, 4: c, 5: d, 6: e, 7: unused_op
+    nodes[0u64] = make_constant_node(10u64);
+    nodes[1u64] = make_constant_node(20u64);
+    nodes[2u64] = make_constant_node(1u64);
+    nodes[3u64] = make_constant_node(2u64);
+    nodes[4u64] = make_constant_node(3u64);
+    nodes[5u64] = make_constant_node(4u64);
+    nodes[6u64] = make_constant_node(5u64);
+    nodes[7u64] = make_constant_node(99u64);
+    // sum1 = add(a, b) -> 8, 9
+    nodes[8u64] = make_apply_node(0u64, 2u64);
+    nodes[9u64] = make_apply_node(8u64, 3u64);
+    // sum2 = add(c, add(d, e)) -> 10, 11, 12, 13
+    nodes[10u64] = make_apply_node(0u64, 5u64);
+    nodes[11u64] = make_apply_node(10u64, 6u64);
+    nodes[12u64] = make_apply_node(0u64, 4u64);
+    nodes[13u64] = make_apply_node(12u64, 11u64);
+    // prod = mul(sum1, sum2) -> 14, 15 (left-expanding over right yields 3 summands)
+    nodes[14u64] = make_apply_node(1u64, 9u64);
+    nodes[15u64] = make_apply_node(14u64, 13u64);
+
+    mutable empty_rules: [|equality_core|::EqualityRule; 1];
+    mutable empty_licenses: [|equality_core|::OperationLicense; 1];
+
+    // 1. With index_expansion_terms = 2, expanding mul over add (3 summands) hits BUDGET_LIMIT_INDEX_EXPANSION_TERMS.
+    let dist_mul_over_add: [|rearrangement|::DistributionLaw; 1] = [|rearrangement|::DistributionLaw { outer_op: 1u64, inner_op: 0u64, from_left: true, product_first: true }];
+    let over_budget: |equality_core|::EqualitySearchResult = |equality_core|::prove_equality_licensed(
+        @mutable nodes[..],
+        16u64,
+        0u64,
+        15u64,
+        2u64,
+        @empty_rules[..],
+        0u64,
+        @empty_licenses[..],
+        0u64,
+        @dist_mul_over_add[..],
+        1u64,
+        2u64,
+        1024u64
+    );
+    assert_true(over_budget.status == |equality_core|::SEARCH_STATUS_BUDGET);
+    assert_true(over_budget.budget_limit.kind == |equality_core|::BUDGET_LIMIT_INDEX_EXPANSION_TERMS);
+    assert_true(over_budget.budget_limit.summands_known && over_budget.budget_limit.summands_count == 3u64);
+
+    // 2. Irrelevant distribution (outer_op = unused_op = 7) is skipped cleanly and returns NO_PROOF.
+    let dist_unused: [|rearrangement|::DistributionLaw; 1] = [|rearrangement|::DistributionLaw { outer_op: 7u64, inner_op: 0u64, from_left: true, product_first: true }];
+    let skipped_res: |equality_core|::EqualitySearchResult = |equality_core|::prove_equality_licensed(
+        @mutable nodes[..],
+        over_budget.next_node_count,
+        0u64,
+        15u64,
+        2u64,
+        @empty_rules[..],
+        0u64,
+        @empty_licenses[..],
+        0u64,
+        @dist_unused[..],
+        1u64,
+        2u64,
+        1024u64
+    );
+    assert_true(skipped_res.status == |equality_core|::SEARCH_STATUS_NO_PROOF);
+}
