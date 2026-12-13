@@ -916,11 +916,26 @@ public machine tok_kind(
             // can bind, borrow and project a local named data.
             kind == |lex|::TOK_DATA -> (|lex|::TOK_IDENT),
             kind == |lex|::TOK_BOUNDARY && i < ts.count && i < |lex|::TOK_LAST && ts.tokens[i + 1].kind == |lex|::TOK_LPAREN -> (|lex|::TOK_IDENT),
+            kind == |lex|::TOK_BLOCK || kind == |lex|::TOK_BLOCKS || kind == |lex|::TOK_SUSPEND || kind == |lex|::TOK_SUSPENDS ->
+                match i < ts.count && i < |lex|::TOK_LAST && starts_acknowledgement(ts.tokens[i + 1].kind) {
+                    true -> kind,
+                    _ -> |lex|::TOK_IDENT
+                },
             kind != |lex|::TOK_MUTABLE -> (kind),
             i > 0 && (ts.tokens[i - 1].kind == |lex|::TOK_AT || ts.tokens[i - 1].kind == |lex|::TOK_TICK_IDENT) -> (kind),
             i < ts.count && i < |lex|::TOK_LAST && local_name_token(ts.tokens[i + 1].kind) -> (kind),
             _ -> (|lex|::TOK_IDENT)
         }
+    }
+    // Only a prefix before a call target or a modality marker can be
+    // an acknowledgement. Keep singular prefixes for the retired syntax
+    // diagnostic. A value, projection, cast or direct call uses a name.
+    machine starts_acknowledgement(
+        following: u16
+    ) -> bool {
+        following == |lex|::TOK_QUESTION || following == |lex|::TOK_PIPE || (following != |lex|::TOK_AS && local_name_token(following)) || following == |lex|::TOK_AT
+            || following == |lex|::TOK_DOLLAR || following == |lex|::TOK_TILDE || following == |lex|::TOK_BANG || following == |lex|::TOK_INT
+            || following == |lex|::TOK_STRING
     }
 }
 

@@ -162,8 +162,10 @@ machine request_atom(
     terminates?
 {
     let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
-    let is_plain_id: bool = i < 4094 && (|lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, i) == |lex|::TOK_WRITE || |lcor|::tok_kind(ts, i) == |lex|::TOK_BLOCKS)
-        && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_LPAREN;
+    let is_plain_id: bool = i < 4094 && (|lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, i) == |lex|::TOK_WRITE) && |lcor|::tok_kind(
+        ts,
+        i + 1
+    ) != |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_LPAREN;
     // A local before the opening brace of transition arms still has
     // its declared type. Only an unresolved name can start a record here.
     let is_var_ref: bool = is_plain_id && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_DOT && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_LBRACKET

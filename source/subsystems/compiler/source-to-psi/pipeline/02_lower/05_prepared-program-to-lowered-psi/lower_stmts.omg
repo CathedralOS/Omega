@@ -997,16 +997,10 @@ public machine lower_expr_top(
     terminates?
 {
     let k: u16 = |lcor|::tok_kind(ts, i);
-    let k1: u16 = match i < |lex|::TOK_LAST {
-        true -> |lcor|::tok_kind(ts, i + 1),
-        _ -> |lex|::TOK_EOF
-    };
-    let is_blk_susp: bool = k == |lex|::TOK_BLOCKS && k1 != |lex|::TOK_LPAREN && i < 4093 && (|lcor|::tok_kind(ts, i + 1) == |lex|::TOK_SUSPENDS
-        || |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_SUSPENDS);
     transition {
         k == |lex|::TOK_LBRACKET && i < 4093 && expected_ty == |psi|::TY_ARRAY && ir.ret_type == expected_ty && ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS ->
             lower_array_return(src, prog, mono, prov, ts, i + 1, |lcor|::tok_abs_start(ts, i, base), base, ir),
-        k == |lex|::TOK_SUSPENDS || is_blk_susp || k == |lex|::TOK_SUSPEND || ((k == |lex|::TOK_BLOCK || k == |lex|::TOK_BLOCKS) && k1 != |lex|::TOK_LPAREN) ->
+        k == |lex|::TOK_SUSPENDS || k == |lex|::TOK_SUSPEND || k == |lex|::TOK_BLOCK || k == |lex|::TOK_BLOCKS ->
             do_ack_expr(src, prog, mono, prov, ts, i, base, expected_ty, ir),
         _ -> lower_expr(src, prog, mono, prov, ts, i, base, expected_ty, ir)
     }

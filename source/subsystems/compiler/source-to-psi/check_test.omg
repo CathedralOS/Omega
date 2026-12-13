@@ -4339,6 +4339,37 @@ machine check_recursive_rank_forwarding(
     require_true(!compile_and_check_mono(stuck, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
 }
 
+machine check_contextual_effect_names(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let store: @[u8] = "data Item [copy] { value: u64; } data Row { cells: [Item; 16]; } machine f(dest: @mutable Row, block: Item) { dest.cells[1] = block; }";
+    require_true(compile_and_check_mono(store, ts, prog, mono, ir, cs));
+    let local: @[u8] = "machine f(suspends: u64) -> u64 { let blocks: u64 = suspends; let suspend: u64 = blocks; 10 - (suspend & 1) }";
+    require_true(compile_and_check_mono(local, ts, prog, mono, ir, cs));
+    let view: @[u8] = "machine f(blocks: @[u8]) -> u8 { transition blocks.length > 0 { true -> blocks[0], _ -> 0 } }";
+    require_true(compile_and_check_mono(view, ts, prog, mono, ir, cs));
+    let named_call: @[u8] = "machine f() -> u64 { suspends() } machine suspends() -> u64 { 1 }";
+    require_true(compile_and_check_mono(named_call, ts, prog, mono, ir, cs));
+    let optional: @[u8] = "machine f() -> u64 { suspends? blocks? g() } machine g() -> u64 { 1 }";
+    require_true(compile_and_check_mono(optional, ts, prog, mono, ir, cs));
+    let blocking: @[u8] = "machine f() -> u64 { blocks g() } machine g() -> u64 { 1 }";
+    require_true(!compile_and_check_mono(blocking, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ACK_MISSING);
+    let suspending: @[u8] = "machine f() -> u64 { suspends g() } machine g() -> u64 { 1 }";
+    require_true(!compile_and_check_mono(suspending, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ACK_MISSING);
+    let retired: @[u8] = "machine f() -> u64 { block g() } machine g() -> u64 { 1 }";
+    require_true(!compile_and_check_mono(retired, ts, prog, mono, ir, cs));
+    let unknown: @[u8] = "machine f() -> u64 { suspend }";
+    require_true(!compile_and_check_mono(unknown, ts, prog, mono, ir, cs));
+}
+
 machine check_acknowledged_rank_forwarding(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
