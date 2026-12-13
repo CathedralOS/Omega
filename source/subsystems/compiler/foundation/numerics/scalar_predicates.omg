@@ -32,18 +32,18 @@ public const PSTEP_LEFT: u8 = 3u8;
 public const PSTEP_RIGHT: u8 = 4u8;
 
 public data ScalarValue [copy] {
-    kind: u8;
     int_val: i64;
+    kind: u8;
     bool_val: bool;
 }
 
 public data PredicateNode [copy] {
-    kind: u8;
     value: ScalarValue;
     leaf_id: u32;
-    operator: u8;
     left: u32;
     right: u32;
+    kind: u8;
+    operator: u8;
 }
 
 public data EvalScalarResult [copy] {

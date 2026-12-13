@@ -36,12 +36,12 @@ public data IntegerLanding [copy] {
 }
 
 public data IntegerLiteral [copy] {
-    is_large: bool;
     magnitude: u64;
+    landing: IntegerLanding;
+    is_large: bool;
     radix: u8;
     negative: bool;
     has_landing: bool;
-    landing: IntegerLanding;
 }
 
 public data IntegerParseResult [copy] {

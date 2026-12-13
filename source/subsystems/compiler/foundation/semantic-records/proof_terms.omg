@@ -22,16 +22,16 @@ public const PROOF_ERR_INVALID_SCALAR: u8 = 4u8;
 public const PROOF_ERR_INVALID_KIND: u8 = 5u8;
 
 public data ProofTermNode [copy] {
-    kind: u8;
     type_id_len: u64;
-    has_case_id: bool;
     case_id_len: u64;
     evidence_len: u64;
     arg_count: u64;
     child_count: u64;
+    position: u32;
+    kind: u8;
+    has_case_id: bool;
     any_empty_field_or_arg_type: bool;
     scalar_valid: bool;
-    position: u32;
     formal_scope: u8;
 }
 

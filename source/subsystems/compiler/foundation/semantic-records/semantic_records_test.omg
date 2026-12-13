@@ -1839,6 +1839,148 @@ public machine test_dependency_reach_sorting_subsets_and_deferred_resolution(
     require_true(|reach|::dependency_reach_admits(@resolved_table, @service_pool[..], @service_pool[0..8]));
     require_true(|reach|::dependency_reach_admits(@resolved_table, @service_pool[..], @service_pool[58..63]));
     require_true(|reach|::dependency_reach_admits(@resolved_table, @service_pool[..], @service_pool[63..69]));
+
+    // 5. Multi-entry deferred resolution across strictly-sorted (binary search) and unsorted/duplicate (linear fallback) mappings.
+    // 0..31: "deferred-product-service(svc_a)" (inner 25..30: "svc_a")
+    // 31..62: "deferred-product-service(svc_b)" (inner 56..61: "svc_b")
+    // 62..93: "deferred-product-service(svc_c)" (inner 87..92: "svc_c")
+    // 93..124: "deferred-product-service(svc_d)" (inner 118..123: "svc_d")
+    // 124..129: "res_a", 129..134: "res_b", 134..139: "res_c", 139..144: "res_d", 144..149: "res_x"
+    let multi_pool: [u8; 149] = "deferred-product-service(svc_a)deferred-product-service(svc_b)deferred-product-service(svc_c)deferred-product-service(svc_d)res_ares_bres_cres_dres_x";
+    let def_a: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 0u64, length: 31u64 };
+    let def_b: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 31u64, length: 31u64 };
+    let def_c: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 62u64, length: 31u64 };
+    let def_d: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 93u64, length: 31u64 };
+    let key_a: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 25u64, length: 5u64 };
+    let key_b: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 56u64, length: 5u64 };
+    let key_c: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 87u64, length: 5u64 };
+    let key_d: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 118u64, length: 5u64 };
+    let res_a: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 124u64, length: 5u64 };
+    let res_b: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 129u64, length: 5u64 };
+    let res_c: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 134u64, length: 5u64 };
+    let res_d: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 139u64, length: 5u64 };
+    let res_x: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 144u64, length: 5u64 };
+
+    let multi_resolved_spans: [|reach|::ServiceByteSpan; 5] = [res_a, res_b, res_c, res_d, res_x];
+    let multi_input_raw: [|reach|::ServiceByteSpan; 3] = [def_c, def_a, def_d];
+    mutable multi_input_table: |reach|::DependencyReachTable;
+    require_true(|reach|::dependency_reach_from_checked(@multi_pool[..], @multi_input_raw[..], @mutable multi_input_table) == |reach|::REACH_OK);
+
+    // Strictly sorted mappings: svc_a < svc_b < svc_c < svc_d -> exercises binary search path.
+    let sorted_mappings: [|reach|::DeferredServiceMapping; 4] = [
+        |reach|::DeferredServiceMapping {
+            deferred_path: key_a,
+            resolved_start: 0u64,
+            resolved_count: 1u64
+        },
+        |reach|::DeferredServiceMapping {
+            deferred_path: key_b,
+            resolved_start: 1u64,
+            resolved_count: 1u64
+        },
+        |reach|::DeferredServiceMapping {
+            deferred_path: key_c,
+            resolved_start: 2u64,
+            resolved_count: 1u64
+        },
+        |reach|::DeferredServiceMapping {
+            deferred_path: key_d,
+            resolved_start: 3u64,
+            resolved_count: 1u64
+        }
+    ];
+    mutable sorted_output: |reach|::DependencyReachTable;
+    require_true(|reach|::dependency_reach_resolve_deferred(
+        @multi_input_table,
+        @multi_pool[..],
+        @sorted_mappings[..],
+        @multi_resolved_spans[..],
+        @mutable sorted_output
+    ) == |reach|::REACH_OK);
+    require_true(sorted_output.entry_count == 3u64);
+    require_true(|reach|::dependency_reach_admits(@sorted_output, @multi_pool[..], @multi_pool[124..129]));
+    require_true(!|reach|::dependency_reach_admits(@sorted_output, @multi_pool[..], @multi_pool[129..134]));
+    require_true(|reach|::dependency_reach_admits(@sorted_output, @multi_pool[..], @multi_pool[134..139]));
+    require_true(|reach|::dependency_reach_admits(@sorted_output, @multi_pool[..], @multi_pool[139..144]));
+
+    // Sorted mappings missing svc_d fail closed with REACH_ERR_UNRESOLVED_DEFERRED.
+    mutable missing_output: |reach|::DependencyReachTable;
+    require_true(|reach|::dependency_reach_resolve_deferred(
+        @multi_input_table,
+        @multi_pool[..],
+        @sorted_mappings[0..3],
+        @multi_resolved_spans[..],
+        @mutable missing_output
+    ) == |reach|::REACH_ERR_UNRESOLVED_DEFERRED);
+
+    // Unsorted mappings: exercises exact linear fallback.
+    let unsorted_mappings: [|reach|::DeferredServiceMapping; 4] = [
+        |reach|::DeferredServiceMapping {
+            deferred_path: key_d,
+            resolved_start: 3u64,
+            resolved_count: 1u64
+        },
+        |reach|::DeferredServiceMapping {
+            deferred_path: key_a,
+            resolved_start: 0u64,
+            resolved_count: 1u64
+        },
+        |reach|::DeferredServiceMapping {
+            deferred_path: key_c,
+            resolved_start: 2u64,
+            resolved_count: 1u64
+        },
+        |reach|::DeferredServiceMapping {
+            deferred_path: key_b,
+            resolved_start: 1u64,
+            resolved_count: 1u64
+        }
+    ];
+    mutable unsorted_output: |reach|::DependencyReachTable;
+    require_true(|reach|::dependency_reach_resolve_deferred(
+        @multi_input_table,
+        @multi_pool[..],
+        @unsorted_mappings[..],
+        @multi_resolved_spans[..],
+        @mutable unsorted_output
+    ) == |reach|::REACH_OK);
+    require_true(unsorted_output.entry_count == 3u64);
+    require_true(|reach|::dependency_reach_is_subset_of(@sorted_output, @multi_pool[..], @unsorted_output, @multi_pool[..]));
+    require_true(|reach|::dependency_reach_is_subset_of(@unsorted_output, @multi_pool[..], @sorted_output, @multi_pool[..]));
+
+    // Duplicate-key mappings are not strictly sorted -> linear fallback selects the first matching entry.
+    let dup_key_mappings: [|reach|::DeferredServiceMapping; 4] = [
+        |reach|::DeferredServiceMapping {
+            deferred_path: key_a,
+            resolved_start: 0u64,
+            resolved_count: 1u64
+        },
+        |reach|::DeferredServiceMapping {
+            deferred_path: key_a,
+            resolved_start: 4u64,
+            resolved_count: 1u64
+        },
+        |reach|::DeferredServiceMapping {
+            deferred_path: key_c,
+            resolved_start: 2u64,
+            resolved_count: 1u64
+        },
+        |reach|::DeferredServiceMapping {
+            deferred_path: key_d,
+            resolved_start: 3u64,
+            resolved_count: 1u64
+        }
+    ];
+    mutable dup_output: |reach|::DependencyReachTable;
+    require_true(|reach|::dependency_reach_resolve_deferred(
+        @multi_input_table,
+        @multi_pool[..],
+        @dup_key_mappings[..],
+        @multi_resolved_spans[..],
+        @mutable dup_output
+    ) == |reach|::REACH_OK);
+    require_true(|reach|::dependency_reach_admits(@dup_output, @multi_pool[..], @multi_pool[124..129]));
+    require_true(!|reach|::dependency_reach_admits(@dup_output, @multi_pool[..], @multi_pool[144..149]));
 }
 
 machine check_packed_int_binary_ops(

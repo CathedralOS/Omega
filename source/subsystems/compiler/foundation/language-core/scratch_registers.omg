@@ -9,8 +9,8 @@ public const ASM_TARGET_X86_64: u8 = 0u8;
 public const ASM_TARGET_AARCH64: u8 = 1u8;
 
 public data ScratchRegisterResult [copy] {
-    found: bool;
     slot: u64;
+    found: bool;
     target: u8;
 }
 

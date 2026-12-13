@@ -7,10 +7,10 @@ public const FLOAT_DECL_FORM_OPERATOR: u8 = 1u8;
 public const CANONICAL_FLOAT_OPERATION_COUNT: u64 = 104u64;
 
 public data FloatOperationEntry [copy] {
-    found: bool;
     index: u64;
-    form: u8;
     name_len: u64;
+    found: bool;
+    form: u8;
 }
 
 machine bytes_eq(

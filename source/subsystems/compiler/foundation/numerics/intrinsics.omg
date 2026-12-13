@@ -199,9 +199,9 @@ public data NumericResult [copy] {
 }
 
 public data FloatBuiltinRow [copy] {
+    arity: u64;
     valid: bool;
     tag: u8;
-    arity: u64;
     result_kind: u8;
 }
 

@@ -359,26 +359,26 @@ public data PackedFloatUnaryOp [copy] {
 }
 
 public data PackedIntegerBinaryDecodeResult [copy] {
-    status: u8;
     next_offset: u64;
+    status: u8;
     operation: PackedIntegerBinaryOp;
 }
 
 public data PackedIntegerUnaryDecodeResult [copy] {
-    status: u8;
     next_offset: u64;
+    status: u8;
     operation: PackedIntegerUnaryOp;
 }
 
 public data PackedFloatUnaryDecodeResult [copy] {
-    status: u8;
     next_offset: u64;
+    status: u8;
     operation: PackedFloatUnaryOp;
 }
 
 public data PackedTagDecodeResult [copy] {
-    status: u8;
     next_offset: u64;
+    status: u8;
     tag: u8;
 }
 

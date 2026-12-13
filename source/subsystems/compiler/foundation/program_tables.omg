@@ -2397,15 +2397,15 @@ public machine canon_span_eq_lit(
 }
 
 public data CanonModQual [copy] {
-    matched: bool;
-    resolved: bool;
     next_i: u64;
     alias_s: u64;
     alias_l: u64;
     name_s: u64;
     name_l: u64;
-    tgt_pkg: u16;
     tgt_fhash: u32;
+    tgt_pkg: u16;
+    matched: bool;
+    resolved: bool;
 }
 
 public machine resolve_stream_scalar_ty(

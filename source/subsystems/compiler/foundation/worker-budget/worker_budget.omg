@@ -42,8 +42,8 @@ public data ChunkClaim [copy] {
 
 public data ScopeTracker [copy] {
     pending: u64;
-    has_panic: bool;
     first_panic_code: u32;
+    has_panic: bool;
     done: bool;
 }
 
@@ -172,8 +172,7 @@ public machine pool_worker_enter(
                 true -> {
                     pool.peak_workers = next_active;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             true
         },
@@ -325,8 +324,7 @@ public machine scope_record_panic(
             scope.has_panic = true;
             scope.first_panic_code = code;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -341,8 +339,7 @@ public machine scope_finish_one(
                 true -> {
                     scope.done = true;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             true
         },
@@ -371,10 +368,10 @@ public data BatchExecutionState [copy] {
     item_count: u64;
     items_per_claim: u64;
     remaining_helpers: u64;
-    has_caller_panic: bool;
     caller_panic_code: u32;
-    has_helper_panic: bool;
     helper_panic_code: u32;
+    has_caller_panic: bool;
+    has_helper_panic: bool;
     done: bool;
 }
 
@@ -483,8 +480,7 @@ public machine batch_record_helper_panic(
             state.has_helper_panic = true;
             state.helper_panic_code = panic_code;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     state.next_item_index = state.item_count;
 }
@@ -509,8 +505,7 @@ public machine batch_finish_helper(
                 true -> {
                     state.done = true;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             true
         },

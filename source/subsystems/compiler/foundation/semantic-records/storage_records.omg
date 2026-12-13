@@ -125,17 +125,17 @@ public data AffineConstructionElement [copy] {
 }
 
 public data StructuralPlaceKind [copy] {
-    kind: u8;
-    position: u32;
     block_id: u64;
     producer_op: u64;
     structural_type: u64;
-    declaration_ordinal: u32;
     attachment: u64;
     field_id: u64;
     boundary_id: u64;
-    has_construction: bool;
     construction: AffineConstructionElement;
+    position: u32;
+    declaration_ordinal: u32;
+    kind: u8;
+    has_construction: bool;
 }
 
 public data OptStructuralTypeId [copy] {

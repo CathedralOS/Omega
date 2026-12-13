@@ -70,17 +70,17 @@ public const MAX_CTX_VALUES: u64 = 16u64;
 public const MAX_CTX_PLACES: u64 = 16u64;
 
 public data ScalarNode [copy] {
-    kind: u8;
-    bool_val: bool;
     int_val: |it|::IntegerVal;
     int_type: |it|::IntegerType;
     target_type: |it|::IntegerType;
     scalar_type: |sc|::ScalarTypeDesc;
     value_id: u64;
     root_place: u64;
-    has_index: bool;
     left: u16;
     right: u16;
+    kind: u8;
+    bool_val: bool;
+    has_index: bool;
 }
 
 public data PropNode [copy] {

@@ -202,8 +202,7 @@ machine shift_entries_right(
             table.entries[move_index] = table.entries[move_index - 1u64];
             shift_entries_right(table, insert_index, move_index - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -521,7 +520,8 @@ public machine dependency_reach_resolve_deferred(
         },
         _ -> {
             output_table.entry_count = 0u64;
-            resolve_entries(input_table, pool, count, mappings, resolved_spans, output_table, 0u64)
+            let mappings_sorted: bool = mappings_are_strictly_sorted(pool, mappings);
+            resolve_entries(input_table, pool, count, mappings, mappings_sorted, resolved_spans, output_table, 0u64)
         }
     }
 
@@ -540,12 +540,82 @@ public machine dependency_reach_resolve_deferred(
                 target_table.entries[service_index] = source_table.entries[service_index];
                 copy_entries(source_table, target_table, count, service_index + 1u64)
             },
-            _ -> {
+            _ -> {}
+        }
+    }
+
+    machine mappings_are_strictly_sorted(
+        pool: @[u8],
+        mappings: @[DeferredServiceMapping]
+    ) -> bool
+        reaches none
+    {
+        transition mappings.length <= 1u64 {
+            true -> true,
+            _ -> check_sorted_from(pool, mappings, 1u64)
+        }
+
+        machine check_sorted_from(
+            pool: @[u8],
+            mappings: @[DeferredServiceMapping],
+            mapping_index: u64
+        ) -> bool
+            requires mapping_index >= 1u64 && mapping_index <= mappings.length
+            reaches none
+            terminates by mappings.length - mapping_index
+        {
+            transition mapping_index < mappings.length {
+                true -> {
+                    let previous_span: ServiceByteSpan = mappings[mapping_index - 1u64].deferred_path;
+                    let current_span: ServiceByteSpan = mappings[mapping_index].deferred_path;
+                    transition compare_spans(pool, previous_span, pool, current_span) < 0i8 {
+                        true -> check_sorted_from(pool, mappings, mapping_index + 1u64),
+                        _ -> false
+                    }
+                },
+                _ -> true
             }
         }
     }
 
-    machine find_mapping_index(
+    machine find_mapping_binary(
+        pool: @[u8],
+        mappings: @[DeferredServiceMapping],
+        deferred_path: @[u8],
+        low_index: u64,
+        remaining_span: u64
+    ) -> u64
+        requires low_index <= mappings.length && remaining_span <= mappings.length - low_index
+        ensures result <= mappings.length
+        reaches none
+        terminates by remaining_span
+    {
+        match remaining_span == 0u64 {
+            true -> mappings.length,
+            false -> {
+                let remaining_minus_one: u64 = remaining_span - 1u64;
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span <= remaining_minus_one && half_span < mappings.length - low_index {
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        let ordering: i8 = compare_span_against_bytes(pool, mappings[middle_index].deferred_path, deferred_path);
+                        transition ordering == 0i8 {
+                            true -> middle_index,
+                            _ -> {
+                                transition ordering < 0i8 {
+                                    true -> find_mapping_binary(pool, mappings, deferred_path, middle_index + 1u64, remaining_minus_one - half_span),
+                                    _ -> find_mapping_binary(pool, mappings, deferred_path, low_index, half_span)
+                                }
+                            }
+                        }
+                    },
+                    false -> mappings.length
+                }
+            }
+        }
+    }
+
+    machine find_mapping_linear(
         pool: @[u8],
         mappings: @[DeferredServiceMapping],
         deferred_path: @[u8],
@@ -560,10 +630,25 @@ public machine dependency_reach_resolve_deferred(
             true -> {
                 transition compare_span_against_bytes(pool, mappings[mapping_index].deferred_path, deferred_path) == 0i8 {
                     true -> mapping_index,
-                    _ -> find_mapping_index(pool, mappings, deferred_path, mapping_index + 1u64)
+                    _ -> find_mapping_linear(pool, mappings, deferred_path, mapping_index + 1u64)
                 }
             },
             _ -> mappings.length
+        }
+    }
+
+    machine find_mapping_index(
+        pool: @[u8],
+        mappings: @[DeferredServiceMapping],
+        mappings_sorted: bool,
+        deferred_path: @[u8]
+    ) -> u64
+        ensures result <= mappings.length
+        reaches none
+    {
+        transition mappings_sorted {
+            true -> find_mapping_binary(pool, mappings, deferred_path, 0u64, mappings.length),
+            _ -> find_mapping_linear(pool, mappings, deferred_path, 0u64)
         }
     }
 
@@ -594,6 +679,7 @@ public machine dependency_reach_resolve_deferred(
         pool: @[u8],
         count: u64,
         mappings: @[DeferredServiceMapping],
+        mappings_sorted: bool,
         resolved_spans: @[ServiceByteSpan],
         output_table: @mutable DependencyReachTable,
         service_index: u64
@@ -618,7 +704,8 @@ public machine dependency_reach_resolve_deferred(
                                 let status: u8 = insert_service_span(output_table, pool, span);
                                 transition status != REACH_OK {
                                     true -> status,
-                                    _ -> resolve_entries(input_table, pool, count, mappings, resolved_spans, output_table, service_index + 1u64)
+                                    _ ->
+                                        resolve_entries(input_table, pool, count, mappings, mappings_sorted, resolved_spans, output_table, service_index + 1u64)
                                 }
                             },
                             _ -> {
@@ -628,7 +715,7 @@ public machine dependency_reach_resolve_deferred(
                                     false -> REACH_ERR_INVALID_SPAN,
                                     true -> {
                                         let deferred_path: @[u8] = @entry_bytes[path_start..path_end];
-                                        let mapping_index: u64 = find_mapping_index(pool, mappings, deferred_path, 0u64);
+                                        let mapping_index: u64 = find_mapping_index(pool, mappings, mappings_sorted, deferred_path);
                                         transition mapping_index == mappings.length {
                                             true -> REACH_ERR_UNRESOLVED_DEFERRED,
                                             _ -> {
@@ -654,6 +741,7 @@ public machine dependency_reach_resolve_deferred(
                                                                     pool,
                                                                     count,
                                                                     mappings,
+                                                                    mappings_sorted,
                                                                     resolved_spans,
                                                                     output_table,
                                                                     service_index + 1u64
