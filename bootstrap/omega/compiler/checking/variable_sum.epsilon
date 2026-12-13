@@ -105,7 +105,46 @@ machine OmegaScalarCompiler::prove_variable_sum(@mutable self, state: i32, befor
     let z: i32 = self.interval_literal(limit);
     transition (x >= 0) && (y >= 0) && (z >= y) {
         true -> literal(x, z - y)
-        _ -> definition()
+        _ -> zero_addend(x, y)
+    }
+    machine zero_addend(x: i32, y: i32) {
+        transition x == 0 {
+            true -> zero_other(b)
+            _ -> zero_right(y)
+        }
+    }
+    machine zero_right(y: i32) {
+        transition y == 0 {
+            true -> zero_other(a)
+            _ -> definition()
+        }
+    }
+    machine zero_other(other: i32) {
+        transition relation {
+            OmegaSumRelation::Equal -> zero_eq(other)
+            OmegaSumRelation::AtMost -> zero_order(other, 0)
+            OmegaSumRelation::Strict -> zero_order(other, 1)
+        }
+    }
+    machine zero_eq(other: i32) {
+        transition self.same_sum_operand(state, other, limit) {
+            1 -> return 1
+            _ -> definition()
+        }
+    }
+    machine zero_order(other: i32, strict: i32) {
+        let oslot: i32 = self.sum_operand(state, other);
+        let lslot: i32 = self.sum_operand(state, limit);
+        transition ((strict == 0) && (self.same_sum_operand(state, other, limit) == 1)) ||
+            ((oslot >= 0) && (lslot >= 0) &&
+             (self.preserve_entry_place(state, before, oslot, 0) == 1) &&
+             (self.preserve_entry_place(state, before, lslot, 0) == 1) &&
+             (self.entry_order_path(state, oslot, 0, lslot, 0, -1, strict) == 1)) ||
+            ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::ValueOrder(state, other, limit, strict), guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::ValueOrder(state, other, limit, strict)) == 1) {
+            true -> return 1
+            _ -> definition()
+        }
     }
     machine literal(x: i32, rest: i32) {
         transition relation {
@@ -121,7 +160,9 @@ machine OmegaScalarCompiler::prove_variable_sum(@mutable self, state: i32, befor
         }
     }
     machine exact() {
-        transition (self.sum_cancelled(state, a, b, limit) == 1) || (self.sum_cancelled(state, b, a, limit) == 1) {
+        transition (self.sum_cancelled(state, a, b, limit) == 1) ||
+            (self.sum_cancelled(state, b, a, limit) == 1) ||
+            (self.sum_defined(state, a, b, limit) == 1) {
             true -> return 1
             _ -> prior()
         }
@@ -151,6 +192,25 @@ machine OmegaScalarCompiler::prove_variable_sum(@mutable self, state: i32, befor
     }
 }
 
+machine OmegaScalarCompiler::sum_defined(@mutable self, state: i32, a: i32, b: i32, limit: i32) -> i32 {
+    let lval: i32 = self.immutable_value_source(limit);
+    transition self.value_kinds[lval] {
+        OmegaCheckedValueKind::ExactAddition -> add(self.parser.binary_expressions[self.value_payloads[lval]])
+        OmegaCheckedValueKind::ExactWordArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[lval].payload0])
+        OmegaCheckedValueKind::WidthBoundArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[lval].payload0])
+        _ -> return 0
+    }
+    machine word(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> add(row)
+            _ -> return 0
+        }
+    }
+    machine add(row: OmegaBinaryExpressionSyntax) {
+        return self.same_variable_addends(state, a, b, row.left, row.right);
+    }
+}
+
 machine OmegaScalarCompiler::sum_cancelled(@mutable self, state: i32, part: i32, subtracted: i32, limit: i32) -> i32 {
     let value: i32 = self.immutable_value_source(part);
     transition self.value_kinds[value] {
@@ -160,6 +220,96 @@ machine OmegaScalarCompiler::sum_cancelled(@mutable self, state: i32, part: i32,
     machine difference(row: OmegaBinaryExpressionSyntax) {
         return (self.same_sum_operand(state, row.left, limit) == 1) &&
             (self.same_sum_operand(state, row.right, subtracted) == 1);
+    }
+}
+
+// Prove `expr <= target_slot` (or `< target_slot` when `strict == 1`) without
+// recursing back into `prove_actual_scalar_order`.
+machine OmegaScalarCompiler::expr_below_entry_slot(
+    @mutable self, source: @[u8], state: i32, before: i32,
+    expr: i32, target_slot: i32, guard: i32, truth: i32, strict: i32
+) -> i32 {
+    let ecell: i32 = self.ordered_scalar_cell(source, state, before, expr, 1, 1);
+    transition (ecell >= 0) &&
+        (((strict == 0) && (ecell == target_slot)) ||
+         ((self.preserve_entry_place(state, before, ecell, 0) == 1) &&
+          (self.entry_order_path(state, ecell, 0, target_slot, 0, -1, strict) == 1)) ||
+         ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::OrderedCells(ecell, 0, target_slot, 0, strict), guard, truth) == 1)) ||
+         (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::OrderedCells(ecell, 0, target_slot, 0, strict)) == 1)) {
+        true -> return 1
+        _ -> quotient(self.immutable_value_source(expr))
+    }
+    machine quotient(q: i32) {
+        transition self.value_kinds[q] {
+            OmegaCheckedValueKind::WordOperation -> op(self.parser.binary_expressions[self.parser.expressions[q].payload0])
+            _ -> return 0
+        }
+    }
+    machine op(qrow: OmegaBinaryExpressionSyntax) {
+        transition qrow.operator {
+            OmegaBinaryOperatorKind::Divide -> check_div(qrow, self.interval_literal(qrow.right))
+            OmegaBinaryOperatorKind::ShiftRight -> check_shr(qrow, self.interval_literal(qrow.right))
+            _ -> return 0
+        }
+    }
+    machine check_div(qrow: OmegaBinaryExpressionSyntax, d: i32) {
+        transition (self.sum_operand(state, qrow.left) == target_slot) &&
+            (((strict == 0) && (d >= 1)) ||
+             ((strict == 1) && (d >= 2) &&
+              (self.prove_place_bound(source, state, before, target_slot, 0, -1,
+                  self.parameter_types[target_slot], 1, -1, guard, truth) == 1))) {
+            true -> return 1
+            _ -> return 0
+        }
+    }
+    machine check_shr(qrow: OmegaBinaryExpressionSyntax, s: i32) {
+        transition (self.sum_operand(state, qrow.left) == target_slot) &&
+            (((strict == 0) && (s >= 0)) ||
+             ((strict == 1) && (s >= 1) &&
+              (self.prove_place_bound(source, state, before, target_slot, 0, -1,
+                  self.parameter_types[target_slot], 1, -1, guard, truth) == 1))) {
+            true -> return 1
+            _ -> return 0
+        }
+    }
+}
+
+// Return an entry ceiling slot `ceiling` proved to satisfy `left + right <= ceiling`
+// (or `< ceiling` when `strict_needed == 1`) from an entry `VariableSum` bound.
+machine OmegaScalarCompiler::variable_sum_upper_slot(
+    @mutable self, source: @[u8], state: i32, before: i32,
+    left: i32, right: i32, guard: i32, truth: i32,
+    strict_needed: i32, max_width: i32
+) -> i32 {
+    let lslot: i32 = self.sum_operand(state, left);
+    let rslot: i32 = self.sum_operand(state, right);
+    transition (lslot >= 0) || (rslot >= 0) {
+        true -> next(0, lslot, rslot)
+        _ -> return -1
+    }
+    machine next(index: i32, lslot: i32, rslot: i32) {
+        transition index < self.bound_count[state] {
+            true -> fact(index, lslot, rslot, self.entry_bounds[self.bound_first[state] + index])
+            _ -> return -1
+        }
+    }
+    machine fact(index: i32, lslot: i32, rslot: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::VariableSum{ceiling, order} -> check(index, lslot, rslot, row, ceiling, order)
+            _ -> next(index + 1, lslot, rslot)
+        }
+    }
+    machine check(index: i32, lslot: i32, rslot: i32, row: OmegaEntryBound, ceiling: i32, order: OmegaSumRelation) {
+        let need_strict: i32 = (strict_needed == 1) && (omega_sum_entails(order, OmegaSumRelation::Strict) == 0);
+        transition ((max_width == 0) || (omega_unsigned_width(self.parameter_types[ceiling]) <= max_width)) &&
+            (self.preserve_entry_place(state, before, ceiling, 0) == 1) &&
+            (((lslot == row.root) && (self.expr_below_entry_slot(source, state, before, right, row.right, guard, truth, need_strict) == 1)) ||
+             ((lslot == row.right) && (self.expr_below_entry_slot(source, state, before, right, row.root, guard, truth, need_strict) == 1)) ||
+             ((rslot == row.root) && (self.expr_below_entry_slot(source, state, before, left, row.right, guard, truth, need_strict) == 1)) ||
+             ((rslot == row.right) && (self.expr_below_entry_slot(source, state, before, left, row.root, guard, truth, need_strict) == 1))) {
+            true -> return ceiling
+            _ -> next(index + 1, lslot, rslot)
+        }
     }
 }
 

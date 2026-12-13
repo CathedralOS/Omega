@@ -13983,6 +13983,249 @@ machine main() -> u8 {
     )
 
 
+def modulo_stable_zero_sum_field_eq_widened_order_and_varsum_mid_cases():
+    from compiler_cases import application_packet
+
+    pos_src = rb"""
+data Pair [copy] {
+    count: u64;
+}
+
+machine need_lt_scalar(idx: u64, lim: u64) -> u64
+    requires idx < lim
+{
+    idx
+}
+
+machine need_lt_slice(s: @[u64], idx: u64) -> u64
+    requires idx < s.length
+{
+    s[idx]
+}
+
+machine need_le_slice(s: @[u64], count: u64) -> u64
+    requires count <= s.length
+{
+    count
+}
+
+machine check_modulo_stable(buckets: @[u64], slot_index: u64, h: u64) -> u64
+    requires buckets.length > 0u64
+    requires slot_index < buckets.length
+{
+    let next_slot: u64 = (slot_index + 1u64) % buckets.length;
+    let a: u64 = need_lt_slice(buckets, next_slot);
+    let start_slot: u64 = h % buckets.length;
+    let b: u64 = need_lt_scalar(start_slot, buckets.length);
+    match a <= 100u64 && b <= 100u64 {
+        true -> a + b,
+        false -> 0u64
+    }
+}
+
+machine bsearch_zero_step(n: u64, low: u64, span: u64) -> u64
+    requires low <= n
+    requires span <= n - low
+{
+    span
+}
+
+machine check_zero_sum(n: u64) -> u64 {
+    bsearch_zero_step(n, 0u64, n)
+}
+
+machine keep_count(x: u64) -> Pair
+    ensures result.count == x
+{
+    match x == 0u64 {
+        true -> Pair { count: 0u64 },
+        false -> Pair { count: x }
+    }
+}
+
+machine forward_eq_to_slice(s: @[u64]) -> Pair
+    ensures result.count <= s.length
+{
+    keep_count(s.length)
+}
+
+machine dedup_like(raw_count: u64) -> Pair
+    ensures result.count <= raw_count
+{
+    match raw_count == 0u64 {
+        true -> Pair { count: 0u64 },
+        false -> {
+            let unique: u64 = match raw_count == 1u64 {
+                true -> 1u64,
+                false -> raw_count
+            };
+            Pair { count: unique }
+        }
+    }
+}
+
+machine check_local_struct_slice(out: @[u64], flag: bool) -> u64 {
+    let init_res: Pair = match flag {
+        true -> match out.length > 0u64 {
+            true -> Pair { count: 1u64 },
+            false -> Pair { count: 0u64 }
+        },
+        false -> Pair { count: 0u64 }
+    };
+    need_le_slice(out, init_res.count)
+}
+
+machine widened_scan(rows: @[u64], cursor: u64, exact_count: u32) -> u32
+    requires rows.length <= 1024u64
+    requires cursor <= rows.length
+    requires (exact_count as u64) <= cursor
+    terminates by rows.length - cursor
+{
+    transition cursor == rows.length {
+        true -> exact_count,
+        false -> match rows[cursor] > 15u64 {
+            true -> widened_scan(rows, cursor + 1u64, exact_count + 1u32),
+            false -> widened_scan(rows, cursor + 1u64, exact_count)
+        }
+    }
+}
+
+machine varsum_bsearch(rows: @[u64], lo: u64, hi: u64, span: u64, target: u64) -> u64
+    requires lo <= hi, hi <= rows.length, lo + span == hi
+    terminates by span
+{
+    transition lo < hi {
+        false -> lo,
+        true -> {
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let next_lo: u64 = mid + 1u64;
+                    let cur: u64 = rows[mid];
+                    transition cur < target {
+                        true -> next_lo,
+                        false -> varsum_bsearch(rows, lo, mid, half, target)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine main() -> u8 {
+    let arr: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let m: u64 = check_modulo_stable(@arr[..], 1u64, 7u64);
+    let z: u64 = check_zero_sum(5u64);
+    let p1: Pair = forward_eq_to_slice(@arr[..]);
+    let p2: Pair = dedup_like(1u64);
+    let ls: u64 = check_local_struct_slice(@arr[..], true);
+    let wc: u32 = widened_scan(@arr[..], 0u64, 0u32);
+    let bs: u64 = varsum_bsearch(@arr[..], 0u64, 4u64, 4u64, 20u64);
+    transition (m == 33u64) && (z == 5u64) && (p1.count == 4u64) &&
+        (p2.count == 1u64) && (ls == 1u64) && (wc == 3u32) && (bs == 1u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    def neg_case(name, src, status, needle):
+        pkt = application_packet(src.decode())
+        return (name, pkt, (status, 7 + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "modulo-mutable-divisor-refused",
+            rb"machine need_lt(a: u64, b: u64) -> u64 requires a < b { a }" + b"\n"
+            + rb"machine bad(n: u64, h: u64) -> u64 requires n > 0u64 {" + b"\n"
+            + rb"    mutable m: u64 = n;" + b"\n"
+            + rb"    match m > 0u64 { true -> { let s: u64 = h % m; m = 0u64; need_lt(s, m) }, false -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_lt(s, m)",
+        ),
+        neg_case(
+            "zero-sum-exceeds-limit-refused",
+            rb"machine step(n: u64, low: u64, span: u64) -> u64 requires low <= n && span <= n - low { span }" + b"\n"
+            + rb"machine bad(m: u64, n: u64) -> u64 { step(n, 0u64, m) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"step(n, 0u64, m)",
+        ),
+        neg_case(
+            "result-field-eq-param-wrong-zero-refused",
+            rb"data Pair [copy] { count: u64; }" + b"\n"
+            + rb"machine bad(x: u64) -> Pair ensures result.count == x { Pair { count: 0u64 } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures result.count == x",
+        ),
+        neg_case(
+            "result-field-eq-param-plus-one-refused",
+            rb"data Pair [copy] { count: u64; }" + b"\n"
+            + rb"machine bad(x: u64) -> Pair requires x < 100u64 ensures result.count == x { Pair { count: x + 1u64 } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures result.count == x",
+        ),
+        neg_case(
+            "result-lit-one-without-guard-refused",
+            rb"data Pair [copy] { count: u64; }" + b"\n"
+            + rb"machine bad(n: u64) -> Pair ensures result.count <= n { Pair { count: 1u64 } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures result.count <= n",
+        ),
+        neg_case(
+            "local-struct-slice-unbounded-refused",
+            rb"data Pair [copy] { count: u64; }" + b"\n"
+            + rb"machine need_le(s: @[u64], c: u64) -> u64 requires c <= s.length { c }" + b"\n"
+            + rb"machine bad(s: @[u64]) -> u64 { let p: Pair = Pair { count: 1u64 }; need_le(s, p.count) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_le(s, p.count)",
+        ),
+        neg_case(
+            "widened-scalar-narrowing-refused",
+            rb"machine bad(a: u64, b: u32) -> u32 requires (a as u32) <= b { b }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"requires (a as u32) <= b",
+        ),
+        neg_case(
+            "varsum-mid-unguarded-strict-refused",
+            rb"machine bad(rows: @[u64], lo: u64, hi: u64, span: u64) -> u64 requires lo <= hi, hi <= rows.length, lo + span == hi {" + b"\n"
+            + rb"    let half: u64 = span / 2u64;" + b"\n"
+            + rb"    let mid: u64 = lo + half;" + b"\n"
+            + rb"    rows[mid]" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"rows[mid]",
+        ),
+        neg_case(
+            "varsum-wrong-sum-defined-refused",
+            rb"machine step(lo: u64, hi: u64, span: u64) -> u64 requires lo <= hi, lo + span == hi { span }" + b"\n"
+            + rb"machine bad(lo: u64, hi: u64, span: u64) -> u64 requires lo <= hi, lo + span == hi {" + b"\n"
+            + rb"    let half: u64 = span / 2u64;" + b"\n"
+            + rb"    let mid: u64 = lo + half;" + b"\n"
+            + rb"    step(lo, mid, span)" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"step(lo, mid, span)",
+        ),
+    ]
+
+    return (
+        [("modulo-stable-zero-sum-field-eq-widened-order-and-varsum-mid", application_packet(pos_src.decode()), 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -14247,6 +14490,9 @@ if __name__ == "__main__":
     jb_pr87_pos, jb_pr87_neg = joined_bound_subrange_ceil_offset_step_weighted_diff_and_field_bounds_cases()
     programs.extend(jb_pr87_pos)
     refusals.extend(jb_pr87_neg)
+    ms_pr88_pos, ms_pr88_neg = modulo_stable_zero_sum_field_eq_widened_order_and_varsum_mid_cases()
+    programs.extend(ms_pr88_pos)
+    refusals.extend(ms_pr88_neg)
     run_cases(__doc__, programs, refusals)
 
 
