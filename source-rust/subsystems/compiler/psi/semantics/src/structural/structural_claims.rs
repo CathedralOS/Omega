@@ -140,10 +140,27 @@ pub fn result_claim_paths_match_returns<'returns>(
     catalogue: &[Vec<StructuralPathSegment>],
     returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,
 ) -> bool {
-    if catalogue.is_sorted_by(|left, right| left < right) {
-        return matches_ordered_paths(catalogue, Vec::as_slice, returns);
+    matches_paths(catalogue, Vec::as_slice, returns)
+}
+
+/// Caller and provider claim identities are local to their own machines.
+/// Borrow the caller's paths directly, independent of its claim numbering.
+pub fn result_claim_bindings_match_returns<'returns>(
+    catalogue: &[StructuralResultClaimBinding],
+    returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,
+) -> bool {
+    matches_paths(catalogue, |binding| binding.path.as_slice(), returns)
+}
+
+fn matches_paths<'returns, Entry>(
+    catalogue: &[Entry],
+    path_of: impl Fn(&Entry) -> &[StructuralPathSegment],
+    returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,
+) -> bool {
+    if catalogue.is_sorted_by(|left, right| path_of(left) < path_of(right)) {
+        return matches_ordered_paths(catalogue, path_of, returns);
     }
-    let mut sorted: Vec<_> = catalogue.iter().map(Vec::as_slice).collect();
+    let mut sorted: Vec<_> = catalogue.iter().map(path_of).collect();
     sorted.sort_unstable();
     if sorted.windows(2).any(|pair| pair[0] == pair[1]) {
         return false;

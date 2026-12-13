@@ -397,6 +397,44 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
 }
 
 #[test]
+fn provider_returns_match_borrowed_paths_across_machine_local_claim_ids() {
+    use terminal_psi::{StructuralPathSegment as Path, StructuralResultClaimBinding as Binding};
+    let mut caller = [
+        Binding {
+            claim: id(7),
+            path: vec![Path::Case(id(2))],
+        },
+        Binding {
+            claim: id(9),
+            path: vec![Path::FixedIndex(3)],
+        },
+    ];
+    let provider = [
+        Binding {
+            claim: id(1),
+            path: caller[0].path.clone(),
+        },
+        Binding {
+            claim: id(4),
+            path: caller[1].path.clone(),
+        },
+    ];
+    for _ in 0..2 {
+        assert!(crate::result_claim_bindings_match_returns(
+            &caller,
+            [provider.as_slice(), &provider[1..]]
+        ));
+        assert!(!crate::result_claim_bindings_match_returns(
+            &caller,
+            [&provider[..1]]
+        ));
+        caller.swap(0, 1);
+    }
+    caller[1].path = caller[0].path.clone();
+    assert!(!crate::result_claim_bindings_match_returns(&caller, []));
+}
+
+#[test]
 fn ordered_return_claims_still_require_unique_paths_and_increasing_claims() {
     use terminal_psi::{StructuralPathSegment as Path, StructuralResultClaimBinding as Binding};
     let catalogue = (1..=65)

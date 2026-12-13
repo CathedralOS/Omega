@@ -797,38 +797,28 @@ pub(crate) fn validate_boundary_call(
         return malformed("boundary call result disagrees with its declaration");
     }
     if let OperationResult::Structural(result) = &operation.result {
-        let mut candidates = module
+        for candidate in module
             .interfaces
             .provider_candidates
             .iter()
             .filter(|candidate| candidate.boundary == boundary.id)
-            .peekable();
-        if candidates.peek().is_some() {
-            let paths = result
-                .claims
-                .iter()
-                .map(|row| row.path.clone())
-                .collect::<Vec<_>>();
-            for candidate in candidates {
-                let Some(provider) = module.machine(candidate.candidate) else {
-                    return malformed("boundary result provider has no machine");
-                };
-                if !terminal_semantics::result_claim_paths_match_returns(
-                    &paths,
-                    provider
-                        .blocks
-                        .iter()
-                        .filter_map(|block| match &block.terminator {
-                            Terminator::ReturnStructural {
-                                returned_claims, ..
-                            } => Some(returned_claims.as_slice()),
-                            _ => None,
-                        }),
-                ) {
-                    return malformed(
-                        "boundary provider return claims disagree with its result paths",
-                    );
-                }
+        {
+            let Some(provider) = module.machine(candidate.candidate) else {
+                return malformed("boundary result provider has no machine");
+            };
+            if !terminal_semantics::result_claim_bindings_match_returns(
+                &result.claims,
+                provider
+                    .blocks
+                    .iter()
+                    .filter_map(|block| match &block.terminator {
+                        Terminator::ReturnStructural {
+                            returned_claims, ..
+                        } => Some(returned_claims.as_slice()),
+                        _ => None,
+                    }),
+            ) {
+                return malformed("boundary provider return claims disagree with its result paths");
             }
         }
     }

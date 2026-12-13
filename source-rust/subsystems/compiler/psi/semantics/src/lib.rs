@@ -331,8 +331,8 @@ pub use storage::element_representation::{
 pub use storage::collection_backing::collection_view_preserves_coordinates;
 
 pub use structural::structural_claims::{
-    ResultClaimCatalogError, result_claim_paths_match_returns, structural_claim_paths_may_overlap,
-    validate_result_claim_catalog,
+    ResultClaimCatalogError, result_claim_bindings_match_returns, result_claim_paths_match_returns,
+    structural_claim_paths_may_overlap, validate_result_claim_catalog,
 };
 
 pub use scalars::scalar_observations::{
