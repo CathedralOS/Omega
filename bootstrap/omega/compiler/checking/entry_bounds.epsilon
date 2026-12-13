@@ -75,11 +75,31 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     let value: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition value.kind {
         OmegaExpressionKind::Boolean -> truth(value.payload0)
-        OmegaExpressionKind::Call -> return self.decode_byte_requirement(source, state_index, self.parser.call_expressions[value.payload0], site)
+        OmegaExpressionKind::Call -> application(self.parser.call_expressions[value.payload0])
         OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[value.payload0])
         _ -> unsupported()
     }
     machine truth(value: i32) { transition value == 1 { true -> return 1 _ -> unsupported() } }
+    machine application(call: OmegaCallExpressionSyntax) {
+        transition call.argument_count {
+            2 -> predicate_call(call, self.resolve_declaration(source, call.target.start, call.target.end, OmegaDeclarationKind::Const))
+            _ -> return self.decode_byte_requirement(source, state_index, call, site)
+        }
+    }
+    machine predicate_call(call: OmegaCallExpressionSyntax, index: i32) {
+        transition (index >= 0) && (self.const_states[index] == 3) && (self.bound_total < 16384) &&
+            (self.plain_math_call(source, state_index, call) == 1) {
+            true -> extent(self.extent_formal(source, state_index, self.parser.call_arguments[call.first_argument], omega_address_carrier()),
+                self.extent_formal(source, state_index, self.parser.call_arguments[call.first_argument + 1], 64))
+            _ -> unsupported()
+        }
+    }
+    machine extent(base: i32, length: i32) {
+        transition (base >= 0) && (length >= 0) {
+            true -> retain_order(base, 0, length, 0, -1, OmegaEntryBoundKind::AddressExtent)
+            _ -> unsupported()
+        }
+    }
     machine binary(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::And -> conjunction(row)

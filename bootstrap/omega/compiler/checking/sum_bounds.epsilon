@@ -1,37 +1,143 @@
-// Mathematical embedding preserves an immutable scalar parameter. Neither
-// an ordinary call nor a projection establishes the identity of that slot.
-machine OmegaScalarCompiler::embedded_formal(@mutable self, source: @[u8], state: i32,
-    expression: i32, kind: i32) -> i32 {
-    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    transition row.kind {
-        OmegaExpressionKind::Call -> embed_call(self.parser.call_expressions[row.payload0])
-        _ -> return -1
+// Mathematical bindings have no executable initializer. Only reduce a
+// transparent predicate whose own binders and body prove its meaning.
+machine OmegaScalarCompiler::extent_definition(@mutable self, source: @[u8], row: OmegaConstSyntax) -> i32 {
+    transition (row.is_boundary == 0) && (row.static_parameter_count == 0) &&
+        (row.parameter_count == 2) && (row.value_expression >= 0) {
+        true -> binders(self.parser.machine_parameters[row.first_parameter],
+            self.parser.machine_parameters[row.first_parameter + 1])
+        _ -> return 0
     }
-    machine embed_call(call: OmegaCallExpressionSyntax) {
-        transition (call.has_receiver == 0) && (call.name_member_count == 1) && (call.start == call.target.start) &&
-            (call.acknowledgements == 0) && (call.argument_count == 1) &&
-            (call.machine_argument_count == 0) && (self.span_equals(source, call.target.start, call.target.end, "embed") == 1) &&
-            (self.resolve_declaration(source, call.target.start, call.target.end, OmegaDeclarationKind::Machine) == -1) &&
-            (self.resolve_state(source, state, call.target.start, call.target.end) == -1) &&
-            (self.value_cell(source, state, 0, call.target.start, call.target.end) < 0) {
-            true -> suffix(call)
-            _ -> return -1
+    machine binders(base: OmegaMachineParameterSyntax, length: OmegaMachineParameterSyntax) {
+        transition (self.extent_binder(source, base, omega_address_carrier()) == 1) &&
+            (self.extent_binder(source, length, 64) == 1) &&
+            (self.parser.sources.equal_name(source, base.name, length.name) == 0) &&
+            (self.strict_zero(source, self.parser.type_references[row.type_reference]) == 1) {
+            true -> predicate(self.parser.expressions[row.value_expression])
+            _ -> return 0
         }
     }
-    // A static application can retain the same final target name.
-    machine suffix(call: OmegaCallExpressionSyntax) {
-        self.parser.cursor = call.target.end;
-        transition self.parser.scan_significant_token(source[0..call.end]) {
-            OmegaParserScanResult::Token -> opening(call)
-            _ -> return -1
+    machine predicate(term: OmegaExpressionSyntax) {
+        transition term.kind {
+            OmegaExpressionKind::Binary -> comparison(self.parser.binary_expressions[term.payload0])
+            _ -> return 0
         }
     }
-    machine opening(call: OmegaCallExpressionSyntax) {
-        transition self.span_equals(source, self.parser.scan.token_start, self.parser.scan.token_end, "(") {
-            1 -> operand(self.parser.expressions[self.parser.call_arguments[call.first_argument]])
-            _ -> return -1
+    machine comparison(test: OmegaBinaryExpressionSyntax) {
+        transition test.operator {
+            OmegaBinaryOperatorKind::LessEqual -> sum(self.parser.expressions[test.left], self.parser.expressions[test.right])
+            _ -> return 0
         }
     }
+    machine sum(term: OmegaExpressionSyntax, limit: OmegaExpressionSyntax) {
+        transition term.kind {
+            OmegaExpressionKind::Binary -> operation(self.parser.binary_expressions[term.payload0], limit)
+            _ -> return 0
+        }
+    }
+    machine operation(op: OmegaBinaryExpressionSyntax, limit: OmegaExpressionSyntax) {
+        transition op.operator {
+            OmegaBinaryOperatorKind::Add -> operands(op, limit)
+            _ -> return 0
+        }
+    }
+    machine operands(op: OmegaBinaryExpressionSyntax, limit: OmegaExpressionSyntax) {
+        return (self.address_limit_path(source, limit) == 1) &&
+            (self.embedded_binder(source, op.left, row.first_parameter) == 1) &&
+            (self.embedded_binder(source, op.right, row.first_parameter + 1) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::extent_binder(@mutable self, source: @[u8], param: OmegaMachineParameterSyntax, kind: i32) -> i32 {
+    let ty: OmegaTypeReferenceSyntax = self.parser.type_references[param.type_reference];
+    transition ty.kind {
+        OmegaTypeReferenceKind::Named -> plain(ty)
+        _ -> return 0
+    }
+    machine plain(ty: OmegaTypeReferenceSyntax) {
+        return (param.is_const == 0) && (param.is_mutable == 0) &&
+            (self.scalar_name(source, ty.payload0, ty.payload1) == kind) &&
+            (self.parser.reserved_namespace(source, param.name.start, param.name.end) == 0) &&
+            (self.span_equals(source, param.name.start, param.name.end, "embed") == 0);
+    }
+}
+
+// Resolve the selected file before recognizing the kernel sort. Neither
+// the local alias nor a user declaration named Strict establishes it.
+machine OmegaScalarCompiler::strict_zero(@mutable self, source: @[u8], ty: OmegaTypeReferenceSyntax) -> i32 {
+    transition ty.kind {
+        OmegaTypeReferenceKind::AppliedValue -> level(self.parser.expressions[ty.payload1])
+        _ -> return 0
+    }
+    machine level(term: OmegaExpressionSyntax) {
+        transition term.kind {
+            OmegaExpressionKind::Integer -> zero(term)
+            _ -> return 0
+        }
+    }
+    machine zero(term: OmegaExpressionSyntax) {
+        transition self.span_equals(source, term.payload0, term.payload1, "0") {
+            1 -> constructor(self.parser.type_references[ty.payload0])
+            _ -> return 0
+        }
+    }
+    machine constructor(head: OmegaTypeReferenceSyntax) {
+        transition head.kind {
+            OmegaTypeReferenceKind::Named -> selected(head.payload0, head.payload1, self.parser.sources.unit_at(head.payload0))
+            _ -> return 0
+        }
+    }
+    machine selected(start: i32, end: i32, owner: i32) {
+        transition (owner >= 0) && (start < end) && (source[start] == '|') &&
+            (self.parser.file_selected_name(source[0..end], start) == 1) && (self.parser.scan.token_end == end) {
+            true -> imported(owner, self.parser.selector_member, self.file_import_named(source, owner, self.parser.selector_alias))
+            _ -> return 0
+        }
+    }
+    machine imported(owner: i32, member: OmegaRelativeSpan, binding: i32) {
+        transition (binding >= 0) && (self.span_equals(source, member.start, member.end, "Strict") == 1) {
+            true -> supplier(self.import_target(source, owner, binding))
+            _ -> return 0
+        }
+    }
+    machine supplier(unit: i32) {
+        transition unit >= 0 {
+            true -> core(self.parser.sources.units[unit])
+            _ -> return 0
+        }
+    }
+    machine core(unit: OmegaSourceUnit) {
+        return (self.parser.sources.packages[unit.package].role == 1) &&
+            (self.span_equals(source, unit.path.start, unit.path.end, "proof/foundation.omg") == 1) &&
+            (self.span_equals(source, unit.start, unit.end, "// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n") == 1);
+    }
+}
+
+machine OmegaScalarCompiler::address_limit_path(@mutable self, source: @[u8], limit: OmegaExpressionSyntax) -> i32 {
+    transition limit.kind {
+        OmegaExpressionKind::Path -> path()
+        _ -> return 0
+    }
+    machine path() {
+        transition (limit.payload1 == 2) && (limit.payload2 == 0) && (limit.payload3 == 2) {
+            true -> return self.span_equals(source, self.parser.members[limit.payload0].start,
+                self.parser.members[limit.payload0 + 1].end, "address::Bound")
+            _ -> return 0
+        }
+    }
+}
+
+// A definition owns syntax binders. A machine owns checked parameter
+// slots. Both require a single bare name inside an ordinary embed call.
+machine OmegaScalarCompiler::embedded_binder(@mutable self, source: @[u8], expr: i32, binder: i32) -> i32 {
+    let member: i32 = self.extent_name(self.embedding_argument(source, -1, expr));
+    transition member >= 0 {
+        true -> return self.parser.sources.equal_name(source, self.parser.members[member], self.parser.machine_parameters[binder].name)
+        _ -> return 0
+    }
+}
+
+machine OmegaScalarCompiler::extent_name(@mutable self, expression: i32) -> i32 {
+    transition expression >= 0 { true -> operand(self.parser.expressions[expression]) _ -> return -1 }
     machine operand(item: OmegaExpressionSyntax) {
         transition item.kind {
             OmegaExpressionKind::Path -> path(item)
@@ -40,14 +146,69 @@ machine OmegaScalarCompiler::embedded_formal(@mutable self, source: @[u8], state
     }
     machine path(item: OmegaExpressionSyntax) {
         transition (item.payload1 == 1) && (item.payload2 == 0) && (item.payload3 == 1) {
-            true -> parameter(self.slice_formal(source, state, 0, self.parser.members[item.payload0]))
+            true -> return item.payload0
             _ -> return -1
         }
+    }
+}
+
+machine OmegaScalarCompiler::extent_formal(@mutable self, source: @[u8], state: i32, expression: i32, kind: i32) -> i32 {
+    let member: i32 = self.extent_name(expression);
+    transition member >= 0 {
+        true -> parameter(self.slice_formal(source, state, 0, self.parser.members[member]))
+        _ -> return -1
     }
     machine parameter(slot: i32) {
         transition (slot >= 0) && (self.parameter_types[slot] == kind) &&
             (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0) {
             true -> return slot
+            _ -> return -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::plain_math_call(@mutable self, source: @[u8], state: i32, call: OmegaCallExpressionSyntax) -> i32 {
+    transition (call.has_receiver == 0) && (call.start == call.target.start) && (call.acknowledgements == 0) &&
+        (call.machine_argument_count == 0) &&
+        (self.resolve_declaration(source, call.target.start, call.target.end, OmegaDeclarationKind::Machine) == -1) {
+        true -> shadow()
+        _ -> return 0
+    }
+    machine shadow() {
+        transition state >= 0 {
+            true -> local()
+            _ -> suffix()
+        }
+    }
+    machine local() {
+        transition (self.resolve_state(source, state, call.target.start, call.target.end) == -1) &&
+            (self.value_cell(source, state, 0, call.target.start, call.target.end) < 0) {
+            true -> suffix()
+            _ -> return 0
+        }
+    }
+    // Static application can retain the same final target name.
+    machine suffix() {
+        self.parser.cursor = call.target.end;
+        transition self.parser.scan_significant_token(source[0..call.end]) {
+            OmegaParserScanResult::Token -> return self.span_equals(source, self.parser.scan.token_start, self.parser.scan.token_end, "(")
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::embedding_argument(@mutable self, source: @[u8], state: i32, expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind {
+        OmegaExpressionKind::Call -> embed_call(self.parser.call_expressions[row.payload0])
+        _ -> return -1
+    }
+    machine embed_call(call: OmegaCallExpressionSyntax) {
+        transition (call.argument_count == 1) && (call.name_member_count == 1) &&
+            (self.span_equals(source, call.target.start, call.target.end, "embed") == 1) &&
+            (self.resolve_declaration(source, call.target.start, call.target.end, OmegaDeclarationKind::Const) == -1) &&
+            (self.plain_math_call(source, state, call) == 1) {
+            true -> return self.parser.call_arguments[call.first_argument]
             _ -> return -1
         }
     }
@@ -146,22 +307,9 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         }
     }
     machine address_limit(high: i32, strict: i32, operation: OmegaBinaryExpressionSyntax, limit: OmegaExpressionSyntax) {
-        transition limit.kind {
-            OmegaExpressionKind::Path -> address_path(strict, operation, limit)
-            _ -> unsupported()
-        }
-    }
-    machine address_path(strict: i32, operation: OmegaBinaryExpressionSyntax, limit: OmegaExpressionSyntax) {
-        transition (strict == 0) && (limit.payload1 == 2) && (limit.payload2 == 0) && (limit.payload3 == 2) &&
-            (self.bound_total < 16384) {
-            true -> address_names(operation, self.parser.members[limit.payload0], self.parser.members[limit.payload0 + 1])
-            _ -> unsupported()
-        }
-    }
-    machine address_names(operation: OmegaBinaryExpressionSyntax, first: OmegaRelativeSpan, last: OmegaRelativeSpan) {
-        transition self.span_equals(source, first.start, last.end, "address::Bound") {
-            1 -> extent(self.embedded_formal(source, state, operation.left, omega_address_carrier()),
-                self.embedded_formal(source, state, operation.right, 64))
+        transition (strict == 0) && (self.bound_total < 16384) && (self.address_limit_path(source, limit) == 1) {
+            true -> extent(self.extent_formal(source, state, self.embedding_argument(source, state, operation.left), omega_address_carrier()),
+                self.extent_formal(source, state, self.embedding_argument(source, state, operation.right), 64))
             _ -> unsupported()
         }
     }

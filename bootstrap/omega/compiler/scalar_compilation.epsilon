@@ -505,7 +505,7 @@ data OmegaScalarCompiler {
     emit_current_state: i32;
     word_helper_labels: [i32; 7];
     // Checked top-level scalar constants survive per-file syntax resets.
-    // const_states: 0 unvisited, 1 evaluating (cycle detection), 2 evaluated.
+    // const_states: 0 unvisited, 1 evaluating, 2 executable, 3 erased address extent.
     constant_image: OmegaConstantImage;
     const_states: [i32; 8192];
     const_carriers: [i32; 8192];
@@ -2446,7 +2446,8 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine check_const_type(name: OmegaRelativeSpan, const_idx: i32) {
-        transition self.matches_array_or_value(source, self.const_types[const_idx], expected) {
+        transition (self.const_states[const_idx] == 2) &&
+            self.matches_array_or_value(source, self.const_types[const_idx], expected) {
             true -> const_shape(const_idx)
             _ -> rejected(name.start)
         }
@@ -12350,10 +12351,11 @@ machine OmegaScalarCompiler::eval_const_decl(
 ) -> i32 {
     transition self.const_states[index] {
         2 -> return 1
-        1 -> cycle()
+        3 -> unavailable()
+        1 -> unavailable()
         _ -> load(resume_unit)
     }
-    machine cycle() {
+    machine unavailable() {
         self.record_reject(-1, 4, self.declaration_name(OmegaDeclarationKind::Const, index).start);
         return 0;
     }
@@ -12384,6 +12386,18 @@ machine OmegaScalarCompiler::eval_const_definition(
         self.const_states[index] = 1;
         let row: OmegaConstSyntax = self.parser.consts[index];
         self.diagnostic_offset = row.start;
+        transition row.is_mathematical_let {
+            1 -> predicate(prev_unit, row)
+            _ -> executable(prev_unit, row)
+        }
+    }
+    // Demand checked this definition against its local syntax. Never
+    // instantiate it as an executable constant, even by forward reference.
+    machine predicate(prev_unit: i32, row: OmegaConstSyntax) {
+        transition prev_unit < 0 { true -> erased() _ -> rejected(row.name.start) }
+    }
+    machine erased() { self.const_states[index] = 3; return 1; }
+    machine executable(prev_unit: i32, row: OmegaConstSyntax) {
         transition self.const_carriers[index] >= 0 {
             true -> member(prev_unit, row, self.parser.data_items[self.const_carriers[index]])
             _ -> typed(prev_unit, row)

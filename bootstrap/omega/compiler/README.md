@@ -675,6 +675,15 @@ pair of parameters, including through immutable copies. This proves the
 alone. It cannot grant memory, admit a provider or establish a domain.
 [Extent checks](../../../tests/fixtures/bootstrap/compiler_cases/address_extents/cases.tsv)
 
+An entry contract may name that same relation through a transparent
+mathematical `let`, including [core no_wrap](../../../source/library/core/memory/extent.omg).
+The defining file must resolve `Strict<0>` from the core proof foundation.
+The checker verifies the two plain binders and the complete formula there.
+Callers substitute their own immutable parameters into the checked relation.
+The predicate has no runtime value. Other formulas, boundary declarations
+and storage permissions remain outside this rule.
+[Named predicate checks](../../../tests/fixtures/bootstrap/compiler_cases/extent_predicates/cases.tsv)
+
 The emitted subset retains a nullary `u8` program entry. Free and nested
 machines may use plain unsigned `u1` through `u32`, `i32`, `i64`, `u64`, `bool`, `address`, `u32 in Trapping`,
 `u64 in Trapping`, `u64 in Wrapping`, copy records, copy sums with supported payloads,

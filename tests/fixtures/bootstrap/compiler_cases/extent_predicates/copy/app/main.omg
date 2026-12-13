@@ -1,0 +1,18 @@
+use {omega}/language/core/proof/foundation.omg as proof;
+
+let fits(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound;
+machine use_range(base: address, length: u64) -> u8
+requires fits(base, length)
+{
+    42
+}
+
+machine caller(b: address, n: u64) -> u8
+requires fits(b, n)
+{
+    let start: address = b;
+    let count: u64 = n;
+    use_range(start, count)
+}
+
+machine main() -> u8 { caller(1u64 as address, 18446744073709551615u64) }
