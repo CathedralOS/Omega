@@ -5134,8 +5134,8 @@ public machine resolve_field_path(
                     _ -> 255
                 }
         };
-        transition fi.found && (fi.type_id != |psi|::TY_NONE || cell_ty != 0) && leaf_acc <= 255 && fi.leaf_slot <= 255 && off_acc <= 10000000
-                && eff_off <= 10000000 {
+        // A field path carries a byte offset. Its consumer checks the encoded width.
+        transition fi.found && (fi.type_id != |psi|::TY_NONE || cell_ty != 0) && leaf_acc <= 255 && fi.leaf_slot <= 255 && eff_off <= 18446744073709551615u64 - off_acc {
             true -> walk(src, prog, ts, start_i, cur + 2, fi.type_id, next_leaf, off_acc + eff_off, did, fi.member_slot, array_type_entry, in_arr, base),
             _ -> |lcor|::FieldPathResult {
                     ok: false,

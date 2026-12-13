@@ -3426,11 +3426,11 @@ machine lower_large_field_reborrow(
     crashes? Trap
     terminates?
 {
-    let src: @[u8] = "data Big { padding: [u64; 524289]; tail: u64; } machine take(value: @mutable u64) {} machine read(data_in: @mutable Big) { take(@mutable data_in.tail) }";
+    let src: @[u8] = "data Big { padding: [u64; 2097152]; tail: u64; } machine take(value: @mutable u64) {} machine read(data_in: @mutable Big) { take(@mutable data_in.tail) }";
     require_true(|index|::scan_file(src, ts, prog));
     let did: u64 = find_last_machine_did(prog);
     require_true(lower_plain(src, prog, mono, did, ts, ir) && ir.ok);
-    require_true(ir.inst_count > 0 && ir.insts[1].op == |psi|::OP_REBORROW && ir.insts[1].imm == ((|psi|::ACCESS_MUT << 32) | 4194312));
+    require_true(ir.inst_count > 0 && ir.insts[1].op == |psi|::OP_REBORROW && ir.insts[1].imm == ((|psi|::ACCESS_MUT << 32) | 16777216));
 }
 
 machine lower_large_byte_array_borrow(
