@@ -13,8 +13,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -415,4 +414,23 @@ public machine test_flat_separated_key_groups_match()
     assert_true(|ret|::has_separated_key_group(@separated_spans[..], @separated_keys[..], @match_group_1[..]));
     assert_true(!|ret|::has_separated_key_group(@separated_spans[..], @separated_keys[..], @mismatch_keys[..]));
     assert_true(!|ret|::has_separated_key_group(@separated_spans[..], @separated_keys[..], @mismatch_len[..]));
+}
+
+public machine test_partition_visited_block_bitset_cycle_detection()
+    satisfies ContentPartitionReturnsTests::run
+    crashes? Trap
+{
+    mutable visited: |ret|::PartitionVisitedBlocks;
+    |ret|::partition_visited_reset(@mutable visited);
+
+    // Out-of-order block IDs across multiple 64-bit words succeed in O(1).
+    assert_true(|ret|::partition_visited_insert(@mutable visited, 195u64));
+    assert_true(|ret|::partition_visited_insert(@mutable visited, 1u64));
+    assert_true(|ret|::partition_visited_insert(@mutable visited, 64u64));
+    assert_true(visited.visited_count == 3u64);
+
+    // Revisiting any block on the path reports a cycle (false) without changing count.
+    assert_true(!|ret|::partition_visited_insert(@mutable visited, 64u64));
+    assert_true(!|ret|::partition_visited_insert(@mutable visited, 195u64));
+    assert_true(visited.visited_count == 3u64);
 }
