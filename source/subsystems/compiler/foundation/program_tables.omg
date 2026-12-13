@@ -302,7 +302,8 @@ public const EDGE_FAILED: u8 = 3;
 
 public data RankAtom [copy] {
     kind: u16;
-    formal: u16; // Parameter table slot for identifiers, zero for literals and operators.
+    formal: u16; // Parameter slot substituted across each call.
+    constant_decl: u16; // Constant declaration fixed in the expression's original scope.
     start: u64;
     len: u64;
 }

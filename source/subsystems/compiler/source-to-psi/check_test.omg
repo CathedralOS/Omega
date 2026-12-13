@@ -4318,6 +4318,27 @@ machine check_terminal_result_moves(
     require_true(!compile_and_check_mono(computed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NON_TAIL);
 }
 
+machine check_recursive_rank_constants(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let constant: @[u8] = "const MAX: u64 = 16; machine main() { let answer: u8 = head(7, 0); machine head(limit: u64, i: u64) -> u8 requires i <= MAX terminates by MAX - i { transition i < limit && i < MAX { true -> step(limit, i), _ -> 42 } } machine step(limit: u64, i: u64) -> u8 requires i < MAX { head(limit, i + 1) } }";
+    require_true(compile_and_check_mono(constant, ts, prog, mono, ir, cs));
+    let shadow: @[u8] = "const MAX: u64 = 16; machine main() { let answer: u8 = head(7, 0); machine head(limit: u64, i: u64) -> u8 requires i <= MAX terminates by MAX - i { transition i < limit && i < MAX { true -> step(limit, i), _ -> 42 } } machine step(MAX: u64, i: u64) -> u8 requires i < 16 { head(MAX, i + 1) } }";
+    require_true(compile_and_check_mono(shadow, ts, prog, mono, ir, cs));
+    let twohop: @[u8] = "const MAX: u64 = 16; machine main() { let answer: u8 = head(7, 0); machine head(limit: u64, i: u64) -> u8 requires i <= MAX terminates by MAX - i { transition i < limit && i < MAX { true -> step(limit, i), _ -> 42 } } machine step(limit: u64, i: u64) -> u8 requires i < MAX { next(limit, i) } machine next(end: u64, cursor: u64) -> u8 requires cursor < MAX { head(end, cursor + 1) } }";
+    require_true(compile_and_check_mono(twohop, ts, prog, mono, ir, cs));
+    let stuck: @[u8] = "const MAX: u64 = 16; machine main() { let answer: u8 = head(7, 0); machine head(limit: u64, i: u64) -> u8 requires i <= MAX terminates by MAX - i { transition i < limit && i < MAX { true -> step(limit, i), _ -> 42 } } machine step(limit: u64, i: u64) -> u8 requires i < MAX { head(limit, i) } }";
+    require_true(!compile_and_check_mono(stuck, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
+}
+
 machine check_recursive_rank_forwarding(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

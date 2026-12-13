@@ -4359,6 +4359,15 @@ public machine materialize_stream_stubs_for_file_ex(
             terminates?
         {
             let d: |ptab|::Decl = prog.decls[did];
+            let rank_start: u64 = prog.term.rank_start[did];
+            let rank_len: u64 = prog.term.rank_len[did];
+            match d.kind == |arena|::DECL_MACHINE && d.file_id == cur_fid && rank_len > 0 && rank_start < 1000000000 && rank_len < 1000000000
+                    && rank_start + rank_len <= src.length {
+                true -> {
+                    _ = lex_and_scan(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, rank_start, rank_len, bloom, seen_local, seen_qual);
+                },
+                _ -> {}
+            };
             let par_cov: bool = d.parent_decl > 0 && d.parent_decl < |arena|::MAX_DECLS && d.parent_decl < covered.length && covered[d.parent_decl] != 0;
             let full_cov: bool = match par_cov {
                 true -> true,

@@ -1057,9 +1057,9 @@ machine compile_batch_machines(
         fp,
         ft
     );
-    // The executable walk drains first. The direct driver can then reuse
-    // these instances and check remaining admissible rows as proof-only.
-    let term_ok: bool = walked && |driver|::check_finite_types(src, prog, prov, @mutable ms.mt, ts, ir, cs) && |chk|::verify_private_termination(prog, cs);
+    // Close all obligations before publishing summaries. A cycle can
+    // preserve its rank at every call even if each dependency terminates.
+    let term_ok: bool = walked && |driver|::check_finite_types(src, prog, prov, @mutable ms.mt, ts, ir, cs) && |chk|::verify_program_termination(prog, cs);
     match term_ok {
         true -> {
             |loader|::publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, orig_decls, 1, cs);
@@ -1110,46 +1110,46 @@ machine compile_batch(
     terminates?
 {
     let src_len: u64 = |pl_pool|::STREAM_BASE + win_len;
-    let fin_ok: bool = |loader|::finish_and_validate_stream_batch(pool, fidx, pkg_id, @pool.buf[0..src_len], fid, ts, prog, sidx, true, true);
+    let fin_ok: bool = |loader|::finish_and_validate_stream_batch(pool, fidx, pkg_id, @pool.buf[0..src_len], fid, ts, prog, sidx, false, true);
+    let orig_decls: u64 = match fin_ok {
+        true -> |loader|::prepare_stream_batch_stubs(pool, src_len, prog, sidx, ts, pkg_id, fhash),
+        _ -> 0
+    };
     transition {
-        !fin_ok -> |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos),
+        !fin_ok || !prog.ok || !|index|::resolve_batch_termination(@pool.buf[0..src_len], ts, prog) ->
+            |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos),
         !|driver|::check_boundary_retained_custody(@pool.buf[0..src_len], prog, cs) ->
             |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_CHECK, cs.err_kind, cs.err_pos),
         _ -> {
-            let orig_decls: u64 = |loader|::prepare_stream_batch_stubs(pool, src_len, prog, sidx, ts, pkg_id, fhash);
-            transition prog.ok {
-                false -> |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos),
-                _ ->
-                    blocks? compile_batch_machines(
-                        pool,
-                        @pool.buf[0..src_len],
-                        sidx,
-                        prov,
-                        excl_std_mask,
-                        excl_targets,
-                        excl_active,
-                        fidx,
-                        pkg_id,
-                        fhash,
-                        orig_decls,
-                        mode,
-                        target,
-                        disable_opt,
-                        ts,
-                        prog,
-                        ms,
-                        ir,
-                        cs,
-                        out,
-                        stats,
-                        link,
-                        ef,
-                        ledger,
-                        fk,
-                        fp,
-                        ft
-                    )
-            }
+            blocks? compile_batch_machines(
+                pool,
+                @pool.buf[0..src_len],
+                sidx,
+                prov,
+                excl_std_mask,
+                excl_targets,
+                excl_active,
+                fidx,
+                pkg_id,
+                fhash,
+                orig_decls,
+                mode,
+                target,
+                disable_opt,
+                ts,
+                prog,
+                ms,
+                ir,
+                cs,
+                out,
+                stats,
+                link,
+                ef,
+                ledger,
+                fk,
+                fp,
+                ft
+            )
         }
     }
 }

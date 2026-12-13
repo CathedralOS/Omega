@@ -2778,7 +2778,7 @@ machine lower_contract_plain_leaf(
         let n_l: u64 = |lcor|::ctok_len(ts, i + 4);
         let cid: u64 = |lcor|::lookup_qualified_decl(src, prog, scope_file, a_s, a_l, n_s, n_l, |arena|::DECL_CONST);
         transition cid > 0 && cid < |arena|::MAX_DECLS {
-            true -> emit_c(src, prog, i + 5, cid, exp_ty, pos, ir),
+            true -> emit_bound_constant(src, prog, i + 5, cid, exp_ty, pos, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
     }
@@ -2914,10 +2914,10 @@ machine lower_contract_plain_leaf(
         let owns_const_binding: bool = local_cid > 0 && local_cid < |arena|::MAX_DECLS && prog.decls[local_cid].parent_decl == owner_did;
         transition {
             slot > 0 && template < |arena|::MAX_DECLS && rval_sub.template_decl == template -> try_rval_gparam(src, prog, i, pos, slot, exp_ty, rval_sub, ir),
-            slot > 0 && origin > 0 && local_cid < |arena|::MAX_DECLS && owns_const_binding -> emit_c(src, prog, i + 1, local_cid, exp_ty, pos, ir),
+            slot > 0 && origin > 0 && local_cid < |arena|::MAX_DECLS && owns_const_binding -> emit_bound_constant(src, prog, i + 1, local_cid, exp_ty, pos, ir),
             slot > 0 && origin > 0 && origin < |arena|::MAX_DECLS -> lower_retained_const_argument(src, prog, i, pos, owner_did, origin, slot, exp_ty, ir),
             slot > 0 -> |lcor|::err_expr_d(ir, 112, pos),
-            cid > 0 && cid < |arena|::MAX_DECLS -> emit_c(src, prog, i + 1, cid, exp_ty, pos, ir),
+            cid > 0 && cid < |arena|::MAX_DECLS -> emit_bound_constant(src, prog, i + 1, cid, exp_ty, pos, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
     }
@@ -3046,30 +3046,31 @@ machine lower_contract_plain_leaf(
             }
         }
     }
-    machine emit_c(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        next_i: u64,
-        cid: u64,
-        exp_ty: u16,
-        pos: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        requires cid < |arena|::MAX_DECLS
-        terminates?
-    {
-        let declaration: |ptab|::Decl = prog.decls[cid];
-        let retained_u64: bool = declaration.alias_type_len > 0 && |lcor|::resolve_builtin_type(src, declaration.ret_type_start, declaration.ret_type_len) == |psi|::TY_U64;
-        transition retained_u64 && (exp_ty == |psi|::TY_NONE || exp_ty == |psi|::TY_U64) {
-            true -> {
-                let value: u64 = |lcor|::emit_val_inst_local(PENDING_LAYOUT_CONSTANT, |psi|::TY_U64, cid, 0, 0, pos, ir);
-                match value > 0 {
-                    true -> |lcor|::ExprResult { val_id: value, type_id: |psi|::TY_U64, next_tok: next_i },
-                    false -> |lcor|::err_expr_d(ir, 112, pos)
-                }
-            },
-            false -> |lcor|::emit_declared_constant(src, declaration, exp_ty, next_i, pos, 112, ir)
-        }
+}
+
+public machine emit_bound_constant(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    next_i: u64,
+    cid: u64,
+    exp_ty: u16,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    requires cid < |arena|::MAX_DECLS
+    terminates?
+{
+    let declaration: |ptab|::Decl = prog.decls[cid];
+    let retained_u64: bool = declaration.alias_type_len > 0 && |lcor|::resolve_builtin_type(src, declaration.ret_type_start, declaration.ret_type_len) == |psi|::TY_U64;
+    transition retained_u64 && (exp_ty == |psi|::TY_NONE || exp_ty == |psi|::TY_U64) {
+        true -> {
+            let value: u64 = |lcor|::emit_val_inst_local(PENDING_LAYOUT_CONSTANT, |psi|::TY_U64, cid, 0, 0, pos, ir);
+            match value > 0 {
+                true -> |lcor|::ExprResult { val_id: value, type_id: |psi|::TY_U64, next_tok: next_i },
+                false -> |lcor|::err_expr_d(ir, 112, pos)
+            }
+        },
+        false -> |lcor|::emit_declared_constant(src, declaration, exp_ty, next_i, pos, 112, ir)
     }
 }
 
