@@ -14,8 +14,7 @@ machine expect(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -412,4 +411,86 @@ public machine test_float_meaning_connected_component_bfs()
     );
     expect(n == 3u64);
     expect(out_eqs[0u64] == 1u64 && out_eqs[1u64] == 2u64 && out_eqs[2u64] == 3u64);
+}
+
+public machine test_build_meaning_csr_from_incidence_and_bfs()
+    satisfies Stage06FloatsTests::run
+    crashes? Trap
+{
+    // Same 5 subjects (0=a, 1=b, 2=c, 3=d, 4=literal) and 4 equations built via CSR builder.
+    let is_lit: [bool; 5] = [false, false, false, false, true];
+    let pairs: [|fm|::IncidencePair; 8] = [
+        |fm|::IncidencePair { subject_index: 3u64, equation_index: 0u64 },
+        |fm|::IncidencePair { subject_index: 1u64, equation_index: 1u64 },
+        |fm|::IncidencePair { subject_index: 2u64, equation_index: 1u64 },
+        |fm|::IncidencePair { subject_index: 4u64, equation_index: 1u64 },
+        |fm|::IncidencePair { subject_index: 0u64, equation_index: 2u64 },
+        |fm|::IncidencePair { subject_index: 1u64, equation_index: 2u64 },
+        |fm|::IncidencePair { subject_index: 2u64, equation_index: 3u64 },
+        |fm|::IncidencePair { subject_index: 4u64, equation_index: 3u64 }
+    ];
+    mutable subj_eq_offsets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable subj_cursors: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable subj_eqs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable eq_subj_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable eq_cursors: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable eq_subjects: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let edge_count: u64 = |fm|::build_meaning_csr_from_incidence(
+        5u64,
+        4u64,
+        8u64,
+        @pairs[..],
+        @is_lit[..],
+        @mutable subj_eq_offsets[..],
+        @mutable subj_cursors[..],
+        @mutable subj_eqs[..],
+        @mutable eq_subj_offsets[..],
+        @mutable eq_cursors[..],
+        @mutable eq_subjects[..]
+    );
+    // 2 literal pairs skipped -> 6 non-literal CSR edges.
+    expect(edge_count == 6u64);
+
+    let roots: [u64; 2] = [0u64, 4u64];
+    mutable visited: [bool; 5] = [false, false, false, false, false];
+    mutable selected: [bool; 4] = [false, false, false, false];
+    mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable out_eqs: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    let n: u64 = |fm|::collect_connected_meaning_equations(
+        5u64,
+        4u64,
+        2u64,
+        @roots[..],
+        @is_lit[..],
+        @subj_eq_offsets[..],
+        @subj_eqs[..],
+        @eq_subj_offsets[..],
+        @eq_subjects[..],
+        @mutable visited[..],
+        @mutable selected[..],
+        @mutable queue[..],
+        @mutable out_eqs[..]
+    );
+    expect(n == 3u64);
+    expect(out_eqs[0u64] == 1u64 && out_eqs[1u64] == 2u64 && out_eqs[2u64] == 3u64);
+
+    let d_roots: [u64; 1] = [3u64];
+    let dn: u64 = |fm|::collect_connected_meaning_equations(
+        5u64,
+        4u64,
+        1u64,
+        @d_roots[..],
+        @is_lit[..],
+        @subj_eq_offsets[..],
+        @subj_eqs[..],
+        @eq_subj_offsets[..],
+        @eq_subjects[..],
+        @mutable visited[..],
+        @mutable selected[..],
+        @mutable queue[..],
+        @mutable out_eqs[..]
+    );
+    expect(dn == 1u64 && out_eqs[0u64] == 0u64);
 }

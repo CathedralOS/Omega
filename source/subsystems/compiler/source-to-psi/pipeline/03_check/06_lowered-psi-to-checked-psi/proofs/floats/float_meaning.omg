@@ -14,8 +14,7 @@ machine clear_bool_slice(
     terminates by count - i
 {
     match i >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[i] = false;
             clear_bool_slice(i + 1u64, count, buf)
@@ -193,8 +192,7 @@ machine bfs_meaning_loop(
     terminates by queue.length - q_head
 {
     match q_head >= q_tail {
-        true -> {
-        },
+        true -> {},
         false -> {
             let s: u64 = queue[q_head];
             let next_tail: u64 = match s < subject_count {
@@ -238,8 +236,7 @@ machine bfs_meaning_loop(
                         selected_eqs,
                         queue
                     ),
-                false -> {
-                }
+                false -> {}
             }
         }
     }
@@ -317,4 +314,215 @@ public machine collect_connected_meaning_equations(
             emit_selected_eqs_sorted(0u64, eq_count, 0u64, selected_eqs, out_eqs)
         }
     }
+}
+
+public data IncidencePair {
+    subject_index: u64;
+    equation_index: u64;
+}
+
+machine zero_u64_slice(
+    i: u64,
+    count: u64,
+    buf: @mutable [u64]
+)
+    requires i <= count
+    requires count <= buf.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> {},
+        false -> {
+            buf[i] = 0u64;
+            zero_u64_slice(i + 1u64, count, buf)
+        }
+    }
+}
+
+machine count_incidence_degrees(
+    pair_index: u64,
+    pair_count: u64,
+    subject_count: u64,
+    eq_count: u64,
+    pairs: @[IncidencePair],
+    is_literal_subject: @[bool],
+    subj_eq_offsets: @mutable [u64],
+    eq_subj_offsets: @mutable [u64]
+)
+    requires pair_index <= pair_count
+    requires pair_count <= pairs.length
+    requires subject_count <= is_literal_subject.length
+    requires subject_count < subj_eq_offsets.length
+    requires eq_count < eq_subj_offsets.length
+    terminates by pair_count - pair_index
+{
+    match pair_index >= pair_count {
+        true -> {},
+        false -> {
+            let s: u64 = pairs[pair_index].subject_index;
+            let e: u64 = pairs[pair_index].equation_index;
+            match s < subject_count && s < is_literal_subject.length && s + 1u64 < subj_eq_offsets.length && e < eq_count && e + 1u64 < eq_subj_offsets.length {
+                true -> {
+                    match !is_literal_subject[s] {
+                        true -> {
+                            let s_deg: u64 = subj_eq_offsets[s + 1u64];
+                            let e_deg: u64 = eq_subj_offsets[e + 1u64];
+                            match s_deg < 1048576u64 && e_deg < 1048576u64 {
+                                true -> {
+                                    subj_eq_offsets[s + 1u64] = s_deg + 1u64;
+                                    eq_subj_offsets[e + 1u64] = e_deg + 1u64;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            count_incidence_degrees(pair_index + 1u64, pair_count, subject_count, eq_count, pairs, is_literal_subject, subj_eq_offsets, eq_subj_offsets)
+        }
+    }
+}
+
+machine prefix_sum_offsets(
+    slot_index: u64,
+    count: u64,
+    offsets: @mutable [u64]
+) -> u64
+    requires slot_index <= count
+    requires count < offsets.length
+    terminates by count - slot_index
+{
+    match slot_index >= count {
+        true -> offsets[count],
+        false -> {
+            let prev: u64 = offsets[slot_index];
+            let deg: u64 = offsets[slot_index + 1u64];
+            match prev <= 1048576u64 && deg <= 1048576u64 {
+                true -> {
+                    offsets[slot_index + 1u64] = prev + deg;
+                },
+                false -> {}
+            };
+            prefix_sum_offsets(slot_index + 1u64, count, offsets)
+        }
+    }
+}
+
+machine copy_u64_slice(
+    i: u64,
+    count: u64,
+    src: @[u64],
+    dst: @mutable [u64]
+)
+    requires i <= count
+    requires count <= src.length
+    requires count <= dst.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> {},
+        false -> {
+            dst[i] = src[i];
+            copy_u64_slice(i + 1u64, count, src, dst)
+        }
+    }
+}
+
+machine scatter_incidence_edges(
+    pair_index: u64,
+    pair_count: u64,
+    subject_count: u64,
+    eq_count: u64,
+    written: u64,
+    pairs: @[IncidencePair],
+    is_literal_subject: @[bool],
+    subj_cursors: @mutable [u64],
+    subj_eqs: @mutable [u64],
+    eq_cursors: @mutable [u64],
+    eq_subjects: @mutable [u64]
+) -> u64
+    requires pair_index <= pair_count
+    requires pair_count <= pairs.length
+    requires subject_count <= is_literal_subject.length
+    requires subject_count <= subj_cursors.length
+    requires eq_count <= eq_cursors.length
+    requires written <= 1048576u64
+    terminates by pair_count - pair_index
+{
+    match pair_index >= pair_count {
+        true -> written,
+        false -> {
+            let s: u64 = pairs[pair_index].subject_index;
+            let e: u64 = pairs[pair_index].equation_index;
+            let next_written: u64 = match s < subject_count && s < is_literal_subject.length && s < subj_cursors.length && e < eq_count && e < eq_cursors.length {
+                true ->
+                    match !is_literal_subject[s] {
+                        true -> {
+                            let s_pos: u64 = subj_cursors[s];
+                            let e_pos: u64 = eq_cursors[e];
+                            match s_pos < subj_eqs.length && e_pos < eq_subjects.length && s_pos < 1048576u64 && e_pos < 1048576u64 && written < 1048576u64 {
+                                true -> {
+                                    subj_eqs[s_pos] = e;
+                                    subj_cursors[s] = s_pos + 1u64;
+                                    eq_subjects[e_pos] = s;
+                                    eq_cursors[e] = e_pos + 1u64;
+                                    written + 1u64
+                                },
+                                false -> written
+                            }
+                        },
+                        false -> written
+                    },
+                false -> written
+            };
+            scatter_incidence_edges(
+                pair_index + 1u64,
+                pair_count,
+                subject_count,
+                eq_count,
+                next_written,
+                pairs,
+                is_literal_subject,
+                subj_cursors,
+                subj_eqs,
+                eq_cursors,
+                eq_subjects
+            )
+        }
+    }
+}
+
+// Build both flat CSR tables (subject->equations and equation->subjects) in two O(V + E)
+// linear passes from raw incidence pairs, skipping literal subjects 1:1 with Rust
+// `FloatMeaningIndex::from_propositions`.
+public machine build_meaning_csr_from_incidence(
+    subject_count: u64,
+    eq_count: u64,
+    pair_count: u64,
+    pairs: @[IncidencePair],
+    is_literal_subject: @[bool],
+    subj_eq_offsets: @mutable [u64],
+    subj_cursors: @mutable [u64],
+    subj_eqs: @mutable [u64],
+    eq_subj_offsets: @mutable [u64],
+    eq_cursors: @mutable [u64],
+    eq_subjects: @mutable [u64]
+) -> u64
+    requires pair_count <= pairs.length
+    requires subject_count <= is_literal_subject.length
+    requires subject_count < subj_eq_offsets.length
+    requires subject_count <= subj_cursors.length
+    requires eq_count < eq_subj_offsets.length
+    requires eq_count <= eq_cursors.length
+{
+    zero_u64_slice(0u64, subject_count + 1u64, subj_eq_offsets);
+    zero_u64_slice(0u64, eq_count + 1u64, eq_subj_offsets);
+    count_incidence_degrees(0u64, pair_count, subject_count, eq_count, pairs, is_literal_subject, subj_eq_offsets, eq_subj_offsets);
+    let _s_total: u64 = prefix_sum_offsets(0u64, subject_count, subj_eq_offsets);
+    let _e_total: u64 = prefix_sum_offsets(0u64, eq_count, eq_subj_offsets);
+    copy_u64_slice(0u64, subject_count, subj_eq_offsets, subj_cursors);
+    copy_u64_slice(0u64, eq_count, eq_subj_offsets, eq_cursors);
+    scatter_incidence_edges(0u64, pair_count, subject_count, eq_count, 0u64, pairs, is_literal_subject, subj_cursors, subj_eqs, eq_cursors, eq_subjects)
 }

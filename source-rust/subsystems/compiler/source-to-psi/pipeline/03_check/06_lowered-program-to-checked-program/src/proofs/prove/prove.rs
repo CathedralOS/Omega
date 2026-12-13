@@ -761,7 +761,7 @@ pub(crate) struct Prover<'a> {
     /// Earliest axiom index equating a scalar term to an integer literal,
     /// built lazily once per `Prover` so `ranges::landing` runs in O(1).
     literal_landings: std::cell::OnceCell<CandidateMap<&'a ScalarTerm, usize>>,
-    float_meaning_index: std::cell::OnceCell<Vec<(ScalarTerm, Vec<usize>)>>,
+    float_meaning_index: std::cell::OnceCell<floats::float_meaning::FloatMeaningIndex>,
     float_integer_equalities: floats::float_integer::Equalities,
     /// Checked definitions for transport: Boolean values, literals, exact
     /// initial-content aliases, and semantic integer expressions retaining
