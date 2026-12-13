@@ -23,229 +23,123 @@ machine require_true(
     }
 }
 
+public machine test_trace_duplicate_edges_do_not_hide_a_distinct_operand()
+    satisfies NativeBorrowsTests::run
+    crashes? Trap
+{
+    mutable definitions: [|nb|::AddressDefRow; 5] = [
+        |nb|::AddressDefRow { kind: |nb|::DEF_OPAQUE, .. },
+        |nb|::AddressDefRow { kind: |nb|::DEF_PARAMETER, .. },
+        |nb|::AddressDefRow { kind: |nb|::DEF_INCOMING, inc_len: 7u64, .. },
+        |nb|::AddressDefRow { kind: |nb|::DEF_FORWARD, left_val: 0u64, .. },
+        |nb|::AddressDefRow { kind: |nb|::DEF_ADJUST, left_val: 3u64, right_val: 2u64, .. }
+    ];
+    let incoming: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 1u64];
+    mutable queue: [u64; 5] = zero_value::<[u64; 5]>();
+    mutable slots: [|nb|::TraceSlot; 5] = zero_value::<[|nb|::TraceSlot; 5]>();
+    mutable edges: [|nb|::DepEdgeRow; 10] = zero_value::<[|nb|::DepEdgeRow; 10]>();
+    let both: |nb|::TraceResult = |nb|::trace_local_address(@definitions[..], @incoming[..], 4u64, @mutable queue[..], @mutable slots[..], @mutable edges[..]);
+    require_true(both.opaque && !both.exact && both.param_count == 1u64);
+
+    definitions[3u64].left_val = 1u64;
+    let offset: |nb|::TraceResult = |nb|::trace_local_address(@definitions[..], @incoming[..], 4u64, @mutable queue[..], @mutable slots[..], @mutable edges[..]);
+    require_true(!offset.opaque && !offset.exact && offset.param_count == 1u64);
+
+    let short: |nb|::TraceResult = |nb|::trace_local_address(
+        @definitions[..],
+        @incoming[..],
+        4u64,
+        @mutable queue[..],
+        @mutable slots[..],
+        @mutable edges[..9u64]
+    );
+    require_true(short.opaque && !short.exact);
+    let truncated: |nb|::TraceResult = |nb|::trace_local_address(
+        @definitions[..],
+        @incoming[..6u64],
+        4u64,
+        @mutable queue[..],
+        @mutable slots[..],
+        @mutable edges[..]
+    );
+    require_true(truncated.opaque && !truncated.exact);
+    let crowded: |nb|::TraceResult = |nb|::trace_local_address(
+        @definitions[..],
+        @incoming[..],
+        4u64,
+        @mutable queue[..4u64],
+        @mutable slots[..],
+        @mutable edges[..]
+    );
+    require_true(crowded.opaque && !crowded.exact);
+}
+
+public machine test_trace_reuses_scratch_after_a_missing_input()
+    satisfies NativeBorrowsTests::run
+    crashes? Trap
+{
+    mutable definitions: [|nb|::AddressDefRow; 3] = [
+        |nb|::AddressDefRow { kind: |nb|::DEF_STORAGE, .. },
+        |nb|::AddressDefRow {
+            kind: |nb|::DEF_INCOMING,
+            inc_len: 1u64,
+            has_missing_inc: true,
+            ..
+        },
+        |nb|::AddressDefRow { kind: |nb|::DEF_FORWARD, left_val: 1u64, .. }
+    ];
+    let incoming: [u64; 1] = [0u64];
+    mutable queue: [u64; 3] = zero_value::<[u64; 3]>();
+    mutable slots: [|nb|::TraceSlot; 3] = zero_value::<[|nb|::TraceSlot; 3]>();
+    mutable edges: [|nb|::DepEdgeRow; 2] = zero_value::<[|nb|::DepEdgeRow; 2]>();
+    let missing: |nb|::TraceResult = |nb|::trace_local_address(
+        @definitions[..],
+        @incoming[..],
+        2u64,
+        @mutable queue[..],
+        @mutable slots[..],
+        @mutable edges[..]
+    );
+    require_true(missing.opaque && !missing.exact && missing.source_count == 1u64);
+
+    definitions[1u64].has_missing_inc = false;
+    let complete: |nb|::TraceResult = |nb|::trace_local_address(
+        @definitions[..],
+        @incoming[..],
+        2u64,
+        @mutable queue[..],
+        @mutable slots[..],
+        @mutable edges[..]
+    );
+    require_true(!complete.opaque && complete.exact && complete.source_count == 1u64);
+}
+
 public machine test_trace_local_opaque_offset_separation()
     satisfies NativeBorrowsTests::run
     crashes? Trap
 {
-    // Mirrors native_borrows::tests::separates_an_opaque_incoming_address_from_an_integer_offset:
-    // 0: Parameter (address)
-    // 1: Opaque (unknown)
-    // 2: Adjust(0, 1) -> NOT opaque (address + offset), not exact
-    // 3: Incoming([2, 1]) -> opaque (branch 1 is opaque)
-    // 4: Incoming([4, 3]) -> opaque cycle, still finds parameter 0
-    let defs: [|nb|::AddressDefRow; 5] = [
-        |nb|::AddressDefRow {
-            kind: |nb|::DEF_PARAMETER,
-            source_id: 0u64,
-            left_val: 0u64,
-            right_val: 0u64,
-            inc_start: 0u64,
-            inc_len: 0u64,
-            has_missing_inc: false
-        },
-        |nb|::AddressDefRow {
-            kind: |nb|::DEF_OPAQUE,
-            source_id: 0u64,
-            left_val: 0u64,
-            right_val: 0u64,
-            inc_start: 0u64,
-            inc_len: 0u64,
-            has_missing_inc: false
-        },
-        |nb|::AddressDefRow {
-            kind: |nb|::DEF_ADJUST,
-            source_id: 0u64,
-            left_val: 0u64,
-            right_val: 1u64,
-            inc_start: 0u64,
-            inc_len: 0u64,
-            has_missing_inc: false
-        },
-        |nb|::AddressDefRow {
-            kind: |nb|::DEF_INCOMING,
-            source_id: 0u64,
-            left_val: 0u64,
-            right_val: 0u64,
-            inc_start: 0u64,
-            inc_len: 2u64,
-            has_missing_inc: false
-        },
-        |nb|::AddressDefRow {
-            kind: |nb|::DEF_INCOMING,
-            source_id: 0u64,
-            left_val: 0u64,
-            right_val: 0u64,
-            inc_start: 2u64,
-            inc_len: 2u64,
-            has_missing_inc: false
-        }
+    let definitions: [|nb|::AddressDefRow; 5] = [
+        |nb|::AddressDefRow { kind: |nb|::DEF_PARAMETER, .. },
+        |nb|::AddressDefRow { kind: |nb|::DEF_OPAQUE, .. },
+        |nb|::AddressDefRow { kind: |nb|::DEF_ADJUST, left_val: 0u64, right_val: 1u64, .. },
+        |nb|::AddressDefRow { kind: |nb|::DEF_INCOMING, inc_len: 2u64, .. },
+        |nb|::AddressDefRow { kind: |nb|::DEF_INCOMING, inc_start: 2u64, inc_len: 2u64, .. }
     ];
-    let inc_vals: [u64; 4] = [2u64, 1u64, 4u64, 3u64];
-
-    mutable work: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable deps: [|nb|::DepEdgeRow; 16] = [
-        |nb|::DepEdgeRow {
-            source_val: 0u64,
-            result_val: 0u64,
-            has_other: false,
-            other_val: 0u64
-        },
-        |nb|::DepEdgeRow {
-            source_val: 0u64,
-            result_val: 0u64,
-            has_other: false,
-            other_val: 0u64
-        },
-        |nb|::DepEdgeRow {
-            source_val: 0u64,
-            result_val: 0u64,
-            has_other: false,
-            other_val: 0u64
-        },
-        |nb|::DepEdgeRow {
-            source_val: 0u64,
-            result_val: 0u64,
-            has_other: false,
-            other_val: 0u64
-        },
-        |nb|::DepEdgeRow {
-            source_val: 0u64,
-            result_val: 0u64,
-            has_other: false,
-            other_val: 0u64
-        },
-        |nb|::DepEdgeRow {
-            source_val: 0u64,
-            result_val: 0u64,
-            has_other: false,
-            other_val: 0u64
-        },
-        |nb|::DepEdgeRow {
-            source_val: 0u64,
-            result_val: 0u64,
-            has_other: false,
-            other_val: 0u64
-        },
-        |nb|::DepEdgeRow {
-            source_val: 0u64,
-            result_val: 0u64,
-            has_other: false,
-            other_val: 0u64
-        },
-        |nb|::DepEdgeRow {
-            source_val: 0u64,
-            result_val: 0u64,
-            has_other: false,
-            other_val: 0u64
-        },
-        |nb|::DepEdgeRow {
-            source_val: 0u64,
-            result_val: 0u64,
-            has_other: false,
-            other_val: 0u64
-        },
-        |nb|::DepEdgeRow {
-            source_val: 0u64,
-            result_val: 0u64,
-            has_other: false,
-            other_val: 0u64
-        },
-        |nb|::DepEdgeRow {
-            source_val: 0u64,
-            result_val: 0u64,
-            has_other: false,
-            other_val: 0u64
-        },
-        |nb|::DepEdgeRow {
-            source_val: 0u64,
-            result_val: 0u64,
-            has_other: false,
-            other_val: 0u64
-        },
-        |nb|::DepEdgeRow {
-            source_val: 0u64,
-            result_val: 0u64,
-            has_other: false,
-            other_val: 0u64
-        },
-        |nb|::DepEdgeRow {
-            source_val: 0u64,
-            result_val: 0u64,
-            has_other: false,
-            other_val: 0u64
-        },
-        |nb|::DepEdgeRow {
-            source_val: 0u64,
-            result_val: 0u64,
-            has_other: false,
-            other_val: 0u64
-        }
-    ];
-    mutable op_stack: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-
-    // Adjusted (2): not opaque, not exact, finds 1 parameter.
-    mutable v1: [bool; 5] = [false, false, false, false, false];
-    mutable i1: [bool; 5] = [false, false, false, false, false];
-    let r_adj: |nb|::TraceResult = |nb|::trace_local_address(
-        @defs[..],
-        @inc_vals[..],
+    let incoming: [u64; 4] = [2u64, 1u64, 4u64, 3u64];
+    mutable queue: [u64; 5] = zero_value::<[u64; 5]>();
+    mutable slots: [|nb|::TraceSlot; 5] = zero_value::<[|nb|::TraceSlot; 5]>();
+    mutable edges: [|nb|::DepEdgeRow; 6] = zero_value::<[|nb|::DepEdgeRow; 6]>();
+    let adjusted: |nb|::TraceResult = |nb|::trace_local_address(
+        @definitions[..],
+        @incoming[..],
         2u64,
-        @mutable work[..],
-        @mutable v1[..],
-        @mutable deps[..],
-        @mutable op_stack[..],
-        @mutable i1[..]
+        @mutable queue[..],
+        @mutable slots[..],
+        @mutable edges[..]
     );
-    require_true(!r_adj.opaque && !r_adj.exact && r_adj.param_count == 1u64);
-
-    // Cycle (4): opaque, finds 1 parameter.
-    mutable v2: [bool; 5] = [false, false, false, false, false];
-    mutable i2: [bool; 5] = [false, false, false, false, false];
-    let r_cyc: |nb|::TraceResult = |nb|::trace_local_address(
-        @defs[..],
-        @inc_vals[..],
-        4u64,
-        @mutable work[..],
-        @mutable v2[..],
-        @mutable deps[..],
-        @mutable op_stack[..],
-        @mutable i2[..]
-    );
-    require_true(r_cyc.opaque && r_cyc.param_count == 1u64);
+    require_true(!adjusted.opaque && !adjusted.exact && adjusted.param_count == 1u64);
+    let cycle: |nb|::TraceResult = |nb|::trace_local_address(@definitions[..], @incoming[..], 4u64, @mutable queue[..], @mutable slots[..], @mutable edges[..]);
+    require_true(cycle.opaque && cycle.param_count == 1u64);
 }
 
 public machine test_returned_storage_follows_high_slots_and_stops_at_cycles()

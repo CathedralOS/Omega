@@ -150,21 +150,26 @@ fn trace_local<S: PartialEq>(
             }
         }
     }
-    let mut independent = IdSet::<ValueId>::new();
+    // Every operand has been visited. Reuse those bits for the values
+    // still awaiting an opaque input. Clearing a bit queues a value once,
+    // even when a join contains parallel edges or a cycle.
+    let mut unresolved = visited;
     if !opaque.is_empty() {
+        for &seed in &opaque {
+            unresolved.remove(seed);
+        }
         if dependents.len() > 1 && !dependents.is_sorted() {
             dependents.sort_unstable();
         }
         while let Some(operand) = opaque.pop() {
-            if !independent.insert(operand) {
-                continue;
-            }
             let first = dependents.partition_point(|(source, _, _)| *source < operand);
             for &(_, result, other) in dependents[first..]
                 .iter()
                 .take_while(|(source, _, _)| *source == operand)
             {
-                if other.is_none_or(|other| independent.contains(other)) {
+                if other.is_none_or(|other| !unresolved.contains(other))
+                    && unresolved.remove(result)
+                {
                     opaque.push(result);
                 }
             }
@@ -175,7 +180,7 @@ fn trace_local<S: PartialEq>(
     }
     NativeAddressOrigin {
         expired,
-        opaque: independent.contains(value)
+        opaque: !unresolved.contains(value)
             || (observations.is_empty() && parameters.is_empty() && !expired),
         exact: exact && observations.len() + parameters.len() == 1,
         observations,
@@ -439,6 +444,67 @@ pub fn required_services(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallel_incoming_edges_preserve_both_adjustment_operands() {
+        let unknown = ValueId::new(1).unwrap();
+        let parameter = ValueId::new(2).unwrap();
+        let merged = ValueId::new(3).unwrap();
+        let forwarded = ValueId::new(4).unwrap();
+        let adjusted = ValueId::new(5).unwrap();
+        let trace = |operand| {
+            trace_address(
+                adjusted,
+                |value| match value {
+                    value if value == parameter => AddressDefinition::Parameter,
+                    value if value == merged => {
+                        let mut inputs = vec![Some(unknown); 6];
+                        inputs.push(Some(parameter));
+                        AddressDefinition::Incoming(inputs)
+                    }
+                    value if value == forwarded => AddressDefinition::Forward(operand),
+                    value if value == adjusted => AddressDefinition::Adjust(forwarded, merged),
+                    _ => AddressDefinition::Opaque,
+                },
+                |_| None,
+            )
+        };
+        let both = trace(unknown);
+        assert!(both.opaque && !both.exact);
+        assert_eq!(both.parameters, [parameter]);
+        let offset = trace(parameter);
+        assert!(!offset.opaque && !offset.exact);
+        assert_eq!(offset.parameters, [parameter]);
+    }
+
+    #[test]
+    fn missing_input_reaches_forwarded_storage() {
+        let storage = ValueId::new(1).unwrap();
+        let merged = ValueId::new(2).unwrap();
+        let forwarded = ValueId::new(3).unwrap();
+        let position = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
+        let trace = |missing| {
+            trace_local(
+                forwarded,
+                |value| match value {
+                    value if value == forwarded => AddressDefinition::Forward(merged),
+                    value if value == merged => AddressDefinition::Incoming(if missing {
+                        vec![Some(storage), None]
+                    } else {
+                        vec![Some(storage)]
+                    }),
+                    _ => AddressDefinition::Storage(storage, position),
+                },
+                |_| unreachable!(),
+            )
+        };
+        let incomplete = trace(true);
+        assert!(incomplete.opaque && !incomplete.exact);
+        assert_eq!(incomplete.sources, [storage]);
+        let complete = trace(false);
+        assert!(!complete.opaque && complete.exact);
+        assert_eq!(complete.sources, [storage]);
+    }
 
     #[test]
     fn separates_an_opaque_incoming_address_from_an_integer_offset() {
