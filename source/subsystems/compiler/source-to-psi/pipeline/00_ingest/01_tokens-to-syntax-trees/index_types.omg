@@ -1210,39 +1210,13 @@ public machine scan_const(
     };
     transition {
         col_i >= 4092 || |icor|::tok_kind(ts, idx + 1) != |lex|::TOK_IDENT -> |icor|::fail_zero(prog, n_s),
-        find_prior_const(src, prog, n_s, n_l, prog.decl_count) != 0 -> |icor|::fail_zero(prog, n_s),
+        |integers|::find_prior_const(src, prog.file_count, prog, n_s, n_l, prog.decl_count) != 0 -> |icor|::fail_zero(prog, n_s),
         |icor|::tok_kind(ts, col_i) == |lex|::TOK_EQ -> scan_const_expr(src, ts, col_i + 1, col_i + 1, 0, flags, n_s, n_l, 0, 0, prog),
         |icor|::tok_kind(ts, col_i) == |lex|::TOK_COLON -> scan_cty(src, ts, col_i + 1, col_i + 1, 0, flags, n_s, n_l, prog),
         _ -> |icor|::fail_zero(prog, n_s)
     }
     // Declarations scanned in the current file have file_id zero until
     // the file is indexed. Names in imported files remain independent.
-    machine find_prior_const(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        ns: u64,
-        nl: u64,
-        k: u64
-    ) -> u64
-        terminates by k
-    {
-        transition k > 0 && k < |arena|::MAX_DECLS {
-            true -> {
-                let d: |ptab|::Decl = prog.decls[k];
-                transition d.kind == |arena|::DECL_CONST && (d.file_id == 0 || d.file_id == prog.file_count) && |icor|::spans_eq(
-                        src,
-                        d.name_start,
-                        d.name_len,
-                        ns,
-                        nl
-                    ) {
-                    true -> k,
-                    _ -> find_prior_const(src, prog, ns, nl, k - 1)
-                }
-            },
-            _ -> 0
-        }
-    }
     machine scan_cty(
         src: @[u8],
         ts: @|lex|::TokenStream,
@@ -1570,6 +1544,7 @@ public machine scan_const(
             mode == |lex|::INT_SUF_I32 -> push_c(semi_i + 1, declaration_flags, n_s, n_l, t_s, t_l, 0, 0, checked.val, prog),
             _ -> {
                 mutable state: |integers|::Evaluation = |integers|::begin(src, t_s, t_l);
+                state.owner = prog.file_count;
                 let prior: u64 = prog.decl_count;
                 let ev: |icor|::ConstTokRes = |integers|::evaluate(src, ts, prog, prior, start_i, semi_i, true, @mutable state, 0, 0);
                 let cv: u64 = match ev.ok {
@@ -1580,7 +1555,12 @@ public machine scan_const(
                     ev.ok && state.exact && state.type_length > 0 -> push_c(semi_i + 1, flags, n_s, n_l, state.type_start, state.type_length, 0, 0, cv, prog),
                     t_l == 0 -> |icor|::fail_zero(prog, es),
                     ee >= es -> {
-                        let result: u64 = push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, es, ee - es, cv, prog);
+                        let binding_flags: u8 = match
+                        state.requires_binding && state.limit > 0 && !(checked.ok && ev.ok && checked.val == cv) {
+                            true -> flags | |ptab|::FLAG_CONST_DEFERRED, _ -> flags
+                        }
+                        ;
+                        let result: u64 = push_c(semi_i + 1, binding_flags, n_s, n_l, t_s, t_l, es, ee - es, cv, prog);
                         let did: u64 = prog.decl_count;
                         match result > 0 && checked.ok && ev.ok && checked.val == cv && did > 0 && did < |arena|::MAX_DECLS {
                             true -> {
@@ -1675,24 +1655,12 @@ public machine scan_const(
                     let ok: bool = pi.ok && literal_ok && (pi.suf_kind == |lex|::INT_SUF_NONE || pi.suf_kind == mode) && fits(mode, value);
                     |icor|::ConstTokRes { ok: ok, val: value, next_i: j + 1 }
                 },
-                |icor|::tok_kind(ts, j) == |lex|::TOK_IDENT -> {
-                    let cid: u64 = find_prior_const(src, prog, |icor|::tok_start(ts, j), ts.tokens[j].len, prog.decl_count);
-                    checked_name(src, ts, prog, cid, j + 1, end_i, mode, neg)
-                },
-                j + 4 < end_i && j + 4 < |lex|::TOK_LAST && |icor|::tok_kind(ts, j) == |lex|::TOK_PIPE && |icor|::tok_kind(ts, j + 1) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, j + 2) == |lex|::TOK_PIPE && |icor|::tok_kind(ts, j + 3) == |lex|::TOK_COLON2 && |icor|::tok_kind(ts, j + 4) == |lex|::TOK_IDENT -> {
-                    let qualifier: |lex|::Token = ts.tokens[j + 1];
-                    let name: |lex|::Token = ts.tokens[j + 4];
-                    let cid: u64 = |arena|::lookup_qualified_decl_in_file(
-                        src,
-                        prog,
-                        prog.file_count,
-                        qualifier.start,
-                        qualifier.len,
-                        name.start,
-                        name.len,
-                        |arena|::DECL_CONST
-                    );
-                    checked_name(src, ts, prog, cid, j + 5, end_i, mode, neg)
+                |icor|::tok_kind(ts, j) == |lex|::TOK_IDENT || |icor|::tok_kind(ts, j) == |lex|::TOK_PIPE -> {
+                    let operand: |integers|::NamedOperand = |integers|::named_operand(src, ts, prog, prog.file_count, prog.decl_count, j, end_i);
+                    transition operand.name > 0 && operand.name < |lex|::TOK_LAST {
+                        true -> checked_name(src, ts, prog, operand.declaration, operand.name + 1, end_i, mode, neg),
+                        _ -> |icor|::ConstTokRes { ok: false, val: 0, next_i: j }
+                    }
                 },
                 _ -> |icor|::ConstTokRes { .. }
             }
@@ -1719,7 +1687,7 @@ public machine scan_const(
                         true -> d.const_val >= 0xFFFFFFFF80000000u64,
                         _ -> d.const_val <= 4294967295
                     };
-                    let evaluated: bool = (d.alias_type_len == 0 && literal_fits) || (prog.const_eval.eval_flags[cid] & |arena|::CONSTF_EVALUATED) != 0;
+                    let evaluated: bool = (d.alias_type_len == 0 && literal_fits && (d.flags & |ptab|::FLAG_CONST_DEFERRED) == 0) || (prog.const_eval.eval_flags[cid] & |arena|::CONSTF_EVALUATED) != 0;
                     let cast: bool = next + 1 < end_i && next + 1 < |lex|::TOK_LAST && |icor|::tok_kind(ts, next) == |lex|::TOK_AS && |icor|::tok_kind(
                         ts,
                         next + 1
@@ -5262,6 +5230,54 @@ public machine scan_proposition(
     }
 }
 
+// A declaration can precede the imported file. Reuse the ordinary
+// expression evaluator after indexing, in the initializer's own scope.
+public machine bind_indexed_integer(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    did: u64
+)
+    requires did > 0, did < |arena|::MAX_DECLS
+{
+    let d: |ptab|::Decl = prog.decls[did];
+    let start: u64 = d.alias_type_start;
+    let length: u64 = d.alias_type_len;
+    match length > 0 && start <= src.length && length <= src.length - start {
+        true -> {
+            mutable ts: |lex|::TokenStream;
+            let ok: bool = |lex|::lex_slice(@src[start..start + length], @mutable ts);
+            let count: u64 = ts.count;
+            match ok && count > 0 && count < |lex|::TOK_LAST {
+                true -> {
+                    |icor|::shift_tokens(@mutable ts, start);
+                    mutable state: |integers|::Evaluation = |integers|::begin(src, d.ret_type_start, d.ret_type_len);
+                    state.owner = d.file_id;
+                    let value: |icor|::ConstTokRes = |integers|::evaluate(src, @ts, prog, did - 1, 1, count + 1, true, @mutable state, 0, 0);
+                    match value.ok && state.exact {
+                        true -> commit_integer(prog, did, value.val),
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+}
+
+machine commit_integer(
+    prog: @mutable |pops|::ProgramArena,
+    did: u64,
+    value: u64
+)
+    requires did < |arena|::MAX_DECLS
+{
+    prog.decls[did].const_val = value;
+    prog.decls[did].alias_type_start = 0;
+    prog.decls[did].alias_type_len = 0;
+    prog.decls[did].flags = prog.decls[did].flags & (~|ptab|::FLAG_CONST_DEFERRED);
+}
+
 // Only deferred expressions still have an initializer span. Resolve names
 // from earlier batches without changing the arithmetic or operator precedence.
 public machine resolve_stream_const_expr(
@@ -5313,13 +5329,10 @@ public machine resolve_stream_const_expr(
                 |icor|::shift_tokens(ts, es);
                 let d: |ptab|::Decl = prog.decls[did];
                 mutable state: |integers|::Evaluation = |integers|::begin(src, d.ret_type_start, d.ret_type_len);
+                state.owner = prog.file_count;
                 let res: |icor|::ConstTokRes = resume(src, ts, prog, sidx, did - 1, 1, tc + 1, @mutable state, 0, 0);
                 match res.ok && state.exact {
-                    true -> {
-                        prog.decls[did].const_val = res.val;
-                        prog.decls[did].alias_type_start = 0;
-                        prog.decls[did].alias_type_len = 0;
-                    },
+                    true -> commit_integer(prog, did, res.val),
                     _ -> {}
                 };
                 |lex|::reset_tokens(ts);

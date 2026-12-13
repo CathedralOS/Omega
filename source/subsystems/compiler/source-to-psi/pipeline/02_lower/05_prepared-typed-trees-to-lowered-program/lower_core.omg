@@ -1622,6 +1622,7 @@ public machine emit_declared_constant(
     let vid: u64 = match {
         compatible && ty == |psi|::TY_BOOL && decl.const_val == |ptab|::PENDING_BOOLEAN && decl.alias_type_len > 0 ->
             emit_val_inst_local(PENDING_BOOLEAN_INITIALIZER, ty, decl.alias_type_start, decl.alias_type_len, decl.file_id, pos, ir),
+        decl.kind == |arena|::DECL_CONST && (decl.flags & |ptab|::FLAG_CONST_DEFERRED) != 0 -> 0,
         compatible && (!floating || decl.alias_type_len == 0) && (ty != |psi|::TY_BOOL || decl.const_val <= 1) ->
             emit_val_inst_local(op, ty, operand.negative, 0, operand.magnitude, pos, ir),
         _ -> 0
