@@ -1574,6 +1574,8 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "omega_source",
             "compiler_foundation",
             "compiler_math_kernel",
+            "compiler_compile_time_fixed_layouts_reflection",
+            "compiler_compile_time_fixed_layouts_schema",
             "compiler_psi",
             "sync_model",
             "omega_bignum",
@@ -1738,6 +1740,14 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/source-to-psi/representations/retained-product-selections",
         "retained_product_selections",
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts_reflection",
+        "compiler_compile_time_fixed_layouts_reflection",
+    ),
+    (
+        "source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts_schema",
+        "compiler_compile_time_fixed_layouts_schema",
     ),
     (
         "source/subsystems/compiler/source-to-psi/representations/provider-choice-inputs",
@@ -3520,6 +3530,11 @@ mod tests {
         fs::write(
             source_to_psi.join("build.omg"),
             "let s = Source::Path { location: \"../psi/semantics/sync-model\" };\n",
+        )
+        .unwrap();
+        fs::write(
+            source_to_psi.join("layout_fields.omg"),
+            "use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg;\nuse {compiler_compile_time_fixed_layouts_schema}/schema.omg;\n",
         )
         .unwrap();
         let clean = source_subsystem_violations(&dir);

@@ -1996,6 +1996,26 @@ machine index_nested_machine_scopes_and_layout(
     require_true(test_index_nested_machine_scopes_and_layout(ts, prog));
 }
 
+machine index_fixed_layout_fields(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let missing: @[u8] = "data Rec{v:u64;}machine f(x:LayoutStorage<Rec,CAbiPolicy>){}";
+    let wrong: @[u8] = "data Cell{n:u64;}data Rec{v:u64;}machine f(x:LayoutStorage<Rec,CAbiPolicy<Cell>>){}";
+    let nested: @[u8] = "data Cell{n:u64;}data Rec{v:[Cell;2];}machine f(x:CLayout<Rec>){}";
+    let hidden: @[u8] = "data Cell{case None;case Ref(x:@u64);}data Rec{v:Cell;}machine f(x:PackedLayout<Rec>){}";
+    let valid: @[u8] = "data Rec{v:[u32;2];}machine f(x:CLayout<Rec>){}";
+    require_true(!|index|::scan_file(missing, ts, prog) && prog.layout_plans.plan_count == 0);
+    require_true(!|index|::scan_file(wrong, ts, prog) && prog.layout_plans.plan_count == 0);
+    require_true(!|index|::scan_file(nested, ts, prog) && prog.err_kind == |arena|::CHK_LAYOUT_PLAN_INVALID && prog.layout_plans.entry_count == 0);
+    require_true(!|index|::scan_file(hidden, ts, prog) && prog.err_kind == |arena|::CHK_LAYOUT_PLAN_INVALID && prog.layout_plans.entry_count == 0);
+    require_true(|index|::scan_file(valid, ts, prog) && prog.layout_plans.plan_count == 1);
+}
+
 machine index_track_a_policies_and_qual_traits(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena

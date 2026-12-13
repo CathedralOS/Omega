@@ -9220,35 +9220,33 @@ machine check_layout_storage_initial_zero(
     crashes? Trap
     terminates?
 {
-    // Verify the checker at the store, even when no field is subsequently read.
+    // Packed fields can include concrete data references. The C ABI policy
+    // refuses default layouts before initialization can be checked.
+    // Lowering must reject an active reference even if it is never read.
     let scalar: @[u8] = "data Rec [copy] { a: u64; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy<Rec>>; }";
     require_true(|index|::scan_file(scalar, ts, prog));
     require_true(lower_plain(scalar, prog, mono, 2, ts, ir) && ir.ok);
     require_true(|chk|::check_machine(prog, ir, cs));
-    let direct: @[u8] = "data Rec [copy] { a: @u64; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy<Rec>>; }";
+    let direct: @[u8] = "data P [copy] { n: u64; } data Rec [copy] { a: @P; } machine main() { mutable z: PackedLayout<Rec>; }";
     require_true(|index|::scan_file(direct, ts, prog));
-    require_true(lower_plain(direct, prog, mono, 2, ts, ir) && ir.ok);
-    require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UNESTABLISHED);
-    let nested: @[u8] = "data Cell [copy] { x: @u64; } data Rec [copy] { a: Cell; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy<Rec>>; }";
+    require_true(!lower_plain(direct, prog, mono, 3, ts, ir) && ir.err_kind == |cst|::CHK_UNESTABLISHED);
+    let nested: @[u8] = "data P [copy] { n: u64; } data Cell [copy] { x: @P; } data Rec [copy] { a: Cell; } machine main() { mutable z: PackedLayout<Rec>; }";
     require_true(|index|::scan_file(nested, ts, prog));
-    require_true(lower_plain(nested, prog, mono, 3, ts, ir) && ir.ok);
-    require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UNESTABLISHED);
+    require_true(!lower_plain(nested, prog, mono, 4, ts, ir) && ir.err_kind == |cst|::CHK_UNESTABLISHED);
     let scalar_array: @[u8] = "data Rec [copy] { a: [u64; 3]; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy<Rec>>; }";
     require_true(|index|::scan_file(scalar_array, ts, prog));
     require_true(lower_plain(scalar_array, prog, mono, 2, ts, ir) && ir.ok);
     require_true(|chk|::check_machine(prog, ir, cs));
-    let nested_array: @[u8] = "data Cell [copy] { x: @u64; } data Rec [copy] { a: [Cell; 2]; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy<Rec>>; }";
+    let nested_array: @[u8] = "data P [copy] { n: u64; } data Cell [copy] { x: @P; } data Rec [copy] { a: [Cell; 2]; } machine main() { mutable z: PackedLayout<Rec>; }";
     require_true(|index|::scan_file(nested_array, ts, prog));
-    require_true(lower_plain(nested_array, prog, mono, 3, ts, ir) && ir.ok);
-    require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UNESTABLISHED);
-    let inactive: @[u8] = "data Cell [copy] { case None; case Ref(x: @u64); } data Rec [copy] { a: Cell; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy<Rec>>; }";
+    require_true(!lower_plain(nested_array, prog, mono, 4, ts, ir) && ir.err_kind == |cst|::CHK_UNESTABLISHED);
+    let inactive: @[u8] = "data P [copy] { n: u64; } data Cell [copy] { case None; case Ref(x: @P); } data Rec [copy] { a: Cell; } machine main() { mutable z: PackedLayout<Rec>; }";
     require_true(|index|::scan_file(inactive, ts, prog));
-    require_true(lower_plain(inactive, prog, mono, 3, ts, ir) && ir.ok);
+    require_true(lower_plain(inactive, prog, mono, 4, ts, ir) && ir.ok);
     require_true(|chk|::check_machine(prog, ir, cs));
-    let selected: @[u8] = "data Cell [copy] { case Ref(x: @u64); case None; } data Rec [copy] { a: Cell; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy<Rec>>; }";
+    let selected: @[u8] = "data P [copy] { n: u64; } data Cell [copy] { case Ref(x: @P); case None; } data Rec [copy] { a: Cell; } machine main() { mutable z: PackedLayout<Rec>; }";
     require_true(|index|::scan_file(selected, ts, prog));
-    require_true(lower_plain(selected, prog, mono, 3, ts, ir) && ir.ok);
-    require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UNESTABLISHED);
+    require_true(!lower_plain(selected, prog, mono, 4, ts, ir) && ir.err_kind == |cst|::CHK_UNESTABLISHED);
 }
 
 machine check_colliding_array_reborrows(
