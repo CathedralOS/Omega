@@ -117,6 +117,84 @@ fn embed_scalar(term: &ScalarTerm) -> Option<Term> {
     within_budget(&embedded, &embedded).then_some(embedded)
 }
 
+fn representative_in<'a>(equal: &'a [(Term, Term)], term: &'a Term) -> &'a Term {
+    let mut current = term;
+    for _ in 0..=equal.len() {
+        match sorted_get(equal, current) {
+            Some(next) => current = next,
+            None => break,
+        }
+    }
+    current
+}
+
+fn record_atom_equal(equal: &mut Vec<(Term, Term)>, left_term: &Term, right_term: &Term) -> bool {
+    if !within_budget(left_term, right_term) {
+        return false;
+    }
+    let left_rep = representative_in(equal, left_term).clone();
+    let right_rep = representative_in(equal, right_term).clone();
+    if left_rep == right_rep {
+        return false;
+    }
+    // Keep integer literals as representatives so equal variables
+    // collapse to their constant value.
+    let (representative, alias) = match (&left_rep, &right_rep) {
+        (Term::IntegerLiteral(_), _) => (left_rep, right_rep),
+        (_, Term::IntegerLiteral(_)) => (right_rep, left_rep),
+        _ if left_rep < right_rep => (left_rep, right_rep),
+        _ => (right_rep, left_rep),
+    };
+    let before = equal.len();
+    sorted_set(equal, alias, representative);
+    equal.len() != before
+}
+
+fn build_out_offsets(pairs: &[(u32, u32)], term_count: usize, offsets: &mut Vec<usize>) {
+    offsets.clear();
+    offsets.resize(term_count + 1, 0);
+    for &(source, _) in pairs {
+        offsets[source as usize + 1] += 1;
+    }
+    for term_index in 0..term_count {
+        offsets[term_index + 1] += offsets[term_index];
+    }
+}
+
+fn build_in_csr(
+    pairs: &[(u32, u32)],
+    term_count: usize,
+    offsets: &mut Vec<usize>,
+    sources: &mut Vec<u32>,
+    write_cursor: &mut Vec<usize>,
+) {
+    offsets.clear();
+    offsets.resize(term_count + 1, 0);
+    for &(_, target) in pairs {
+        offsets[target as usize + 1] += 1;
+    }
+    for term_index in 0..term_count {
+        offsets[term_index + 1] += offsets[term_index];
+    }
+    sources.clear();
+    sources.resize(pairs.len(), 0);
+    write_cursor.clear();
+    write_cursor.extend_from_slice(&offsets[..term_count]);
+    for &(source, target) in pairs {
+        let slot = &mut write_cursor[target as usize];
+        sources[*slot] = source;
+        *slot += 1;
+    }
+}
+
+fn csr_contains(pairs: &[(u32, u32)], out_offsets: &[usize], source: u32, target: u32) -> bool {
+    let start = out_offsets[source as usize];
+    let end = out_offsets[source as usize + 1];
+    pairs[start..end]
+        .binary_search_by_key(&target, |&(_, candidate)| candidate)
+        .is_ok()
+}
+
 impl IndexBounds {
     fn fact_count(&self) -> usize {
         self.equal.len()
@@ -127,14 +205,7 @@ impl IndexBounds {
     }
 
     fn representative<'a>(&'a self, term: &'a Term) -> &'a Term {
-        let mut current = term;
-        for _ in 0..=self.equal.len() {
-            match sorted_get(&self.equal, current) {
-                Some(next) => current = next,
-                None => break,
-            }
-        }
-        current
+        representative_in(&self.equal, term)
     }
 
     fn normalize(&self, term: &Term) -> Term {
@@ -155,19 +226,7 @@ impl IndexBounds {
             return;
         }
         if is_atom(&a) && is_atom(&b) {
-            let left = self.representative(&a).clone();
-            let right = self.representative(&b).clone();
-            if left != right {
-                // Keep integer literals as representatives so equal variables
-                // collapse to their constant value.
-                let (rep, alias) = match (&left, &right) {
-                    (Term::IntegerLiteral(_), _) => (left, right),
-                    (_, Term::IntegerLiteral(_)) => (right, left),
-                    _ if left < right => (left, right),
-                    _ => (right, left),
-                };
-                sorted_set(&mut self.equal, alias, rep);
-            }
+            record_atom_equal(&mut self.equal, &a, &b);
         } else {
             self.equations.push((a.clone(), b.clone()));
         }
@@ -272,55 +331,247 @@ impl IndexBounds {
 
     /// Close weak/strict order transitivity and antisymmetry within budget.
     fn close(&mut self) {
-        if self.weak.is_empty() && self.strict.is_empty() {
+        if self.fact_count() >= MAX_BOUND_FACTS
+            || (self.weak.len() <= 1 && self.strict.is_empty())
+            || (self.weak.len() == 1 && self.strict.len() == 1 && self.weak[0] == self.strict[0])
+        {
             return;
         }
+        let mut unique_terms: Vec<&Term> =
+            Vec::with_capacity((self.weak.len() + self.strict.len()) * 2);
+        for (left, right) in self.weak.iter().chain(&self.strict) {
+            unique_terms.push(left);
+            unique_terms.push(right);
+        }
+        unique_terms.sort_unstable();
+        unique_terms.dedup();
+        let term_count = unique_terms.len();
+        let atom_flags: Vec<bool> = unique_terms.iter().map(|term| is_atom(term)).collect();
+        let term_id = |term: &Term| -> u32 {
+            unique_terms
+                .binary_search(&term)
+                .expect("indexed term must exist in unique_terms") as u32
+        };
+
+        let mut weak_pairs: Vec<(u32, u32)> = self
+            .weak
+            .iter()
+            .map(|(left, right)| (term_id(left), term_id(right)))
+            .collect();
+        let mut strict_pairs: Vec<(u32, u32)> = self
+            .strict
+            .iter()
+            .map(|(left, right)| (term_id(left), term_id(right)))
+            .collect();
+        let mut not_equal_pairs: Vec<(u32, u32)> = if strict_pairs.is_empty() {
+            Vec::new()
+        } else {
+            self.not_equal
+                .iter()
+                .filter_map(|(left, right)| {
+                    let left_id = unique_terms.binary_search(&left).ok()? as u32;
+                    let right_id = unique_terms.binary_search(&right).ok()? as u32;
+                    Some((left_id, right_id))
+                })
+                .collect()
+        };
+        debug_assert!(weak_pairs.is_sorted());
+        debug_assert!(strict_pairs.is_sorted());
+        debug_assert!(not_equal_pairs.is_sorted());
+
+        let base_other_facts = self.equations.len() + self.not_equal.len();
+        let mut added_not_equal_count = 0usize;
+        let mut any_weak_added = false;
+        let mut any_strict_added = false;
+        let mut added_not_equal_pairs: Vec<(u32, u32)> = Vec::new();
+
+        let mut weak_out_offsets = Vec::with_capacity(term_count + 1);
+        let mut weak_in_offsets = Vec::new();
+        let mut weak_in_sources = Vec::new();
+        let mut weak_in_cursor = Vec::new();
+        let mut strict_out_offsets = Vec::new();
+        let mut pending_weak: Vec<(u32, u32)> = Vec::new();
+        let mut pending_strict: Vec<(u32, u32)> = Vec::new();
+        let mut strict_new_weak: Vec<(u32, u32)> = Vec::new();
+        let mut strict_new_not_equal: Vec<(u32, u32)> = Vec::new();
+
         let mut changed = true;
         let mut steps = 0usize;
-        let mut weak = Vec::new();
-        let mut strict = Vec::new();
-        while changed && steps < 16 && self.fact_count() < MAX_BOUND_FACTS {
+        while changed && steps < 16 {
+            let mut total_facts = self.equal.len()
+                + base_other_facts
+                + added_not_equal_count
+                + weak_pairs.len()
+                + strict_pairs.len();
+            if total_facts >= MAX_BOUND_FACTS {
+                break;
+            }
             changed = false;
             steps += 1;
-            weak.clear();
-            weak.extend(self.weak.iter().cloned());
-            strict.clear();
-            strict.extend(self.strict.iter().cloned());
-            for (a, b) in &weak {
-                if is_atom(a) && is_atom(b) && sorted_pair_contains(&self.weak, b, a) {
-                    let before = self.equal.len();
-                    self.add_equal(a.clone(), b.clone());
-                    changed |= self.equal.len() != before;
+
+            build_out_offsets(&weak_pairs, term_count, &mut weak_out_offsets);
+            pending_weak.clear();
+            for &(left_id, right_id) in &weak_pairs {
+                if atom_flags[left_id as usize]
+                    && atom_flags[right_id as usize]
+                    && csr_contains(&weak_pairs, &weak_out_offsets, right_id, left_id)
+                    && total_facts < MAX_BOUND_FACTS
+                    && record_atom_equal(
+                        &mut self.equal,
+                        unique_terms[left_id as usize],
+                        unique_terms[right_id as usize],
+                    )
+                {
+                    total_facts += 1;
+                    changed = true;
                 }
-                for (c, d) in &weak {
-                    if self.fact_count() >= MAX_BOUND_FACTS {
-                        return;
-                    }
-                    if b == c && a != d && !sorted_pair_contains(&self.weak, a, d) {
-                        sorted_pair_insert(&mut self.weak, a.clone(), d.clone());
-                        changed = true;
-                    }
-                }
-            }
-            for (a, b) in &strict {
-                for (c, d) in &weak {
-                    if self.fact_count() >= MAX_BOUND_FACTS {
-                        return;
-                    }
-                    if b == c && !sorted_pair_contains(&self.strict, a, d) {
-                        sorted_pair_insert(&mut self.strict, a.clone(), d.clone());
-                        sorted_pair_insert(&mut self.not_equal, a.clone(), d.clone());
-                        sorted_pair_insert(&mut self.weak, a.clone(), d.clone());
-                        changed = true;
-                    }
-                    if d == a && !sorted_pair_contains(&self.strict, c, b) {
-                        sorted_pair_insert(&mut self.strict, c.clone(), b.clone());
-                        sorted_pair_insert(&mut self.not_equal, c.clone(), b.clone());
-                        sorted_pair_insert(&mut self.weak, c.clone(), b.clone());
-                        changed = true;
+                let mid_start = weak_out_offsets[right_id as usize];
+                let mid_end = weak_out_offsets[right_id as usize + 1];
+                for &(_, target_id) in &weak_pairs[mid_start..mid_end] {
+                    if left_id != target_id
+                        && !csr_contains(&weak_pairs, &weak_out_offsets, left_id, target_id)
+                    {
+                        pending_weak.push((left_id, target_id));
                     }
                 }
             }
+
+            pending_strict.clear();
+            if !strict_pairs.is_empty() {
+                build_in_csr(
+                    &weak_pairs,
+                    term_count,
+                    &mut weak_in_offsets,
+                    &mut weak_in_sources,
+                    &mut weak_in_cursor,
+                );
+                build_out_offsets(&strict_pairs, term_count, &mut strict_out_offsets);
+                for &(left_id, right_id) in &strict_pairs {
+                    let right_out_start = weak_out_offsets[right_id as usize];
+                    let right_out_end = weak_out_offsets[right_id as usize + 1];
+                    for &(_, target_id) in &weak_pairs[right_out_start..right_out_end] {
+                        if !csr_contains(&strict_pairs, &strict_out_offsets, left_id, target_id) {
+                            pending_strict.push((left_id, target_id));
+                        }
+                    }
+                    let left_in_start = weak_in_offsets[left_id as usize];
+                    let left_in_end = weak_in_offsets[left_id as usize + 1];
+                    for &source_id in &weak_in_sources[left_in_start..left_in_end] {
+                        if !csr_contains(&strict_pairs, &strict_out_offsets, source_id, right_id) {
+                            pending_strict.push((source_id, right_id));
+                        }
+                    }
+                }
+            }
+
+            let mut budget_exhausted = false;
+            if !pending_weak.is_empty() {
+                pending_weak.sort_unstable();
+                pending_weak.dedup();
+                let remaining_budget = MAX_BOUND_FACTS.saturating_sub(total_facts);
+                if pending_weak.len() >= remaining_budget {
+                    pending_weak.truncate(remaining_budget);
+                    budget_exhausted = true;
+                }
+                if !pending_weak.is_empty() {
+                    weak_pairs.extend_from_slice(&pending_weak);
+                    weak_pairs.sort_unstable();
+                    total_facts += pending_weak.len();
+                    any_weak_added = true;
+                    changed = true;
+                }
+            }
+
+            if !budget_exhausted && !pending_strict.is_empty() {
+                pending_strict.sort_unstable();
+                pending_strict.dedup();
+                strict_new_weak.clear();
+                strict_new_not_equal.clear();
+                let mut accepted_strict = 0usize;
+                for &pair in &pending_strict {
+                    if total_facts >= MAX_BOUND_FACTS {
+                        budget_exhausted = true;
+                        break;
+                    }
+                    strict_pairs.push(pair);
+                    total_facts += 1;
+                    accepted_strict += 1;
+                    if weak_pairs.binary_search(&pair).is_err() {
+                        strict_new_weak.push(pair);
+                        total_facts += 1;
+                    }
+                    if not_equal_pairs.binary_search(&pair).is_err() {
+                        strict_new_not_equal.push(pair);
+                        total_facts += 1;
+                    }
+                }
+                if accepted_strict > 0 {
+                    strict_pairs.sort_unstable();
+                    any_strict_added = true;
+                    changed = true;
+                }
+                if !strict_new_weak.is_empty() {
+                    weak_pairs.extend_from_slice(&strict_new_weak);
+                    weak_pairs.sort_unstable();
+                    any_weak_added = true;
+                }
+                if !strict_new_not_equal.is_empty() {
+                    not_equal_pairs.extend_from_slice(&strict_new_not_equal);
+                    not_equal_pairs.sort_unstable();
+                    added_not_equal_pairs.extend_from_slice(&strict_new_not_equal);
+                    added_not_equal_count += strict_new_not_equal.len();
+                }
+            }
+
+            if budget_exhausted {
+                break;
+            }
+        }
+
+        let next_weak = any_weak_added.then(|| {
+            weak_pairs
+                .iter()
+                .map(|&(left_id, right_id)| {
+                    (
+                        unique_terms[left_id as usize].clone(),
+                        unique_terms[right_id as usize].clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        let next_strict = any_strict_added.then(|| {
+            strict_pairs
+                .iter()
+                .map(|&(left_id, right_id)| {
+                    (
+                        unique_terms[left_id as usize].clone(),
+                        unique_terms[right_id as usize].clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        let new_not_equal = (!added_not_equal_pairs.is_empty()).then(|| {
+            added_not_equal_pairs
+                .iter()
+                .map(|&(left_id, right_id)| {
+                    (
+                        unique_terms[left_id as usize].clone(),
+                        unique_terms[right_id as usize].clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+
+        if let Some(next_weak) = next_weak {
+            self.weak = next_weak;
+        }
+        if let Some(next_strict) = next_strict {
+            self.strict = next_strict;
+        }
+        if let Some(new_not_equal) = new_not_equal {
+            self.not_equal.extend(new_not_equal);
+            self.not_equal.sort_unstable();
+            self.not_equal.dedup();
         }
     }
 
@@ -1077,5 +1328,86 @@ impl IndexRelations {
             return IndexRelation::Unknown;
         };
         self.bounds_at(block).compare_terms(&a, &b)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{IntegerSign, IntegerType};
+
+    fn var(raw: u64) -> Term {
+        let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        Term::embed(ScalarTerm::value(
+            ValueId::new(raw).unwrap(),
+            ScalarType::Integer(integer),
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn close_propagates_multihop_weak_and_strict_transitivity_and_antisymmetry() {
+        // Chain: v1 <= v2 <= v3 < v4 <= v5 <= v6
+        let mut bounds = IndexBounds::default();
+        bounds.add_weak(var(1), var(2));
+        bounds.add_weak(var(2), var(3));
+        bounds.add_strict(var(3), var(4));
+        bounds.add_weak(var(4), var(5));
+        bounds.add_weak(var(5), var(6));
+        bounds.close();
+
+        assert!(bounds.weak.is_sorted());
+        assert!(bounds.strict.is_sorted());
+        assert!(bounds.not_equal.is_sorted());
+
+        // Weak-before-strict and strict-before-weak both compose across multiple hops.
+        assert_eq!(
+            bounds.compare_terms(&var(1), &var(6)),
+            IndexRelation::NotEqual
+        );
+        assert_eq!(
+            bounds.compare_terms(&var(1), &var(4)),
+            IndexRelation::NotEqual
+        );
+        assert_eq!(
+            bounds.compare_terms(&var(2), &var(5)),
+            IndexRelation::NotEqual
+        );
+        assert_eq!(
+            bounds.compare_terms(&var(3), &var(6)),
+            IndexRelation::NotEqual
+        );
+        assert!(sorted_pair_contains(&bounds.strict, &var(1), &var(6)));
+        assert!(sorted_pair_contains(&bounds.weak, &var(1), &var(3)));
+        assert!(sorted_pair_contains(&bounds.weak, &var(4), &var(6)));
+        // Weak-only pairs remain Unknown for inequality.
+        assert_eq!(
+            bounds.compare_terms(&var(1), &var(3)),
+            IndexRelation::Unknown
+        );
+        assert_eq!(
+            bounds.compare_terms(&var(4), &var(6)),
+            IndexRelation::Unknown
+        );
+
+        // Multi-hop weak cycle collapses equalities via antisymmetry: v10 <= v11 <= v12 <= v10.
+        let mut cycle = IndexBounds::default();
+        cycle.add_weak(var(10), var(11));
+        cycle.add_weak(var(11), var(12));
+        cycle.add_weak(var(12), var(10));
+        cycle.close();
+
+        assert_eq!(
+            cycle.compare_terms(&var(10), &var(11)),
+            IndexRelation::Equal
+        );
+        assert_eq!(
+            cycle.compare_terms(&var(10), &var(12)),
+            IndexRelation::Equal
+        );
+        assert_eq!(
+            cycle.compare_terms(&var(11), &var(12)),
+            IndexRelation::Equal
+        );
     }
 }

@@ -432,12 +432,11 @@ fn entry_claim_is_retired(
 ) -> Result<bool, &'static str> {
     traversal.visit()?;
     let key = (machine.id, input);
-    if let Some((_, result)) = traversal
+    if let Ok(existing_index) = traversal
         .retired
-        .iter()
-        .find(|(candidate, _)| *candidate == key)
+        .binary_search_by_key(&key, |(candidate, _)| *candidate)
     {
-        return Ok(*result);
+        return Ok(traversal.retired[existing_index].1);
     }
     if traversal.retirement_active.contains(&key) || traversal.retirement_active.len() >= 128 {
         return Err("nominal retirement call graph is circular or exceeds its receiving depth");
@@ -616,7 +615,18 @@ fn entry_claim_is_retired(
     })();
     traversal.retirement_active.pop();
     if let Ok(result) = result {
-        traversal.retired.push((key, result));
+        if traversal
+            .retired
+            .last()
+            .is_none_or(|(last_key, _)| *last_key < key)
+        {
+            traversal.retired.push((key, result));
+        } else if let Err(insert_index) = traversal
+            .retired
+            .binary_search_by_key(&key, |(candidate, _)| *candidate)
+        {
+            traversal.retired.insert(insert_index, (key, result));
+        }
     }
     result
 }

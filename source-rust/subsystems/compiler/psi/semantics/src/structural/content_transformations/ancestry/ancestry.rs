@@ -538,12 +538,11 @@ pub(super) fn local_roots(
 ) -> Result<Vec<ClaimId>, &'static str> {
     traversal.visit()?;
     let key = (machine.id, claim, projection);
-    if let Some((_, roots)) = traversal
+    if let Ok(existing_index) = traversal
         .completed
-        .iter()
-        .find(|(completed, _)| *completed == key)
+        .binary_search_by_key(&key, |(completed, _)| *completed)
     {
-        return Ok(roots.clone());
+        return Ok(traversal.completed[existing_index].1.clone());
     }
     if machine.content_entry_claims.iter().any(|entry| {
         entry.claim == claim
@@ -684,7 +683,20 @@ pub(super) fn local_roots(
     })();
     traversal.active.pop();
     if let Ok(roots) = &result {
-        traversal.completed.push((key, roots.clone()));
+        if traversal
+            .completed
+            .last()
+            .is_none_or(|(last_key, _)| *last_key < key)
+        {
+            traversal.completed.push((key, roots.clone()));
+        } else if let Err(insert_index) = traversal
+            .completed
+            .binary_search_by_key(&key, |(completed, _)| *completed)
+        {
+            traversal
+                .completed
+                .insert(insert_index, (key, roots.clone()));
+        }
     }
     result
 }
