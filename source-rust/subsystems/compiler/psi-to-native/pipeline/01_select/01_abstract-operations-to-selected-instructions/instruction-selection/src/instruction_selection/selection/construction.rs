@@ -29,6 +29,19 @@ pub(crate) fn build_plan(
         legalized.callable_invocations(),
     )?;
     let external_entries = collect_external_entry_machines(legalized);
+    let contracts = std::sync::Arc::new(
+        selected_instructions::SelectedProgramContracts::new(
+            target.borrowed_storage_layouts.clone(),
+            target.profile,
+            std::sync::Arc::clone(&target.function_abis),
+            target.publication.clone(),
+            target.execution.clone(),
+        )
+        .map_err(SelectedInstructionError::custody_because)?
+        .with_opportunistic_vector_registers(legalized.allow_opportunistic_vector_registers)
+        .with_proved_value_ranges(target.proved_value_ranges.clone())
+        .with_entry_exclusions(external_entries, legalized.callable_invocations()),
+    );
     let mut functions =
         if worker_budget::current_workers() > 1 && target.scalar_functions.len() >= 2 {
             use worker_budget::prelude::*;
@@ -54,9 +67,8 @@ pub(crate) fn build_plan(
                                 geometries,
                             );
                         let (declarations, inputs) = source.native_layout_inputs();
-                        let normalize_entry_integers = external_entries
-                            .as_ref()
-                            .is_none_or(|entries| entries.binary_search(&source.machine).is_ok());
+                        let normalize_entry_integers =
+                            contracts.requires_entry_integer_normalization(source.machine);
                         scalar_graph::build_with_environment(
                             index,
                             source,
@@ -83,9 +95,8 @@ pub(crate) fn build_plan(
                 .enumerate()
                 .map(|(index, source)| {
                     let (declarations, inputs) = source.native_layout_inputs();
-                    let normalize_entry_integers = external_entries
-                        .as_ref()
-                        .is_none_or(|entries| entries.binary_search(&source.machine).is_ok());
+                    let normalize_entry_integers =
+                        contracts.requires_entry_integer_normalization(source.machine);
                     scalar_graph::build_with_environment(
                         index,
                         source,
@@ -103,18 +114,7 @@ pub(crate) fn build_plan(
         };
     functions.sort_unstable_by_key(|function| function.machine);
     Ok(SelectedInstructionPlan {
-        contracts: std::sync::Arc::new(
-            selected_instructions::SelectedProgramContracts::new(
-                target.borrowed_storage_layouts.clone(),
-                target.profile,
-                std::sync::Arc::clone(&target.function_abis),
-                target.publication.clone(),
-                target.execution.clone(),
-            )
-            .map_err(SelectedInstructionError::custody_because)?
-            .with_opportunistic_vector_registers(legalized.allow_opportunistic_vector_registers)
-            .with_proved_value_ranges(target.proved_value_ranges.clone()),
-        ),
+        contracts,
         psi: target.psi,
         work_schedule: target.work_schedule,
         target: target.target,
@@ -123,37 +123,14 @@ pub(crate) fn build_plan(
     })
 }
 
-/// Collect machines that can be entered from outside a direct internal Omega
-/// call (the program entry, independent entries, indirect callable targets,
-/// installed handlers, or address-taken machines). Returns `None` when
-/// execution facts are absent so callers stay conservative.
+/// Selection also excludes installation handlers and address-taken machines
+/// from the direct-call convention. The contracts add execution roots.
 fn collect_external_entry_machines(
     legalized: &BoundExecutionPlan<'_>,
-) -> Option<Vec<semantic_vocabulary::MachineId>> {
+) -> Vec<semantic_vocabulary::MachineId> {
     use legalized_operations::LegalizedScalarInstructionKind;
-    use terminal_psi::execution::callable_reach::ReachedCallableTarget;
-
     let target = legalized.plan();
-    let execution = target.execution.as_ref()?;
-    let mut entries = Vec::new();
-    entries.push(target.entry);
-    entries.push(execution.roots().entry);
-    let record_summary =
-        |summary: &terminal_psi::execution::callable_reach::ReachableCallableInvocations,
-         entries: &mut Vec<semantic_vocabulary::MachineId>| {
-            entries.extend(summary.roots.iter().copied());
-            for invocation in &summary.invocations {
-                if !matches!(invocation.target, ReachedCallableTarget::Declaration(_)) {
-                    entries.extend(invocation.selected_machines.iter().copied());
-                }
-            }
-        };
-    record_summary(execution.callable_invocations(), &mut entries);
-    for (entry, summary) in execution.entry_callable_invocations() {
-        entries.push(*entry);
-        record_summary(summary, &mut entries);
-    }
-    record_summary(legalized.callable_invocations(), &mut entries);
+    let mut entries = vec![target.entry];
     let installations = legalized.installations();
     if let Some(entry) = installations.installed_entry {
         entries.push(entry.machine);
@@ -184,7 +161,5 @@ fn collect_external_entry_machines(
             }
         }
     }
-    entries.sort_unstable();
-    entries.dedup();
-    Some(entries)
+    entries
 }

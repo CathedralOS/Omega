@@ -145,10 +145,6 @@ pub(crate) fn promote_and_simplify_with_contracts(
     environment: &ValidatedTargetRegisterEnvironment,
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
 ) -> Result<(), StructuralRewriteError> {
-    let empty_ranges = operation_evidence::value_ranges::ProvedValueRanges::empty();
-    let proved_value_ranges = contracts
-        .map(selected_instructions::SelectedProgramContracts::proved_value_ranges)
-        .unwrap_or(&empty_ranges);
     let keys = environment.selected_keys();
     let packed_keys = PackedRegKeys::from_keys(&keys, environment).ok_or(
         StructuralRewriteError::UnsupportedTarget {
@@ -169,7 +165,9 @@ pub(crate) fn promote_and_simplify_with_contracts(
         gpr64_class,
     );
     let run = |function: &mut SelectedFunction| {
-        let ranges = proved_value_ranges.machine(function.machine);
+        let ranges = contracts.and_then(|contracts| {
+            crate::aegraph::EntryRanges::for_machine(contracts, function.machine)
+        });
         promote_function(
             function,
             environment,
@@ -1632,7 +1630,7 @@ fn promote_function(
     packed_keys: &PackedRegKeys,
     vec128_class: RegisterClassId,
     gpr64_class: RegisterClassId,
-    proved_value_ranges: Option<&operation_evidence::value_ranges::MachineValueRanges>,
+    proved_value_ranges: Option<crate::aegraph::EntryRanges<'_>>,
 ) -> Result<(), StructuralRewriteError> {
     if function.blocks.is_empty() {
         return Ok(());
@@ -3006,10 +3004,12 @@ pub(crate) fn normalize_baseline_addressing(
     };
     let allow_address_offset_fold =
         !selections.contains(optimization_core::Optimization::SelectedAddressOffsetFold);
-    let proved_value_ranges = program.plan.contracts.proved_value_ranges().clone();
+    let contracts = std::sync::Arc::clone(&program.plan.contracts);
     let mut functions: Vec<SelectedFunction> = program.plan.functions.iter().cloned().collect();
     let mut any_changed = false;
     for function in &mut functions {
+        let proved_value_ranges =
+            crate::aegraph::EntryRanges::for_machine(&contracts, function.machine);
         let mut changed = false;
         let multi_def = collect_multi_def_vregs(function);
         if address_mode_fold::fold_load_store_addressing_modes_with_policy(
@@ -3086,7 +3086,7 @@ pub(crate) fn normalize_baseline_addressing(
                     environment,
                     &keys,
                     gpr64_class,
-                    proved_value_ranges.machine(function.machine),
+                    proved_value_ranges,
                 ) | strength_reduce::strength_reduce_constant_multiplies(
                     function,
                     environment,
@@ -3116,7 +3116,7 @@ pub(crate) fn normalize_baseline_addressing(
                 environment,
                 &keys,
                 |v| ext_multi_def.contains(&v),
-                proved_value_ranges.machine(function.machine),
+                proved_value_ranges,
             ) {
                 run_baseline_dce(function);
                 reconcile_memory_accesses_with(function, |_| None, |_| false);

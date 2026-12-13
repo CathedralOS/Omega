@@ -52,6 +52,10 @@ pub(crate) mod dp_extract;
 pub(crate) mod egraph;
 #[cfg(test)]
 mod encoded_cost_tests;
+mod entry_ranges;
+pub(crate) use entry_ranges::EntryRanges;
+#[cfg(test)]
+mod entry_tests;
 mod known_bits;
 #[cfg(test)]
 mod noltis;
@@ -63,6 +67,7 @@ pub(crate) mod rewrites;
 mod truncation_tests;
 mod visibility;
 
+#[cfg(any(test, feature = "dag-bytes"))]
 use operation_evidence::value_ranges::MachineValueRanges;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{
@@ -93,7 +98,7 @@ pub(crate) fn optimize_function_aegraph(
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
-    proved_value_ranges: Option<&MachineValueRanges>,
+    proved_value_ranges: Option<EntryRanges<'_>>,
 ) -> bool {
     let arch = environment.physical().model().architecture;
     if !matches!(arch, Architecture::Aarch64 | Architecture::X86_64) {
@@ -117,7 +122,7 @@ pub(crate) fn optimize_function_aegraph_with_model(
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
-    proved_value_ranges: Option<&MachineValueRanges>,
+    proved_value_ranges: Option<EntryRanges<'_>>,
     model: &TargetCostModel,
 ) -> bool {
     let arch = model.arch;
@@ -167,14 +172,13 @@ pub(crate) fn optimize_function_aegraph_with_model(
         }
         if let Some(ranges) = proved_value_ranges
             && let VirtualRegisterOrigin::EntryParameter { source_value, .. } = vr.origin
-            && (is_vec128[idx]
-                || matches!(
-                    vr.scalar_type,
-                    ScalarType::Integer(int) if int.bits().is_some_and(|b| b <= 64)
-                ))
-            && let Some(r) = ranges.parameter(source_value)
         {
-            entry_ranges[idx] = Some(r);
+            // A packed range bounds each lane, independently of the scalar ABI word.
+            entry_ranges[idx] = if is_vec128[idx] {
+                ranges.checked.parameter(source_value)
+            } else {
+                ranges.incoming(vr)
+            };
         }
     }
 
@@ -252,6 +256,14 @@ pub(crate) fn optimize_function_aegraph_with_model(
         }
     }
 
+    if let Some(ranges) = proved_value_ranges {
+        ranges.normalized(function, |source, destination, range| {
+            if def_count[source.0 as usize] == 1 && def_count[destination.0 as usize] == 1 {
+                entry_ranges[destination.0 as usize] = Some(range);
+            }
+        });
+    }
+
     // Forward single-def SSA interval propagation across blocks and pure-region
     // barriers so loop bodies and multi-region blocks preserve proved scalar and
     // SIMD lane ranges on `External` / `ExternalVec` leaves.
@@ -289,18 +301,23 @@ pub(crate) fn optimize_function_aegraph_with_model(
     let has_settlements = !function.boundary_settlements.is_empty();
 
     #[cfg(feature = "dag-bytes")]
-    let visit = byte_sites::inventory(arch, function, proved_value_ranges, |instruction| {
-        is_pure_aegraph_inst(
-            instruction,
-            &def_count,
-            &is_gpr64,
-            &is_vec128,
-            &is_edge_transfer_arg,
-            &mem_inst_ids,
-            &protected_foreign_ops,
-            &emit_rows,
-        )
-    });
+    let visit = byte_sites::inventory(
+        arch,
+        function,
+        proved_value_ranges.map(|ranges| ranges.checked),
+        |instruction| {
+            is_pure_aegraph_inst(
+                instruction,
+                &def_count,
+                &is_gpr64,
+                &is_vec128,
+                &is_edge_transfer_arg,
+                &mem_inst_ids,
+                &protected_foreign_ops,
+                &emit_rows,
+            )
+        },
+    );
 
     let mut next_vreg_id = vreg_cap as u32;
     let mut new_scratch_vregs: Vec<VirtualRegister> = Vec::new();
@@ -2172,6 +2189,20 @@ fn optimize_pure_region(
             }
             _ => return None,
         };
+        // A narrow entry fact can first become valid at the conversion
+        // inside this region. Never attach it to the unconverted input.
+        if matches!(
+            inst.kind,
+            SelectedInstructionKind::ZeroExtendU8
+                | SelectedInstructionKind::ZeroExtendU16
+                | SelectedInstructionKind::ZeroExtendU32
+                | SelectedInstructionKind::SignExtendI8
+                | SelectedInstructionKind::SignExtendI16
+                | SelectedInstructionKind::SignExtendI32
+        ) && let Some(range) = entry_ranges[dst.0 as usize]
+        {
+            eg.refine_value_range(class, range);
+        }
         vreg_to_class[dst.0 as usize] = Some(class);
     }
 
@@ -4411,7 +4442,13 @@ mod tests {
             return_range: None,
         };
 
-        let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, Some(&ranges));
+        let changed = optimize_function_aegraph(
+            &mut func,
+            &env,
+            &keys,
+            gpr64,
+            Some(EntryRanges::external(&ranges)),
+        );
         assert!(changed);
         // Entire 3-instruction chain collapses to a single CopyI64(v0 -> v3)!
         assert_eq!(func.blocks[0].instructions.len(), 1);
@@ -5700,7 +5737,7 @@ mod tests {
                 &pos_env,
                 &pos_keys,
                 gpr64_class,
-                Some(&pos_ranges),
+                Some(EntryRanges::external(&pos_ranges)),
             );
             assert!(
                 pos_changed,
@@ -5738,7 +5775,7 @@ mod tests {
                 &neg_env,
                 &neg_keys,
                 gpr64_class,
-                Some(&neg_ranges),
+                Some(EntryRanges::external(&neg_ranges)),
             );
             let neg_kinds: Vec<_> = neg_func.blocks[0]
                 .instructions
@@ -6123,7 +6160,13 @@ mod tests {
             return_range: None,
         };
 
-        let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64_class, Some(&ranges));
+        let changed = optimize_function_aegraph(
+            &mut func,
+            &env,
+            &keys,
+            gpr64_class,
+            Some(EntryRanges::external(&ranges)),
+        );
         assert!(
             changed,
             "11-op i32x4 mul-add-pack chain must collapse to mla.8h"

@@ -4998,7 +4998,7 @@ fn proved_value_ranges_elide_redundant_zero_extends_and_masks_on_both_isas() {
                 &env,
                 &keys,
                 |v| multi_def.contains(&v),
-                Some(&machine_ranges),
+                Some(crate::aegraph::EntryRanges::external(&machine_ranges)),
             )
         );
 

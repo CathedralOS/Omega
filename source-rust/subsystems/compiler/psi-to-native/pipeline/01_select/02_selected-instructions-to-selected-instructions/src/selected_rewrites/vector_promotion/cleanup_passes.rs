@@ -2237,7 +2237,7 @@ pub(super) fn eliminate_redundant_extensions(
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
-    proved_value_ranges: Option<&operation_evidence::value_ranges::MachineValueRanges>,
+    proved_value_ranges: Option<crate::aegraph::EntryRanges<'_>>,
 ) -> bool {
     let Some(copy_row) = environment.constraint(keys.copy_i64) else {
         return false;
@@ -2578,75 +2578,30 @@ pub(super) fn eliminate_redundant_extensions(
         }
     };
     if let Some(ranges) = proved_value_ranges {
-        let mut narrow_entry_params: Vec<(
-            VirtualRegisterId,
-            semantic_vocabulary::ValueId,
-            operation_evidence::value_ranges::ValueRange,
-        )> = Vec::new();
-        for reg in &function.virtual_registers {
-            if is_multi_def(reg.id) {
-                continue;
+        let mut record = |id, range: operation_evidence::value_ranges::ValueRange| {
+            if let Some(bits) = range.unsigned_bit_width() {
+                set_min(&mut global_cb, id, bits);
             }
-            if let VirtualRegisterOrigin::EntryParameter { source_value, .. } = reg.origin
-                && let Some(range) = ranges.parameter(source_value)
+            if let Some(bits) = range.signed_bit_width() {
+                set_min(&mut global_sb, id, bits);
+            }
+        };
+        for register in &function.virtual_registers {
+            if !is_multi_def(register.id)
+                && matches!(
+                    register.scalar_type,
+                    semantic_vocabulary::ScalarType::Integer(_)
+                )
+                && let Some(range) = ranges.incoming(register)
             {
-                let is_64bit_int = matches!(
-                    reg.scalar_type,
-                    semantic_vocabulary::ScalarType::Integer(int) if int.bits() == Some(64)
-                );
-                if is_64bit_int {
-                    // 64-bit ABI parameters carry all 64 proved bits directly on entry.
-                    if let Some(cb) = range.unsigned_bit_width() {
-                        set_min(&mut global_cb, reg.id, cb);
-                    }
-                    if let Some(sb) = range.signed_bit_width() {
-                        set_min(&mut global_sb, reg.id, sb);
-                    }
-                } else {
-                    // Narrow ABI parameters may have unnormalized upper bits until
-                    // entry carrier normalization runs; seed only the post-normalization def.
-                    narrow_entry_params.push((reg.id, source_value, range));
-                }
+                record(register.id, range);
             }
         }
-        if !narrow_entry_params.is_empty()
-            && let Some(entry_idx) = function.block_index(function.entry_block)
-        {
-            for inst in &function.blocks[entry_idx].instructions {
-                if matches!(
-                    inst.kind,
-                    SelectedInstructionKind::ZeroExtendU8
-                        | SelectedInstructionKind::ZeroExtendU16
-                        | SelectedInstructionKind::ZeroExtendU32
-                        | SelectedInstructionKind::SignExtendI8
-                        | SelectedInstructionKind::SignExtendI16
-                        | SelectedInstructionKind::SignExtendI32
-                        | SelectedInstructionKind::CopyI64
-                ) && inst.operands.len() == 2
-                {
-                    let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if let Some(&(_, param_val, range)) =
-                        narrow_entry_params.iter().find(|(id, _, _)| *id == src)
-                        && !is_non_global(dst)
-                        && function.virtual_register(dst).is_some_and(|r| {
-                            matches!(
-                                r.origin,
-                                VirtualRegisterOrigin::InstructionResult { source_value, .. }
-                                    if source_value == param_val
-                            )
-                        })
-                    {
-                        if let Some(cb) = range.unsigned_bit_width() {
-                            set_min(&mut global_cb, dst, cb);
-                        }
-                        if let Some(sb) = range.signed_bit_width() {
-                            set_min(&mut global_sb, dst, sb);
-                        }
-                    }
-                }
+        ranges.normalized(function, |source, destination, range| {
+            if !is_multi_def(source) && !is_non_global(destination) {
+                record(destination, range);
             }
-        }
+        });
     }
 
     for _ in 0..3 {
