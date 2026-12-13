@@ -246,6 +246,140 @@ public machine boundary_subst_insert(
     }
 }
 
+// Mirrors `boundary_calls.rs::finalize_substitutions`:
+// append raw substitutions in O(1), then stable-sort once by `source_id`
+// and compact consecutive equal `source_id` runs keeping the last target.
+public machine boundary_subst_append(
+    tbl: @mutable BoundarySubstTable,
+    source_id: u64,
+    target_id: u64
+) -> bool
+    reaches none
+{
+    let len: u64 = tbl.len;
+    match len < FT_MAX_ROWS {
+        true -> {
+            tbl.entries[len] = PlaceSubstEntry { source_id: source_id, target_id: target_id };
+            tbl.len = len + 1u64;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine boundary_subst_finalize(
+    tbl: @mutable BoundarySubstTable
+)
+    reaches none
+{
+    let count: u64 = tbl.len;
+    transition count > 1u64 && count <= FT_MAX_ROWS {
+        false -> {},
+        true ->
+            match is_strictly_increasing_subst(@tbl.entries[0u64..count], count, 1u64) {
+                true -> {},
+                false -> {
+                    stable_sort_subst(tbl, count, 1u64);
+                    tbl.len = compact_last_wins_subst(tbl, count, 1u64, 1u64);
+                }
+            }
+    }
+
+    machine is_strictly_increasing_subst(
+        rows: @[PlaceSubstEntry],
+        limit: u64,
+        row_index: u64
+    ) -> bool
+        requires row_index >= 1u64 && row_index <= limit && limit <= rows.length
+        reaches none
+        terminates by limit - row_index
+    {
+        transition row_index < limit {
+            true ->
+                match rows[row_index - 1u64].source_id < rows[row_index].source_id {
+                    true -> is_strictly_increasing_subst(rows, limit, row_index + 1u64),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+
+    machine shift_subst_entry(
+        table: @mutable BoundarySubstTable,
+        key: PlaceSubstEntry,
+        slot_index: u64
+    )
+        requires slot_index < FT_MAX_ROWS
+        reaches none
+        terminates by slot_index
+    {
+        transition slot_index > 0u64 {
+            true -> {
+                let prev_index: u64 = slot_index - 1u64;
+                transition table.entries[prev_index].source_id > key.source_id {
+                    true -> {
+                        table.entries[slot_index] = table.entries[prev_index];
+                        shift_subst_entry(table, key, prev_index)
+                    },
+                    false -> {
+                        table.entries[slot_index] = key;
+                    }
+                }
+            },
+            false -> {
+                table.entries[0u64] = key;
+            }
+        }
+    }
+
+    machine stable_sort_subst(
+        table: @mutable BoundarySubstTable,
+        limit: u64,
+        row_index: u64
+    )
+        requires row_index >= 1u64 && row_index <= limit && limit <= FT_MAX_ROWS
+        reaches none
+        terminates by limit - row_index
+    {
+        transition row_index < limit {
+            true -> {
+                let key: PlaceSubstEntry = table.entries[row_index];
+                shift_subst_entry(table, key, row_index);
+                stable_sort_subst(table, limit, row_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine compact_last_wins_subst(
+        table: @mutable BoundarySubstTable,
+        limit: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires write_index >= 1u64 && write_index <= read_index && read_index <= limit && limit <= FT_MAX_ROWS
+        reaches none
+        terminates by limit - read_index
+    {
+        transition read_index < limit {
+            false -> write_index,
+            true -> {
+                let current: PlaceSubstEntry = table.entries[read_index];
+                match table.entries[write_index - 1u64].source_id == current.source_id {
+                    true -> {
+                        table.entries[write_index - 1u64] = current;
+                        compact_last_wins_subst(table, limit, read_index + 1u64, write_index)
+                    },
+                    false -> {
+                        table.entries[write_index] = current;
+                        compact_last_wins_subst(table, limit, read_index + 1u64, write_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine boundary_subst_get(
     tbl: @BoundarySubstTable,
     source_id: u64

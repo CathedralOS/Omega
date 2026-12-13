@@ -120,7 +120,8 @@ pub(crate) fn folded_nominal_types_match(
     if caller_rows.is_empty() {
         return false;
     }
-    let mut visited = vec![from];
+    let mut visited = SeenStructuralTypes::default();
+    visited.insert(from);
     let mut pending = vec![from];
     while let Some(current) = pending.pop() {
         for &(row, callee, arguments) in &caller_rows {
@@ -133,13 +134,93 @@ pub(crate) fn folded_nominal_types_match(
             if row.expected == to {
                 return true;
             }
-            if let Err(pos) = visited.binary_search(&row.expected) {
-                visited.insert(pos, row.expected);
+            if visited.insert(row.expected) {
                 pending.push(row.expected);
             }
         }
     }
     false
+}
+
+/// Inline 256-bit bitset + open-addressed overflow set for `StructuralTypeId`
+/// reachability traversal without O(N^2) sorted-vector shifts.
+#[derive(Default)]
+struct SeenStructuralTypes {
+    low_words: [u64; 4],
+    overflow_keys: Option<Box<[u64]>>,
+    overflow_occupied: usize,
+}
+
+impl SeenStructuralTypes {
+    const INITIAL_OVERFLOW_SLOTS: usize = 16;
+
+    #[inline]
+    fn mix_id(raw_id: u64) -> usize {
+        let mut mixed = raw_id.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        mixed ^= mixed >> 30;
+        mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        (mixed ^ (mixed >> 27)) as usize
+    }
+
+    #[cold]
+    fn grow_overflow(&mut self) {
+        let next_slots = self
+            .overflow_keys
+            .as_ref()
+            .map_or(Self::INITIAL_OVERFLOW_SLOTS, |slots| slots.len() * 2);
+        let mask = next_slots - 1;
+        let mut next_keys = vec![0u64; next_slots].into_boxed_slice();
+        if let Some(previous) = &self.overflow_keys {
+            for &existing in previous.iter() {
+                if existing == 0 {
+                    continue;
+                }
+                let mut slot_index = Self::mix_id(existing) & mask;
+                while next_keys[slot_index] != 0 {
+                    slot_index = (slot_index + 1) & mask;
+                }
+                next_keys[slot_index] = existing;
+            }
+        }
+        self.overflow_keys = Some(next_keys);
+    }
+
+    #[inline]
+    fn insert(&mut self, type_id: semantic_vocabulary::StructuralTypeId) -> bool {
+        let raw_id = type_id.get();
+        if raw_id < 256 {
+            let word_index = (raw_id >> 6) as usize;
+            let bit_mask = 1u64 << (raw_id & 63);
+            let word = &mut self.low_words[word_index];
+            if (*word & bit_mask) != 0 {
+                return false;
+            }
+            *word |= bit_mask;
+            return true;
+        }
+        let current_slots = self.overflow_keys.as_ref().map_or(0, |slots| slots.len());
+        if (self.overflow_occupied + 1) * 4 > current_slots * 3 {
+            self.grow_overflow();
+        }
+        let slots = self
+            .overflow_keys
+            .as_mut()
+            .expect("overflow slots initialized");
+        let mask = slots.len() - 1;
+        let mut slot_index = Self::mix_id(raw_id) & mask;
+        loop {
+            let existing = slots[slot_index];
+            if existing == raw_id {
+                return false;
+            }
+            if existing == 0 {
+                slots[slot_index] = raw_id;
+                self.overflow_occupied += 1;
+                return true;
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+    }
 }
 
 /// Open nominal applications at tail calls whose bodies share one frame.
@@ -909,7 +990,7 @@ pub mod callable_refinement;
 
 #[cfg(test)]
 mod visited_type_pair_set_tests {
-    use super::VisitedTypePairSet;
+    use super::{SeenStructuralTypes, VisitedTypePairSet};
     use semantic_vocabulary::StructuralTypeId;
 
     #[test]
@@ -927,6 +1008,27 @@ mod visited_type_pair_set_tests {
             let b = StructuralTypeId::new(raw_id + 100).unwrap();
             assert!(!visited.insert((a, b)));
             assert!(visited.insert((b, a)));
+        }
+    }
+
+    #[test]
+    fn seen_structural_types_handles_inline_bitset_and_overflow_growth() {
+        let mut seen = SeenStructuralTypes::default();
+        for raw_id in [1u64, 63, 64, 255] {
+            let id = StructuralTypeId::new(raw_id).unwrap();
+            assert!(seen.insert(id));
+            assert!(!seen.insert(id));
+        }
+        assert!(seen.overflow_keys.is_none());
+        for offset in (0..32u64).rev() {
+            let id = StructuralTypeId::new(256 + offset * 5).unwrap();
+            assert!(seen.insert(id));
+            assert!(!seen.insert(id));
+        }
+        assert!(seen.overflow_keys.is_some());
+        for offset in 0..32u64 {
+            let id = StructuralTypeId::new(256 + offset * 5).unwrap();
+            assert!(!seen.insert(id));
         }
     }
 }

@@ -303,11 +303,7 @@ impl Call<'_, '_> {
             let target = match source.version {
                 ContentPlaceVersion::Entry => {
                     let (claim, actual) = self.input(source, projection, &mut origins)?;
-                    if inputs.last().is_none_or(|last_claim| *last_claim < claim) {
-                        inputs.push(claim);
-                    } else if let Err(index) = inputs.binary_search(&claim) {
-                        inputs.insert(index, claim);
-                    }
+                    inputs.push(claim);
                     actual
                 }
                 ContentPlaceVersion::Current => {
@@ -315,28 +311,19 @@ impl Call<'_, '_> {
                     self.output(source, carrier)?
                 }
             };
-            if substitutions
-                .last()
-                .is_none_or(|last_entry| last_entry.source < *source)
-            {
-                substitutions.push(ContentPlaceSubstitution {
-                    source: source.clone(),
-                    target,
-                });
-            } else {
-                match substitutions.binary_search_by(|entry| entry.source.cmp(source)) {
-                    Ok(index) => substitutions[index].target = target,
-                    Err(index) => substitutions.insert(
-                        index,
-                        ContentPlaceSubstitution {
-                            source: source.clone(),
-                            target,
-                        },
-                    ),
-                }
-            }
+            substitutions.push(ContentPlaceSubstitution {
+                source: source.clone(),
+                target,
+            });
             Ok(())
         })?;
+        if inputs.len() > 1 {
+            if !inputs.is_sorted() {
+                inputs.sort_unstable();
+            }
+            inputs.dedup();
+        }
+        finalize_substitutions(&mut substitutions);
         if inputs.is_empty() || !has_output {
             return Err("content transfer needs both an entry claim and a normal result claim");
         }
@@ -355,6 +342,33 @@ impl Call<'_, '_> {
             derived,
         })
     }
+}
+
+fn finalize_substitutions(substitutions: &mut Vec<ContentPlaceSubstitution>) {
+    if substitutions.len() <= 1
+        || substitutions
+            .windows(2)
+            .all(|pair| pair[0].source < pair[1].source)
+    {
+        return;
+    }
+    if !substitutions.is_sorted_by(|left, right| left.source <= right.source) {
+        substitutions.sort_by(|left, right| left.source.cmp(&right.source));
+    }
+    let mut write_index = 0usize;
+    for read_index in 0..substitutions.len() {
+        if write_index > 0
+            && substitutions[write_index - 1].source == substitutions[read_index].source
+        {
+            substitutions.swap(write_index - 1, read_index);
+        } else {
+            if write_index != read_index {
+                substitutions.swap(write_index, read_index);
+            }
+            write_index += 1;
+        }
+    }
+    substitutions.truncate(write_index);
 }
 
 fn substitute_term(
