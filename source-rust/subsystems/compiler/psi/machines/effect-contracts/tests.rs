@@ -280,6 +280,89 @@ fn write_frame_dependency_evaluates_composes_and_absorbs_ceiling() {
 }
 
 #[test]
+fn write_frame_joins_reuse_slots_for_prefixes_and_mappings() {
+    use super::{
+        ContractDependency, WriteFrameBinderMapping, WriteFrameTarget, join_write_frame_dependency,
+    };
+
+    let invoked = |binder| WriteFrameBinderMapping::Invoked { binder };
+    let formal = WriteFrameBinderMapping::Formal {
+        binder: 3,
+        callee_formal: 0,
+        target: WriteFrameTarget::Exact {
+            formal: 0,
+            fields: vec![9u32],
+        },
+    };
+    let mut paths = Vec::with_capacity(3);
+    paths.extend([(1, vec![5, 1]), (1, vec![5, 2]), (2, vec![7])]);
+    let mut mappings = Vec::with_capacity(3);
+    mappings.extend([invoked(1), formal.clone()]);
+    let capacities = (paths.capacity(), mappings.capacity());
+    let mut target = Some(ContractDependency {
+        concrete: paths,
+        parameters: mappings,
+    });
+    let source = Some(ContractDependency {
+        // The new formal sorts before the prefix that frees its slot.
+        concrete: vec![(0, vec![4]), (1, vec![5]), (2, vec![7, 3])],
+        parameters: vec![invoked(0), invoked(1), formal.clone()],
+    });
+    join_write_frame_dependency(&mut target, &source);
+    let joined = target.as_ref().unwrap();
+    assert_eq!(joined.concrete, [(0, vec![4]), (1, vec![5]), (2, vec![7])]);
+    assert_eq!(joined.parameters, [invoked(0), invoked(1), formal]);
+    assert_eq!(
+        (joined.concrete.capacity(), joined.parameters.capacity()),
+        capacities
+    );
+
+    let unordered = Some(ContractDependency {
+        concrete: vec![(1, vec![5, 1]), (2, vec![7]), (1, vec![])],
+        parameters: vec![invoked(1), invoked(0), invoked(0)],
+    });
+    join_write_frame_dependency(&mut target, &unordered);
+    let joined = target.as_ref().unwrap();
+    assert_eq!(joined.concrete, [(0, vec![4]), (1, vec![]), (2, vec![7])]);
+    assert_eq!(joined.parameters.len(), 3);
+}
+
+#[test]
+fn write_frame_joins_match_combined_normalization() {
+    use super::{ContractDependency, join_write_frame_dependency, normalize_write_frame_paths};
+
+    let rows = [
+        (0, vec![]),
+        (0, vec![1]),
+        (0, vec![1, 2]),
+        (0, vec![2]),
+        (1, vec![1]),
+        (1, vec![1, 2]),
+    ];
+    let term = |mask: usize| {
+        let mut concrete = Vec::new();
+        for (position, path) in rows.iter().enumerate() {
+            if mask & (1 << position) != 0 {
+                concrete.push(path.clone());
+            }
+        }
+        Some(ContractDependency {
+            concrete,
+            parameters: Vec::new(),
+        })
+    };
+    for left in 0..64 {
+        for right in 0..64 {
+            let mut target = term(left);
+            let mut expected = term(left | right).unwrap().concrete;
+            normalize_write_frame_paths(&mut expected);
+            join_write_frame_dependency(&mut target, &term(right));
+            assert_eq!(target.unwrap().concrete, expected);
+        }
+    }
+}
+
+#[test]
 fn boolean_dependency_join_is_associative_commutative_idempotent_and_absorbing() {
     use super::ContractDependency;
 

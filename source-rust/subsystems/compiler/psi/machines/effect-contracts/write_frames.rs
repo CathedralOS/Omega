@@ -134,10 +134,7 @@ pub fn normalize_write_frame_dependency<Field: Ord>(dependency: &mut WriteFrameD
         return;
     };
     normalize_write_frame_paths(&mut term.concrete);
-    if term.parameters.len() > 1 && !term.parameters.windows(2).all(|pair| pair[0] < pair[1]) {
-        term.parameters.sort_unstable();
-        term.parameters.dedup();
-    }
+    super::sort_and_dedup(&mut term.parameters);
 }
 
 pub fn is_normalized_write_frame_dependency<Field: Ord>(
@@ -173,88 +170,45 @@ pub fn join_write_frame_dependency<Field: Ord + Clone>(
     target: &mut WriteFrameDependency<Field>,
     other: &WriteFrameDependency<Field>,
 ) {
-    let (Some(dst), Some(src)) = (target.as_mut(), other.as_ref()) else {
+    let Some(source) = other.as_ref() else {
         *target = None;
         return;
     };
-    if !src.concrete.is_empty() {
-        if dst.concrete.is_empty() {
-            dst.concrete.extend_from_slice(&src.concrete);
-            normalize_write_frame_paths(&mut dst.concrete);
-        } else {
-            let already_covered = is_normalized_write_frame_paths(&dst.concrete)
-                && src.concrete.iter().all(|candidate| {
-                    dst.concrete
-                        .iter()
-                        .any(|prefix| path_covers(prefix, candidate))
-                });
-            if !already_covered {
-                dst.concrete.extend_from_slice(&src.concrete);
-                normalize_write_frame_paths(&mut dst.concrete);
-            }
-        }
-    } else {
-        normalize_write_frame_paths(&mut dst.concrete);
+    normalize_write_frame_dependency(target);
+    let Some(destination) = target.as_mut() else {
+        return;
+    };
+
+    let mut paths = std::borrow::Cow::Borrowed(source.concrete.as_slice());
+    if !is_normalized_write_frame_paths(&paths) {
+        normalize_write_frame_paths(paths.to_mut());
     }
-    if !src.parameters.is_empty() {
-        if dst.parameters.is_empty() {
-            dst.parameters.extend_from_slice(&src.parameters);
-            if dst.parameters.len() > 1 && !dst.parameters.windows(2).all(|pair| pair[0] < pair[1])
-            {
-                if !dst.parameters.is_sorted() {
-                    dst.parameters.sort_unstable();
-                }
-                dst.parameters.dedup();
+
+    // A prefix precedes all of its descendants. Remove covered paths
+    // before sizing the union, even when new entries sort before the prefix.
+    if !paths.is_empty() {
+        let mut position = 0;
+        destination.concrete.retain(|path| {
+            while position < paths.len() && &paths[position] < path {
+                position += 1;
             }
-        } else if dst.parameters.windows(2).all(|pair| pair[0] < pair[1]) {
-            if src.parameters.len() == 1 {
-                let single = &src.parameters[0];
-                let last_index = dst.parameters.len() - 1;
-                match dst.parameters[last_index].cmp(single) {
-                    std::cmp::Ordering::Less => dst.parameters.push(single.clone()),
-                    std::cmp::Ordering::Equal => {}
-                    std::cmp::Ordering::Greater => match dst.parameters[0].cmp(single) {
-                        std::cmp::Ordering::Greater => dst.parameters.insert(0, single.clone()),
-                        std::cmp::Ordering::Equal => {}
-                        std::cmp::Ordering::Less => {
-                            if last_index == 1 {
-                                dst.parameters.insert(1, single.clone());
-                            } else if let Err(insert_index) =
-                                dst.parameters[1..last_index].binary_search(single)
-                            {
-                                dst.parameters.insert(1 + insert_index, single.clone());
-                            }
-                        }
-                    },
-                }
-            } else if dst.parameters[dst.parameters.len() - 1] < src.parameters[0]
-                && src.parameters.windows(2).all(|pair| pair[0] < pair[1])
-            {
-                dst.parameters.extend_from_slice(&src.parameters);
-            } else if !src
-                .parameters
-                .iter()
-                .all(|item| super::sorted_contains(&dst.parameters, item))
-            {
-                dst.parameters.extend_from_slice(&src.parameters);
-                if !dst.parameters.is_sorted() {
-                    dst.parameters.sort_unstable();
-                }
-                dst.parameters.dedup();
-            }
-        } else {
-            dst.parameters.extend_from_slice(&src.parameters);
-            if !dst.parameters.is_sorted() {
-                dst.parameters.sort_unstable();
-            }
-            dst.parameters.dedup();
-        }
-    } else if dst.parameters.len() > 1 && !dst.parameters.windows(2).all(|pair| pair[0] < pair[1]) {
-        if !dst.parameters.is_sorted() {
-            dst.parameters.sort_unstable();
-        }
-        dst.parameters.dedup();
+            position == 0 || !path_covers(&paths[position - 1], path)
+        });
+        super::union_sorted_rows(&mut destination.concrete, &paths, path_covers, || {
+            (0, Vec::new())
+        });
     }
+
+    let mut mappings = std::borrow::Cow::Borrowed(source.parameters.as_slice());
+    if !super::is_strictly_increasing(&mappings) {
+        super::sort_and_dedup(mappings.to_mut());
+    }
+    super::union_sorted_rows(
+        &mut destination.parameters,
+        &mappings,
+        WriteFrameBinderMapping::eq,
+        || WriteFrameBinderMapping::Invoked { binder: 0 },
+    );
 }
 
 fn extend_path<Field: Clone>(
