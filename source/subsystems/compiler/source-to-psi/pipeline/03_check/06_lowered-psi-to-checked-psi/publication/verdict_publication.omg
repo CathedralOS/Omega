@@ -306,8 +306,7 @@ machine zero_u64_buf_loop(
     terminates by clear_len - cursor_index
 {
     transition cursor_index >= clear_len {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[cursor_index] = 0u64;
             zero_u64_buf_loop(buf, clear_len, cursor_index + 1u64)
@@ -328,8 +327,7 @@ machine count_dom_children_loop(
     terminates by edge_count - edge_index
 {
     transition edge_index >= edge_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let parent_slot: u64 = parent_slots[edge_index];
             match parent_slot < block_count && parent_slot < 1000000u64 {
@@ -339,12 +337,10 @@ machine count_dom_children_loop(
                         true -> {
                             dom_child_offsets[next_slot] = dom_child_offsets[next_slot] +% 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 },
-                false -> {
-                }
+                false -> {}
             };
             count_dom_children_loop(parent_slots, edge_count, block_count, dom_child_offsets, edge_index + 1u64)
         }
@@ -390,8 +386,7 @@ machine scatter_dom_children_loop(
     terminates by edge_count - edge_index
 {
     transition edge_index >= edge_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let parent_slot: u64 = parent_slots[edge_index];
             match parent_slot < block_count && parent_slot < write_cursors.length {
@@ -402,12 +397,10 @@ machine scatter_dom_children_loop(
                             dom_child_blocks[write_index] = child_blocks[edge_index];
                             write_cursors[parent_slot] = write_index +% 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 },
-                false -> {
-                }
+                false -> {}
             };
             scatter_dom_children_loop(parent_slots, child_blocks, edge_count, block_count, write_cursors, dom_child_blocks, edge_index + 1u64)
         }
@@ -432,4 +425,443 @@ public machine build_dom_children_csr(
     let total_children: u64 = prefix_sum_dom_children_loop(block_count, dom_child_offsets, write_cursors, 0u64, 0u64);
     scatter_dom_children_loop(parent_slots, child_blocks, edge_count, block_count, write_cursors, dom_child_blocks, 0u64);
     total_children
+}
+
+machine seed_dead_scalar_worklist_step(
+    value_index: u64,
+    value_count: u64,
+    is_eliminable: @[bool],
+    use_counts: @[u32],
+    eliminated: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires value_count <= is_eliminable.length
+    requires value_count <= use_counts.length
+    requires value_count <= eliminated.length
+    requires value_index <= value_count
+    requires worklist_length <= worklist.length
+    terminates by value_count - value_index
+{
+    transition value_index == value_count {
+        true -> worklist_length,
+        false -> {
+            eliminated[value_index] = false;
+            match is_eliminable[value_index] && use_counts[value_index] == 0u32 && worklist_length < worklist.length && value_index <= 4294967295u64 {
+                true -> {
+                    worklist[worklist_length] = value_index as u32;
+                    seed_dead_scalar_worklist_step(value_index + 1u64, value_count, is_eliminable, use_counts, eliminated, worklist, worklist_length + 1u64)
+                },
+                false -> seed_dead_scalar_worklist_step(value_index + 1u64, value_count, is_eliminable, use_counts, eliminated, worklist, worklist_length)
+            }
+        }
+    }
+}
+
+machine decrement_dead_scalar_operand(
+    has_operand: bool,
+    operand_value: u64,
+    value_count: u64,
+    is_eliminable: @[bool],
+    use_counts: @mutable [u32],
+    eliminated: @[bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires value_count <= is_eliminable.length
+    requires value_count <= use_counts.length
+    requires value_count <= eliminated.length
+    requires worklist_length <= worklist.length
+{
+    match has_operand && operand_value < value_count && operand_value < use_counts.length && operand_value < is_eliminable.length && operand_value < eliminated.length {
+        false -> worklist_length,
+        true -> {
+            let current_count: u32 = use_counts[operand_value];
+            match current_count > 0u32 {
+                false -> worklist_length,
+                true -> {
+                    let next_count: u32 = current_count - 1u32;
+                    use_counts[operand_value] = next_count;
+                    match next_count == 0u32 && is_eliminable[operand_value] && !eliminated[operand_value] && worklist_length < worklist.length
+                            && operand_value <= 4294967295u64 {
+                        true -> {
+                            worklist[worklist_length] = operand_value as u32;
+                            worklist_length + 1u64
+                        },
+                        false -> worklist_length
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine dead_scalar_worklist_loop(
+    budget: u64,
+    worklist_length: u64,
+    eliminated_count: u64,
+    value_count: u64,
+    has_operand_a: @[bool],
+    operand_a: @[u32],
+    has_operand_b: @[bool],
+    operand_b: @[u32],
+    is_eliminable: @[bool],
+    use_counts: @mutable [u32],
+    eliminated: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires value_count <= 4096u64
+    requires value_count <= has_operand_a.length
+    requires value_count <= operand_a.length
+    requires value_count <= has_operand_b.length
+    requires value_count <= operand_b.length
+    requires value_count <= is_eliminable.length
+    requires value_count <= use_counts.length
+    requires value_count <= eliminated.length
+    requires worklist_length <= worklist.length
+    requires eliminated_count <= 4096u64
+    terminates by budget
+{
+    transition budget == 0u64 || worklist_length == 0u64 {
+        true -> eliminated_count,
+        false -> {
+            let remaining_length: u64 = worklist_length - 1u64;
+            let value_index: u64 = worklist[remaining_length] as u64;
+            match value_index < value_count && value_index < eliminated.length && !eliminated[value_index] {
+                false ->
+                    dead_scalar_worklist_loop(
+                        budget - 1u64,
+                        remaining_length,
+                        eliminated_count,
+                        value_count,
+                        has_operand_a,
+                        operand_a,
+                        has_operand_b,
+                        operand_b,
+                        is_eliminable,
+                        use_counts,
+                        eliminated,
+                        worklist
+                    ),
+                true -> {
+                    eliminated[value_index] = true;
+                    let after_a: u64 = decrement_dead_scalar_operand(
+                        has_operand_a[value_index],
+                        operand_a[value_index] as u64,
+                        value_count,
+                        is_eliminable,
+                        use_counts,
+                        eliminated,
+                        worklist,
+                        remaining_length
+                    );
+                    let after_b: u64 = match after_a <= worklist.length {
+                        true ->
+                            decrement_dead_scalar_operand(
+                                has_operand_b[value_index],
+                                operand_b[value_index] as u64,
+                                value_count,
+                                is_eliminable,
+                                use_counts,
+                                eliminated,
+                                worklist,
+                                after_a
+                            ),
+                        false -> remaining_length
+                    };
+                    let next_eliminated: u64 = match eliminated_count < 4096u64 {
+                        true -> eliminated_count + 1u64,
+                        false -> eliminated_count
+                    };
+                    match after_b <= worklist.length {
+                        true ->
+                            dead_scalar_worklist_loop(
+                                budget - 1u64,
+                                after_b,
+                                next_eliminated,
+                                value_count,
+                                has_operand_a,
+                                operand_a,
+                                has_operand_b,
+                                operand_b,
+                                is_eliminable,
+                                use_counts,
+                                eliminated,
+                                worklist
+                            ),
+                        false -> next_eliminated
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `optimization::eliminate_dead_pure_scalars`: eliminates unused pure
+// scalar chains in O(Ops) via a use-count worklist and returns the eliminated count.
+public machine eliminate_dead_pure_scalars_worklist(
+    value_count: u64,
+    has_operand_a: @[bool],
+    operand_a: @[u32],
+    has_operand_b: @[bool],
+    operand_b: @[u32],
+    is_eliminable: @[bool],
+    use_counts: @mutable [u32],
+    eliminated: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires value_count <= 4096u64
+    requires value_count <= has_operand_a.length
+    requires value_count <= operand_a.length
+    requires value_count <= has_operand_b.length
+    requires value_count <= operand_b.length
+    requires value_count <= is_eliminable.length
+    requires value_count <= use_counts.length
+    requires value_count <= eliminated.length
+    requires value_count <= worklist.length
+{
+    let initial_length: u64 = seed_dead_scalar_worklist_step(0u64, value_count, is_eliminable, use_counts, eliminated, worklist, 0u64);
+    match initial_length <= worklist.length {
+        true ->
+            dead_scalar_worklist_loop(
+                value_count + 1u64,
+                initial_length,
+                0u64,
+                value_count,
+                has_operand_a,
+                operand_a,
+                has_operand_b,
+                operand_b,
+                is_eliminable,
+                use_counts,
+                eliminated,
+                worklist
+            ),
+        false -> 0u64
+    }
+}
+
+machine join_uniform_arg_slots(
+    current_slot: UniformArgSlot,
+    incoming_slot: UniformArgSlot
+) -> UniformArgSlot {
+    match incoming_slot.state == UNIFORM_ARG_UNSEEN {
+        true -> current_slot,
+        false ->
+            match incoming_slot.state == UNIFORM_ARG_NON_UNIFORM {
+                true -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 },
+                false -> merge_uniform_arg_slot(current_slot, true, incoming_slot.value_id)
+            }
+    }
+}
+
+machine seed_loop_param_worklist_step(
+    param_index: u64,
+    param_count: u64,
+    param_slots: @[UniformArgSlot],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires param_count <= param_slots.length
+    requires param_count <= in_worklist.length
+    requires param_index <= param_count
+    requires worklist_length <= worklist.length
+    terminates by param_count - param_index
+{
+    transition param_index == param_count {
+        true -> worklist_length,
+        false ->
+            match param_slots[param_index].state != UNIFORM_ARG_UNSEEN && worklist_length < worklist.length && param_index <= 4294967295u64 {
+                true -> {
+                    in_worklist[param_index] = true;
+                    worklist[worklist_length] = param_index as u32;
+                    seed_loop_param_worklist_step(param_index + 1u64, param_count, param_slots, in_worklist, worklist, worklist_length + 1u64)
+                },
+                false -> {
+                    in_worklist[param_index] = false;
+                    seed_loop_param_worklist_step(param_index + 1u64, param_count, param_slots, in_worklist, worklist, worklist_length)
+                }
+            }
+    }
+}
+
+machine propagate_loop_param_deps_step(
+    dep_edge_index: u64,
+    dep_edge_end: u64,
+    param_count: u64,
+    source_slot: UniformArgSlot,
+    dep_targets: @[u32],
+    param_slots: @mutable [UniformArgSlot],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> u64
+    requires dep_edge_end <= dep_targets.length
+    requires dep_edge_index <= dep_edge_end
+    requires param_count <= param_slots.length
+    requires param_count <= in_worklist.length
+    requires worklist_length <= worklist.length
+    terminates by dep_edge_end - dep_edge_index
+{
+    transition dep_edge_index == dep_edge_end {
+        true -> worklist_length,
+        false -> {
+            let target_param: u64 = dep_targets[dep_edge_index] as u64;
+            match target_param < param_count && target_param < param_slots.length && target_param < in_worklist.length {
+                false ->
+                    propagate_loop_param_deps_step(
+                        dep_edge_index + 1u64,
+                        dep_edge_end,
+                        param_count,
+                        source_slot,
+                        dep_targets,
+                        param_slots,
+                        in_worklist,
+                        worklist,
+                        worklist_length
+                    ),
+                true -> {
+                    let current_slot: UniformArgSlot = param_slots[target_param];
+                    let next_slot: UniformArgSlot = join_uniform_arg_slots(current_slot, source_slot);
+                    match next_slot.state != current_slot.state || next_slot.value_id != current_slot.value_id {
+                        false ->
+                            propagate_loop_param_deps_step(
+                                dep_edge_index + 1u64,
+                                dep_edge_end,
+                                param_count,
+                                source_slot,
+                                dep_targets,
+                                param_slots,
+                                in_worklist,
+                                worklist,
+                                worklist_length
+                            ),
+                        true -> {
+                            param_slots[target_param] = next_slot;
+                            match !in_worklist[target_param] && worklist_length < worklist.length && target_param <= 4294967295u64 {
+                                true -> {
+                                    in_worklist[target_param] = true;
+                                    worklist[worklist_length] = target_param as u32;
+                                    propagate_loop_param_deps_step(
+                                        dep_edge_index + 1u64,
+                                        dep_edge_end,
+                                        param_count,
+                                        source_slot,
+                                        dep_targets,
+                                        param_slots,
+                                        in_worklist,
+                                        worklist,
+                                        worklist_length + 1u64
+                                    )
+                                },
+                                false ->
+                                    propagate_loop_param_deps_step(
+                                        dep_edge_index + 1u64,
+                                        dep_edge_end,
+                                        param_count,
+                                        source_slot,
+                                        dep_targets,
+                                        param_slots,
+                                        in_worklist,
+                                        worklist,
+                                        worklist_length
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine loop_param_sources_worklist_loop(
+    budget: u64,
+    worklist_length: u64,
+    param_count: u64,
+    dep_offsets: @[u32],
+    dep_targets: @[u32],
+    param_slots: @mutable [UniformArgSlot],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires param_count <= 4096u64
+    requires param_count + 1u64 <= dep_offsets.length
+    requires param_count <= param_slots.length
+    requires param_count <= in_worklist.length
+    requires worklist_length <= worklist.length
+    terminates by budget
+{
+    transition budget == 0u64 || worklist_length == 0u64 {
+        true -> worklist_length,
+        false -> {
+            let remaining_length: u64 = worklist_length - 1u64;
+            let source_param: u64 = worklist[remaining_length] as u64;
+            match source_param < param_count && source_param + 1u64 < dep_offsets.length {
+                false ->
+                    loop_param_sources_worklist_loop(budget - 1u64, remaining_length, param_count, dep_offsets, dep_targets, param_slots, in_worklist, worklist),
+                true -> {
+                    in_worklist[source_param] = false;
+                    let source_slot: UniformArgSlot = param_slots[source_param];
+                    let dep_start: u64 = dep_offsets[source_param] as u64;
+                    let dep_end: u64 = dep_offsets[source_param + 1u64] as u64;
+                    let next_length: u64 = match dep_start <= dep_end && dep_end <= dep_targets.length {
+                        true ->
+                            propagate_loop_param_deps_step(
+                                dep_start,
+                                dep_end,
+                                param_count,
+                                source_slot,
+                                dep_targets,
+                                param_slots,
+                                in_worklist,
+                                worklist,
+                                remaining_length
+                            ),
+                        false -> remaining_length
+                    };
+                    match next_length <= worklist.length {
+                        true ->
+                            loop_param_sources_worklist_loop(
+                                budget - 1u64,
+                                next_length,
+                                param_count,
+                                dep_offsets,
+                                dep_targets,
+                                param_slots,
+                                in_worklist,
+                                worklist
+                            ),
+                        false -> remaining_length
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `optimization::solve_loop_param_sources_worklist`: resolves
+// loop-invariant block parameter sources in O(P + E) worklist pops (each
+// parameter moves at most twice: Unseen -> Single -> NonUniform).
+public machine solve_loop_param_sources_worklist(
+    param_count: u64,
+    dep_offsets: @[u32],
+    dep_targets: @[u32],
+    param_slots: @mutable [UniformArgSlot],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires param_count <= 4096u64
+    requires param_count + 1u64 <= dep_offsets.length
+    requires param_count <= param_slots.length
+    requires param_count <= in_worklist.length
+    requires param_count <= worklist.length
+{
+    let initial_length: u64 = seed_loop_param_worklist_step(0u64, param_count, param_slots, in_worklist, worklist, 0u64);
+    let budget: u64 = (param_count * 2u64) + 1u64;
+    match initial_length <= worklist.length {
+        true -> loop_param_sources_worklist_loop(budget, initial_length, param_count, dep_offsets, dep_targets, param_slots, in_worklist, worklist),
+        false -> 0u64
+    }
 }
