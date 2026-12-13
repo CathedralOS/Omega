@@ -151,18 +151,19 @@ pub(super) fn extend_symbol_table(
         )])[0];
         program.wire_schemas[index].symbol = symbol;
     }
-    for declaration in const_declarations {
-        let symbol = extension.insert_top_level([(
-            SymbolKind::Const,
-            SymbolNameRef::OwnedSource {
-                value: declaration.semantic_name.as_str(),
-                source_span: declaration.source_span,
-            },
-        )])[0];
-        program
-            .const_declarations
-            .get_mut(declaration.declaration)
-            .symbol = symbol;
+    if !const_declarations.is_empty() {
+        program.const_declarations.update_handles(|arena| {
+            for declaration in const_declarations {
+                let symbol = extension.insert_top_level([(
+                    SymbolKind::Const,
+                    SymbolNameRef::OwnedSource {
+                        value: declaration.semantic_name.as_str(),
+                        source_span: declaration.source_span,
+                    },
+                )])[0];
+                arena.get_mut(declaration.declaration).symbol = symbol;
+            }
+        });
     }
 
     program.symbols = extension.finish();
@@ -327,11 +328,13 @@ pub(super) fn build_symbol_table(
     program.wire_schemas.for_each_mut(|schema| {
         schema.symbol = root_children.next().unwrap_or_default();
     });
-    for declaration in const_declarations {
-        program
-            .const_declarations
-            .get_mut(declaration.declaration)
-            .symbol = root_children.next().unwrap_or_default();
+    if !const_declarations.is_empty() {
+        program.const_declarations.update_handles(|arena| {
+            for declaration in const_declarations {
+                arena.get_mut(declaration.declaration).symbol =
+                    root_children.next().unwrap_or_default();
+            }
+        });
     }
 
     builder.finish()

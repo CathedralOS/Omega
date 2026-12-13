@@ -201,10 +201,7 @@ impl SymbolResolvedTrees {
     }
 
     pub fn const_declaration(&self, symbol: symbols::SymbolHandle) -> Option<&ConstDeclaration> {
-        self.roots
-            .const_declarations
-            .iter()
-            .find(|declaration| declaration.symbol == symbol)
+        self.roots.const_declarations.by_symbol(symbol)
     }
 
     pub fn const_declaration_at_source_span(&self, span: SourceSpan) -> Option<&ConstDeclaration> {
