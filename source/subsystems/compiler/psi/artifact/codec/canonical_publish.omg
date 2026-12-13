@@ -24,6 +24,7 @@ use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use envelope.omg;
+use scalar_inspection.omg as inspection;
 
 public const CANONICAL_MAX_MACHINES: u64 = 128u64;
 public const CANONICAL_MAX_PARAMS: u64 = 1024u64;
@@ -821,6 +822,18 @@ machine encode_semantic_module(
                             true -> |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], w8.next_pos, @input.machines[machine_index].package_key[..]),
                             _ -> w8
                         };
+                        let spec: PublishedMachineSpec = input.machines[machine_index];
+                        let body: |scalar|::ScalarBodyResult = |scalar|::ScalarBodyResult {
+                            first_block: spec.first_block,
+                            block_count: spec.block_count,
+                            entry_block: spec.entry_block,
+                            ..
+                        };
+                        let flow: |inspection|::ControlFlow = |inspection|::classify_blocks(@input.blocks, @body);
+                        let local_terminates: u8 = match flow.valid && !flow.cyclic {
+                            true -> 1u8,
+                            _ -> 0u8
+                        };
                         let eval_tail: [u8; 20] = [
                             0u8,
                             0u8,
@@ -828,7 +841,7 @@ machine encode_semantic_module(
                             0u8,
                             0u8,
                             0u8,
-                            1u8,
+                            local_terminates,
                             0u8,
                             0u8,
                             0u8,
@@ -948,7 +961,7 @@ machine encode_semantic_module(
             _ -> w12
         };
         let w14: |codec_bytes|::WriteResult = match w13.ok {
-            true -> write_envelopes(@mutable scratch.semantic_bytes[..], w13.next_pos, input.machine_count, 0u64),
+            true -> write_envelopes(@mutable scratch.semantic_bytes[..], w13.next_pos, @input.machines[0..input.machine_count], 0u64),
             _ -> w13
         };
         let w15: |codec_bytes|::WriteResult = match w14.ok {
@@ -1190,13 +1203,13 @@ machine encode_semantic_module(
     machine write_envelopes(
         out: @mutable [u8],
         offset: u64,
-        count: u64,
+        machines: @[PublishedMachineSpec],
         row_index: u64
     ) -> |codec_bytes|::WriteResult
-        requires row_index <= count
-        terminates by count - row_index
+        requires row_index <= machines.length
+        terminates by machines.length - row_index
     {
-        transition row_index == count {
+        transition row_index == machines.length {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
                 let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, 1u8);
@@ -1204,29 +1217,21 @@ machine encode_semantic_module(
                     true -> |codec_bytes|::write_u64(out, w0.next_pos, row_index + 1u64),
                     _ -> w0
                 };
-                let tail: [u8; 15] = [
-                    0u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    1u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    0u8
-                ];
+                // Only Terminates carries a count of progress premises.
+                mutable tail: [u8; 15];
+                let length: u64 = match machines[row_index].promises.termination {
+                    true -> {
+                        tail[10] = 1u8;
+                        15
+                    },
+                    _ -> 11
+                };
                 let w2: |codec_bytes|::WriteResult = match w1.ok {
-                    true -> |codec_bytes|::write_bytes(out, w1.next_pos, @tail[..]),
+                    true -> |codec_bytes|::write_bytes(out, w1.next_pos, @tail[0..length]),
                     _ -> w1
                 };
                 transition w2.ok {
-                    true -> write_envelopes(out, w2.next_pos, count, row_index + 1u64),
+                    true -> write_envelopes(out, w2.next_pos, machines, row_index + 1u64),
                     _ -> w2
                 }
             }

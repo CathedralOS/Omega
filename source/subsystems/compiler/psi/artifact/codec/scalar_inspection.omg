@@ -308,12 +308,21 @@ machine checked_body(
         blocks
     );
     let result: u64 = decl.result_type as u64;
-    let flow: ControlFlow = classify_blocks(blocks, @body);
-    body.ok = body.ok && flow.valid && (!flow.cyclic || !body.termination_guaranteed)
+    body.ok = body.ok && valid_termination(blocks, @body, decl)
         && body.parameter_count == decl.parameter_count && body.parameter_count <= parameters.length
         && body.operation_count <= operations.length && result < scalar_types.length && |scalar|::same_type(scalar_types[result], body.result.scalar_type)
         && matching_parameters(@types[..], scalar_types, parameters, body.parameter_count, 0);
     body
+}
+
+machine valid_termination(
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    decl: |scope|::ScalarDeclarationLayout
+) -> bool {
+    let flow: ControlFlow = classify_blocks(table, body);
+    flow.valid && decl.local_terminates == !flow.cyclic && (!body.termination_guaranteed || decl.envelope_terminates)
+        && (!decl.envelope_terminates || !flow.cyclic)
 }
 
 // Check published declaration owners against the complete catalog, even
