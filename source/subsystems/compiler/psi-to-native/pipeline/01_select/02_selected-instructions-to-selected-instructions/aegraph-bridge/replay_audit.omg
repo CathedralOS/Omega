@@ -1,0 +1,1959 @@
+// AEGraph byte-site replay output-operand & call-origin audit.
+//
+// 1:1 port of the structured reconciliation core from:
+//   - `aegraph/byte_site_replay/outputs.rs` (`Totals::compare`, multi-target
+//     output-stage vs last-prior-visit scalar observation reconciliation)
+//   - `aegraph/byte_site_replay/origins.rs` (`sort_unique` lexicographic inline-path
+//     prefix-overlap rejection, `Contract::check_source` inline-hop chain replay,
+//     and visit-to-output contract traversal/ordinal/payload reconciliation).
+
+public const REPLAY_MAX_ITEMS: u64 = 64u64;
+
+public const SCALAR_ORIGIN_MATCHING: u8 = 0u8;
+public const SCALAR_ORIGIN_DIFFERENT: u8 = 1u8;
+public const SCALAR_ORIGIN_TRANSPORT: u8 = 2u8;
+public const SCALAR_ORIGIN_SCRATCH: u8 = 3u8;
+
+public const AUDIT_STATUS_OK: u8 = 0u8;
+public const AUDIT_STATUS_CAPACITY_EXCEEDED: u8 = 1u8;
+public const AUDIT_STATUS_STAGE_COUNT_MISMATCH: u8 = 2u8;
+public const AUDIT_STATUS_STAGE_SERIAL_MISMATCH: u8 = 3u8;
+public const AUDIT_STATUS_SCALAR_COUNT_MISMATCH: u8 = 4u8;
+public const AUDIT_STATUS_LITERAL_WORD_MISMATCH: u8 = 5u8;
+public const AUDIT_STATUS_EXTRA_OBSERVATIONS: u8 = 6u8;
+public const AUDIT_STATUS_PRE_INLINED_INPUT: u8 = 7u8;
+public const AUDIT_STATUS_OVERLAPPING_PATH: u8 = 8u8;
+public const AUDIT_STATUS_MISSING_SOURCE_CONTRACT: u8 = 9u8;
+public const AUDIT_STATUS_WRONG_INLINE_CALLEE: u8 = 10u8;
+public const AUDIT_STATUS_PAYLOAD_MISMATCH: u8 = 11u8;
+public const AUDIT_STATUS_FINAL_CALL_COUNT_MISMATCH: u8 = 12u8;
+public const AUDIT_STATUS_FINAL_PATH_MISMATCH: u8 = 13u8;
+public const AUDIT_STATUS_CALL_ORDER_MISMATCH: u8 = 14u8;
+public const AUDIT_STATUS_CONTRACT_ORDINAL_MISMATCH: u8 = 15u8;
+public const AUDIT_STATUS_ORPHAN_VISIT_CONTRACT: u8 = 16u8;
+public const AUDIT_STATUS_UNVISITED_OUTPUT_CONTRACT: u8 = 17u8;
+public const AUDIT_STATUS_INVALID_SPAN: u8 = 18u8;
+
+public const SITE_KIND_OPERATION: u8 = 0u8;
+public const SITE_KIND_INSTALLATION_VALIDATE: u8 = 1u8;
+public const SITE_KIND_INSTALLATION_WORK: u8 = 2u8;
+public const SITE_KIND_INVOKE_NO_NORMAL: u8 = 3u8;
+public const SITE_KIND_CLEANUP_ACTION: u8 = 4u8;
+public const SITE_KIND_EXTERNAL_COMPLETION: u8 = 5u8;
+
+public const TARGET_KIND_MACHINE: u8 = 0u8;
+public const TARGET_KIND_CALLABLE: u8 = 1u8;
+
+public data ScalarObservation [copy] {
+    origin_kind: u8;
+    has_literal: bool;
+    literal_word: u64;
+    crossed_block: bool;
+}
+
+public data FinalAuditTotals [copy] {
+    checked: u64;
+    literals: u64;
+    crossing_at_visit: u64;
+    local_to_crossing: u64;
+    missing: u64;
+    changed: u64;
+    transports: u64;
+    scratch: u64;
+    shared: u64;
+    word_mismatch: bool;
+}
+
+public data StagePlanRecord [copy] {
+    serial: u64;
+    owner: u64;
+    target_index: u64;
+    function_count: u64;
+}
+
+public data FunctionObservationRecord [copy] {
+    serial: u64;
+    machine_id: u64;
+    target_index: u64;
+    values_start: u64;
+    values_len: u64;
+}
+
+public data FinalAuditResult [copy] {
+    status: u8;
+    checked_functions: u64;
+    totals: FinalAuditTotals;
+}
+
+public data InlineHop [copy] {
+    callee_machine: u64;
+    operation_id: u64;
+}
+
+public data ContractRecord [copy] {
+    serial: u64;
+    machine_id: u64;
+    instruction_id: u32;
+    contract_ordinal: u64;
+    traversal_position: u64;
+    root_site_kind: u8;
+    root_owner_id: u64;
+    root_extra: u32;
+    path_start: u64;
+    path_len: u64;
+    target_kind: u8;
+    target_id: u64;
+    payload_hash_lo: u64;
+    payload_hash_hi: u64;
+}
+
+public data VisitPassRecord [copy] {
+    target_index: u64;
+    serial: u64;
+    machine_id: u64;
+}
+
+public data OriginAuditResult [copy] {
+    status: u8;
+    visited_count: u64;
+    nested_count: u64;
+    hop_count: u64;
+    published_count: u64;
+}
+
+public data ReplayAuditWorkspace {
+    stage_order: [u64; 64];
+    output_order: [u64; 64];
+    visit_order: [u64; 64];
+    input_contract_order: [u64; 64];
+    visit_contract_order: [u64; 64];
+    output_contract_order: [u64; 64];
+    pass_order: [u64; 64];
+}
+
+machine index_in_bounds(
+    start: u64,
+    offset: u64,
+    limit: u64
+) -> u64
+    ensures result <= limit
+{
+    match start <= limit {
+        true -> {
+            let remaining: u64 = limit - start;
+            match offset < remaining {
+                true -> start + offset,
+                _ -> limit
+            }
+        },
+        _ -> limit
+    }
+}
+
+machine span_in_bounds(
+    start: u64,
+    span_len: u64,
+    limit: u64
+) -> bool {
+    match start <= limit {
+        true -> span_len <= limit - start,
+        _ -> false
+    }
+}
+
+public machine empty_final_totals(
+) -> FinalAuditTotals {
+    FinalAuditTotals {
+        checked: 0u64,
+        literals: 0u64,
+        crossing_at_visit: 0u64,
+        local_to_crossing: 0u64,
+        missing: 0u64,
+        changed: 0u64,
+        transports: 0u64,
+        scratch: 0u64,
+        shared: 0u64,
+        word_mismatch: false
+    }
+}
+
+// 1:1 port of `outputs.rs::Totals::compare`.
+public machine compare_scalar_observation(
+    totals: @mutable FinalAuditTotals,
+    original: ScalarObservation,
+    retained: ScalarObservation
+) {
+    match totals.checked < 18446744073709551615u64 {
+        true -> {
+            totals.checked = totals.checked + 1u64;
+        },
+        _ -> {}
+    };
+    let origin_changed: bool = retained.origin_kind != SCALAR_ORIGIN_MATCHING;
+    match origin_changed && totals.changed < 18446744073709551615u64 {
+        true -> {
+            totals.changed = totals.changed + 1u64;
+        },
+        _ -> {}
+    };
+    match retained.origin_kind == SCALAR_ORIGIN_TRANSPORT && totals.transports < 18446744073709551615u64 {
+        true -> {
+            totals.transports = totals.transports + 1u64;
+        },
+        _ -> {}
+    };
+    match retained.origin_kind == SCALAR_ORIGIN_SCRATCH && totals.scratch < 18446744073709551615u64 {
+        true -> {
+            totals.scratch = totals.scratch + 1u64;
+        },
+        _ -> {}
+    };
+    match original.has_literal {
+        false -> {},
+        true ->
+            match retained.has_literal {
+                false ->
+                    match totals.missing < 18446744073709551615u64 {
+                        true -> {
+                            totals.missing = totals.missing + 1u64;
+                        },
+                        _ -> {}
+                    },
+                true ->
+                    match original.literal_word != retained.literal_word {
+                        true -> {
+                            totals.word_mismatch = true;
+                        },
+                        false -> {
+                            match totals.literals < 18446744073709551615u64 {
+                                true -> {
+                                    totals.literals = totals.literals + 1u64;
+                                },
+                                _ -> {}
+                            };
+                            match original.crossed_block && totals.crossing_at_visit < 18446744073709551615u64 {
+                                true -> {
+                                    totals.crossing_at_visit = totals.crossing_at_visit + 1u64;
+                                },
+                                _ -> {}
+                            };
+                            match !original.crossed_block && retained.crossed_block && totals.local_to_crossing < 18446744073709551615u64 {
+                                true -> {
+                                    totals.local_to_crossing = totals.local_to_crossing + 1u64;
+                                },
+                                _ -> {}
+                            };
+                            match origin_changed && totals.shared < 18446744073709551615u64 {
+                                true -> {
+                                    totals.shared = totals.shared + 1u64;
+                                },
+                                _ -> {}
+                            };
+                        }
+                    }
+            }
+    };
+}
+
+// ---------- Output-stage reconciliation (`outputs.rs::Audit::finish`) ----------
+
+machine fill_identity_order(
+    order: @mutable [u64],
+    item_count: u64,
+    slot_index: u64
+)
+    requires slot_index <= item_count
+    terminates by item_count - slot_index
+{
+    transition slot_index < item_count && slot_index < order.length {
+        true -> {
+            order[slot_index] = slot_index;
+            fill_identity_order(order, item_count, slot_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine collect_output_stages_loop(
+    plans: @[StagePlanRecord],
+    plan_index: u64,
+    stage_order: @mutable [u64],
+    stage_count: @mutable u64
+)
+    requires plan_index <= plans.length
+    terminates by plans.length - plan_index
+{
+    transition plan_index < plans.length {
+        true -> {
+            let stage: StagePlanRecord = plans[plan_index];
+            match stage.owner != stage.serial {
+                true -> {
+                    let write_index: u64 = $stage_count;
+                    match write_index < stage_order.length {
+                        true -> {
+                            stage_order[write_index] = plan_index;
+                            $stage_count = write_index + 1u64;
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            collect_output_stages_loop(plans, plan_index + 1u64, stage_order, stage_count)
+        },
+        _ -> {}
+    }
+}
+
+machine stage_less_than(
+    plans: @[StagePlanRecord],
+    left_index: u64,
+    right_index: u64
+) -> bool {
+    match left_index < plans.length && right_index < plans.length {
+        true -> plans[left_index].serial < plans[right_index].serial,
+        _ -> false
+    }
+}
+
+machine insert_stage_order_step(
+    plans: @[StagePlanRecord],
+    stage_order: @mutable [u64],
+    key_index: u64,
+    pos: u64
+)
+    terminates by pos
+{
+    transition pos > 0u64 && pos < stage_order.length {
+        true -> {
+            let prev_index: u64 = stage_order[pos - 1u64];
+            transition stage_less_than(plans, key_index, prev_index) {
+                true -> {
+                    stage_order[pos] = prev_index;
+                    insert_stage_order_step(plans, stage_order, key_index, pos - 1u64)
+                },
+                _ -> {
+                    stage_order[pos] = key_index;
+                }
+            }
+        },
+        _ -> {
+            match pos < stage_order.length {
+                true -> {
+                    stage_order[pos] = key_index;
+                },
+                _ -> {}
+            };
+        }
+    }
+}
+
+machine sort_stage_order_loop(
+    plans: @[StagePlanRecord],
+    stage_order: @mutable [u64],
+    stage_count: u64,
+    slot_index: u64
+)
+    requires slot_index <= stage_count
+    terminates by stage_count - slot_index
+{
+    transition slot_index < stage_count && slot_index < stage_order.length {
+        true -> {
+            let key_index: u64 = stage_order[slot_index];
+            insert_stage_order_step(plans, stage_order, key_index, slot_index);
+            sort_stage_order_loop(plans, stage_order, stage_count, slot_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine output_obs_less_than(
+    outputs: @[FunctionObservationRecord],
+    left_index: u64,
+    right_index: u64
+) -> bool {
+    match left_index < outputs.length && right_index < outputs.length {
+        true -> {
+            let left: FunctionObservationRecord = outputs[left_index];
+            let right: FunctionObservationRecord = outputs[right_index];
+            match left.serial != right.serial {
+                true -> left.serial < right.serial,
+                false -> left.machine_id < right.machine_id
+            }
+        },
+        _ -> false
+    }
+}
+
+machine insert_output_order_step(
+    outputs: @[FunctionObservationRecord],
+    output_order: @mutable [u64],
+    key_index: u64,
+    pos: u64
+)
+    terminates by pos
+{
+    transition pos > 0u64 && pos < output_order.length {
+        true -> {
+            let prev_index: u64 = output_order[pos - 1u64];
+            transition output_obs_less_than(outputs, key_index, prev_index) {
+                true -> {
+                    output_order[pos] = prev_index;
+                    insert_output_order_step(outputs, output_order, key_index, pos - 1u64)
+                },
+                _ -> {
+                    output_order[pos] = key_index;
+                }
+            }
+        },
+        _ -> {
+            match pos < output_order.length {
+                true -> {
+                    output_order[pos] = key_index;
+                },
+                _ -> {}
+            };
+        }
+    }
+}
+
+machine sort_output_order_loop(
+    outputs: @[FunctionObservationRecord],
+    output_order: @mutable [u64],
+    output_count: u64,
+    slot_index: u64
+)
+    requires slot_index <= output_count
+    terminates by output_count - slot_index
+{
+    transition slot_index < output_count && slot_index < output_order.length {
+        true -> {
+            let key_index: u64 = output_order[slot_index];
+            insert_output_order_step(outputs, output_order, key_index, slot_index);
+            sort_output_order_loop(outputs, output_order, output_count, slot_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine collect_stage_visits_loop(
+    visits: @[FunctionObservationRecord],
+    visit_index: u64,
+    stage: StagePlanRecord,
+    visit_order: @mutable [u64],
+    visit_count: @mutable u64
+)
+    requires visit_index <= visits.length
+    terminates by visits.length - visit_index
+{
+    transition visit_index < visits.length {
+        true -> {
+            let visit: FunctionObservationRecord = visits[visit_index];
+            match visit.target_index == stage.target_index && stage.owner < visit.serial && visit.serial < stage.serial {
+                true -> {
+                    let write_index: u64 = $visit_count;
+                    match write_index < visit_order.length {
+                        true -> {
+                            visit_order[write_index] = visit_index;
+                            $visit_count = write_index + 1u64;
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            collect_stage_visits_loop(visits, visit_index + 1u64, stage, visit_order, visit_count)
+        },
+        _ -> {}
+    }
+}
+
+machine find_latest_prior_visit_loop(
+    visits: @[FunctionObservationRecord],
+    visit_order: @[u64],
+    visit_count: u64,
+    machine_id: u64,
+    slot_index: u64,
+    best_found: bool,
+    best_serial: u64,
+    best_visit_index: u64
+) -> u64
+    requires slot_index <= visit_count
+    terminates by visit_count - slot_index
+{
+    match slot_index < visit_count && slot_index < visit_order.length {
+        false ->
+            match best_found {
+                true -> best_visit_index,
+                false -> visits.length
+            },
+        true -> {
+            let candidate_index: u64 = visit_order[slot_index];
+            match candidate_index < visits.length {
+                true -> {
+                    let candidate: FunctionObservationRecord = visits[candidate_index];
+                    match candidate.machine_id == machine_id && (!best_found || candidate.serial >= best_serial) {
+                        true ->
+                            find_latest_prior_visit_loop(
+                                visits,
+                                visit_order,
+                                visit_count,
+                                machine_id,
+                                slot_index + 1u64,
+                                true,
+                                candidate.serial,
+                                candidate_index
+                            ),
+                        false ->
+                            find_latest_prior_visit_loop(
+                                visits,
+                                visit_order,
+                                visit_count,
+                                machine_id,
+                                slot_index + 1u64,
+                                best_found,
+                                best_serial,
+                                best_visit_index
+                            )
+                    }
+                },
+                false ->
+                    find_latest_prior_visit_loop(visits, visit_order, visit_count, machine_id, slot_index + 1u64, best_found, best_serial, best_visit_index)
+            }
+        }
+    }
+}
+
+machine compare_observation_slots_loop(
+    visit_values: @[ScalarObservation],
+    output_values: @[ScalarObservation],
+    before_start: u64,
+    after_start: u64,
+    slot_count: u64,
+    slot_index: u64,
+    totals: @mutable FinalAuditTotals
+)
+    requires slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index < slot_count && !totals.word_mismatch {
+        true -> {
+            let before_pos: u64 = index_in_bounds(before_start, slot_index, visit_values.length);
+            let after_pos: u64 = index_in_bounds(after_start, slot_index, output_values.length);
+            transition before_pos < visit_values.length && after_pos < output_values.length {
+                true -> {
+                    compare_scalar_observation(totals, visit_values[before_pos], output_values[after_pos]);
+                    compare_observation_slots_loop(visit_values, output_values, before_start, after_start, slot_count, slot_index + 1u64, totals)
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine check_stage_output_rows_loop(
+    stage: StagePlanRecord,
+    outputs: @[FunctionObservationRecord],
+    output_order: @[u64],
+    visits: @[FunctionObservationRecord],
+    visit_order: @[u64],
+    visit_count: u64,
+    visit_values: @[ScalarObservation],
+    output_values: @[ScalarObservation],
+    group_start: u64,
+    offset: u64,
+    totals: @mutable FinalAuditTotals,
+    checked_functions: @mutable u64
+) -> u8
+    requires offset <= stage.function_count
+    terminates by stage.function_count - offset
+{
+    match offset < stage.function_count {
+        false -> AUDIT_STATUS_OK,
+        true -> {
+            let order_pos: u64 = index_in_bounds(group_start, offset, output_order.length);
+            match order_pos < output_order.length {
+                false -> AUDIT_STATUS_STAGE_COUNT_MISMATCH,
+                true -> {
+                    let row_index: u64 = output_order[order_pos];
+                    match row_index < outputs.length {
+                        false -> AUDIT_STATUS_STAGE_COUNT_MISMATCH,
+                        true -> {
+                            let row: FunctionObservationRecord = outputs[row_index];
+                            match row.serial != stage.serial {
+                                true -> AUDIT_STATUS_STAGE_SERIAL_MISMATCH,
+                                false ->
+                                    match span_in_bounds(row.values_start, row.values_len, output_values.length) {
+                                        false -> AUDIT_STATUS_INVALID_SPAN,
+                                        true -> {
+                                            let prior_index: u64 = find_latest_prior_visit_loop(
+                                                visits,
+                                                visit_order,
+                                                visit_count,
+                                                row.machine_id,
+                                                0u64,
+                                                false,
+                                                0u64,
+                                                visits.length
+                                            );
+                                            let before_start: u64 = match prior_index < visits.length {
+                                                true -> visits[prior_index].values_start,
+                                                false -> 0u64
+                                            };
+                                            let before_len: u64 = match prior_index < visits.length {
+                                                true -> visits[prior_index].values_len,
+                                                false -> 0u64
+                                            };
+                                            match prior_index < visits.length && !span_in_bounds(before_start, before_len, visit_values.length) {
+                                                true -> AUDIT_STATUS_INVALID_SPAN,
+                                                false ->
+                                                    match before_len != row.values_len {
+                                                        true -> AUDIT_STATUS_SCALAR_COUNT_MISMATCH,
+                                                        false -> {
+                                                            compare_observation_slots_loop(
+                                                                visit_values,
+                                                                output_values,
+                                                                before_start,
+                                                                row.values_start,
+                                                                row.values_len,
+                                                                0u64,
+                                                                totals
+                                                            );
+                                                            match totals.word_mismatch {
+                                                                true -> AUDIT_STATUS_LITERAL_WORD_MISMATCH,
+                                                                false -> {
+                                                                    let done_count: u64 = $checked_functions;
+                                                                    match done_count < 18446744073709551615u64 {
+                                                                        true -> {
+                                                                            $checked_functions = done_count + 1u64;
+                                                                        },
+                                                                        _ -> {}
+                                                                    };
+                                                                    check_stage_output_rows_loop(
+                                                                        stage,
+                                                                        outputs,
+                                                                        output_order,
+                                                                        visits,
+                                                                        visit_order,
+                                                                        visit_count,
+                                                                        visit_values,
+                                                                        output_values,
+                                                                        group_start,
+                                                                        offset + 1u64,
+                                                                        totals,
+                                                                        checked_functions
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reconcile_stages_loop(
+    plans: @[StagePlanRecord],
+    stage_count: u64,
+    stage_slot: u64,
+    outputs: @[FunctionObservationRecord],
+    visits: @[FunctionObservationRecord],
+    visit_values: @[ScalarObservation],
+    output_values: @[ScalarObservation],
+    output_cursor: @mutable u64,
+    totals: @mutable FinalAuditTotals,
+    checked_functions: @mutable u64,
+    ws: @mutable ReplayAuditWorkspace
+) -> u8
+    requires stage_slot <= stage_count
+    terminates by stage_count - stage_slot
+{
+    match stage_slot < stage_count && stage_slot < ws.stage_order.length {
+        false -> AUDIT_STATUS_OK,
+        true -> {
+            let plan_index: u64 = ws.stage_order[stage_slot];
+            match plan_index < plans.length {
+                false -> AUDIT_STATUS_STAGE_COUNT_MISMATCH,
+                true -> {
+                    let stage: StagePlanRecord = plans[plan_index];
+                    let cursor: u64 = $output_cursor;
+                    match cursor <= outputs.length && stage.function_count <= outputs.length - cursor {
+                        false -> AUDIT_STATUS_STAGE_COUNT_MISMATCH,
+                        true -> {
+                            mutable visit_count: u64 = 0u64;
+                            collect_stage_visits_loop(visits, 0u64, stage, @mutable ws.visit_order[..], @mutable visit_count);
+                            let stage_status: u8 = check_stage_output_rows_loop(
+                                stage,
+                                outputs,
+                                @ws.output_order[..],
+                                visits,
+                                @ws.visit_order[..],
+                                visit_count,
+                                visit_values,
+                                output_values,
+                                cursor,
+                                0u64,
+                                totals,
+                                checked_functions
+                            );
+                            match stage_status != AUDIT_STATUS_OK {
+                                true -> stage_status,
+                                false -> {
+                                    $output_cursor = cursor + stage.function_count;
+                                    reconcile_stages_loop(
+                                        plans,
+                                        stage_count,
+                                        stage_slot + 1u64,
+                                        outputs,
+                                        visits,
+                                        visit_values,
+                                        output_values,
+                                        output_cursor,
+                                        totals,
+                                        checked_functions,
+                                        ws
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `outputs.rs::Audit::finish`.
+public machine reconcile_final_outputs(
+    plans: @[StagePlanRecord],
+    visits: @[FunctionObservationRecord],
+    visit_values: @[ScalarObservation],
+    outputs: @[FunctionObservationRecord],
+    output_values: @[ScalarObservation],
+    ws: @mutable ReplayAuditWorkspace
+) -> FinalAuditResult {
+    mutable totals: FinalAuditTotals = empty_final_totals();
+    match plans.length > REPLAY_MAX_ITEMS || visits.length > REPLAY_MAX_ITEMS || outputs.length > REPLAY_MAX_ITEMS {
+        true -> FinalAuditResult {
+                status: AUDIT_STATUS_CAPACITY_EXCEEDED,
+                checked_functions: 0u64,
+                totals: totals
+            },
+        false -> {
+            fill_identity_order(@mutable ws.output_order[..], outputs.length, 0u64);
+            match outputs.length > 1u64 {
+                true -> {
+                    sort_output_order_loop(outputs, @mutable ws.output_order[..], outputs.length, 1u64);
+                },
+                _ -> {}
+            };
+            mutable stage_count: u64 = 0u64;
+            collect_output_stages_loop(plans, 0u64, @mutable ws.stage_order[..], @mutable stage_count);
+            match stage_count > 1u64 {
+                true -> {
+                    sort_stage_order_loop(plans, @mutable ws.stage_order[..], stage_count, 1u64);
+                },
+                _ -> {}
+            };
+            mutable output_cursor: u64 = 0u64;
+            mutable checked_functions: u64 = 0u64;
+            let status: u8 = reconcile_stages_loop(
+                plans,
+                stage_count,
+                0u64,
+                outputs,
+                visits,
+                visit_values,
+                output_values,
+                @mutable output_cursor,
+                @mutable totals,
+                @mutable checked_functions,
+                ws
+            );
+            let final_status: u8 = match status != AUDIT_STATUS_OK {
+                true -> status,
+                false ->
+                    match output_cursor != outputs.length {
+                        true -> AUDIT_STATUS_EXTRA_OBSERVATIONS,
+                        false -> AUDIT_STATUS_OK
+                    }
+            };
+            FinalAuditResult {
+                status: final_status,
+                checked_functions: checked_functions,
+                totals: totals
+            }
+        }
+    }
+}
+
+// ---------- Call-origin & inline-path reconciliation (`origins.rs`) ----------
+
+machine cmp_u64(
+    left: u64,
+    right: u64
+) -> i8 {
+    match left < right {
+        true -> -1i8,
+        false ->
+            match left > right {
+                true -> 1i8,
+                false -> 0i8
+            }
+    }
+}
+
+machine cmp_u32(
+    left: u32,
+    right: u32
+) -> i8 {
+    match left < right {
+        true -> -1i8,
+        false ->
+            match left > right {
+                true -> 1i8,
+                false -> 0i8
+            }
+    }
+}
+
+machine cmp_u8(
+    left: u8,
+    right: u8
+) -> i8 {
+    match left < right {
+        true -> -1i8,
+        false ->
+            match left > right {
+                true -> 1i8,
+                false -> 0i8
+            }
+    }
+}
+
+machine compare_hop_slices_loop(
+    hops_a: @[InlineHop],
+    start_a: u64,
+    len_a: u64,
+    hops_b: @[InlineHop],
+    start_b: u64,
+    len_b: u64,
+    hop_offset: u64
+) -> i8
+    requires hop_offset <= len_a
+    terminates by len_a - hop_offset
+{
+    match hop_offset < len_a && hop_offset < len_b {
+        false -> cmp_u64(len_a, len_b),
+        true -> {
+            let pos_a: u64 = index_in_bounds(start_a, hop_offset, hops_a.length);
+            let pos_b: u64 = index_in_bounds(start_b, hop_offset, hops_b.length);
+            match pos_a < hops_a.length && pos_b < hops_b.length {
+                false -> cmp_u64(len_a, len_b),
+                true -> {
+                    let ha: InlineHop = hops_a[pos_a];
+                    let hb: InlineHop = hops_b[pos_b];
+                    let mc: i8 = cmp_u64(ha.callee_machine, hb.callee_machine);
+                    match mc != 0i8 {
+                        true -> mc,
+                        false -> {
+                            let oc: i8 = cmp_u64(ha.operation_id, hb.operation_id);
+                            match oc != 0i8 {
+                                true -> oc,
+                                false -> compare_hop_slices_loop(hops_a, start_a, len_a, hops_b, start_b, len_b, hop_offset + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hop_slice_is_prefix_loop(
+    hops: @[InlineHop],
+    prefix_start: u64,
+    prefix_len: u64,
+    full_start: u64,
+    full_len: u64,
+    hop_offset: u64
+) -> bool
+    requires hop_offset <= prefix_len
+    terminates by prefix_len - hop_offset
+{
+    match prefix_len > full_len {
+        true -> false,
+        false ->
+            match hop_offset < prefix_len {
+                false -> true,
+                true -> {
+                    let p_pos: u64 = index_in_bounds(prefix_start, hop_offset, hops.length);
+                    let f_pos: u64 = index_in_bounds(full_start, hop_offset, hops.length);
+                    match p_pos < hops.length && f_pos < hops.length {
+                        true -> {
+                            let hp: InlineHop = hops[p_pos];
+                            let hf: InlineHop = hops[f_pos];
+                            match hp.callee_machine == hf.callee_machine && hp.operation_id == hf.operation_id {
+                                true -> hop_slice_is_prefix_loop(hops, prefix_start, prefix_len, full_start, full_len, hop_offset + 1u64),
+                                false -> false
+                            }
+                        },
+                        false -> false
+                    }
+                }
+            }
+    }
+}
+
+machine compare_contract_origin(
+    left: ContractRecord,
+    left_hops: @[InlineHop],
+    right: ContractRecord,
+    right_hops: @[InlineHop]
+) -> i8 {
+    let k: i8 = cmp_u8(left.root_site_kind, right.root_site_kind);
+    match k != 0i8 {
+        true -> k,
+        false -> {
+            let o: i8 = cmp_u64(left.root_owner_id, right.root_owner_id);
+            match o != 0i8 {
+                true -> o,
+                false -> {
+                    let e: i8 = cmp_u32(left.root_extra, right.root_extra);
+                    match e != 0i8 {
+                        true -> e,
+                        false -> compare_hop_slices_loop(left_hops, left.path_start, left.path_len, right_hops, right.path_start, right.path_len, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contract_less_than(
+    contracts: @[ContractRecord],
+    hops: @[InlineHop],
+    left_index: u64,
+    right_index: u64
+) -> bool {
+    match left_index < contracts.length && right_index < contracts.length {
+        true -> {
+            let left: ContractRecord = contracts[left_index];
+            let right: ContractRecord = contracts[right_index];
+            let s: i8 = cmp_u64(left.serial, right.serial);
+            match s != 0i8 {
+                true -> s < 0i8,
+                false -> {
+                    let m: i8 = cmp_u64(left.machine_id, right.machine_id);
+                    match m != 0i8 {
+                        true -> m < 0i8,
+                        false -> compare_contract_origin(left, hops, right, hops) < 0i8
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine insert_contract_order_step(
+    contracts: @[ContractRecord],
+    hops: @[InlineHop],
+    order: @mutable [u64],
+    key_index: u64,
+    pos: u64
+)
+    terminates by pos
+{
+    transition pos > 0u64 && pos < order.length {
+        true -> {
+            let prev_index: u64 = order[pos - 1u64];
+            transition contract_less_than(contracts, hops, key_index, prev_index) {
+                true -> {
+                    order[pos] = prev_index;
+                    insert_contract_order_step(contracts, hops, order, key_index, pos - 1u64)
+                },
+                _ -> {
+                    order[pos] = key_index;
+                }
+            }
+        },
+        _ -> {
+            match pos < order.length {
+                true -> {
+                    order[pos] = key_index;
+                },
+                _ -> {}
+            };
+        }
+    }
+}
+
+machine sort_contract_order_loop(
+    contracts: @[ContractRecord],
+    hops: @[InlineHop],
+    order: @mutable [u64],
+    count: u64,
+    slot_index: u64
+)
+    requires slot_index <= count
+    terminates by count - slot_index
+{
+    transition slot_index < count && slot_index < order.length {
+        true -> {
+            let key_index: u64 = order[slot_index];
+            insert_contract_order_step(contracts, hops, order, key_index, slot_index);
+            sort_contract_order_loop(contracts, hops, order, count, slot_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine check_contract_spans_loop(
+    contracts: @[ContractRecord],
+    hops_len: u64,
+    require_empty_path: bool,
+    contract_index: u64
+) -> u8
+    requires contract_index <= contracts.length
+    terminates by contracts.length - contract_index
+{
+    match contract_index < contracts.length {
+        false -> AUDIT_STATUS_OK,
+        true -> {
+            let row: ContractRecord = contracts[contract_index];
+            match require_empty_path && row.path_len != 0u64 {
+                true -> AUDIT_STATUS_PRE_INLINED_INPUT,
+                false ->
+                    match span_in_bounds(row.path_start, row.path_len, hops_len) {
+                        false -> AUDIT_STATUS_INVALID_SPAN,
+                        true -> check_contract_spans_loop(contracts, hops_len, require_empty_path, contract_index + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `origins.rs::sort_unique` adjacent prefix-overlap check.
+machine check_disjoint_adjacent_loop(
+    contracts: @[ContractRecord],
+    hops: @[InlineHop],
+    order: @[u64],
+    count: u64,
+    slot_index: u64
+) -> u8
+    requires slot_index <= count
+    terminates by count - slot_index
+{
+    match count > 1u64 && slot_index < count - 1u64 && slot_index + 1u64 < order.length {
+        false -> AUDIT_STATUS_OK,
+        true -> {
+            let left_index: u64 = order[slot_index];
+            let right_index: u64 = order[slot_index + 1u64];
+            match left_index < contracts.length && right_index < contracts.length {
+                false -> AUDIT_STATUS_INVALID_SPAN,
+                true -> {
+                    let left: ContractRecord = contracts[left_index];
+                    let right: ContractRecord = contracts[right_index];
+                    let same_site: bool = left.serial == right.serial && left.machine_id == right.machine_id && left.root_site_kind == right.root_site_kind
+                        && left.root_owner_id == right.root_owner_id && left.root_extra == right.root_extra;
+                    match same_site && hop_slice_is_prefix_loop(hops, left.path_start, left.path_len, right.path_start, right.path_len, 0u64) {
+                        true -> AUDIT_STATUS_OVERLAPPING_PATH,
+                        false -> check_disjoint_adjacent_loop(contracts, hops, order, count, slot_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_contract_paths_disjoint(
+    contracts: @[ContractRecord],
+    hops: @[InlineHop],
+    require_empty_path: bool,
+    order_out: @mutable [u64]
+) -> u8 {
+    match contracts.length > order_out.length {
+        true -> AUDIT_STATUS_CAPACITY_EXCEEDED,
+        false -> {
+            let span_status: u8 = check_contract_spans_loop(contracts, hops.length, require_empty_path, 0u64);
+            match span_status != AUDIT_STATUS_OK {
+                true -> span_status,
+                false -> {
+                    fill_identity_order(order_out, contracts.length, 0u64);
+                    match contracts.length > 1u64 {
+                        true -> {
+                            sort_contract_order_loop(contracts, hops, order_out, contracts.length, 1u64);
+                        },
+                        _ -> {}
+                    };
+                    check_disjoint_adjacent_loop(contracts, hops, @order_out[..], contracts.length, 0u64)
+                }
+            }
+        }
+    }
+}
+
+machine find_input_contract_binary_loop(
+    inputs: @[ContractRecord],
+    input_order: @[u64],
+    stage_serial: u64,
+    machine_id: u64,
+    site_kind: u8,
+    owner_id: u64,
+    extra: u32,
+    lo: u64,
+    hi: u64,
+    steps_left: u64
+) -> u64
+    terminates by steps_left
+{
+    match steps_left > 0u64 && lo < hi && hi <= inputs.length {
+        false -> inputs.length,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid < input_order.length {
+                false -> inputs.length,
+                true -> {
+                    let row_index: u64 = input_order[mid];
+                    match row_index < inputs.length {
+                        false -> inputs.length,
+                        true -> {
+                            let row: ContractRecord = inputs[row_index];
+                            let c0: i8 = cmp_u64(row.serial, stage_serial);
+                            let cmp_val: i8 = match c0 != 0i8 {
+                                true -> c0,
+                                false -> {
+                                    let c1: i8 = cmp_u64(row.machine_id, machine_id);
+                                    match c1 != 0i8 {
+                                        true -> c1,
+                                        false -> {
+                                            let c2: i8 = cmp_u8(row.root_site_kind, site_kind);
+                                            match c2 != 0i8 {
+                                                true -> c2,
+                                                false -> {
+                                                    let c3: i8 = cmp_u64(row.root_owner_id, owner_id);
+                                                    match c3 != 0i8 {
+                                                        true -> c3,
+                                                        false -> cmp_u32(row.root_extra, extra)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            match cmp_val == 0i8 {
+                                true -> row_index,
+                                false ->
+                                    match cmp_val < 0i8 {
+                                        true ->
+                                            find_input_contract_binary_loop(
+                                                inputs,
+                                                input_order,
+                                                stage_serial,
+                                                machine_id,
+                                                site_kind,
+                                                owner_id,
+                                                extra,
+                                                mid + 1u64,
+                                                hi,
+                                                steps_left - 1u64
+                                            ),
+                                        false ->
+                                            find_input_contract_binary_loop(
+                                                inputs,
+                                                input_order,
+                                                stage_serial,
+                                                machine_id,
+                                                site_kind,
+                                                owner_id,
+                                                extra,
+                                                lo,
+                                                mid,
+                                                steps_left - 1u64
+                                            )
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_inline_hops_loop(
+    stage_serial: u64,
+    inputs: @[ContractRecord],
+    input_order: @[u64],
+    visit_hops: @[InlineHop],
+    path_start: u64,
+    path_len: u64,
+    hop_offset: u64,
+    current_source_index: u64,
+    expected_lo: u64,
+    expected_hi: u64
+) -> u8
+    requires hop_offset <= path_len
+    terminates by path_len - hop_offset
+{
+    match current_source_index < inputs.length {
+        false -> AUDIT_STATUS_MISSING_SOURCE_CONTRACT,
+        true -> {
+            let source: ContractRecord = inputs[current_source_index];
+            match hop_offset < path_len {
+                false ->
+                    match source.payload_hash_lo == expected_lo && source.payload_hash_hi == expected_hi {
+                        true -> AUDIT_STATUS_OK,
+                        false -> AUDIT_STATUS_PAYLOAD_MISMATCH
+                    },
+                true -> {
+                    let hop_pos: u64 = index_in_bounds(path_start, hop_offset, visit_hops.length);
+                    match hop_pos < visit_hops.length {
+                        false -> AUDIT_STATUS_INVALID_SPAN,
+                        true -> {
+                            let hop: InlineHop = visit_hops[hop_pos];
+                            match source.target_kind == TARGET_KIND_MACHINE && source.target_id == hop.callee_machine {
+                                false -> AUDIT_STATUS_WRONG_INLINE_CALLEE,
+                                true -> {
+                                    let next_index: u64 = find_input_contract_binary_loop(
+                                        inputs,
+                                        input_order,
+                                        stage_serial,
+                                        hop.callee_machine,
+                                        SITE_KIND_OPERATION,
+                                        hop.operation_id,
+                                        0u32,
+                                        0u64,
+                                        inputs.length,
+                                        REPLAY_MAX_ITEMS
+                                    );
+                                    walk_inline_hops_loop(
+                                        stage_serial,
+                                        inputs,
+                                        input_order,
+                                        visit_hops,
+                                        path_start,
+                                        path_len,
+                                        hop_offset + 1u64,
+                                        next_index,
+                                        expected_lo,
+                                        expected_hi
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `origins.rs::Contract::check_source`.
+public machine verify_inline_hop_chain(
+    contract: ContractRecord,
+    visit_hops: @[InlineHop],
+    input_stage_serial: u64,
+    inputs: @[ContractRecord],
+    input_order: @[u64]
+) -> u8 {
+    let root_index: u64 = find_input_contract_binary_loop(
+        inputs,
+        input_order,
+        input_stage_serial,
+        contract.machine_id,
+        contract.root_site_kind,
+        contract.root_owner_id,
+        contract.root_extra,
+        0u64,
+        inputs.length,
+        REPLAY_MAX_ITEMS
+    );
+    walk_inline_hops_loop(
+        input_stage_serial,
+        inputs,
+        input_order,
+        visit_hops,
+        contract.path_start,
+        contract.path_len,
+        0u64,
+        root_index,
+        contract.payload_hash_lo,
+        contract.payload_hash_hi
+    )
+}
+
+machine contract_range_lower_bound(
+    contracts: @[ContractRecord],
+    order: @[u64],
+    serial: u64,
+    machine_id: u64,
+    lo: u64,
+    hi: u64,
+    steps_left: u64
+) -> u64
+    ensures result <= contracts.length
+    terminates by steps_left
+{
+    match steps_left > 0u64 && lo < hi && hi <= contracts.length {
+        false ->
+            match lo <= contracts.length {
+                true -> lo,
+                false -> contracts.length
+            },
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid < order.length {
+                false -> contracts.length,
+                true -> {
+                    let row_index: u64 = order[mid];
+                    match row_index < contracts.length {
+                        false -> contracts.length,
+                        true -> {
+                            let row: ContractRecord = contracts[row_index];
+                            let less: bool = row.serial < serial || (row.serial == serial && row.machine_id < machine_id);
+                            match less {
+                                true -> contract_range_lower_bound(contracts, order, serial, machine_id, mid + 1u64, hi, steps_left - 1u64),
+                                false -> contract_range_lower_bound(contracts, order, serial, machine_id, lo, mid, steps_left - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contract_range_upper_bound(
+    contracts: @[ContractRecord],
+    order: @[u64],
+    serial: u64,
+    machine_id: u64,
+    lo: u64,
+    hi: u64,
+    steps_left: u64
+) -> u64
+    ensures result <= contracts.length
+    terminates by steps_left
+{
+    match steps_left > 0u64 && lo < hi && hi <= contracts.length {
+        false ->
+            match lo <= contracts.length {
+                true -> lo,
+                false -> contracts.length
+            },
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid < order.length {
+                false -> contracts.length,
+                true -> {
+                    let row_index: u64 = order[mid];
+                    match row_index < contracts.length {
+                        false -> contracts.length,
+                        true -> {
+                            let row: ContractRecord = contracts[row_index];
+                            let less_eq: bool = row.serial < serial || (row.serial == serial && row.machine_id <= machine_id);
+                            match less_eq {
+                                true -> contract_range_upper_bound(contracts, order, serial, machine_id, mid + 1u64, hi, steps_left - 1u64),
+                                false -> contract_range_upper_bound(contracts, order, serial, machine_id, lo, mid, steps_left - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_visit_contracts_range_loop(
+    input_stage_serial: u64,
+    inputs: @[ContractRecord],
+    input_order: @[u64],
+    visits: @[ContractRecord],
+    visit_order: @[u64],
+    visit_hops: @[InlineHop],
+    cursor: u64,
+    end_pos: u64,
+    visited_count: @mutable u64,
+    nested_count: @mutable u64,
+    hop_count: @mutable u64
+) -> u8
+    requires cursor <= end_pos
+    terminates by end_pos - cursor
+{
+    match cursor < end_pos && cursor < visit_order.length {
+        false -> AUDIT_STATUS_OK,
+        true -> {
+            let row_index: u64 = visit_order[cursor];
+            match row_index < visits.length {
+                false -> AUDIT_STATUS_INVALID_SPAN,
+                true -> {
+                    let call_row: ContractRecord = visits[row_index];
+                    let check_status: u8 = verify_inline_hop_chain(call_row, visit_hops, input_stage_serial, inputs, input_order);
+                    match check_status != AUDIT_STATUS_OK {
+                        true -> check_status,
+                        false -> {
+                            let v_cur: u64 = $visited_count;
+                            match v_cur < 18446744073709551615u64 {
+                                true -> {
+                                    $visited_count = v_cur + 1u64;
+                                },
+                                _ -> {}
+                            };
+                            match call_row.path_len > 0u64 {
+                                true -> {
+                                    let n_cur: u64 = $nested_count;
+                                    match n_cur < 18446744073709551615u64 {
+                                        true -> {
+                                            $nested_count = n_cur + 1u64;
+                                        },
+                                        _ -> {}
+                                    };
+                                    let h_cur: u64 = $hop_count;
+                                    match call_row.path_len <= 18446744073709551615u64 - h_cur {
+                                        true -> {
+                                            $hop_count = h_cur + call_row.path_len;
+                                        },
+                                        _ -> {}
+                                    };
+                                },
+                                _ -> {}
+                            };
+                            check_visit_contracts_range_loop(
+                                input_stage_serial,
+                                inputs,
+                                input_order,
+                                visits,
+                                visit_order,
+                                visit_hops,
+                                cursor + 1u64,
+                                end_pos,
+                                visited_count,
+                                nested_count,
+                                hop_count
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compare_last_visit_to_output_loop(
+    visits: @[ContractRecord],
+    visit_order: @[u64],
+    visit_hops: @[InlineHop],
+    outputs: @[ContractRecord],
+    output_order: @[u64],
+    output_hops: @[InlineHop],
+    before_start: u64,
+    after_start: u64,
+    pair_count: u64,
+    offset: u64,
+    published_count: @mutable u64
+) -> u8
+    requires offset <= pair_count
+    terminates by pair_count - offset
+{
+    match offset < pair_count {
+        false -> AUDIT_STATUS_OK,
+        true -> {
+            let b_ord: u64 = index_in_bounds(before_start, offset, visit_order.length);
+            let a_ord: u64 = index_in_bounds(after_start, offset, output_order.length);
+            match b_ord < visit_order.length && a_ord < output_order.length {
+                false -> AUDIT_STATUS_INVALID_SPAN,
+                true -> {
+                    let b_idx: u64 = visit_order[b_ord];
+                    let a_idx: u64 = output_order[a_ord];
+                    match b_idx < visits.length && a_idx < outputs.length {
+                        false -> AUDIT_STATUS_INVALID_SPAN,
+                        true -> {
+                            let original: ContractRecord = visits[b_idx];
+                            let retained: ContractRecord = outputs[a_idx];
+                            match compare_contract_origin(original, visit_hops, retained, output_hops) != 0i8 {
+                                true -> AUDIT_STATUS_FINAL_PATH_MISMATCH,
+                                false ->
+                                    match original.traversal_position != retained.traversal_position {
+                                        true -> AUDIT_STATUS_CALL_ORDER_MISMATCH,
+                                        false ->
+                                            match original.contract_ordinal != retained.contract_ordinal {
+                                                true -> AUDIT_STATUS_CONTRACT_ORDINAL_MISMATCH,
+                                                false ->
+                                                    match original.payload_hash_lo != retained.payload_hash_lo || original.payload_hash_hi != retained.payload_hash_hi {
+                                                        true -> AUDIT_STATUS_PAYLOAD_MISMATCH,
+                                                        false -> {
+                                                            let p_cur: u64 = $published_count;
+                                                            match p_cur < 18446744073709551615u64 {
+                                                                true -> {
+                                                                    $published_count = p_cur + 1u64;
+                                                                },
+                                                                _ -> {}
+                                                            };
+                                                            compare_last_visit_to_output_loop(
+                                                                visits,
+                                                                visit_order,
+                                                                visit_hops,
+                                                                outputs,
+                                                                output_order,
+                                                                output_hops,
+                                                                before_start,
+                                                                after_start,
+                                                                pair_count,
+                                                                offset + 1u64,
+                                                                published_count
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_stage_passes_loop(
+    passes: @[VisitPassRecord],
+    pass_index: u64,
+    input_stage: StagePlanRecord,
+    output_stage: StagePlanRecord,
+    pass_order: @mutable [u64],
+    pass_count: @mutable u64
+)
+    requires pass_index <= passes.length
+    terminates by passes.length - pass_index
+{
+    transition pass_index < passes.length {
+        true -> {
+            let pass_row: VisitPassRecord = passes[pass_index];
+            match pass_row.target_index == input_stage.target_index && input_stage.serial < pass_row.serial && pass_row.serial < output_stage.serial {
+                true -> {
+                    let write_index: u64 = $pass_count;
+                    match write_index < pass_order.length {
+                        true -> {
+                            pass_order[write_index] = pass_index;
+                            $pass_count = write_index + 1u64;
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            collect_stage_passes_loop(passes, pass_index + 1u64, input_stage, output_stage, pass_order, pass_count)
+        },
+        _ -> {}
+    }
+}
+
+machine pass_less_than(
+    passes: @[VisitPassRecord],
+    left_index: u64,
+    right_index: u64
+) -> bool {
+    match left_index < passes.length && right_index < passes.length {
+        true -> {
+            let left: VisitPassRecord = passes[left_index];
+            let right: VisitPassRecord = passes[right_index];
+            match left.machine_id != right.machine_id {
+                true -> left.machine_id < right.machine_id,
+                false -> left.serial < right.serial
+            }
+        },
+        _ -> false
+    }
+}
+
+machine insert_pass_order_step(
+    passes: @[VisitPassRecord],
+    pass_order: @mutable [u64],
+    key_index: u64,
+    pos: u64
+)
+    terminates by pos
+{
+    transition pos > 0u64 && pos < pass_order.length {
+        true -> {
+            let prev_index: u64 = pass_order[pos - 1u64];
+            transition pass_less_than(passes, key_index, prev_index) {
+                true -> {
+                    pass_order[pos] = prev_index;
+                    insert_pass_order_step(passes, pass_order, key_index, pos - 1u64)
+                },
+                _ -> {
+                    pass_order[pos] = key_index;
+                }
+            }
+        },
+        _ -> {
+            match pos < pass_order.length {
+                true -> {
+                    pass_order[pos] = key_index;
+                },
+                _ -> {}
+            };
+        }
+    }
+}
+
+machine sort_pass_order_loop(
+    passes: @[VisitPassRecord],
+    pass_order: @mutable [u64],
+    pass_count: u64,
+    slot_index: u64
+)
+    requires slot_index <= pass_count
+    terminates by pass_count - slot_index
+{
+    transition slot_index < pass_count && slot_index < pass_order.length {
+        true -> {
+            let key_index: u64 = pass_order[slot_index];
+            insert_pass_order_step(passes, pass_order, key_index, slot_index);
+            sort_pass_order_loop(passes, pass_order, pass_count, slot_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine process_stage_passes_loop(
+    input_stage: StagePlanRecord,
+    output_stage: StagePlanRecord,
+    passes: @[VisitPassRecord],
+    pass_order: @[u64],
+    pass_count: u64,
+    pass_slot: u64,
+    inputs: @[ContractRecord],
+    input_order: @[u64],
+    visits: @[ContractRecord],
+    visit_order: @[u64],
+    visit_hops: @[InlineHop],
+    outputs: @[ContractRecord],
+    output_order: @[u64],
+    output_hops: @[InlineHop],
+    visited_count: @mutable u64,
+    nested_count: @mutable u64,
+    hop_count: @mutable u64,
+    published_count: @mutable u64
+) -> u8
+    requires pass_slot <= pass_count
+    terminates by pass_count - pass_slot
+{
+    match pass_slot < pass_count && pass_slot < pass_order.length {
+        false -> AUDIT_STATUS_OK,
+        true -> {
+            let pass_index: u64 = pass_order[pass_slot];
+            match pass_index < passes.length {
+                false -> AUDIT_STATUS_INVALID_SPAN,
+                true -> {
+                    let pass_row: VisitPassRecord = passes[pass_index];
+                    let v_lo: u64 = contract_range_lower_bound(visits, visit_order, pass_row.serial, pass_row.machine_id, 0u64, visits.length, REPLAY_MAX_ITEMS);
+                    let v_hi: u64 = contract_range_upper_bound(visits, visit_order, pass_row.serial, pass_row.machine_id, 0u64, visits.length, REPLAY_MAX_ITEMS);
+                    let visit_status: u8 = match v_lo <= v_hi {
+                        true ->
+                            check_visit_contracts_range_loop(
+                                input_stage.serial,
+                                inputs,
+                                input_order,
+                                visits,
+                                visit_order,
+                                visit_hops,
+                                v_lo,
+                                v_hi,
+                                visited_count,
+                                nested_count,
+                                hop_count
+                            ),
+                        false -> AUDIT_STATUS_OK
+                    };
+                    match visit_status != AUDIT_STATUS_OK {
+                        true -> visit_status,
+                        false -> {
+                            let next_slot: u64 = pass_slot + 1u64;
+                            let next_same_machine: bool = match next_slot < pass_count && next_slot < pass_order.length {
+                                true -> {
+                                    let next_pass_index: u64 = pass_order[next_slot];
+                                    match next_pass_index < passes.length {
+                                        true -> passes[next_pass_index].machine_id == pass_row.machine_id,
+                                        false -> false
+                                    }
+                                },
+                                false -> false
+                            };
+                            let publish_status: u8 = match next_same_machine {
+                                true -> AUDIT_STATUS_OK,
+                                false -> {
+                                    let o_lo: u64 = contract_range_lower_bound(
+                                        outputs,
+                                        output_order,
+                                        output_stage.serial,
+                                        pass_row.machine_id,
+                                        0u64,
+                                        outputs.length,
+                                        REPLAY_MAX_ITEMS
+                                    );
+                                    let o_hi: u64 = contract_range_upper_bound(
+                                        outputs,
+                                        output_order,
+                                        output_stage.serial,
+                                        pass_row.machine_id,
+                                        0u64,
+                                        outputs.length,
+                                        REPLAY_MAX_ITEMS
+                                    );
+                                    let before_count: u64 = match v_hi >= v_lo {
+                                        true -> v_hi - v_lo,
+                                        false -> 0u64
+                                    };
+                                    let after_count: u64 = match o_hi >= o_lo {
+                                        true -> o_hi - o_lo,
+                                        false -> 0u64
+                                    };
+                                    match before_count != after_count {
+                                        true -> AUDIT_STATUS_FINAL_CALL_COUNT_MISMATCH,
+                                        false ->
+                                            compare_last_visit_to_output_loop(
+                                                visits,
+                                                visit_order,
+                                                visit_hops,
+                                                outputs,
+                                                output_order,
+                                                output_hops,
+                                                v_lo,
+                                                o_lo,
+                                                before_count,
+                                                0u64,
+                                                published_count
+                                            )
+                                    }
+                                }
+                            };
+                            match publish_status != AUDIT_STATUS_OK {
+                                true -> publish_status,
+                                false ->
+                                    process_stage_passes_loop(
+                                        input_stage,
+                                        output_stage,
+                                        passes,
+                                        pass_order,
+                                        pass_count,
+                                        next_slot,
+                                        inputs,
+                                        input_order,
+                                        visits,
+                                        visit_order,
+                                        visit_hops,
+                                        outputs,
+                                        output_order,
+                                        output_hops,
+                                        visited_count,
+                                        nested_count,
+                                        hop_count,
+                                        published_count
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reconcile_origin_pairs_loop(
+    plans: @[StagePlanRecord],
+    pair_slot: u64,
+    passes: @[VisitPassRecord],
+    inputs: @[ContractRecord],
+    visits: @[ContractRecord],
+    visit_hops: @[InlineHop],
+    outputs: @[ContractRecord],
+    output_hops: @[InlineHop],
+    visited_count: @mutable u64,
+    nested_count: @mutable u64,
+    hop_count: @mutable u64,
+    published_count: @mutable u64,
+    ws: @mutable ReplayAuditWorkspace
+) -> u8
+    requires pair_slot <= plans.length
+    terminates by plans.length - pair_slot
+{
+    match plans.length >= 2u64 && pair_slot <= plans.length - 2u64 {
+        false -> AUDIT_STATUS_OK,
+        true -> {
+            let input_stage: StagePlanRecord = plans[pair_slot];
+            let output_stage: StagePlanRecord = plans[pair_slot + 1u64];
+            mutable pass_count: u64 = 0u64;
+            collect_stage_passes_loop(passes, 0u64, input_stage, output_stage, @mutable ws.pass_order[..], @mutable pass_count);
+            match pass_count > 1u64 {
+                true -> {
+                    sort_pass_order_loop(passes, @mutable ws.pass_order[..], pass_count, 1u64);
+                },
+                _ -> {}
+            };
+            let pair_status: u8 = process_stage_passes_loop(
+                input_stage,
+                output_stage,
+                passes,
+                @ws.pass_order[..],
+                pass_count,
+                0u64,
+                inputs,
+                @ws.input_contract_order[..],
+                visits,
+                @ws.visit_contract_order[..],
+                visit_hops,
+                outputs,
+                @ws.output_contract_order[..],
+                output_hops,
+                visited_count,
+                nested_count,
+                hop_count,
+                published_count
+            );
+            match pair_status != AUDIT_STATUS_OK {
+                true -> pair_status,
+                false ->
+                    reconcile_origin_pairs_loop(
+                        plans,
+                        pair_slot + 2u64,
+                        passes,
+                        inputs,
+                        visits,
+                        visit_hops,
+                        outputs,
+                        output_hops,
+                        visited_count,
+                        nested_count,
+                        hop_count,
+                        published_count,
+                        ws
+                    )
+            }
+        }
+    }
+}
+
+// 1:1 port of `origins.rs::Audit::finish`.
+// `plans` must contain alternating `[input_stage, output_stage]` pairs.
+public machine reconcile_visit_and_output_contracts(
+    plans: @[StagePlanRecord],
+    passes: @[VisitPassRecord],
+    inputs: @[ContractRecord],
+    input_hops: @[InlineHop],
+    visits: @[ContractRecord],
+    visit_hops: @[InlineHop],
+    outputs: @[ContractRecord],
+    output_hops: @[InlineHop],
+    ws: @mutable ReplayAuditWorkspace
+) -> OriginAuditResult {
+    match plans.length % 2u64 != 0u64 {
+        true -> OriginAuditResult {
+                status: AUDIT_STATUS_STAGE_COUNT_MISMATCH,
+                visited_count: 0u64,
+                nested_count: 0u64,
+                hop_count: 0u64,
+                published_count: 0u64
+            },
+        false ->
+            match passes.length > REPLAY_MAX_ITEMS || inputs.length > REPLAY_MAX_ITEMS || visits.length > REPLAY_MAX_ITEMS || outputs.length > REPLAY_MAX_ITEMS {
+                true ->
+                    OriginAuditResult {
+                        status: AUDIT_STATUS_CAPACITY_EXCEEDED,
+                        visited_count: 0u64,
+                        nested_count: 0u64,
+                        hop_count: 0u64,
+                        published_count: 0u64
+                    },
+                false -> {
+                    let s_in: u8 = validate_contract_paths_disjoint(inputs, input_hops, true, @mutable ws.input_contract_order[..]);
+                    match s_in != AUDIT_STATUS_OK {
+                        true -> OriginAuditResult {
+                                status: s_in,
+                                visited_count: 0u64,
+                                nested_count: 0u64,
+                                hop_count: 0u64,
+                                published_count: 0u64
+                            },
+                        false -> {
+                            let s_vis: u8 = validate_contract_paths_disjoint(visits, visit_hops, false, @mutable ws.visit_contract_order[..]);
+                            match s_vis != AUDIT_STATUS_OK {
+                                true -> OriginAuditResult {
+                                        status: s_vis,
+                                        visited_count: 0u64,
+                                        nested_count: 0u64,
+                                        hop_count: 0u64,
+                                        published_count: 0u64
+                                    },
+                                false -> {
+                                    let s_out: u8 = validate_contract_paths_disjoint(outputs, output_hops, false, @mutable ws.output_contract_order[..]);
+                                    match s_out != AUDIT_STATUS_OK {
+                                        true ->
+                                            OriginAuditResult {
+                                                status: s_out,
+                                                visited_count: 0u64,
+                                                nested_count: 0u64,
+                                                hop_count: 0u64,
+                                                published_count: 0u64
+                                            },
+                                        false -> {
+                                            mutable visited_count: u64 = 0u64;
+                                            mutable nested_count: u64 = 0u64;
+                                            mutable hop_count: u64 = 0u64;
+                                            mutable published_count: u64 = 0u64;
+                                            let loop_status: u8 = reconcile_origin_pairs_loop(
+                                                plans,
+                                                0u64,
+                                                passes,
+                                                inputs,
+                                                visits,
+                                                visit_hops,
+                                                outputs,
+                                                output_hops,
+                                                @mutable visited_count,
+                                                @mutable nested_count,
+                                                @mutable hop_count,
+                                                @mutable published_count,
+                                                ws
+                                            );
+                                            let final_status: u8 = match loop_status != AUDIT_STATUS_OK {
+                                                true -> loop_status,
+                                                false ->
+                                                    match visited_count != visits.length {
+                                                        true -> AUDIT_STATUS_ORPHAN_VISIT_CONTRACT,
+                                                        false ->
+                                                            match published_count != outputs.length {
+                                                                true -> AUDIT_STATUS_UNVISITED_OUTPUT_CONTRACT,
+                                                                false -> AUDIT_STATUS_OK
+                                                            }
+                                                    }
+                                            };
+                                            OriginAuditResult {
+                                                status: final_status,
+                                                visited_count: visited_count,
+                                                nested_count: nested_count,
+                                                hop_count: hop_count,
+                                                published_count: published_count
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
