@@ -123,6 +123,21 @@ public data PsiHostEnv {
     process_exited: bool;
 }
 
+// A linked target must fit in a live place and outlive the borrowed root.
+// Older frames have smaller indices. This also keeps retained links valid
+// until their root's owning frame is released.
+public machine provider_link_is_live(
+    state: @|pw_cod|::PsiExecState,
+    root: u64,
+    root_size: u64,
+    target: u64,
+    target_size: u64
+) -> bool {
+    let owner: u64 = find_borrow_owner(state, root, root_size, 0);
+    owner < |pw_cod|::PSI_MAX_FRAMES && target >= 64 && target_size > 0 && target <= |pw_cod|::PSI_MAX_MEM && target_size <= |pw_cod|::PSI_MAX_MEM - target
+        && find_borrow_owner(state, target, target_size, 0) <= owner
+}
+
 // --- Initialization & Capability Checking ---
 
 public machine reset_psi_host_env(
@@ -168,8 +183,7 @@ public machine reset_psi_host_env(
     {
         transition i < 16 {
             true -> step(env, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -533,8 +547,7 @@ public machine host_env_set(
     {
         transition i < s.length {
             true -> step_k(env, base, s, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_k(
@@ -562,8 +575,7 @@ public machine host_env_set(
     {
         transition i < s.length {
             true -> step_v(env, base, s, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_v(
@@ -810,8 +822,7 @@ public machine host_vfs_add_mount(
     {
         transition i < s.length {
             true -> step_m(env, base, s, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_m(
@@ -933,8 +944,7 @@ public machine host_vfs_write(
     {
         transition i < s.length {
             true -> step_p(env, base, s, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_p(
@@ -962,8 +972,7 @@ public machine host_vfs_write(
     {
         transition i < s.length {
             true -> step_d(env, base, s, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_d(
@@ -1045,8 +1054,7 @@ public machine host_vfs_seed_file(
     {
         transition i < s.length {
             true -> step_p(env, base, s, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_p(
@@ -1074,8 +1082,7 @@ public machine host_vfs_seed_file(
     {
         transition i < s.length {
             true -> step_d(env, base, s, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_d(
@@ -1439,8 +1446,7 @@ public machine complete_native_provider_result(
                     state.frame_pc[request.frame] = program_counter + 1;
                     state.pending_native_provider_step = 0;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             status
         },
@@ -1571,15 +1577,13 @@ public machine retain_native_provider_argument(
             let owner_frame: u64 = find_borrow_owner(state, argument.guest_address, byte_count, 0);
             transition owner_frame < |pw_cod|::PSI_MAX_FRAMES {
                 true -> {
-                    state.retained_provider_homes[home_count] = |pw_cod|::RetainedProviderHome {
-                        provider_instance: provider_instance,
-                        occurrence: occurrence,
-                        token_type: 0,
-                        token: 0,
-                        guest_address: argument.guest_address,
-                        byte_count: byte_count,
-                        owner_frame: owner_frame
-                    };
+                    mutable home: |pw_cod|::RetainedProviderHome;
+                    home.provider_instance = provider_instance;
+                    home.occurrence = occurrence;
+                    home.guest_address = argument.guest_address;
+                    home.byte_count = byte_count;
+                    home.owner_frame = owner_frame;
+                    state.retained_provider_homes[home_count] = home;
                     state.retained_provider_home_count = home_count + 1;
                     argument
                 },
@@ -1748,8 +1752,7 @@ machine stage_provider_scalar(
             staged_bytes[byte_index] = ((bits >>(byte_index * 8)) & 255) as u8;
             stage_provider_scalar(bits, staged_bytes, byte_count, byte_index + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1836,8 +1839,7 @@ machine copy_provider_result(
             |pw_cod|::mem_write_le(state, guest_address + byte_index, 1, result_bytes[byte_index] as u64);
             copy_provider_result(state, result_bytes, guest_address, byte_index + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1941,8 +1943,7 @@ machine dispatch_host_svc_call(
                 |pw_cod|::mem_write_le(st, addr, 1, byte);
                 memset_bytes(st, addr + 1, count - 1, byte)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -2138,8 +2139,7 @@ machine dispatch_host_svc_call(
                     let reserved: u8 = reserve_host_record(m, st, f, oidx, 4, out_rval, result_storage);
                     match reserved == CHK_HOST_OK {
                         true -> |pw_cod|::mem_write_le(st, $out_rval, 4, address),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     reserved
                 },
@@ -2406,8 +2406,7 @@ machine dispatch_host_svc_call(
                 true -> {
                     $out_rval = slice.length;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             rc
         }
@@ -2600,8 +2599,7 @@ machine dispatch_host_svc_call(
                         true -> {
                             $out_rval = dl;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     rc
                 },
@@ -2657,8 +2655,7 @@ machine dispatch_host_svc_call(
                 $out_exited = true;
                 $out_exit_code = code;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         rc
     }
@@ -2968,8 +2965,7 @@ machine run_host_steps(
                             |psi_wire|::psi_host_write_ret(m, st, s.frame, s.oidx, rval);
                             match result_storage.guest_borrow {
                                 true -> |pw_cod|::set_val_ptr(st, s.frame, m.op_dst[s.oidx], 1),
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             let size: u64 = result_storage.owned_bytes;
                             match size > 0 {
@@ -2978,12 +2974,10 @@ machine run_host_steps(
                                     |pw_cod|::set_val_agg(st, s.frame, dst, 1);
                                     |pw_cod|::set_val_agg_size(st, s.frame, dst, size);
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     transition remaining_steps == 0 || output_pending(env) || input_pending(env) || line_pending(env) {
                         true ->
@@ -3034,8 +3028,7 @@ machine htsv_append(
     let base: u64 = $len;
     transition base <= 2048 && s.length <= 2048 - base {
         true -> walk(dst, base, s, 0, len),
-        _ -> {
-        }
+        _ -> {}
     }
     machine walk(
         dst: @mutable [u8; 2048],
@@ -3122,8 +3115,7 @@ machine htsv_append_u64(
         terminates by 2 * k
     {
         transition k == 0 {
-            true -> {
-            },
+            true -> {},
             _ -> step_e(dst, len, tmp, k - 1)
         }
     }
@@ -3142,8 +3134,7 @@ machine htsv_append_u64(
                 dst[p] = tmp[idx];
                 $len = p + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> emit_rev(dst, len, tmp, idx)
@@ -3283,8 +3274,7 @@ public machine psi_host_run_batch_inputs(
             true -> {
                 out_tsv.cases_ok = out_tsv.cases_ok + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
 
         htsv_append_u64(@mutable out_tsv.results_buf, @mutable out_tsv.results_len, ci);

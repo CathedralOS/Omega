@@ -226,8 +226,7 @@ public machine native_provider_locator(
                     locator.version_length = version.length;
                     locator.absolute_image = object[0] == 47;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             locator
         },
@@ -288,8 +287,7 @@ public machine checked_native_provider_signature(
                     signature.result_abi = |provider_abi|::checked_native_value_abi(program, result_type);
                     collect_parameter_abis(program, @mutable signature, 0);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             signature
         },
@@ -311,8 +309,7 @@ public machine checked_native_provider_signature(
                     _ -> collect_parameter_abis(program, signature, parameter_index + 1)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -338,8 +335,7 @@ public machine checked_native_provider_signature(
                             true -> {
                                 signature.lifetime_parameters = signature.lifetime_parameters | ((1u64 << parameter_index) as u16);
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         collect_parameter_types(program, start, count, parameter_index + 1, signature)
                     },
@@ -435,6 +431,14 @@ public data FrameWindow [copy] {
 }
 public const PSI_MAX_RETAINED_PROVIDER_HOMES: u64 = 32;
 
+// Keep the slot and target in guest coordinates. Only the live adapter
+// translates a proven target to an address in the backing arena.
+public data ProviderLinks [copy] {
+    count: u8;
+    slots: [u64; 4];
+    targets: [u64; 4];
+}
+
 public data RetainedProviderHome [copy] {
     provider_instance: u64;
     occurrence: u64;
@@ -443,6 +447,7 @@ public data RetainedProviderHome [copy] {
     guest_address: u64;
     byte_count: u64;
     owner_frame: u64;
+    links: ProviderLinks;
 }
 
 public data PsiExecState {
@@ -517,13 +522,11 @@ public machine reset_psi_module(
 ) {
     match m.has_memset_admission || m.has_native_provider_calls {
         true -> clear_live_foreign_calls(m, 0),
-        _ -> {
-        }
+        _ -> {}
     };
     match m.has_native_provider_calls {
         true -> clear_native_provider_signatures(m, 0),
-        _ -> {
-        }
+        _ -> {}
     };
     m.has_memset_admission = false;
     m.has_native_provider_calls = false;
@@ -538,8 +541,7 @@ public machine reset_psi_module(
     m.call_arg_count = 0;
     match m.has_decl_sizes {
         true -> zero_dsizes(m, 0),
-        _ -> {
-        }
+        _ -> {}
     };
     m.has_decl_sizes = false;
     m.big_place_count = 0;
@@ -558,8 +560,7 @@ public machine reset_psi_module(
                 m.op_native_provider_import[i] = 0;
                 clear_live_foreign_calls(m, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine clear_native_provider_signatures(
@@ -574,8 +575,7 @@ public machine reset_psi_module(
                 module.native_provider_signatures[import_index].requirement = 0;
                 clear_native_provider_signatures(module, import_index + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine zero_dsizes(
@@ -591,8 +591,7 @@ public machine reset_psi_module(
                 m.decl_is_boundary_stub[i] = false;
                 zero_dsizes(m, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1828,13 +1827,11 @@ public machine reset_shapes(
         true -> {
             st.task_count = 0;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     transition i <= PSI_MAX_MACHINES {
         true -> loop_reset(st, i),
-        _ -> {
-        }
+        _ -> {}
     }
     machine loop_reset(
         st: @mutable PsiExecState,
@@ -1848,8 +1845,7 @@ public machine reset_shapes(
                 st.shapes[idx] = FrameShape { places: 0, values: 0 };
                 loop_reset(st, idx + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1895,8 +1891,7 @@ public machine set_val(
             st.val_width[i] = st.result_width;
             st.val_is_ptr[i] = 0;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 public machine get_val_ptr(
@@ -1925,8 +1920,7 @@ public machine set_val_ptr(
         true -> {
             st.val_is_ptr[i] = flag;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 public machine value_width(
@@ -1977,8 +1971,7 @@ public machine set_val_agg(
         true -> {
             st.val_is_agg[i] = flag;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 public machine get_val_agg_size(
@@ -2007,8 +2000,7 @@ public machine set_val_agg_size(
         true -> {
             st.val_agg_size[i] = sz as u32;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -2064,8 +2056,7 @@ public machine set_place_ptr(
         true -> {
             st.place_is_ptr[i] = flag;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -2137,8 +2128,7 @@ public machine mem_write_le(
     };
     match addr <= PSI_MAX_MEM && addr <= PSI_MAX_MEM - n {
         true -> walk(st, addr, n, 0, v),
-        _ -> {
-        }
+        _ -> {}
     };
     machine walk(
         st: @mutable PsiExecState,
@@ -2152,8 +2142,7 @@ public machine mem_write_le(
     {
         transition k < n && k < 8 && pos < PSI_MAX_MEM {
             true -> step(st, pos, n, k, v),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -2181,8 +2170,7 @@ public machine mem_copy_n(
 ) {
     match n > 0 && dst_addr <= PSI_MAX_MEM && src_addr <= PSI_MAX_MEM && n <= PSI_MAX_MEM - dst_addr && n <= PSI_MAX_MEM - src_addr {
         true -> walk(st, dst_addr, src_addr, n),
-        _ -> {
-        }
+        _ -> {}
     };
     machine walk(
         st: @mutable PsiExecState,
@@ -2195,8 +2183,7 @@ public machine mem_copy_n(
     {
         transition rem > 0 && d < PSI_MAX_MEM && s < PSI_MAX_MEM {
             true -> step(st, d, s, rem),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -2728,8 +2715,7 @@ public machine set_vec_hi(
         true -> {
             st.vec_hi[i] = hi;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -2840,8 +2826,7 @@ public machine reset_act_pool(
     {
         transition i < 8 {
             true -> step_p(pool, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_p(
