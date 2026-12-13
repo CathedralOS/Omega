@@ -1,0 +1,15 @@
+use {omega}/language/core/memory/extent.omg as ranges;
+
+data Region [copy]
+requires |ranges|::no_wrap(self.base, self.length)
+{ base: address; length: u64; spare: u64; }
+
+machine use_range(base: address, length: u64) -> u8
+requires embed(base) + embed(length) <= address::Bound
+{
+    42
+}
+
+machine check(r: Region) -> u8 { use_range(r.base, r.length) }
+
+machine main() -> u8 { check(Region { base: 2u64 as address, length: 18446744073709551615u64, spare: 0u64 }) }

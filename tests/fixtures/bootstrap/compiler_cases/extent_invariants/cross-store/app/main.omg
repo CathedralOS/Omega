@@ -1,0 +1,11 @@
+use {ranges}/range.omg as r;
+
+machine use_range(base: address, length: u64) -> u8
+requires embed(base) + embed(length) <= address::Bound
+{
+    42
+}
+
+machine check(r: |r|::Region) -> u8 { use_range(r.base, r.length) }
+
+machine main() -> u8 { mutable r: |r|::Region; r.base = 42u64 as address; check(r) }

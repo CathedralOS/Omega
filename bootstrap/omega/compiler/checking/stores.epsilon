@@ -49,6 +49,12 @@ machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], 
         }
     }
     machine field(slot: i32) {
+        transition (slot >= 0) && (slot < 16384) && (self.extent_peers[slot] >= 0) {
+            true -> incomplete()
+            _ -> bound(slot)
+        }
+    }
+    machine bound(slot: i32) {
         transition slot >= 0 { true -> return self.check_field_bound(source, slot, value) _ -> return 1 }
     }
     machine incomplete() { self.record_incomplete(4, at); return 0; }

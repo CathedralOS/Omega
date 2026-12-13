@@ -1,0 +1,15 @@
+data Region [copy]
+requires embed(self.base) + embed(self.length) <= address::Bound
+{ base: address; length: u64; spare: u64; }
+
+data Pair [copy] { a: Region; b: Region; }
+
+machine use_range(base: address, length: u64) -> u8
+requires embed(base) + embed(length) <= address::Bound
+{
+    42
+}
+
+machine check(p: @Pair) -> u8 { use_range(p.a.base, p.a.length) }
+
+machine main() -> u8 { 42 }

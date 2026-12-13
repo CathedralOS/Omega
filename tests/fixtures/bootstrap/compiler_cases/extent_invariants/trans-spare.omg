@@ -1,0 +1,11 @@
+data Region [copy]
+requires embed(self.base) + embed(self.length) <= address::Bound
+{ base: address; length: u64; spare: u64; }
+
+machine main() -> u8 {
+    mutable r: Region = Region { base: 1u64 as address, length: 18446744073709551615u64, spare: 0u64 };
+    transition true {
+        true -> { r.spare = 42u64; 42 },
+        _ -> 0
+    }
+}

@@ -1,0 +1,12 @@
+use {omega}/language/core/proof/foundation.omg as proof;
+
+let fits(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound;
+
+data Region [copy]
+requires fits(self.base, self.length)
+{ base: address; length: u64; spare: u64; }
+
+machine build(a: address, n: u64) -> Region
+{ Region { base: a, length: n, spare: 5u64 } }
+
+machine main() -> u8 { let r: Region = build(1u64 as address, 18446744073709551615u64); 42 }

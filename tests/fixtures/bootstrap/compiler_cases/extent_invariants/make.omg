@@ -1,0 +1,9 @@
+data Region [copy]
+requires embed(self.base) + embed(self.length) <= address::Bound
+{ base: address; length: u64; spare: u64; }
+
+machine build(a: address, n: u64) -> Region
+requires embed(a) + embed(n) <= address::Bound
+{ Region { base: a, length: n, spare: 5u64 } }
+
+machine main() -> u8 { let r: Region = build(1u64 as address, 18446744073709551615u64); 42 }

@@ -1,0 +1,69 @@
+base	exit	42
+bad	refuse	2	0	Region { base: 2
+shared	exit	42
+shared-bad	refuse	2	0	Region { base: 2
+double	exit	42
+two	refuse	2	0	use_range(p.a.base, p.b.length)
+make	exit	42
+make-bad	refuse	2	0	build(2u64 as address
+no-fact	refuse	2	0	Region { base: a
+switch	refuse	2	0	Region { base: a
+bad-operand	refuse	2	0	use_range(r.base, r.spare)
+mut	refuse	2	0	r.base = 2
+mut-size	refuse	2	0	r.length = 5
+mut-spare	exit	42
+mut-whole	exit	42
+whole-bad	refuse	2	0	Region { base: 2
+loan	refuse	2	0	@mutable r.length
+zero	exit	42
+overflow	refuse	2	0	Region { length: 1844
+wrong-field	refuse	2	0	data Region
+strict	refuse	2	0	data Region
+typed	refuse	2	0	data Region
+changed	refuse	2	0	use_range(r.base, r.length)
+record-only	exit	42
+double-inv	refuse	2	0	data Region
+extra	exit	42
+mutable-projection	refuse	2	0	use_range(r.base, r.length)
+array	refuse	2	0	batch[1].base = 2
+braces	refuse	2	0	r.base = 2
+trans	refuse	2	0	r.base = 2
+plain	refuse	2	0	r.base = 2
+over	refuse	2	0	Region { base: 2
+linear-write	refuse	2	0	r.base = 2
+borrow-linear	exit	42
+missing-self	refuse	2	0	data Region
+wrong-op	refuse	2	0	data Region
+nested	refuse	2	0	data Region
+bad-comparison	refuse	2	0	data Region
+typed-length	refuse	2	0	data Region
+multiple	exit	42
+extra-bad	refuse	2	0	machine main()
+omitted	refuse	2	0	Region { base: 1
+multiple-bad	refuse	2	0	Region { base: 1
+array-spare	exit	42
+braces-spare	exit	42
+trans-spare	exit	42
+plain-spare	exit	42
+named-base	exit	42
+named-shared	exit	42
+named-double	exit	42
+named-make	exit	42
+named-two	refuse	2	0	use_range(p.a.base, p.b.length)
+named-mut	refuse	2	0	r.base = 2
+named-mut-spare	exit	42
+named-mut-whole	exit	42
+named-bad	refuse	2	0	Region { base: 2
+named-wrong-field	refuse	2	0	data Region
+named-switch	refuse	2	0	Region { base: a
+named-mutable-projection	refuse	2	0	use_range(r.base, r.length)
+named-no-fact	refuse	2	0	Region { base: a
+named-loan	refuse	2	0	@mutable r.length
+named-typed	refuse	2	0	data Region
+cross	exit	42
+cross-over	refuse	2	0	|r|::Region { base: 2
+crossnamed	exit	42
+crossnamed-over	refuse	2	0	|r|::Region { base: 2
+cross-store	refuse	2	0	r.base = 42
+library	exit	42
+library-overflow	refuse	2	0	Region { base: 2
