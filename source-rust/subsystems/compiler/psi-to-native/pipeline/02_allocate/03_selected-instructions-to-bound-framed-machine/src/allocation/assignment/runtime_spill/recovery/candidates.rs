@@ -81,7 +81,7 @@ pub(crate) struct BatchFunctionIndex {
     indexed_bits: Option<Vec<u64>>,
     neighbor_offsets: Vec<u32>,
     neighbor_targets: Vec<VirtualRegisterId>,
-    extra_neighbors: std::cell::RefCell<Vec<(VirtualRegisterId, Vec<VirtualRegisterId>)>>,
+    extra_neighbors: std::cell::RefCell<ExtraNeighborTable>,
     pub(super) live_points: Vec<u64>,
     pub(super) occurrence_counts: Vec<u32>,
     pub(super) zero_relief: Vec<bool>,
@@ -1105,7 +1105,7 @@ impl BatchFunctionIndex {
             indexed_bits,
             neighbor_offsets,
             neighbor_targets,
-            extra_neighbors: std::cell::RefCell::new(Vec::new()),
+            extra_neighbors: std::cell::RefCell::new(ExtraNeighborTable::default()),
             live_points,
             occurrence_counts,
             zero_relief,
@@ -1153,7 +1153,7 @@ impl BatchFunctionIndex {
             return std::borrow::Cow::Borrowed(&self.neighbor_targets[start..end]);
         }
         let mut neighbor_rows = self.extra_neighbors.borrow_mut();
-        let build_neighbors = || {
+        let neighbors = neighbor_rows.get_or_insert_with(register, || {
             let mut list = Vec::with_capacity(self.register_degree(register));
             for pair in &ranges.interference {
                 if pair.lower == register {
@@ -1166,23 +1166,117 @@ impl BatchFunctionIndex {
                 list.sort_unstable();
             }
             list
+        });
+        std::borrow::Cow::Owned(neighbors.to_vec())
+    }
+}
+
+const EXTRA_NEIGHBOR_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn hash_virtual_register_id(register: VirtualRegisterId) -> u64 {
+    let mut mixed = u64::from(register.0);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    mixed ^ (mixed >> 31)
+}
+
+#[derive(Default)]
+struct ExtraNeighborTable {
+    entries: Vec<(VirtualRegisterId, Vec<VirtualRegisterId>)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl ExtraNeighborTable {
+    fn find_index(&self, register: VirtualRegisterId) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|(existing, _)| *existing == register);
         };
-        let row_index = if neighbor_rows
-            .last()
-            .is_none_or(|&(last_register, _)| last_register < register)
-        {
-            let row_index = neighbor_rows.len();
-            neighbor_rows.push((register, build_neighbors()));
-            row_index
-        } else {
-            match neighbor_rows.binary_search_by_key(&register, |(id, _)| *id) {
-                Ok(existing_index) => existing_index,
-                Err(insert_index) => {
-                    neighbor_rows.insert(insert_index, (register, build_neighbors()));
-                    insert_index
-                }
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (hash_virtual_register_id(register) as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.entries[entry_index].0 == register {
+                return Some(entry_index);
             }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn get_or_insert_with(
+        &mut self,
+        register: VirtualRegisterId,
+        build: impl FnOnce() -> Vec<VirtualRegisterId>,
+    ) -> &[VirtualRegisterId] {
+        if let Some(entry_index) = self.find_index(register) {
+            return self.entries[entry_index].1.as_slice();
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((register, build()));
+        if self.slots.is_some() {
+            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+                self.rehash();
+            } else {
+                self.place_slot(entry_index);
+            }
+        } else if self.entries.len() > EXTRA_NEIGHBOR_INLINE_LIMIT {
+            self.rehash();
+        }
+        self.entries[entry_index].1.as_slice()
+    }
+
+    fn rehash(&mut self) {
+        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, (entry_register, _)) in self.entries.iter().enumerate() {
+            let mut slot_position =
+                (hash_virtual_register_id(*entry_register) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn place_slot(&mut self, entry_index: usize) {
+        let register_hash = hash_virtual_register_id(self.entries[entry_index].0);
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
         };
-        std::borrow::Cow::Owned(neighbor_rows[row_index].1.clone())
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (register_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+}
+
+#[cfg(test)]
+mod extra_neighbor_table_tests {
+    use super::*;
+
+    #[test]
+    fn extra_neighbor_table_rehashes_and_reuses_rows() {
+        let mut table = ExtraNeighborTable::default();
+        for step in (1u32..=36).rev() {
+            let reg = VirtualRegisterId(step * 9);
+            let built = table.get_or_insert_with(reg, || vec![VirtualRegisterId(step)]);
+            assert_eq!(built, &[VirtualRegisterId(step)]);
+            let reused = table.get_or_insert_with(reg, || panic!("row must be reused"));
+            assert_eq!(reused, &[VirtualRegisterId(step)]);
+        }
+        assert!(table.slots.is_some());
+        assert_eq!(table.entries.len(), 36);
+        for step in 1u32..=36 {
+            let reg = VirtualRegisterId(step * 9);
+            let reused = table.get_or_insert_with(reg, || panic!("row must remain indexed"));
+            assert_eq!(reused, &[VirtualRegisterId(step)]);
+        }
     }
 }

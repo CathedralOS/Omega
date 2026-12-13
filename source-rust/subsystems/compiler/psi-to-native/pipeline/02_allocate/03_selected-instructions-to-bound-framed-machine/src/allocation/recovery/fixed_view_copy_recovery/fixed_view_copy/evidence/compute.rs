@@ -57,40 +57,106 @@ fn validate_roots(
     Ok(())
 }
 
-fn lookup_closing(
-    closing: &[(
-        selected_instructions::SelectedBlockId,
-        FixedPrecoloredSourceSegmentHome,
-    )],
-    block: selected_instructions::SelectedBlockId,
-) -> Option<FixedPrecoloredSourceSegmentHome> {
-    let direct = block.0 as usize;
-    if let Some(&(candidate, home)) = closing.get(direct)
-        && candidate == block
-    {
-        return Some(home);
-    }
-    closing
-        .binary_search_by_key(&block, |&(b, _)| b)
-        .ok()
-        .map(|index| closing[index].1)
+const CLOSING_HOME_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn hash_block_id(block: selected_instructions::SelectedBlockId) -> u64 {
+    let mut mixed = u64::from(block.0);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    mixed ^ (mixed >> 31)
 }
 
-fn upsert_closing(
-    closing: &mut Vec<(
+#[derive(Default)]
+struct BlockClosingHomeTable {
+    entries: Vec<(
         selected_instructions::SelectedBlockId,
         FixedPrecoloredSourceSegmentHome,
     )>,
-    block: selected_instructions::SelectedBlockId,
-    home: FixedPrecoloredSourceSegmentHome,
-) {
-    if closing.last().is_none_or(|&(last, _)| last < block) {
-        closing.push((block, home));
-        return;
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl BlockClosingHomeTable {
+    fn clear(&mut self) {
+        self.entries.clear();
+        if let Some(slots) = self.slots.as_deref_mut() {
+            slots.fill(None);
+        }
     }
-    match closing.binary_search_by_key(&block, |&(b, _)| b) {
-        Ok(index) => closing[index].1 = home,
-        Err(index) => closing.insert(index, (block, home)),
+
+    fn find_index(&self, block: selected_instructions::SelectedBlockId) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|&(existing, _)| existing == block);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (hash_block_id(block) as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.entries[entry_index].0 == block {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn get(
+        &self,
+        block: selected_instructions::SelectedBlockId,
+    ) -> Option<FixedPrecoloredSourceSegmentHome> {
+        let entry_index = self.find_index(block)?;
+        Some(self.entries[entry_index].1)
+    }
+
+    fn upsert(
+        &mut self,
+        block: selected_instructions::SelectedBlockId,
+        home: FixedPrecoloredSourceSegmentHome,
+    ) {
+        if let Some(entry_index) = self.find_index(block) {
+            self.entries[entry_index].1 = home;
+            return;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((block, home));
+        if self.slots.is_some() {
+            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+                self.rehash();
+            } else {
+                self.place_slot(entry_index);
+            }
+        } else if self.entries.len() > CLOSING_HOME_INLINE_LIMIT {
+            self.rehash();
+        }
+    }
+
+    fn rehash(&mut self) {
+        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, &(entry_block, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (hash_block_id(entry_block) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn place_slot(&mut self, entry_index: usize) {
+        let block_hash = hash_block_id(self.entries[entry_index].0);
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (block_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
     }
 }
 
@@ -103,7 +169,7 @@ fn derive_roster(
         return Err(FixedViewCopyError::SegmentEvidenceMismatch);
     }
     let mut boundaries = Vec::new();
-    let mut closing = Vec::new();
+    let mut closing = BlockClosingHomeTable::default();
     for (function, (requirements, homes)) in requirements.iter().zip(homes).enumerate() {
         bump(&mut work.functions)?;
         if requirements.machine != homes.machine {
@@ -137,7 +203,8 @@ fn derive_roster(
                             }
                         }
                         FixedPrecoloredSourceSegmentOpening::IncomingSourceEdgeV1 { connector } => {
-                            let source = lookup_closing(&closing, connector.source)
+                            let source = closing
+                                .get(connector.source)
                                 .ok_or(FixedViewCopyError::SegmentEvidenceMismatch)?;
                             if connector.target != fragment.block
                                 || source.allocation_domain != assignment.allocation_domain
@@ -156,7 +223,7 @@ fn derive_roster(
                                     if connector.target != fragment.block {
                                         return Err(FixedViewCopyError::SegmentEvidenceMismatch);
                                     }
-                                    lookup_closing(&closing, connector.source)
+                                    closing.get(connector.source)
                                 }
                                 None => previous,
                             }
@@ -187,7 +254,7 @@ fn derive_roster(
                     previous = Some(*assignment);
                 }
                 let last = previous.ok_or(FixedViewCopyError::SegmentEvidenceMismatch)?;
-                upsert_closing(&mut closing, fragment.block, last);
+                closing.upsert(fragment.block, last);
             }
         }
         if assignment_index != homes.assignments.len() {
@@ -276,3 +343,48 @@ fn bump(value: &mut u64) -> Result<(), FixedViewCopyError> {
 }
 
 use super::super::work::add;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use register_homes::{FixedPrecoloredHomeDomainId, FixedPrecoloredSourceSegmentId};
+    use register_model::{RegisterClassId, RegisterViewId};
+    use selected_instructions::{SelectedBlockId, VirtualRegisterId};
+
+    fn home_for(step: u32) -> FixedPrecoloredSourceSegmentHome {
+        FixedPrecoloredSourceSegmentHome {
+            virtual_register: VirtualRegisterId(1),
+            class: RegisterClassId(0),
+            source_segment: FixedPrecoloredSourceSegmentId(step),
+            allocation_domain: FixedPrecoloredHomeDomainId(step),
+            view: RegisterViewId(step as u16),
+        }
+    }
+
+    #[test]
+    fn block_closing_home_table_rehashes_overwrites_and_clears() {
+        let mut table = BlockClosingHomeTable::default();
+        for step in (1u32..=36).rev() {
+            let block = SelectedBlockId(step * 7);
+            table.upsert(block, home_for(step));
+            table.upsert(block, home_for(step + 100));
+        }
+        assert!(table.slots.is_some());
+        for step in 1u32..=36 {
+            assert_eq!(
+                table
+                    .get(SelectedBlockId(step * 7))
+                    .map(|h| h.allocation_domain.0),
+                Some(step + 100)
+            );
+        }
+        assert_eq!(table.get(SelectedBlockId(9999)), None);
+        table.clear();
+        assert_eq!(table.get(SelectedBlockId(7)), None);
+        table.upsert(SelectedBlockId(7), home_for(42));
+        assert_eq!(
+            table.get(SelectedBlockId(7)).map(|h| h.allocation_domain.0),
+            Some(42)
+        );
+    }
+}
