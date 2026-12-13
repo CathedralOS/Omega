@@ -817,12 +817,7 @@ fn conformance_requirement_candidates(
         .machine(caller_machine)
         .map(|machine| machine.lexical_root(&source.machines))?;
     let root_symbol = source_root.symbol;
-    let implementation = program.conformances().iter().find(|conformance| {
-        conformance
-            .rows
-            .iter()
-            .any(|row| row.source.owns_realization() && row.realization_machine == root_symbol)
-    })?;
+    let implementation = owning_conformance_for_realization(program, root_symbol)?;
     let declaring_trait = source_root.trait_default_origin.declaring_trait;
     let allowed_traits = declaring_trait.is_valid().then(|| {
         let mut visible = Vec::new();
@@ -1352,4 +1347,143 @@ pub(crate) fn reject_duplicate_result_overloads(program: &TypedTrees) -> Result<
         }
     }
     Ok(())
+}
+
+fn owning_conformance_for_realization(
+    program: &TypedTrees,
+    realization_machine: SymbolHandle,
+) -> Option<&crate::source_state::trait_definition::Conformance> {
+    if !realization_machine.is_valid() {
+        return None;
+    }
+    if let Some((conformance, _)) = program.owned_conformance_realization(realization_machine) {
+        return Some(conformance);
+    }
+    if program
+        .symbols
+        .symbols()
+        .nodes()
+        .is_valid(realization_machine)
+    {
+        let declaration_owner = program.symbols.get(realization_machine).declaration_owner;
+        if declaration_owner.is_valid()
+            && let Some(conformance) = program.conformance_by_symbol(declaration_owner)
+            && conformance.rows.iter().any(|row| {
+                row.source.owns_realization() && row.realization_machine == realization_machine
+            })
+        {
+            return Some(conformance);
+        }
+    }
+    program.conformances().iter().find(|conformance| {
+        conformance.rows.iter().any(|row| {
+            row.source.owns_realization() && row.realization_machine == realization_machine
+        })
+    })
+}
+
+#[cfg(test)]
+mod owning_conformance_tests {
+    use super::owning_conformance_for_realization;
+    use crate::source_state::{
+        TypedTrees,
+        name::Identifier,
+        trait_definition::{Conformance, ConformanceRow, ConformanceRowSource},
+    };
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolHandle, SymbolKind, SymbolNameRef};
+
+    fn make_row(realization_machine: SymbolHandle, source: ConformanceRowSource) -> ConformanceRow {
+        ConformanceRow {
+            declaring_trait: SymbolHandle::invalid(),
+            declaring_trait_name: Identifier::generated("Trait"),
+            requirement: SymbolHandle::invalid(),
+            requirement_name: Identifier::generated("req"),
+            realization_machine,
+            realization_state: SymbolHandle::invalid(),
+            realization_name: Identifier::generated("impl_req"),
+            source,
+        }
+    }
+
+    #[test]
+    fn owning_conformance_resolves_single_multi_row_and_fallback_owners() {
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            [
+                (SymbolKind::Conformance, SymbolNameRef::Static("ConfDirect")),
+                (SymbolKind::Conformance, SymbolNameRef::Static("ConfMulti")),
+                (
+                    SymbolKind::Conformance,
+                    SymbolNameRef::Static("ConfFallback"),
+                ),
+                (SymbolKind::Machine, SymbolNameRef::Static("direct_machine")),
+                (SymbolKind::Machine, SymbolNameRef::Static("multi_machine")),
+                (
+                    SymbolKind::Machine,
+                    SymbolNameRef::Static("fallback_machine"),
+                ),
+                (SymbolKind::Machine, SymbolNameRef::Static("ref_machine")),
+            ],
+        );
+        let conf_direct = children.handle_at(0);
+        let conf_multi = children.handle_at(1);
+        let conf_fallback = children.handle_at(2);
+        let direct_machine = children.handle_at(3);
+        let multi_machine = children.handle_at(4);
+        let fallback_machine = children.handle_at(5);
+        let ref_machine = children.handle_at(6);
+        let mut symbols = builder.finish();
+        symbols
+            .record_declaration_owner(direct_machine, conf_direct)
+            .unwrap();
+        symbols
+            .record_declaration_owner(multi_machine, conf_multi)
+            .unwrap();
+        let mut program = TypedTrees::with_roots(Default::default(), Default::default(), symbols);
+
+        program.push_conformance(Conformance {
+            symbol: conf_direct,
+            rows: vec![
+                make_row(ref_machine, ConformanceRowSource::Reference),
+                make_row(direct_machine, ConformanceRowSource::Inline),
+            ],
+            ..Default::default()
+        });
+        program.push_conformance(Conformance {
+            symbol: conf_multi,
+            rows: vec![
+                make_row(multi_machine, ConformanceRowSource::Inline),
+                make_row(multi_machine, ConformanceRowSource::TraitDefault),
+            ],
+            ..Default::default()
+        });
+        program.push_conformance(Conformance {
+            symbol: conf_fallback,
+            rows: vec![make_row(
+                fallback_machine,
+                ConformanceRowSource::Synthesized,
+            )],
+            ..Default::default()
+        });
+
+        assert_eq!(
+            owning_conformance_for_realization(&program, direct_machine).map(|c| c.symbol),
+            Some(conf_direct)
+        );
+        assert_eq!(
+            owning_conformance_for_realization(&program, multi_machine).map(|c| c.symbol),
+            Some(conf_multi)
+        );
+        assert_eq!(
+            owning_conformance_for_realization(&program, fallback_machine).map(|c| c.symbol),
+            Some(conf_fallback)
+        );
+        assert_eq!(
+            owning_conformance_for_realization(&program, ref_machine).map(|c| c.symbol),
+            None
+        );
+    }
 }
