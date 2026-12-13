@@ -5580,15 +5580,24 @@ machine check_optimized_guard_and_midpoint(
     crashes? Trap
     terminates?
 {
+    // Literal Boolean arms branch directly. Explicit complementary guards
+    // exercise the optimizer's negation fold and the subsequent coverage check.
     let choice: @[u8] = "machine consume(bytes:@[u8;12], index:u64, previous:u8, run:u64,longest:u64) -> u64 requires index<bytes.length { let byte:u8 = bytes[index]; let next_run:u64= match byte == previous{true->run,false->1}; let next_longest:u64 = match next_run > longest {true-> next_run, false->longest}; next_longest}";
     require_true(check_decl_id(choice, 1, tokens, program, mono, ir, state));
+    let guarded_choice: @[u8] = "machine consume(bytes:@[u8;12], index:u64, previous:u8, run:u64,longest:u64) -> u64 requires index<bytes.length { let byte:u8 = bytes[index]; let next_run:u64= match {byte == previous -> run, !(byte == previous) -> 1}; let next_longest:u64 = match next_run > longest {true-> next_run, false->longest}; next_longest}";
+    require_true(check_decl_id(guarded_choice, 1, tokens, program, mono, ir, state));
     require_true(recheck_fold(program, ir, state, |psi|::OP_CMP_NEQ, |cst|::CHK_NON_EXHAUSTIVE));
 
     // The order comparison ranges over all signed pairs, including equal
     // extrema. The inverse must swap both operands and the strictness.
     let signed: @[u8] = "machine choose(left:i64,right:i64)->i64 {match left<right {true->left,false->right}}";
     require_true(check_decl_id(signed, 1, tokens, program, mono, ir, state));
+    let guarded_signed: @[u8] = "machine choose(left:i64,right:i64)->i64 {match {left < right -> left, !(left < right) -> right}}";
+    require_true(check_decl_id(guarded_signed, 1, tokens, program, mono, ir, state));
     require_true(recheck_fold(program, ir, state, |psi|::OP_CMP_LE, |cst|::CHK_NON_EXHAUSTIVE));
+
+    let other: @[u8] = "machine gap(x:u8,y:u8,z:u8) -> u8 { match {x == y -> x, !(x == z) -> y} }";
+    require_true(!check_decl_id(other, 1, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_NON_EXHAUSTIVE);
 
     let positive: @[u8] = "machine halve(value:i64)->i64 requires value>0 ensures result<value {value >> 1}";
     require_true(check_decl_id(positive, 1, tokens, program, mono, ir, state));

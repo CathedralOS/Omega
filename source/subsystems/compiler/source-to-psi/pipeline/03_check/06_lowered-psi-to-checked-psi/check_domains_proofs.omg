@@ -3781,7 +3781,7 @@ machine proves_product_premise(
         goal_high: u64,
         goal_low: |polynomial|::PolyNormalForm
     ) -> bool {
-        transition |cari|::same_integer_value(ir, cs, premise.arg1, goal_high) || (|cint|::is_const_int_val(ir, cs, premise.arg1) && |cint|::is_const_int_val(
+        transition |crel|::same_integer_value(ir, cs, premise.arg1, goal_high) || (|cint|::is_const_int_val(ir, cs, premise.arg1) && |cint|::is_const_int_val(
                 ir,
                 cs,
                 goal_high
@@ -7485,7 +7485,7 @@ machine proves_sum_of_squares(
         a: |psi|::Inst,
         b: |psi|::Inst
     ) -> bool {
-        a.op == |psi|::OP_EMBED && b.op == |psi|::OP_EMBED && a.type_id == b.type_id && |cari|::same_integer_value(ir, cs, a.arg0, b.arg0)
+        a.op == |psi|::OP_EMBED && b.op == |psi|::OP_EMBED && a.type_id == b.type_id && |crel|::same_integer_value(ir, cs, a.arg0, b.arg0)
     }
 }
 
@@ -7658,7 +7658,7 @@ machine proves_float_bits_round_trip(
     ) -> bool {
         let source: u64 = from.arg0;
         ((from.type_id == |psi|::TY_F32 && carrier == |psi|::TY_U32) || (from.type_id == |psi|::TY_F64 && carrier == |psi|::TY_U64)) && source > 0
-            && source < |psi|::MAX_VALS && ir.vals[source].type_id == carrier && |cari|::same_integer_value(ir, cs, source, expected)
+            && source < |psi|::MAX_VALS && ir.vals[source].type_id == carrier && |crel|::same_integer_value(ir, cs, source, expected)
     }
 }
 
