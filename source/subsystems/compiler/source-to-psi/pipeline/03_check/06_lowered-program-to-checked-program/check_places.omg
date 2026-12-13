@@ -937,6 +937,10 @@ public machine store_scalar_bounds(
 {
     cs.place_live[slot] = 1;
     cs.place_val[slot] = vid;
+    // A field write can replace the first slot of a joined record.
+    // Whole-place stores recompute both endpoints after this step.
+    cs.place_le_val[slot] = 0;
+    cs.place_ge_val[slot] = 0;
     cs.field_loan_id[slot] = cs.val_loan_id[vid];
     cs.place_lo[slot] = cs.val_lo[vid];
     cs.place_hi[slot] = cs.val_hi[vid];
