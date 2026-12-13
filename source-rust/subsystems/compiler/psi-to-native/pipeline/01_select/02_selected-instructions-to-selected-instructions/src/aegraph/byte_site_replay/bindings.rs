@@ -304,7 +304,17 @@ impl Input {
                     let Some(parent) = upstream.copy else {
                         let bounds = self.carrier_bounds(producer, 64, false);
                         if let Some((low, high)) = bounds {
-                            premises.carriers.push((source as u32, low, high));
+                            // An inferred singleton is a word value only
+                            // when it follows from the selected operations
+                            // alone. Its producer is the last operation,
+                            // even when a different producer has equal bits.
+                            if low == high {
+                                premises
+                                    .literals
+                                    .push((source as u32, low as u64, producer));
+                            } else {
+                                premises.carriers.push((source as u32, low, high));
+                            }
                         }
                         if let Some((low, high)) = self.carrier_bounds(producer, 64, true)
                             && Some((low, high)) != bounds
