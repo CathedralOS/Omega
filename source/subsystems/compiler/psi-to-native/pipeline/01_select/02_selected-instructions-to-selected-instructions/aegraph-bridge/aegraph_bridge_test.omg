@@ -16,6 +16,7 @@ use packed_regions_replay.omg as prr;
 use correspondence_checks.omg as cc;
 use known_bits_and_entry_ranges.omg as kb;
 use bindings_and_arguments_audit.omg as ba;
+use visits_and_arm_inputs_audit.omg as va;
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
@@ -29,6 +30,7 @@ public data TestBufs {
     preg_ws: |prr|::PackedRegionWorkspace;
     kb_ws: |kb|::KnownBitsWorkspace;
     bind_ws: |ba|::BindingsWorkspace;
+    visit_ws: |va|::VisitsWorkspace;
     insts: [|rp|::BridgeInst; 16];
     live_after: [u64; 16];
     known_consts: [u64; 16];
@@ -4352,4 +4354,294 @@ machine test_bindings_and_arguments_audit(
     };
     require_true(|ba|::anchor_identifies(cmp_anchor, 0u64, 3u64, 1u64, 5u32, @cmp_rows[..], @cmp_ops[..]));
     require_true(!|ba|::anchor_identifies(cmp_anchor, 0u64, 3u64, 1u64, 4u32, @cmp_rows[..], @cmp_ops[..]));
+}
+
+machine test_visits_and_arm_inputs_audit(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. `direct_arguments_use_the_recorded_arm64_destinations` (`visits.rs:750`):
+    //    X0 (view 0) + optional Stack indirect placement -> accepted; X15 (view 30) -> accepted;
+    //    X8 / X19 -> rejected (`UNKNOWN_ARM_REG`); wrong view / scalar type / value ID -> rejected.
+    let v_regs: [|va|::VisitRegisterMeta; 2] = [
+        |va|::VisitRegisterMeta {
+            register_id: 0u32,
+            class_id: 0u32,
+            scalar_tag: 32u32,
+            origin_kind: |va|::VISIT_ORIGIN_INSTRUCTION_RESULT,
+            origin_instruction: 47u32,
+            origin_source_value: 8u64
+        },
+        |va|::VisitRegisterMeta {
+            register_id: 1u32,
+            class_id: 0u32,
+            scalar_tag: 32u32,
+            origin_kind: |va|::VISIT_ORIGIN_OTHER,
+            origin_instruction: 0u32,
+            origin_source_value: 0u64
+        }
+    ];
+    let x0_input: [|va|::VisitInputView; 1] = [|va|::VisitInputView { register_id: 0u32, has_fixed: true, fixed_class: 0u32, fixed_view: 0u32 }];
+    let x0_locs: [|va|::ArmArgumentLocation; 2] = [
+        |va|::ArmArgumentLocation {
+            location_kind: |va|::ARM_LOC_REGISTER,
+            bank_kind: |va|::ARM_BANK_X,
+            register_number: 0u32,
+            has_scalar_source: true,
+            source_value: 8u64,
+            source_scalar_tag: 32u32
+        },
+        |va|::ArmArgumentLocation {
+            location_kind: |va|::ARM_LOC_STACK,
+            bank_kind: |va|::ARM_BANK_OTHER,
+            register_number: 0u32,
+            has_scalar_source: false,
+            source_value: 0u64,
+            source_scalar_tag: 0u32
+        }
+    ];
+    let v_calls: [|va|::VisitCall; 1] = [|va|::VisitCall { is_terminator: false, block_id: 12u32, instruction_id: 88u32, op_count: 1u8, op0: 7u64, opcode_tag: 1u8, target_kind: |va|::TARGET_KIND_MACHINE, target_id: 2u64, reads_hash: 10u64, writes_hash: 0u64, references_hash: 83u64, declarations_hash: 42u64, inputs_start: 0u32, inputs_len: 1u32 }];
+    let v_contracts: [|va|::VisitContract; 1] = [|va|::VisitContract { instruction_id: 88u32, target_kind: |va|::TARGET_KIND_MACHINE, target_id: 2u64, locs_start: 0u32, locs_len: 2u32 }];
+    require_true(|va|::seal_visit(@v_calls[..], @v_contracts[..], 1u64, 1u64) == |va|::VISIT_STATUS_OK);
+    // Absent contract rejected (`WRONG_CONTRACT_COUNT` / `UNPAIRED_CALL`).
+    let no_contracts: [|va|::VisitContract; 0] = [];
+    require_true(|va|::seal_visit(@v_calls[..], @no_contracts[..], 1u64, 1u64) == |va|::VISIT_STATUS_WRONG_CONTRACT_COUNT);
+    require_true(|va|::seal_visit(@v_calls[..], @no_contracts[..], 1u64, 0u64) == |va|::VISIT_STATUS_UNPAIRED_CALL);
+
+    let v_sites: [|va|::VisitSiteRow; 3] = [
+        |va|::VisitSiteRow {
+            site_kind: |va|::SITE_KIND_PURE,
+            instruction_id: 47u32,
+            op_count: 0u8,
+            op0: 0u64
+        },
+        |va|::VisitSiteRow {
+            site_kind: |va|::SITE_KIND_BARRIER,
+            instruction_id: 88u32,
+            op_count: 1u8,
+            op0: 7u64
+        },
+        |va|::VisitSiteRow {
+            site_kind: |va|::SITE_KIND_TERMINATOR,
+            instruction_id: 92u32,
+            op_count: 0u8,
+            op0: 0u64
+        }
+    ];
+    let v_ops: [|va|::VisitOperandRow; 3] = [
+        |va|::VisitOperandRow {
+            is_call_opcode: false,
+            opcode_tag: 0u8,
+            target_kind: 0u8,
+            target_id: 0u64,
+            reads_hash: 0u64,
+            writes_hash: 0u64,
+            references_hash: 0u64,
+            declarations_hash: 0u64
+        },
+        |va|::VisitOperandRow {
+            is_call_opcode: true,
+            opcode_tag: 1u8,
+            target_kind: |va|::TARGET_KIND_MACHINE,
+            target_id: 2u64,
+            reads_hash: 10u64,
+            writes_hash: 0u64,
+            references_hash: 83u64,
+            declarations_hash: 42u64
+        },
+        |va|::VisitOperandRow {
+            is_call_opcode: false,
+            opcode_tag: 0u8,
+            target_kind: 0u8,
+            target_id: 0u64,
+            reads_hash: 0u64,
+            writes_hash: 0u64,
+            references_hash: 0u64,
+            declarations_hash: 0u64
+        }
+    ];
+    let res_ok: |va|::VisitBindResult = |va|::bind_visit(
+        true,
+        false,
+        false,
+        @v_sites[..],
+        @v_calls[..],
+        @v_contracts[..],
+        @x0_input[..],
+        @x0_locs[..],
+        @v_ops[..],
+        @v_regs[..],
+        @mutable bufs.visit_ws
+    );
+    require_true(res_ok.status == |va|::VISIT_STATUS_OK && res_ok.bound_calls == 1u64 && res_ok.arm_summary.checked_integers == 1u64 && res_ok.arm_summary.scalar_registers == 1u64);
+    require_true(bufs.visit_ws.scalar_count == 1u64 && bufs.visit_ws.scalars[0u64].producer_id == 47u32 && bufs.visit_ws.scalars[0u64].origin_kind == |va|::SCALAR_ORIGIN_MATCHING);
+
+    // Extended direct register X15 (view 30) accepted; X8 / X19 rejected as direct argument registers.
+    let x15_input: [|va|::VisitInputView; 1] = [|va|::VisitInputView { register_id: 0u32, has_fixed: true, fixed_class: 0u32, fixed_view: 30u32 }];
+    mutable x15_locs: [|va|::ArmArgumentLocation; 2] = x0_locs;
+    x15_locs[0u64].register_number = 15u32;
+    require_true(|va|::check_arm64_direct_inputs(false, @x15_input[..], 0u64, 1u64, @x15_locs[..], 0u64, 1u64, @v_regs[..], 1u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_OK);
+    x15_locs[0u64].register_number = 8u32;
+    require_true(|va|::check_arm64_direct_inputs(false, @x15_input[..], 0u64, 1u64, @x15_locs[..], 0u64, 1u64, @v_regs[..], 1u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_UNKNOWN_ARM_REG);
+    // Mismatched scalar value ID rejected before final_snapshot, allowed as SCALAR_ORIGIN_DIFFERENT in final_snapshot.
+    mutable diff_locs: [|va|::ArmArgumentLocation; 2] = x0_locs;
+    diff_locs[0u64].source_value = 7u64;
+    require_true(|va|::check_arm64_direct_inputs(false, @x0_input[..], 0u64, 1u64, @diff_locs[..], 0u64, 1u64, @v_regs[..], 1u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_WRONG_ARM_SCALAR_IDENTITY);
+    bufs.visit_ws.scalar_count = 0u64;
+    require_true(|va|::check_arm64_direct_inputs(true, @x0_input[..], 0u64, 1u64, @diff_locs[..], 0u64, 1u64, @v_regs[..], 1u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_OK);
+    require_true(bufs.visit_ws.scalars[0u64].origin_kind == |va|::SCALAR_ORIGIN_DIFFERENT);
+
+    // 2. `mixed_arguments_use_distinct_lanes_in_register_order` (`visits.rs:837`):
+    //    V1 + X1 -> inputs [(0, 2), (3, 70), (0, 16), (0, 38)] accepted (1 int, 1 vec, 2 private).
+    let mix_locs: [|va|::ArmArgumentLocation; 2] = [
+        |va|::ArmArgumentLocation {
+            location_kind: |va|::ARM_LOC_REGISTER,
+            bank_kind: |va|::ARM_BANK_V,
+            register_number: 1u32,
+            has_scalar_source: false,
+            source_value: 0u64,
+            source_scalar_tag: 0u32
+        },
+        |va|::ArmArgumentLocation {
+            location_kind: |va|::ARM_LOC_REGISTER,
+            bank_kind: |va|::ARM_BANK_X,
+            register_number: 1u32,
+            has_scalar_source: false,
+            source_value: 0u64,
+            source_scalar_tag: 0u32
+        }
+    ];
+    let mix_inputs: [|va|::VisitInputView; 4] = [
+        |va|::VisitInputView {
+            register_id: 0u32,
+            has_fixed: true,
+            fixed_class: 0u32,
+            fixed_view: 2u32
+        },
+        |va|::VisitInputView {
+            register_id: 0u32,
+            has_fixed: true,
+            fixed_class: 3u32,
+            fixed_view: 70u32
+        },
+        |va|::VisitInputView {
+            register_id: 0u32,
+            has_fixed: true,
+            fixed_class: 0u32,
+            fixed_view: 16u32
+        },
+        |va|::VisitInputView {
+            register_id: 0u32,
+            has_fixed: true,
+            fixed_class: 0u32,
+            fixed_view: 38u32
+        }
+    ];
+    let mix_res: |va|::ArmInputsSummary = |va|::check_arm64_direct_inputs(
+        false,
+        @mix_inputs[..],
+        0u64,
+        4u64,
+        @mix_locs[..],
+        0u64,
+        2u64,
+        @v_regs[..],
+        0u32,
+        @mutable bufs.visit_ws
+    );
+    require_true(mix_res.status == |va|::VISIT_STATUS_OK && mix_res.checked_integers == 1u64 && mix_res.checked_vectors == 1u64 && mix_res.private_views == 2u64);
+    // Swapped X19/X8 order rejected (`UNEXPECTED_ARM_INPUT`).
+    let mix_bad_priv: [|va|::VisitInputView; 4] = [
+        mix_inputs[0u64],
+        mix_inputs[1u64],
+        mix_inputs[3u64],
+        mix_inputs[2u64]
+    ];
+    require_true(|va|::check_arm64_direct_inputs(false, @mix_bad_priv[..], 0u64, 4u64, @mix_locs[..], 0u64, 2u64, @v_regs[..], 0u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_UNEXPECTED_ARM_INPUT);
+    // Duplicate integer slot X1, X1 rejected (`DUPLICATE_OR_REVERSED_INT`).
+    let dup_int_locs: [|va|::ArmArgumentLocation; 2] = [mix_locs[1u64], mix_locs[1u64]];
+    require_true(|va|::check_arm64_direct_inputs(false, @mix_inputs[..], 0u64, 2u64, @dup_int_locs[..], 0u64, 2u64, @v_regs[..], 0u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_DUPLICATE_OR_REVERSED_INT);
+
+    // 3. `a_bypass_has_no_operand_credit_and_still_needs_site_operations` (`visits.rs:984`):
+    let bypass_sites: [|va|::VisitSiteRow; 2] = [
+        |va|::VisitSiteRow {
+            site_kind: |va|::SITE_KIND_BYPASS_U,
+            instruction_id: 88u32,
+            op_count: 1u8,
+            op0: 7u64
+        },
+        |va|::VisitSiteRow {
+            site_kind: |va|::SITE_KIND_TERMINATOR,
+            instruction_id: 92u32,
+            op_count: 0u8,
+            op0: 0u64
+        }
+    ];
+    let no_ops: [|va|::VisitOperandRow; 0] = [];
+    let bypass_ok: |va|::VisitBindResult = |va|::bind_visit(
+        false,
+        false,
+        true,
+        @bypass_sites[..],
+        @v_calls[..],
+        @v_contracts[..],
+        @x0_input[..],
+        @x0_locs[..],
+        @no_ops[..],
+        @v_regs[..],
+        @mutable bufs.visit_ws
+    );
+    require_true(bypass_ok.status == |va|::VISIT_STATUS_OK && bypass_ok.bound_calls == 0u64 && bypass_ok.bypassed_calls == 1u64);
+    // Mixed bypass reasons (`u88`, `n90`) rejected (`MIXED_BYPASS_REASONS`).
+    let mixed_bypass: [|va|::VisitSiteRow; 3] = [
+        |va|::VisitSiteRow {
+            site_kind: |va|::SITE_KIND_BYPASS_U,
+            instruction_id: 88u32,
+            op_count: 1u8,
+            op0: 7u64
+        },
+        |va|::VisitSiteRow {
+            site_kind: |va|::SITE_KIND_BYPASS_N,
+            instruction_id: 90u32,
+            op_count: 0u8,
+            op0: 0u64
+        },
+        |va|::VisitSiteRow {
+            site_kind: |va|::SITE_KIND_TERMINATOR,
+            instruction_id: 92u32,
+            op_count: 0u8,
+            op0: 0u64
+        }
+    ];
+    require_true(|va|::bind_visit(
+        false,
+        false,
+        true,
+        @mixed_bypass[..],
+        @v_calls[..],
+        @v_contracts[..],
+        @x0_input[..],
+        @x0_locs[..],
+        @no_ops[..],
+        @v_regs[..],
+        @mutable bufs.visit_ws
+    ).status == |va|::VISIT_STATUS_MIXED_BYPASS_REASONS);
+    // Wrong call operation on bypass site (`op 6` vs `op 7`) rejected (`WRONG_CALL_OPERATIONS`).
+    mutable bad_op_bypass: [|va|::VisitSiteRow; 2] = bypass_sites;
+    bad_op_bypass[0u64].op0 = 6u64;
+    require_true(|va|::bind_visit(
+        false,
+        false,
+        true,
+        @bad_op_bypass[..],
+        @v_calls[..],
+        @v_contracts[..],
+        @x0_input[..],
+        @x0_locs[..],
+        @no_ops[..],
+        @v_regs[..],
+        @mutable bufs.visit_ws
+    ).status == |va|::VISIT_STATUS_WRONG_CALL_OPERATIONS);
 }
