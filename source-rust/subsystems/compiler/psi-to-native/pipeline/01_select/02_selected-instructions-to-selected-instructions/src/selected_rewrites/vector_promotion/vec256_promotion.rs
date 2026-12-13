@@ -553,6 +553,7 @@ fn analyze_wide_slots(
     }
 
     let mut ptr_to_slot_global: VregMap<(usize, LocalStorageSlotId, u32)> = VregMap::new();
+    let mut ptr_roots: Vec<VirtualRegisterId> = Vec::new();
     let mut ptr_copies: Vec<(usize, VirtualRegisterId, VirtualRegisterId, Option<u32>)> =
         Vec::new();
     for (block_idx, block) in function.blocks.iter().enumerate() {
@@ -567,10 +568,11 @@ fn analyze_wide_slots(
                     && inst.operands.len() == 1
                     && !multi_def_vregs.contains(&inst.operands[0].virtual_register) =>
                 {
-                    ptr_to_slot_global.insert(
-                        inst.operands[0].virtual_register,
-                        (block_idx, *s, *byte_offset),
-                    );
+                    let dst = inst.operands[0].virtual_register;
+                    if ptr_to_slot_global.get(&dst).is_none() {
+                        ptr_roots.push(dst);
+                    }
+                    ptr_to_slot_global.insert(dst, (block_idx, *s, *byte_offset));
                 }
                 SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                     ptr_copies.push((
@@ -594,39 +596,14 @@ fn analyze_wide_slots(
             }
         }
     }
-    if ptr_to_slot_global.len() > 0 && !ptr_copies.is_empty() {
-        for _ in 0..8 {
-            let prev = ptr_to_slot_global.len();
-            for &(block_idx, src, dst, maybe_offset) in &ptr_copies {
-                let Some(&(_, s, off)) = ptr_to_slot_global.get(&src) else {
-                    continue;
-                };
-                match maybe_offset {
-                    None => {
-                        if !multi_def_vregs.contains(&dst) {
-                            ptr_to_slot_global.insert_if_vacant(dst, (block_idx, s, off));
-                        } else {
-                            sorted_set_insert(&mut escaped, s);
-                        }
-                    }
-                    Some(byte_offset) => {
-                        let size = slot_sizes.get(&s).copied().unwrap_or(0);
-                        if !multi_def_vregs.contains(&dst)
-                            && let Some(sum) = off.checked_add(byte_offset)
-                            && (sum as usize) <= size
-                        {
-                            ptr_to_slot_global.insert_if_vacant(dst, (block_idx, s, sum));
-                        } else {
-                            sorted_set_insert(&mut escaped, s);
-                        }
-                    }
-                }
-            }
-            if ptr_to_slot_global.len() == prev {
-                break;
-            }
-        }
-    }
+    propagate_wide_ptr_copies_worklist(
+        ptr_roots,
+        &mut ptr_copies,
+        slot_sizes,
+        multi_def_vregs,
+        &mut ptr_to_slot_global,
+        &mut escaped,
+    );
 
     for block in &function.blocks {
         for inst in &block.instructions {
@@ -2552,5 +2529,112 @@ mod wide_chunk_liveness_worklist_tests {
             &chunk_kill,
         );
         assert_eq!(live_in, vec![0b1101, 0b1101, 0b1111, 0b1000, 0]);
+    }
+
+    #[test]
+    fn wide_ptr_copies_worklist_handles_deep_reverse_chains_and_escapes() {
+        let slot_ok = LocalStorageSlotId::Boundary {
+            operation: semantic_vocabulary::OperationId::new(1).unwrap(),
+        };
+        let slot_oob = LocalStorageSlotId::Boundary {
+            operation: semantic_vocabulary::OperationId::new(2).unwrap(),
+        };
+        let mut slot_sizes = SlotMap::new();
+        slot_sizes.insert(slot_ok, 128);
+        slot_sizes.insert(slot_oob, 32);
+
+        let mut multi_def = VregSet::new();
+        multi_def.insert(VirtualRegisterId(20));
+
+        let mut ptr_to_slot = VregMap::new();
+        ptr_to_slot.insert(VirtualRegisterId(0), (0, slot_ok, 0));
+        ptr_to_slot.insert(VirtualRegisterId(12), (0, slot_oob, 16));
+
+        let mut copies: Vec<(usize, VirtualRegisterId, VirtualRegisterId, Option<u32>)> = (0
+            ..10u32)
+            .rev()
+            .map(|i| {
+                (
+                    0,
+                    VirtualRegisterId(i),
+                    VirtualRegisterId(i + 1),
+                    if i % 2 == 0 { Some(8) } else { None },
+                )
+            })
+            .collect();
+        copies.push((0, VirtualRegisterId(12), VirtualRegisterId(13), Some(32)));
+
+        let mut escaped: Vec<LocalStorageSlotId> = Vec::new();
+        propagate_wide_ptr_copies_worklist(
+            vec![VirtualRegisterId(0), VirtualRegisterId(12)],
+            &mut copies,
+            &slot_sizes,
+            &multi_def,
+            &mut ptr_to_slot,
+            &mut escaped,
+        );
+
+        assert!(!sorted_set_contains(&escaped, slot_ok));
+        assert!(sorted_set_contains(&escaped, slot_oob));
+        assert_eq!(
+            ptr_to_slot.get(&VirtualRegisterId(10)),
+            Some(&(0, slot_ok, 40))
+        );
+        assert_eq!(ptr_to_slot.get(&VirtualRegisterId(13)), None);
+    }
+}
+
+fn propagate_wide_ptr_copies_worklist(
+    mut worklist: Vec<VirtualRegisterId>,
+    ptr_copies: &mut [(usize, VirtualRegisterId, VirtualRegisterId, Option<u32>)],
+    slot_sizes: &SlotMap<usize>,
+    multi_def_vregs: &VregSet,
+    ptr_to_slot_global: &mut VregMap<(usize, LocalStorageSlotId, u32)>,
+    escaped: &mut Vec<LocalStorageSlotId>,
+) {
+    if worklist.is_empty() || ptr_copies.is_empty() {
+        return;
+    }
+    ptr_copies.sort_by_key(|edge| edge.1.0);
+    let mut head_index = 0usize;
+    while head_index < worklist.len() {
+        let src_vreg = worklist[head_index];
+        head_index += 1;
+        let Some(&(_, slot, base_offset)) = ptr_to_slot_global.get(&src_vreg) else {
+            continue;
+        };
+        let start_edge = ptr_copies.partition_point(|edge| edge.1.0 < src_vreg.0);
+        for &(block_idx, edge_src, dst_vreg, maybe_offset) in &ptr_copies[start_edge..] {
+            if edge_src != src_vreg {
+                break;
+            }
+            match maybe_offset {
+                None => {
+                    if !multi_def_vregs.contains(&dst_vreg) {
+                        if !ptr_to_slot_global.contains_key(&dst_vreg) {
+                            ptr_to_slot_global
+                                .insert_if_vacant(dst_vreg, (block_idx, slot, base_offset));
+                            worklist.push(dst_vreg);
+                        }
+                    } else {
+                        sorted_set_insert(escaped, slot);
+                    }
+                }
+                Some(byte_offset) => {
+                    let size = slot_sizes.get(&slot).copied().unwrap_or(0);
+                    if !multi_def_vregs.contains(&dst_vreg)
+                        && let Some(sum) = base_offset.checked_add(byte_offset)
+                        && (sum as usize) <= size
+                    {
+                        if !ptr_to_slot_global.contains_key(&dst_vreg) {
+                            ptr_to_slot_global.insert_if_vacant(dst_vreg, (block_idx, slot, sum));
+                            worklist.push(dst_vreg);
+                        }
+                    } else {
+                        sorted_set_insert(escaped, slot);
+                    }
+                }
+            }
+        }
     }
 }

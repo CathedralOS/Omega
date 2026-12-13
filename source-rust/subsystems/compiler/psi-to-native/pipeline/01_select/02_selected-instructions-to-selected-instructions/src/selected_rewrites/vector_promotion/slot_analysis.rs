@@ -235,6 +235,7 @@ pub(super) fn analyze_non_escaping_slots(
     // Track local pointers across all blocks (single-def SSA FrameAddress -> CopyI64 / AddressOffset)
     // and ensure no pointer escapes to a terminator, stored value, call, or unsupported op.
     let mut ptr_to_slot_global: VregMap<(usize, LocalStorageSlotId, u32)> = VregMap::new();
+    let mut ptr_roots: Vec<VirtualRegisterId> = Vec::new();
     let mut ptr_edges: Vec<(usize, VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
     let mut needs_const_vregs = false;
     for (block_idx, block) in function.blocks.iter().enumerate() {
@@ -249,10 +250,11 @@ pub(super) fn analyze_non_escaping_slots(
                     && inst.operands.len() == 1
                     && !multi_def_vregs.contains(&inst.operands[0].virtual_register) =>
                 {
-                    ptr_to_slot_global.insert(
-                        inst.operands[0].virtual_register,
-                        (block_idx, *s, *byte_offset),
-                    );
+                    let dst = inst.operands[0].virtual_register;
+                    if ptr_to_slot_global.get(&dst).is_none() {
+                        ptr_roots.push(dst);
+                    }
+                    ptr_to_slot_global.insert(dst, (block_idx, *s, *byte_offset));
                 }
                 SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                     ptr_edges.push((
@@ -282,34 +284,15 @@ pub(super) fn analyze_non_escaping_slots(
         }
     }
 
-    if ptr_to_slot_global.len() > 0 {
-        for _ in 0..8 {
-            let prev = ptr_to_slot_global.len();
-            for &(block_idx, src, dst, byte_offset) in &ptr_edges {
-                if let Some(&(_, s, off)) = ptr_to_slot_global.get(&src) {
-                    if byte_offset == 0 {
-                        if !multi_def_vregs.contains(&dst) {
-                            ptr_to_slot_global.insert_if_vacant(dst, (block_idx, s, off));
-                        } else {
-                            escaped.insert(s);
-                        }
-                    } else {
-                        let size = slot_sizes.get(&s).copied().unwrap_or(0);
-                        if !multi_def_vregs.contains(&dst)
-                            && let Some(sum) = off.checked_add(byte_offset)
-                            && (sum as usize) <= size
-                        {
-                            ptr_to_slot_global.insert_if_vacant(dst, (block_idx, s, sum));
-                        } else {
-                            escaped.insert(s);
-                        }
-                    }
-                }
-            }
-            if ptr_to_slot_global.len() == prev {
-                break;
-            }
-        }
+    if !ptr_roots.is_empty() {
+        propagate_local_ptr_edges_worklist(
+            ptr_roots,
+            &mut ptr_edges,
+            slot_sizes,
+            multi_def_vregs,
+            &mut ptr_to_slot_global,
+            &mut escaped,
+        );
 
         let mut const_vregs: StampMap<u64> = StampMap::new();
         if needs_const_vregs {
@@ -683,4 +666,119 @@ pub(super) fn max_used_value_id(function: &SelectedFunction) -> u64 {
         }
     }
     max_id
+}
+
+fn propagate_local_ptr_edges_worklist(
+    mut worklist: Vec<VirtualRegisterId>,
+    ptr_edges: &mut [(usize, VirtualRegisterId, VirtualRegisterId, u32)],
+    slot_sizes: &SlotMap<usize>,
+    multi_def_vregs: &VregSet,
+    ptr_to_slot_global: &mut VregMap<(usize, LocalStorageSlotId, u32)>,
+    escaped: &mut FlatSet<LocalStorageSlotId>,
+) {
+    if worklist.is_empty() || ptr_edges.is_empty() {
+        return;
+    }
+    ptr_edges.sort_by_key(|edge| edge.1.0);
+    let mut head_index = 0usize;
+    while head_index < worklist.len() {
+        let src_vreg = worklist[head_index];
+        head_index += 1;
+        let Some(&(_, slot, base_offset)) = ptr_to_slot_global.get(&src_vreg) else {
+            continue;
+        };
+        let start_edge = ptr_edges.partition_point(|edge| edge.1.0 < src_vreg.0);
+        for &(block_idx, edge_src, dst_vreg, byte_offset) in &ptr_edges[start_edge..] {
+            if edge_src != src_vreg {
+                break;
+            }
+            if byte_offset == 0 {
+                if !multi_def_vregs.contains(&dst_vreg) {
+                    if !ptr_to_slot_global.contains_key(&dst_vreg) {
+                        ptr_to_slot_global
+                            .insert_if_vacant(dst_vreg, (block_idx, slot, base_offset));
+                        worklist.push(dst_vreg);
+                    }
+                } else {
+                    escaped.insert(slot);
+                }
+            } else {
+                let size = slot_sizes.get(&slot).copied().unwrap_or(0);
+                if !multi_def_vregs.contains(&dst_vreg)
+                    && let Some(sum) = base_offset.checked_add(byte_offset)
+                    && (sum as usize) <= size
+                {
+                    if !ptr_to_slot_global.contains_key(&dst_vreg) {
+                        ptr_to_slot_global.insert_if_vacant(dst_vreg, (block_idx, slot, sum));
+                        worklist.push(dst_vreg);
+                    }
+                } else {
+                    escaped.insert(slot);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod ptr_escape_worklist_tests {
+    use super::*;
+
+    #[test]
+    fn local_ptr_escape_worklist_handles_deep_reverse_chains_multidef_and_oob() {
+        let slot_ok = LocalStorageSlotId::Boundary {
+            operation: semantic_vocabulary::OperationId::new(1).unwrap(),
+        };
+        let slot_oob = LocalStorageSlotId::Boundary {
+            operation: semantic_vocabulary::OperationId::new(2).unwrap(),
+        };
+        let slot_mdef = LocalStorageSlotId::Boundary {
+            operation: semantic_vocabulary::OperationId::new(3).unwrap(),
+        };
+        let mut slot_sizes = SlotMap::new();
+        slot_sizes.insert(slot_ok, 64);
+        slot_sizes.insert(slot_oob, 16);
+        slot_sizes.insert(slot_mdef, 32);
+
+        let mut multi_def = VregSet::new();
+        multi_def.insert(VirtualRegisterId(20));
+
+        let mut ptr_to_slot = VregMap::new();
+        ptr_to_slot.insert(VirtualRegisterId(0), (0, slot_ok, 0));
+        ptr_to_slot.insert(VirtualRegisterId(10), (0, slot_oob, 8));
+        ptr_to_slot.insert(VirtualRegisterId(15), (0, slot_mdef, 0));
+
+        // 9-hop reverse-ordered chain 0 -> 1 -> ... -> 9 (+4 each = 36 <= 64),
+        // plus OOB 10 -> 11 (+16 = 24 > 16) and multi-def copy 15 -> 20.
+        let mut edges: Vec<(usize, VirtualRegisterId, VirtualRegisterId, u32)> = (0..9u32)
+            .rev()
+            .map(|i| (0, VirtualRegisterId(i), VirtualRegisterId(i + 1), 4))
+            .collect();
+        edges.push((0, VirtualRegisterId(10), VirtualRegisterId(11), 16));
+        edges.push((0, VirtualRegisterId(15), VirtualRegisterId(20), 0));
+
+        let mut escaped: FlatSet<LocalStorageSlotId> = FlatSet::new();
+        propagate_local_ptr_edges_worklist(
+            vec![
+                VirtualRegisterId(0),
+                VirtualRegisterId(10),
+                VirtualRegisterId(15),
+            ],
+            &mut edges,
+            &slot_sizes,
+            &multi_def,
+            &mut ptr_to_slot,
+            &mut escaped,
+        );
+
+        assert!(!escaped.contains(&slot_ok));
+        assert!(escaped.contains(&slot_oob));
+        assert!(escaped.contains(&slot_mdef));
+        assert_eq!(
+            ptr_to_slot.get(&VirtualRegisterId(9)),
+            Some(&(0, slot_ok, 36))
+        );
+        assert_eq!(ptr_to_slot.get(&VirtualRegisterId(11)), None);
+        assert_eq!(ptr_to_slot.get(&VirtualRegisterId(20)), None);
+    }
 }

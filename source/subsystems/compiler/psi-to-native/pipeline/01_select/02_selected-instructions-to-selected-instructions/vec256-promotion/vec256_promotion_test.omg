@@ -734,3 +734,99 @@ public machine test_vec256_chunk_liveness_worklist_loop_and_kill()
     require_true(live_in[2u64] == 15u64);
     require_true(live_in[3u64] == 8u64);
 }
+
+public machine test_wide_ptr_origin_bfs_reverse_chain_and_escape()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap
+{
+    let slots: [|vp|::SlotSpec; 2] = [
+        |vp|::SlotSpec {
+            slot_id: 0u32,
+            size_bytes: 64u32,
+            is_foreign_result_home: false,
+            is_dedicated_local: false
+        },
+        |vp|::SlotSpec {
+            slot_id: 1u32,
+            size_bytes: 64u32,
+            is_foreign_result_home: false,
+            is_dedicated_local: false
+        }
+    ];
+    let blocks: [|vp|::BlockSpan; 1] = [|vp|::BlockSpan { inst_start: 0u32, inst_count: 7u32, succ0: 0u32, succ1: 0u32, succ_count: 0u32, edge_read_mask: 0u64, escape_mask: 0u32 }];
+    // Reverse-ordered chain for slot 0: v0 (+0) -> v1 (+8) -> v2 (+0) -> v3 (+16) = offset 24 (non-escaping).
+    // Reverse-ordered chain for slot 1: v4 (+0) -> v5 (+8) -> escape use on v5 (slot 1 escapes!).
+    let insts: [|vp|::InstOp; 7] = [
+        |vp|::InstOp {
+            kind: |vp|::OP_ESCAPE_USE,
+            dst: 0u32,
+            src0: 5u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_ADDR_OFFSET,
+            dst: 5u32,
+            src0: 4u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 8u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_ADDR_OFFSET,
+            dst: 3u32,
+            src0: 2u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 16u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_COPY,
+            dst: 2u32,
+            src0: 1u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_ADDR_OFFSET,
+            dst: 1u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 8u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_LOCAL_ADDR,
+            dst: 0u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_LOCAL_ADDR,
+            dst: 4u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 1u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        }
+    ];
+    mutable vreg_slot: [u32; 8];
+    mutable vreg_off: [u32; 8];
+    let res: |vp|::EscapeResult = |vp|::analyze_vec256_slots(@slots[..], @blocks[..], @insts[..], @mutable vreg_slot[..], @mutable vreg_off[..]);
+    require_true(res.eligible_mask == 3u32);
+    require_true(res.escaped_mask == 2u32);
+    require_true(res.promotable_mask == 1u32);
+    require_true(vreg_slot[3u64] == 0u32 && vreg_off[3u64] == 24u32);
+    require_true(vreg_slot[5u64] == 1u32 && vreg_off[5u64] == 8u32);
+}
