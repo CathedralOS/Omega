@@ -851,6 +851,73 @@ fn selection_requests(
     Ok(requests)
 }
 
+#[derive(Default)]
+struct VisitedTypeReferences {
+    entries: Vec<(u32, u32)>,
+    slots: Vec<Option<usize>>,
+}
+
+impl VisitedTypeReferences {
+    const INLINE_LIMIT: usize = 16;
+
+    fn key_hash(key: (u32, u32)) -> usize {
+        let arena_bits = u64::from(key.0);
+        let generation_bits = u64::from(key.1);
+        let mut mixed = arena_bits ^ (generation_bits << 17) ^ (generation_bits >> 11);
+        mixed ^= mixed >> 30;
+        mixed ^= (mixed & 0xFFFF_FFFF) << 27;
+        mixed ^= mixed >> 31;
+        mixed as usize
+    }
+
+    fn rebuild_slots(&mut self, slot_capacity: usize) {
+        let mut next_slots = vec![None; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        for (entry_index, &entry_key) in self.entries.iter().enumerate() {
+            let mut slot_index = Self::key_hash(entry_key) & slot_mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & slot_mask;
+            }
+            next_slots[slot_index] = Some(entry_index);
+        }
+        self.slots = next_slots;
+    }
+
+    fn insert(&mut self, key: (u32, u32)) -> bool {
+        if self.slots.is_empty() {
+            if self.entries.contains(&key) {
+                return false;
+            }
+            self.entries.push(key);
+            if self.entries.len() > Self::INLINE_LIMIT {
+                self.rebuild_slots(64);
+            }
+            return true;
+        }
+        if (self.entries.len() + 1) * 10 >= self.slots.len() * 7 {
+            self.rebuild_slots(self.slots.len() * 2);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = Self::key_hash(key) & slot_mask;
+        loop {
+            match self.slots[slot_index] {
+                Some(entry_index) => {
+                    if self.entries[entry_index] == key {
+                        return false;
+                    }
+                    slot_index = (slot_index + 1) & slot_mask;
+                }
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push(key);
+                    self.slots[slot_index] = Some(entry_index);
+                    return true;
+                }
+            }
+        }
+    }
+}
+
 /// Walks source references for an operand's chosen declarations.
 /// Aliases keep their written name and arguments; their expanded type
 /// is a semantic dependency, not a new caller choice.
@@ -858,7 +925,7 @@ struct SelectionReferences<'source> {
     typed: &'source TypedTrees,
     supplier_custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
     requests: Vec<semantic_vocabulary::compiler_evaluation::DeclarationAuthorityRequest>,
-    visited: Vec<(u32, u32)>,
+    visited: VisitedTypeReferences,
     failed: Option<String>,
 }
 
@@ -869,7 +936,7 @@ impl<'source> SelectionReferences<'source> {
             typed,
             supplier_custody,
             requests: Vec::new(),
-            visited: Vec::new(),
+            visited: VisitedTypeReferences::default(),
             failed: None,
         }
     }
@@ -916,14 +983,8 @@ impl crate::source_state::references::TypedReferences for SelectionReferences<'_
             return false;
         }
         let key = (reference.arena_index(), reference.generation());
-        match self.visited.last() {
-            None => self.visited.push(key),
-            Some(&last) if key > last => self.visited.push(key),
-            Some(&last) if key == last => return false,
-            Some(_) => match self.visited.binary_search(&key) {
-                Ok(_) => return false,
-                Err(position) => self.visited.insert(position, key),
-            },
+        if !self.visited.insert(key) {
+            return false;
         }
         if self
             .typed
@@ -967,5 +1028,35 @@ impl crate::source_state::references::TypedReferences for SelectionReferences<'_
     }
     fn declaration_description_dependency(&mut self, symbol: symbols::SymbolHandle) {
         self.extend([symbol]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::VisitedTypeReferences;
+
+    #[test]
+    fn visited_type_references_handles_inline_and_open_table_spill() {
+        let mut visited = VisitedTypeReferences::default();
+        assert!(visited.insert((10, 1)));
+        assert!(visited.insert((30, 1)));
+        assert!(!visited.insert((30, 1)));
+        assert!(visited.insert((20, 1)));
+        assert!(!visited.insert((20, 1)));
+        assert!(visited.slots.is_empty());
+
+        // Spill past 16 entries in descending order and trigger open-table growth.
+        for arena_index in (100u32..=180u32).rev() {
+            assert!(visited.insert((arena_index, 1)));
+        }
+        assert!(!visited.slots.is_empty());
+        assert_eq!(visited.entries.len(), 84);
+
+        // Re-inserting inline and spilled keys returns false; distinct generation returns true.
+        assert!(!visited.insert((10, 1)));
+        assert!(!visited.insert((142, 1)));
+        assert!(visited.insert((142, 2)));
+        assert!(!visited.insert((142, 2)));
+        assert_eq!(visited.entries.len(), 85);
     }
 }
