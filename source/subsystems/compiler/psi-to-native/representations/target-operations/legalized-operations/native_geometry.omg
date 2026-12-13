@@ -173,16 +173,16 @@ public machine sort_structural_producers(
     requires len <= rows.length
 {
     transition len <= 1u64 {
-        true -> done(),
+        true -> {},
         _ -> {
             transition is_sorted(rows, len, 1u64) {
-                true -> done(),
-                _ -> insertion_sort(rows, len, 1u64)
+                true -> {},
+                _ -> {
+                    heap_build(rows, len, len / 2u64);
+                    heap_extract(rows, len);
+                }
             }
         }
-    }
-
-    machine done() {
     }
 
     machine is_sorted(
@@ -204,55 +204,80 @@ public machine sort_structural_producers(
         }
     }
 
-    machine insertion_sort(
+    machine heap_sift_down(
         rows: @mutable [StructuralProducer],
-        len: u64,
-        producer_index: u64
+        root_index: u64,
+        heap_len: u64,
+        steps_remaining: u64
     )
-        requires len <= rows.length && producer_index >= 1u64 && producer_index <= len
-        terminates by len - producer_index
+        requires heap_len <= rows.length && root_index < heap_len
+        terminates by steps_remaining
     {
-        transition producer_index < len {
+        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+            false -> {},
             true -> {
-                let prev_index: u64 = producer_index - 1u64;
-                let prev: StructuralProducer = rows[prev_index];
-                let key: StructuralProducer = rows[producer_index];
-                transition prev.place_id > key.place_id {
+                let left_child: u64 = (root_index * 2u64) + 1u64;
+                match left_child < heap_len && left_child < rows.length {
+                    false -> {},
                     true -> {
-                        rows[producer_index] = prev;
-                        shift_right(rows, prev_index, key);
-                        insertion_sort(rows, len, producer_index + 1u64)
-                    },
-                    _ -> insertion_sort(rows, len, producer_index + 1u64)
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_len && right_child < rows.length {
+                            true ->
+                                match rows[left_child].place_id < rows[right_child].place_id {
+                                    true -> right_child,
+                                    false -> left_child
+                                },
+                            false -> left_child
+                        };
+                        match rows[root_index].place_id < rows[best_child].place_id {
+                            true -> {
+                                let tmp: StructuralProducer = rows[root_index];
+                                rows[root_index] = rows[best_child];
+                                rows[best_child] = tmp;
+                                heap_sift_down(rows, best_child, heap_len, steps_remaining - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
-            },
-            _ -> done()
+            }
         }
     }
 
-    machine shift_right(
+    machine heap_build(
         rows: @mutable [StructuralProducer],
-        j: u64,
-        key: StructuralProducer
+        len: u64,
+        remaining_parents: u64
     )
-        requires j < rows.length
-        terminates by j
+        requires len <= rows.length && remaining_parents <= len
+        terminates by remaining_parents
     {
-        transition j > 0u64 {
-            true -> {
-                let prev: StructuralProducer = rows[j - 1u64];
-                transition prev.place_id > key.place_id {
-                    true -> {
-                        rows[j] = prev;
-                        shift_right(rows, j - 1u64, key)
-                    },
-                    _ -> {
-                        rows[j] = key;
-                    }
-                }
-            },
-            _ -> {
-                rows[0u64] = key;
+        match remaining_parents == 0u64 {
+            true -> {},
+            false -> {
+                let parent_index: u64 = remaining_parents - 1u64;
+                heap_sift_down(rows, parent_index, len, len);
+                heap_build(rows, len, parent_index)
+            }
+        }
+    }
+
+    machine heap_extract(
+        rows: @mutable [StructuralProducer],
+        heap_len: u64
+    )
+        requires heap_len <= rows.length
+        terminates by heap_len
+    {
+        match heap_len <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_len - 1u64;
+                let max_row: StructuralProducer = rows[0u64];
+                rows[0u64] = rows[last_index];
+                rows[last_index] = max_row;
+                heap_sift_down(rows, 0u64, last_index, last_index);
+                heap_extract(rows, last_index)
             }
         }
     }
