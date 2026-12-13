@@ -2575,6 +2575,14 @@ machine apply_top_op_ok(
     let k: u64 = st.op_k[idx];
     let a: u64 = st.op_a[idx];
     st.op_sp = idx;
+    // Short-circuiting skips execution only. The right operand and
+    // the input of ! must be Boolean before their result replaces them.
+    match k == OPK_NOT || k == OPK_AND || k == OPK_OR {
+        true -> {
+            check_scalar_value(st, BOOL_SLOT);
+        },
+        _ -> {}
+    };
     match k == OPK_NOT {
         true -> {
             let p1: u64 = emit_jcc(st, OP_JZ, 0, 0);
@@ -2789,6 +2797,35 @@ public const BOOL_RESULT: u8 = 2;
 public const OTHER_RESULT: u8 = 3;
 public const UNIT_RESULT: u8 = 4;
 const VALUE_RESULT: u8 = 5;
+
+machine incompatible_byte(
+    kind: u64
+) -> bool {
+    kind == EXPR_BOOL || kind == EXPR_NONBYTE || outside_byte(kind)
+}
+
+// A call may precede its signature. Other known operands can be
+// checked immediately. Zero still denotes an unclassified expression.
+public machine check_scalar_value(
+    st: @mutable CompilerState,
+    slot: u64
+) {
+    let kind: u64 = st.last_expr_kind;
+    transition {
+        slot != BYTE_SLOT && slot != BOOL_SLOT -> {},
+        kind == EXPR_CALL -> {
+            let callee: u64 = st.last_callee;
+            let required: u8 = match slot == BOOL_SLOT {
+                true -> BOOL_RESULT,
+                _ -> BYTE_RESULT
+            };
+            constrain_result(st, callee, required);
+        },
+        slot == BYTE_SLOT && incompatible_byte(kind) -> set_err(st, ERR_TYPING),
+        slot == BOOL_SLOT && kind != 0 && kind != EXPR_BOOL -> set_err(st, ERR_TYPING),
+        _ -> {}
+    }
+}
 
 public machine constrain_result(
     st: @mutable CompilerState,
