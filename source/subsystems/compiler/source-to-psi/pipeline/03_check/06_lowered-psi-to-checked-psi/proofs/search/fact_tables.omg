@@ -1397,48 +1397,101 @@ machine value_fact_pair_equal(
     left.value_id == right.value_id && left.fact_index == right.fact_index
 }
 
-machine insert_value_fact_pair(
+machine sift_down_value_fact_pairs(
     pairs: @mutable [ValueFactPair],
-    pair: ValueFactPair,
-    cursor: u64
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires cursor < pairs.length
-    terminates by cursor
+    requires heap_length <= pairs.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match cursor == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            pairs[0u64] = pair;
-        },
-        false -> {
-            let prev: ValueFactPair = pairs[cursor - 1u64];
-            match value_fact_pair_less(pair, prev) {
-                false -> {
-                    pairs[cursor] = pair;
-                },
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < pairs.length {
+                false -> {},
                 true -> {
-                    pairs[cursor] = prev;
-                    insert_value_fact_pair(pairs, pair, cursor - 1u64)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match value_fact_pair_less(pairs[root_index], pairs[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < pairs.length {
+                        true ->
+                            match value_fact_pair_less(pairs[largest_with_left], pairs[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: ValueFactPair = pairs[root_index];
+                            pairs[root_index] = pairs[largest_index];
+                            pairs[largest_index] = saved_root;
+                            sift_down_value_fact_pairs(pairs, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_value_fact_pairs_loop(
+machine build_value_fact_pairs_heap(
     pairs: @mutable [ValueFactPair],
-    pair_count: u64,
-    next_index: u64
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= pairs.length
+    requires next_root <= heap_length
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_value_fact_pairs(pairs, heap_length, root_index, 64u64);
+            build_value_fact_pairs_heap(pairs, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_value_fact_pairs_heap(
+    pairs: @mutable [ValueFactPair],
+    heap_length: u64
+)
+    requires heap_length <= pairs.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_pair: ValueFactPair = pairs[0u64];
+            pairs[0u64] = pairs[last_index];
+            pairs[last_index] = top_pair;
+            sift_down_value_fact_pairs(pairs, last_index, 0u64, 64u64);
+            extract_value_fact_pairs_heap(pairs, last_index)
+        }
+    }
+}
+
+machine sort_value_fact_pairs_heapsort(
+    pairs: @mutable [ValueFactPair],
+    pair_count: u64
 )
     requires pair_count <= pairs.length
-    requires next_index <= pair_count
-    terminates by pair_count - next_index
 {
-    match next_index < pair_count {
-        false -> {},
-        true -> {
-            let current: ValueFactPair = pairs[next_index];
-            insert_value_fact_pair(pairs, current, next_index);
-            sort_value_fact_pairs_loop(pairs, pair_count, next_index + 1u64)
+    match pair_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_value_fact_pairs_heap(pairs, pair_count, pair_count / 2u64);
+            extract_value_fact_pairs_heap(pairs, pair_count);
         }
     }
 }
@@ -1575,7 +1628,7 @@ public machine build_overflow_value_facts_csr(
         false -> {
             match pair_count > 1u64 {
                 true -> {
-                    sort_value_fact_pairs_loop(pairs, pair_count, 1u64);
+                    sort_value_fact_pairs_heapsort(pairs, pair_count);
                 },
                 false -> {}
             };

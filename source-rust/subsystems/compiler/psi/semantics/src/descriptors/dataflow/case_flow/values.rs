@@ -393,12 +393,254 @@ fn sorted_unique_positions(
     unique
 }
 
+const CASE_FLOW_INLINE_LIMIT: usize = 16;
+
+fn mix_u64_key(raw: u64) -> usize {
+    let mut mixed = raw.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (mixed ^ (mixed >> 31)) as usize
+}
+
+enum TypeFlagTable {
+    Inline {
+        entries: [(StructuralTypeId, bool); CASE_FLOW_INLINE_LIMIT],
+        len: usize,
+    },
+    Table {
+        slots: Vec<Option<(StructuralTypeId, bool)>>,
+        len: usize,
+    },
+}
+
+impl Default for TypeFlagTable {
+    fn default() -> Self {
+        let placeholder = StructuralTypeId::new(1).expect("nonzero structural type placeholder");
+        Self::Inline {
+            entries: [(placeholder, false); CASE_FLOW_INLINE_LIMIT],
+            len: 0,
+        }
+    }
+}
+
+impl TypeFlagTable {
+    fn get(&self, id: StructuralTypeId) -> Option<bool> {
+        match self {
+            Self::Inline { entries, len } => entries[..*len]
+                .iter()
+                .find_map(|&(existing, flag)| (existing == id).then_some(flag)),
+            Self::Table { slots, .. } => {
+                let mask = slots.len() - 1;
+                let mut slot_index = mix_u64_key(id.get()) & mask;
+                loop {
+                    match slots[slot_index] {
+                        Some((existing, flag)) if existing == id => return Some(flag),
+                        Some(_) => slot_index = (slot_index + 1) & mask,
+                        None => return None,
+                    }
+                }
+            }
+        }
+    }
+
+    fn insert_into_slots(
+        slots: &mut [Option<(StructuralTypeId, bool)>],
+        id: StructuralTypeId,
+        flag: bool,
+    ) -> bool {
+        let mask = slots.len() - 1;
+        let mut slot_index = mix_u64_key(id.get()) & mask;
+        loop {
+            match slots[slot_index] {
+                Some((existing, _)) if existing == id => return false,
+                Some(_) => slot_index = (slot_index + 1) & mask,
+                None => {
+                    slots[slot_index] = Some((id, flag));
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn insert_if_absent(&mut self, id: StructuralTypeId, flag: bool) {
+        match self {
+            Self::Inline { entries, len } => {
+                if entries[..*len].iter().any(|&(existing, _)| existing == id) {
+                    return;
+                }
+                if *len < CASE_FLOW_INLINE_LIMIT {
+                    entries[*len] = (id, flag);
+                    *len += 1;
+                    return;
+                }
+                let mut slots = vec![None; 64];
+                for &(existing, existing_flag) in &entries[..*len] {
+                    let _ = Self::insert_into_slots(&mut slots, existing, existing_flag);
+                }
+                let _ = Self::insert_into_slots(&mut slots, id, flag);
+                let next_len = *len + 1;
+                *self = Self::Table {
+                    slots,
+                    len: next_len,
+                };
+            }
+            Self::Table { slots, len } => {
+                if (*len + 1) * 4 >= slots.len() * 3 {
+                    let mut grown = vec![None; slots.len() * 2];
+                    for (existing, existing_flag) in slots.iter().flatten().copied() {
+                        let _ = Self::insert_into_slots(&mut grown, existing, existing_flag);
+                    }
+                    *slots = grown;
+                }
+                if Self::insert_into_slots(slots, id, flag) {
+                    *len += 1;
+                }
+            }
+        }
+    }
+
+    fn collect_sorted_true_ids(
+        self,
+        mut predicate: impl FnMut(StructuralTypeId) -> bool,
+    ) -> Vec<StructuralTypeId> {
+        let mut ids = Vec::new();
+        match self {
+            Self::Inline { entries, len } => {
+                for &(identity, tagged) in &entries[..len] {
+                    if tagged && predicate(identity) {
+                        ids.push(identity);
+                    }
+                }
+            }
+            Self::Table { slots, .. } => {
+                for (identity, tagged) in slots.into_iter().flatten() {
+                    if tagged && predicate(identity) {
+                        ids.push(identity);
+                    }
+                }
+            }
+        }
+        if ids.len() > 1 && !ids.is_sorted() {
+            ids.sort_unstable();
+        }
+        ids
+    }
+}
+
+enum SeenMachineSet {
+    Inline {
+        entries: [u64; CASE_FLOW_INLINE_LIMIT],
+        len: usize,
+    },
+    Table {
+        slots: Vec<Option<u64>>,
+        occupied: Vec<usize>,
+        len: usize,
+    },
+}
+
+impl Default for SeenMachineSet {
+    fn default() -> Self {
+        Self::Inline {
+            entries: [0; CASE_FLOW_INLINE_LIMIT],
+            len: 0,
+        }
+    }
+}
+
+impl SeenMachineSet {
+    fn clear(&mut self) {
+        match self {
+            Self::Inline { len, .. } => *len = 0,
+            Self::Table {
+                slots,
+                occupied,
+                len,
+            } => {
+                for slot_index in occupied.drain(..) {
+                    slots[slot_index] = None;
+                }
+                *len = 0;
+            }
+        }
+    }
+
+    fn insert_into_slots(slots: &mut [Option<u64>], occupied: &mut Vec<usize>, raw: u64) -> bool {
+        let mask = slots.len() - 1;
+        let mut slot_index = mix_u64_key(raw) & mask;
+        loop {
+            match slots[slot_index] {
+                Some(existing) if existing == raw => return false,
+                Some(_) => slot_index = (slot_index + 1) & mask,
+                None => {
+                    slots[slot_index] = Some(raw);
+                    occupied.push(slot_index);
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn insert_unique(&mut self, machine: MachineId) -> bool {
+        let raw = machine.get();
+        match self {
+            Self::Inline { entries, len } => {
+                if entries[..*len].contains(&raw) {
+                    return false;
+                }
+                if *len < CASE_FLOW_INLINE_LIMIT {
+                    entries[*len] = raw;
+                    *len += 1;
+                    return true;
+                }
+                let mut slots = vec![None; 64];
+                let mut occupied = Vec::with_capacity(CASE_FLOW_INLINE_LIMIT + 1);
+                for &existing in &entries[..*len] {
+                    let _ = Self::insert_into_slots(&mut slots, &mut occupied, existing);
+                }
+                let _ = Self::insert_into_slots(&mut slots, &mut occupied, raw);
+                let next_len = *len + 1;
+                *self = Self::Table {
+                    slots,
+                    occupied,
+                    len: next_len,
+                };
+                true
+            }
+            Self::Table {
+                slots,
+                occupied,
+                len,
+            } => {
+                if (*len + 1) * 4 >= slots.len() * 3 {
+                    let mut grown = vec![None; slots.len() * 2];
+                    let mut next_occupied = Vec::with_capacity(*len + 1);
+                    for slot_index in occupied.drain(..) {
+                        if let Some(existing) = slots[slot_index].take() {
+                            let _ =
+                                Self::insert_into_slots(&mut grown, &mut next_occupied, existing);
+                        }
+                    }
+                    *slots = grown;
+                    *occupied = next_occupied;
+                }
+                if Self::insert_into_slots(slots, occupied, raw) {
+                    *len += 1;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+}
+
 impl Storage {
     pub(crate) fn new(dataflow: &DescriptorDataflow<'_>, machine: &DescriptorMachine) -> Self {
         let mut roots = Vec::with_capacity(machine.places.len());
         let local_roots = std::cell::LazyCell::new(|| owned_local_roots(machine));
-        let mut ordinary_types: Vec<(StructuralTypeId, bool)> = Vec::new();
-        let mut case_types: Vec<(StructuralTypeId, bool)> = Vec::new();
+        let mut ordinary_types = TypeFlagTable::default();
+        let mut case_types = TypeFlagTable::default();
         let mut active = Vec::new();
         for row in &machine.places {
             let Some(structural_type) = machine.place_types.get(&row.place) else {
@@ -410,13 +652,12 @@ impl Storage {
                 DescriptorDefinition::Local => local_roots.binary_search(&row.place).is_ok(),
                 DescriptorDefinition::Literal => true,
             };
-            let ordinary = match ordinary_types.binary_search_by_key(structural_type, |(id, _)| *id)
-            {
-                Ok(index) => ordinary_types[index].1,
-                Err(index) => {
+            let ordinary = match ordinary_types.get(*structural_type) {
+                Some(result) => result,
+                None => {
                     active.clear();
                     let result = ordinary_type(dataflow, *structural_type, &mut active);
-                    ordinary_types.insert(index, (*structural_type, result));
+                    ordinary_types.insert_if_absent(*structural_type, result);
                     result
                 }
             };
@@ -427,7 +668,7 @@ impl Storage {
                 continue;
             }
             active.clear();
-            contains_case(
+            contains_case_in_table(
                 &*dataflow.type_index,
                 *structural_type,
                 &mut case_types,
@@ -437,20 +678,16 @@ impl Storage {
         if roots.len() > 1 && !roots.is_sorted_by_key(|(place, _)| *place) {
             roots.sort_unstable_by_key(|(place, _)| *place);
         }
+        let copyable_case_types = case_types.collect_sorted_true_ids(|identity| {
+            dataflow
+                .type_index
+                .find(identity)
+                .is_some_and(|row| row.is_copyable())
+        });
         Self {
             roots,
             typed_callees: Self::typed_callees(dataflow, machine),
-            copyable_case_types: case_types
-                .into_iter()
-                .filter_map(|(identity, tagged)| {
-                    (tagged
-                        && dataflow
-                            .type_index
-                            .find(identity)
-                            .is_some_and(|row| row.is_copyable()))
-                    .then_some(identity)
-                })
-                .collect(),
+            copyable_case_types,
             projection_positions: sorted_unique_positions(
                 machine.projections.keys().map(|(position, _, _)| *position),
             ),
@@ -513,14 +750,16 @@ impl Storage {
             callees.sort_unstable();
             callees.dedup();
         }
+        let mut pending = Vec::new();
+        let mut seen = SeenMachineSet::default();
         callees.retain(|&callee| {
-            let mut pending = vec![callee];
-            let mut seen = Vec::new();
+            pending.clear();
+            seen.clear();
+            pending.push(callee);
             while let Some(next) = pending.pop() {
-                let Err(index) = seen.binary_search(&next) else {
+                if !seen.insert_unique(next) {
                     continue;
-                };
-                seen.insert(index, next);
+                }
                 let Some(body) = dataflow.machine(next) else {
                     return false;
                 };
@@ -686,6 +925,51 @@ fn owned_local_roots(machine: &DescriptorMachine) -> Vec<PlaceId> {
         roots.dedup();
     }
     roots
+}
+
+fn contains_case_in_table<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
+    structural_type: StructuralTypeId,
+    complete: &mut TypeFlagTable,
+    active: &mut Vec<StructuralTypeId>,
+) -> bool {
+    if let Some(found) = complete.get(structural_type) {
+        return found;
+    }
+    if active.contains(&structural_type) {
+        return false;
+    }
+    active.push(structural_type);
+    let Some(declaration) = types.find_declaration(structural_type) else {
+        active.pop();
+        return false;
+    };
+    let mut child = |field: &terminal_psi::StructuralFieldDeclaration| match field.field_type {
+        StructuralFieldType::Structural(child) => {
+            contains_case_in_table(types.clone(), child, complete, active)
+        }
+        _ => false,
+    };
+    let result = match &declaration.shape {
+        StructuralTypeShape::Record { fields, .. } => fields
+            .iter()
+            .fold(false, |found, field| child(field) | found),
+        StructuralTypeShape::Mixed { fields, cases } => fields
+            .iter()
+            .chain(cases.iter().flat_map(|case| &case.fields))
+            .fold(!cases.is_empty(), |found, field| child(field) | found),
+        StructuralTypeShape::Sum { cases } => cases
+            .iter()
+            .flat_map(|case| &case.fields)
+            .fold(!cases.is_empty(), |found, field| child(field) | found),
+        StructuralTypeShape::FixedArray { element, .. } => {
+            contains_case_in_table(types, *element, complete, active)
+        }
+        _ => false,
+    };
+    active.pop();
+    complete.insert_if_absent(structural_type, result);
+    result
 }
 
 pub(crate) fn contains_case<'a>(
@@ -929,5 +1213,31 @@ mod tests {
         copies.insert_class(locations(&[3, 7]), 8).unwrap();
         assert_groups(&copies, &[&[1, 3, 6, 7, 8, 9], &[2, 10]]);
         assert!(copies.insert_class(locations(&[11, 12]), 8).is_none());
+    }
+
+    #[test]
+    fn type_flag_table_and_seen_machine_set_spill_and_clear_cleanly() {
+        let mut flags = TypeFlagTable::default();
+        for ordinal in (1u64..=24u64).rev() {
+            let id = StructuralTypeId::new(ordinal).unwrap();
+            assert_eq!(flags.get(id), None);
+            flags.insert_if_absent(id, ordinal % 2 == 0);
+            flags.insert_if_absent(id, ordinal % 2 != 0);
+            assert_eq!(flags.get(id), Some(ordinal % 2 == 0));
+        }
+        let sorted_even = flags.collect_sorted_true_ids(|id| id.get() <= 10);
+        let raw_even: Vec<u64> = sorted_even.into_iter().map(|id| id.get()).collect();
+        assert_eq!(raw_even, vec![2, 4, 6, 8, 10]);
+
+        let mut seen = SeenMachineSet::default();
+        for ordinal in 1u64..=24u64 {
+            assert!(seen.insert_unique(MachineId::new(ordinal).unwrap()));
+        }
+        assert!(!seen.insert_unique(MachineId::new(1).unwrap()));
+        assert!(!seen.insert_unique(MachineId::new(24).unwrap()));
+        seen.clear();
+        assert!(seen.insert_unique(MachineId::new(1).unwrap()));
+        assert!(seen.insert_unique(MachineId::new(24).unwrap()));
+        assert!(!seen.insert_unique(MachineId::new(24).unwrap()));
     }
 }
