@@ -222,18 +222,44 @@ impl ZeroedSubtree {
         }
         let mut merged = Vec::with_capacity(self.excluded.len() + other.excluded.len());
         merged.extend(self.excluded.iter().cloned());
-        for path in other.excluded.iter() {
-            if !merged.iter().any(|existing| path_covers(existing, path)) {
-                merged.retain(|existing| !path_covers(path, existing));
-                merged.push(path.clone());
+        merged.extend(other.excluded.iter().cloned());
+        // Order broader paths first: if `path_covers(broad, narrow)` holds for
+        // distinct paths, either `broad.len() < narrow.len()` or they have equal
+        // length and `broad` has strictly more `AnyElement` segments. Thus a
+        // later path can never subsume an earlier path, removing the backwards
+        // `retain` pass completely.
+        merged.sort_unstable_by(|left, right| {
+            left.len()
+                .cmp(&right.len())
+                .then_with(|| any_element_count(right).cmp(&any_element_count(left)))
+                .then_with(|| left.cmp(right))
+        });
+        merged.dedup();
+        let mut write_index = 0usize;
+        for read_index in 0..merged.len() {
+            let covered = merged[..write_index]
+                .iter()
+                .any(|existing| path_covers(existing, &merged[read_index]));
+            if !covered {
+                if write_index != read_index {
+                    merged.swap(write_index, read_index);
+                }
+                write_index += 1;
             }
         }
+        merged.truncate(write_index);
         compact_exclusions(&mut merged)?;
         Some(Self {
             structural_type: self.structural_type,
             excluded: Arc::from(merged),
         })
     }
+}
+
+fn any_element_count(path: &[DescriptorPathSegment]) -> usize {
+    path.iter()
+        .filter(|segment| matches!(segment, DescriptorPathSegment::AnyElement))
+        .count()
 }
 
 /// True if every storage location overwritten by `narrow` is already
@@ -281,17 +307,24 @@ fn compact_exclusions(paths: &mut Vec<Vec<DescriptorPathSegment>>) -> Option<()>
     }
     paths.sort();
     paths.dedup();
-    let mut minimal: Vec<Vec<DescriptorPathSegment>> = Vec::with_capacity(paths.len());
-    for path in paths.drain(..) {
-        if !minimal.iter().any(|existing| path_covers(existing, &path)) {
-            minimal.retain(|existing| !path_covers(&path, existing));
-            minimal.push(path);
+    // After widening, no concrete index segments remain, so `path_covers` is
+    // exact slice prefix matching (`starts_with`). In lexicographically sorted
+    // order, only the immediately preceding retained path can be a prefix of
+    // the current path, collapsing subsumption to a single O(N) in-place pass.
+    let mut write_index = 0usize;
+    for read_index in 0..paths.len() {
+        let covered = write_index > 0 && paths[read_index].starts_with(&paths[write_index - 1]);
+        if !covered {
+            if write_index != read_index {
+                paths.swap(write_index, read_index);
+            }
+            write_index += 1;
         }
     }
-    if minimal.len() > MAX_EXCLUDED_PATHS || minimal.iter().any(|path| path.is_empty()) {
+    paths.truncate(write_index);
+    if paths.len() > MAX_EXCLUDED_PATHS || paths.iter().any(|path| path.is_empty()) {
         return None;
     }
-    *paths = minimal;
     Some(())
 }
 
@@ -650,6 +683,49 @@ mod tests {
                 [DescriptorPathSegment::AnyElement].as_slice(),
             ]),
             Some(None)
+        );
+    }
+
+    #[test]
+    fn intersect_and_compact_preserve_canonical_subsumption_for_mixed_wildcards() {
+        let base = ZeroedSubtree::fresh(tid(ARRAY));
+        // Left branch writes specific indices + nested payload; right branch writes
+        // a broader AnyElement on f1 and a shorter prefix on index 4.
+        let left = base
+            .exclude_write(&[
+                DescriptorPathSegment::FixedIndex(1),
+                DescriptorPathSegment::Field(fid(1)),
+            ])
+            .unwrap()
+            .exclude_write(&[
+                DescriptorPathSegment::FixedIndex(4),
+                DescriptorPathSegment::Field(fid(2)),
+                DescriptorPathSegment::Case(cid(1)),
+                DescriptorPathSegment::Field(fid(10)),
+            ])
+            .unwrap();
+        let right = base
+            .exclude_write(&[
+                DescriptorPathSegment::AnyElement,
+                DescriptorPathSegment::Field(fid(1)),
+            ])
+            .unwrap()
+            .exclude_write(&[DescriptorPathSegment::FixedIndex(4)])
+            .unwrap();
+
+        let joined_lr = left.intersect(&right).unwrap();
+        let joined_rl = right.intersect(&left).unwrap();
+        assert_eq!(joined_lr, joined_rl);
+        assert!(joined_lr.excluded.is_sorted());
+        assert_eq!(
+            joined_lr.excluded.as_ref(),
+            &[
+                vec![DescriptorPathSegment::FixedIndex(4)],
+                vec![
+                    DescriptorPathSegment::AnyElement,
+                    DescriptorPathSegment::Field(fid(1)),
+                ],
+            ]
         );
     }
 }

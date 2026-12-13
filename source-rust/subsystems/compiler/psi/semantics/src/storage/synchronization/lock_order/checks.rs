@@ -41,7 +41,9 @@ pub(super) fn check_worker_protocols(
     initial_stores: &[(LockResource, Scalar)],
 ) -> Option<PrivateWaitFailure> {
     let mut signals: Vec<(LockResource, SpinCondition)> = Vec::new();
+    let mut signal_order: Vec<usize> = Vec::new();
     let mut locks: Vec<(LockResource, SpinCondition)> = Vec::new();
+    let mut lock_order: Vec<usize> = Vec::new();
     let mut lock_sites: Vec<(MachineId, OperationId)> = Vec::new();
     for events in worker_protocols {
         for event in events {
@@ -50,11 +52,17 @@ pub(super) fn check_worker_protocols(
                     subject,
                     while_value,
                     ..
-                } if !signals
-                    .iter()
-                    .any(|(r, c)| r == subject && c == while_value) =>
-                {
-                    signals.push((subject.clone(), *while_value));
+                } => {
+                    if let Err(insert_slot) = signal_order.binary_search_by(|&signal_index| {
+                        signals[signal_index]
+                            .0
+                            .cmp(subject)
+                            .then_with(|| signals[signal_index].1.cmp(while_value))
+                    }) {
+                        let signal_index = signals.len();
+                        signals.push((subject.clone(), *while_value));
+                        signal_order.insert(insert_slot, signal_index);
+                    }
                 }
                 ProtocolEvent::AcquireLock {
                     subject,
@@ -62,17 +70,24 @@ pub(super) fn check_worker_protocols(
                     machine,
                     operation,
                 } => {
-                    if let Some((_, existing_cond)) = locks.iter().find(|(r, _)| r == subject) {
-                        if existing_cond != while_value {
-                            return Some(PrivateWaitFailure {
-                                machine: *machine,
-                                operation: *operation,
-                                cause: ProgressFailure::Unproved,
-                            });
+                    match lock_order
+                        .binary_search_by(|&lock_index| locks[lock_index].0.cmp(subject))
+                    {
+                        Ok(order_slot) => {
+                            if locks[lock_order[order_slot]].1 != *while_value {
+                                return Some(PrivateWaitFailure {
+                                    machine: *machine,
+                                    operation: *operation,
+                                    cause: ProgressFailure::Unproved,
+                                });
+                            }
                         }
-                    } else {
-                        locks.push((subject.clone(), *while_value));
-                        lock_sites.push((*machine, *operation));
+                        Err(insert_slot) => {
+                            let lock_index = locks.len();
+                            locks.push((subject.clone(), *while_value));
+                            lock_sites.push((*machine, *operation));
+                            lock_order.insert(insert_slot, lock_index);
+                        }
                     }
                 }
                 _ => {}
@@ -220,9 +235,12 @@ pub(super) fn check_worker_protocols(
     // wait-while-holding-lock deadlocks regardless of worker ordering.
     let mut held_lock_waits: Vec<(usize, Vec<usize>, SignalId, MachineId, OperationId)> =
         Vec::new();
-    for (w_idx, events) in worker_protocols.iter().enumerate() {
+    let pool_word_count = locks.len().div_ceil(64);
+    let mut held_pool_bits = vec![0u64; pool_word_count];
+    let mut wait_pool_bits = vec![0u64; pool_word_count];
+    for (worker_index, events) in worker_protocols.iter().enumerate() {
         let mut steps = Vec::with_capacity(events.len());
-        let mut held_pools: Vec<usize> = Vec::new();
+        held_pool_bits.fill(0);
         for event in events {
             match event {
                 ProtocolEvent::AcquireLock {
@@ -231,17 +249,15 @@ pub(super) fn check_worker_protocols(
                     operation,
                     ..
                 } => {
-                    for (pool_idx, (r, _)) in locks.iter().enumerate() {
-                        if r.conflicts_with(subject) {
+                    for (pool_index, (resource, _)) in locks.iter().enumerate() {
+                        if resource.conflicts_with(subject) {
                             steps.push(ProtocolStep::AcquireCapacity {
-                                pool: PoolId(pool_idx as u32),
+                                pool: PoolId(pool_index as u32),
                                 permits: 1,
                                 machine: *machine,
                                 operation: *operation,
                             });
-                            if !held_pools.contains(&pool_idx) {
-                                held_pools.push(pool_idx);
-                            }
+                            held_pool_bits[pool_index >> 6] |= 1u64 << (pool_index & 63);
                         }
                     }
                 }
@@ -252,27 +268,43 @@ pub(super) fn check_worker_protocols(
                     machine,
                     operation,
                 } => {
-                    if let Some(idx) = signals
-                        .iter()
-                        .position(|(r, c)| r == subject && c == while_value)
-                    {
-                        let signal = SignalId(idx as u32);
-                        let mut wait_held_pools = held_pools.clone();
-                        for lock in held_locks {
-                            for (pool_idx, (r, _)) in locks.iter().enumerate() {
-                                if r.conflicts_with(lock) && !wait_held_pools.contains(&pool_idx) {
-                                    wait_held_pools.push(pool_idx);
+                    if let Ok(order_slot) = signal_order.binary_search_by(|&signal_index| {
+                        signals[signal_index]
+                            .0
+                            .cmp(subject)
+                            .then_with(|| signals[signal_index].1.cmp(while_value))
+                    }) {
+                        let signal_index = signal_order[order_slot];
+                        let signal = SignalId(signal_index as u32);
+                        if !signal_initially_enabled[signal_index] && pool_word_count > 0 {
+                            wait_pool_bits.copy_from_slice(&held_pool_bits);
+                            for lock in held_locks {
+                                for (pool_index, (resource, _)) in locks.iter().enumerate() {
+                                    if resource.conflicts_with(lock) {
+                                        wait_pool_bits[pool_index >> 6] |=
+                                            1u64 << (pool_index & 63);
+                                    }
                                 }
                             }
-                        }
-                        if !wait_held_pools.is_empty() && !signal_initially_enabled[idx] {
-                            held_lock_waits.push((
-                                w_idx,
-                                wait_held_pools,
-                                signal,
-                                *machine,
-                                *operation,
-                            ));
+                            let mut wait_held_pools = Vec::new();
+                            for (word_index, &word) in wait_pool_bits.iter().enumerate() {
+                                let mut remaining = word;
+                                let base_pool = word_index << 6;
+                                while remaining != 0 {
+                                    let bit_offset = remaining.trailing_zeros() as usize;
+                                    wait_held_pools.push(base_pool + bit_offset);
+                                    remaining &= remaining - 1;
+                                }
+                            }
+                            if !wait_held_pools.is_empty() {
+                                held_lock_waits.push((
+                                    worker_index,
+                                    wait_held_pools,
+                                    signal,
+                                    *machine,
+                                    *operation,
+                                ));
+                            }
                         }
                         steps.push(ProtocolStep::WaitSignal {
                             signal,
@@ -287,24 +319,28 @@ pub(super) fn check_worker_protocols(
                     guaranteed,
                 } => {
                     if *guaranteed {
-                        for (idx, (res, cond)) in signals.iter().enumerate() {
-                            if !signal_resettable[idx]
-                                && lock_resource_must_equal(res, subject)
+                        for (signal_index, (resource, cond)) in signals.iter().enumerate() {
+                            if !signal_resettable[signal_index]
+                                && lock_resource_must_equal(resource, subject)
                                 && cond.matches(*value) == Some(false)
                             {
-                                steps.push(ProtocolStep::EnableSignal(SignalId(idx as u32)));
+                                steps.push(ProtocolStep::EnableSignal(SignalId(
+                                    signal_index as u32,
+                                )));
                             }
                         }
-                        for (pool_idx, (res, cond)) in locks.iter().enumerate() {
-                            if lock_resource_must_equal(res, subject)
+                        for (pool_index, (resource, cond)) in locks.iter().enumerate() {
+                            let word_index = pool_index >> 6;
+                            let pool_mask = 1u64 << (pool_index & 63);
+                            if (held_pool_bits[word_index] & pool_mask) != 0
+                                && lock_resource_must_equal(resource, subject)
                                 && cond.matches(*value) == Some(false)
-                                && held_pools.contains(&pool_idx)
                             {
                                 steps.push(ProtocolStep::ReleaseCapacity {
-                                    pool: PoolId(pool_idx as u32),
+                                    pool: PoolId(pool_index as u32),
                                     permits: 1,
                                 });
-                                held_pools.retain(|&p| p != pool_idx);
+                                held_pool_bits[word_index] &= !pool_mask;
                             }
                         }
                     }
@@ -568,5 +604,127 @@ pub(super) fn insert_unmasked<R: Ord>(
         entries[1..last_index].binary_search_by(|(existing, _, _)| existing.cmp(&resource))
     {
         entries.insert(1 + pos, (resource, machine, operation));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::synchronization::spin::Comparison;
+    use semantic_vocabulary::{IntegerSign, IntegerType};
+
+    fn scalar_u64(raw: u64) -> Scalar {
+        let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        Scalar::Integer {
+            scalar_type: integer,
+            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(raw)),
+        }
+    }
+
+    fn spin_while_nonzero() -> SpinCondition {
+        SpinCondition {
+            comparison: Comparison::equal(scalar_u64(0)),
+            positive: false,
+        }
+    }
+
+    fn spin_while_zero() -> SpinCondition {
+        SpinCondition {
+            comparison: Comparison::equal(scalar_u64(0)),
+            positive: true,
+        }
+    }
+
+    #[test]
+    fn check_worker_protocols_tracks_held_locks_across_bitset_word_boundary() {
+        let machine_a = MachineId::new(1).unwrap();
+        let machine_b = MachineId::new(2).unwrap();
+        let lock_cond = spin_while_nonzero();
+        let signal_cond = spin_while_zero();
+        let signal_resource = LockResource::local(1000, Vec::new());
+
+        // Create 70 distinct locks so pool indices span two u64 bitset words (0..64 and 64..70).
+        let mut worker_zero = Vec::new();
+        for lock_index in 0..70usize {
+            let lock = LockResource::local(lock_index, Vec::new());
+            worker_zero.push(ProtocolEvent::AcquireLock {
+                subject: lock.clone(),
+                while_value: lock_cond,
+                machine: machine_a,
+                operation: OperationId::new((lock_index + 1) as u64).unwrap(),
+            });
+            // Release all locks except lock 67 (in the second bitset word).
+            if lock_index != 67 {
+                worker_zero.push(ProtocolEvent::WriteSignal {
+                    subject: lock,
+                    value: scalar_u64(0),
+                    guaranteed: true,
+                });
+            }
+        }
+        // Worker 0 waits on `signal_resource` while still holding lock 67.
+        worker_zero.push(ProtocolEvent::WaitSignal {
+            subject: signal_resource.clone(),
+            while_value: signal_cond,
+            held_locks: Vec::new(),
+            machine: machine_a,
+            operation: OperationId::new(200).unwrap(),
+        });
+        worker_zero.push(ProtocolEvent::WriteSignal {
+            subject: LockResource::local(67, Vec::new()),
+            value: scalar_u64(0),
+            guaranteed: true,
+        });
+
+        // Worker 1 needs lock 67 before it can enable `signal_resource` -> deadlock!
+        let worker_one = vec![
+            ProtocolEvent::AcquireLock {
+                subject: LockResource::local(67, Vec::new()),
+                while_value: lock_cond,
+                machine: machine_b,
+                operation: OperationId::new(300).unwrap(),
+            },
+            ProtocolEvent::WriteSignal {
+                subject: signal_resource.clone(),
+                value: scalar_u64(1),
+                guaranteed: true,
+            },
+            ProtocolEvent::WriteSignal {
+                subject: LockResource::local(67, Vec::new()),
+                value: scalar_u64(0),
+                guaranteed: true,
+            },
+        ];
+
+        let failure = check_worker_protocols(&[worker_zero.clone(), worker_one], &[]);
+        assert!(
+            failure.is_some(),
+            "holding lock 67 across wait must detect deadlock with worker needing lock 67"
+        );
+
+        // Positive twin: if Worker 1 needs already-released lock 2 instead of lock 67,
+        // both workers make progress cleanly.
+        let worker_one_ok = vec![
+            ProtocolEvent::AcquireLock {
+                subject: LockResource::local(2, Vec::new()),
+                while_value: lock_cond,
+                machine: machine_b,
+                operation: OperationId::new(301).unwrap(),
+            },
+            ProtocolEvent::WriteSignal {
+                subject: signal_resource,
+                value: scalar_u64(1),
+                guaranteed: true,
+            },
+            ProtocolEvent::WriteSignal {
+                subject: LockResource::local(2, Vec::new()),
+                value: scalar_u64(0),
+                guaranteed: true,
+            },
+        ];
+        assert!(
+            check_worker_protocols(&[worker_zero, worker_one_ok], &[]).is_none(),
+            "released lock 2 must not block worker 1 from enabling the signal"
+        );
     }
 }
