@@ -113,7 +113,6 @@ pub(crate) fn parse_expression_handle_in<'tokens, 'source>(
 pub(crate) enum Goal {
     Expression(ExpressionContext),
     ConstInteger,
-    Postfix(ExpressionContext),
     DestructureFields,
 }
 
@@ -134,10 +133,6 @@ pub(crate) fn run<'tokens, 'source>(
     let descent = match goal {
         Goal::Expression(context) => Descent::Expression(context),
         Goal::ConstInteger => Descent::ConstInteger,
-        Goal::Postfix(context) => Descent::Postfix(PostfixContext {
-            expression: context,
-            stage: SuffixStage::AfterPrefixes,
-        }),
         Goal::DestructureFields => Descent::DestructureFields,
     };
     let mut step = Step::Descend(descent, input);
@@ -161,7 +156,7 @@ pub(crate) fn run<'tokens, 'source>(
     result
 }
 
-pub(crate) fn run_expression<'tokens, 'source>(
+fn run_expression<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
     goal: Goal,
@@ -196,7 +191,6 @@ enum Descent {
     ConstInteger,
     Membership(ExpressionContext),
     Unary(ExpressionContext),
-    Postfix(PostfixContext),
     DestructureFields,
 }
 
@@ -397,7 +391,6 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 self.descend_unary(syntax_trees, context, input)
             }
             Descent::Unary(context) => self.descend_unary(syntax_trees, context, input),
-            Descent::Postfix(context) => self.descend_postfix(syntax_trees, context, input),
             Descent::DestructureFields => {
                 let input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
                 self.destructure_fields(

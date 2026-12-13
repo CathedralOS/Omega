@@ -1,5 +1,4 @@
 use crate::errors::parse_error::ParseError;
-use crate::expressions::context::ExpressionContext;
 use crate::token_input::cursor::{Input, ParseResult};
 use crate::types::references::parse_cast_target_type_reference_handle;
 use arena::HandleSpan;
@@ -13,20 +12,6 @@ use tokens::{KeywordKind, PunctuationKind};
 use crate::types::references::parse_domain_argument_handles;
 use numerics::arithmetic::ArithmeticDomain;
 use syntax_trees::identifier::Identifier;
-
-/// A primary operand and its postfix suffixes, for statement grammar
-/// that reads a call or place target without operators around it.
-pub(crate) fn parse_postfix_expression_handle<'tokens, 'source>(
-    syntax_trees: &mut SyntaxTrees,
-    input: Input<'tokens, 'source>,
-    context: ExpressionContext,
-) -> ParseResult<'tokens, 'source, ExpressionHandle> {
-    crate::expressions::parse::run_expression(
-        syntax_trees,
-        input,
-        crate::expressions::parse::Goal::Postfix(context),
-    )
-}
 
 /// The end of a call's argument list once its value arguments are
 /// parsed: the optional `;` evidence lane, then the closing `)`.
