@@ -1889,3 +1889,5 @@ fn negative_cross_block_leaf_copy_is_not_unwrapped() {
     assert_eq!(function.blocks[2].structural_parameters.len(), 1);
     assert_eq!(function.blocks[2].structural_parameters[0].place, p_b2);
 }
+
+mod call_operands;
