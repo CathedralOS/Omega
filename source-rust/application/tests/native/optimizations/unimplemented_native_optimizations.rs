@@ -32,7 +32,14 @@ machine build(builder: @mutable BuildPlan) {{
     );
     let output = project::omega(
         scratch.path(),
-        &["--target", target, "--build-dir", "out", "build.omg"],
+        &[
+            "build",
+            "--target",
+            target,
+            "--build-dir",
+            "out",
+            "build.omg",
+        ],
     );
     let report = format!(
         "{}{}",

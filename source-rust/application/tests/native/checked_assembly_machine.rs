@@ -1332,6 +1332,7 @@ public machine main() reaches none crashes? Trap {
         let build_out = project::omega(
             scratch.path(),
             &[
+                "build",
                 "--target",
                 "linux_x86_64",
                 "--build-dir",

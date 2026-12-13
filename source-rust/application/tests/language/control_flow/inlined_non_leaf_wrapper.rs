@@ -130,10 +130,7 @@ machine build(plan: @mutable BuildPlan) {
 
 #[test]
 fn non_leaf_wrappers_with_cold_calls_and_stack_args_inline_and_pass_every_validator() {
-    let dir = std::env::temp_dir().join(format!(
-        "omega-non-leaf-inlining-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("omega-non-leaf-inlining-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("main.omg"), MAIN_SOURCE).unwrap();
@@ -149,6 +146,7 @@ fn non_leaf_wrappers_with_cold_calls_and_stack_args_inline_and_pass_every_valida
     std::fs::write(dir.join("build.omg"), BUILD_SOURCE).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args([
+            "build",
             "--every-validator",
             "--build-input",
             "build.omg",
@@ -277,6 +275,7 @@ fn non_leaf_structural_wrapper_inlines_and_passes_every_validator() {
     std::fs::write(dir.join("build.omg"), BUILD_SOURCE).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args([
+            "build",
             "--every-validator",
             "--build-input",
             "build.omg",

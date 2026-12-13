@@ -7,7 +7,7 @@ and turns the result into output and an exit status:
 
 | Command | Owner |
 | --- | --- |
-| `omega <root.omg>` (build), `--check`, `omega psi inspect` | the compiler |
+| `omega build <root.omg>`, `--check`, `omega psi inspect` | the compiler |
 | `omega run` | the interpreter runtime |
 | `omega source parse` / `format` | the [source subsystem](../subsystems/source/source.rs) |
 | `omega packages install`, `omega packages update`, `omega packages audit` | the package manager |
@@ -31,7 +31,7 @@ admissions file.
 `omega run app.omg` lowers the admitted source program to Psi and interprets it.
 `--target` selects the target environment for interpretation. A run uses a
 fresh temporary directory. `--keep` retains its Psi artifacts. To produce
-a native executable, compile with `omega app.omg` and launch the published
+a native executable, compile with `omega build app.omg` and launch the published
 image on a matching host.
 
 `omega build --compare-tests build.omg` executes each enabled, registered test
@@ -174,7 +174,7 @@ Startup and dispatch live in `src/main.rs`; typed invocations are parsed in
 
 ```text
 omega --check [<root.omg>]
-omega [--check] [--offline] [--timings] [--timings-tsv]
+omega build [--offline] [--timings] [--timings-tsv]
       [--report-file <path>]
       [--build-input <path>]... [--optional-build-input <path>]...
       [--build-dir <dir>] [--target <name>]... [--disable-optimization <ExactName>]... <root.omg>

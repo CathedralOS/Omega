@@ -57,8 +57,11 @@ fn row(result: &str) -> String {
 
 #[test]
 fn a_named_validator_runs_on_the_compiled_target_operations_and_passes() {
-    let (success, console, report) =
-        compile("named", CASE_FIXTURE, &["--timings", "--validator", NAME]);
+    let (success, console, report) = compile(
+        "named",
+        CASE_FIXTURE,
+        &["build", "--timings", "--validator", NAME],
+    );
     assert!(success, "{console}");
     assert!(console.contains("validator rows"), "{console}");
     assert!(
@@ -74,7 +77,7 @@ fn a_fixed_frame_request_retains_and_audits_the_original_allocation() {
     let (success, console, report) = compile(
         "fixed-frame",
         "tests/fixtures/ownership/run/borrowed_root_replacement",
-        &["--validator", name],
+        &["build", "--validator", name],
     );
     assert!(success, "{console}");
     let host = target::TargetProfile::from_omega_target_name(None)
@@ -90,7 +93,7 @@ fn byte_view_home_retirement_passes_the_named_validator() {
     let (success, console, report) = compile(
         "view-retirement",
         "source-rust/application/tests/fixtures/views/run/byte_view_edge_retirement",
-        &["--validator", NAME],
+        &["build", "--validator", NAME],
     );
     assert!(success, "{console}");
     assert!(report.lines().any(|line| line == row("passed")), "{report}");
@@ -158,7 +161,7 @@ machine build(builder: @mutable BuildPlan) {{
         std::fs::write(directory.join("build.omg"), &build_source).unwrap();
         let report_path = directory.join("report.txt");
         let build = Command::new(env!("CARGO_BIN_EXE_omega"))
-            .args(["--validator", NAME, "--report-file"])
+            .args(["build", "--validator", NAME, "--report-file"])
             .arg(&report_path)
             .args([
                 "--build-input",
@@ -237,6 +240,7 @@ machine build(builder: @mutable BuildPlan) {{
         .unwrap();
         let aliased = Command::new(env!("CARGO_BIN_EXE_omega"))
             .args([
+                "build",
                 "--validator",
                 NAME,
                 "--build-input",
@@ -259,7 +263,8 @@ machine build(builder: @mutable BuildPlan) {{
 
 #[test]
 fn every_validator_reports_what_ran_and_what_was_inapplicable() {
-    let (success, console, report) = compile("every", CASE_FIXTURE, &["--every-validator"]);
+    let (success, console, report) =
+        compile("every", CASE_FIXTURE, &["build", "--every-validator"]);
     assert!(success, "{console}");
     assert!(report.lines().any(|line| line == row("passed")), "{report}");
     // The enumerated set names the compiler and the roster it came from.
@@ -303,7 +308,7 @@ fn selected_call_inlining_produces_identical_executables_across_processes() {
             platform_custody::temporary_directory::TemporaryDirectory::create("inlining", false)
                 .unwrap();
         let run = Command::new(env!("CARGO_BIN_EXE_omega"))
-            .args(["--target", "linux_x86_64", "--build-dir"])
+            .args(["build", "--target", "linux_x86_64", "--build-dir"])
             .arg(output.path())
             .args([
                 "--build-input",
@@ -336,7 +341,7 @@ fn selected_call_inlining_produces_identical_executables_across_processes() {
 fn default_compilation_runs_no_validator() {
     // The timing list names every stage that ran; a validator run adds a
     // `validator rows` step, which default compilation never has.
-    let (success, console, report) = compile("default", CASE_FIXTURE, &["--timings"]);
+    let (success, console, report) = compile("default", CASE_FIXTURE, &["build", "--timings"]);
     assert!(success, "{console}");
     for phase in [
         "timeline / compile_native",
@@ -352,8 +357,11 @@ fn default_compilation_runs_no_validator() {
 
 #[test]
 fn unknown_and_unproduced_validators_are_invocation_errors() {
-    let (success, console, _) =
-        compile("unknown", CASE_FIXTURE, &["--validator", "NoSuchValidator"]);
+    let (success, console, _) = compile(
+        "unknown",
+        CASE_FIXTURE,
+        &["build", "--validator", "NoSuchValidator"],
+    );
     assert!(!success, "{console}");
     assert!(
         console.contains("unknown stage validator `NoSuchValidator`"),
@@ -398,6 +406,7 @@ fn failed_target_output_directory_still_reports_and_builds_a_valid_sibling() {
     let report = outputs.path().join("report.txt");
     let result = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args([
+            "build",
             "--target",
             "windows_x86_64",
             "--target",
@@ -443,6 +452,7 @@ fn multi_target_multi_root_project_passes_stage_validators_and_agrees_with_psi_o
     let report_path = outputs.path().join("report.txt");
     let build = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args([
+            "build",
             "--every-validator",
             "--target",
             "linux_x86_64",

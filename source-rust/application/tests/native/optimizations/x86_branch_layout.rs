@@ -33,6 +33,7 @@ machine build(builder: @mutable BuildPlan) {
     let output = project::omega(
         scratch.path(),
         &[
+            "build",
             "--validator",
             "FixedFrameCorrespondence",
             "--target",

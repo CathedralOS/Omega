@@ -233,7 +233,14 @@ fn returned_cell_and_its_input_share_the_same_lock_state() {
         with_cell_provider(provider, consumer, target, |app| {
             let (built, report) = project::status(&project::omega(
                 app,
-                &["--target", target, "--build-dir", "out", "build.omg"],
+                &[
+                    "build",
+                    "--target",
+                    target,
+                    "--build-dir",
+                    "out",
+                    "build.omg",
+                ],
             ));
             assert_eq!(built, !stuck, "{name}: {report}");
             if stuck {
@@ -363,6 +370,7 @@ machine main() reaches |cells|::Loan {
     let (built, report) = project::status(&project::omega(
         &root,
         &[
+            "build",
             "--target",
             "linux_x86_64",
             "--build-dir",

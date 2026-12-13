@@ -34,6 +34,7 @@ fn independently_selected_stores_determine_the_callers_next_wait() {
         let (ok, report) = project::status(&project::omega(
             &root,
             &[
+                "build",
                 "--target",
                 "linux_x86_64",
                 "--build-dir",

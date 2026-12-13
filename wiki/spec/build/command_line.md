@@ -7,7 +7,7 @@ The `omega` CLI routes requests to the compiler, execution, package, Psi inspect
 Compilation and execution stay flat top-level commands. All other tools use `omega <subsystem> <action>`, even when a subsystem has only one action. The source subsystem owns operations on authored source files, including parsing and rewriting. The CLI routes every action to its owner.
 
 ```text
-omega [--verify] [--validator <ExactName>]... [--every-validator] <root.omg>
+omega build [--validator <ExactName>]... [--every-validator] <root.omg>
 omega --emit-psi <file.psi> [--max-psi-output-bytes <bytes>] <root.omg>
 omega --trusted-artifact <manifest-id> [--max-psi-input-bytes <bytes>] <program.psi>
 omega --check [--floor-only] [--verify] [--validator <ExactName>]... [--every-validator] [<root.omg>]
@@ -29,6 +29,8 @@ omega packages update [package-or-alias...] ...
 omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <root.omg>
 omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]
 ```
+
+Publishing native output from Omega source requires the `build` command. A source path alone, with or without compilation options, is a usage error. Checking source, emitting Psi and compiling a trusted Psi artifact keep their explicit top-level flags.
 
 These forms show command routing rather than an exhaustive list of options. See [Build profiles](#build-profiles) and [argument forwarding](#build-arguments) for project-defined input. `omega build` and `omega run` share [initial entry selection](#build-first-entry-selection). `--allow Network` lets the root Build use an admitted live network provider; without it, the root stays offline. For the fixed UDP provider, `--network-peer <ip:port>` sets the numeric destination and `--network-max-datagram <bytes>` caps each datagram. Each dependency Build needs explicit [delegation at registration](scoped_execution.md#live-networking-in-a-build). `--allow ProgramLaunch` lets the root Build invoke the [specific program bindings](program_launch.md#grant-and-delegation) supplied by the caller. `omega build --compare-tests` runs [native/Psi comparison of registered tests](testing.md#comparing-native-and-psi-tests).
 

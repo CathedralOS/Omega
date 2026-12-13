@@ -146,7 +146,7 @@ fn windows_native_console_process_preserves_runtime_env_and_honors_override() {
         &[("build.omg", CP_BUILD), ("main.omg", CP_MAIN)],
     );
     let dir = dir.path();
-    let built = project::omega(dir, &["--build-dir", "out", "build.omg"]);
+    let built = project::omega(dir, &["build", "--build-dir", "out", "build.omg"]);
     assert!(
         built.status.success(),
         "{}",
@@ -184,6 +184,7 @@ fn windows_native_console_process_preserves_runtime_env_and_honors_override() {
     let cross = project::omega(
         dir,
         &[
+            "build",
             "--target",
             cross_target,
             "--build-dir",

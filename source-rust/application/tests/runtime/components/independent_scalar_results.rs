@@ -73,6 +73,7 @@ fn a_private_wait_uses_the_selected_scalar_result() {
     let (built, diagnostic) = project::status(&project::omega(
         &root,
         &[
+            "build",
             "--target",
             "linux_x86_64",
             "--build-dir",
@@ -97,6 +98,7 @@ fn a_private_wait_uses_the_selected_scalar_result() {
     let (built, diagnostic) = project::status(&project::omega(
         &root,
         &[
+            "build",
             "--target",
             "linux_x86_64",
             "--build-dir",

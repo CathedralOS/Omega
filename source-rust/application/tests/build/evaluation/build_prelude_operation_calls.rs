@@ -5,7 +5,11 @@ use super::project;
 
 fn execute(name: &str, build: &str, program: &str, args: &[&str]) -> (bool, String) {
     let scratch = project::stage(name, &[("main.omg", program), ("build.omg", build)]);
-    let output = project::observe(scratch.path(), args);
+    let output = if args.contains(&"--target") {
+        project::omega(scratch.path(), args)
+    } else {
+        project::observe(scratch.path(), args)
+    };
     let report = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
@@ -172,7 +176,7 @@ machine main() reaches |trust|::ForeignCodeExecution invokes Transport {
                 .replace("FAMILY", family)
                 .replace("KIND", kind)
                 .replace("PROTOCOL", protocol),
-            &["--target", target, "build.omg"],
+            &["build", "--target", target, "build.omg"],
         )
     };
     let (passed, report) = check("OffMachineNetworkTransmit", ipv6, "2i32", "17i32");
@@ -215,7 +219,7 @@ machine main() reaches |trust|::ForeignCodeExecution invokes Transport {
             description,
             &build,
             &source,
-            &["--target", target, "build.omg"],
+            &["build", "--target", target, "build.omg"],
         );
         assert!(
             !passed && report.contains("no physical authority classification"),
@@ -252,7 +256,7 @@ machine main() reaches none invokes Wait {
     let second: i32 = Wait::poll(0u64, COUNT, 0i32);
 }
 "#;
-    let args = ["--target", "macos_arm64", "build.omg"];
+    let args = ["build", "--target", "macos_arm64", "build.omg"];
     let (passed, report) = execute(
         "descriptor-free",
         build,
