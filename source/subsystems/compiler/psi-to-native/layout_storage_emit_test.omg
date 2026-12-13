@@ -944,6 +944,82 @@ machine emit_shift(
     plan.selected.shifts[3]
 }
 
+// The exact unsigned remainder is the same value in either mode, but the
+// mask instruction is permitted only when the product selected the rule.
+machine remainder_selection(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    prog.decls[10].kind = |arena|::DECL_MACHINE;
+    cs.ok = true;
+    cs.err_kind = |cst|::CHK_OK;
+    cs.err_pos = 0;
+    mutable plan: |ra|::RegAllocPlan;
+    check_remainder(prog, ir, cs, @mutable plan, out, 8, false);
+    prog.remainder_mask = true;
+    check_remainder(prog, ir, cs, @mutable plan, out, 8, true);
+    check_remainder(prog, ir, cs, @mutable plan, out, 7, false);
+    |arena|::reset_program_keep_deps(prog);
+    require_true(prog.remainder_mask);
+    |arena|::reset_program(prog);
+    require_true(!prog.remainder_mask);
+}
+
+machine check_remainder(
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    plan: @mutable |ra|::RegAllocPlan,
+    out: @mutable |obuf|::OutputBuffer,
+    divisor: u64,
+    masked: bool
+)
+    crashes? Trap
+{
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
+    ir.decl_id = 10;
+    ir.ret_type = |psi|::TY_U64;
+    ir.ok = true;
+    let input: u64 = read_operand(ir, |psi|::TY_U64, 1);
+    let rhs: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: rhs, imm: divisor,.. }, 0);
+    let result: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_MOD_TRAP, type_id: |psi|::TY_U64, dst: result, arg0: input, arg1: rhs,.. }, 0);
+    let last: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, arg0: result,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: last, term_inst: last }, 0);
+    |obuf|::reset_output(out);
+    require_true(|native|::emit_body_with_plan(1, prog, ir, cs, plan, out));
+    // AND r64, 7 or DIV rcx. Ignore register allocation in the mask form.
+    require_true(has_x64_word(out, 0, 0xFFF8FFFEu32, 0x07E08348u32) == masked);
+    require_true(has_x64_word(out, 0, 0x00FFFFFFu32, 0x00F1F748u32) != masked);
+    |obuf|::reset_output(out);
+    require_true(|native|::emit_body_with_plan(2, prog, ir, cs, plan, out));
+    require_true(has_arm64_immediate(out, 0, 0xFFFFFC00u32, |a64words|::enc_ubfm(0, 0, 0, 2)) == masked);
+    require_true(has_arm64_immediate(out, 0, 0xFFE0FC00u32, |a64words|::enc_udiv(0, 0, 0)) != masked);
+}
+
+machine has_x64_word(
+    out: @|obuf|::OutputBuffer,
+    offset: u64,
+    mask: u32,
+    expected: u32
+) -> bool
+    requires offset <= 65536u64
+    terminates by 65536u64 - offset
+{
+    transition offset <= 65532 && offset + 4 <= out.len {
+        true -> (|lp|::read_u32_le(@out.bytes[..], offset) & mask) == expected || has_x64_word(out, offset + 1, mask, expected),
+        _ -> false
+    }
+}
+
 machine product_immediate_x64_emit(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,

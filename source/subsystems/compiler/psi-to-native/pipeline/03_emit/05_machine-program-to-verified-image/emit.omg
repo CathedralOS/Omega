@@ -1375,6 +1375,7 @@ machine emit_mul_plan(
 
 // Register-aware exact DIV / MOD with unsigned power-of-two shift/mask strength reduction
 machine emit_divmod_plan(
+    prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan,
     out: @mutable |obuf|::OutputBuffer,
@@ -1390,7 +1391,7 @@ machine emit_divmod_plan(
         true -> dr,
         _ -> 0
     };
-    let div_bits: u64 = match !is_signed && |ra|::is_const_imm(plan, a1) {
+    let div_bits: u64 = match (!is_mod || prog.remainder_mask) && !is_signed && |ra|::is_const_imm(plan, a1) {
         true -> |ra|::val_const_bits(ir, plan, a1),
         _ -> 0
     };
@@ -4605,12 +4606,12 @@ public machine emit_x64_with_ready_plan(
                     }, // OP_MUL_TRAP
                 20 ->
                     match ins.imm == 0 {
-                        true -> emit_divmod_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, false, |psi|::is_signed_type(bty)),
+                        true -> emit_divmod_plan(prog, ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, false, |psi|::is_signed_type(bty)),
                         _ -> |xpln|::emit_policy_divmod(out, plan, vb, ins.dst, ins.arg0, ins.arg1, false, ins.imm, bty)
                     }, // OP_DIV_TRAP
                 21 ->
                     match ins.imm == 0 {
-                        true -> emit_divmod_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, true, |psi|::is_signed_type(bty)),
+                        true -> emit_divmod_plan(prog, ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, true, |psi|::is_signed_type(bty)),
                         _ -> |xpln|::emit_policy_divmod(out, plan, vb, ins.dst, ins.arg0, ins.arg1, true, ins.imm, bty)
                     }, // OP_MOD_TRAP
                 22 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 33, 4, true, false), // OP_BIT_AND

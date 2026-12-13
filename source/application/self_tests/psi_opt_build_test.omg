@@ -1013,6 +1013,13 @@ machine build_selects_psi_passes(
     let licm_bit: u64 = |catalog|::opt_bit(|catalog|::OPT_LOOP_INVARIANT_SCALAR_MOTION);
     |fix|::require_true(|build_scan|::parse_build_file_policies(motion, tokens, @mutable config, @mutable providers, 0));
     |fix|::require_true(config.bad_opt_len == 0 && config.optimizations == licm_bit);
+    |fix|::require_true(!|optsel|::remainder_mask(config.optimizations, 0));
+    let remainder: @[u8] = "machine build(builder: @mutable BuildPlan) { Optimizations::enable(@mutable builder.optimizations, Optimization::UnsignedPowerOfTwoRemainderMask); }";
+    let remainder_bit: u64 = |catalog|::opt_bit(|catalog|::OPT_UNSIGNED_POWER_OF_TWO_REMAINDER_MASK);
+    |fix|::require_true(|build_scan|::parse_build_file_policies(remainder, tokens, @mutable config, @mutable providers, remainder_bit));
+    |fix|::require_true(config.bad_opt_len == 0 && config.optimizations == remainder_bit);
+    |fix|::require_true(|optsel|::remainder_mask(config.optimizations, licm_bit));
+    |fix|::require_true(!|optsel|::remainder_mask(config.optimizations, remainder_bit));
     let unsupported: @[u8] = "machine build(builder: @mutable BuildPlan) { Optimizations::enable(@mutable builder.optimizations, Optimization::StateSpecialization); }";
     let spec_bit: u64 = |catalog|::opt_bit(|catalog|::OPT_STATE_SPECIALIZATION);
     |fix|::require_true(|build_scan|::parse_build_file_policies(unsupported, tokens, @mutable config, @mutable providers, 0));
