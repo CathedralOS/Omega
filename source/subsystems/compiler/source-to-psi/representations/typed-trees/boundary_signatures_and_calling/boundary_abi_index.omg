@@ -12,28 +12,86 @@ public data BoundaryLookupResult [copy] {
     abi_id: u64;
 }
 
-public machine sort_boundary_insert_loop(
+machine sift_down_boundary_entries(
     entries: @mutable [BoundaryAbiEntry],
-    pos: u64
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < entries.length
-    terminates by pos
+    requires heap_length <= entries.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-        },
-        false -> {
-            let prev: BoundaryAbiEntry = entries[pos - 1u64];
-            let curr: BoundaryAbiEntry = entries[pos];
-            match prev.symbol > curr.symbol {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < entries.length {
+                false -> {},
                 true -> {
-                    entries[pos - 1u64] = curr;
-                    entries[pos] = prev;
-                    sort_boundary_insert_loop(entries, pos - 1u64)
-                },
-                false -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match entries[root_index].symbol < entries[left_child].symbol {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < entries.length {
+                        true ->
+                            match entries[largest_with_left].symbol < entries[right_child].symbol {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: BoundaryAbiEntry = entries[root_index];
+                            entries[root_index] = entries[largest_index];
+                            entries[largest_index] = saved_root;
+                            sift_down_boundary_entries(entries, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+machine build_boundary_entries_heap(
+    entries: @mutable [BoundaryAbiEntry],
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= entries.length
+    requires next_root <= heap_length
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_boundary_entries(entries, heap_length, root_index, 64u64);
+            build_boundary_entries_heap(entries, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_boundary_entries_heap(
+    entries: @mutable [BoundaryAbiEntry],
+    heap_length: u64
+)
+    requires heap_length <= entries.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_entry: BoundaryAbiEntry = entries[0u64];
+            entries[0u64] = entries[last_index];
+            entries[last_index] = top_entry;
+            sift_down_boundary_entries(entries, last_index, 0u64, 64u64);
+            extract_boundary_entries_heap(entries, last_index)
         }
     }
 }
@@ -45,14 +103,12 @@ public machine sort_boundary_entries_loop(
 )
     requires count <= entries.length
     requires idx <= count
-    terminates by count - idx
 {
-    match idx == count {
-        true -> {
-        },
+    match count <= 1u64 || idx >= count {
+        true -> {},
         false -> {
-            sort_boundary_insert_loop(entries, idx);
-            sort_boundary_entries_loop(entries, count, idx + 1u64)
+            build_boundary_entries_heap(entries, count, count / 2u64);
+            extract_boundary_entries_heap(entries, count);
         }
     }
 }
