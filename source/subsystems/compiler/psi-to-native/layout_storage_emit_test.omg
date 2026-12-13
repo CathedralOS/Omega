@@ -1909,3 +1909,100 @@ machine wasm_replay_entry(
     require_true(!|wasm|::lower_wasm_function(@empty[..], prog, ir, false, @mutable table, @mutable ws, @mutable out.bytes[..]));
     require_true(!table.ok && table.err_code == |tp|::NATIVE_ERR_UNCHECKED && table.func_count == 0);
 }
+
+machine high_block_targets(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
+    prog.decls[1].kind = |arena|::DECL_MACHINE;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    ir.ok = true;
+    cs.ok = true;
+    cs.err_kind = |cst|::CHK_OK;
+
+    // The entry branches to 510 or falls through the chain to 509.
+    // Block 509 skips the loop at 510. Both paths reach the last slot.
+    let cond: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_BOOL, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_BOOL, dst: cond, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_UNIT, dst: 0, arg0: cond, arg1: 510, imm: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
+    push_jump_chain(ir, 2);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_UNIT, dst: 0, arg0: cond, arg1: 510, imm: 511, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 511, inst_count: 1, term_inst: 511 }, 0);
+    let result: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U64, def_inst: 512, src_tok: 2 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: result, arg0: 0, arg1: 0, imm: 42, src_tok: 2 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: result, arg1: 0, imm: 0, src_tok: 2 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 512, inst_count: 2, term_inst: 513 }, 0);
+    require_true(ir.ok && ir.block_count == 511 && ir.inst_count == 513);
+
+    mutable plan: |ra|::RegAllocPlan;
+    |obuf|::reset_output(out);
+    require_true(|native|::emit_body_with_plan(|tp|::TARGET_LINUX_X86_64, prog, ir, cs, @mutable plan, out));
+    require_true(plan.backedge_count == 1 && plan.backedge_src[0] == 511 && plan.backedge_dst[0] == 511);
+    require_true(out.block_offsets[509] < out.block_offsets[510] && out.block_offsets[510] < out.block_offsets[511] && out.block_offsets[511] < out.len);
+
+    mutable unwind: |debug|::UnwindTable;
+    mutable lines: |debug|::LineMapTable;
+    let src: [u8; 3] = "a\nb";
+    |debug|::reset_unwind_table(@mutable unwind);
+    |debug|::reset_line_map(@mutable lines);
+    |obuf|::reset_output(out);
+    require_true(|arm64_fixture|::append_debug(@src[..], prog, ir, cs, |a64|::ABI_AAPCS64, 0, out, @mutable unwind, @mutable lines));
+    require_true(out.block_offsets[509] < out.block_offsets[510] && out.block_offsets[510] < out.block_offsets[511] && out.block_offsets[511] < out.len);
+    require_true(lines.count == 2 && lines.line[1] == 2 && (lines.code_offset[1] as u64) == out.block_offsets[511]);
+    require_true(has_arm64_immediate(out, 0, 0xffffffffu32, 0x14000002u32)); // B from 509 over one CBNZ.
+
+    // A slot left over from a longer body is not a valid destination.
+    let runs: u32 = plan.plan_runs;
+    let before: u64 = out.len;
+    ir.block_count = 510;
+    require_true(!|native|::emit_body_with_plan(|tp|::TARGET_LINUX_ARM64, prog, ir, cs, @mutable plan, out));
+    ir.block_count = 511;
+    ir.insts[2].arg1 = |psi|::MAX_BLOCKS;
+    require_true(!|native|::emit_body_with_plan(|tp|::TARGET_LINUX_X86_64, prog, ir, cs, @mutable plan, out));
+    require_true(plan.plan_runs == runs && out.len == before);
+}
+
+machine push_jump_chain(
+    ir: @mutable |psi|::TerminalMachine,
+    block: u64
+)
+    requires block <= 510
+    terminates by 510u64 - block
+{
+    transition block < 510 {
+        true -> {
+            let target: u64 = match block == 509 {
+                true -> 511,
+                _ -> block + 1
+            };
+            let term: u64 = |psi|::push_inst(
+                ir,
+                |psi|::Inst {
+                    op: |psi|::OP_JUMP,
+                    type_id: |psi|::TY_UNIT,
+                    dst: 0,
+                    arg0: target,
+                    arg1: 0,
+                    imm: 0,
+                    src_tok: 0
+                },
+                0
+            );
+            _ = |psi|::push_block(ir, |psi|::Block { first_inst: term, inst_count: 1, term_inst: term }, 0);
+            transition {
+                _ -> push_jump_chain(ir, block + 1)
+            }
+        },
+        _ -> {}
+    }
+}

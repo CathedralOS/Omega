@@ -545,8 +545,7 @@ machine touch_val(
 ) {
     transition vid > 0 && vid < 1024 && idx < 65535 {
         true -> do_tv(plan, vid, idx as u16),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_tv(
         plan: @mutable RegAllocPlan,
@@ -574,8 +573,7 @@ machine touch_place(
 ) {
     transition pid > 0 && pid < 128 && idx < 65535 {
         true -> do_tp(plan, pid, idx as u16),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_tp(
         plan: @mutable RegAllocPlan,
@@ -601,8 +599,7 @@ machine mark_place_addr(
 ) {
     transition pid > 0 && pid < 128 {
         true -> do_ma(plan, pid),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_ma(
         plan: @mutable RegAllocPlan,
@@ -620,8 +617,7 @@ machine mark_place_written(
 ) {
     transition pid > 0 && pid < 128 {
         true -> do_mw(plan, pid),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_mw(
         plan: @mutable RegAllocPlan,
@@ -643,8 +639,7 @@ machine pin_val_stack(
 ) {
     transition vid > 0 && vid < 1024 {
         true -> do_ps(plan, vid),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_ps(
         plan: @mutable RegAllocPlan,
@@ -857,8 +852,7 @@ machine classify_packed_zero(
                 true -> {
                     plan.val_flags[val] = plan.val_flags[val] | |peep|::VF_REMAT_PACKED_ZERO;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> classify_packed_zero(prog, ir, val + 1, found || zero, plan)
@@ -905,15 +899,13 @@ machine check_packed_zero_uses(
         true -> {
             match (ir.inst_flags[index] & |psi|::INST_ERASED) == 0 {
                 true -> check_packed_zero_operands(ir, ir.insts[index], plan),
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> check_packed_zero_uses(ir, index + 1, plan)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -923,10 +915,8 @@ machine check_packed_zero_operands(
     plan: @mutable RegAllocPlan
 ) {
     transition {
-        ins.op == |psi|::OP_SIMD_PACKED -> {
-        },
-        ins.op == |psi|::OP_STORE && |psi|::is_simd_type(ins.type_id) -> {
-        },
+        ins.op == |psi|::OP_SIMD_PACKED -> {},
+        ins.op == |psi|::OP_STORE && |psi|::is_simd_type(ins.type_id) -> {},
         ins.op == |psi|::OP_SIMD_STORE -> clear_packed_zero(ins.arg0, plan),
         _ -> {
             let ops: |intr|::InstOperands = |intr|::extract_operands(ins);
@@ -951,8 +941,7 @@ machine clear_packed_operands(
                 _ -> clear_packed_operands(ops, index + 1, plan)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -971,8 +960,7 @@ machine clear_packed_arguments(
                 _ -> clear_packed_arguments(ir, index + 1, count - 1, plan)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -984,8 +972,7 @@ machine clear_packed_zero(
         true -> {
             plan.val_flags[val] = plan.val_flags[val] & 127u8;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1047,8 +1034,7 @@ machine plan_regalloc_core(
     let has_packed_zero: bool = classify_packed_zero(prog, ir, 1, false, plan);
     match has_packed_zero {
         true -> check_packed_zero_uses(ir, 1, plan),
-        _ -> {
-        }
+        _ -> {}
     };
     promote_places(prog, ir, arch, plan);
     linear_scan_vals(prog, ir, arch, plan);
@@ -1129,8 +1115,7 @@ machine plan_regalloc_core(
     {
         transition i < 16 {
             true -> do_cc(plan, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_cc(
@@ -1160,8 +1145,7 @@ machine plan_regalloc_core(
     {
         transition i <= lim && i < 1024 {
             true -> do_cv(plan, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_cv(
@@ -1193,8 +1177,7 @@ machine plan_regalloc_core(
     {
         transition i <= lim && i < 128 {
             true -> do_cp(plan, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_cp(
@@ -1223,8 +1206,7 @@ machine plan_regalloc_core(
     {
         transition i <= lim && i < 512 {
             true -> do_cb(plan, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_cb(
@@ -1294,8 +1276,7 @@ machine plan_regalloc_core(
     {
         transition pid <= ir.place_count && pid < 128 && reg_k < 256 && vec_k < 256 {
             true -> step_p(prog, ir, arch, pid, reg_k, vec_k, plan),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_p(
@@ -1471,8 +1452,7 @@ machine plan_regalloc_core(
     {
         transition bi <= ir.block_count && bi < 512 {
             true -> step_b(prog, ir, arch, self_sret, use_ipra, ipra, bi, plan),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_b(
@@ -1529,8 +1509,7 @@ machine plan_regalloc_core(
     {
         transition idx < end_i && idx < 1024 {
             true -> step_i(prog, ir, arch, self_sret, use_ipra, ipra, bi, idx, end_i, plan),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_i(
@@ -1799,13 +1778,11 @@ machine plan_regalloc_core(
         };
         match (ops.place_addr_mask & bit) != 0 {
             true -> mark_place_addr(plan, pid),
-            _ -> {
-            }
+            _ -> {}
         };
         match (ops.place_write_mask & bit) != 0 {
             true -> mark_place_written(plan, pid),
-            _ -> {
-            }
+            _ -> {}
         };
         touch_place(plan, pid, idx);
         apply_places(ops, k + 1, idx, plan)
@@ -1868,8 +1845,7 @@ machine plan_regalloc_core(
     {
         transition first_a < 512 && k < argc && k < 512 && first_a + k < 512 {
             true -> step_ca(ir, first_a, argc, k, first_a + k, idx, reg_ok, plan),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_ca(
@@ -1913,7 +1889,7 @@ machine plan_regalloc_core(
     {
         transition {
             is_st -> push_be(idx as u16, 1, plan),
-            ins.op == |psi|::OP_JUMP && ins.arg0 > 0 && ins.arg0 <= bi && ins.arg0 < 256 -> push_be_blk(idx as u16, ins.arg0, plan),
+            ins.op == |psi|::OP_JUMP && ins.arg0 > 0 && ins.arg0 <= bi && ins.arg0 < |psi|::MAX_BLOCKS -> push_be_blk(idx as u16, ins.arg0, plan),
             ins.op == |psi|::OP_BRANCH -> rec_br_be(bi, idx as u16, ins.arg1, ins.imm, plan),
             _ -> true
         }
@@ -1925,11 +1901,11 @@ machine plan_regalloc_core(
         f_blk: u64,
         plan: @mutable RegAllocPlan
     ) -> bool {
-        let _b1: bool = match t_blk > 0 && t_blk <= bi && t_blk < 256 {
+        let _b1: bool = match t_blk > 0 && t_blk <= bi && t_blk < |psi|::MAX_BLOCKS {
             true -> push_be_blk(idx, t_blk, plan),
             _ -> true
         };
-        let _b2: bool = match f_blk > 0 && f_blk <= bi && f_blk < 256 {
+        let _b2: bool = match f_blk > 0 && f_blk <= bi && f_blk < |psi|::MAX_BLOCKS {
             true -> push_be_blk(idx, f_blk, plan),
             _ -> true
         };
@@ -1940,7 +1916,7 @@ machine plan_regalloc_core(
         tgt_b: u64,
         plan: @mutable RegAllocPlan
     ) -> bool
-        requires tgt_b < 256
+        requires tgt_b < |psi|::MAX_BLOCKS
     {
         let dst_i: u16 = plan.block_start[tgt_b];
         push_be(src_i, dst_i, plan)
@@ -2004,8 +1980,7 @@ machine plan_regalloc_core(
         };
         transition k < (plan.vec_param_count as u64) && k < lim && plan.has_call == 0 && (plan.clobber_mask & 2147483648u32) == 0 {
             true -> step_cvp(arch, k, used_fp, plan),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_cvp(
@@ -2056,8 +2031,7 @@ machine plan_regalloc_core(
     {
         transition k < (plan.param_count as u64) && k < 8 {
             true -> step_cp(prog, ir, arch, k, used_gpr, plan),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_cp(
@@ -2126,8 +2100,7 @@ machine plan_regalloc_core(
     {
         transition pid <= ir.place_count && pid < 128 {
             true -> step_pr(prog, ir, arch, pid, used_gpr, used_fp, plan),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_pr(
@@ -2414,8 +2387,7 @@ machine plan_regalloc_core(
     {
         transition v <= ir.val_count && v < 1024 {
             true -> step_v(prog, ir, arch, v, pg_mask, pf_mask, ag, ag_c, af, af_c, plan),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_v(
