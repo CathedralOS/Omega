@@ -5921,6 +5921,51 @@ machine check_type_equality_clause_boundaries(
     require_true(!|index|::scan_file(@over_limit[..], ts, prog));
 }
 
+machine check_applied_type_guard_calls(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let applied_call: @[u8] = "data Bucket<Item, const Count:u64> { items:[Item;Count]; } machine pack<Kind, Item, const Count:u64>(value:@Bucket<Item, Count>) requires Kind == Bucket<Item, Count> {} machine scalar<Kind>(value:@Kind) requires Kind == i32 || Kind == u32 {} machine choose<Kind>(value:@Kind) requires Kind == Bucket<i32, 4> || Kind == i32 || Kind == u32 { transition { Kind == Bucket<i32, 4> -> pack::<Kind, i32, 4>(value), _ -> scalar::<Kind>(value) } } machine main() { mutable item:Bucket<i32, 4>; choose::<Bucket<i32, 4>>(@item); }";
+    require_true(compile_and_check_mono(applied_call, tokens, program, mono, ir, state) && state.ok);
+    let fallback_call: @[u8] = "data Bucket<Item, const Count:u64> { items:[Item;Count]; } machine pack<Kind, Item, const Count:u64>(value:@Bucket<Item, Count>) requires Kind == Bucket<Item, Count> {} machine scalar<Kind>(value:@Kind) requires Kind == i32 || Kind == u32 {} machine choose<Kind>(value:@Kind) requires Kind == Bucket<i32, 4> || Kind == i32 || Kind == u32 { transition { Kind == Bucket<i32, 4> -> pack::<Kind, i32, 4>(value), _ -> scalar::<Kind>(value) } } machine main() { mutable item:i32; choose::<i32>(@item); }";
+    require_true(compile_and_check_mono(fallback_call, tokens, program, mono, ir, state) && state.ok);
+    let wrong_selected_call: @[u8] = "data Bucket<Item, const Count:u64> { items:[Item;Count]; } machine pack<Kind, Item, const Count:u64>(value:@Bucket<Item, Count>) requires Kind == Bucket<Item, 5> {} machine scalar<Kind>(value:@Kind) requires Kind == i32 || Kind == u32 {} machine choose<Kind>(value:@Kind) requires Kind == Bucket<i32, 4> || Kind == i32 || Kind == u32 { transition { Kind == Bucket<i32, 4> -> pack::<Kind, i32, 4>(value), _ -> scalar::<Kind>(value) } } machine main() { mutable item:Bucket<i32, 4>; choose::<Bucket<i32, 4>>(@item); }";
+    require_true(!compile_and_check_mono(wrong_selected_call, tokens, program, mono, ir, state) && ir.err_diag == 174);
+    let wrong_fallback_call: @[u8] = "data Bucket<Item, const Count:u64> { items:[Item;Count]; } machine pack<Kind, Item, const Count:u64>(value:@Bucket<Item, Count>) requires Kind == Bucket<Item, Count> {} machine scalar<Kind>(value:@Kind) requires Kind == u16 || Kind == u32 {} machine choose<Kind>(value:@Kind) requires Kind == Bucket<i32, 4> || Kind == i32 || Kind == u32 { transition { Kind == Bucket<i32, 4> -> pack::<Kind, i32, 4>(value), _ -> scalar::<Kind>(value) } } machine main() { mutable item:i32; choose::<i32>(@item); }";
+    require_true(!compile_and_check_mono(wrong_fallback_call, tokens, program, mono, ir, state) && ir.err_diag == 174);
+    let nested_call: @[u8] = "data Bucket<Item, const Count:u64> { items:[Item;Count]; } machine pack<Kind, Item, const Count:u64>(value:@Bucket<Item, Count>) requires Kind == Bucket<Item, Count> {} machine scalar<Kind>(value:@Kind) requires Kind == i32 || Kind == u32 {} machine choose<Kind>(value:@Kind) requires Kind == Bucket<Bucket<i32, 2>, 4> || Kind == i32 || Kind == u32 { transition { Kind == Bucket<Bucket<i32, 2>, 4> -> pack::<Kind, Bucket<i32, 2>, 4>(value), _ -> scalar::<Kind>(value) } } machine main() { mutable item:i32; choose::<i32>(@item); }";
+    require_true(compile_and_check_mono(nested_call, tokens, program, mono, ir, state) && state.ok);
+    let malformed_call: @[u8] = "data Bucket<Item, const Count:u64> { items:[Item;Count]; } machine pack<Kind, Item, const Count:u64>(value:@Bucket<Item, Count>) requires Kind == Bucket<Item, Count> {} machine scalar<Kind>(value:@Kind) requires Kind == i32 || Kind == u32 {} machine choose<Kind>(value:@Kind) requires Kind == Bucket<i32, 4> || Kind == i32 || Kind == u32 { transition { Kind == Bucket<i32, 4> -> pack::<Kind, i32, 4(value), _ -> scalar::<Kind>(value) } } machine main() { mutable item:i32; choose::<i32>(@item); }";
+    require_true(!compile_and_check_mono(malformed_call, tokens, program, mono, ir, state));
+    let shadow_local: @[u8] = "machine choose<Kind>(Kind:u64) -> u64 ensures result == 2 { transition { Kind == 1 -> 1, _ -> 2 } } machine main() { _ = choose::<u32>(2); }";
+    require_true(!compile_and_check_mono(shadow_local, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_POSTCOND);
+    let skip_or: @[u8] = "machine signed<Value>(value:@Value) -> u64 requires Value == i32 || Value == i64 { 44u64 } machine choose<Kind>(value:@Kind) -> u64 requires Kind == u32 || Kind == i32 || Kind == i64 { transition { Kind == i32 || Kind == i64 -> signed::<Kind>(value), _ -> ($value as u64) } } machine main() { mutable item:u32; _ = choose::<u32>(@item); }";
+    require_true(compile_and_check_mono(skip_or, tokens, program, mono, ir, state) && state.ok);
+    let take_or: @[u8] = "machine signed<Value>(value:@Value) -> u64 requires Value == i32 || Value == i64 { 44u64 } machine choose<Kind>(value:@Kind) -> u64 requires Kind == u32 || Kind == i32 || Kind == i64 { transition { Kind == i32 || Kind == i64 -> signed::<Kind>(value), _ -> ($value as u64) } } machine main() { mutable item:i32; _ = choose::<i32>(@item); }";
+    require_true(compile_and_check_mono(take_or, tokens, program, mono, ir, state) && state.ok);
+    let refuse_or: @[u8] = "machine signed<Value>(value:@Value) -> u64 requires Value == i32 || Value == i64 { 44u64 } machine choose<Kind>(value:@Kind) -> u64 requires Kind == u32 || Kind == i32 || Kind == i64 { transition { Kind == i32 || Kind == u32 -> signed::<Kind>(value), _ -> ($value as u64) } } machine main() { mutable item:u32; _ = choose::<u32>(@item); }";
+    require_true(!compile_and_check_mono(refuse_or, tokens, program, mono, ir, state) && ir.err_diag == 174);
+    let compound: @[u8] = "machine signed<Value>(value:@Value) -> u64 requires Value == i32 || Value == i64 { 44u64 } machine choose<Kind>(value:@Kind) -> u64 requires Kind == u32 || Kind == i32 || Kind == i64 { transition { Kind == i32 || Kind == u32 && Kind == i64 -> signed::<Kind>(value), _ -> 0u64 } } machine main() { mutable item:u32; _ = choose::<u32>(@item); }";
+    require_true(compile_and_check_mono(compound, tokens, program, mono, ir, state) && state.ok);
+    let dynamic: @[u8] = "machine signed<Value>(value:@Value) -> u64 requires Value == i32 || Value == i64 { 44u64 } machine choose<Kind>(value:@Kind, flag:bool) -> u64 requires Kind == u32 || Kind == i32 || Kind == i64 { transition { Kind == i32 || flag -> signed::<Kind>(value), _ -> ($value as u64) } } machine main() { mutable item:u32; _ = choose::<u32>(@item, true); }";
+    require_true(!compile_and_check_mono(dynamic, tokens, program, mono, ir, state) && ir.err_diag == 174);
+    let trailing: @[u8] = "data Bucket<Item, const Count:u64> { items:[Item;Count]; } machine pack<Kind, Item, const Count:u64>(value:@Bucket<Item, Count>) requires Kind == Bucket<Item, Count> {} machine scalar<Kind>(value:@Kind) requires Kind == i32 || Kind == u32 {} machine choose<Kind>(value:@Kind) requires Kind == Bucket<i32, 4> || Kind == i32 || Kind == u32 { transition { Kind == Bucket<i32, 4> -> pack::<Kind, i32, 4>(value), _ -> scalar::<Kind>(value), } } machine main() { mutable item:Bucket<i32, 4>; choose::<Bucket<i32, 4>>(@item); }";
+    require_true(compile_and_check_mono(trailing, tokens, program, mono, ir, state) && state.ok);
+    let mismatched_first: @[u8] = "data Bucket<Item, const Count:u64> { items:[Item;Count]; } machine pack<Kind, Item, const Count:u64>(value:@Bucket<Item, Count>) requires Kind == Bucket<Item, Count> {} machine scalar<Kind>(value:@Kind) requires Kind == i32 || Kind == u32 {} machine choose<Kind>(value:@Kind) requires Kind == Bucket<i32, 4> || Kind == i32 || Kind == u32 { transition { Kind == Bucket<i32, 4> -> pack::<Kind, i32, 4>(value], _ -> scalar::<Kind>(value) } } machine main() { mutable item:i32; choose::<i32>(@item); }";
+    require_true(!compile_and_check_mono(mismatched_first, tokens, program, mono, ir, state));
+    let mismatched_last: @[u8] = "data Bucket<Item, const Count:u64> { items:[Item;Count]; } machine pack<Kind, Item, const Count:u64>(value:@Bucket<Item, Count>) requires Kind == Bucket<Item, Count> {} machine scalar<Kind>(value:@Kind) requires Kind == i32 || Kind == u32 {} machine choose<Kind>(value:@Kind) requires Kind == Bucket<i32, 4> || Kind == i32 || Kind == u32 { transition { Kind == Bucket<i32, 4> -> pack::<Kind, i32, 4>(value), _ -> scalar::<Kind>(value] } } machine main() { mutable item:Bucket<i32, 4>; choose::<Bucket<i32, 4>>(@item); }";
+    require_true(!compile_and_check_mono(mismatched_last, tokens, program, mono, ir, state));
+    let runtime_arm: @[u8] = "machine choose<Kind>(flag:bool) -> u64 { transition { Kind == u32 && flag -> 1, _ -> 2 } } machine main() { _ = choose::<u32>(false); }";
+    require_true(compile_and_check_mono(runtime_arm, tokens, program, mono, ir, state) && state.ok);
+}
+
 machine check_closed_type_guards(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
