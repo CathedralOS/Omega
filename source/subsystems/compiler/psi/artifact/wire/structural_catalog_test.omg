@@ -413,6 +413,48 @@ public machine test_atomic_resident_contract()
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 }
 
+public machine test_atomic_fields_in_records_and_cases()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    mutable packed: [u8; 55];
+    single_header(@mutable packed[..], 1);
+    packed[28] = 1; // one field
+    packed[32] = 1; // ID
+    packed[40] = 3; // name
+    packed[48] = 1; // relevant
+    packed[50] = 8; // atomic integer
+    packed[51] = 2;
+    packed[52] = 2;
+    packed[53] = 128;
+    check_status(@packed[..], |codec|::CODEC_OK);
+    packed[52] = 1; // signed 128
+    check_status(@packed[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    packed[53] = 24;
+    check_status(@packed[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    packed[50] = 1; // the same width is legal for a plain scalar
+    check_status(@packed[..], |codec|::CODEC_OK);
+
+    mutable sum: [u8; 108];
+    single_header(@mutable sum[..], 3);
+    sum[28] = 1; // one case
+    sum[36] = 1;
+    sum[44] = 3;
+    sum[48] = 1; // one payload field
+    sum[52] = 1;
+    sum[60] = 4;
+    sum[68] = 1;
+    sum[70] = 10; // atomic unsigned integer bounded to [0, 42]
+    sum[71] = 2;
+    sum[72] = 32;
+    sum[74] = 2;
+    sum[91] = 2;
+    sum[92] = 42;
+    check_status(@sum[..], |codec|::CODEC_OK);
+    sum[72] = 128; // compare-exchange exception only applies to plain u128
+    check_status(@sum[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+}
+
 public machine test_atomic_bounded_resident()
     satisfies StructuralCatalogTests::run
     crashes? Trap
