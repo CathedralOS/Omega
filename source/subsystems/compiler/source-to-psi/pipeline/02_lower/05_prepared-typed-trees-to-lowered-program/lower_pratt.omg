@@ -45,11 +45,6 @@ public machine lower_call(
     let kw_mrg: [u8; 20] = "merge_vacant_extents";
     let kw_al: [u8; 8] = "align_of";
     let kw_ao: [u8; 10] = "address_of";
-    let wr: |lcor|::WireSpec = |lcor|::match_wire_read(src, pos, len);
-    let ww: |lcor|::WireSpec = match !wr.ok {
-        true -> |lcor|::match_wire_write(src, pos, len),
-        _ -> |lcor|::WireSpec { ok: false, ty: 0, width: 0, byte_order: 0, narrow_chk: 0 }
-    };
     let io_id: u64 = |lcor|::match_io_builtin(src, pos, len);
     transition {
         |lcor|::span_eq(src, pos, len, @kw_emb[..]) -> lower_embed_call(src, ts, i + 2, pos, base, ir),
@@ -57,8 +52,6 @@ public machine lower_call(
         |lcor|::span_eq(src, pos, len, @kw_mrg[..]) -> lower_extent_merge_call(src, ts, i + 2, pos, base, expected_ty, ir),
         |lcor|::span_eq(src, pos, len, @kw_al[..]) -> |llfp|::lower_align_of_val_call(src, ts, i + 2, pos, base, ir),
         |lcor|::span_eq(src, pos, len, @kw_ao[..]) -> |lidx|::lower_address_of_place_call(src, prog, ts, i + 2, pos, base, ir),
-        wr.ok -> |llfp|::lower_wire_read_call(src, ts, i + 2, wr, pos, base, ir),
-        ww.ok -> |llfp|::lower_wire_write_call(src, ts, i + 2, ww, pos, base, ir),
         io_id > 0 -> |llfp|::lower_io_call(src, ts, i + 2, io_id, pos, base, expected_ty, ir),
         _ -> lower_user_call(src, prog, mono, prov, ts, i, pos, len, base, expected_ty, ir)
     }
@@ -250,10 +243,23 @@ public machine lower_call(
             true -> |lcor|::lookup_place(src, ir, pos, len),
             _ -> 0
         };
+        // A visible declaration owns its spelling even if overload resolution
+        // fails. Only unbound names can denote the legacy wire operations.
+        let unbound: bool = raw_direct_id == 0 && gp_slot == 0 && callee_pid == 0;
+        let read: |lcor|::WireSpec = match unbound {
+            true -> |lcor|::match_wire_read(src, pos, len),
+            _ -> |lcor|::WireSpec { .. }
+        };
+        let write: |lcor|::WireSpec = match unbound && !read.ok {
+            true -> |lcor|::match_wire_write(src, pos, len),
+            _ -> |lcor|::WireSpec { .. }
+        };
         transition {
             callee_id > 0 && callee_id < |arena|::MAX_DECLS -> dispatch_user_call(src, prog, mono, prov, ts, i + 2, callee_id, pos, base, expected_ty, ir),
             callee_pid > 0 && callee_pid < 128 && |psi|::is_callable_type(ir.places[callee_pid].type_id) ->
                 |lcal|::lower_indirect_place_call(src, prog, mono, ts, i + 2, callee_pid, pos, base, expected_ty, ir),
+            read.ok -> |llfp|::lower_wire_read_call(src, ts, i + 2, read, pos, base, ir),
+            write.ok -> |llfp|::lower_wire_write_call(src, ts, i + 2, write, pos, base, ir),
             _ -> |lcal|::lower_call_by_id(src, prog, mono, prov, ts, i + 2, callee_id, pos, base, expected_ty, ir)
         }
     }
