@@ -186,36 +186,35 @@ machine seg_pair_overlaps(
     }
 }
 
-machine may_overlap_step(
+// Only a matching prefix permits continuing into a projected suffix.
+const PREFIX_MATCHED: u8 = 0u8;
+const PATHS_DISJOINT: u8 = 1u8;
+const MAY_ALIAS: u8 = 2u8;
+
+machine compare_prefix_step(
     segs: @[PathSegment],
-    l_start: u64,
-    r_start: u64,
+    left_start: u64,
+    right_start: u64,
     offset: u64,
-    min_len: u64
-) -> bool
-    requires offset <= min_len
-    requires l_start <= segs.length
-    requires min_len <= segs.length - l_start
-    requires r_start <= segs.length
-    requires min_len <= segs.length - r_start
-    terminates by min_len - offset
+    common: u64
+) -> u8
+    requires offset <= common
+    requires left_start <= segs.length && common <= segs.length - left_start
+    requires right_start <= segs.length && common <= segs.length - right_start
+    terminates by common - offset
 {
-    transition offset == min_len {
-        true -> true,
+    transition offset == common {
+        true -> PREFIX_MATCHED,
         false -> {
-            let l: PathSegment = segs[l_start + offset];
-            let r: PathSegment = segs[r_start + offset];
-            transition l.kind == SP_SEG_REP_VIEW || r.kind == SP_SEG_REP_VIEW {
-                true -> true,
+            let left: PathSegment = segs[left_start + offset];
+            let right: PathSegment = segs[right_start + offset];
+            transition left.kind == SP_SEG_REP_VIEW || right.kind == SP_SEG_REP_VIEW || (left.kind == SP_SEG_CASE && right.kind == SP_SEG_CASE
+                    && left.a != right.a) {
+                true -> MAY_ALIAS,
                 false -> {
-                    transition l.kind == SP_SEG_CASE && r.kind == SP_SEG_CASE && l.a != r.a {
-                        true -> true,
-                        false -> {
-                            transition seg_pair_overlaps(l, r) {
-                                false -> false,
-                                true -> may_overlap_step(segs, l_start, r_start, offset + 1u64, min_len)
-                            }
-                        }
+                    transition seg_pair_overlaps(left, right) {
+                        false -> PATHS_DISJOINT,
+                        true -> compare_prefix_step(segs, left_start, right_start, offset + 1u64, common)
                     }
                 }
             }
@@ -233,30 +232,38 @@ machine min_u64(
     }
 }
 
-// Mirrors `structural_paths_may_overlap`.
+machine compare_path_prefix(
+    segs: @[PathSegment],
+    left: PathSpan,
+    right: PathSpan
+) -> u8 {
+    let common: u64 = min_u64(left.len, right.len);
+    transition left.start <= segs.length && right.start <= segs.length && common <= segs.length - left.start && common <= segs.length - right.start {
+        false -> MAY_ALIAS,
+        true -> compare_prefix_step(segs, left.start, right.start, 0u64, common)
+    }
+}
+
 public machine structural_paths_may_overlap(
     segs: @[PathSegment],
     left: PathSpan,
     right: PathSpan
 ) -> bool {
-    let common: u64 = min_u64(left.len, right.len);
-    transition left.start <= segs.length {
-        false -> true,
+    compare_path_prefix(segs, left, right) != PATHS_DISJOINT
+}
+
+public machine structural_path_may_overlap_projection(
+    segs: @[PathSegment],
+    left: PathSpan,
+    base: PathSpan,
+    suffix: PathSpan
+) -> bool {
+    let prefix: u8 = compare_path_prefix(segs, left, base);
+    transition prefix == PREFIX_MATCHED && base.len < left.len && suffix.len != 0u64 && left.start <= segs.length && base.len <= segs.length - left.start {
+        false -> prefix != PATHS_DISJOINT,
         true -> {
-            transition right.start <= segs.length {
-                false -> true,
-                true -> {
-                    transition common <= segs.length - left.start {
-                        false -> true,
-                        true -> {
-                            transition common <= segs.length - right.start {
-                                false -> true,
-                                true -> may_overlap_step(segs, left.start, right.start, 0u64, common)
-                            }
-                        }
-                    }
-                }
-            }
+            let remaining: PathSpan = PathSpan { start: left.start + base.len, len: left.len - base.len };
+            structural_paths_may_overlap(segs, remaining, suffix)
         }
     }
 }

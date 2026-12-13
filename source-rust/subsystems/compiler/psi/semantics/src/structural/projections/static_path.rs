@@ -83,9 +83,11 @@ pub fn structural_paths_select_same_location(
             })
 }
 
-pub fn structural_paths_may_overlap(
+/// The right path may chain a borrowed base and projection suffix. Compare
+/// them in one pass so a view or distinct cases can decide the result early.
+pub fn structural_paths_may_overlap<'a>(
     left: &[StructuralPathSegment],
-    right: &[StructuralPathSegment],
+    right: impl IntoIterator<Item = &'a StructuralPathSegment>,
 ) -> bool {
     for (left, right) in left.iter().zip(right) {
         if matches!(left, StructuralPathSegment::RepresentationView { .. })
@@ -144,6 +146,39 @@ pub fn structural_paths_may_overlap(
     }
     true
 }
+
+#[test]
+fn split_paths_preserve_case_view_and_range_decisions() {
+    use StructuralPathSegment::{Case, FixedIndex, FixedRange, Referent, RepresentationView};
+    let first = Case(semantic_vocabulary::StructuralCaseId::new(1).unwrap());
+    let second = Case(semantic_vocabulary::StructuralCaseId::new(2).unwrap());
+    let view = RepresentationView {
+        structural_type: StructuralTypeId::new(1).unwrap(),
+        stored_scalar: None,
+    };
+    let left = [first.clone(), FixedRange { start: 2, end: 5 }];
+    for (right, expected) in [
+        ([first.clone(), FixedIndex(4)], true),
+        ([first, FixedIndex(5)], false),
+        ([second, FixedIndex(5)], true),
+        ([view, FixedIndex(5)], true),
+        ([Referent, FixedIndex(4)], false),
+    ] {
+        for split in 0..=right.len() {
+            let (base, suffix) = right.split_at(split);
+            assert_eq!(
+                structural_paths_may_overlap(&left, base.iter().chain(suffix)),
+                expected
+            );
+        }
+    }
+    assert!(structural_paths_may_overlap(&left, &[]));
+    assert!(structural_paths_may_overlap(
+        &left[..1],
+        left[..1].iter().chain(&[FixedIndex(5)])
+    ));
+}
+
 pub fn canonical_structural_path_tip<'a>(
     declarations: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,

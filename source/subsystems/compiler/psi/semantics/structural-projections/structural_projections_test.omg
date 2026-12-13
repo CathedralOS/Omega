@@ -13,8 +13,7 @@ machine expect(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -56,6 +55,38 @@ machine structural_path_overlap_and_disjoint_test()
     expect(|sp|::structural_memberships_disjoint_from_write(false, @segs[..], @projected[..], 1u64, idx5_span));
     expect(!|sp|::structural_memberships_disjoint_from_write(false, @segs[..], @projected[..], 1u64, idx4_span));
     expect(!|sp|::structural_memberships_disjoint_from_write(true, @segs[..], @projected[..], 1u64, idx5_span));
+}
+
+machine projected_overlap_preserves_prefix_decisions_test()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap
+{
+    let first: |sp|::PathSegment = |sp|::PathSegment { kind: |sp|::SP_SEG_CASE, a: 1u64, b: 0u64 };
+    let range: |sp|::PathSegment = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_RANGE, a: 2u64, b: 5u64 };
+    let inside: |sp|::PathSegment = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: 4u64, b: 0u64 };
+    let outside: |sp|::PathSegment = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: 5u64, b: 0u64 };
+    mutable segs: [|sp|::PathSegment; 5] = [first, range, first, inside, outside];
+    let left: |sp|::PathSpan = |sp|::PathSpan { start: 0u64, len: 2u64 };
+    let base: |sp|::PathSpan = |sp|::PathSpan { start: 2u64, len: 1u64 };
+    let hit: |sp|::PathSpan = |sp|::PathSpan { start: 3u64, len: 1u64 };
+    let miss: |sp|::PathSpan = |sp|::PathSpan { start: 4u64, len: 1u64 };
+    let empty: |sp|::PathSpan = |sp|::PathSpan { start: 0u64, len: 0u64 };
+    let invalid: |sp|::PathSpan = |sp|::PathSpan { start: 5u64, len: 1u64 };
+    let overflow: |sp|::PathSpan = |sp|::PathSpan { start: 18446744073709551615u64, len: 2u64 };
+    expect(|sp|::structural_path_may_overlap_projection(@segs[..], overflow, base, miss));
+    expect(|sp|::structural_path_may_overlap_projection(@segs[..], left, invalid, miss));
+    expect(|sp|::structural_path_may_overlap_projection(@segs[..], left, base, hit));
+    expect(!|sp|::structural_path_may_overlap_projection(@segs[..], left, base, miss));
+    expect(|sp|::structural_path_may_overlap_projection(@segs[..], left, base, empty));
+    expect(!|sp|::structural_path_may_overlap_projection(@segs[..], left, empty, miss));
+    expect(|sp|::structural_path_may_overlap_projection(@segs[..], left, base, invalid));
+    expect(|sp|::structural_path_may_overlap_projection(@segs[..], base, base, miss));
+    segs[2u64].a = 2u64;
+    expect(|sp|::structural_path_may_overlap_projection(@segs[..], left, base, miss));
+    segs[2u64].kind = |sp|::SP_SEG_REP_VIEW;
+    expect(|sp|::structural_path_may_overlap_projection(@segs[..], left, base, miss));
+    segs[2u64].kind = |sp|::SP_SEG_REFERENT;
+    expect(!|sp|::structural_path_may_overlap_projection(@segs[..], left, base, hit));
 }
 
 machine canonical_projection_and_qualification_carrier_test()

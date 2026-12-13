@@ -28,7 +28,6 @@ pub(crate) fn validate(inputs: TerminalStructuralInputs<'_>) -> Result<(), Termi
                     .map(|contents| (contents.argument_index, false)),
             )
     };
-    let mut other_path_scratch = Vec::new();
     for (position, (argument_index, zeroed)) in initializers().enumerate() {
         let invalid = || {
             if zeroed {
@@ -44,22 +43,13 @@ pub(crate) fn validate(inputs: TerminalStructuralInputs<'_>) -> Result<(), Termi
             .arguments
             .get(argument_index as usize)
             .ok_or_else(invalid)?;
-        let mut overlaps = |other_index: u32, path: &[terminal_psi::StructuralPathSegment]| {
+        let overlaps = |other_index: u32, suffix: &[terminal_psi::StructuralPathSegment]| {
             inputs
                 .arguments
                 .get(other_index as usize)
                 .is_some_and(|other| {
-                    if root.opaque_identity != other.opaque_identity {
-                        return false;
-                    }
-                    if path.is_empty() {
-                        return structural_paths_may_overlap(&root.path, &other.path);
-                    }
-                    other_path_scratch.clear();
-                    other_path_scratch.reserve(other.path.len() + path.len());
-                    other_path_scratch.extend_from_slice(&other.path);
-                    other_path_scratch.extend_from_slice(path);
-                    structural_paths_may_overlap(&root.path, &other_path_scratch)
+                    root.opaque_identity == other.opaque_identity
+                        && structural_paths_may_overlap(&root.path, other.path.iter().chain(suffix))
                 })
         };
         if initializers()
@@ -93,4 +83,40 @@ pub(crate) fn validate(inputs: TerminalStructuralInputs<'_>) -> Result<(), Termi
         }
     }
     Ok(())
+}
+
+#[test]
+fn projected_initializer_checks_the_field_path_and_root_identity() {
+    use crate::boundary::values::{TerminalStructuralBooleanFieldValue, TerminalStructuralValue};
+    use semantic_vocabulary::{StructuralFieldId, StructuralTypeId};
+    use terminal_psi::StructuralPathSegment::{FixedIndex, Referent};
+    let value = |opaque_identity, path| TerminalStructuralValue {
+        opaque_identity,
+        structural_type: StructuralTypeId::new(1).unwrap(),
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        path,
+    };
+    let check = |identity, index| {
+        validate(TerminalStructuralInputs {
+            arguments: &[
+                value(7, vec![Referent, FixedIndex(3)]),
+                value(identity, vec![Referent]),
+            ],
+            zero_initialized_arguments: &[0],
+            boolean_fields: &[TerminalStructuralBooleanFieldValue {
+                argument_index: 1,
+                path: vec![FixedIndex(index)],
+                field: StructuralFieldId::new(1).unwrap(),
+                value: true,
+            }],
+            ..Default::default()
+        })
+    };
+    assert_eq!(
+        check(7, 3),
+        Err(TerminalInterpretError::ZeroInitializedArgumentInvalid { argument_index: 0 })
+    );
+    assert_eq!(check(7, 4), Ok(()));
+    assert_eq!(check(8, 3), Ok(()));
 }
