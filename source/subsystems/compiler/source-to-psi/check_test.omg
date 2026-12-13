@@ -6489,6 +6489,31 @@ machine check_return_summary_batch(
     require_true(cs.ret_sum_valid[3] == 1 && cs.ret_sum_lo[3] == 1 && cs.ret_sum_hi[3] == 7);
 }
 
+machine check_wrapping_interval_images(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let wrap_sub: @[u8] = "machine verify(x:u8) requires x -% 1u8 == 255u8 {} machine test() { verify(0u8); }";
+    require_true(compile_and_check_mono(wrap_sub, ts, prog, mono, ir, cs));
+    let wrap_mul: @[u8] = "machine verify(x:u8) requires x *% 2u8 == 4u8 {} machine test() { verify(130u8); }";
+    require_true(compile_and_check_mono(wrap_mul, ts, prog, mono, ir, cs));
+    let wrap_wide: @[u8] = "machine verify(x:u64) requires x +% 1u64 == 0u64 {} machine test() { verify(18446744073709551615u64); }";
+    require_true(compile_and_check_mono(wrap_wide, ts, prog, mono, ir, cs));
+    let wrap_window: @[u8] = "machine bump(x:u8) -> u8 requires x >= 250u8 ensures result <= 9u8 { x +% 10u8 }";
+    require_true(compile_and_check_mono(wrap_window, ts, prog, mono, ir, cs));
+    let wrap_split: @[u8] = "machine bump(x:u8) -> u8 requires x >= 245u8 ensures result <= 9u8 { x +% 10u8 }";
+    require_true(!compile_and_check_mono(wrap_split, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+    let wrap_order: @[u8] = "machine bump(x:u8) -> u8 requires x >= 250u8 ensures result >= x { x +% 10u8 }";
+    require_true(!compile_and_check_mono(wrap_order, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+}
+
 machine check_contract_arithmetic_policies(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
