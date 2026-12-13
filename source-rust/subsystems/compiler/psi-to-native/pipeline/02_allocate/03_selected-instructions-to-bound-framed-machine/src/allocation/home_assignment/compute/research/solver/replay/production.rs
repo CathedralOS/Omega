@@ -1,5 +1,5 @@
-//! Run only the new production pass on phase two's original domain assignments.
-//! The solver scores the result independently, without supplying its winner.
+//! Exercise the production exchange and the experimental group search on
+//! recorded assignments. Neither receives the independent solver's winner.
 use super::super::super::super::{
     domain::AllocationDomain, placement, prepared_affinities::PreparedAffinities,
     prepared_conflicts::PreparedConflicts, preservation_preference::PreservationPreference,
@@ -354,7 +354,15 @@ fn blocked_exchange_rolls_back_when_a_follower_would_clobber_an_alias() {
     };
     let incumbent = [current, wanted, current, alias];
     assert_eq!(apply(&problem, &incumbent, target), incumbent);
+    assert_eq!(
+        run(&problem, &incumbent, target, Some(8192), &[]),
+        incumbent
+    );
     problem.early.clear();
+    assert_eq!(
+        run(&problem, &incumbent, target, Some(8192), &[]),
+        [wanted, wanted, wanted, alias]
+    );
     assert_eq!(
         apply(&problem, &incumbent, target),
         [wanted, wanted, wanted, alias]
