@@ -1,0 +1,13 @@
+machine walk(start: u32, end: u32, remaining: u32) -> u8
+    requires remaining <= 4194304
+    terminates by remaining
+{
+    transition start <= end && end <= remaining {
+        true -> {
+            let count: u32 = end - start;
+            walk(start, end, remaining - count)
+        },
+        _ -> 42
+    }
+}
+machine main() -> u8 { walk(4, 4, 7) }

@@ -1,0 +1,12 @@
+machine walk(start: u64, end: u64, remaining: u64) -> u8
+    requires remaining <= 4194304
+    terminates by remaining
+{
+    transition start < end && end <= remaining {
+        true -> {
+            walk(start, end, remaining - (end - start))
+        },
+        _ -> 42
+    }
+}
+machine main() -> u8 { walk(1, 4, 7) }

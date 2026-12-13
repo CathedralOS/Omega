@@ -1,0 +1,8 @@
+machine use_count(count: u32) -> u8 requires count >= 1, count <= 7 { 42 }
+machine send(start: u32, end: u32) -> u8 {
+    transition start < end && end <= 7 {
+        true -> use_count(end - start),
+        _ -> 0
+    }
+}
+machine main() -> u8 { send(1, 5) }
