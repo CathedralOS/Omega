@@ -297,8 +297,17 @@ impl PlannedProduct {
         &self.preparation
     }
 
-    /// Release Build-stage frontend snapshots on this Product and its
-    /// dependency suppliers once Product checking starts.
+    /// Release the invocation's retained parsed-unit table and source catalogue
+    /// on this Product and its dependency suppliers once project opening completes.
+    pub fn release_catalogue(&self) {
+        self.preparation.release_catalogue();
+        for (_, supplier) in &self.suppliers {
+            supplier.release_catalogue();
+        }
+    }
+
+    /// Release Build-stage frontend snapshots and parse/catalogue caches on this
+    /// Product and its dependency suppliers once Product checking starts.
     pub fn release_frontend_caches(&self) {
         self.preparation.release_retained_frontends();
         for (_, supplier) in &self.suppliers {

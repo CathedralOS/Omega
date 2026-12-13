@@ -1050,7 +1050,16 @@ fn open_products_with(
                 });
                 (target, product)
             })
-            .collect();
+            .collect::<Vec<(TargetProfile, Deployment)>>();
+        for (_, product) in &products {
+            if let Ok(planned) = product {
+                if alongside {
+                    planned.release_catalogue();
+                } else {
+                    planned.release_frontend_caches();
+                }
+            }
+        }
         if let Some(started) = step {
             open_timings.add_completed(OPEN_DEPENDENCY_HANDOFF, started.elapsed().as_micros());
         }
