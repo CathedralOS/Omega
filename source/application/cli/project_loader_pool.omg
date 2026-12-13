@@ -3155,14 +3155,14 @@ public data StreamPassStats {
     fail_file_idx: u64;
     fail_stage: u8;
     fail_err_kind: u8;
-    fail_carrier: u16;
+    fail_evidence: |diag|::CheckEvidence;
     window_origin: |diag|::SourceCursor;
     failure_site: |diag|::SourceCursor;
     fail_pos: u64;
     ok: bool;
     file_fail_stage: [u8; MAX_LOADED_FILES];
     file_fail_err: [u8; MAX_LOADED_FILES];
-    file_fail_carrier: [u16; MAX_LOADED_FILES];
+    file_fail_evidence: [|diag|::CheckEvidence; MAX_LOADED_FILES];
     file_fail_pos: [u64; MAX_LOADED_FILES];
     file_fail_cnt: [u16; MAX_LOADED_FILES];
     file_pass_cnt: [u16; MAX_LOADED_FILES];
@@ -3177,22 +3177,22 @@ public data StreamPassStats {
     plan: |ra|::RegAllocPlan;
 }
 
-public machine retain_first_check_carrier(
+public machine retain_first_check_evidence(
     stats: @mutable StreamPassStats,
     file: u64,
-    carrier: u16
+    evidence: |diag|::CheckEvidence
 )
     terminates?
 {
     match stats.fail_stage == 0 {
         true -> {
-            stats.fail_carrier = carrier;
+            stats.fail_evidence = evidence;
         },
         _ -> {}
     };
     match file < MAX_LOADED_FILES && stats.file_fail_stage[file] == 0 {
         true -> {
-            stats.file_fail_carrier[file] = carrier;
+            stats.file_fail_evidence[file] = evidence;
         },
         _ -> {}
     }
@@ -3215,7 +3215,7 @@ public machine reset_stream_pass_stats(
     stats.fail_file_idx = 0;
     stats.fail_stage = STREAM_FAIL_NONE;
     stats.fail_err_kind = 0;
-    stats.fail_carrier = 0;
+    stats.fail_evidence = |diag|::CheckEvidence { .. };
     stats.window_origin = |diag|::start_cursor();
     stats.failure_site = |diag|::SourceCursor { .. };
     stats.fail_pos = 0;
@@ -3242,7 +3242,7 @@ public machine reset_stream_pass_stats(
     {
         stats.file_fail_stage[i] = 0;
         stats.file_fail_err[i] = 0;
-        stats.file_fail_carrier[i] = 0;
+        stats.file_fail_evidence[i] = |diag|::CheckEvidence { .. };
         stats.file_fail_pos[i] = 0;
         stats.file_fail_cnt[i] = 0;
         stats.file_pass_cnt[i] = 0;

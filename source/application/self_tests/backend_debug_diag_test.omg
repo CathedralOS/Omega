@@ -728,6 +728,42 @@ machine m22_g8_e2e_multi_fn_unwind_line(
     |fix|::require_true(test_g8_e2e_multi_fn_unwind_line(ts, prog, ir, cs, out));
 }
 
+machine proof_expansion_diagnostic(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable buf: |diag|::DiagBuffer;
+    prog.index_expansion_terms = 3;
+    |fix|::require_true(|index|::begin_stream_file_batch("case.omg", |arena|::PKG_ROOT, 0, 0, 8, 8, 0, prog) != 0 && prog.index_expansion_terms == 3);
+    cs.err_kind = |cst|::CHK_INDEX_EXPANSION_INCOMPLETE;
+    cs.err_inst = 24;
+    cs.expansion_required = 4;
+    let detail: |diag|::CheckMessage = |diag|::checked_message(cs.err_kind, prog, ir, cs);
+    let expected: @[u8] = "product expansion requires 4 summands, exceeding `index_expansion_terms` limit 3 [Incomplete code 38 (proof_index_expansion_terms): obligation 24]";
+    |fix|::require_true(|diag|::format_check_message("", detail, @mutable buf) && buf.len == expected.length && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        expected
+    ));
+    let saved: |diag|::CheckEvidence = |diag|::check_evidence(prog, ir, cs);
+    prog.index_expansion_terms = 64;
+    cs.err_kind = 0;
+    cs.err_inst = 0;
+    cs.expansion_required = 0;
+    let deferred: |diag|::CheckMessage = |diag|::CheckMessage { code: detail.code, evidence: saved, .. };
+    |fix|::require_true(|diag|::format_check_message("", deferred, @mutable buf) && buf.len == expected.length && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        expected
+    ));
+}
+
 machine consumed_storage_sites(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

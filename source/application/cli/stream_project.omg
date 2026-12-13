@@ -472,20 +472,20 @@ machine check_machine(
         _ -> {}
     };
     transition !chk0 {
-        true -> defer_check_failure(did, cs, |diag|::check_error_carrier(prog, ir, cs), retry),
+        true -> defer_check_failure(did, cs, |diag|::check_evidence(prog, ir, cs), retry),
         _ -> blocks? finish_check(pool, src, sidx, fidx, pkg_id, fhash, did, target, do_emit, prog, ir, cs, out, stats, link, retry, fk, fp, ft)
     }
     machine defer_check_failure(
         did: u64,
         cs: @|cst|::CheckState,
-        carrier: u16,
+        evidence: |diag|::CheckEvidence,
         retry: @mutable |lr_hlp|::PolBatchRetryState
     ) -> bool
         requires did < |arena|::MAX_DECLS
         terminates?
     {
         retry.err_kind[did] = cs.err_kind;
-        retry.err_carrier[did] = carrier;
+        retry.err_evidence[did] = evidence;
         retry.err_pos[did] = cs.err_pos;
         match retry.pending[did] == 0 {
             true -> {

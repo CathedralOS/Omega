@@ -1586,13 +1586,7 @@ public machine os_handle_check_loaded(
             let declaration: |ptab|::Decl = prog.decls[checked_entry];
             report_entry_params_err(path, src, declaration.name_start, declaration.name_len, hosted_params, declaration.name_start)
         },
-        _ -> {
-            let ok: bool = run_pass3_leaf(path, pool, entry_fid, entry_name_s, entry_name_l, pol, ts, prog);
-            match ok {
-                true -> 0,
-                false -> 1
-            }
-        }
+        _ -> run_pass3_leaf(path, pool, entry_fid, entry_name_s, entry_name_l, pol, ts, prog)
     }
     machine report_entry_params_err(
         path: @[u8],
@@ -1628,7 +1622,7 @@ public machine os_handle_check_loaded(
         pol: @|lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena
-    ) -> bool
+    ) -> i32
         requires pool.len <= |pl_pool|::POOL_CAP
         reaches |process_authority|::StandardError
         terminates?
@@ -1673,14 +1667,14 @@ public machine os_handle_check_loaded(
         };
         let ok: bool = ok0 && excl_rc == 0;
         match ok {
-            true -> true,
+            true -> 0,
             _ -> {
-                |lr_hlp|::report_project_failure("--check", path, "check", pool, ts, prog, @ir, @cs);
+                let status: i32 = |lr_hlp|::report_project_failure("--check", path, "check", pool, ts, prog, @ir, @cs);
                 match pol.dump_psi {
                     true -> |lr_hlp|::report_err_psi_dump(@ir, @cs),
                     _ -> {}
                 };
-                false
+                status
             }
         }
     }
@@ -2132,10 +2126,7 @@ public machine os_publish_loaded_psi(
             |lr_hlp|::report_err_simple(command, path, "checked program exceeds the supported portable Psi profile");
             1
         },
-        !ok -> {
-            |lr_hlp|::report_project_failure(command, path, "psi", pool, ts, prog, @ir, @cs);
-            1
-        },
+        !ok -> |lr_hlp|::report_project_failure(command, path, "psi", pool, ts, prog, @ir, @cs),
         has_max_out && publication.bytes.len > max_out -> {
             |lr_hlp|::report_err_simple(command, out_path, "encoded .psi exceeds --max-psi-output-bytes");
             1
@@ -2415,10 +2406,7 @@ public machine os_handle_build_loaded_deferred(
             |lr_hlp|::report_err_simple("build", path, "native link could not resolve all call relocations");
             1
         },
-        _ -> {
-            |lr_hlp|::report_project_failure("build", path, "emit", pool, ts, prog, @ir, @cs);
-            1
-        }
+        _ -> |lr_hlp|::report_project_failure("build", path, "emit", pool, ts, prog, @ir, @cs)
     }
     machine bind_linux_syscalls(
         policy: @|lr_hlp|::BuildPolicyState,
@@ -3770,7 +3758,7 @@ public machine flush_pending(
         let d: |ptab|::Decl = prog.decls[did];
         let _f: bool = match retry.pending[did] != 0 {
             true -> {
-                |pl_pool|::retain_first_check_carrier(stats, fidx, retry.err_carrier[did]);
+                |pl_pool|::retain_first_check_evidence(stats, fidx, retry.err_evidence[did]);
                 fail_p2_named(stats, src, d.name_start, d.name_len, fidx, |loader|::STREAM_FAIL_CHECK, retry.err_kind[did], retry.err_pos[did])
             },
             _ -> true

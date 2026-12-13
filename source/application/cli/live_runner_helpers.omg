@@ -505,7 +505,7 @@ machine write_check_message(
 machine write_stream_failure_message(
     stage: u8,
     code: u8,
-    carrier: u16
+    evidence: |diag|::CheckEvidence
 )
     reaches |process_authority|::StandardError
     terminates?
@@ -513,11 +513,11 @@ machine write_stream_failure_message(
     transition {
         stage == |loader|::STREAM_FAIL_LOWER_DETAIL -> |stderr_svc|::ErrorConsole::write_line(lowering_detail(code)),
         code != 0 -> {
-            let checked_carrier: u16 = match stage == |loader|::STREAM_FAIL_CHECK {
-                true -> carrier,
-                _ -> |psi|::TY_NONE
+            let checked_evidence: |diag|::CheckEvidence = match stage == |loader|::STREAM_FAIL_CHECK {
+                true -> evidence,
+                _ -> |diag|::CheckEvidence { .. }
             };
-            write_check_message("", |diag|::CheckMessage { code: code, carrier: checked_carrier,.. });
+            write_check_message("", |diag|::CheckMessage { code: code, evidence: checked_evidence,.. });
             |stderr_svc|::ErrorConsole::write_line("")
         },
         _ -> |stderr_svc|::ErrorConsole::write_line("failed")
@@ -889,6 +889,24 @@ machine write_project_location(
     }
 }
 
+machine failure_status(
+    check_code: u8
+) -> i32 {
+    transition check_code == |cst|::CHK_INDEX_EXPANSION_INCOMPLETE {
+        true -> |cli_spec|::EXIT_INCOMPLETE as i32,
+        _ -> |cli_spec|::EXIT_REJECT as i32
+    }
+}
+
+public machine stream_failure_status(
+    stats: @|pl_pool|::StreamPassStats
+) -> i32 {
+    transition stats.fail_stage == |loader|::STREAM_FAIL_CHECK {
+        true -> failure_status(stats.fail_err_kind),
+        _ -> |cli_spec|::EXIT_REJECT as i32
+    }
+}
+
 public machine report_project_failure(
     cmd_name: @[u8],
     path: @[u8],
@@ -898,7 +916,7 @@ public machine report_project_failure(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
-)
+) -> i32
     reaches |process_authority|::StandardError
     terminates?
 {
@@ -919,6 +937,7 @@ public machine report_project_failure(
         },
         _ -> {}
     };
+    failure_status(cs.err_kind)
 }
 
 public machine report_err_compiler_fail(
@@ -952,18 +971,6 @@ public machine report_err_compiler_fail(
         _ -> 0
     };
     write_msg(src, |diag|::checked_message(code, prog, ir, cs), ir.err_diag as u64, cs.err_inst, chk_op, fallback_stage);
-    match cs.err_kind == |cst|::CHK_INDEX_EXPANSION_INCOMPLETE {
-        true -> {
-            |stderr_svc|::ErrorConsole::write("product expansion requires ");
-            write_err_u64(cs.expansion_required);
-            |stderr_svc|::ErrorConsole::write(" summands, exceeding `index_expansion_terms` limit ");
-            write_err_u64(prog.index_expansion_terms);
-            |stderr_svc|::ErrorConsole::write(" at obligation ");
-            write_err_u64(cs.err_inst);
-            |stderr_svc|::ErrorConsole::write_line("");
-        },
-        _ -> {}
-    };
 
     machine write_stage(
         is_chk: bool,
@@ -1005,6 +1012,7 @@ public machine report_err_compiler_fail(
                 }
         };
         transition {
+            code == |cst|::CHK_INDEX_EXPANSION_INCOMPLETE -> |stderr_svc|::ErrorConsole::write_line(""),
             chk_inst > 0 -> {
                 |stderr_svc|::ErrorConsole::write(" [inst=");
                 write_err_u64(chk_inst);
@@ -2819,7 +2827,7 @@ public machine check_stream_sidx_lookalikes(
 public data PolBatchRetryState {
     pending: [u8; 4096];
     err_kind: [u8; 4096];
-    err_carrier: [u16; 4096];
+    err_evidence: [|diag|::CheckEvidence; 4096];
     err_pos: [u64; 4096];
     pending_count: u64;
     round_passed: u64;
@@ -3410,7 +3418,7 @@ public machine report_stream_pass_stats(
         |stderr_svc|::ErrorConsole::write(" pos=");
         write_err_u64(st.fail_pos);
         |stderr_svc|::ErrorConsole::write(" msg=");
-        write_stream_failure_message(st.fail_stage, st.fail_err_kind, st.fail_carrier)
+        write_stream_failure_message(st.fail_stage, st.fail_err_kind, st.fail_evidence)
     }
 }
 
@@ -3440,7 +3448,7 @@ public machine report_stream_fail_error(
     |stderr_svc|::ErrorConsole::write(", pos=");
     write_err_u64(st.fail_pos);
     |stderr_svc|::ErrorConsole::write("): ");
-    write_stream_failure_message(st.fail_stage, st.fail_err_kind, st.fail_carrier);
+    write_stream_failure_message(st.fail_stage, st.fail_err_kind, st.fail_evidence);
     write_project_location(pool, st.fail_file_idx, st.failure_site.line, st.failure_site.col);
 }
 
@@ -3618,7 +3626,7 @@ public machine report_scan_stats(
         |stderr_svc|::ErrorConsole::write(" pos=");
         write_err_u64(st.file_fail_pos[fi]);
         |stderr_svc|::ErrorConsole::write(" msg=");
-        write_stream_failure_message(fst, ek, st.file_fail_carrier[fi])
+        write_stream_failure_message(fst, ek, st.file_fail_evidence[fi])
     }
 }
 
