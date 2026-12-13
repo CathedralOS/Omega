@@ -261,13 +261,35 @@ impl FormalInputTable {
     }
 }
 
+fn caller_site_key(site: CallableInvocationSite) -> (u8, u64, u32) {
+    match site {
+        CallableInvocationSite::Invocation(InvocationSite::Operation(operation)) => {
+            (0, operation.get(), 0)
+        }
+        CallableInvocationSite::Invocation(InvocationSite::ExternalCompletion(edge)) => {
+            (1, edge.get(), 0)
+        }
+        CallableInvocationSite::Invocation(InvocationSite::InvokeNoNormal(edge)) => {
+            (2, edge.get(), 0)
+        }
+        CallableInvocationSite::Invocation(InvocationSite::Cleanup {
+            edge,
+            action_ordinal,
+        }) => (3, edge.get(), action_ordinal),
+        CallableInvocationSite::CleanupAction {
+            edge,
+            action_ordinal,
+        } => (4, edge.get(), action_ordinal),
+    }
+}
+
 struct ReachedSolver<'a, 'program> {
     program: CallableValueView<'program>,
     dense_bodies: bool,
     invocations: Vec<ReachableCallableInvocation>,
-    /// Reusable sorted `(site, invocation_index)` map for the single newly
-    /// reached machine currently being scanned out of `machine_queue`.
-    current_caller_sites: Vec<(CallableInvocationSite, usize)>,
+    /// Reusable open-addressed `(site_key -> invocation_index)` map for the
+    /// single newly reached machine currently being scanned out of `machine_queue`.
+    current_caller_sites: FlatQueryMap<(u8, u64, u32), usize>,
     /// Dirty dynamic-site worklist and O(1) membership mask indexed by invocation index.
     dirty_dynamic_sites: VecDeque<usize>,
     site_in_dirty_queue: Vec<bool>,
@@ -656,20 +678,10 @@ impl ReachedSolver<'_, '_> {
     ) -> CallableValueResult<(usize, bool)> {
         let existing_position = match known_position {
             Some(position) => Some(position),
-            None => {
-                let sites = &self.current_caller_sites;
-                if sites
-                    .last()
-                    .is_some_and(|(site, _)| *site < invocation.site)
-                {
-                    None
-                } else {
-                    sites
-                        .binary_search_by_key(&invocation.site, |(site, _)| *site)
-                        .ok()
-                        .map(|idx| sites[idx].1)
-                }
-            }
+            None => self
+                .current_caller_sites
+                .get(&caller_site_key(invocation.site))
+                .copied(),
         };
         let (position, is_new, mut changed) = if let Some(position) = existing_position {
             let row = &mut self.invocations[position];
@@ -695,12 +707,8 @@ impl ReachedSolver<'_, '_> {
                 selected_machines: Vec::new(),
             });
             self.site_in_dirty_queue.push(false);
-            let sites = &mut self.current_caller_sites;
-            if sites.last().is_none_or(|(last, _)| *last < site) {
-                sites.push((site, position));
-            } else if let Err(insert_at) = sites.binary_search_by_key(&site, |(s, _)| *s) {
-                sites.insert(insert_at, (site, position));
-            }
+            self.current_caller_sites
+                .insert(caller_site_key(site), position);
             (position, true, true)
         };
         if !is_new && !changed {
@@ -843,7 +851,7 @@ pub fn reachable_callable_invocations_with_roots<'p>(
         program,
         dense_bodies,
         invocations: Vec::new(),
-        current_caller_sites: Vec::new(),
+        current_caller_sites: FlatQueryMap::new(),
         dirty_dynamic_sites: VecDeque::new(),
         site_in_dirty_queue: Vec::new(),
         incoming_edge_head: vec![NO_INCOMING_EDGE; body_count],

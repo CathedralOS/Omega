@@ -217,47 +217,101 @@ machine call_arg_row_lt(
         && left.op_ordinal == right.op_ordinal && left.arg_position == right.arg_position && left.loan_index < right.loan_index)
 }
 
-machine insert_sorted_call_arg_row(
-    pos: u64,
-    value: CallArgLoanRow,
-    rows: @mutable [CallArgLoanRow]
+machine sift_down_call_arg_rows(
+    rows: @mutable [CallArgLoanRow],
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < rows.length
-    terminates by pos
+    requires heap_length <= rows.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            rows[0u64] = value;
-        },
-        false -> {
-            let prev: CallArgLoanRow = rows[pos - 1u64];
-            match call_arg_row_lt(value, prev) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < rows.length {
+                false -> {},
                 true -> {
-                    rows[pos] = prev;
-                    insert_sorted_call_arg_row(pos - 1u64, value, rows)
-                },
-                false -> {
-                    rows[pos] = value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match call_arg_row_lt(rows[root_index], rows[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < rows.length {
+                        true ->
+                            match call_arg_row_lt(rows[largest_with_left], rows[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: CallArgLoanRow = rows[root_index];
+                            rows[root_index] = rows[largest_index];
+                            rows[largest_index] = saved_root;
+                            sift_down_call_arg_rows(rows, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_call_arg_rows_loop(
-    row_index: u64,
-    row_count: u64,
-    rows: @mutable [CallArgLoanRow]
+machine build_call_arg_rows_heap(
+    rows: @mutable [CallArgLoanRow],
+    heap_length: u64,
+    next_root: u64
 )
-    requires row_index <= row_count && row_count <= rows.length
-    terminates by row_count - row_index
+    requires heap_length <= rows.length
+    requires next_root <= heap_length
+    terminates by next_root
 {
-    match row_index >= row_count {
+    match next_root == 0u64 {
         true -> {},
         false -> {
-            let value: CallArgLoanRow = rows[row_index];
-            insert_sorted_call_arg_row(row_index, value, rows);
-            sort_call_arg_rows_loop(row_index + 1u64, row_count, rows)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_call_arg_rows(rows, heap_length, root_index, 64u64);
+            build_call_arg_rows_heap(rows, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_call_arg_rows_heap(
+    rows: @mutable [CallArgLoanRow],
+    heap_length: u64
+)
+    requires heap_length <= rows.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_row: CallArgLoanRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_call_arg_rows(rows, last_index, 0u64, 64u64);
+            extract_call_arg_rows_heap(rows, last_index)
+        }
+    }
+}
+
+machine sort_call_arg_rows_heapsort(
+    rows: @mutable [CallArgLoanRow],
+    row_count: u64
+)
+    requires row_count <= rows.length
+{
+    match row_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_call_arg_rows_heap(rows, row_count, row_count / 2u64);
+            extract_call_arg_rows_heap(rows, row_count);
         }
     }
 }
@@ -269,7 +323,7 @@ public machine sort_call_arg_loans(
     requires row_count <= rows.length
 {
     match row_count > 1u64 {
-        true -> sort_call_arg_rows_loop(1u64, row_count, rows),
+        true -> sort_call_arg_rows_heapsort(rows, row_count),
         false -> {}
     }
 }
@@ -365,47 +419,101 @@ machine seed_precedes(
     left.region_id < right.region_id || (left.region_id == right.region_id && left.position_index < right.position_index)
 }
 
-machine insert_sorted_seed(
-    pos: u64,
-    value: ExposedRegionSeed,
-    seeds: @mutable [ExposedRegionSeed]
+machine sift_down_exposed_seeds(
+    seeds: @mutable [ExposedRegionSeed],
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < seeds.length
-    terminates by pos
+    requires heap_length <= seeds.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            seeds[0u64] = value;
-        },
-        false -> {
-            let prev: ExposedRegionSeed = seeds[pos - 1u64];
-            match seed_precedes(value, prev) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < seeds.length {
+                false -> {},
                 true -> {
-                    seeds[pos] = prev;
-                    insert_sorted_seed(pos - 1u64, value, seeds)
-                },
-                false -> {
-                    seeds[pos] = value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match seed_precedes(seeds[root_index], seeds[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < seeds.length {
+                        true ->
+                            match seed_precedes(seeds[largest_with_left], seeds[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: ExposedRegionSeed = seeds[root_index];
+                            seeds[root_index] = seeds[largest_index];
+                            seeds[largest_index] = saved_root;
+                            sift_down_exposed_seeds(seeds, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_exposed_seeds_loop(
-    seed_index: u64,
-    seed_count: u64,
-    seeds: @mutable [ExposedRegionSeed]
+machine build_exposed_seeds_heap(
+    seeds: @mutable [ExposedRegionSeed],
+    heap_length: u64,
+    next_root: u64
 )
-    requires seed_index <= seed_count && seed_count <= seeds.length
-    terminates by seed_count - seed_index
+    requires heap_length <= seeds.length
+    requires next_root <= heap_length
+    terminates by next_root
 {
-    match seed_index >= seed_count {
+    match next_root == 0u64 {
         true -> {},
         false -> {
-            let value: ExposedRegionSeed = seeds[seed_index];
-            insert_sorted_seed(seed_index, value, seeds);
-            sort_exposed_seeds_loop(seed_index + 1u64, seed_count, seeds)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_exposed_seeds(seeds, heap_length, root_index, 64u64);
+            build_exposed_seeds_heap(seeds, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_exposed_seeds_heap(
+    seeds: @mutable [ExposedRegionSeed],
+    heap_length: u64
+)
+    requires heap_length <= seeds.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_seed: ExposedRegionSeed = seeds[0u64];
+            seeds[0u64] = seeds[last_index];
+            seeds[last_index] = top_seed;
+            sift_down_exposed_seeds(seeds, last_index, 0u64, 64u64);
+            extract_exposed_seeds_heap(seeds, last_index)
+        }
+    }
+}
+
+machine sort_exposed_seeds_heapsort(
+    seeds: @mutable [ExposedRegionSeed],
+    seed_count: u64
+)
+    requires seed_count <= seeds.length
+{
+    match seed_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_exposed_seeds_heap(seeds, seed_count, seed_count / 2u64);
+            extract_exposed_seeds_heap(seeds, seed_count);
         }
     }
 }
@@ -674,7 +782,7 @@ public machine propagate_exposed_regions_csr(
         true -> 0u64,
         false -> {
             match seed_count > 1u64 {
-                true -> sort_exposed_seeds_loop(1u64, seed_count, seeds),
+                true -> sort_exposed_seeds_heapsort(seeds, seed_count),
                 false -> {}
             };
             propagate_region_groups_loop(
@@ -716,47 +824,101 @@ machine block_write_lt(
         && left.root_place == right.root_place && left.log_index < right.log_index)
 }
 
-machine insert_sorted_block_write(
-    pos: u64,
-    value: BlockWriteRow,
-    rows: @mutable [BlockWriteRow]
+machine sift_down_block_writes(
+    rows: @mutable [BlockWriteRow],
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < rows.length
-    terminates by pos
+    requires heap_length <= rows.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            rows[0u64] = value;
-        },
-        false -> {
-            let prev: BlockWriteRow = rows[pos - 1u64];
-            match block_write_lt(value, prev) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < rows.length {
+                false -> {},
                 true -> {
-                    rows[pos] = prev;
-                    insert_sorted_block_write(pos - 1u64, value, rows)
-                },
-                false -> {
-                    rows[pos] = value;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match block_write_lt(rows[root_index], rows[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < rows.length {
+                        true ->
+                            match block_write_lt(rows[largest_with_left], rows[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: BlockWriteRow = rows[root_index];
+                            rows[root_index] = rows[largest_index];
+                            rows[largest_index] = saved_root;
+                            sift_down_block_writes(rows, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_block_writes_loop(
-    row_index: u64,
-    row_count: u64,
-    rows: @mutable [BlockWriteRow]
+machine build_block_writes_heap(
+    rows: @mutable [BlockWriteRow],
+    heap_length: u64,
+    next_root: u64
 )
-    requires row_index <= row_count && row_count <= rows.length
-    terminates by row_count - row_index
+    requires heap_length <= rows.length
+    requires next_root <= heap_length
+    terminates by next_root
 {
-    match row_index >= row_count {
+    match next_root == 0u64 {
         true -> {},
         false -> {
-            let value: BlockWriteRow = rows[row_index];
-            insert_sorted_block_write(row_index, value, rows);
-            sort_block_writes_loop(row_index + 1u64, row_count, rows)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_block_writes(rows, heap_length, root_index, 64u64);
+            build_block_writes_heap(rows, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_block_writes_heap(
+    rows: @mutable [BlockWriteRow],
+    heap_length: u64
+)
+    requires heap_length <= rows.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_row: BlockWriteRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_block_writes(rows, last_index, 0u64, 64u64);
+            extract_block_writes_heap(rows, last_index)
+        }
+    }
+}
+
+machine sort_block_writes_heapsort(
+    rows: @mutable [BlockWriteRow],
+    row_count: u64
+)
+    requires row_count <= rows.length
+{
+    match row_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_block_writes_heap(rows, row_count, row_count / 2u64);
+            extract_block_writes_heap(rows, row_count);
         }
     }
 }
@@ -949,7 +1111,7 @@ public machine build_block_write_csr(
     ensures result.write_count <= writes.length
 {
     match row_count > 1u64 {
-        true -> sort_block_writes_loop(1u64, row_count, rows),
+        true -> sort_block_writes_heapsort(rows, row_count),
         false -> {}
     };
     compress_all_blocks_loop(0u64, block_count, 0u64, row_count, 0u64, 0u64, rows, block_root_offsets, roots, root_write_offsets, writes)
@@ -1458,45 +1620,101 @@ machine position_pair_less(
     }
 }
 
-machine shift_position_pair_down(
-    idx: u64,
-    key: PositionBucketPair,
-    pairs: @mutable [PositionBucketPair]
+machine sift_down_position_pairs(
+    pairs: @mutable [PositionBucketPair],
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires idx < pairs.length
-    terminates by idx
+    requires heap_length <= pairs.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match idx == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            pairs[0u64] = key;
-        },
-        false ->
-            match position_pair_less(key, pairs[idx - 1u64]) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < pairs.length {
+                false -> {},
                 true -> {
-                    pairs[idx] = pairs[idx - 1u64];
-                    shift_position_pair_down(idx - 1u64, key, pairs)
-                },
-                false -> {
-                    pairs[idx] = key;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match position_pair_less(pairs[root_index], pairs[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < pairs.length {
+                        true ->
+                            match position_pair_less(pairs[largest_with_left], pairs[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: PositionBucketPair = pairs[root_index];
+                            pairs[root_index] = pairs[largest_index];
+                            pairs[largest_index] = saved_root;
+                            sift_down_position_pairs(pairs, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
+        }
     }
 }
 
-machine sort_position_pairs_loop(
-    i: u64,
-    count: u64,
-    pairs: @mutable [PositionBucketPair]
+machine build_position_pairs_heap(
+    pairs: @mutable [PositionBucketPair],
+    heap_length: u64,
+    next_root: u64
 )
-    requires i <= count && count <= pairs.length
-    terminates by count - i
+    requires heap_length <= pairs.length
+    requires next_root <= heap_length
+    terminates by next_root
 {
-    match i >= count {
+    match next_root == 0u64 {
         true -> {},
         false -> {
-            let key: PositionBucketPair = pairs[i];
-            shift_position_pair_down(i, key, pairs);
-            sort_position_pairs_loop(i + 1u64, count, pairs)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_position_pairs(pairs, heap_length, root_index, 64u64);
+            build_position_pairs_heap(pairs, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_position_pairs_heap(
+    pairs: @mutable [PositionBucketPair],
+    heap_length: u64
+)
+    requires heap_length <= pairs.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_pair: PositionBucketPair = pairs[0u64];
+            pairs[0u64] = pairs[last_index];
+            pairs[last_index] = top_pair;
+            sift_down_position_pairs(pairs, last_index, 0u64, 64u64);
+            extract_position_pairs_heap(pairs, last_index)
+        }
+    }
+}
+
+machine sort_position_pairs_heapsort(
+    pairs: @mutable [PositionBucketPair],
+    pair_count: u64
+)
+    requires pair_count <= pairs.length
+{
+    match pair_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_position_pairs_heap(pairs, pair_count, pair_count / 2u64);
+            extract_position_pairs_heap(pairs, pair_count);
         }
     }
 }
@@ -1579,7 +1797,7 @@ public machine build_position_bucket_csr(
         },
         false -> {
             match pair_count > 1u64 {
-                true -> sort_position_pairs_loop(1u64, pair_count, pairs),
+                true -> sort_position_pairs_heapsort(pairs, pair_count),
                 false -> {}
             };
             pack_position_bucket_csr_loop(0u64, pair_count, 0u64, 0u64, pairs, out_positions, out_offsets, out_indices)
