@@ -104,6 +104,12 @@ public data PrimitiveParameterEntry [copy] {
     has_existing_storage: bool;
 }
 
+data PrimitiveParameterLayout [copy] {
+    expected_count: u64;
+    dense: bool;
+    storage_valid: bool;
+}
+
 public data PrimitiveValueArgument [copy] {
     argument_index: u32;
     scalar_type: u32;
@@ -656,70 +662,64 @@ public machine bind_structural_primitive_values(
     primitive_params: @[PrimitiveParameterEntry],
     arguments: @[PrimitiveValueArgument]
 ) -> PrimitiveBindResult {
-    let expected_argument_count: u64 = count_supplied_primitive_params(primitive_params, 0u64, 0u64);
-    match expected_argument_count != arguments.length {
+    let layout: PrimitiveParameterLayout = inspect_primitive_params(primitive_params, 0u64, 0u64, true, true);
+    match layout.expected_count != arguments.length {
         true ->
             PrimitiveBindResult {
                 status: BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_COUNT,
                 bound_count: 0u64,
-                expected_count: expected_argument_count,
+                expected_count: layout.expected_count,
                 actual_count: arguments.length,
                 offending_argument_index: 0u32,
                 expected_type: 0u32,
                 actual_type: 0u32
             },
         false ->
-            match verify_zero_init_storage(primitive_params, 0u64) {
+            match layout.storage_valid {
                 false ->
                     PrimitiveBindResult {
                         status: BIND_ERR_MALFORMED,
                         bound_count: 0u64,
-                        expected_count: expected_argument_count,
+                        expected_count: layout.expected_count,
                         actual_count: arguments.length,
                         offending_argument_index: 0u32,
                         expected_type: 0u32,
                         actual_type: 0u32
                     },
-                true -> validate_primitive_args(primitive_params, arguments, expected_argument_count, 0u64)
+                true -> validate_primitive_args(primitive_params, arguments, layout, 0u64, true)
             }
     }
 
-    machine count_supplied_primitive_params(
+    machine inspect_primitive_params(
         params: @[PrimitiveParameterEntry],
         entry_index: u64,
-        counted: u64
-    ) -> u64
-        requires entry_index <= params.length && counted <= entry_index
-        terminates by params.length - entry_index
-    {
-        transition entry_index < params.length {
-            true -> {
-                let next_counted: u64 = match params[entry_index].zero_initialized {
-                    true -> counted,
-                    false -> counted + 1u64
-                };
-                count_supplied_primitive_params(params, entry_index + 1u64, next_counted)
-            },
-            false -> counted
-        }
-    }
-
-    machine verify_zero_init_storage(
-        params: @[PrimitiveParameterEntry],
-        entry_index: u64
-    ) -> bool
-        requires entry_index <= params.length
+        expected_count: u64,
+        dense: bool,
+        storage_valid: bool
+    ) -> PrimitiveParameterLayout
+        requires entry_index <= params.length && expected_count <= entry_index
         terminates by params.length - entry_index
     {
         transition entry_index < params.length {
             true -> {
                 let entry: PrimitiveParameterEntry = params[entry_index];
-                match entry.zero_initialized && !entry.has_existing_storage {
-                    true -> false,
-                    false -> verify_zero_init_storage(params, entry_index + 1u64)
-                }
+                let next_count: u64 = match entry.zero_initialized {
+                    true -> expected_count,
+                    false -> expected_count + 1u64
+                };
+                inspect_primitive_params(
+                    params,
+                    entry_index + 1u64,
+                    next_count,
+                    dense && (entry.argument_index as u64) == entry_index,
+                    storage_valid && (!entry.zero_initialized || entry.has_existing_storage)
+                )
             },
-            false -> true
+            false -> PrimitiveParameterLayout {
+                    expected_count: expected_count,
+                    dense: dense,
+                    storage_valid: storage_valid
+                }
         }
     }
 
@@ -763,8 +763,9 @@ public machine bind_structural_primitive_values(
     machine validate_primitive_args(
         params: @[PrimitiveParameterEntry],
         arg_table: @[PrimitiveValueArgument],
-        expected_count: u64,
-        arg_slot: u64
+        layout: PrimitiveParameterLayout,
+        arg_slot: u64,
+        ordered_prefix: bool
     ) -> PrimitiveBindResult
         requires arg_slot <= arg_table.length
         terminates by arg_table.length - arg_slot
@@ -772,13 +773,17 @@ public machine bind_structural_primitive_values(
         transition arg_slot < arg_table.length {
             true -> {
                 let argument: PrimitiveValueArgument = arg_table[arg_slot];
-                let param_slot: u64 = find_primitive_param(params, argument.argument_index, 0u64);
+                // Only dense tables guarantee that the slot is the first matching declaration.
+                let param_slot: u64 = match layout.dense {
+                    true -> argument.argument_index as u64,
+                    false -> find_primitive_param(params, argument.argument_index, 0u64)
+                };
                 match param_slot < params.length {
                     false ->
                         PrimitiveBindResult {
                             status: BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_INVALID,
                             bound_count: arg_slot,
-                            expected_count: expected_count,
+                            expected_count: layout.expected_count,
                             actual_count: arg_table.length,
                             offending_argument_index: argument.argument_index,
                             expected_type: 0u32,
@@ -786,17 +791,14 @@ public machine bind_structural_primitive_values(
                         },
                     true -> {
                         let parameter: PrimitiveParameterEntry = params[param_slot];
-                        match parameter.zero_initialized || parameter.has_existing_storage || arg_index_seen_earlier(
-                                arg_table,
-                                arg_slot,
-                                argument.argument_index,
-                                0u64
-                            ) {
+                        let ordered: bool = ordered_prefix && (arg_slot == 0u64 || arg_table[arg_slot - 1u64].argument_index < argument.argument_index);
+                        let duplicate: bool = !ordered && arg_index_seen_earlier(arg_table, arg_slot, argument.argument_index, 0u64);
+                        match parameter.zero_initialized || parameter.has_existing_storage || duplicate {
                             true ->
                                 PrimitiveBindResult {
                                     status: BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_INVALID,
                                     bound_count: arg_slot,
-                                    expected_count: expected_count,
+                                    expected_count: layout.expected_count,
                                     actual_count: arg_table.length,
                                     offending_argument_index: argument.argument_index,
                                     expected_type: parameter.expected_scalar_type,
@@ -808,13 +810,13 @@ public machine bind_structural_primitive_values(
                                         PrimitiveBindResult {
                                             status: BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_TYPE,
                                             bound_count: arg_slot,
-                                            expected_count: expected_count,
+                                            expected_count: layout.expected_count,
                                             actual_count: arg_table.length,
                                             offending_argument_index: argument.argument_index,
                                             expected_type: parameter.expected_scalar_type,
                                             actual_type: argument.scalar_type
                                         },
-                                    false -> validate_primitive_args(params, arg_table, expected_count, arg_slot + 1u64)
+                                    false -> validate_primitive_args(params, arg_table, layout, arg_slot + 1u64, ordered)
                                 }
                         }
                     }
@@ -824,7 +826,7 @@ public machine bind_structural_primitive_values(
                 PrimitiveBindResult {
                     status: BIND_OK,
                     bound_count: arg_table.length,
-                    expected_count: expected_count,
+                    expected_count: layout.expected_count,
                     actual_count: arg_table.length,
                     offending_argument_index: 0u32,
                     expected_type: 0u32,

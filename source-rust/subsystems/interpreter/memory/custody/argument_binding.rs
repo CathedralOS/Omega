@@ -448,23 +448,21 @@ pub(crate) fn bind_structural_primitive_values(
     ),
     TerminalInterpretError,
 > {
-    let primitive_parameters = machine
-        .structural_parameters
+    let parameters = &machine.structural_parameters;
+    let primitive_type = |parameter: &StructuralParameterDeclaration| {
+        let declaration = structural_types.get(&parameter.structural_type)?;
+        match &declaration.shape {
+            StructuralTypeShape::PrimitiveScalar(scalar) => Some(*scalar),
+            _ => None,
+        }
+    };
+    let primitive_slots = parameters
         .iter()
         .enumerate()
-        .filter_map(|(argument_index, parameter)| {
-            matches!(
-                structural_types
-                    .get(&parameter.structural_type)
-                    .map(|declaration| &declaration.shape),
-                Some(StructuralTypeShape::PrimitiveScalar(_))
-            )
-            .then_some((argument_index as u32, parameter))
-        })
-        .collect::<crate::SortedIdMap<_, _>>();
-    let expected = primitive_parameters
-        .keys()
-        .filter(|position| !zero_initialized_arguments.contains(position))
+        .filter(|(_, parameter)| primitive_type(parameter).is_some());
+    let expected = primitive_slots
+        .clone()
+        .filter(|(index, _)| !zero_initialized_arguments.contains(&(*index as u32)))
         .count();
     if expected != arguments.len() {
         return Err(TerminalInterpretError::StructuralPrimitiveValueCount {
@@ -474,37 +472,34 @@ pub(crate) fn bind_structural_primitive_values(
     }
 
     let mut entry_places = RuntimeRows::new(account);
-    for (position, parameter) in &primitive_parameters {
-        if zero_initialized_arguments.contains(position) {
+    if !zero_initialized_arguments.is_empty() {
+        for (index, parameter) in primitive_slots {
+            let position = index as u32;
+            if !zero_initialized_arguments.contains(&position) {
+                continue;
+            }
             let root = structural_values.require(&parameter.place)?;
             let place = StructuralRuntimePlace::from(root);
             if !storage.contains_key(&place) {
                 return Err(malformed());
             }
-            entry_places.insert(*position, place)?;
+            entry_places.insert(position, place)?;
         }
     }
     for argument in arguments {
-        let parameter = primitive_parameters
-            .get(&argument.argument_index)
-            .copied()
-            .ok_or(TerminalInterpretError::StructuralPrimitiveValueInvalid {
-                argument_index: argument.argument_index,
-            })?;
-        let Some(StructuralTypeShape::PrimitiveScalar(expected)) = structural_types
-            .get(&parameter.structural_type)
-            .map(|declaration| &declaration.shape)
-        else {
-            return Err(TerminalInterpretError::StructuralPrimitiveValueInvalid {
-                argument_index: argument.argument_index,
-            });
+        let invalid = || TerminalInterpretError::StructuralPrimitiveValueInvalid {
+            argument_index: argument.argument_index,
         };
-        if argument.value.scalar_type() != *expected
+        let parameter = parameters
+            .get(argument.argument_index as usize)
+            .ok_or_else(invalid)?;
+        let expected = primitive_type(parameter).ok_or_else(invalid)?;
+        if argument.value.scalar_type() != expected
             || !terminal_scalar_belongs_to_type(&argument.value)
         {
             return Err(TerminalInterpretError::StructuralPrimitiveValueType {
                 argument_index: argument.argument_index,
-                expected: *expected,
+                expected,
                 actual: argument.value.scalar_type(),
             });
         }
@@ -516,9 +511,7 @@ pub(crate) fn bind_structural_primitive_values(
             .is_some()
             || storage.insert(place, argument.value.clone())?.is_some()
         {
-            return Err(TerminalInterpretError::StructuralPrimitiveValueInvalid {
-                argument_index: argument.argument_index,
-            });
+            return Err(invalid());
         }
     }
     Ok((storage, entry_places))
