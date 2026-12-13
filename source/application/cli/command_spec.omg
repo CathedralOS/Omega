@@ -7,8 +7,6 @@ wired with `cli.omg`, `omega_interpreter` (`psi_wire.omg`, `psi_memory.omg`,
 `security.omg`):
   - Exact exit codes: `0=Complete`, `1=Reject`, `2=Incomplete`,
     `3=InternalFailure`, `64=UsageError`.
-  - Retired flat commands (`install`, `update`, `audit`, `inspect-terminal`)
-    rejected with `64`.
   - `omega psi inspect` (`--machine`, `--artifact`, `--emit-observation-profile`,
     `--verify-observation-profile` for a saved artifact and a profile file).
   - `omega source parse` (syntax-only, exit `0/1/2`) & `omega source rewrite`
@@ -1393,16 +1391,6 @@ machine try_pipeline_debug_flag(
 
 // --- Command Router & Full Parser (`parse_spec_cli`) ---
 
-machine is_retired_flat_command(
-    av: @CliArgv
-) -> bool {
-    let r1: [u8; 7] = "install";
-    let r2: [u8; 6] = "update";
-    let r3: [u8; 5] = "audit";
-    let r4: [u8; 16] = "inspect-terminal";
-    arg_eq(av, 0, @r1[..]) || arg_eq(av, 0, @r2[..]) || arg_eq(av, 0, @r3[..]) || arg_eq(av, 0, @r4[..])
-}
-
 machine route_command(
     av: @CliArgv,
     p: @mutable SpecCliPlan
@@ -1436,10 +1424,6 @@ machine route_command(
         arg_eq(av, 0, @s_ver[..]) || arg_eq(av, 0, @s_v[..]) -> {
             p.cmd = SCMD_VERSION;
             1
-        },
-        is_retired_flat_command(av) -> {
-            p.exit_code = EXIT_USAGE_ERROR;
-            0
         },
         arg_eq(av, 0, @s_chk[..]) || arg_eq(av, 0, @s_chk2[..]) -> {
             p.cmd = SCMD_CHECK;

@@ -9,8 +9,8 @@ Layer 20 (M27 — Full Byte-Addressable Psi Interpreter, Host Services & Complet
   - G4: Runtime storage-access authorization (`psi_authorize_field_access`: Read/Take/Write/Compound/11 Atomics, ordering legality, region projection).
   - G5: Cooperative suspension `ParkOccurrence { namespace, visit }` + `psi_exec_resume_parked`.
   - G6: Host services `PsiHostEnv` (console ceilings, monotonic clock & wait budget, VFS readonly/readwrite & escape refusal, env, dynamic extent alloc/free, IEEE-754 f32/f64 FMA + 5-case Classify).
-  - G7: `omega psi inspect` (`--machine`, `--artifact`, `--emit-observation-profile` / `--verify-observation-profile` canonical profile paths, retired `inspect-terminal` -> 64).
-  - G8: `omega source parse` (0/1/2), `omega source rewrite` (explicit refusal 64), and `omega packages` (`install`/`update`/`audit`, retired flat commands -> 64, review gate).
+  - G7: `omega psi inspect` (`--machine`, `--artifact`, `--emit-observation-profile` / `--verify-observation-profile` canonical profile paths, unknown `psi inspect-terminal` -> 64).
+  - G8: `omega source parse` (0/1/2), `omega source rewrite` (explicit refusal 64), and `omega packages` (`install`/`update`/`audit`, unknown subcommand / conflicting flags -> 64, review gate).
   - G9: Saved `.psi` trust & containment (`--trusted-artifact <hex64>`, `--max-psi-input-bytes`, `--max-psi-output-bytes`) & `omega run` batch runner (`results.tsv`/`termination.tsv`, `--psi-work-budget`, `--keep`).
   - G10: Compile-control & Build-grant flags (`--floor-only`, `--verify`, `--timings`, `--report-file`, `--disable-optimization`, `--compare-tests`, `--allow Network/ProgramLaunch`, `--network-peer`, `--program*`) & exact `0/1/2/3/64` exit codes.
 
@@ -471,8 +471,9 @@ machine test_g7_psi_inspect_and_profile(
     let mixed: bool = |cspec|::parse_spec_cli(av, @mutable plan) == |cspec|::EXIT_USAGE_ERROR;
 
     |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, "psi");
     _ = |cspec|::argv_push(av, "inspect-terminal");
-    let retired: bool = |cspec|::parse_spec_cli(av, @mutable plan) == |cspec|::EXIT_USAGE_ERROR;
+    let unknown_psi_command: bool = |cspec|::parse_spec_cli(av, @mutable plan) == |cspec|::EXIT_USAGE_ERROR;
     |cspec|::argv_reset(av);
     _ = |cspec|::argv_push(av, "psi");
     _ = |cspec|::argv_push(av, "inspect");
@@ -488,7 +489,7 @@ machine test_g7_psi_inspect_and_profile(
     _ = |cspec|::argv_push(av, "--machine");
     _ = |cspec|::argv_push(av, "second");
     let duplicate: bool = |cspec|::parse_spec_cli(av, @mutable plan) == |cspec|::EXIT_USAGE_ERROR;
-    missing && emit && conflicting && no_artifact && verify && mixed && retired && no_output && missing_output && named && duplicate
+    missing && emit && conflicting && no_artifact && verify && mixed && unknown_psi_command && no_output && missing_output && named && duplicate
 }
 
 // --- G8: `omega source parse/rewrite` & `omega packages` ---
@@ -548,11 +549,19 @@ machine test_g8_source_and_packages(
     // Positive: --resume accepts and passes pre-exec gate
     let ok_pkg: u8 = |cspec|::cli_packages_dispatch(@pkg_plan, @mutable txn, @good_loc[..], 1);
 
-    // Negative twins: retired flat `install`, conflicting `audit --kind git --project .` -> exit 64
+    // Negative twins: unknown `packages bogus` subcommand, conflicting `audit --kind git --project .` -> exit 64
+    |cspec|::argv_reset(av);
+    let bogus_subcommand: [u8; 5] = "bogus";
+    _ = |cspec|::argv_push(av, @p0[..]);
+    _ = |cspec|::argv_push(av, @bogus_subcommand[..]);
+    mutable packages_probe_plan: |cspec|::SpecCliPlan;
+    let unknown_packages_subcommand: u8 = |cspec|::parse_spec_cli(av, @mutable packages_probe_plan);
+
+    // Flat `install` falls through to default root-path build routing
     |cspec|::argv_reset(av);
     _ = |cspec|::argv_push(av, @p1[..]);
-    mutable flat_plan: |cspec|::SpecCliPlan;
-    let neg_flat: u8 = |cspec|::parse_spec_cli(av, @mutable flat_plan);
+    let flat_install_status: u8 = |cspec|::parse_spec_cli(av, @mutable packages_probe_plan);
+    let flat_install_falls_through: bool = flat_install_status == |cspec|::EXIT_COMPLETE && packages_probe_plan.cmd == |cspec|::SCMD_BUILD;
 
     |cspec|::argv_reset(av);
     let pa: [u8; 5] = "audit";
@@ -632,8 +641,8 @@ machine test_g8_source_and_packages(
 
     sp_ok == |cspec|::EXIT_COMPLETE && sp_bad == |cspec|::EXIT_REJECT && sp_inc == |cspec|::EXIT_INCOMPLETE && rw_rc == |cspec|::EXIT_USAGE_ERROR
         && rw_exec == |cspec|::EXIT_USAGE_ERROR && pkg_parse_rc == |cspec|::EXIT_COMPLETE && pkg_plan.pkg_offline && pkg_plan.pkg_details && neg_unacc == |cspec|::EXIT_REJECT
-        && neg_http == |cspec|::EXIT_REJECT && ok_pkg == |cspec|::EXIT_COMPLETE && neg_flat == |cspec|::EXIT_USAGE_ERROR && neg_conf == |cspec|::EXIT_USAGE_ERROR
-        && fmt_cli_ok
+        && neg_http == |cspec|::EXIT_REJECT && ok_pkg == |cspec|::EXIT_COMPLETE && unknown_packages_subcommand == |cspec|::EXIT_USAGE_ERROR && flat_install_falls_through
+        && neg_conf == |cspec|::EXIT_USAGE_ERROR && fmt_cli_ok
 }
 
 // --- G9: Saved `.psi` Trust/Containment & `omega run` Batch Case Runner ---

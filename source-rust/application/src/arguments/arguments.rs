@@ -7,9 +7,7 @@ or package work starts. After any global flags, the first argument selects
 the command surface (`packages`, `psi`, `source`, `build`, `run`, `--help`, or
 `--version`). Any other first token goes back on the argument list for
 `compile::parse_arguments`, because `omega <root.omg>` and
-`omega --check <root.omg>` are the default command. Flat `install`/`update`, action-first `audit`, and
-`inspect-terminal` are rejected. They are not aliases of the subsystem forms
-in `wiki/spec/build/command_line.md`.
+`omega --check <root.omg>` are the default command.
 
 Every subcommand parser in `compile`, `run`, `inspect`, `packages`, and `audit`
 returns `Result<Option<T>, String>`:
@@ -221,9 +219,6 @@ fn parse_command(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
         Some("run") => {
             finish_subcommand(run::parse_arguments(arguments), run::USAGE, Invocation::Run)
         }
-        Some(retired @ ("install" | "update" | "audit" | "inspect-terminal")) => {
-            Err(retired_command(retired))
-        }
         Some("--help" | "-h" | "help") => Ok(Invocation::Help(compile::USAGE)),
         Some("--version" | "-V") => {
             if arguments.next_argument().is_some() {
@@ -273,20 +268,6 @@ fn parse_trusted_artifact(
         digest.make_ascii_lowercase();
         Ok(digest)
     })
-}
-
-fn retired_command(spelling: &str) -> String {
-    let command = match spelling {
-        "install" => "omega packages install",
-        "update" => "omega packages update",
-        "audit" => "omega packages audit",
-        "inspect-terminal" => "omega psi inspect",
-        _ => "omega --help",
-    };
-    format!(
-        "`{spelling}` is retired. The command is `{command}`.\n{USAGE}",
-        USAGE = compile::USAGE
-    )
 }
 
 fn finish_subcommand<T>(
@@ -1006,16 +987,7 @@ mod tests {
     #[test]
     fn retired_spellings_are_rejected() {
         for invocation in [
-            &["install", "lib"][..],
-            &["install", "--help"],
-            &["update"],
-            &["update", "--resume"],
-            &["audit"],
-            &["audit", "packages", "--details"],
-            &["audit", "source", "--kind", "local", "src"],
-            &["inspect-terminal", "--artifact", "program.psi"],
-            &["inspect-terminal", "--help"],
-            &["run", "--both", "main.omg"],
+            &["run", "--both", "main.omg"][..],
             &["run", "--engine", "native", "main.omg"],
             &["run", "--engine", "psi", "main.omg"],
             &["psi", "inspect-terminal", "--artifact", "program.psi"],
@@ -1024,12 +996,26 @@ mod tests {
                 panic!("{invocation:?} should reject");
             };
             assert!(
-                error.contains("retired")
-                    || error.contains("unrecognized option `--engine`")
+                error.contains("unrecognized option `--engine`")
                     || error.contains("unrecognized option `--both`")
                     || error.contains("unknown psi command"),
                 "{invocation:?} rejected with {error}"
             );
+        }
+
+        for flat_name in ["install", "update", "audit", "inspect-terminal"] {
+            match parse_slice(&[flat_name]) {
+                Ok(Invocation::Compile(compile_arguments)) => {
+                    assert_eq!(
+                        compile_arguments.root_path,
+                        std::path::PathBuf::from(flat_name)
+                    );
+                }
+                Ok(_) => panic!("{flat_name} should fall through to default compile invocation"),
+                Err(error) => {
+                    panic!("{flat_name} should fall through to default compile, got: {error}")
+                }
+            }
         }
     }
 
