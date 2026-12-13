@@ -252,3 +252,107 @@ public machine test_single_dfs_postorder_reachability_and_acyclic_fast_exit()
     require_true(cyc_result.finished_count == 3u64 && cyc_result.has_back_edge);
     require_true(visit_state[3u64] == 0u8 && visit_state[4u64] == 0u8);
 }
+
+machine init_chain_adj_loop(
+    adj: @mutable [u64],
+    node_index: u64
+)
+    requires adj.length == 64u64 && node_index <= 64u64
+    terminates by 64u64 - node_index
+{
+    transition node_index < 64u64 {
+        false -> {},
+        true -> {
+            let next_mask: u64 = match node_index + 1u64 < 64u64 {
+                true -> |dom|::bit_u64(node_index + 1u64),
+                false -> 0u64
+            };
+            adj[node_index] = next_mask;
+            init_chain_adj_loop(adj, node_index + 1u64)
+        }
+    }
+}
+
+public machine test_reach_from_frontier_edge_cases()
+    satisfies ControlGraphTests::run
+    crashes? Trap
+{
+    // 1. Full 64-node chain: 0 -> 1 -> ... -> 63 reaches all 64 bits.
+    mutable chain: [u64; 64] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    init_chain_adj_loop(@mutable chain[..], 0u64);
+    require_true(|cg|::reach_from(@chain[..], 64u64, |dom|::bit_u64(0u64)) == 18446744073709551615u64);
+    require_true(|cg|::reach_from(@chain[..], 64u64, 0u64) == 0u64);
+
+    // 2. count == 0 preserves start_mask without reading adj_masks.
+    require_true(|cg|::reach_from(@chain[..], 0u64, 5u64) == 5u64);
+
+    // 3. Bits >= count in start_mask or adj_masks are preserved but never expanded.
+    let small: [u64; 2] = [|dom|::bit_u64(1u64), |dom|::bit_u64(5u64)];
+    let reached: u64 = |cg|::reach_from(@small[..], 2u64, |dom|::bit_u64(0u64) | |dom|::bit_u64(7u64));
+    require_true(reached == (|dom|::bit_u64(0u64) | |dom|::bit_u64(1u64) | |dom|::bit_u64(5u64) | |dom|::bit_u64(7u64)));
+}

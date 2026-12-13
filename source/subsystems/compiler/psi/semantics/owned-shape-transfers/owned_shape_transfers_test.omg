@@ -216,4 +216,49 @@ public machine test_transfer_source_membership_gaps()
     let c_absent: [u64; 1] = [99u64];
     let g4: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap(@domains[..], @edges[..], @c_absent[..], @s_dom2[..], @mutable routed[..]);
     require_true(g4.status == |ost|::GAP_ABSENT_DOMAIN);
+
+    // Multi-hop transitive closure: 10 -> 11 -> 12 (routed), 13 -> 14 (routed);
+    // supplied [10] transitively covers 12, leaving only 14 missing across multiple claims [10, 13].
+    let multi_domains: [|ost|::DomainInfo; 5] = [
+        |ost|::DomainInfo {
+            id: 10u64,
+            has_establishment_routes: false,
+            known_prerequisites: true
+        },
+        |ost|::DomainInfo {
+            id: 11u64,
+            has_establishment_routes: false,
+            known_prerequisites: true
+        },
+        |ost|::DomainInfo {
+            id: 12u64,
+            has_establishment_routes: true,
+            known_prerequisites: true
+        },
+        |ost|::DomainInfo {
+            id: 13u64,
+            has_establishment_routes: false,
+            known_prerequisites: true
+        },
+        |ost|::DomainInfo {
+            id: 14u64,
+            has_establishment_routes: true,
+            known_prerequisites: true
+        }
+    ];
+    let multi_edges: [|ost|::DomainReqEdge; 3] = [
+        |ost|::DomainReqEdge { from_domain: 10u64, req_domain: 11u64 },
+        |ost|::DomainReqEdge { from_domain: 11u64, req_domain: 12u64 },
+        |ost|::DomainReqEdge { from_domain: 13u64, req_domain: 14u64 }
+    ];
+    let multi_claimed: [u64; 2] = [10u64, 13u64];
+    let multi_supplied: [u64; 1] = [10u64];
+    let g5: |ost|::TransferGapOut = |ost|::classify_transfer_membership_gap(
+        @multi_domains[..],
+        @multi_edges[..],
+        @multi_claimed[..],
+        @multi_supplied[..],
+        @mutable routed[..]
+    );
+    require_true(g5.status == |ost|::GAP_NEEDS_ROUTED_PROOF && g5.routed_count == 1u64 && routed[0u64] == 14u64);
 }

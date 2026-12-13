@@ -267,28 +267,28 @@ machine intersect_initial_stores_loop(
 }
 
 public data WorkerCheckState [copy] {
-    summarized: bool;
     unresolved_binding: Failure;
-    has_cycle_wait_formals: bool;
-    has_self_loop: bool;
     self_loop_machine: u64;
     self_loop_op: u64;
-    holds_on_return: bool;
     first_acquire_machine: u64;
     first_acquire_op: u64;
-    has_nonformal_wait: bool;
     nonformal_wait_machine: u64;
     nonformal_wait_op: u64;
-    has_unknown_call: bool;
     unknown_call_machine: u64;
     unknown_call_op: u64;
-    has_unknown_while_holding: bool;
     unknown_while_holding_machine: u64;
     unknown_while_holding_op: u64;
     entry_machine: u64;
     entry_first_op: u64;
     prep_machine: u64;
     prep_op: u64;
+    summarized: bool;
+    has_cycle_wait_formals: bool;
+    has_self_loop: bool;
+    holds_on_return: bool;
+    has_nonformal_wait: bool;
+    has_unknown_call: bool;
+    has_unknown_while_holding: bool;
 }
 
 // Mirrors per-worker fail-closed checks in `check_concurrent_workers_with_analyzer`.
@@ -556,8 +556,7 @@ machine clear_reached_loop(
     terminates by len - idx
 {
     match idx >= len {
-        true -> {
-        },
+        true -> {},
         false -> {
             reached[idx] = false;
             clear_reached_loop(reached, len, idx + 1u64)

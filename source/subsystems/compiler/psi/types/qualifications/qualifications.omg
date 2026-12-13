@@ -30,8 +30,12 @@ public machine route_matches_boundary(
 public data StructuralDomainDecl [copy] {
     id: u64;
     semantic_domain: u64;
-    identity: u32;
     carrier: u64;
+    required_start: u64;
+    required_len: u64;
+    routes_start: u64;
+    routes_len: u64;
+    identity: u32;
     subject_identity: u32;
     complete_predicate_theory: bool;
     has_truth_predicate: bool;
@@ -39,12 +43,8 @@ public data StructuralDomainDecl [copy] {
     has_byte_predicate: bool;
     // None => false; Some(empty) => true with required_len == 0.
     has_required_memberships: bool;
-    required_start: u64;
-    required_len: u64;
     // None => false (unrestricted issuer); Some(empty) => true with routes_len == 0 (permits nobody).
     has_establishment_routes: bool;
-    routes_start: u64;
-    routes_len: u64;
     access_policy_has_issuance: bool;
     access_policy_has_operation_rules: bool;
 }

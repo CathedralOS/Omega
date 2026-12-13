@@ -18,10 +18,10 @@ public const DOM_SCALAR: u8 = 0u8;
 public const DOM_STRUCTURAL: u8 = 1u8;
 
 public data MembershipRow [copy] {
-    is_scalar_value: bool;
     formal_id: u64;
-    domain_kind: u8;
     domain_id: u64;
+    is_scalar_value: bool;
+    domain_kind: u8;
     has_case_projection: bool;
 }
 
@@ -45,10 +45,10 @@ public data SelectedSpan [copy] {
 }
 
 public data ProvidedFact [copy] {
-    param_kind: u8;
     actual_id: u64;
-    domain_kind: u8;
     domain_id: u64;
+    param_kind: u8;
+    domain_kind: u8;
 }
 
 public data DomainEdge [copy] {
