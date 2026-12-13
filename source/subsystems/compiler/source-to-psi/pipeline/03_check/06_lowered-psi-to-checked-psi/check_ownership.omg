@@ -3314,6 +3314,38 @@ public machine compute_nll_uses(
     }
 }
 
+// A mutable slice projected directly from a record parameter cannot
+// replace a sibling field. Require the original loan chain, including
+// both the field identity and footprint, before keeping any sibling key.
+public machine exclusive_slice_field(
+    program: @|pops|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    state: @|cst|::CheckState,
+    loan: u64
+) -> bool {
+    transition loan > 0 && loan < 32 && state.loan_kind[loan] == |psi|::ACCESS_MUT as u8 && state.loan_root_is_recast[loan] == 0 && state.loan_alias_mask[loan] == 0
+            && !loan_has_live_alias(state, loan) {
+        true -> {
+            let root: u64 = state.loan_root[loan] as u64;
+            let field: u64 = state.loan_root_fidx[loan] as u64;
+            let parent: u64 = state.loan_parent[loan] as u64;
+            // The field carries its declared type table index. The descriptor
+            // carrying the loan has the lowered slice type.
+            let declared: u64 = state.loan_root_fty[loan] as u64;
+            let carrier: u64 = state.loan_carrier[loan] as u64;
+            declared > 0 && declared <= program.type_count && declared < |arena|::MAX_TYPES && program.types[declared].kind == |arena|::TYK_SLICE
+                && carrier > 0 && carrier < |psi|::MAX_PLACES && body.places[carrier].type_id == |psi|::TY_SLICE && root > 0 && root <= body.place_count
+                && root < |psi|::MAX_PLACES && body.places[root].kind == |psi|::PLACE_PARAM && body.places[root].type_id == |psi|::TY_BORROW_MUT
+                && |psi|::is_data_type(body.places[root].elem_type) && !body.borrowed_array_params[root] && body.places[root].field_count <= 16
+                && field < body.places[root].field_count && (body.place_flags[root] & |psi|::PLACE_COLLAPSE_SLOTS) == 0 && state.loan_field_mask[loan] == field_bit(field)
+                && parent > 0 && parent < 32 && state.place_loan_id[root] as u64 == parent && state.loan_root[parent] as u64 == root && state.loan_parent[parent] == 0
+                && state.loan_child_cnt[parent] == 1 && state.loan_root_fidx[parent] == 65535 && state.loan_root_is_recast[parent] == 0 && state.loan_alias_mask[parent] == 0
+                && !loan_has_live_alias(state, parent)
+        },
+        _ -> false
+    }
+}
+
 // An aggregate result can hold several backing loans. A backing loan
 // remains live while any other live result still names it.
 public machine loan_has_live_alias(
@@ -3613,7 +3645,10 @@ public machine expire_nll_loans(
                             true -> invalidate_place_keys(ir, root, cs),
                             _ -> {
                                 invalidate_root_field_facts_p(prog, ir, root, rfidx, cs);
-                                invalidate_place_keys(ir, root, cs);
+                                match !exclusive_slice_field(prog, ir, cs, lid) {
+                                    true -> invalidate_place_keys(ir, root, cs),
+                                    _ -> {}
+                                };
                             }
                         },
                     _ ->

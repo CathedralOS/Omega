@@ -40,13 +40,11 @@ public machine seed_places(
                 match {
                     p.kind == |psi|::PLACE_PARAM -> mark_param(prog, ir, cs, pid),
                     is_zii_arr -> mark_zii_array(ir, cs, pid),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk(prog, ir, cs, pid + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine mark_zii_array(
@@ -69,8 +67,7 @@ public machine seed_places(
                 cs.place_rest_mask[pid] = 0;
                 |cint|::set_place_bounds(slot, |cint|::SmInt { neg: 0, mag: 0 }, |cint|::SmInt { neg: 0, mag: 0 }, cs);
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine mark_param(
@@ -85,8 +82,7 @@ public machine seed_places(
         let ty: u16 = ir.places[pid].type_id;
         transition slot > 0 && slot < |psi|::MAX_PLACES {
             true -> write_param(prog, ir, cs, pid, slot, ty),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine write_param(
@@ -132,8 +128,7 @@ public machine seed_places(
         |cint|::set_place_bounds(slot, br_lo, br_hi, cs);
         match !is_br_p && ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS && prog.decls[ir.decl_id].parent_decl != 0 && pid >= 1 && pid <= 16 {
             true -> apply_nested_param_bounds(prog, ir.decl_id, pid - 1, slot, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         let fc: u64 = ir.places[pid].field_count;
         |cint|::seed_agg_param_fields(slot, fc, eff_ty, cs);
@@ -162,8 +157,7 @@ public machine seed_places(
                 let lid: u8 = |cown|::alloc_loan(cs, lkind, pid, |cint|::U64_MAX, pid, 0, 0, orig);
                 cs.place_loan_id[pid] = lid;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -175,8 +169,7 @@ public machine seed_places(
         let did: u64 = ir.decl_id;
         transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> walk_reqs(prog, ir, did, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine walk_reqs(
@@ -190,8 +183,7 @@ public machine seed_places(
         let d: |ptab|::Decl = prog.decls[did];
         transition d.first_req <= |arena|::MAX_REQS && d.req_count <= |arena|::MAX_REQS && d.first_req + d.req_count <= |arena|::MAX_REQS {
             true -> req_loop(prog, ir, d.first_req, d.first_req + d.req_count, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine req_loop(
@@ -209,8 +201,7 @@ public machine seed_places(
                 apply_req(prog, ir, idx, cs);
                 req_loop(prog, ir, idx + 1, end_idx, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine apply_req(
@@ -227,12 +218,10 @@ public machine seed_places(
                 let slot: u64 = |cint|::place_slot(ir, rc.param_index);
                 transition slot > 0 && slot < |psi|::MAX_PLACES {
                     true -> tighten_param(rc, slot, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine tighten_param(
@@ -265,8 +254,7 @@ public machine seed_places(
                 cs.place_lo_neg[slot] = lo.neg;
                 cs.place_lo[slot] = lo.mag;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -493,13 +481,11 @@ machine restore_members(
                 true -> {
                     cs.loan_member[loan] = destination(routes, member, 0);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             restore_members(cs, owner, routes, loan + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
     machine destination(
         routes: u64,
@@ -531,8 +517,8 @@ data CallInvalidation [copy] {
     keep_case: bool;
 }
 
-// A projected frame only applies to the original whole reborrow of one
-// parameter. A reborrow of a field, a recast, or an alias is not that root.
+// A subslice loan can narrow the footprint independently of the callee.
+// A projected callee frame needs the original whole reborrow.
 machine call_invalidation(
     program: @|pops|::ProgramArena,
     body: @|psi|::TerminalMachine,
@@ -545,6 +531,38 @@ machine call_invalidation(
     terminates?
 {
     let broad: CallInvalidation = CallInvalidation { root: 0, retained: 0, keep_case: keep_case };
+    transition call_index > 0 && call_index < |psi|::MAX_INSTS && definition > 0 && definition < call_index && definition < |psi|::MAX_INSTS && loan > 0
+            && loan < 32 && body.insts[call_index].op == |psi|::OP_CALL && body.insts[definition].op == |psi|::OP_MAKE_SUBSLICE && state.loan_kind[loan] == |psi|::ACCESS_MUT as u8
+            && state.loan_alias_mask[loan] == 0 && state.loan_root_is_recast[loan] == 0 && state.loan_child_cnt[loan] == 0 && state.loan_val[loan] as u64 == body.insts[definition].dst
+            && !|cown|::loan_has_live_alias(state, loan) {
+        true -> {
+            let parent: u64 = state.loan_parent[loan] as u64;
+            transition parent > 0 && parent < 32 && state.loan_child_cnt[parent] == 1 && state.loan_root[parent] == state.loan_root[loan] && state.loan_carrier[parent] as u64 == body.insts[definition].arg0
+                    && state.loan_field_mask[parent] == state.loan_field_mask[loan] && |cown|::exclusive_slice_field(program, body, state, parent) {
+                true -> CallInvalidation {
+                        root: state.loan_root[loan] as u64,
+                        retained: ~state.loan_field_mask[loan],
+                        keep_case: keep_case
+                    },
+                _ -> broad
+            }
+        },
+        _ -> whole_record(program, body, state, call_index, definition, loan, keep_case, broad)
+    }
+}
+
+machine whole_record(
+    program: @|pops|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    state: @|cst|::CheckState,
+    call_index: u64,
+    definition: u64,
+    loan: u64,
+    keep_case: bool,
+    broad: CallInvalidation
+) -> CallInvalidation
+    terminates?
+{
     transition call_index > 0 && call_index < |psi|::MAX_INSTS && definition > 0 && definition < call_index && definition < |psi|::MAX_INSTS && loan > 0
             && loan < 32 && body.insts[call_index].op == |psi|::OP_CALL && body.insts[definition].op == |psi|::OP_REBORROW && body.insts[definition].arg1 == |psi|::FIELD_WHOLE
             && state.loan_kind[loan] == |psi|::ACCESS_MUT as u8 && state.loan_alias_mask[loan] == 0 && state.loan_root_is_recast[loan] == 0 && state.loan_root_fidx[loan] == 65535 {
@@ -600,13 +618,11 @@ machine invalidate_argument_root(
             true -> {
                 match (retained & (1u64 << field)) == 0 {
                     true -> |cown|::invalidate_root_field_facts_p(program, body, root, field, state),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 invalidate_fields(program, body, root, count, retained, field + 1, state)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -626,8 +642,7 @@ machine release_one_call_loan(
 ) {
     transition slot < 512 {
         true -> inspect(prog, ir, call_instruction, slot, arg_k, ret_lid, ret_alias, wmask, keep_case, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine inspect(
         prog: @|pops|::ProgramArena,
@@ -646,8 +661,7 @@ machine release_one_call_loan(
         let vid: u64 = ir.call_args[slot];
         transition vid > 0 && vid < |psi|::MAX_VALS {
             true -> check_def(prog, ir, call_instruction, vid, arg_k, ret_lid, ret_alias, wmask, keep_case, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine check_def(
@@ -688,13 +702,11 @@ machine release_one_call_loan(
                     _ -> restore_members(cs, owner, routes, 1)
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match di > 0 && di < |psi|::MAX_INSTS && !is_kept {
             true -> try_restore_mut_slice(ir, di, lid, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         // A write frame for the carrier does not describe writes through the
         // exclusive loan carried by an owned record.
@@ -704,18 +716,15 @@ machine release_one_call_loan(
         let frame: CallInvalidation = call_invalidation(prog, ir, cs, call_instruction, di, lid, keep_root_case);
         match !keep_facts && !keep_root_case {
             true -> |cint|::forget_call_argument_case(vid, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         match di > 0 && di < 1024 && !keep_facts {
             true -> widen_mut_borrow_arg(ir, di, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         match lid > 0 && lid < 32 && !keep_facts {
             true -> invalidate_call_backing(prog, ir, (1u64 << lid) as u32, 0, 0, frame, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         match keep_facts && !is_kept && lid > 0 && lid < 32 && di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_REBORROW {
             true -> {
@@ -733,17 +742,14 @@ machine release_one_call_loan(
                     true -> {
                         cs.loan_field_written[parent] = 2;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition lid > 0 && lid < 32 && !is_kept {
             true -> release_loan_id_ex(prog, ir, call_instruction, lid, keep_facts, frame, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     // The incoming owned argument becomes resident. Only the displaced
@@ -775,12 +781,10 @@ machine release_one_call_loan(
                         cs.loan_member[old] = 0;
                         release_loan_id_ex(prog, ir, at, old, false, CallInvalidation { root: 0, retained: 0, keep_case: false }, cs);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     // The caller's fresh view ends with this reborrow. A checked non-writing
@@ -849,8 +853,7 @@ machine release_one_call_loan(
                 let next: BackingPass = sweep_backing(program, ir, pending, visited, 1, frame, state);
                 invalidate_call_backing(program, ir, next.pending, next.visited, rounds + 1, frame, state)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine sweep_backing(
             program: @|pops|::ProgramArena,
@@ -872,8 +875,7 @@ machine release_one_call_loan(
                             let live: bool = state.loan_active[loan] != |cst|::LOAN_DEAD;
                             match live && state.loan_kind[loan] != (|psi|::ACCESS_SHARED as u8) {
                                 true -> taint_mut_call_loan(program, ir, loan, frame, state),
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             let next_visited: u32 = visited | bit;
                             let aliases: u32 = match live {
@@ -908,8 +910,7 @@ machine release_one_call_loan(
             true -> {
                 cs.loan_field_written[plid] = 3;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match root > 0 && root < 128 {
             true -> {
@@ -919,8 +920,7 @@ machine release_one_call_loan(
                     _ -> invalidate_argument_root(prog, ir, root, frame, cs)
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine widen_mut_borrow_arg(
@@ -936,8 +936,7 @@ machine release_one_call_loan(
             && pid < 128;
         match ok_p {
             true -> do_widen_b(ir, pid, cs),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine do_widen_b(
@@ -952,8 +951,7 @@ machine release_one_call_loan(
         let is_ms: bool = p.type_id == |psi|::TY_SLICE && p.mutable_flag != 0;
         match is_mw || is_ms {
             true -> |cown|::mark_param_written(ir, pid, cs.place_loan_id[pid] as u64, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         let sl: u64 = |cint|::place_slot(ir, pid);
         match is_mw && p.elem_type > 0 && p.elem_type <= |psi|::TY_F64 && sl > 0 && sl < 128 {
@@ -967,8 +965,7 @@ machine release_one_call_loan(
                 cs.place_lo_neg[sl] = cmin.neg;
                 cs.place_hi_neg[sl] = cmax.neg;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine try_restore_mut_slice(
@@ -985,8 +982,7 @@ machine release_one_call_loan(
             && ir.places[pid].type_id == |psi|::TY_SLICE && ir.places[pid].mutable_flag != 0;
         transition is_ms_move && pid < |psi|::MAX_PLACES {
             true -> do_restore_ms(ir, pid, lid, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine do_restore_ms(
@@ -1006,15 +1002,13 @@ machine release_one_call_loan(
                 let lr: u64 = cs.loan_root[lid] as u64;
                 match lr > 0 && lr < 128 && lr != pid {
                     true -> |cown|::invalidate_place_keys(ir, lr, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 cs.place_loan_id[pid] = (lid & 255) as u8;
                 cs.loan_carrier[lid] = pid as u16;
                 cs.loan_val[lid] = 0;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine release_loan_id_ex(
@@ -1032,8 +1026,7 @@ machine release_one_call_loan(
         let is_param_root: bool = cs.loan_origin_param[lid] > 0 && cs.loan_origin_param[lid] < 255 && cs.loan_parent[lid] == 0 && cs.loan_val[lid] == 0;
         transition lid > 0 && is_temp && !is_param_root && !|cown|::loan_has_live_alias(cs, lid) && !has_live_holder(prog, ir, cs, lid, call_instruction, 1) {
             true -> close_one(prog, ir, call_instruction, lid, keep_facts, frame, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine has_live_holder(
@@ -1113,8 +1106,7 @@ machine release_one_call_loan(
             true -> {
                 |crel|::invalidate_elem_cache_place(root, cs);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match kind != (|psi|::ACCESS_SHARED as u8) && (plid == 0 || rfidx < 65535) && !keep_facts {
             true -> {
@@ -1134,8 +1126,7 @@ machine release_one_call_loan(
                         cs.place_inv_open[root] = 1;
                         |cown|::mark_param_field_written(prog, ir, root, rfidx, cs);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             _ ->
@@ -1148,16 +1139,13 @@ machine release_one_call_loan(
                                 let pcar: u64 = cs.loan_carrier[plid] as u64;
                                 match pcar > 0 && pcar < 128 && pcar != root {
                                     true -> |cown|::invalidate_root_facts_p(prog, ir, pcar, cs),
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         };
         match kind != (|psi|::ACCESS_SHARED as u8) && plid != 0 && root > 0 && root < 32 && cs.loan_field_mask[lid] == |cint|::U64_MAX {
@@ -1165,14 +1153,12 @@ machine release_one_call_loan(
                 cs.param_field_written[root] = 0;
                 cs.param_write_pos[root] = 0;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         restore_p(plid, cs);
         match amask != 0 {
             true -> release_aliases(prog, ir, call_instruction, amask, 1, cs),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine release_aliases(
@@ -1191,13 +1177,11 @@ machine release_one_call_loan(
                 match (amask & ((1u64 << alid) as u32)) != 0 && cs.loan_active[alid] == |cst|::LOAN_ACTIVE && cs.loan_carrier[alid] == 0 && cs.loan_child_cnt[alid] == 0
                         && alid > 0 && !|cown|::loan_has_live_alias(cs, alid) && !has_live_holder(prog, ir, cs, alid, call_instruction, 1) {
                     true -> clear_alias_loan(prog, ir, alid, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 release_aliases(prog, ir, call_instruction, amask, alid + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine clear_alias_loan(
             prog: @|pops|::ProgramArena,
@@ -1216,13 +1200,11 @@ machine release_one_call_loan(
                 true -> {
                     |crel|::invalidate_elem_cache_place(aroot, cs);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match akind != (|psi|::ACCESS_SHARED as u8) && (aplid == 0 || arfidx < 65535) {
                 true -> clear_alias_facts(prog, ir, alid, aroot, arfidx, cs),
-                _ -> {
-                }
+                _ -> {}
             };
             restore_p(aplid, cs);
         }
@@ -1239,8 +1221,7 @@ machine release_one_call_loan(
             match arfidx < 65535 {
                 true ->
                     match cs.loan_field_written[alid] == 1 {
-                        true -> {
-                        },
+                        true -> {},
                         _ -> |cown|::invalidate_root_field_facts_p(prog, ir, aroot, arfidx, cs)
                     },
                 _ -> |cown|::invalidate_root_facts_p(prog, ir, aroot, cs)
@@ -1250,8 +1231,7 @@ machine release_one_call_loan(
                     cs.place_inv_open[aroot] = 1;
                     |cown|::mark_param_field_written(prog, ir, aroot, arfidx, cs);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -1261,8 +1241,7 @@ machine release_one_call_loan(
     ) {
         transition plid > 0 && plid < 32 {
             true -> dec_p(plid, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine dec_p(
@@ -1281,8 +1260,7 @@ machine release_one_call_loan(
             true -> {
                 cs.loan_active[plid] = |cst|::LOAN_ACTIVE;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -1329,8 +1307,7 @@ machine release_call_loans(
                 release_one_call_loan(prog, ir, call_instruction, first_a + k, k, ret_lid, ret_alias, wmask, keep_case, cs);
                 walk(prog, ir, call_instruction, first_a, k + 1, argc, ret_lid, ret_alias, wmask, keep_case, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1354,12 +1331,10 @@ machine record_nested_call_args(
                 true -> {
                     cs.aux.nested_call_hits[slot] = cs.aux.nested_call_hits[slot] + 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     }
     machine find_or_alloc(
         cid: u64,
@@ -1404,8 +1379,7 @@ machine record_nested_call_args(
                 cs.aux.nested_arg_flags[base + j] = 0;
                 clear_flags(base, j + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine walk_a(
@@ -1429,13 +1403,11 @@ machine record_nested_call_args(
                         let vhi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[av], mag: cs.val_hi[av] };
                         join_one(idx, vlo, vhi, cs);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk_a(ir, slot, first_a, argc, k + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine join_one(
@@ -1525,13 +1497,11 @@ machine record_nested_field_args(
                 let apid: u64 = arg_src_pid(ir, ir.call_args[first_a + k]);
                 match apid > 0 && apid < 128 && call_idx > 1 && call_idx <= 1024 {
                     true -> scan_flds(ir, cid, k, apid, call_idx, 0, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 first_call_args(ir, cid, first_a, argc, call_idx, k + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine scan_flds(
@@ -1555,17 +1525,14 @@ machine record_nested_field_args(
                 let safe: bool = |cint|::is_non_mutating_for_place(ir, ins, apid);
                 match is_fr && ins.arg1 < 256 && ins.imm <= 4294967295u64 && ins.dst < |psi|::MAX_VALS {
                     true -> maybe_record_fld(cid, p_idx, ins.arg1, ins.imm as u32, ins.type_id, ins.dst, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 transition safe {
                     true -> scan_flds(ir, cid, p_idx, apid, j, steps + 1, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine maybe_record_fld(
             cid: u64,
@@ -1585,8 +1552,7 @@ machine record_nested_field_args(
             let tighter: bool = |cint|::sm_lt(cmin, vlo) || |cint|::sm_lt(vhi, cmax);
             match tighter && |cint|::sm_le(vlo, vhi) {
                 true -> upsert_fld(cid, p_idx, f_idx, off, vlo, vhi, 0, cs),
-                _ -> {
-                }
+                _ -> {}
             };
         }
         machine upsert_fld(
@@ -1616,8 +1582,7 @@ machine record_nested_field_args(
                             cs.aux.nested_fld_hi[i] = nhi.mag;
                             cs.aux.nested_fld_flags[i] = 1 | ((nlo.neg & 1) << 1) | ((nhi.neg & 1) << 2);
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
                 i < cnt && i < 32 -> upsert_fld(cid, p_idx, f_idx, off, vlo, vhi, i + 1, cs),
@@ -1631,8 +1596,7 @@ machine record_nested_field_args(
                     cs.aux.nested_fld_flags[cnt] = 1 | ((vlo.neg & 1) << 1) | ((vhi.neg & 1) << 2);
                     cs.aux.nested_fld_count = (cnt + 1) as u8;
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -1661,13 +1625,11 @@ machine record_nested_field_args(
                                 cs.aux.nested_fld_flags[i] = 0;
                             }
                         },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 join_existing_flds(ir, cid, first_a, argc, call_idx, i + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
         machine recheck_one(
             ir: @|psi|::TerminalMachine,
@@ -1759,8 +1721,7 @@ public machine apply_nested_field_bounds(
     let imm_ok: bool = ir.places[pid].mutable_flag == 0 || no_prior_mut(ir, idx, pid, 0);
     transition cs.aux.nested_fld_count > 0 && pid >= 1 && pid <= 16 && is_param && imm_ok && did > 0 && did < |arena|::MAX_DECLS && byte_off <= 4294967295u64 {
         true -> chk_owner(prog, did, dst, pid - 1, f_idx, byte_off as u32, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine no_prior_mut(
         ir: @|psi|::TerminalMachine,
@@ -1800,8 +1761,7 @@ public machine apply_nested_field_bounds(
             && top_par == (cs.aux.nested_owner_did as u64) && prog.decls[top_par].body_start == cs.aux.nested_owner_body_start && prog.decls[top_par].body_len == cs.aux.nested_owner_body_len;
         transition owner_ok {
             true -> walk_nf(did, dst, p_idx, f_idx, off, 0, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine walk_nf(
@@ -1837,17 +1797,14 @@ public machine apply_nested_field_bounds(
                                 cs.val_hi[dst] = nhi.mag;
                                 cs.val_hi_neg[dst] = nhi.neg;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk_nf(did, dst, p_idx, f_idx, off, i + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1927,8 +1884,7 @@ machine apply_nested_param_bounds(
     let owner_ok: bool = same_owner && ((prog.term.in_cycle[did] == 0 && no_req) || all_callers_prior(prog, did));
     transition owner_ok {
         true -> find(did, p_idx, slot, 0, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine find(
         did: u64,
@@ -1944,8 +1900,7 @@ machine apply_nested_param_bounds(
         transition {
             k < cnt && k < 32 && (cs.aux.nested_call_did[k] as u64) == did -> tighten(k * 16 + p_idx, slot, cs),
             k < cnt && k < 32 -> find(did, p_idx, slot, k + 1, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine tighten(
@@ -1964,8 +1919,7 @@ machine apply_nested_param_bounds(
         let nhi: |cint|::SmInt = |cint|::sm_min(cur_hi, arg_hi);
         match (fl & 1) == 1 && |cint|::sm_le(nlo, nhi) {
             true -> |cint|::set_place_bounds(slot, nlo, nhi, cs),
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -2155,8 +2109,7 @@ public machine check_call_inst(
         };
         match p_decl > 0 && (p_decl == ir.decl_id || top_c == (cs.aux.nested_owner_did as u64)) {
             true -> record_nested_call_args(ir, callee_id, first_a, argc, idx, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         check_eff_and_reqs(prog, ir, callee_id, eff_cid, first_a, argc, r_start, r_end, ins, idx, cs)
     }
@@ -2224,8 +2177,7 @@ public machine check_call_inst(
             true -> {
                 cs.term_called_nonterm = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition !local_cycle_edge && !c_term && caller_prom {
             true -> |cst|::CHK_TERM_CALLS_NONTERM,
@@ -2669,8 +2621,7 @@ public machine check_call_inst(
             true -> {
                 cs.loan_alias_mask[rl as u64] = am;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         rl
     }
@@ -2768,8 +2719,7 @@ public machine check_call_inst(
             true -> {
                 cs.loan_val[ret_lid as u64] = dst as u16;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let cmin: |cint|::SmInt = |cint|::carrier_min(ty);
         let cmax: |cint|::SmInt = |cint|::carrier_max_sm(ty);
@@ -2886,15 +2836,13 @@ machine finalize_call_ret_pure(
 {
     match ok && !is_contract_call && callee_id > 0 && callee_id < |arena|::MAX_DECLS {
         true -> inherit_prior_pure_call(prog, ir, idx, callee_id, first_a, argc, dst, ty, cs),
-        _ -> {
-        }
+        _ -> {}
     };
     match ok && cs.val_key[dst] == 0 {
         true -> {
             cs.val_key[dst] = |cown|::fresh_val_key(cs);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     ok
 }
@@ -2922,28 +2870,24 @@ machine inherit_prior_pure_call(
             let previous_value: u64 = find_prior_pure_call(ir, cs, idx, callee_id, CallInputs { first: 0, count: 0 });
             match previous_value > 0 && previous_value < |psi|::MAX_VALS && previous_value != dst && ir.vals[previous_value].type_id == ty {
                 true -> apply_prev_pure_call(dst, previous_value, ty, cs),
-                _ -> {
-                }
+                _ -> {}
             }
         },
         pure_c && (ty == |psi|::TY_INT || ty == |psi|::TY_NAT) && math_inputs(ir, first_a, argument_count) -> {
             let previous: u64 = find_prior_pure_call(ir, cs, idx, callee_id, CallInputs { first: first_a, count: argument_count });
             match previous > 0 && previous < |psi|::MAX_VALS && previous != dst && ir.vals[previous].type_id == ty {
                 true -> apply_prev_pure_call(dst, previous, ty, cs),
-                _ -> {
-                }
+                _ -> {}
             }
         },
         pure_c && argument_count == 1 && first_a > 0 && first_a < 512 -> {
             let a0: u64 = ir.call_args[first_a];
             match a0 > 0 && a0 < |psi|::MAX_VALS {
                 true -> inherit_prior_pure_call_arg(prog, ir, idx, callee_id, first_a, a0, dst, ty, cs),
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -2990,12 +2934,10 @@ machine inherit_prior_pure_call_arg(
             let prev: u64 = find_prior_pure_call(ir, cs, idx, callee_id, CallInputs { first: first, count: 1 });
             match prev > 0 && prev < |psi|::MAX_VALS && prev != dst && ir.vals[prev].type_id == ty {
                 true -> apply_prev_pure_call(dst, prev, ty, cs),
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -3023,26 +2965,22 @@ machine apply_prev_pure_call(
                         true -> {
                             let _ok: bool = |cint|::set_val_bounds(dst, lo, hi, cs);
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match cs.val_key[prev] != 0 {
                 true -> {
                     cs.val_key[dst] = cs.val_key[prev];
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             |crel|::record_val_alias(dst, prev, cs);
             |crel|::record_rel_le(dst, prev, cs);
             |crel|::record_rel_le(prev, dst, cs);
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
