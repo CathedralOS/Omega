@@ -3,10 +3,12 @@
 //! function's inventory when its last region arrives.
 pub(super) mod arguments;
 mod flow;
+mod shifts;
 use super::Span;
 use std::fmt::Write;
 
 struct Register {
+    integer: bool,
     class: u16,
     unsigned_vector: bool,
     definitions: usize,
@@ -158,6 +160,7 @@ impl Input {
             );
             assert!(fields[2..6].iter().all(|field| !field.is_empty()));
             registers.push(Register {
+                integer: shifts::integer(fields[2]),
                 class: fields[1].parse().unwrap(),
                 unsigned_vector: fields[2]
                     == "Integer(IntegerType{kind:Fixed(Bits(128)),sign:Unsigned})",
