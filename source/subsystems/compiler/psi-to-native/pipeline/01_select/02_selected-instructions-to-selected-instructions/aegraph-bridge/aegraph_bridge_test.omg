@@ -4,8 +4,10 @@
 use region_partition.omg as rp;
 use pressure_and_accept.omg as pa;
 use visibility.omg as vis;
+use placement.omg as pl;
 
 public data TestBufs {
+    placement_ws: |pl|::PlacementWorkspace;
     insts: [|rp|::BridgeInst; 16];
     live_after: [u64; 16];
     known_consts: [u64; 16];
@@ -659,4 +661,438 @@ machine test_vreg_range_csr_worklist_propagation(
     require_true(ranges[3u64].has_range && ranges[3u64].min_val == 16u64 && ranges[3u64].max_val == 120u64);
     require_true(ranges[4u64].has_range && ranges[4u64].min_val == 4u64 && ranges[4u64].max_val == 30u64);
     require_true(!ranges[6u64].has_range && pop_counts[5u64] == 0u8 && pop_counts[6u64] == 0u8);
+}
+
+machine mk_ext_node(
+    vreg: u32,
+    is_vec: bool
+) -> |pl|::PlacementNode {
+    |pl|::PlacementNode {
+        is_external: true,
+        is_vector: is_vec,
+        external_vreg: vreg,
+        has_price: false,
+        byte_price: 0u32,
+        child_count: 0u8,
+        child0: 0u32,
+        child1: 0u32,
+        child2: 0u32
+    }
+}
+
+machine mk_op_node(
+    has_price: bool,
+    byte_price: u32,
+    child_count: u8,
+    child0: u32,
+    child1: u32
+) -> |pl|::PlacementNode {
+    |pl|::PlacementNode {
+        is_external: false,
+        is_vector: false,
+        external_vreg: 0u32,
+        has_price: has_price,
+        byte_price: byte_price,
+        child_count: child_count,
+        child0: child0,
+        child1: child1,
+        child2: 0u32
+    }
+}
+
+machine test_placement_reorders_and_breaks_overwrite_cycles(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // Case 1: `an_input_copy_can_precede_an_independent_constant`
+    // Class 0 = Const(1), Class 1 = External(v0). Roots = [0, 1, 1].
+    let nodes1: [|pl|::PlacementNode; 2] = [
+        mk_op_node(false, 0u32, 0u8, 0u32, 0u32),
+        mk_ext_node(0u32, false)
+    ];
+    let classes1: [|pl|::PlacementClassSpan; 2] = [
+        |pl|::PlacementClassSpan {
+            nodes_start: 0u32,
+            nodes_len: 1u32,
+            has_best_node: true,
+            best_node: 0u32
+        },
+        |pl|::PlacementClassSpan {
+            nodes_start: 1u32,
+            nodes_len: 1u32,
+            has_best_node: true,
+            best_node: 1u32
+        }
+    ];
+    let order1: [u32; 2] = [0u32, 1u32];
+    let roots1: [u32; 3] = [0u32, 1u32, 1u32];
+    let outputs1: [|pl|::PlacementOutput; 3] = [
+        |pl|::PlacementOutput { destination_vreg: 1u32, position: 0u64 },
+        |pl|::PlacementOutput { destination_vreg: 2u32, position: 1u64 },
+        |pl|::PlacementOutput { destination_vreg: 3u32, position: 2u64 }
+    ];
+    let inputs1_early: [|pl|::PlacementInputRecord; 1] = [|pl|::PlacementInputRecord { class_index: 1u32, source_vreg: 0u32, last_use: 0u64, has_literal: false, literal: 0u64 }];
+    let res1a: |pl|::PlacementResult = |pl|::schedule_placement(
+        2u64,
+        @classes1[..],
+        @nodes1[..],
+        @order1[..],
+        @outputs1[..],
+        @roots1[..],
+        |pl|::PLACEMENT_ARCH_X86_64,
+        @inputs1_early[..],
+        @mutable bufs.placement_ws
+    );
+    require_true(res1a.ok && res1a.order_len == 2u64);
+    require_true(bufs.placement_ws.result_order[0u64] == 1u32 && bufs.placement_ws.result_order[1u64] == 0u32);
+    require_true(!bufs.placement_ws.deferred[0u64] && !bufs.placement_ws.deferred[1u64]);
+
+    let inputs1_late: [|pl|::PlacementInputRecord; 1] = [|pl|::PlacementInputRecord { class_index: 1u32, source_vreg: 0u32, last_use: 1u64, has_literal: false, literal: 0u64 }];
+    let res1b: |pl|::PlacementResult = |pl|::schedule_placement(
+        2u64,
+        @classes1[..],
+        @nodes1[..],
+        @order1[..],
+        @outputs1[..],
+        @roots1[..],
+        |pl|::PLACEMENT_ARCH_X86_64,
+        @inputs1_late[..],
+        @mutable bufs.placement_ws
+    );
+    require_true(res1b.ok && res1b.order_len == 2u64);
+    require_true(bufs.placement_ws.result_order[0u64] == 0u32 && bufs.placement_ws.result_order[1u64] == 1u32);
+
+    // Case 2: `save_the_copy_that_breaks_both_overwrite_cycles`
+    // 3 outputs [0, 1, 2] with cutoffs [0, 0, 1]: saving output 1 breaks both cycles.
+    let nodes2: [|pl|::PlacementNode; 3] = [
+        mk_ext_node(0u32, false),
+        mk_ext_node(1u32, false),
+        mk_ext_node(2u32, false)
+    ];
+    let classes2: [|pl|::PlacementClassSpan; 3] = [
+        |pl|::PlacementClassSpan {
+            nodes_start: 0u32,
+            nodes_len: 1u32,
+            has_best_node: true,
+            best_node: 0u32
+        },
+        |pl|::PlacementClassSpan {
+            nodes_start: 1u32,
+            nodes_len: 1u32,
+            has_best_node: true,
+            best_node: 1u32
+        },
+        |pl|::PlacementClassSpan {
+            nodes_start: 2u32,
+            nodes_len: 1u32,
+            has_best_node: true,
+            best_node: 2u32
+        }
+    ];
+    let order2: [u32; 3] = [0u32, 1u32, 2u32];
+    let outputs2: [|pl|::PlacementOutput; 3] = [
+        |pl|::PlacementOutput { destination_vreg: 3u32, position: 0u64 },
+        |pl|::PlacementOutput { destination_vreg: 4u32, position: 1u64 },
+        |pl|::PlacementOutput { destination_vreg: 5u32, position: 2u64 }
+    ];
+    let inputs2: [|pl|::PlacementInputRecord; 3] = [
+        |pl|::PlacementInputRecord {
+            class_index: 0u32,
+            source_vreg: 0u32,
+            last_use: 0u64,
+            has_literal: false,
+            literal: 0u64
+        },
+        |pl|::PlacementInputRecord {
+            class_index: 1u32,
+            source_vreg: 1u32,
+            last_use: 0u64,
+            has_literal: false,
+            literal: 0u64
+        },
+        |pl|::PlacementInputRecord {
+            class_index: 2u32,
+            source_vreg: 2u32,
+            last_use: 1u64,
+            has_literal: false,
+            literal: 0u64
+        }
+    ];
+    let res2_x64: |pl|::PlacementResult = |pl|::schedule_placement(
+        3u64,
+        @classes2[..],
+        @nodes2[..],
+        @order2[..],
+        @outputs2[..],
+        @order2[..],
+        |pl|::PLACEMENT_ARCH_X86_64,
+        @inputs2[..],
+        @mutable bufs.placement_ws
+    );
+    require_true(res2_x64.ok && res2_x64.order_len == 3u64);
+    require_true(bufs.placement_ws.result_order[0u64] == 1u32 && bufs.placement_ws.result_order[1u64] == 0u32 && bufs.placement_ws.result_order[2u64] == 2u32);
+    require_true(!bufs.placement_ws.deferred[0u64] && bufs.placement_ws.deferred[1u64] && !bufs.placement_ws.deferred[2u64]);
+
+    let res2_arm: |pl|::PlacementResult = |pl|::schedule_placement(
+        3u64,
+        @classes2[..],
+        @nodes2[..],
+        @order2[..],
+        @outputs2[..],
+        @order2[..],
+        |pl|::PLACEMENT_ARCH_AARCH64,
+        @inputs2[..],
+        @mutable bufs.placement_ws
+    );
+    require_true(res2_arm.ok && res2_arm.order_len == 3u64);
+    require_true(bufs.placement_ws.result_order[0u64] == 1u32 && bufs.placement_ws.result_order[1u64] == 0u32 && bufs.placement_ws.result_order[2u64] == 2u32);
+    require_true(!bufs.placement_ws.deferred[0u64] && bufs.placement_ws.deferred[1u64] && !bufs.placement_ws.deferred[2u64]);
+}
+
+machine test_placement_rematerialization_mixed_vector_and_home_upgrade(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // Case 1: `read_before_rematerializing_a_live_input`
+    // Class 0 = Ext(v0, lit=1), Class 1 = Ext(v1), Class 2 = Add(0, 1). Roots = [0, 2].
+    let nodes1: [|pl|::PlacementNode; 3] = [
+        mk_ext_node(0u32, false),
+        mk_ext_node(1u32, false),
+        mk_op_node(false, 0u32, 2u8, 0u32, 1u32)
+    ];
+    let classes1: [|pl|::PlacementClassSpan; 3] = [
+        |pl|::PlacementClassSpan {
+            nodes_start: 0u32,
+            nodes_len: 1u32,
+            has_best_node: true,
+            best_node: 0u32
+        },
+        |pl|::PlacementClassSpan {
+            nodes_start: 1u32,
+            nodes_len: 1u32,
+            has_best_node: true,
+            best_node: 1u32
+        },
+        |pl|::PlacementClassSpan {
+            nodes_start: 2u32,
+            nodes_len: 1u32,
+            has_best_node: true,
+            best_node: 2u32
+        }
+    ];
+    let order1: [u32; 3] = [0u32, 1u32, 2u32];
+    let roots1: [u32; 2] = [0u32, 2u32];
+    let outputs1: [|pl|::PlacementOutput; 2] = [
+        |pl|::PlacementOutput { destination_vreg: 2u32, position: 0u64 },
+        |pl|::PlacementOutput { destination_vreg: 3u32, position: 1u64 }
+    ];
+    let inputs1: [|pl|::PlacementInputRecord; 2] = [
+        |pl|::PlacementInputRecord {
+            class_index: 0u32,
+            source_vreg: 0u32,
+            last_use: 0u64,
+            has_literal: true,
+            literal: 1u64
+        },
+        |pl|::PlacementInputRecord {
+            class_index: 1u32,
+            source_vreg: 1u32,
+            last_use: 0u64,
+            has_literal: false,
+            literal: 0u64
+        }
+    ];
+    let res1: |pl|::PlacementResult = |pl|::schedule_placement(
+        3u64,
+        @classes1[..],
+        @nodes1[..],
+        @order1[..],
+        @outputs1[..],
+        @roots1[..],
+        |pl|::PLACEMENT_ARCH_X86_64,
+        @inputs1[..],
+        @mutable bufs.placement_ws
+    );
+    require_true(res1.ok && res1.order_len == 3u64);
+    require_true(bufs.placement_ws.result_order[0u64] == 1u32 && bufs.placement_ws.result_order[1u64] == 2u32 && bufs.placement_ws.result_order[2u64] == 0u32);
+    require_true(bufs.placement_ws.replacements[0u64].kind == |pl|::REPLACEMENT_CONSTANT && bufs.placement_ws.replacements[0u64].constant_value == 1u64);
+    require_true(!bufs.placement_ws.deferred[0u64] && !bufs.placement_ws.deferred[1u64] && !bufs.placement_ws.deferred[2u64]);
+
+    // Case 2: `prefer_the_cheaper_scalar_save_in_a_mixed_x86_cycle`
+    // Class 0 = scalar Ext(v0), Class 1 = vector ExtVec(v1), mutually clobbering at cutoff 0.
+    // X86_64 defers scalar (3 bytes) instead of vector (4 bytes).
+    let nodes2: [|pl|::PlacementNode; 2] = [mk_ext_node(0u32, false), mk_ext_node(1u32, true)];
+    let classes2: [|pl|::PlacementClassSpan; 2] = [
+        |pl|::PlacementClassSpan {
+            nodes_start: 0u32,
+            nodes_len: 1u32,
+            has_best_node: true,
+            best_node: 0u32
+        },
+        |pl|::PlacementClassSpan {
+            nodes_start: 1u32,
+            nodes_len: 1u32,
+            has_best_node: true,
+            best_node: 1u32
+        }
+    ];
+    let order2: [u32; 2] = [0u32, 1u32];
+    let outputs2: [|pl|::PlacementOutput; 2] = [
+        |pl|::PlacementOutput { destination_vreg: 2u32, position: 0u64 },
+        |pl|::PlacementOutput { destination_vreg: 3u32, position: 1u64 }
+    ];
+    let inputs2: [|pl|::PlacementInputRecord; 2] = [
+        |pl|::PlacementInputRecord {
+            class_index: 0u32,
+            source_vreg: 0u32,
+            last_use: 0u64,
+            has_literal: false,
+            literal: 0u64
+        },
+        |pl|::PlacementInputRecord {
+            class_index: 1u32,
+            source_vreg: 1u32,
+            last_use: 0u64,
+            has_literal: false,
+            literal: 0u64
+        }
+    ];
+    let res2: |pl|::PlacementResult = |pl|::schedule_placement(
+        2u64,
+        @classes2[..],
+        @nodes2[..],
+        @order2[..],
+        @outputs2[..],
+        @order2[..],
+        |pl|::PLACEMENT_ARCH_X86_64,
+        @inputs2[..],
+        @mutable bufs.placement_ws
+    );
+    require_true(res2.ok && bufs.placement_ws.deferred[0u64] && !bufs.placement_ws.deferred[1u64]);
+
+    // Case 3: `an_equivalent_input_with_a_later_last_use_can_avoid_the_literal`
+    // Class 0 has two external scalar nodes: v0 (cutoff 0, lit=7) and v2 (cutoff 2, lit=7).
+    // Class 1 is Ext(v1, cutoff 0). Upgrading class 0 to v2 avoids rematerializing literal 7.
+    let nodes3: [|pl|::PlacementNode; 3] = [
+        mk_ext_node(0u32, false),
+        mk_ext_node(2u32, false),
+        mk_ext_node(1u32, false)
+    ];
+    let classes3: [|pl|::PlacementClassSpan; 2] = [
+        |pl|::PlacementClassSpan {
+            nodes_start: 0u32,
+            nodes_len: 2u32,
+            has_best_node: true,
+            best_node: 0u32
+        },
+        |pl|::PlacementClassSpan {
+            nodes_start: 2u32,
+            nodes_len: 1u32,
+            has_best_node: true,
+            best_node: 2u32
+        }
+    ];
+    let inputs3: [|pl|::PlacementInputRecord; 3] = [
+        |pl|::PlacementInputRecord {
+            class_index: 0u32,
+            source_vreg: 0u32,
+            last_use: 0u64,
+            has_literal: true,
+            literal: 7u64
+        },
+        |pl|::PlacementInputRecord {
+            class_index: 0u32,
+            source_vreg: 2u32,
+            last_use: 2u64,
+            has_literal: true,
+            literal: 7u64
+        },
+        |pl|::PlacementInputRecord {
+            class_index: 1u32,
+            source_vreg: 1u32,
+            last_use: 0u64,
+            has_literal: false,
+            literal: 0u64
+        }
+    ];
+    let res3: |pl|::PlacementResult = |pl|::schedule_placement(
+        2u64,
+        @classes3[..],
+        @nodes3[..],
+        @order2[..],
+        @outputs2[..],
+        @order2[..],
+        |pl|::PLACEMENT_ARCH_X86_64,
+        @inputs3[..],
+        @mutable bufs.placement_ws
+    );
+    require_true(res3.ok);
+    require_true(bufs.placement_ws.input_has_home[0u64] && bufs.placement_ws.input_homes[0u64] == 2u32);
+    require_true(bufs.placement_ws.replacements[0u64].kind == |pl|::REPLACEMENT_NONE);
+    require_true(bufs.placement_ws.result_order[0u64] == 1u32 && bufs.placement_ws.result_order[1u64] == 0u32);
+    require_true(!bufs.placement_ws.deferred[0u64] && !bufs.placement_ws.deferred[1u64]);
+
+    // Case 4: Alternative encoding repair eliminates a deferred save on X86_64.
+    // Class 0 = Ext(v0, cutoff 0, unrooted), Class 1 = Op(price 4, child=0) with alternative
+    // Op(price 5, child=2) where Class 2 = Const(price 0, no children) is absent from initial order.
+    // Original plan must defer Class 0 (3B) when Class 3 (dest 0, child=0) & Class 1 (dest 1, child=0)
+    // both read Class 0; switching Class 1 to the 5B alternative saves 3B > 1B delta (net 2B win).
+    let nodes4: [|pl|::PlacementNode; 5] = [
+        mk_ext_node(0u32, false),
+        mk_op_node(true, 4u32, 1u8, 0u32, 0u32),
+        mk_op_node(true, 5u32, 1u8, 2u32, 0u32),
+        mk_op_node(true, 0u32, 0u8, 0u32, 0u32),
+        mk_op_node(true, 4u32, 1u8, 0u32, 0u32)
+    ];
+    let classes4: [|pl|::PlacementClassSpan; 4] = [
+        |pl|::PlacementClassSpan {
+            nodes_start: 0u32,
+            nodes_len: 1u32,
+            has_best_node: true,
+            best_node: 0u32
+        },
+        |pl|::PlacementClassSpan {
+            nodes_start: 1u32,
+            nodes_len: 2u32,
+            has_best_node: true,
+            best_node: 1u32
+        },
+        |pl|::PlacementClassSpan {
+            nodes_start: 3u32,
+            nodes_len: 1u32,
+            has_best_node: true,
+            best_node: 3u32
+        },
+        |pl|::PlacementClassSpan {
+            nodes_start: 4u32,
+            nodes_len: 1u32,
+            has_best_node: true,
+            best_node: 4u32
+        }
+    ];
+    let order4: [u32; 3] = [0u32, 3u32, 1u32];
+    let roots4: [u32; 2] = [3u32, 1u32];
+    let outputs4: [|pl|::PlacementOutput; 2] = [
+        |pl|::PlacementOutput { destination_vreg: 1u32, position: 0u64 },
+        |pl|::PlacementOutput { destination_vreg: 2u32, position: 1u64 }
+    ];
+    let inputs4: [|pl|::PlacementInputRecord; 1] = [|pl|::PlacementInputRecord { class_index: 0u32, source_vreg: 0u32, last_use: 0u64, has_literal: false, literal: 0u64 }];
+    let res4: |pl|::PlacementResult = |pl|::schedule_placement(
+        4u64,
+        @classes4[..],
+        @nodes4[..],
+        @order4[..],
+        @outputs4[..],
+        @roots4[..],
+        |pl|::PLACEMENT_ARCH_X86_64,
+        @inputs4[..],
+        @mutable bufs.placement_ws
+    );
+    require_true(res4.ok);
+    require_true(bufs.placement_ws.replacements[1u64].kind == |pl|::REPLACEMENT_EQUIVALENT && bufs.placement_ws.replacements[1u64].equivalent_node == 2u32);
+    require_true(!bufs.placement_ws.deferred[0u64] && !bufs.placement_ws.deferred[1u64] && !bufs.placement_ws.deferred[3u64]);
 }
