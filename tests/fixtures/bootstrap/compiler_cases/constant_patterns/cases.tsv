@@ -1,0 +1,5 @@
+first-constant	exit	42
+after-literal	exit	42
+private	refuse	1	0	|tags|::TAG
+wrong-type	refuse	1	0	|tags|::TAG
+alias-missing	refuse	1	0	|absent|::TAG

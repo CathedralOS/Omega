@@ -1,0 +1,20 @@
+use {constants}/tags.omg;
+
+data Cell { value: u8; }
+
+machine take(cell: @mutable Cell) -> u8 {
+    let initial: u8 = cell.value;
+    cell.value = 99;
+    initial
+}
+
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.value = 9;
+    match take(@mutable cell) {
+        0 -> 7,
+        |tags|::TAG -> 42,
+        99 -> 8,
+        _ -> 1
+    }
+}

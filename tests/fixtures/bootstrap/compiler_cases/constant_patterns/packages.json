@@ -1,0 +1,11 @@
+[
+  {
+    "name": "app",
+    "uses": ["constants"],
+    "files": ["main.omg"]
+  },
+  {
+    "name": "constants",
+    "files": ["tags.omg"]
+  }
+]
