@@ -256,6 +256,15 @@ operator in `MAX_BUILD_INPUTS = ARG_CAP / 2`. The
 checks that the capacity evaluates to 256 alongside the original array
 fields. This probe ended before CLI emission.
 
+The pipeline directory moves placed native compiler inputs below
+independent Build files. At `71afa38bbefbc4dbd61cf3d278ec519082391ce2`,
+the ordinary hosted planner selected 13 files missing from the 955-unit
+packet. Supplying only those 13 left a `SourceImportInvalid` refusal for
+`allocate_ipra_test.omg` while loading the native package Build. Adding
+that test input reproduced all 750 reference rows on the frozen tree.
+The [hosted import inventory](../../../tests/bootstrap/independent/hosted-imports.sources)
+lists these individual files. Nested packages keep their own Build scopes.
+
 ## 368-unit construction fixed point
 
 The Epsilon bootstrap compiler at `6d8767d89a5bc41483e8785d1e16ba953c207605`

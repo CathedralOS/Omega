@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tarfile
 
@@ -69,6 +70,12 @@ def selected_imports(plan, revision, packages):
     return imports
 
 
+def missing_import(diagnostic, relative):
+    # The Build loader may include the local binding in the quoted target.
+    target = rf'no admitted logical file `{re.escape(relative)}(?: as [A-Za-z_][A-Za-z_0-9]*)?`'
+    return 'SourceImportInvalid' in diagnostic and re.search(target, diagnostic) is not None
+
+
 def verify_load_inputs(imported, declared, runner, frozen, work, library):
     # Test imports are resolved before the Product selection. For any extra
     # file in the constructor input, require a specific missing-import refusal
@@ -82,7 +89,7 @@ def verify_load_inputs(imported, declared, runner, frozen, work, library):
             try:
                 observe(runner, frozen, work, library)
             except ValueError as error:
-                if 'SourceImportInvalid' not in str(error) or f'`{relative}`' not in str(error):
+                if not missing_import(str(error), relative):
                     raise
                 imported.setdefault(root, set()).add(path)
             else:
