@@ -1,0 +1,51 @@
+boundary trait Console {
+    machine exit_process(return_code: i32) -> never;
+    machine write_byte(value: i32);
+    machine read_byte() -> i32;
+    machine write_line(text: @[u8]);
+}
+
+data Main {
+    console: Console;
+    compiler: OmegaScalarCompiler;
+}
+
+// The final file can bring the aggregate constant table to capacity.
+// Check both its indexed name and the initializer after replay.
+machine Main::main(@mutable self) {
+    let source: @[u8] = "const Value: u8 = 42; machine last() -> u8 { Value }";
+    self.compiler.parser.sources.single(source.len);
+    self.compiler.entry_unit = 0;
+    self.compiler.reset_construction_directory();
+    self.compiler.construction.total.const_count = 8191;
+    self.compiler.index_construction_units(source, "last");
+    assert self.compiler.construction.active == 1;
+    assert self.compiler.parser.const_count == 8192;
+    assert self.compiler.selected_machine == 0;
+    self.compiler.index_product_declarations(source);
+    assert self.compiler.names.active == 1;
+    assert self.compiler.resolve_declaration(source, 6, 11, OmegaDeclarationKind::Const) == 8191;
+    self.compiler.demand_const(8191);
+    self.compiler.demand_const(8191);
+    assert self.compiler.demand.tail == 1;
+    self.compiler.release_unit_syntax();
+    self.compiler.parse_construction_unit(source, 0);
+    self.complete();
+    assert self.compiler.parser.consts[8191].name.start == 6;
+    assert self.compiler.eval_const_decl(source, 8191, 0) == 1;
+    assert self.compiler.const_lows[8191] == 42;
+
+    self.compiler.reset_construction_directory();
+    self.compiler.construction.total.const_count = 8192;
+    self.compiler.index_construction_units(source, "last");
+    assert self.compiler.construction.active == 0;
+    assert self.compiler.construction.ineligible_coordinate == 0;
+    self.console.exit_process(42);
+}
+
+machine Main::complete(@mutable self) {
+    transition self.compiler.parser.status {
+        OmegaParserStatus::Complete -> return
+        _ -> self.console.exit_process(10)
+    }
+}

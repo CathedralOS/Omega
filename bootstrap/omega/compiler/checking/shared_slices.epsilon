@@ -34,7 +34,7 @@ machine omega_shared_slice(element: i32) -> i32 {
     }
     machine array() {
         transition omega_row_element(element) {
-            1 -> return 484096 + (element - 286016)
+            1 -> return 484096 + (element - 290112)
             _ -> return 0
         }
     }
@@ -68,7 +68,7 @@ machine omega_shared_slice_element(kind: i32) -> i32 {
     }
     machine array() {
         transition (kind >= 484096) && (kind < 488192) {
-            true -> return 286016 + (kind - 484096)
+            true -> return 290112 + (kind - 484096)
             _ -> qualified()
         }
     }

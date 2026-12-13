@@ -99,6 +99,7 @@ machine OmegaParser::reset_syntax(@mutable self) {
     self.transition_pattern_field_count = 0;
     self.static_machine_argument_count = 0;
     self.body_row_limit = 16384;
+    self.product_const_pool_active = 0;
     self.expression_count = 0;
     self.match_arm_count = 0;
     self.binary_expression_count = 0;
@@ -1929,7 +1930,10 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine constant_pool(is_public: i32, mathematical: i32, boundary_flag: i32) {
-        let limit: i32 = 4096 + (self.build_type_pool_active == 1) * 4096;
+        // Product replay appends at the file's retained constant offset.
+        // Its local root check above is independent of that prefix.
+        let retained: i32 = (self.build_type_pool_active == 1) || (self.product_const_pool_active == 1);
+        let limit: i32 = 4096 + retained * 4096;
         transition self.const_count < limit {
             true -> constant_kind(is_public, mathematical, boundary_flag)
             _ -> resource_failure(OmegaParserResource::Roots, limit, self.const_count + 1)

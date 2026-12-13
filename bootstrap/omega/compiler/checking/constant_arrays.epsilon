@@ -3,7 +3,7 @@
 data OmegaConstantImage {
     length: i32;
     address: i32;
-    offsets: [i32; 4096];
+    offsets: [i32; 8192];
     bytes: [u8; 16777212];
 }
 
