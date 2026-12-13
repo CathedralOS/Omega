@@ -1277,6 +1277,44 @@ requested controls again, rebuild the frozen packet and reproduce the
 original fixed point. On deployments with the corresponding checks, add
 `--compiler-cases byte_arguments` and `--compiler-cases scalar_constants`.
 
+### Build a new deployment with an earlier Omega compiler
+
+Use `--first-route omega` when a trusted earlier run has already reproduced
+the compiler and the source to compile has changed. Supply the earlier
+rebuild directory in place of a constructor executable. The earlier
+compiler must support the new source and its resource requirements. For
+example, the [Linux run](../../../wiki/development/bootstrap/linux-construction.md)
+can build the larger retained arena at `fc4e58e0b68` before compiling a
+deployment that needs the additional space.
+
+From a clean checkout containing the new deployment, run
+
+```sh
+revision=$(git rev-parse HEAD)
+python3 tests/bootstrap/independent/construct.py \
+    --with-build-sources --input "$work/new/product.bin"
+python3 tests/bootstrap/independent/whole_rebuild.py \
+    --first-route omega --deployment-revision "$revision" \
+    "$work/new/product.bin" "$previous/rebuild" "$work/new/rebuild"
+```
+
+Keep the earlier `result.json` and all three tapes. The verifier requires
+a successful run and identical second and third tapes. It stamps the first
+two tapes with the verified local Alpha seed and checks both recorded
+self-builds against those executables, the earlier input digest, exit
+statuses and output bytes. This requires the same seed as the earlier run.
+The verifier executes the freshly stamped second compiler on the new input
+and compares the next two generations as usual. Add the shared suites
+supported by the new deployment, including `--compiler-cases cast_operands`,
+`--compiler-cases boolean_values` and `--compiler-cases boolean_arguments`
+on revisions with those checks.
+
+The new report records the previous report, input and reproduced tape
+digests under `first_generation`. Keep each report back to the original
+construction. The digests check consistency given a trusted earlier run.
+They cannot authenticate a supplied history or establish that Epsilon
+compiled the newer source. A fresh Epsilon run is a separate check.
+
 ### Interpret Epsilon for the first generation
 
 The self-rebuild verifier can start from the Delta-written Epsilon

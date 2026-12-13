@@ -737,3 +737,31 @@ public machine test_post_domain_service_reach_chain()
         && non_canonical.service_count == 0u64 && non_canonical.service_parent_count == 0u64 && non_canonical.concrete_reach_count == 0u64 && non_canonical.reach_dependency_count == 0u64
         && non_canonical.reach_upper_bound_count == 0u64 && non_canonical.next == 1u64);
 }
+
+public machine test_encode_structural_referent_roundtrip_and_refusals()
+    satisfies ServiceReachCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 40];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    write_ok(|catalog|::encode_structural_referent(@mutable writer, @mutable buffer[..], 10u64, 3u32, true, false));
+    write_ok(|catalog|::encode_structural_referent(@mutable writer, @mutable buffer[..], 20u64, 7u32, false, true));
+    require_true(writer.offset == 32u64);
+
+    mutable rows: [|catalog|::StructuralReferentRow; 2];
+    let decoded: |catalog|::StructuralReferentCatalogResult = |catalog|::decode_structural_referents(@buffer[0..32], 0u64, @mutable rows[..]);
+    require_true(decoded.status == |codec|::CODEC_OK && decoded.referent_count == 2u64 && decoded.next == 32u64);
+    require_true(rows[0].referent_id == 10u64 && rows[0].identity == 3u32 && rows[0].foreign_descriptor && !rows[0].abstract_opaque);
+    require_true(rows[1].referent_id == 20u64 && rows[1].identity == 7u32 && !rows[1].foreign_descriptor && rows[1].abstract_opaque);
+
+    // Negative twin 1: zero referent_id fails with CODEC_ERR_ZERO_IDENTITY without advancing offset.
+    let zero_status: u8 = |catalog|::encode_structural_referent(@mutable writer, @mutable buffer[..], 0u64, 9u32, false, false);
+    require_true(zero_status == |codec|::CODEC_ERR_ZERO_IDENTITY && writer.offset == 32u64);
+
+    // Negative twin 2: short output buffer fails with CODEC_ERR_BUFFER_TOO_SMALL.
+    mutable short_buf: [u8; 10];
+    mutable short_writer: |wire|::WireWriter = |wire|::writer_new();
+    let short_status: u8 = |catalog|::encode_structural_referent(@mutable short_writer, @mutable short_buf[..], 1u64, 1u32, false, false);
+    require_true(short_status != |codec|::CODEC_OK);
+}

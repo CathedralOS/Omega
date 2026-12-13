@@ -2138,6 +2138,7 @@ public machine stream_decl_record_batch(
             sidx.fields[fslot] = |ptab|::StreamFieldSummary {
                 name_hash: vnh,
                 elem_name_hash: 0,
+                record_target: 0,
                 byte_offset: v.tag as u32,
                 array_len: fc32,
                 elem_stride: ps32,
@@ -2322,6 +2323,7 @@ public machine stream_decl_record_batch(
                     |ptab|::StreamFieldSummary {
                         name_hash: fnh,
                         elem_name_hash: unres_nh,
+                        record_target: 0,
                         byte_offset: match m.byte_offset <= 4294967295u64 {
                             true -> (m.byte_offset as u32),
                             _ -> 4294967295u32
@@ -2357,6 +2359,7 @@ public machine stream_decl_record_batch(
                     |ptab|::StreamFieldSummary {
                         name_hash: fnh,
                         elem_name_hash: 0,
+                        record_target: 0,
                         byte_offset: boff,
                         array_len: 0,
                         elem_stride: 0,
@@ -2367,6 +2370,7 @@ public machine stream_decl_record_batch(
                     |ptab|::StreamFieldSummary {
                         name_hash: fnh,
                         elem_name_hash: decl_nh(src, prog, te.decl_id),
+                        record_target: |pops|::stream_record_target(src, prog, te.decl_id),
                         byte_offset: boff,
                         array_len: 0,
                         elem_stride: match te.byte_size <= 4294967295u64 {
@@ -2380,6 +2384,7 @@ public machine stream_decl_record_batch(
                     |ptab|::StreamFieldSummary {
                         name_hash: fnh,
                         elem_name_hash: 0,
+                        record_target: 0,
                         byte_offset: boff,
                         array_len: 0,
                         elem_stride: 0,
@@ -2390,6 +2395,7 @@ public machine stream_decl_record_batch(
                     |ptab|::StreamFieldSummary {
                         name_hash: fnh,
                         elem_name_hash: 0,
+                        record_target: 0,
                         byte_offset: boff,
                         array_len: 0,
                         elem_stride: match te.byte_size > 0 && te.byte_size <= 4294967295u64 {
@@ -2403,6 +2409,7 @@ public machine stream_decl_record_batch(
                     |ptab|::StreamFieldSummary {
                         name_hash: fnh,
                         elem_name_hash: 0,
+                        record_target: 0,
                         byte_offset: boff,
                         array_len: 0,
                         elem_stride: 0,
@@ -2437,6 +2444,7 @@ public machine stream_decl_record_batch(
                     |ptab|::StreamFieldSummary {
                         name_hash: fnh,
                         elem_name_hash: 0,
+                        record_target: 0,
                         byte_offset: boff,
                         array_len: alen,
                         elem_stride: stride,
@@ -2478,6 +2486,7 @@ public machine stream_decl_record_batch(
             |ptab|::StreamFieldSummary {
                 name_hash: fnh,
                 elem_name_hash: enh,
+                record_target: |pops|::stream_record_target(src, prog, ete.decl_id),
                 byte_offset: boff,
                 array_len: alen,
                 elem_stride: stride,

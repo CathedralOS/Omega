@@ -86,7 +86,7 @@ CLI_DEPENDENCIES = {
         'psi_artifact_codec', 'psi_artifact_wire', 'sync_model', 'system',),
     'compiler_psi_to_native': ('allocate_ipra', 'compiler_foundation', 'compiler_psi',
         'encoding_admission_jump_threading', 'encoding_and_layout', 'image_pe',
-        'selected_aegraph_dp_extract', 'selected_instruction_operations',),
+        'selected_aegraph_dp_extract', 'selected_instruction_operations', 'wire',),
     'omega_interpreter': ('compiler_foundation', 'compiler_psi',),
     'omega_package_manager': ('wire',),
     'backend_target': ('compiler_foundation', 'wire',),

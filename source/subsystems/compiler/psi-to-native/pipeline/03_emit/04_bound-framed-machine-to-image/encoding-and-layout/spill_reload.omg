@@ -1012,6 +1012,11 @@ public machine step_spill_row_analyze(
     }
 }
 
+data WorklistPushResult [copy] {
+    ok: bool;
+    q_len: u64;
+}
+
 // Forward CFG worklist fixpoint + rewrite pass over abstract spill rows.
 public machine run_spill_reload_dataflow(
     arch: u8,
@@ -1122,16 +1127,19 @@ public machine run_spill_reload_dataflow(
         in_states: @mutable [SlotState],
         wq: @mutable [u64],
         inq: @mutable [bool],
-        q_tail: u64
-    ) -> u64
+        q_head: u64,
+        q_len: u64
+    ) -> WorklistPushResult
         requires reg_count <= MAX_REGS
             && s_idx <= s_end
             && s_end <= succs.length
             && nblocks <= in_init.length
             && nblocks <= in_states.length
             && nblocks <= inq.length
-            && q_tail <= wq.length
-        ensures result <= wq.length
+            && wq.length >= 1u64
+            && q_head < wq.length
+            && q_len <= wq.length
+        ensures result.q_len <= wq.length
         terminates by s_end - s_idx
     {
         transition s_idx < s_end {
@@ -1153,22 +1161,45 @@ public machine run_spill_reload_dataflow(
                             true -> {
                                 in_init[succ] = true;
                                 in_states[succ] = merged;
-                                transition !inq[succ] && q_tail < wq.length {
+                                transition !inq[succ] {
                                     true -> {
-                                        inq[succ] = true;
-                                        wq[q_tail] = succ;
-                                        push_succs(reg_count, succs, s_idx + 1u64, s_end, nblocks, out_st, in_init, in_states, wq, inq, q_tail + 1u64)
+                                        transition q_len < wq.length {
+                                            true -> {
+                                                let slot: u64 = match q_head < wq.length - q_len {
+                                                    true -> q_head + q_len,
+                                                    _ -> q_len - (wq.length - q_head)
+                                                };
+                                                inq[succ] = true;
+                                                wq[slot] = succ;
+                                                push_succs(
+                                                    reg_count,
+                                                    succs,
+                                                    s_idx + 1u64,
+                                                    s_end,
+                                                    nblocks,
+                                                    out_st,
+                                                    in_init,
+                                                    in_states,
+                                                    wq,
+                                                    inq,
+                                                    q_head,
+                                                    q_len + 1u64
+                                                )
+                                            },
+                                            // Fail closed instead of dropping a live CFG update.
+                                            _ -> WorklistPushResult { ok: false, q_len: q_len }
+                                        }
                                     },
-                                    _ -> push_succs(reg_count, succs, s_idx + 1u64, s_end, nblocks, out_st, in_init, in_states, wq, inq, q_tail)
+                                    _ -> push_succs(reg_count, succs, s_idx + 1u64, s_end, nblocks, out_st, in_init, in_states, wq, inq, q_head, q_len)
                                 }
                             },
-                            _ -> push_succs(reg_count, succs, s_idx + 1u64, s_end, nblocks, out_st, in_init, in_states, wq, inq, q_tail)
+                            _ -> push_succs(reg_count, succs, s_idx + 1u64, s_end, nblocks, out_st, in_init, in_states, wq, inq, q_head, q_len)
                         }
                     },
-                    _ -> push_succs(reg_count, succs, s_idx + 1u64, s_end, nblocks, out_st, in_init, in_states, wq, inq, q_tail)
+                    _ -> push_succs(reg_count, succs, s_idx + 1u64, s_end, nblocks, out_st, in_init, in_states, wq, inq, q_head, q_len)
                 }
             },
-            _ -> q_tail
+            _ -> WorklistPushResult { ok: true, q_len: q_len }
         }
     }
 
@@ -1185,20 +1216,25 @@ public machine run_spill_reload_dataflow(
         wq: @mutable [u64],
         inq: @mutable [bool],
         q_head: u64,
-        q_tail: u64,
+        q_len: u64,
         steps: u64
     ) -> bool
         requires reg_count <= MAX_REGS &&
         blocks.length <= in_init.length &&
         blocks.length <= in_states.length &&
-        blocks.length <= inq.length && q_head <= q_tail && q_tail <= wq.length
+        blocks.length <= inq.length && wq.length >= 1u64 && q_head < wq.length && q_len <= wq.length
         terminates by steps
     {
         transition {
-            q_head >= q_tail -> true,
+            q_len == 0u64 -> true,
             steps == 0u64 -> false,
             _ -> {
                 let bidx: u64 = wq[q_head];
+                let next_head: u64 = match q_head + 1u64 < wq.length {
+                    true -> q_head + 1u64,
+                    _ -> 0u64
+                };
+                let popped_len: u64 = q_len - 1u64;
                 transition bidx < blocks.length {
                     true -> {
                         inq[bidx] = false;
@@ -1213,8 +1249,21 @@ public machine run_spill_reload_dataflow(
                                 let row_end: u64 = rs + rl;
                                 let succ_end: u64 = ss + sl;
                                 analyze_block(arch, rows, rs, row_end, esc, ranges, @mutable st);
-                                let next_tail: u64 = push_succs(reg_count, succs, ss, succ_end, blocks.length, st, in_init, in_states, wq, inq, q_tail);
-                                transition q_head + 1u64 <= next_tail {
+                                let pushed: WorklistPushResult = push_succs(
+                                    reg_count,
+                                    succs,
+                                    ss,
+                                    succ_end,
+                                    blocks.length,
+                                    st,
+                                    in_init,
+                                    in_states,
+                                    wq,
+                                    inq,
+                                    next_head,
+                                    popped_len
+                                );
+                                transition pushed.ok {
                                     true ->
                                         fixpoint(
                                             arch,
@@ -1228,11 +1277,11 @@ public machine run_spill_reload_dataflow(
                                             in_states,
                                             wq,
                                             inq,
-                                            q_head + 1u64,
-                                            next_tail,
+                                            next_head,
+                                            pushed.q_len,
                                             steps - 1u64
                                         ),
-                                    _ -> true
+                                    _ -> false
                                 }
                             },
                             _ -> false

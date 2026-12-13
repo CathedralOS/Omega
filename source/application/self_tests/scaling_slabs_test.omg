@@ -1937,6 +1937,62 @@ machine m20_g2_neg_trait_520_decls(
     |fix|::require_true(neg_trait_520_decls(ts, prog));
 }
 
+machine streamed_instance_symbols(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: @[u8] = "machine plain() -> u32 { 0 } machine id<T>(x: T) -> T { x }";
+    |fix|::require_true(|index|::scan_file(src, ts, prog));
+    mutable table: |mcor|::MonoTable;
+    |mono|::reset_mono(@mutable table);
+    mutable args: |mcor|::TypeSubst = |mono|::empty_subst();
+    args.template_decl = 2;
+    args.arg_count = 1;
+    args.arg_kinds[0] = |arena|::GPARAM_TYPE;
+    args.arg_types[0] = |psi|::TY_U32;
+    let narrow: u64 = |mono|::instantiate_decl(src, prog, @mutable table, 2, @args, 0);
+    args.arg_types[0] = |psi|::TY_U64;
+    let wide: u64 = |mono|::instantiate_decl(src, prog, @mutable table, 2, @args, 0);
+    |fix|::require_true(narrow > 2 && wide > 2 && narrow != wide);
+
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    mutable link: |pl_pool|::StreamLinkView;
+    |pl_pool|::stream_link_disabled(@mutable link);
+    |pl_pool|::begin_link_batch(@mutable link);
+    let plain: u32 = |pl_pool|::resolve_batch_decl_sym(src, prog, @declarations, |arena|::PKG_ROOT, 1, 1, @mutable link);
+    // A forward call may already have a symbol when its definition is flushed.
+    let first: u32 = |pl_pool|::resolve_batch_decl_sym(src, prog, @declarations, |arena|::PKG_ROOT, 1, narrow, @mutable link);
+    let second: u32 = |pl_pool|::resolve_batch_decl_sym(src, prog, @declarations, |arena|::PKG_ROOT, 1, wide, @mutable link);
+    |fix|::require_true(plain != 0 && first != 0 && second != 0 && first != second && first != plain && second != plain);
+    |fix|::require_true(|pl_pool|::resolve_batch_decl_sym(src, prog, @declarations, |arena|::PKG_ROOT, 1, wide, @mutable link) == second);
+    |fix|::require_true(|pl_pool|::resolve_batch_decl_sym(src, prog, @declarations, |arena|::PKG_ROOT, 1, narrow, @mutable link) == first);
+
+    // The next window in the same file can reuse a concrete declaration ID.
+    |pl_pool|::begin_link_batch(@mutable link);
+    |fix|::require_true(|pl_pool|::resolve_batch_decl_sym(src, prog, @declarations, |arena|::PKG_ROOT, 1, 1, @mutable link) == plain);
+    let third: u32 = |pl_pool|::resolve_batch_decl_sym(src, prog, @declarations, |arena|::PKG_ROOT, 1, narrow, @mutable link);
+    |fix|::require_true(link.ok && third != 0 && third != plain && third != first && third != second);
+    match wide < |arena|::MAX_DECLS && narrow < |arena|::MAX_DECLS {
+        true -> {
+            prog.decls[wide].file_id = 2;
+            |fix|::require_true(|pl_pool|::resolve_batch_decl_sym(src, prog, @declarations, |arena|::PKG_ROOT, 1, wide, @mutable link) == 0 && !link.ok);
+            link.ok = true;
+            prog.proof_only[narrow] = true;
+            |fix|::require_true(|pl_pool|::resolve_batch_decl_sym(src, prog, @declarations, |arena|::PKG_ROOT, 1, narrow, @mutable link) == 0 && !link.ok);
+            link.ok = true;
+            prog.proof_only[narrow] = false;
+            prog.decls[narrow].flags = prog.decls[narrow].flags & (~|arena|::FLAG_HAS_BODY);
+            |fix|::require_true(|pl_pool|::resolve_batch_decl_sym(src, prog, @declarations, |arena|::PKG_ROOT, 1, narrow, @mutable link) == 0 && !link.ok);
+        },
+        _ -> |fix|::require_true(false)
+    }
+}
+
 machine stream_wide_record(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena

@@ -1793,6 +1793,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "image_macho",
     ),
     (
+        "source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe",
+        "image_pe",
+    ),
+    (
         "source/subsystems/compiler/psi-to-native/verification/installation-admission/conditions",
         "installation_conditions",
     ),

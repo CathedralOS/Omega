@@ -1,5 +1,6 @@
 """Check the packet from the public whole-source adapter against actual files."""
 import hashlib
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -246,6 +247,64 @@ class ConstructionInputTests(unittest.TestCase):
 
 
 class GenerationBehaviorTests(unittest.TestCase):
+    def test_previous_compiler_requires_a_reproduced_tape_and_both_self_builds(self):
+        import whole_rebuild as rebuild
+
+        first, fixed = b'first tape', b'reproduced tape'
+        packet = construct.digest(b'earlier packet')
+        builds = [
+            dict(stage=f'omega-{number}-self-build', runner_sha256=construct.digest(b'seed' + tape),
+                 input_sha256=packet, exit=0, stdout_bytes=len(fixed), stdout_sha256=construct.digest(fixed),
+                 stderr_bytes=0, stderr_sha256=construct.digest(b''))
+            for number, tape in enumerate((first, fixed), 1)
+        ]
+        prior = dict(verified=True, input_sha256=packet, first_tape_sha256=construct.digest(first),
+                     reproduced_tape_sha256=construct.digest(fixed), stages=builds)
+
+        def stamp(tape, path):
+            path.write_bytes(b'seed' + tape.read_bytes())
+
+        with tempfile.TemporaryDirectory() as temp, patch.dict(rebuild.constructor, stamp_constructor=stamp):
+            root = Path(temp)
+            previous = root / 'previous'
+            previous.mkdir()
+
+            def load(report, tapes=(first, fixed, fixed)):
+                (previous / 'result.json').write_text(json.dumps(report))
+                for number, tape in enumerate(tapes, 1):
+                    (previous / f'omega-{number}.tape').write_bytes(tape)
+                return rebuild.previous_compiler(previous, root)
+
+            runner, identity = load(prior)
+            self.assertEqual(runner.read_bytes(), b'seed' + fixed)
+            self.assertEqual(identity['runner_sha256'], builds[1]['runner_sha256'])
+            self.assertEqual(identity['previous_report_sha256'], construct.digest((previous / 'result.json').read_bytes()))
+            self.assertEqual(identity['previous_input_sha256'], packet)
+            self.assertEqual(identity['previous_tape_sha256'], construct.digest(fixed))
+
+            for field, value in (
+                ('verified', 1), ('verified', False), ('first_tape_sha256', packet),
+                ('reproduced_tape_sha256', packet), ('input_sha256', None), ('input_sha256', 'g' * 64),
+                ('stages', [None]), ('stages', builds[1:]), ('stages', builds[::-1]),
+                ('stages', builds + [builds[1]]), ('stages', builds + [dict(stage='extra')]),
+            ):
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                    load({**prior, field: value})
+            for number in (0, 1):
+                for field, value in (
+                    ('runner_sha256', packet), ('input_sha256', construct.digest(b'other')),
+                    ('exit', 1), ('exit', False), ('stdout_bytes', 0), ('stdout_sha256', packet),
+                    ('stderr_bytes', 1), ('stderr_sha256', packet),
+                ):
+                    changed = builds.copy()
+                    changed[number] = {**changed[number], field: value}
+                    with self.subTest(number=number, field=field), self.assertRaises(ValueError):
+                        load({**prior, 'stages': changed})
+            for tapes in ((fixed, fixed, fixed), (first, first, fixed), (first, fixed, first),
+                          (first, first, first), (b'', fixed, fixed), (first, b'', b'')):
+                with self.subTest(tapes=tapes), self.assertRaises(ValueError):
+                    load(prior, tapes)
+
     def test_replay_binds_the_original_native_constructor_observation(self):
         import whole_rebuild as rebuild
 
@@ -313,9 +372,12 @@ class GenerationBehaviorTests(unittest.TestCase):
         from unittest.mock import patch
         import whole_rebuild as rebuild
 
-        cases = rebuild.compiler_cases(['byte_literals', 'word_literal_overflow', 'byte_arguments', 'scalar_constants'])
+        cases = rebuild.compiler_cases(list(rebuild.CONSTRUCTION_REFUSALS))
         entries = {row[0]: row for row in cases}
         self.assertEqual(len(entries), len(cases))
+        self.assertEqual(entries['cast_operands-unit'][3], (249,))
+        self.assertEqual(entries['boolean_values-zero'][3], (249,))
+        self.assertEqual(entries['boolean_arguments-zero'][3], (249,))
         self.assertEqual(entries['byte_arguments-literal-over'][3], (249,))
         self.assertEqual(entries['scalar_constants-word-byte-cast'][3], (249,))
         self.assertEqual(entries['byte_literals-over-local'][3], (249,))

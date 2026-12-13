@@ -6341,6 +6341,18 @@ machine resolve_atom(
     }
 }
 
+// A match arm may need the statement lowerer. Keep its surrounding operators,
+// cleanup boundary and match frames on the caller's stack during that handoff.
+public data Expression {
+    cursor: |cursor|::Cursor;
+    start_pos: u64;
+    scope_start: u64;
+    blocks: u64;
+    expected_ty: u16;
+    block_token: u64;
+    block_type: u16;
+}
+
 public machine lower_pratt_expr(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -6354,6 +6366,30 @@ public machine lower_pratt_expr(
 ) -> |lcor|::ExprResult
     terminates?
 {
+    mutable expr: Expression;
+    let result: |lcor|::ExprResult = start_expression(src, prog, mono, prov, ts, i, base, expected_ty, @mutable expr, ir);
+    transition expr.block_token > 0 {
+        true -> |lcor|::err_expr_d(ir, 123, |lcor|::tok_abs_start(ts, expr.block_token, base)),
+        _ -> result
+    }
+}
+
+// A nonzero block_token asks the caller to lower one arm and resume.
+public machine start_expression(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    base: u64,
+    expected_ty: u16,
+    expr: @mutable Expression,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    expr.block_token = 0;
     let k0: u16 = |lcor|::tok_kind(ts, i);
     let k1: u16 = match i < |lex|::TOK_LAST {
         true -> |lcor|::tok_kind(ts, i + 1),
@@ -6377,47 +6413,71 @@ public machine lower_pratt_expr(
     transition {
         (is_lit0 && is_end1) || is_var0 -> |llfp|::lower_leaf(src, ts, i, base, expected_ty, ir),
         is_qconst0 -> lower_qualified_atom(src, prog, mono, prov, ts, i, base, expected_ty, ir),
-        _ -> run_pratt(src, prog, mono, prov, ts, i, base, expected_ty, ir)
-    }
-
-    machine run_pratt(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream,
-        i: u64,
-        base: u64,
-        expected_ty: u16,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        terminates?
-    {
-        mutable stk: |cursor|::Cursor;
-        |cursor|::start(@mutable stk);
-        let start_pos: u64 = |lcor|::tok_abs_start(ts, i, base);
-        let init: |lcor|::PrattState = |lcor|::PrattState { mode: 0, tok: i, val_id: 0, type_id: |psi|::TY_NONE };
-        let scope_start: u64 = ir.place_count;
-        let blocks: u64 = ir.block_count;
-        let enclosing: bool = ir.expression_cleanup;
-        ir.expression_cleanup = true;
-        let result: |lcor|::ExprResult = walk(src, prog, mono, prov, ts, init, expected_ty, start_pos, base, @mutable stk, ir);
-        ir.expression_cleanup = enclosing;
-        let carrier: u16 = |psi|::strip_domains(prog, result.type_id);
-        let scalar: bool = carrier == |psi|::TY_UNIT || carrier == |psi|::TY_BOOL || |psi|::int_bit_width(carrier) > 0 || |psi|::is_float_type(carrier);
-        let end: u64 = ir.place_count;
-        transition result.val_id == 0 || end <= scope_start || (enclosing && !scalar && blocks == ir.block_count) || |lcst|::retire_expression_backings(
-                src,
-                prog,
-                scope_start,
-                end,
-                scalar && blocks == ir.block_count,
-                start_pos,
-                ir
-            ) {
-            true -> result,
-            _ -> |lcor|::err_expr_d(ir, 171, start_pos)
+        _ -> {
+            |cursor|::start(@mutable expr.cursor);
+            expr.start_pos = |lcor|::tok_abs_start(ts, i, base);
+            expr.scope_start = ir.place_count;
+            expr.blocks = ir.block_count;
+            expr.expected_ty = expected_ty;
+            let init: |lcor|::PrattState = |lcor|::PrattState { mode: 0, tok: i, .. };
+            advance_expression(src, prog, mono, prov, ts, init, base, expr, ir)
         }
+    }
+}
+
+public machine resume_expression(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    block: |lcor|::ExprResult,
+    base: u64,
+    expr: @mutable Expression,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    expr.block_token = 0;
+    let state: |lcor|::PrattState = |cursor|::accept(src, prog, ts, block, base, ir);
+    advance_expression(src, prog, mono, prov, ts, state, base, expr, ir)
+}
+
+machine advance_expression(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    init: |lcor|::PrattState,
+    base: u64,
+    expr: @mutable Expression,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let start_pos: u64 = expr.start_pos;
+    let scope_start: u64 = expr.scope_start;
+    let blocks: u64 = expr.blocks;
+    let expected_ty: u16 = expr.expected_ty;
+    let enclosing: bool = ir.expression_cleanup;
+    ir.expression_cleanup = true;
+    let result: |lcor|::ExprResult = walk(src, prog, mono, prov, ts, init, expected_ty, start_pos, base, expr, ir);
+    ir.expression_cleanup = enclosing;
+    let carrier: u16 = |psi|::strip_domains(prog, result.type_id);
+    let scalar: bool = carrier == |psi|::TY_UNIT || carrier == |psi|::TY_BOOL || |psi|::int_bit_width(carrier) > 0 || |psi|::is_float_type(carrier);
+    let end: u64 = ir.place_count;
+    transition expr.block_token > 0 || result.val_id == 0 || end <= scope_start || (enclosing && !scalar && blocks == ir.block_count) || |lcst|::retire_expression_backings(
+            src,
+            prog,
+            scope_start,
+            end,
+            scalar && blocks == ir.block_count,
+            start_pos,
+            ir
+        ) {
+        true -> result,
+        _ -> |lcor|::err_expr_d(ir, 171, start_pos)
     }
 
     machine walk(
@@ -6430,13 +6490,18 @@ public machine lower_pratt_expr(
         expected_ty: u16,
         start_pos: u64,
         base: u64,
-        stack: @mutable |cursor|::Cursor,
+        expr: @mutable Expression,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let next: |lcor|::PrattState = |cursor|::advance(src, prog, ts, st, expected_ty, base, stack, ir);
+        let next: |lcor|::PrattState = |cursor|::advance(src, prog, ts, st, expected_ty, base, @mutable expr.cursor, ir);
         transition {
+            next.mode == 0 && expr.cursor.depth > 0 && next.tok > 0 && next.tok < 4094 && |lcor|::tok_kind(ts, next.tok) == |lex|::TOK_LBRACE && |lcor|::tok_kind(ts, next.tok - 1) == |lex|::TOK_ARROW -> {
+                expr.block_token = next.tok;
+                expr.block_type = next.type_id;
+                |lcor|::ExprResult { val_id: 0, .. }
+            },
             next.mode == 0 -> {
                 let i: u64 = next.tok;
                 let fast_int: bool = i < 4094 && |lcor|::tok_kind(ts, i) == |lex|::TOK_INT && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_AS;
@@ -6448,7 +6513,7 @@ public machine lower_pratt_expr(
                     _ -> resolve_atom(src, prog, mono, prov, ts, i, base, next.type_id, ir)
                 };
                 let resume: |lcor|::PrattState = |cursor|::accept(src, prog, ts, atom, base, ir);
-                walk(src, prog, mono, prov, ts, resume, expected_ty, start_pos, base, stack, ir)
+                walk(src, prog, mono, prov, ts, resume, expected_ty, start_pos, base, expr, ir)
             },
             next.mode == 2 && (expected_ty == |psi|::TY_NONE || next.type_id == expected_ty || next.type_id == |psi|::TY_NEVER) ->
                 |lcor|::ExprResult {

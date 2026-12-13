@@ -13,6 +13,8 @@ use copy_transfer_replay.omg as ctr;
 use algebra_values.omg as av;
 use packed_isolated_replay.omg as pir;
 use packed_regions_replay.omg as prr;
+use correspondence_checks.omg as cc;
+use known_bits_and_entry_ranges.omg as kb;
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
@@ -24,6 +26,7 @@ public data TestBufs {
     alg_ws: |av|::AlgebraWorkspace;
     mix_ws: |pir|::MixedWorkspace;
     preg_ws: |prr|::PackedRegionWorkspace;
+    kb_ws: |kb|::KnownBitsWorkspace;
     insts: [|rp|::BridgeInst; 16];
     live_after: [u64; 16];
     known_consts: [u64; 16];
@@ -3042,4 +3045,855 @@ public machine test_packed_regions_and_literal_transfers_replay(
         @lane_cutoffs[..],
         @mutable bufs.preg_ws
     ) == |prr|::PREG_STATUS_OK);
+}
+
+public machine test_correspondence_binary_facts_and_single_packed(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. `binary.rs`: single-instruction binary choice & effects check.
+    let bin_orig: [|cc|::BinaryRow; 1] = [|cc|::BinaryRow { op_kind: |cc|::BIN_OP_SUB, read_count: 2u8, read0: 10u32, read1: 11u32, uses: 1u32, has_bytes: true, encoded_bytes: 6u32 }];
+    let no_lits: [|cc|::BinaryLiteralEntry; 0] = [];
+    let bin_classes: [|cc|::BinaryGraphClass; 3] = [
+        |cc|::BinaryGraphClass { actions_start: 0u32, actions_len: 1u32 },
+        |cc|::BinaryGraphClass { actions_start: 1u32, actions_len: 1u32 },
+        |cc|::BinaryGraphClass { actions_start: 2u32, actions_len: 1u32 }
+    ];
+    let bin_actions: [|cc|::BinaryGraphAction; 3] = [
+        |cc|::BinaryGraphAction {
+            op_kind: |cc|::BIN_OP_SUB,
+            latency: 1u32,
+            has_bytes: true,
+            encoded_bytes: 6u32,
+            child_count: 2u8,
+            child0: 1u32,
+            child1: 2u32
+        },
+        |cc|::BinaryGraphAction {
+            op_kind: |cc|::BIN_OP_INPUT,
+            latency: 0u32,
+            has_bytes: true,
+            encoded_bytes: 0u32,
+            child_count: 0u8,
+            child0: 0u32,
+            child1: 0u32
+        },
+        |cc|::BinaryGraphAction {
+            op_kind: |cc|::BIN_OP_INPUT,
+            latency: 0u32,
+            has_bytes: true,
+            encoded_bytes: 0u32,
+            child_count: 0u8,
+            child0: 0u32,
+            child1: 0u32
+        }
+    ];
+    let bin_roots: [u32; 1] = [0u32];
+    let bin_leaves: [u32; 2] = [10u32, 11u32];
+    require_true(|cc|::check_binary_region_choice(@bin_orig[..], @no_lits[..], 96u32, @bin_classes[..], @bin_actions[..], @bin_roots[..], @bin_leaves[..]) == |cc|::CORR_STATUS_OK);
+    // Commuting WrappingSubtractI64 operands `[2, 1]` must reject (`MISSING_BINARY_CHOICE`).
+    mutable bin_swapped_sub: [|cc|::BinaryGraphAction; 3] = bin_actions;
+    bin_swapped_sub[0u64].child0 = 2u32;
+    bin_swapped_sub[0u64].child1 = 1u32;
+    require_true(|cc|::check_binary_region_choice(@bin_orig[..], @no_lits[..], 96u32, @bin_classes[..], @bin_swapped_sub[..], @bin_roots[..], @bin_leaves[..]) == |cc|::CORR_STATUS_MISSING_BINARY_CHOICE);
+    // Commuting WrappingAddI64 (x86 4B) succeeds!
+    let add_orig: [|cc|::BinaryRow; 1] = [|cc|::BinaryRow { op_kind: |cc|::BIN_OP_ADD, read_count: 2u8, read0: 10u32, read1: 11u32, uses: 1u32, has_bytes: true, encoded_bytes: 4u32 }];
+    mutable add_swapped: [|cc|::BinaryGraphAction; 3] = bin_swapped_sub;
+    add_swapped[0u64].op_kind = |cc|::BIN_OP_ADD;
+    add_swapped[0u64].encoded_bytes = 4u32;
+    require_true(|cc|::check_binary_region_choice(@add_orig[..], @no_lits[..], 96u32, @bin_classes[..], @add_swapped[..], @bin_roots[..], @bin_leaves[..]) == |cc|::CORR_STATUS_OK);
+    // Binary effects check: Add never clobbers flags; Sub clobbers unit 96 on x86 and nothing on ARM.
+    require_true(|cc|::check_binary_effects(|cc|::BIN_OP_ADD, 96u32, false, 0u32) == |cc|::CORR_STATUS_OK);
+    require_true(|cc|::check_binary_effects(|cc|::BIN_OP_ADD, 96u32, true, 96u32) == |cc|::CORR_STATUS_WRONG_BINARY_CLOBBERS);
+    require_true(|cc|::check_binary_effects(|cc|::BIN_OP_SUB, 96u32, true, 96u32) == |cc|::CORR_STATUS_OK);
+    require_true(|cc|::check_binary_effects(|cc|::BIN_OP_SUB, 96u32, false, 0u32) == |cc|::CORR_STATUS_WRONG_BINARY_CLOBBERS);
+    require_true(|cc|::check_binary_effects(|cc|::BIN_OP_SUB, 97u32, false, 0u32) == |cc|::CORR_STATUS_OK);
+
+    // 2. `facts.rs`: exact proof fact evaluation & commutative/non-commutative comparison.
+    |av|::algebra_reset(@mutable bufs.alg_ws);
+    let vx: |av|::AlgebraValueResult = |av|::algebra_input(@mutable bufs.alg_ws, 1u32);
+    let vy: |av|::AlgebraValueResult = |av|::algebra_input(@mutable bufs.alg_ws, 2u32);
+    let f_add_in: |cc|::ExactFact = |cc|::ExactFact {
+        obligation_id: 1u32,
+        digest0: 11u64,
+        digest1: 22u64,
+        digest2: 33u64,
+        digest3: 44u64,
+        op_kind: |cc|::FACT_OP_ADD,
+        arg0_value_id: vx.value_id,
+        arg1_value_id: vy.value_id
+    };
+    let f_add_comm: |cc|::ExactFact = |cc|::ExactFact {
+        obligation_id: 1u32,
+        digest0: 11u64,
+        digest1: 22u64,
+        digest2: 33u64,
+        digest3: 44u64,
+        op_kind: |cc|::FACT_OP_ADD,
+        arg0_value_id: vy.value_id,
+        arg1_value_id: vx.value_id
+    };
+    let f_sub_in: |cc|::ExactFact = |cc|::ExactFact {
+        obligation_id: 2u32,
+        digest0: 55u64,
+        digest1: 66u64,
+        digest2: 77u64,
+        digest3: 88u64,
+        op_kind: |cc|::FACT_OP_SUB,
+        arg0_value_id: vx.value_id,
+        arg1_value_id: vy.value_id
+    };
+    let ev_a: |av|::AlgebraValueResult = |cc|::evaluate_exact_fact(@mutable bufs.alg_ws, f_add_in);
+    let ev_b: |av|::AlgebraValueResult = |cc|::evaluate_exact_fact(@mutable bufs.alg_ws, f_add_comm);
+    require_true(|av|::algebra_values_equal(@bufs.alg_ws, ev_a.value_id, ev_b.value_id));
+
+    let inc_facts: [|cc|::ExactFact; 2] = [f_add_in, f_sub_in];
+    let ret_facts_ok: [|cc|::ExactFact; 2] = [f_add_comm, f_sub_in];
+    mutable consumed_f: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let cmp_ok: |cc|::FactCompareResult = |cc|::compare_exact_facts(@bufs.alg_ws, @inc_facts[..], @ret_facts_ok[..], @mutable consumed_f[..]);
+    require_true(cmp_ok.status == |cc|::CORR_STATUS_OK && cmp_ok.incoming_count == 2u64 && cmp_ok.retained_count == 2u64 && cmp_ok.commuted_count == 1u64);
+
+    // Commuting ExactSubtractI64 rejects (`FACT_MISMATCH`).
+    let f_sub_swap: |cc|::ExactFact = |cc|::ExactFact {
+        obligation_id: 2u32,
+        digest0: 55u64,
+        digest1: 66u64,
+        digest2: 77u64,
+        digest3: 88u64,
+        op_kind: |cc|::FACT_OP_SUB,
+        arg0_value_id: vy.value_id,
+        arg1_value_id: vx.value_id
+    };
+    let ret_facts_bad: [|cc|::ExactFact; 1] = [f_sub_swap];
+    require_true(|cc|::compare_exact_facts(@bufs.alg_ws, @inc_facts[..], @ret_facts_bad[..], @mutable consumed_f[..]).status == |cc|::CORR_STATUS_FACT_MISMATCH);
+
+    // 3. `packed.rs`: single-instruction 128-bit packed witness (`packed.rs:151` + self-OR -> copy collapse).
+    let p_row: |cc|::SinglePackedRow = |cc|::SinglePackedRow {
+        instruction_id: 81u32,
+        op_kind: |cc|::SPACK_AND_U32X4,
+        read_count: 2u8,
+        read0: 89u32,
+        read1: 90u32,
+        destination: 91u32,
+        uses: 1u32,
+        has_bytes: true,
+        encoded_bytes: 4u32,
+        has_effects: false
+    };
+    let p_leaves: [u32; 2] = [89u32, 90u32];
+    let p_cutoffs: [u64; 2] = [0u64, 0u64];
+    let p_picks: [u32; 3] = [0u32, 0u32, 0u32];
+    let p_roots: [u32; 1] = [0u32];
+    let p_forms: [|cc|::SinglePackedForm; 3] = [
+        |cc|::SinglePackedForm {
+            op_kind: |cc|::SPACK_AND_U32X4,
+            latency: 2u32,
+            has_bytes: true,
+            encoded_bytes: 4u32,
+            child_count: 2u8,
+            child0: 1u32,
+            child1: 2u32
+        },
+        |cc|::SinglePackedForm {
+            op_kind: |cc|::SPACK_VECTOR,
+            latency: 0u32,
+            has_bytes: true,
+            encoded_bytes: 0u32,
+            child_count: 0u8,
+            child0: 0u32,
+            child1: 0u32
+        },
+        |cc|::SinglePackedForm {
+            op_kind: |cc|::SPACK_VECTOR,
+            latency: 0u32,
+            has_bytes: true,
+            encoded_bytes: 0u32,
+            child_count: 0u8,
+            child0: 0u32,
+            child1: 0u32
+        }
+    ];
+    require_true(|cc|::verify_single_packed_instruction(
+        0u16,
+        false,
+        4u32,
+        4u32,
+        p_row,
+        false,
+        p_row,
+        @p_leaves[..],
+        @p_cutoffs[..],
+        @p_picks[..],
+        @p_roots[..],
+        @p_forms[..]
+    ) == |cc|::CORR_STATUS_OK);
+    // Reversed input order `[90, 89]` rejects (`PACKED_INPUT_ORDER`).
+    let p_leaves_rev: [u32; 2] = [90u32, 89u32];
+    require_true(|cc|::verify_single_packed_instruction(
+        0u16,
+        false,
+        4u32,
+        4u32,
+        p_row,
+        false,
+        p_row,
+        @p_leaves_rev[..],
+        @p_cutoffs[..],
+        @p_picks[..],
+        @p_roots[..],
+        @p_forms[..]
+    ) == |cc|::CORR_STATUS_PACKED_INPUT_ORDER);
+    // Self-OR `PackedBitOrU32x4Reg(r5, r5)` rewritten to `PackedCopy128Reg(r5)` succeeds!
+    let or_self: |cc|::SinglePackedRow = |cc|::SinglePackedRow {
+        instruction_id: 90u32,
+        op_kind: |cc|::SPACK_OR_U32X4,
+        read_count: 2u8,
+        read0: 5u32,
+        read1: 5u32,
+        destination: 6u32,
+        uses: 1u32,
+        has_bytes: true,
+        encoded_bytes: 4u32,
+        has_effects: false
+    };
+    let copy_self: |cc|::SinglePackedRow = |cc|::SinglePackedRow {
+        instruction_id: 90u32,
+        op_kind: |cc|::SPACK_COPY_128,
+        read_count: 1u8,
+        read0: 5u32,
+        read1: 0u32,
+        destination: 6u32,
+        uses: 0u32,
+        has_bytes: true,
+        encoded_bytes: 4u32,
+        has_effects: false
+    };
+    let one_leaf: [u32; 1] = [5u32];
+    let one_cutoff: [u64; 1] = [0u64];
+    let one_pick: [u32; 1] = [0u32];
+    let one_form: [|cc|::SinglePackedForm; 1] = [|cc|::SinglePackedForm { op_kind: |cc|::SPACK_VECTOR, latency: 0u32, has_bytes: true, encoded_bytes: 0u32, child_count: 0u8, child0: 0u32, child1: 0u32 }];
+    require_true(|cc|::verify_single_packed_instruction(
+        0u16,
+        true,
+        4u32,
+        4u32,
+        or_self,
+        true,
+        copy_self,
+        @one_leaf[..],
+        @one_cutoff[..],
+        @one_pick[..],
+        @p_roots[..],
+        @one_form[..]
+    ) == |cc|::CORR_STATUS_OK);
+}
+
+machine mk_kb_node(
+    op_kind: u8,
+    child_count: u8,
+    child0: u32,
+    child1: u32,
+    const_value: u64,
+    imm_u32: u32,
+    shift_amount: u8,
+    bit_width: u8
+) -> |kb|::KnownBitsNode {
+    |kb|::KnownBitsNode {
+        op_kind: op_kind,
+        child_count: child_count,
+        child0: child0,
+        child1: child1,
+        const_value: const_value,
+        imm_u32: imm_u32,
+        shift_amount: shift_amount,
+        bit_width: bit_width
+    }
+}
+
+machine mk_kb_class(
+    nodes_start: u32,
+    nodes_len: u32,
+    has_value_range: bool,
+    range_min: u64,
+    range_max: u64,
+    has_const_val: bool
+) -> |kb|::KnownBitsClassInfo {
+    |kb|::KnownBitsClassInfo {
+        nodes_start: nodes_start,
+        nodes_len: nodes_len,
+        has_value_range: has_value_range,
+        range_min_negative: false,
+        range_max_negative: false,
+        range_min: range_min,
+        range_max: range_max,
+        has_const_val: has_const_val
+    }
+}
+
+machine has_kb_union_loop(
+    ws: @|kb|::KnownBitsWorkspace,
+    entry_index: u64,
+    count: u64,
+    class_id: u32,
+    target_class: u32
+) -> bool
+    requires entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
+        true -> {
+            let item: |kb|::KnownBitsUnion = ws.unions[entry_index];
+            match item.class_id == class_id && item.target_class == target_class {
+                true -> true,
+                false -> has_kb_union_loop(ws, entry_index + 1u64, count, class_id, target_class)
+            }
+        },
+        false -> false
+    }
+}
+
+machine has_kb_union_for_class_loop(
+    ws: @|kb|::KnownBitsWorkspace,
+    entry_index: u64,
+    count: u64,
+    class_id: u32
+) -> bool
+    requires entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
+        true ->
+            match ws.unions[entry_index].class_id == class_id {
+                true -> true,
+                false -> has_kb_union_for_class_loop(ws, entry_index + 1u64, count, class_id)
+            },
+        false -> false
+    }
+}
+
+machine has_kb_equiv_for_class_loop(
+    ws: @|kb|::KnownBitsWorkspace,
+    entry_index: u64,
+    count: u64,
+    class_id: u32
+) -> bool
+    requires entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
+        true ->
+            match ws.equivs[entry_index].class_id == class_id {
+                true -> true,
+                false -> has_kb_equiv_for_class_loop(ws, entry_index + 1u64, count, class_id)
+            },
+        false -> false
+    }
+}
+
+machine has_kb_const_equiv_loop(
+    ws: @|kb|::KnownBitsWorkspace,
+    entry_index: u64,
+    count: u64,
+    class_id: u32,
+    const_value: u64
+) -> bool
+    requires entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
+        true -> {
+            let item: |kb|::KnownBitsEquiv = ws.equivs[entry_index];
+            match item.class_id == class_id && item.op_kind == |kb|::KB_OP_CONST && item.const_value == const_value {
+                true -> true,
+                false -> has_kb_const_equiv_loop(ws, entry_index + 1u64, count, class_id, const_value)
+            }
+        },
+        false -> false
+    }
+}
+
+machine has_kb_or_equiv_loop(
+    ws: @|kb|::KnownBitsWorkspace,
+    entry_index: u64,
+    count: u64,
+    class_id: u32,
+    arg0: u32,
+    arg1: u32
+) -> bool
+    requires entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
+        true -> {
+            let item: |kb|::KnownBitsEquiv = ws.equivs[entry_index];
+            let matches_args: bool = (item.arg0 == arg0 && item.arg1 == arg1) || (item.arg0 == arg1 && item.arg1 == arg0);
+            match item.class_id == class_id && item.op_kind == |kb|::KB_OP_OR && matches_args {
+                true -> true,
+                false -> has_kb_or_equiv_loop(ws, entry_index + 1u64, count, class_id, arg0, arg1)
+            }
+        },
+        false -> false
+    }
+}
+
+machine verify_extract_widths_loop(
+    shift: u64,
+    width: u64,
+    max_width: u64,
+    facts: @[|kb|::KnownBits],
+    canon: @[u32]
+)
+    requires width <= max_width
+    requires shift >= 1u64
+    requires shift <= 63u64
+    requires max_width <= 64u64
+    terminates by max_width - width
+    crashes? Trap
+{
+    transition width < max_width {
+        true -> {
+            let actual_width: u64 = width + 1u64;
+            let field: |kb|::KnownBits = |kb|::known_bits_transfer(
+                mk_kb_node(|kb|::KB_OP_EXTRACT_BITS, 1u8, 0u32, 0u32, 0u64, 0u32, shift as u8, actual_width as u8),
+                facts,
+                canon
+            );
+            let shr_u: |kb|::KnownBits = |kb|::known_bits_transfer(
+                mk_kb_node(|kb|::KB_OP_SHR_U_IMM, 1u8, 0u32, 0u32, 0u64, 0u32, shift as u8, 0u8),
+                facts,
+                canon
+            );
+            let shr_s: |kb|::KnownBits = |kb|::known_bits_transfer(
+                mk_kb_node(|kb|::KB_OP_SHR_S_IMM, 1u8, 0u32, 0u32, 0u64, 0u32, shift as u8, 0u8),
+                facts,
+                canon
+            );
+            let u_facts: [|kb|::KnownBits; 1] = [shr_u];
+            let s_facts: [|kb|::KnownBits; 1] = [shr_s];
+            let masked_u: |kb|::KnownBits = |kb|::known_bits_transfer(
+                mk_kb_node(|kb|::KB_OP_AND_MASK, 1u8, 0u32, 0u32, 0u64, 0u32, 0u8, actual_width as u8),
+                @u_facts[..],
+                canon
+            );
+            let masked_s: |kb|::KnownBits = |kb|::known_bits_transfer(
+                mk_kb_node(|kb|::KB_OP_AND_MASK, 1u8, 0u32, 0u32, 0u64, 0u32, 0u8, actual_width as u8),
+                @s_facts[..],
+                canon
+            );
+            require_true(|kb|::known_bits_equal(field, masked_u));
+            require_true(|kb|::known_bits_equal(field, masked_s));
+            verify_extract_widths_loop(shift, actual_width, max_width, facts, canon)
+        },
+        false -> {}
+    }
+}
+
+machine verify_extract_shifts_loop(
+    shift: u64,
+    facts: @[|kb|::KnownBits],
+    canon: @[u32]
+)
+    requires shift <= 64u64
+    terminates by 64u64 - shift
+    crashes? Trap
+{
+    transition shift < 64u64 {
+        true -> {
+            match shift >= 1u64 {
+                true -> {
+                    verify_extract_widths_loop(shift, 0u64, 64u64 - shift, facts, canon);
+                },
+                false -> {}
+            };
+            verify_extract_shifts_loop(shift + 1u64, facts, canon)
+        },
+        false -> {}
+    }
+}
+
+machine verify_three_bit_concrete_y_loop(
+    x: u64,
+    zb: u64,
+    ob: u64,
+    y: u64,
+    acc: |kb|::KnownBits
+) -> |kb|::KnownBits
+    requires y <= 8u64
+    terminates by 8u64 - y
+{
+    match y < 8u64 {
+        true -> {
+            let next_acc: |kb|::KnownBits = match (y & zb) == 0u64 && (y & ob) == ob {
+                true -> {
+                    let sum: u64 = x +% y;
+                    |kb|::KnownBits {
+                        known_zeros: acc.known_zeros & (sum ^ |kb|::ALL_ONES_U64),
+                        known_ones: acc.known_ones & sum
+                    }
+                },
+                false -> acc
+            };
+            verify_three_bit_concrete_y_loop(x, zb, ob, y + 1u64, next_acc)
+        },
+        false -> acc
+    }
+}
+
+machine verify_three_bit_concrete_x_loop(
+    za: u64,
+    oa: u64,
+    zb: u64,
+    ob: u64,
+    x: u64,
+    acc: |kb|::KnownBits
+) -> |kb|::KnownBits
+    requires x <= 8u64
+    terminates by 8u64 - x
+{
+    match x < 8u64 {
+        true -> {
+            let next_acc: |kb|::KnownBits = match (x & za) == 0u64 && (x & oa) == oa {
+                true -> verify_three_bit_concrete_y_loop(x, zb, ob, 0u64, acc),
+                false -> acc
+            };
+            verify_three_bit_concrete_x_loop(za, oa, zb, ob, x + 1u64, next_acc)
+        },
+        false -> acc
+    }
+}
+
+machine verify_three_bit_add_loop(
+    state_index: u64
+)
+    requires state_index <= 4096u64
+    terminates by 4096u64 - state_index
+    crashes? Trap
+{
+    transition state_index < 4096u64 {
+        true -> {
+            let za: u64 = (state_index >> 9u64) & 7u64;
+            let oa: u64 = (state_index >> 6u64) & 7u64;
+            let zb: u64 = (state_index >> 3u64) & 7u64;
+            let ob: u64 = state_index & 7u64;
+            match (oa & za) == 0u64 && (ob & zb) == 0u64 {
+                true -> {
+                    let left: |kb|::KnownBits = |kb|::KnownBits {
+                        known_zeros: (7u64 ^ |kb|::ALL_ONES_U64) | za,
+                        known_ones: oa
+                    };
+                    let right: |kb|::KnownBits = |kb|::KnownBits {
+                        known_zeros: (7u64 ^ |kb|::ALL_ONES_U64) | zb,
+                        known_ones: ob
+                    };
+                    let exact: |kb|::KnownBits = verify_three_bit_concrete_x_loop(
+                        za,
+                        oa,
+                        zb,
+                        ob,
+                        0u64,
+                        |kb|::KnownBits {
+                            known_zeros: |kb|::ALL_ONES_U64,
+                            known_ones: |kb|::ALL_ONES_U64
+                        }
+                    );
+                    require_true(|kb|::known_bits_equal(|kb|::known_bits_add(left, right), exact));
+                },
+                false -> {}
+            };
+            verify_three_bit_add_loop(state_index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine test_known_bits_and_entry_ranges(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. Exhaustive 3-bit concrete addition carry check + wrap-around `u64::MAX + 1 == 0`.
+    verify_three_bit_add_loop(0u64);
+    require_true(|kb|::known_bits_equal(
+        |kb|::known_bits_add(|kb|::known_bits_constant(|kb|::ALL_ONES_U64), |kb|::known_bits_constant(1u64)),
+        |kb|::known_bits_constant(0u64)
+    ));
+
+    // 2. Extraction retains exactly the known bits of shift + mask for all 1 <= shift <= 63, 1 <= width <= 64 - shift.
+    let partial_facts: [|kb|::KnownBits; 1] = [|kb|::KnownBits { known_zeros: 0x0420842184218421u64, known_ones: 0x8108108410841084u64 }];
+    let one_canon: [u32; 1] = [0u32];
+    verify_extract_shifts_loop(1u64, @partial_facts[..], @one_canon[..]);
+
+    // 3. Shifts preserve unknown sign and extension clears high bits.
+    let unknown_facts: [|kb|::KnownBits; 1] = [|kb|::known_bits_unknown()];
+    require_true(|kb|::known_bits_equal(
+        |kb|::known_bits_transfer(mk_kb_node(|kb|::KB_OP_SHR_S_IMM, 1u8, 0u32, 0u32, 0u64, 0u32, 63u8, 0u8), @unknown_facts[..], @one_canon[..]),
+        |kb|::known_bits_unknown()
+    ));
+    let neg_facts: [|kb|::KnownBits; 1] = [|kb|::KnownBits { known_zeros: 0u64, known_ones: 0x8000000000000000u64 }];
+    require_true(|kb|::known_bits_equal(
+        |kb|::known_bits_transfer(mk_kb_node(|kb|::KB_OP_SHR_S_IMM, 1u8, 0u32, 0u32, 0u64, 0u32, 63u8, 0u8), @neg_facts[..], @one_canon[..]),
+        |kb|::known_bits_constant(|kb|::ALL_ONES_U64)
+    ));
+    require_true(|kb|::known_bits_equal(
+        |kb|::known_bits_transfer(mk_kb_node(|kb|::KB_OP_SHR_U_IMM, 1u8, 0u32, 0u32, 0u64, 0u32, 63u8, 0u8), @neg_facts[..], @one_canon[..]),
+        |kb|::known_bits_constant(1u64)
+    ));
+    require_true(|kb|::known_bits_equal(
+        |kb|::known_bits_transfer(mk_kb_node(|kb|::KB_OP_ZEXT, 1u8, 0u32, 0u32, 0u64, 0u32, 0u8, 8u8), @neg_facts[..], @one_canon[..]),
+        |kb|::KnownBits { known_zeros: 255u64 ^ |kb|::ALL_ONES_U64, known_ones: 0u64 }
+    ));
+
+    // 4. Shift-mask chain preserves live bits and folds zero (`known_bits.rs:284`).
+    let sm_classes: [|kb|::KnownBitsClassInfo; 6] = [
+        mk_kb_class(0u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(1u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(2u32, 1u32, false, 0u64, 0u64, true),
+        mk_kb_class(3u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(4u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(5u32, 1u32, false, 0u64, 0u64, false)
+    ];
+    let sm_nodes: [|kb|::KnownBitsNode; 6] = [
+        mk_kb_node(|kb|::KB_OP_OTHER_GPR, 0u8, 0u32, 0u32, 0u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_SHL_IMM, 1u8, 0u32, 0u32, 0u64, 0u32, 8u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_CONST, 0u8, 0u32, 0u32, 255u64 ^ |kb|::ALL_ONES_U64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_AND, 2u8, 1u32, 2u32, 0u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_AND_MASK, 1u8, 3u32, 0u32, 0u64, 0u32, 0u8, 9u8),
+        mk_kb_node(|kb|::KB_OP_AND_MASK, 1u8, 4u32, 0u32, 0u64, 0u32, 0u8, 8u8)
+    ];
+    let sm_canon: [u32; 6] = [0u32, 1u32, 2u32, 3u32, 4u32, 5u32];
+    |kb|::collect_known_bits(@sm_classes[..], @sm_nodes[..], @sm_canon[..], @mutable bufs.kb_ws);
+    let sm_unions: u64 = bufs.kb_ws.union_count;
+    let sm_equivs: u64 = bufs.kb_ws.equiv_count;
+    require_true(sm_unions <= |kb|::KB_MAX_OUTPUTS && sm_equivs <= |kb|::KB_MAX_OUTPUTS);
+    require_true(has_kb_union_loop(@bufs.kb_ws, 0u64, sm_unions, 3u32, 1u32));
+    require_true(!has_kb_union_for_class_loop(@bufs.kb_ws, 0u64, sm_unions, 4u32));
+    require_true(!has_kb_equiv_for_class_loop(@bufs.kb_ws, 0u64, sm_equivs, 4u32));
+    require_true(has_kb_const_equiv_loop(@bufs.kb_ws, 0u64, sm_equivs, 5u32, 0u64));
+
+    // 5. Disjoint fields admit `Or` for `Add` and `Xor`, while overlapping fields do not (`known_bits.rs:316`).
+    let dj_classes: [|kb|::KnownBitsClassInfo; 6] = [
+        mk_kb_class(0u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(1u32, 1u32, true, 0u64, 255u64, false),
+        mk_kb_class(2u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(3u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(4u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(5u32, 1u32, false, 0u64, 0u64, false)
+    ];
+    let dj_nodes: [|kb|::KnownBitsNode; 6] = [
+        mk_kb_node(|kb|::KB_OP_OTHER_GPR, 0u8, 0u32, 0u32, 0u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_OTHER_GPR, 0u8, 0u32, 0u32, 0u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_SHL_IMM, 1u8, 0u32, 0u32, 0u64, 0u32, 8u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_ADD, 2u8, 2u32, 1u32, 0u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_XOR, 2u8, 2u32, 1u32, 0u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_ADD, 2u8, 0u32, 1u32, 0u64, 0u32, 0u8, 0u8)
+    ];
+    |kb|::collect_known_bits(@dj_classes[..], @dj_nodes[..], @sm_canon[..], @mutable bufs.kb_ws);
+    let dj_equivs: u64 = bufs.kb_ws.equiv_count;
+    require_true(dj_equivs <= |kb|::KB_MAX_OUTPUTS);
+    require_true(has_kb_or_equiv_loop(@bufs.kb_ws, 0u64, dj_equivs, 3u32, 2u32, 1u32));
+    require_true(has_kb_or_equiv_loop(@bufs.kb_ws, 0u64, dj_equivs, 4u32, 2u32, 1u32));
+    require_true(!has_kb_equiv_for_class_loop(@bufs.kb_ws, 0u64, dj_equivs, 5u32));
+
+    // 6. Known one and zero operands eliminate only identities (`known_bits.rs:335`).
+    let id_classes: [|kb|::KnownBitsClassInfo; 7] = [
+        mk_kb_class(0u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(1u32, 1u32, false, 0u64, 0u64, true),
+        mk_kb_class(2u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(3u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(4u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(5u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(6u32, 1u32, false, 0u64, 0u64, false)
+    ];
+    let id_nodes: [|kb|::KnownBitsNode; 7] = [
+        mk_kb_node(|kb|::KB_OP_OTHER_GPR, 0u8, 0u32, 0u32, 0u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_CONST, 0u8, 0u32, 0u32, 1u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_OR, 2u8, 0u32, 1u32, 0u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_OR, 2u8, 2u32, 1u32, 0u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_XOR, 2u8, 2u32, 1u32, 0u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_AND_MASK, 1u8, 4u32, 0u32, 0u64, 0u32, 0u8, 1u8),
+        mk_kb_node(|kb|::KB_OP_XOR, 2u8, 0u32, 5u32, 0u64, 0u32, 0u8, 0u8)
+    ];
+    let id_canon: [u32; 7] = [0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32];
+    |kb|::collect_known_bits(@id_classes[..], @id_nodes[..], @id_canon[..], @mutable bufs.kb_ws);
+    let id_unions: u64 = bufs.kb_ws.union_count;
+    require_true(id_unions <= |kb|::KB_MAX_OUTPUTS);
+    require_true(has_kb_union_loop(@bufs.kb_ws, 0u64, id_unions, 3u32, 2u32));
+    require_true(has_kb_union_loop(@bufs.kb_ws, 0u64, id_unions, 6u32, 0u32));
+    require_true(!has_kb_union_for_class_loop(@bufs.kb_ws, 0u64, id_unions, 4u32));
+
+    // 7. Complementary proofs from equivalent nodes reach parents; vector class skipped (`known_bits.rs:436`).
+    //    Also place parent classes before child classes to test topological ordering!
+    //    c0 = Shru(c2, 8) -> const 0; c1 = AndMask(c2, 1) -> const 1;
+    //    c2 = { AndMask(c4, 8), Or(c3, c5) }; c3 = And(c4, c6); c4 = OtherGpr; c5 = Const(1); c6 = Const(254); c7 = VecZero
+    let cp_classes: [|kb|::KnownBitsClassInfo; 8] = [
+        mk_kb_class(0u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(1u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(2u32, 2u32, false, 0u64, 0u64, false),
+        mk_kb_class(4u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(5u32, 1u32, false, 0u64, 0u64, false),
+        mk_kb_class(6u32, 1u32, false, 0u64, 0u64, true),
+        mk_kb_class(7u32, 1u32, false, 0u64, 0u64, true),
+        mk_kb_class(8u32, 1u32, false, 0u64, 0u64, false)
+    ];
+    let cp_nodes: [|kb|::KnownBitsNode; 9] = [
+        mk_kb_node(|kb|::KB_OP_SHR_U_IMM, 1u8, 2u32, 0u32, 0u64, 0u32, 8u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_AND_MASK, 1u8, 2u32, 0u32, 0u64, 0u32, 0u8, 1u8),
+        mk_kb_node(|kb|::KB_OP_AND_MASK, 1u8, 4u32, 0u32, 0u64, 0u32, 0u8, 8u8),
+        mk_kb_node(|kb|::KB_OP_OR, 2u8, 3u32, 5u32, 0u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_AND, 2u8, 4u32, 6u32, 0u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_OTHER_GPR, 0u8, 0u32, 0u32, 0u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_CONST, 0u8, 0u32, 0u32, 1u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_CONST, 0u8, 0u32, 0u32, 254u64, 0u32, 0u8, 0u8),
+        mk_kb_node(|kb|::KB_OP_VECTOR, 0u8, 0u32, 0u32, 0u64, 0u32, 0u8, 0u8)
+    ];
+    let cp_canon: [u32; 8] = [0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32];
+    |kb|::collect_known_bits(@cp_classes[..], @cp_nodes[..], @cp_canon[..], @mutable bufs.kb_ws);
+    let cp_equivs: u64 = bufs.kb_ws.equiv_count;
+    require_true(cp_equivs <= |kb|::KB_MAX_OUTPUTS);
+    require_true(has_kb_const_equiv_loop(@bufs.kb_ws, 0u64, cp_equivs, 0u32, 0u64));
+    require_true(has_kb_const_equiv_loop(@bufs.kb_ws, 0u64, cp_equivs, 1u32, 1u64));
+    require_true(!has_kb_equiv_for_class_loop(@bufs.kb_ws, 0u64, cp_equivs, 7u32));
+
+    // 8. EntryRanges incoming & normalized (`entry_ranges.rs`).
+    let param_ranges: [|kb|::EntryParameterRange; 2] = [
+        |kb|::EntryParameterRange { source_value: 10u32, min_value: -10i64, max_value: 40i64 },
+        |kb|::EntryParameterRange { source_value: 11u32, min_value: 0i64, max_value: 200i64 }
+    ];
+    let reg_i16_param: |kb|::EntryVirtualRegister = |kb|::EntryVirtualRegister {
+        register_id: 1u32,
+        origin_kind: |kb|::ENTRY_ORIGIN_PARAMETER,
+        origin_instruction: 0u32,
+        origin_source_value: 10u32,
+        scalar_kind: |kb|::ENTRY_SCALAR_INTEGER,
+        integer_signed: true,
+        integer_bits: 16u16,
+        register_class: 0u8
+    };
+    let reg_u64_param: |kb|::EntryVirtualRegister = |kb|::EntryVirtualRegister {
+        register_id: 2u32,
+        origin_kind: |kb|::ENTRY_ORIGIN_PARAMETER,
+        origin_instruction: 0u32,
+        origin_source_value: 11u32,
+        scalar_kind: |kb|::ENTRY_SCALAR_INTEGER,
+        integer_signed: false,
+        integer_bits: 64u16,
+        register_class: 0u8
+    };
+    let reg_i16_ext: |kb|::EntryVirtualRegister = |kb|::EntryVirtualRegister {
+        register_id: 3u32,
+        origin_kind: |kb|::ENTRY_ORIGIN_INSTRUCTION_RESULT,
+        origin_instruction: 100u32,
+        origin_source_value: 10u32,
+        scalar_kind: |kb|::ENTRY_SCALAR_INTEGER,
+        integer_signed: true,
+        integer_bits: 16u16,
+        register_class: 0u8
+    };
+    let reg_i16_copy: |kb|::EntryVirtualRegister = |kb|::EntryVirtualRegister {
+        register_id: 4u32,
+        origin_kind: |kb|::ENTRY_ORIGIN_INSTRUCTION_RESULT,
+        origin_instruction: 101u32,
+        origin_source_value: 10u32,
+        scalar_kind: |kb|::ENTRY_SCALAR_INTEGER,
+        integer_signed: true,
+        integer_bits: 16u16,
+        register_class: 0u8
+    };
+    let reg_i16_word_ext: |kb|::EntryVirtualRegister = |kb|::EntryVirtualRegister {
+        register_id: 5u32,
+        origin_kind: |kb|::ENTRY_ORIGIN_INSTRUCTION_RESULT,
+        origin_instruction: 102u32,
+        origin_source_value: 10u32,
+        scalar_kind: |kb|::ENTRY_SCALAR_INTEGER,
+        integer_signed: true,
+        integer_bits: 16u16,
+        register_class: 0u8
+    };
+
+    // Direct entry (normalize = false): narrow parameter range IS available immediately.
+    let direct_cfg: |kb|::EntryRangeConfig = |kb|::EntryRangeConfig { normalize: false };
+    let direct_i16: |kb|::EntryRangeLookup = |kb|::entry_ranges_incoming(direct_cfg, reg_i16_param, @param_ranges[..]);
+    require_true(direct_i16.found && direct_i16.min_value == -10i64 && direct_i16.max_value == 40i64);
+
+    // External entry (normalize = true): narrow parameter range is withheld, 64-bit passes through.
+    let ext_cfg: |kb|::EntryRangeConfig = |kb|::EntryRangeConfig { normalize: true };
+    require_true(!|kb|::entry_ranges_incoming(ext_cfg, reg_i16_param, @param_ranges[..]).found);
+    let ext_u64: |kb|::EntryRangeLookup = |kb|::entry_ranges_incoming(ext_cfg, reg_u64_param, @param_ranges[..]);
+    require_true(ext_u64.found && ext_u64.min_value == 0i64 && ext_u64.max_value == 200i64);
+
+    // Normalized entry bindings: SignExtendI16 and matching ExtendIntegerWord bind, plain copy / wrong sign do not.
+    let entry_vregs: [|kb|::EntryVirtualRegister; 5] = [
+        reg_i16_param,
+        reg_u64_param,
+        reg_i16_ext,
+        reg_i16_copy,
+        reg_i16_word_ext
+    ];
+    let entry_insts: [|kb|::EntryInstruction; 4] = [
+        // 100: SignExtendI16(r1 -> r3) -> binds!
+        |kb|::EntryInstruction {
+            instruction_id: 100u32,
+            kind: |kb|::ENTRY_INST_SIGN_EXTEND_I16,
+            ext_signed: false,
+            ext_bits: 0u8,
+            operand_count: 2u8,
+            read_register: 1u32,
+            read_reads: true,
+            read_writes: false,
+            write_register: 3u32,
+            write_reads: false,
+            write_writes: true
+        },
+        // 101: Other/Copy(r1 -> r4) -> rejected!
+        |kb|::EntryInstruction {
+            instruction_id: 101u32,
+            kind: |kb|::ENTRY_INST_OTHER,
+            ext_signed: false,
+            ext_bits: 0u8,
+            operand_count: 2u8,
+            read_register: 1u32,
+            read_reads: true,
+            read_writes: false,
+            write_register: 4u32,
+            write_reads: false,
+            write_writes: true
+        },
+        // 102: ExtendIntegerWord(signed, 16)(r1 -> r5) -> binds!
+        |kb|::EntryInstruction {
+            instruction_id: 102u32,
+            kind: |kb|::ENTRY_INST_EXTEND_INTEGER_WORD,
+            ext_signed: true,
+            ext_bits: 16u8,
+            operand_count: 2u8,
+            read_register: 1u32,
+            read_reads: true,
+            read_writes: false,
+            write_register: 5u32,
+            write_reads: false,
+            write_writes: true
+        },
+        // 102 wrong sign: ZeroExtendU16(r1 -> r3) -> rejected!
+        |kb|::EntryInstruction {
+            instruction_id: 100u32,
+            kind: |kb|::ENTRY_INST_ZERO_EXTEND_U16,
+            ext_signed: false,
+            ext_bits: 0u8,
+            operand_count: 2u8,
+            read_register: 1u32,
+            read_reads: true,
+            read_writes: false,
+            write_register: 3u32,
+            write_reads: false,
+            write_writes: true
+        }
+    ];
+    mutable bindings: [|kb|::NormalizedEntryBinding; 4];
+    let bound_count: u64 = |kb|::entry_ranges_normalized(ext_cfg, @entry_insts[..], @entry_vregs[..], @param_ranges[..], @mutable bindings[..]);
+    require_true(bound_count == 2u64);
+    require_true(bindings[0u64].source_register == 1u32 && bindings[0u64].destination_register == 3u32 && bindings[0u64].min_value == -10i64 && bindings[0u64].max_value == 40i64);
+    require_true(bindings[1u64].source_register == 1u32 && bindings[1u64].destination_register == 5u32 && bindings[1u64].min_value == -10i64 && bindings[1u64].max_value == 40i64);
+    require_true(|kb|::entry_ranges_normalized(direct_cfg, @entry_insts[..], @entry_vregs[..], @param_ranges[..], @mutable bindings[..]) == 0u64);
 }

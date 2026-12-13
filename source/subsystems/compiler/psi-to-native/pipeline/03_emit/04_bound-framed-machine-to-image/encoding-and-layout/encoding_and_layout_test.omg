@@ -348,6 +348,24 @@ public machine test_jump_threading_chains_and_cycles()
     require_true(insts[1u64].target_block == 40u64 && insts[1u64].target_offset == 20u64 && insts[1u64].displacement == 5i64);
     // B10 already targeted B40; B30 is a cycle -> stays B30. Total commits = 2.
     require_true(insts[4u64].target_block == 30u64 && res.usage.commits == 2u64 && res.usage.rule_evaluations == 4u64);
+
+    // Duplicate block IDs must fail with THREAD_DUPLICATE_BLOCK instead of continuing with corrupt indices.
+    let dup_blocks: [|jt|::ThreadBlock; 2] = [
+        |jt|::ThreadBlock {
+            block_id: 10u64,
+            offset: 0u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |jt|::ThreadBlock {
+            block_id: 10u64,
+            offset: 5u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        }
+    ];
+    let dup_res: |jt|::ThreadOutcome = |jt|::thread_function_jumps(@dup_blocks[..], 2u64, @mutable insts[..], 2u64, @mutable indices[..], budget);
+    require_true(dup_res.status == |jt|::THREAD_DUPLICATE_BLOCK);
 }
 
 public machine test_branch_patching_widening_and_order()
@@ -509,13 +527,26 @@ public machine test_text_placement_dense_calls_trampolines_and_fields()
     require_true(r_a64.status == |tplace|::TP_OK && r_a64.total_bytes == 36u64 && r_a64.section_alignment == 4u64);
     require_true(out_offs[0u64] == 0u64 && out_offs[1u64] == 16u64 && out_offs[2u64] == 28u64 && by_id[2u64] == 16u64 && by_id[1u64] == 28u64);
 
+    // x86-64 uses 16-byte section alignment and pads each function span up to 16 bytes.
+    require_true(|tplace|::text_section_alignment(|tp|::ARCH_X86_64) == 16u64);
+    let x64_sizes: [u64; 3] = [5u64, 16u64, 1u64];
+    let r_x64: |tplace|::PlaceOffsetsResult = |tplace|::place_function_offsets_dense(
+        |tp|::ARCH_X86_64,
+        @ids[..],
+        @x64_sizes[..],
+        @mutable out_offs[..],
+        @mutable by_id[..]
+    );
+    require_true(r_x64.status == |tplace|::TP_OK && r_x64.total_bytes == 48u64 && r_x64.section_alignment == 16u64);
+    require_true(out_offs[0u64] == 0u64 && out_offs[1u64] == 16u64 && out_offs[2u64] == 32u64 && by_id[2u64] == 16u64 && by_id[1u64] == 32u64);
+
     // Unaligned AArch64 span rejects; duplicate machine ID rejects.
     let bad_sizes: [u64; 3] = [16u64, 10u64, 8u64];
     require_true(|tplace|::place_function_offsets_dense(|tp|::ARCH_AARCH64, @ids[..], @bad_sizes[..], @mutable out_offs[..], @mutable by_id[..]).status == |tplace|::TP_ERR_MISALIGNED);
     let dup_ids: [u32; 3] = [0u32, 2u32, 2u32];
     require_true(|tplace|::place_function_offsets_dense(|tp|::ARCH_X86_64, @dup_ids[..], @sizes[..], @mutable out_offs[..], @mutable by_id[..]).status == |tplace|::TP_ERR_DUPLICATE_FUNCTION);
 
-    // 2. Acyclic multi-hop trampoline chain vs cycle detection.
+    // 2. Acyclic multi-hop trampoline chain vs pure & rho-shaped cycle detection.
     let tramps: [|tplace|::TrampolinePair; 3] = [
         |tplace|::TrampolinePair { from_machine: 1u32, to_machine: 2u32 },
         |tplace|::TrampolinePair { from_machine: 2u32, to_machine: 5u32 },
@@ -528,6 +559,12 @@ public machine test_text_placement_dense_calls_trampolines_and_fields()
         |tplace|::TrampolinePair { from_machine: 2u32, to_machine: 1u32 }
     ];
     require_true(|tplace|::resolve_trampoline_chain(@cyc[..], 1u32) == 1u32);
+    let rho: [|tplace|::TrampolinePair; 3] = [
+        |tplace|::TrampolinePair { from_machine: 1u32, to_machine: 2u32 },
+        |tplace|::TrampolinePair { from_machine: 2u32, to_machine: 3u32 },
+        |tplace|::TrampolinePair { from_machine: 3u32, to_machine: 2u32 }
+    ];
+    require_true(|tplace|::resolve_trampoline_chain(@rho[..], 1u32) == 1u32);
 
     // 3. Patch internal calls on x86-64 (CALL rel32 forward + backward) and AArch64 (BL imm26 forward + backward).
     mutable x64_buf: [u8; 8] = [0x90u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xc3u8, 0u8];
@@ -873,6 +910,94 @@ public machine test_spill_reload_matchers_escape_and_cfg_dataflow()
         @mutable rewrites[..]
     );
     require_true(df_esc.ok && df_esc.deleted_count == 0u64 && df_esc.forwarded_count == 1u64);
+
+    // 4b. Worklist ring-buffer wrap-around (3-block loop B0 -> B1 -> B2 -> B1 with exact 3-slot queue):
+    //     B0 spills rax to [rsp+16]; B1 reloads rax from [rsp+16]; B2 clobbers rax and loops back to B1.
+    //     Total queue pushes = 4 (> queue length 3), so only a wrapping ring buffer converges cleanly and
+    //     preserves B1's reload instead of deleting it on an unconverged optimistic state.
+    let loop_blocks: [|sr|::SpillBlockSpec; 3] = [
+        |sr|::SpillBlockSpec {
+            row_start: 0u64,
+            row_len: 1u64,
+            succ_start: 0u64,
+            succ_len: 1u64
+        },
+        |sr|::SpillBlockSpec {
+            row_start: 1u64,
+            row_len: 1u64,
+            succ_start: 1u64,
+            succ_len: 1u64
+        },
+        |sr|::SpillBlockSpec {
+            row_start: 2u64,
+            row_len: 1u64,
+            succ_start: 2u64,
+            succ_len: 1u64
+        }
+    ];
+    let loop_succs: [u64; 3] = [1u64, 2u64, 1u64];
+    let loop_rows: [|sr|::SpillRowSpec; 3] = [
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_STORE_SP,
+            rewritable: false,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_LOAD_SP,
+            rewritable: true,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_WRITE_GPRS,
+            rewritable: false,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 0i32,
+            slot_size: 0u8,
+            written_mask: 1u32 // clobbers rax
+        }
+    ];
+    mutable loop_wq: [u64; 3];
+    mutable loop_rewrites: [|sr|::SpillRewriteOut; 3];
+    let df_loop: |sr|::SpillDataflowResult = |sr|::run_spill_reload_dataflow(
+        |tp|::ARCH_X86_64,
+        @loop_blocks[..],
+        @loop_rows[..],
+        @loop_succs[..],
+        no_esc,
+        @no_ranges[..],
+        @mutable in_init[..],
+        @mutable in_states[..],
+        @mutable loop_wq[..],
+        @mutable inq[..],
+        @mutable loop_rewrites[..]
+    );
+    require_true(df_loop.ok && !df_loop.changed && df_loop.deleted_count == 0u64 && loop_rewrites[1u64].kind == |sr|::REWRITE_NONE);
+
+    // 4c. Negative twin: under-sized 1-slot worklist on 4-block diamond fails closed instead of dropping updates.
+    mutable tiny_wq: [u64; 1];
+    let df_tiny: |sr|::SpillDataflowResult = |sr|::run_spill_reload_dataflow(
+        |tp|::ARCH_X86_64,
+        @blocks[..],
+        @rows[..],
+        @succs[..],
+        no_esc,
+        @no_ranges[..],
+        @mutable in_init[..],
+        @mutable in_states[..],
+        @mutable tiny_wq[..],
+        @mutable inq[..],
+        @mutable rewrites[..]
+    );
+    require_true(!df_tiny.ok);
 
     // 5. Canonicalized non-escaping ranges + O(log R) dominance lookup (1:1 with Rust spill_reload.rs):
     //    Ranges [16, 24), [0, 8), [2, 6) (dominated by [0, 8)), [8, 16) (adjacent to [0, 8), NOT merged).

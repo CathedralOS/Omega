@@ -1150,6 +1150,23 @@ machine index_local_bindings(
     reject("machine f() { let x [erased,] = 2; }", |tables|::CHK_MISSING_LOCAL_TYPE, 30, 1, tokens, program);
     reject("machine f() { transition ok { true -> { mutable y = 3; }, _ -> {} } }", |tables|::CHK_MISSING_LOCAL_TYPE, 50, 1, tokens, program);
     reject("machine f() { machine inner() { let x = 1; } }", |tables|::CHK_MISSING_LOCAL_TYPE, 38, 1, tokens, program);
+    reject("machine f() { let x::T = y; }", |tables|::CHK_MISSING_LOCAL_TYPE, 19, 2, tokens, program);
+    reject("machine f() { let X::Y::Z = v; }", |tables|::CHK_MISSING_LOCAL_TYPE, 19, 2, tokens, program);
+    reject("machine f() { let x:: = y; }", |tables|::CHK_MISSING_LOCAL_TYPE, 19, 2, tokens, program);
+    reject("machine f() { let x::T: U = y; }", |tables|::CHK_MISSING_LOCAL_TYPE, 19, 2, tokens, program);
+    reject("machine f() { let x::<T> {a} = y; }", |tables|::CHK_MISSING_LOCAL_TYPE, 19, 2, tokens, program);
+    reject("machine f() { let mutable::Kind = y; }", |tables|::CHK_MISSING_LOCAL_TYPE, 25, 2, tokens, program);
+    reject("machine f() { mutable x::T = y; }", |tables|::CHK_MISSING_LOCAL_TYPE, 23, 2, tokens, program);
+    reject("machine f() { mutable Foo { x } = a; }", |tables|::CHK_MISSING_LOCAL_TYPE, 26, 1, tokens, program);
+    reject("machine f() { mutable Foo::Bar { x } = a; }", |tables|::CHK_MISSING_LOCAL_TYPE, 25, 2, tokens, program);
+    reject("machine f() { let x [erased,]::T = y; }", |tables|::CHK_MISSING_LOCAL_TYPE, 29, 2, tokens, program);
+    reject("machine f() { let Foo::Bar /* across */ ::Baz = v; }", |tables|::CHK_MISSING_LOCAL_TYPE, 21, 2, tokens, program);
+    reject("machine f() { let x::T }", |tables|::CHK_MISSING_LOCAL_TYPE, 19, 2, tokens, program);
+    require_true(|index|::scan_file("machine f() { let Foo::Bar::Baz<T> { field } = v; }", tokens, program));
+    require_true(|index|::scan_file("machine f() { let Foo::Bar::Baz { field } = v; }", tokens, program));
+    require_true(|index|::scan_file("machine f() { let mutable::Kind {value} = y; }", tokens, program));
+    require_true(|index|::scan_file("machine f() { let X::T /* t */ { a } = v; }", tokens, program));
+    require_true(|index|::scan_file("machine f() { mutable y [erased]: Nat = 1; }", tokens, program));
     require_true(|index|::scan_file("machine f() { let mutable: u32 = 2; mutable mutable: u8; }", tokens, program));
     require_true(|index|::scan_file("machine f() { let slot: @mutable Place = p; slot.let = x; }", tokens, program));
     require_true(|index|::scan_file("machine f() { let x [erased,]: Nat = 2; }", tokens, program));
@@ -1194,6 +1211,18 @@ machine index_missing_operands(
     reject("machine f() { g(1 >>%); }", 21, tokens, program);
     reject("machine f() { x = }", 18, tokens, program);
     reject("machine f() { match a { true -> , _ -> 1 } }", 32, tokens, program);
+    reject("machine f() { [1,2,] }", 19, tokens, program);
+    reject("machine f() { g([1,2,]); }", 21, tokens, program);
+    reject("machine f() { g([[1,], [2]]); }", 20, tokens, program);
+    reject("machine f() { g([[1], [2],]); }", 26, tokens, program);
+    reject("machine f() { [1, /* trailing */ ] }", 33, tokens, program);
+    reject("machine f() { let x: [u8;2] = [1, 2,]; }", 36, tokens, program);
+    reject("machine f() { T { value: [1, 2,] } }", 31, tokens, program);
+    reject("machine f() { match x { true -> [1,], _ -> [2] } }", 35, tokens, program);
+    reject("machine f() { g([g(1,), g(2,),]); }", 30, tokens, program);
+    require_true(|index|::scan_file("machine f() { g([], [1],); }", tokens, program));
+    require_true(|index|::scan_file("machine f() { g([1,2], [3,4]); }", tokens, program));
+    require_true(|index|::scan_file("machine f() { g([g(1,), g(2,)]); }", tokens, program));
     require_true(|index|::scan_file("machine f() { g(); g(1, /* trailing */ ); g(1 +% 2); }", tokens, program));
     require_true(|index|::scan_file("machine f() { let x: Box<Box<u8>>; g::<Box<u8>,u16>(); }", tokens, program));
     require_true(|index|::scan_file("machine f() { let x: @[u8] = @s[..]; g(1, _); }", tokens, program));
@@ -1269,6 +1298,13 @@ machine index_delimiters_between_windows(
     require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_MISSING_LOCAL_TYPE && program.err_pos == 4112
         && program.err_len == 1);
     write(@mutable source[4102..4106], "g();", 0);
+
+    // Each tail leaves its comma or first path separator at token 4095.
+    write(@mutable source[4106..4119], "[1,]        }", 0);
+    require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_EXPECTED_EXPRESSION && program.err_pos == 4109);
+    write(@mutable source[4106..4119], "let x::T =1;}", 0);
+    require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_MISSING_LOCAL_TYPE && program.err_pos == 4111
+        && program.err_len == 2);
 
     // The chunked path must reject an incomplete code point even in a
     // comment after the last declaration.
@@ -1864,6 +1900,36 @@ machine index_stream_signature_name_visibility(
     terminates?
 {
     require_true(stream_signature_name_visibility(ts, prog));
+}
+
+machine index_stream_record_field_owners(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    // Both batches reuse the same names and declaration slots.
+    let source: @[u8] = "a.omgb.omgpublic data Member [copy] { id:u64; } public data Store { items:[Member;4]; current:Member; }";
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    let first: u32 = |arena|::fnv1a_span32(source, 0, 5);
+    let second: u32 = |arena|::fnv1a_span32(source, 5, 5);
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(source, |arena|::PKG_ROOT, 0, 0, 5, 10, 93, ts, prog));
+    require_true(|index|::resolve_batch_layouts(source, prog));
+    |arena|::stream_decl_record_batch(source, prog, |arena|::PKG_ROOT, first, true, @mutable declarations);
+    require_true(declarations.field_count == 3 && declarations.fields[0].record_target == 0);
+    require_true(declarations.fields[1].record_target == first as u64 && declarations.fields[2].record_target == first as u64);
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg(source, |arena|::PKG_ROOT, 0, 5, 5, 10, 93, ts, prog));
+    require_true(|index|::resolve_batch_layouts(source, prog));
+    |arena|::stream_decl_record_batch(source, prog, |arena|::PKG_ROOT, second, true, @mutable declarations);
+    |arena|::stream_decl_refresh_data(source, prog, |arena|::PKG_ROOT, second, prog.decl_count, @mutable declarations);
+    require_true(declarations.field_count == 6 && declarations.fields[1].elem_name_hash == declarations.fields[4].elem_name_hash);
+    require_true(declarations.fields[1].record_target == first as u64 && declarations.fields[2].record_target == first as u64);
+    require_true(declarations.fields[4].record_target == second as u64 && declarations.fields[5].record_target == second as u64);
 }
 
 machine index_stream_array_constant_spans(

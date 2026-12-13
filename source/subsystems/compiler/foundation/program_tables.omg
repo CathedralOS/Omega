@@ -2373,6 +2373,7 @@ public data StreamDeclSummary [copy] {
 public data StreamFieldSummary [copy] {
     name_hash: u64; // 64-bit FNV-1a of field name.
     elem_name_hash: u64; // For TY_ARRAY of data or TY_DATA field: FNV-1a of data type name (0 for scalar).
+    record_target: u64; // Resolved record's package and file hash, as for a streamed return type.
     byte_offset: u32; // Field byte offset inside owning data record.
     array_len: u32; // For TY_ARRAY: element count N (0 if not array).
     elem_stride: u32; // For TY_ARRAY: element byte size; for TY_DATA: record byte size.
