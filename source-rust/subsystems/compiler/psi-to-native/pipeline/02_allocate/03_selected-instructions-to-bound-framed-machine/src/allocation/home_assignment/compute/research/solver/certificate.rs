@@ -1,5 +1,144 @@
 //! Certified upper bounds from validated homes. Lower bounds do not read those homes.
+use std::collections::VecDeque;
+
 use super::{Cost, MAX_TRIALS, Problem, View, interferes, overlap};
+
+const CONSTRAINT_INTERFERES: u8 = 0;
+const CONSTRAINT_EARLY_SOURCE_WRITES: u8 = 1;
+const CONSTRAINT_EARLY_TARGET_WRITES: u8 = 2;
+
+/// Flat directed CSR of interference and early-clobber constraints built once
+/// per `certify` call so singleton propagation visits only neighbors of fixed
+/// variables instead of rescanning every edge on every fixpoint round.
+struct PropagationGraph {
+    self_interference: Vec<usize>,
+    self_early: Vec<usize>,
+    offsets: Vec<usize>,
+    edges: Vec<(usize, u8)>,
+}
+
+impl PropagationGraph {
+    fn new(problem: &Problem, count: usize) -> Self {
+        let mut self_interference = Vec::new();
+        let mut self_early = Vec::new();
+        let mut counts = vec![0usize; count];
+        for &(left, right) in &problem.interference {
+            if left == right {
+                self_interference.push(left);
+            } else {
+                counts[left] += 1;
+                counts[right] += 1;
+            }
+        }
+        for &(left, right) in &problem.early {
+            if left == right {
+                self_early.push(left);
+            } else {
+                counts[left] += 1;
+                counts[right] += 1;
+            }
+        }
+        let mut offsets = Vec::with_capacity(count + 1);
+        let mut cursors = Vec::with_capacity(count);
+        let mut running = 0usize;
+        offsets.push(0);
+        for &degree in &counts {
+            cursors.push(running);
+            running += degree;
+            offsets.push(running);
+        }
+        let mut edges = vec![(0usize, 0u8); running];
+        for &(left, right) in &problem.interference {
+            if left != right {
+                let left_pos = cursors[left];
+                edges[left_pos] = (right, CONSTRAINT_INTERFERES);
+                cursors[left] = left_pos + 1;
+                let right_pos = cursors[right];
+                edges[right_pos] = (left, CONSTRAINT_INTERFERES);
+                cursors[right] = right_pos + 1;
+            }
+        }
+        for &(left, right) in &problem.early {
+            if left != right {
+                let left_pos = cursors[left];
+                edges[left_pos] = (right, CONSTRAINT_EARLY_SOURCE_WRITES);
+                cursors[left] = left_pos + 1;
+                let right_pos = cursors[right];
+                edges[right_pos] = (left, CONSTRAINT_EARLY_TARGET_WRITES);
+                cursors[right] = right_pos + 1;
+            }
+        }
+        Self {
+            self_interference,
+            self_early,
+            offsets,
+            edges,
+        }
+    }
+
+    fn prune_self_loops(&self, problem: &Problem, lists: &mut Lists) -> bool {
+        if let Some(&vertex) = self.self_interference.first() {
+            lists[vertex].clear();
+            return false;
+        }
+        for &vertex in &self.self_early {
+            lists[vertex].retain(|&candidate| {
+                let view = &problem.views[candidate];
+                !overlap(&view.read, &view.write)
+            });
+            if lists[vertex].is_empty() {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn propagate(
+        &self,
+        problem: &Problem,
+        lists: &mut Lists,
+        queue: &mut VecDeque<usize>,
+        processed: &mut [bool],
+    ) -> bool {
+        processed.fill(false);
+        queue.clear();
+        for (vertex, choices) in lists.iter().enumerate() {
+            if choices.is_empty() {
+                return false;
+            }
+            if choices.len() == 1 {
+                processed[vertex] = true;
+                queue.push_back(vertex);
+            }
+        }
+        while let Some(source) = queue.pop_front() {
+            if lists[source].is_empty() {
+                return false;
+            }
+            let fixed = &problem.views[lists[source][0]];
+            for &(target, constraint_kind) in
+                &self.edges[self.offsets[source]..self.offsets[source + 1]]
+            {
+                lists[target].retain(|&candidate| {
+                    let other = &problem.views[candidate];
+                    match constraint_kind {
+                        CONSTRAINT_INTERFERES => !interferes(fixed, other),
+                        CONSTRAINT_EARLY_SOURCE_WRITES => !overlap(&fixed.write, &other.read),
+                        _ => !overlap(&other.write, &fixed.read),
+                    }
+                });
+                if lists[target].is_empty() {
+                    return false;
+                }
+                if lists[target].len() == 1 && !processed[target] {
+                    processed[target] = true;
+                    queue.push_back(target);
+                }
+            }
+        }
+        true
+    }
+}
 
 pub(super) struct Answer {
     pub status: &'static str,
@@ -11,6 +150,9 @@ pub(super) struct Answer {
 
 struct Search<'problem> {
     problem: &'problem Problem,
+    propagation: PropagationGraph,
+    prop_queue: VecDeque<usize>,
+    prop_processed: Vec<bool>,
     neighbors: Vec<Vec<usize>>,
     cliques: Vec<Vec<usize>>,
     incidence: Vec<Vec<usize>>,
@@ -22,52 +164,6 @@ struct Search<'problem> {
 
 type Lists = Vec<Vec<usize>>;
 
-fn propagate(problem: &Problem, lists: &mut Lists) -> bool {
-    loop {
-        let mut changed = false;
-        for (edges, early) in [(&problem.interference, false), (&problem.early, true)] {
-            for &(left, right) in edges {
-                if left == right {
-                    let before = lists[left].len();
-                    lists[left].retain(|&candidate| {
-                        let view = &problem.views[candidate];
-                        early && !overlap(&view.read, &view.write)
-                    });
-                    if lists[left].is_empty() {
-                        return false;
-                    }
-                    changed |= before != lists[left].len();
-                    continue;
-                }
-                for (source, target) in [(left, right), (right, left)] {
-                    if lists[source].len() != 1 {
-                        continue;
-                    }
-                    let fixed = &problem.views[lists[source][0]];
-                    let before = lists[target].len();
-                    lists[target].retain(|&candidate| {
-                        let other = &problem.views[candidate];
-                        if !early {
-                            !interferes(fixed, other)
-                        } else if source == left {
-                            !overlap(&fixed.write, &other.read)
-                        } else {
-                            !overlap(&other.write, &fixed.read)
-                        }
-                    });
-                    if lists[target].is_empty() {
-                        return false;
-                    }
-                    changed |= before != lists[target].len();
-                }
-            }
-        }
-        if !changed {
-            return true;
-        }
-    }
-}
-
 // Greedy clique generation only affects tightness. Every member must be
 // adjacent to every preceding member, even on nonchordal input.
 fn cliques(neighbors: &[Vec<usize>]) -> Vec<Vec<usize>> {
@@ -77,7 +173,10 @@ fn cliques(neighbors: &[Vec<usize>]) -> Vec<Vec<usize>> {
         let mut candidates = adjacent.clone();
         candidates.sort_by_key(|&peer| std::cmp::Reverse(neighbors[peer].len()));
         for peer in candidates {
-            if clique.iter().all(|member| neighbors[peer].contains(member)) {
+            if clique
+                .iter()
+                .all(|member| neighbors[peer].binary_search(member).is_ok())
+            {
                 clique.push(peer);
             }
         }
@@ -369,7 +468,12 @@ fn symmetry(problem: &Problem) -> Vec<Vec<bool>> {
 impl Search<'_> {
     fn visit(&mut self, mut lists: Lists) -> bool {
         let (bound, penalties) = loop {
-            if !propagate(self.problem, &mut lists) {
+            if !self.propagation.propagate(
+                self.problem,
+                &mut lists,
+                &mut self.prop_queue,
+                &mut self.prop_processed,
+            ) {
                 return true;
             }
             let (saved, forced) = saved_bound(self.problem, &lists, &self.cliques);
@@ -504,8 +608,14 @@ pub(super) fn certify(problem: &Problem, homes: &[usize]) -> Answer {
     {
         return empty("unsupported");
     }
+    let propagation = PropagationGraph::new(problem, count);
+    let mut prop_queue = VecDeque::with_capacity(count);
+    let mut prop_processed = vec![false; count];
     let mut lists = problem.domains.clone();
-    assert!(propagate(problem, &mut lists));
+    assert!(
+        propagation.prune_self_loops(problem, &mut lists)
+            && propagation.propagate(problem, &mut lists, &mut prop_queue, &mut prop_processed)
+    );
     let mut neighbors = vec![Vec::new(); count];
     let mut incidence = vec![Vec::new(); count];
     for &(left, right) in &problem.interference {
@@ -536,6 +646,9 @@ pub(super) fn certify(problem: &Problem, homes: &[usize]) -> Answer {
     restrict_palette(problem, &mut lists, &symmetry, best.0);
     let mut search = Search {
         problem,
+        propagation,
+        prop_queue,
+        prop_processed,
         neighbors,
         cliques,
         incidence,

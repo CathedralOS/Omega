@@ -17,8 +17,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -547,4 +546,126 @@ public machine test_physical_requirement_validation_and_two_address_narrow_mask(
         @empty_assigned[..]
     );
     require_ok(total == 3u64 && chosen == 4u64 && chosen_inactive == 14u64);
+}
+
+public machine test_singleton_domain_csr_propagation_worklist()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // 3 views on 3 disjoint physical units:
+    //   view 0: read=1, write=1
+    //   view 1: read=2, write=2
+    //   view 2: read=4, write=4
+    let views: [|pc|::ViewUnitMasks; 3] = [
+        |pc|::ViewUnitMasks { read_units: 1u64, write_units: 1u64 },
+        |pc|::ViewUnitMasks { read_units: 2u64, write_units: 2u64 },
+        |pc|::ViewUnitMasks { read_units: 4u64, write_units: 4u64 }
+    ];
+    mutable any_conflict: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable conflict_masks_flat: [u64; 24] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    |pc|::precompute_physical_conflict_tables(@views[..], @mutable any_conflict[..], @mutable conflict_masks_flat[..]);
+
+    // 1. Cascading chain over 4 domains:
+    //    domain 0 (fixed {0}) --interferes--> domain 1 ({0, 1}) => forced {1}
+    //    domain 1 --left_defines--> domain 2 ({1, 2})           => forced {2}
+    //    domain 2 --interferes--> domain 3 ({0, 2})             => forced {0}
+    let chain_edges: [|pc|::ConflictEdgeDesc; 3] = [
+        |pc|::ConflictEdgeDesc {
+            left_domain: 0u32,
+            right_domain: 1u32,
+            pair: |pc|::DomainPair { interferes: true, left_defines: false, right_defines: false }
+        },
+        |pc|::ConflictEdgeDesc {
+            left_domain: 1u32,
+            right_domain: 2u32,
+            pair: |pc|::DomainPair { interferes: false, left_defines: true, right_defines: false }
+        },
+        |pc|::ConflictEdgeDesc {
+            left_domain: 2u32,
+            right_domain: 3u32,
+            pair: |pc|::DomainPair { interferes: true, left_defines: false, right_defines: false }
+        }
+    ];
+    mutable offsets: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable row_ends: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable neighbors: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    |pc|::build_domain_conflict_csr(4u64, @chain_edges[..], @mutable offsets[..], @mutable row_ends[..], @mutable neighbors[..]);
+
+    mutable masks: [u64; 4] = [1u64, 3u64, 6u64, 5u64];
+    mutable queue: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable processed: [bool; 4] = [false, false, false, false];
+    let sat_ok: bool = |pc|::propagate_singleton_domains_csr_worklist(
+        4u64,
+        @offsets[..],
+        @row_ends[..],
+        @neighbors[..],
+        @conflict_masks_flat[..],
+        @mutable masks[..],
+        @mutable queue[..],
+        @mutable processed[..]
+    );
+    require_ok(sat_ok && masks[0u64] == 1u64 && masks[1u64] == 2u64 && masks[2u64] == 4u64 && masks[3u64] == 1u64);
+
+    // 2. Unsatisfiable triangle: domains 0, 1, 2 mutually interfere with only views {0, 1} and domain 0 fixed to {0}.
+    let tri_edges: [|pc|::ConflictEdgeDesc; 3] = [
+        |pc|::ConflictEdgeDesc {
+            left_domain: 0u32,
+            right_domain: 1u32,
+            pair: |pc|::DomainPair { interferes: true, left_defines: false, right_defines: false }
+        },
+        |pc|::ConflictEdgeDesc {
+            left_domain: 0u32,
+            right_domain: 2u32,
+            pair: |pc|::DomainPair { interferes: true, left_defines: false, right_defines: false }
+        },
+        |pc|::ConflictEdgeDesc {
+            left_domain: 1u32,
+            right_domain: 2u32,
+            pair: |pc|::DomainPair { interferes: true, left_defines: false, right_defines: false }
+        }
+    ];
+    mutable tri_offsets: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable tri_row_ends: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable tri_neighbors: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    |pc|::build_domain_conflict_csr(3u64, @tri_edges[..], @mutable tri_offsets[..], @mutable tri_row_ends[..], @mutable tri_neighbors[..]);
+
+    mutable unsat_masks: [u64; 3] = [1u64, 3u64, 3u64];
+    mutable tri_queue: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable tri_done: [bool; 3] = [false, false, false];
+    let unsat_ok: bool = |pc|::propagate_singleton_domains_csr_worklist(
+        3u64,
+        @tri_offsets[..],
+        @tri_row_ends[..],
+        @tri_neighbors[..],
+        @conflict_masks_flat[..],
+        @mutable unsat_masks[..],
+        @mutable tri_queue[..],
+        @mutable tri_done[..]
+    );
+    require_ok(!unsat_ok);
 }
