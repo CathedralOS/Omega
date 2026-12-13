@@ -244,28 +244,12 @@ pub(crate) fn declared_type_method_target(
             &qualified,
             &[SymbolKind::Machine],
             target.source_span(),
-            |candidate| {
-                if let Some(machine) = program.machines.unique_by_symbol(candidate) {
-                    return machine.attached_data_symbol == *owner;
-                }
-                program.machines.iter().any(|machine| {
-                    machine.symbol == candidate && machine.attached_data_symbol == *owner
-                })
-            },
+            |candidate| attached_machine_for_owner(program, candidate, *owner).is_some(),
         )
     else {
         return SymbolHandle::invalid();
     };
-    let Some(machine) = program
-        .machines
-        .unique_by_symbol(machine_symbol)
-        .filter(|machine| machine.attached_data_symbol == *owner)
-        .or_else(|| {
-            program.machines.iter().find(|machine| {
-                machine.symbol == machine_symbol && machine.attached_data_symbol == *owner
-            })
-        })
-    else {
+    let Some(machine) = attached_machine_for_owner(program, machine_symbol, *owner) else {
         return SymbolHandle::invalid();
     };
     let mut states = program
@@ -280,5 +264,86 @@ pub(crate) fn declared_type_method_target(
         state.symbol
     } else {
         SymbolHandle::invalid()
+    }
+}
+
+fn attached_machine_for_owner(
+    program: &resolved::SymbolResolvedTrees,
+    machine_symbol: SymbolHandle,
+    owner: SymbolHandle,
+) -> Option<&resolved::machine::Machine> {
+    if let Some(machine) = program.machines.unique_by_symbol(machine_symbol) {
+        return (machine.attached_data_symbol == owner).then_some(machine);
+    }
+    program.machines.by_symbol(machine_symbol)?;
+    program
+        .machines
+        .iter()
+        .find(|machine| machine.symbol == machine_symbol && machine.attached_data_symbol == owner)
+}
+
+#[cfg(test)]
+mod attached_machine_tests {
+    use super::attached_machine_for_owner;
+    use crate::source_resolved::{SymbolResolvedTrees, machine::Machine};
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+
+    #[test]
+    fn attached_machine_lookup_handles_unique_mismatch_absent_and_overloaded_symbols() {
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = builder.insert_children(
+            root,
+            [
+                (SymbolKind::Data, SymbolNameRef::Static("OwnerA")),
+                (SymbolKind::Data, SymbolNameRef::Static("OwnerB")),
+                (SymbolKind::Machine, SymbolNameRef::Static("unique_method")),
+                (
+                    SymbolKind::Machine,
+                    SymbolNameRef::Static("overloaded_method"),
+                ),
+                (SymbolKind::Machine, SymbolNameRef::Static("absent_method")),
+            ],
+        );
+        let owner_a = children.handle_at(0);
+        let owner_b = children.handle_at(1);
+        let unique_method = children.handle_at(2);
+        let overloaded_method = children.handle_at(3);
+        let absent_method = children.handle_at(4);
+
+        let mut program = SymbolResolvedTrees::with_roots(
+            Default::default(),
+            Default::default(),
+            builder.finish(),
+        );
+        program.roots.machines.push(Machine {
+            symbol: unique_method,
+            attached_data_symbol: owner_a,
+            ..Default::default()
+        });
+        program.roots.machines.push(Machine {
+            symbol: overloaded_method,
+            attached_data_symbol: owner_a,
+            ..Default::default()
+        });
+        program.roots.machines.push(Machine {
+            symbol: overloaded_method,
+            attached_data_symbol: owner_b,
+            ..Default::default()
+        });
+
+        assert_eq!(
+            attached_machine_for_owner(&program, unique_method, owner_a)
+                .map(|m| m.attached_data_symbol),
+            Some(owner_a)
+        );
+        assert!(attached_machine_for_owner(&program, unique_method, owner_b).is_none());
+        assert!(attached_machine_for_owner(&program, absent_method, owner_a).is_none());
+        assert_eq!(
+            attached_machine_for_owner(&program, overloaded_method, owner_b)
+                .map(|m| m.attached_data_symbol),
+            Some(owner_b)
+        );
     }
 }
