@@ -184,6 +184,17 @@ fn extend_sorted_dedup<T: Ord + Copy>(destination: &mut Vec<T>, source: &[T]) {
     merge_into_sorted_set(destination, source);
 }
 
+fn append_compacting<T: Ord>(destination: &mut Vec<T>, item: T) {
+    if destination.len() < destination.capacity() {
+        destination.push(item);
+        return;
+    }
+    sort_and_dedup(destination);
+    if destination.len() < destination.capacity() || destination.binary_search(&item).is_err() {
+        destination.push(item);
+    }
+}
+
 // The destination is already canonical. Only check the incoming row.
 fn merge_into_sorted_set<T: Ord + Copy>(destination: &mut Vec<T>, source: &[T]) {
     if let &[item] = source {
@@ -192,9 +203,11 @@ fn merge_into_sorted_set<T: Ord + Copy>(destination: &mut Vec<T>, source: &[T]) 
         union_sorted_dependencies(destination, source);
     } else {
         // An unnormalized row can repeat a contribution within the same slice.
+        // Compact when full so duplicates never force extra capacity growth.
         for &item in source {
-            insert_unique_sorted(destination, item);
+            append_compacting(destination, item);
         }
+        sort_and_dedup(destination);
     }
 }
 
@@ -305,11 +318,18 @@ impl<Item: Ord + Copy, Parameter: Ord + Copy> ContractDependency<Vec<Item>, Vec<
     {
         self.normalize();
         merge_into_sorted_set(&mut self.concrete, &callee.concrete);
+        let mut forwarded_parameters = false;
         for &binder in &callee.parameters {
             match bindings.binary_search_by_key(&binder, |&(source, _)| source) {
-                Ok(position) => self.insert_parameter(bindings[position].1),
+                Ok(position) => {
+                    append_compacting(&mut self.parameters, bindings[position].1);
+                    forwarded_parameters = true;
+                }
                 Err(_) => merge_into_sorted_set(&mut self.concrete, selected(binder)?),
             }
+        }
+        if forwarded_parameters {
+            sort_and_dedup(&mut self.parameters);
         }
         Ok(())
     }
