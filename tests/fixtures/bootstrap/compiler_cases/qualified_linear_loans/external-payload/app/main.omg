@@ -1,0 +1,7 @@
+use {ranges}/range.omg as region_types;
+
+data Storage { case Loaded(pages: |region_types|::Region in |region_types|::Region::Bounded, used: u64); case Empty; }
+
+machine accept(storage: @Storage) -> u8 { 42 }
+machine forward(storage: @Storage) -> u8 { accept(storage) }
+machine main() -> u8 { 42 }

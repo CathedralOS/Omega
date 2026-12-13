@@ -1,0 +1,10 @@
+use {ranges}/range.omg as region_types;
+
+domain<Element> Element::FileBytes;
+data Storage<Profile, Element> [linear] { pages: |region_types|::Region in |region_types|::Region::Bounded; count: u64; }
+data Bytes = Storage<u8 in FileBytes, u8>;
+data ReadResult { case Loaded(buffer: Bytes, used: u64); case Empty; }
+
+machine accept(result: @ReadResult) -> u8 { 42 }
+machine forward(result: @ReadResult) -> u8 { accept(result) }
+machine main() -> u8 { 42 }

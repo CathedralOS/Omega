@@ -201,7 +201,7 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
             OmegaTypeReferenceKind::NamedWithLifetimes -> type_named(row.payload0, row.payload1)
             OmegaTypeReferenceKind::Applied -> type_applied(row.payload0, row.payload1)
             OmegaTypeReferenceKind::AppliedValue -> type_applied_value(row.payload0, row.payload1)
-            OmegaTypeReferenceKind::Constrained -> type_inner(row.payload0)
+            OmegaTypeReferenceKind::Constrained -> type_qualified(row)
             OmegaTypeReferenceKind::Reference -> type_inner(row.payload0)
             OmegaTypeReferenceKind::Slice -> type_inner(row.payload0)
             OmegaTypeReferenceKind::FixedArray -> type_array(row)
@@ -222,6 +222,10 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
         self.demand_push_type(ctor);
         self.demand_push_expr(arg);
         transition true { true -> step() }
+    }
+    machine type_qualified(row: OmegaTypeReferenceSyntax) {
+        self.demand_domain(self.qualified_loan_domain(source, row));
+        transition true { true -> type_inner(row.payload0) }
     }
     machine type_inner(inner: i32) {
         self.demand_push_type(inner);

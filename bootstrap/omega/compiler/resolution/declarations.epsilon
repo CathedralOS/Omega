@@ -390,8 +390,14 @@ machine OmegaScalarCompiler::public_type(@mutable self, source: @[u8], index: i3
     }
     machine qualifier(row: OmegaTypeReferenceSyntax) {
         transition self.simple_type_domain(row) >= 0 {
-            true -> return self.public_type(source, row.payload0)
+            true -> loan(row, self.qualified_loan_domain(source, row))
             _ -> return OmegaTypeVisibility::UnresolvedDomain
+        }
+    }
+    machine loan(row: OmegaTypeReferenceSyntax, selected: i32) {
+        transition (selected < 0) || (self.declaration_public(OmegaDeclarationKind::Domain, selected) == 1) {
+            true -> return self.public_type(source, row.payload0)
+            _ -> return OmegaTypeVisibility::Private
         }
     }
     machine named(row: OmegaTypeReferenceSyntax) {

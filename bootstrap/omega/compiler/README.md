@@ -1646,6 +1646,15 @@ check machine bodies without manufacturing a linear value at the entry.
 The [nested controls](../../../tests/fixtures/bootstrap/compiler_cases/nested_linear_loans)
 cover projections through several loans, recursive layouts and attempts to
 store or move a child.
+A linear field or an affine case payload may retain an unprotected
+address range domain on a linear record. The qualifier is part of the
+field's type identity. D checks the predicate after layout, including
+for a domain declared in another file. An existing loan can pass through
+unchanged and sibling fields remain accessible. Public fields and case
+payloads must name a public carrier and a public domain. This subset excludes
+projecting into the qualified child, reborrowing it as a plain record,
+assigning it or creating an owned instance.
+[Qualified linear loans](../../../tests/fixtures/bootstrap/compiler_cases/qualified_linear_loans/cases.tsv)
 The [multiplicity controls](../../../tests/fixtures/bootstrap/compiler_cases/data_multiplicity)
 exercise a copyable record, both linear shapes and conflicting properties.
 

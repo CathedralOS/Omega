@@ -220,6 +220,8 @@ data OmegaAliasResolution {
 
 // One identity per distinct closed selection. Fields and layout still
 // belong to the declaring record, whose binders cannot occur in a field.
+// Positive first arguments denote closed type applications. Zero reserves
+// the second word for the domain index of a qualified linear subobject.
 data OmegaRecordApplication {
     declaration: i32;
     first: i32;
@@ -5477,10 +5479,23 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine domain_predicates() {
         transition self.check_extent_domains(source) {
-            1 -> reset_machine_layouts(0)
+            1 -> qualified_loans(self.parser.data_count)
             _ -> return
         }
     }
+    machine qualified_loans(slot: i32) {
+        transition slot < self.parser.data_count + self.application_count {
+            true -> verify_loan(slot, self.record_applications[slot])
+            _ -> reset_machine_layouts(0)
+        }
+    }
+    machine verify_loan(slot: i32, item: OmegaRecordApplication) {
+        transition self.verified_application(item) {
+            1 -> qualified_loans(slot + 1)
+            _ -> unproved_loan(self.declaration_name(OmegaDeclarationKind::Domain, item.second))
+        }
+    }
+    machine unproved_loan(name: OmegaRelativeSpan) { transition true { true -> incomplete(4, name.start) } }
     machine layout_demanded(index: i32) {
         transition self.demand.types[index] {
             1 -> layout(index)
@@ -7907,7 +7922,12 @@ machine OmegaScalarCompiler::type_copy(@mutable self, source: @[u8], kind: i32) 
 machine OmegaScalarCompiler::resolve_field(
     @mutable self, source: @[u8], owner: i32, start: i32, end: i32
 ) -> i32 {
-    transition true { true -> next(0) }
+    // A qualified linear field has a loan span but no operations for
+    // projecting its contents or restoring the qualification on write.
+    transition (owner < self.parser.data_count) || (self.record_applications[owner].first > 0) {
+        true -> next(0)
+        _ -> return -1
+    }
     machine next(offset: i32) {
         transition offset < self.parser.data_items[owner].field_count {
             true -> name(offset, self.parser.data_items[owner].first_field + offset)
@@ -8075,7 +8095,7 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
     machine payload_type(slot: i32, limit: i32, size: i32, type_index: i32) {
         transition self.construction.active {
             1 -> kind(slot, limit, size, self.field_types[16384 + slot])
-            _ -> kind(slot, limit, size, self.scalar_type(source, type_index))
+            _ -> kind(slot, limit, size, self.stored_field_type(source, type_index))
         }
     }
     machine kind(slot: i32, limit: i32, size: i32, kind: i32) {
@@ -8360,7 +8380,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     machine field_type(offset: i32, size: i32, slot: i32) {
         transition self.construction.active {
             1 -> field_kind(offset, size, slot, self.field_types[slot])
-            _ -> field_kind(offset, size, slot, self.scalar_type(source, self.parser.data_fields[slot].type_reference))
+            _ -> field_kind(offset, size, slot, self.stored_field_type(source, self.parser.data_fields[slot].type_reference))
         }
     }
     machine field_kind(offset: i32, size: i32, slot: i32, kind: i32) {
@@ -9297,6 +9317,7 @@ machine OmegaScalarCompiler::check_record_literal(
     // its own declaration. Another alias already selected its arguments.
     machine inferred(row: OmegaStructLiteralSyntax, start: i32, end: i32, slot: i32) {
         transition (slot >= self.parser.data_count) && (slot < self.parser.data_count + self.application_count) &&
+            (self.record_applications[slot].first > 0) &&
             (self.resolve_declaration(source, start, end, OmegaDeclarationKind::Data) == self.record_applications[slot].declaration) {
             true -> count(row)
             _ -> rejected(start)

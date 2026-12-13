@@ -1,0 +1,51 @@
+base	exit	42
+forward	exit	42
+short	exit	42
+absent	refuse	2	0	data Storage
+extra	refuse	2	0	data Storage
+protected	refuse	2	0	domain Region::Bounded
+bad	refuse	2	0	domain Region::Bounded
+predicate	refuse	2	0	domain Region::Bounded
+write	refuse	1	0	base = 0u64
+sibling	exit	42
+project	refuse	1	0	length }
+loan	refuse	1	0	@storage.pages
+scalar	refuse	2	0	data Storage
+copy	refuse	2	0	data Storage
+affine	refuse	2	0	data Storage
+owned	refuse	2	0	storage: Storage) -> u8
+wrapper	refuse	2	0	data Storage
+other	refuse	2	0	Bounded requires embed
+wrong	refuse	2	0	data Storage
+type	refuse	2	0	Profile, Element> [linear]
+payload	exit	42
+mutable	exit	42
+copy-member	refuse	2	0	data Storage
+set-sibling	exit	42
+whole-write	refuse	2	0	storage.pages = Region
+whole-copy	refuse	2	0	storage.pages = source_storage.pages
+mut-borrow	refuse	1	0	@mutable storage.pages
+return-plain	refuse	2	0	machine take_region(storage:
+no-domain	refuse	2	0	data Storage
+overscope	refuse	2	0	data Storage
+bad-owner	refuse	2	0	data Storage
+bad-field	refuse	2	0	domain Region::Bounded
+duplicate	refuse	2	0	data Storage
+unknown	refuse	2	0	data Storage
+array	refuse	2	0	storage: [Storage
+zero	refuse	2	0	machine main()
+external-imported	exit	42
+external-shorter	exit	42
+external-bad	refuse	2	1	fits(base:
+external-private	refuse	2	0	data Storage
+external-protected	refuse	2	1	Bounded requires fits
+external-direct	exit	42
+external-payload	exit	42
+external-mismatch	refuse	2	1	Bounded requires fits
+external-missing	refuse	2	0	data Storage
+public-field	exit	42
+private-field	refuse	1	0	pages: Region in
+public-short	exit	42
+private-short	refuse	1	0	pages: Region in
+public-payload	exit	42
+private-payload	refuse	1	0	pages: Region in

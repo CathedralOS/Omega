@@ -282,7 +282,8 @@ machine OmegaScalarCompiler::check_extent_domains(@mutable self, source: @[u8]) 
             ((row.is_public == 0) || (self.declaration_public(OmegaDeclarationKind::Data, owner) == 1)) &&
             (self.parser.data_items[owner].static_parameter_count == 0) &&
             (self.parser.data_items[owner].field_count > 0) &&
-            (self.demand.types[owner] == 1) && (self.has_known_layout(owner) == 1) &&
+            (self.demand.types[owner] == 1) &&
+            ((self.has_known_layout(owner) == 1) || (self.borrow_only_extent(100000 + owner) > 0)) &&
             (self.record_extent_requirement(source, owner, expression, index) == 1) {
             true -> scan(index + 1, end)
             _ -> unsupported(row.keyword_start)
