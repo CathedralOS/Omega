@@ -1,0 +1,3 @@
+data Item { value: u8; }
+machine pick(v: Item) -> Item { transition v.value == 0 { true -> move v, _ -> move v } }
+machine main() -> u8 { let x: Item = pick(Item { value: 42 }); x.value }

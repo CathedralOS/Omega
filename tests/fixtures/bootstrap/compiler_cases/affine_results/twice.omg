@@ -1,0 +1,3 @@
+data Item { value: u8; }
+machine both(x: Item, y: Item) -> u8 { x.value | y.value }
+machine main() -> u8 { mutable x: Item; x.value = 42; both(x, x) }

@@ -1,0 +1,3 @@
+data Item { value: u8; }
+machine pick(v: @Item) -> Item { move v }
+machine main() -> u8 { mutable x: Item; x.value = 42; let y: Item = pick(@x); y.value }

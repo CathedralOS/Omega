@@ -1,0 +1,4 @@
+data Item { value: u8; }
+machine make(value: u8) -> Item { Item { value: value } }
+machine combine(a: Item, b: Item) -> u8 { a.value | b.value }
+machine main() -> u8 { combine(make(32), make(10)) }

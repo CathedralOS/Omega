@@ -4966,7 +4966,7 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
         let kind: i32 = self.parameter_type(source, slot);
         self.parameter_types[slot] = kind;
         transition ((kind > 0) && (kind != 2) && (kind < 400000) &&
-            (self.type_copy(source, kind) == 1)) ||
+            ((self.type_copy(source, kind) == 1) || (self.affine_record(kind) == 1))) ||
             (self.reference_target(kind) > 0) || (omega_slice_element(kind) > 0) {
             true -> allocate_parameter(index, offset, slot, kind)
             _ -> unsupported(self.parser.machine_parameters[self.parameter_syntax_row(slot)].name.start)
@@ -6085,7 +6085,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         let before_invocations: i32 = self.state_invocation_count;
         transition self.check_result_value(source, index, state_index,
             self.parser.machine_states[self.local_state_row(state_index)].statement_count - 1, expression,
-            self.state_types[state_index]) {
+            self.state_types[state_index], 1) {
             1 -> terminal_tail_check(index, state_index, expression, before_invocations)
             _ -> return
         }
@@ -8442,12 +8442,19 @@ machine OmegaScalarCompiler::require_cell(
 machine OmegaScalarCompiler::check_place(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, access: i32
 ) -> i32 {
-    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    transition row.kind {
-        OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
-        OmegaExpressionKind::Path -> path(row)
+    return self.check_place_syntax(source, state_index, before, expression, access, self.parser.expressions[expression]);
+}
+
+// Resolve the checked path once, recording its address on the expression
+// that consumes it. In a terminal move the path belongs to the operand.
+machine OmegaScalarCompiler::check_place_syntax(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, access: i32, syntax: OmegaExpressionSyntax
+) -> i32 {
+    transition syntax.kind {
+        OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[syntax.payload0])
+        OmegaExpressionKind::Path -> path(syntax)
         OmegaExpressionKind::Indexed -> return self.check_index(source, state_index, before, expression, access)
-        OmegaExpressionKind::Projection -> return self.check_indexed_field_place(source, state_index, before, expression, row, access)
+        OmegaExpressionKind::Projection -> return self.check_indexed_field_place(source, state_index, before, expression, syntax, access)
         _ -> unsupported()
     }
     machine unary(row: OmegaUnaryExpressionSyntax) {
@@ -8535,7 +8542,7 @@ machine OmegaScalarCompiler::check_place(
         }
     }
     machine descriptor(row: OmegaExpressionSyntax, kind: i32) {
-        transition self.parser.expressions[expression].kind {
+        transition syntax.kind {
             OmegaExpressionKind::Path -> descriptor_path(row, kind)
             _ -> unsupported()
         }
@@ -8563,7 +8570,7 @@ machine OmegaScalarCompiler::check_place(
         }
     }
     machine array(row: OmegaExpressionSyntax, kind: i32, target: i32) {
-        transition self.parser.expressions[expression].kind {
+        transition syntax.kind {
             OmegaExpressionKind::Unary -> referenced_fields(row, target, kind / 100000 - 4)
             _ -> owned(row, kind)
         }
@@ -8575,7 +8582,7 @@ machine OmegaScalarCompiler::check_place(
         }
     }
     machine owned(row: OmegaExpressionSyntax, kind: i32) {
-        transition self.parser.expressions[expression].kind {
+        transition syntax.kind {
             OmegaExpressionKind::Unary -> invalid_reference(kind, self.parser.members[row.payload0].start)
             _ -> members(row, 1, kind)
         }
@@ -8587,7 +8594,7 @@ machine OmegaScalarCompiler::check_place(
         }
     }
     machine referent(row: OmegaExpressionSyntax, target: i32, writable: i32) {
-        transition self.parser.expressions[expression].kind {
+        transition syntax.kind {
             OmegaExpressionKind::Unary -> referenced_fields(row, target, writable)
             _ -> implicit_reference(row, target, writable)
         }
@@ -9022,13 +9029,37 @@ machine OmegaScalarCompiler::emit_quoted_bytes_array(@mutable self, expression: 
     }
 }
 
+// A completed, sized affine record can be created directly in a value
+// destination. This grants no permission to read an owned place twice.
+// Linear declarations and opaque storage cannot supply this layout.
+machine OmegaScalarCompiler::affine_record(@mutable self, kind: i32) -> i32 {
+    transition (kind >= 100000) && (kind - 100000 < self.parser.data_count + self.application_count) {
+        true -> record(kind - 100000)
+        _ -> return 0
+    }
+    machine record(slot: i32) {
+        transition (self.has_known_layout(slot) == 1) && (self.data_sizes[slot] > 0) &&
+            (self.parser.data_items[slot].case_count == 0) {
+            true -> property(slot)
+            _ -> return 0
+        }
+    }
+    machine property(slot: i32) {
+        transition self.parser.data_items[slot].multiplicity {
+            OmegaDataMultiplicity::Affine -> return 1
+            _ -> return 0
+        }
+    }
+}
+
 machine OmegaScalarCompiler::check_record_literal(
     @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
     expression: i32, expected: i32
 ) -> i32 {
     let row: OmegaStructLiteralSyntax = self.parser.struct_literals[self.parser.expressions[expression].payload0];
     transition (expected >= 100000) && (expected < 104096) && (row.type_member_count > 0) &&
-        ((self.type_copy(source, expected) == 1) || (self.inhabited_sum(expected) == 1)) {
+        ((self.type_copy(source, expected) == 1) || (self.inhabited_sum(expected) == 1) ||
+            (self.affine_record(expected) == 1)) {
         true -> record_shape(row)
         _ -> unsupported()
     }

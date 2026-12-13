@@ -1102,7 +1102,17 @@ Copy records support exhaustive literals, nested field projection, owned local
 storage, parameter/result transport and captured-place assignment. Literals
 evaluate their fields in authored order; arguments evaluate left to right and
 copy values into distinct staging storage before the next call can overwrite
-its result. No affine record moves or partial initialization are admitted yet.
+its result.
+
+[Sized affine records](../../../tests/fixtures/bootstrap/compiler_cases/affine_results/cases.tsv)
+can start in a fresh literal or call result, including as by-value arguments.
+At a state result or a terminal arm, a whole owned local or parameter of the
+exact result type can leave the activation as `x` or `move x`. The checker
+requires exclusive access to the place. A continuing arm with the same type
+as the result still has a continuation and cannot use this rule. Moving from
+a borrow, moving a field, transferring an existing place into another local
+or argument, and partial initialization remain outside this subset.
+
 Fixed arrays may be retained, zero-established and copied inside these records.
 Fixed arrays of `u8`, bare `u64`, and copy records support indexed reads and
 whole-element writes through a checked core operation plan. The plan retains the concrete

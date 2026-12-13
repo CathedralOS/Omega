@@ -1,0 +1,3 @@
+data Item [copy] { value: u8; }
+machine pick() -> Item { mutable v: Item; v.value = 42; let y: Item = match v.value == 42 { true -> v, _ -> v }; v }
+machine main() -> u8 { let x: Item = pick(); x.value }

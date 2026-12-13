@@ -1,0 +1,4 @@
+data Item<T> { value: u8; }
+data Byte = Item<u8>;
+machine pick(v: Byte) -> Item<u8> { move v }
+machine main() -> u8 { let x: Byte = pick(Item { value: 42 }); x.value }
