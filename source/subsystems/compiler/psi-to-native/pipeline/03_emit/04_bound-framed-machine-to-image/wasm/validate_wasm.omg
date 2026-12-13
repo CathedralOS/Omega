@@ -7,8 +7,15 @@ Verifies magic/version, section framing and canonical order (`DataCount` before
 functions, tables, memories, globals, exports), UTF-8 export/import names,
 freestanding zero-import invariant, and recursive core module validation inside
 Component binaries.
+
+Delegates LEB128/UTF-8 decoding, canonical section ordering, and Component Model
+structural validation to canonical `{backend_wasm}`.
 */
 
+use {backend_wasm}/component_model.omg as cm;
+use {backend_wasm}/component_validator.omg as cv;
+use {backend_wasm}/leb128.omg as leb;
+use {backend_wasm}/validator_binary.omg as vb;
 use representations/target_program.omg as tp;
 
 public const VERR_NONE: u8 = 0;
@@ -53,6 +60,15 @@ machine vr_fail(
     false
 }
 
+machine map_leb_err(
+    status: u8
+) -> u8 {
+    match status == |leb|::CODEC_ERR_UNEXPECTED_EOF {
+        true -> VERR_EOF,
+        _ -> VERR_LEB
+    }
+}
+
 machine vr_u8(
     b: @[u8],
     r: @mutable ValReader
@@ -81,45 +97,29 @@ machine vr_uleb32(
     b: @[u8],
     r: @mutable ValReader
 ) -> u32 {
-    step_l(b, r, 0, 0)
-    machine step_l(
-        b: @[u8],
-        r: @mutable ValReader,
-        acc: u64,
-        shift: u64
-    ) -> u32
-        requires shift <= 35
-        terminates by 35 - shift
-    {
-        transition shift <= 28 && r.ok {
-            true -> do_l(b, r, acc, shift),
-            _ -> {
-                _ = vr_fail(r, VERR_LEB);
-                0u32
-            }
-        }
-        machine do_l(
-            b: @[u8],
-            r: @mutable ValReader,
-            acc: u64,
-            shift: u64
-        ) -> u32
-            requires shift <= 28
-        {
-            let byte: u8 = vr_u8(b, r);
-            let low7: u64 = (byte & 127) as u64;
-            let next_acc: u64 = acc | (low7 << shift);
-            transition {
-                !r.ok -> 0u32,
-                (byte & 128) == 0 ->
-                    match next_acc <= 4294967295 {
-                        true -> next_acc as u32,
-                        _ -> {
-                            _ = vr_fail(r, VERR_LEB);
-                            0u32
-                        }
-                    },
-                _ -> step_l(b, r, next_acc, shift + 7)
+    let lim: u64 = r.limit;
+    let pos: u64 = r.pos;
+    match r.ok && lim <= b.length && pos <= lim {
+        false -> {
+            match r.ok {
+                true -> {
+                    _ = vr_fail(r, VERR_EOF);
+                },
+                _ -> {}
+            };
+            0u32
+        },
+        true -> {
+            let dec: |leb|::DecodeU32Result = |leb|::decode_u32(@b[0..lim], pos);
+            match dec.status == |leb|::CODEC_OK {
+                true -> {
+                    r.pos = dec.next_cursor;
+                    dec.value
+                },
+                _ -> {
+                    _ = vr_fail(r, map_leb_err(dec.status));
+                    0u32
+                }
             }
         }
     }
@@ -129,51 +129,29 @@ machine vr_uleb64(
     b: @[u8],
     r: @mutable ValReader
 ) -> u64 {
-    step_l64(b, r, 0, 0)
-    machine step_l64(
-        b: @[u8],
-        r: @mutable ValReader,
-        acc: u64,
-        shift: u64
-    ) -> u64
-        requires shift <= 70
-        terminates by 70 - shift
-    {
-        transition shift <= 63 && r.ok {
-            true -> do_l64(b, r, acc, shift),
-            _ -> {
-                _ = vr_fail(r, VERR_LEB);
-                0u64
-            }
-        }
-        machine do_l64(
-            b: @[u8],
-            r: @mutable ValReader,
-            acc: u64,
-            shift: u64
-        ) -> u64
-            requires shift <= 63
-        {
-            let byte: u8 = vr_u8(b, r);
-            let next_acc: u64 = match shift <= 56 {
-                true -> acc | (((byte & 127) as u64) << shift),
-                _ ->
-                    match byte <= 1 {
-                        true -> acc | (((byte & 1) as u64) << 63),
-                        _ -> {
-                            _ = vr_fail(r, VERR_LEB);
-                            acc
-                        }
-                    }
-            };
-            transition {
-                !r.ok -> 0u64,
-                (byte & 128) == 0 -> next_acc,
-                shift >= 63 -> {
-                    _ = vr_fail(r, VERR_LEB);
-                    0u64
+    let lim: u64 = r.limit;
+    let pos: u64 = r.pos;
+    match r.ok && lim <= b.length && pos <= lim {
+        false -> {
+            match r.ok {
+                true -> {
+                    _ = vr_fail(r, VERR_EOF);
                 },
-                _ -> step_l64(b, r, next_acc, shift + 7)
+                _ -> {}
+            };
+            0u64
+        },
+        true -> {
+            let dec: |leb|::DecodeU64Result = |leb|::decode_u64(@b[0..lim], pos);
+            match dec.status == |leb|::CODEC_OK {
+                true -> {
+                    r.pos = dec.next_cursor;
+                    dec.value
+                },
+                _ -> {
+                    _ = vr_fail(r, map_leb_err(dec.status));
+                    0u64
+                }
             }
         }
     }
@@ -183,31 +161,22 @@ machine vr_skip_sleb(
     b: @[u8],
     r: @mutable ValReader
 ) -> bool {
-    step_s(b, r, 0)
-    machine step_s(
-        b: @[u8],
-        r: @mutable ValReader,
-        n: u64
-    ) -> bool
-        requires n <= 10
-        terminates by 10 - n
-    {
-        transition n < 10 && r.ok {
-            true -> do_s(b, r, n),
-            _ -> vr_fail(r, VERR_LEB)
-        }
-        machine do_s(
-            b: @[u8],
-            r: @mutable ValReader,
-            n: u64
-        ) -> bool
-            requires n < 10
-        {
-            let byte: u8 = vr_u8(b, r);
-            transition {
-                !r.ok -> false,
-                (byte & 128) == 0 -> true,
-                _ -> step_s(b, r, n + 1)
+    let lim: u64 = r.limit;
+    let pos: u64 = r.pos;
+    match r.ok && lim <= b.length && pos <= lim {
+        false ->
+            match r.ok {
+                true -> vr_fail(r, VERR_EOF),
+                _ -> false
+            },
+        true -> {
+            let dec: |leb|::DecodeU64Result = |leb|::decode_i64_bits(@b[0..lim], pos);
+            match dec.status == |leb|::CODEC_OK {
+                true -> {
+                    r.pos = dec.next_cursor;
+                    true
+                },
+                _ -> vr_fail(r, map_leb_err(dec.status))
             }
         }
     }
@@ -217,99 +186,26 @@ machine vr_skip_name(
     b: @[u8],
     r: @mutable ValReader
 ) -> bool {
-    let nlen: u32 = vr_uleb32(b, r);
-    let nl64: u64 = nlen as u64;
-    let p: u64 = r.pos;
-    transition r.ok && p <= 1073741824 && nl64 <= 1073741824 && r.limit <= b.length && p + nl64 <= r.limit {
+    let lim: u64 = r.limit;
+    let pos: u64 = r.pos;
+    match r.ok && lim <= b.length && pos <= lim {
+        false ->
+            match r.ok {
+                true -> vr_fail(r, VERR_EOF),
+                _ -> false
+            },
         true -> {
-            let end_p: u64 = p + nl64;
-            let ok_u: bool = chk_utf8(b, p, end_p);
-            match ok_u {
+            let dec: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(@b[0..lim], pos);
+            match dec.status == |leb|::CODEC_OK {
                 true -> {
-                    r.pos = end_p;
+                    r.pos = dec.next_cursor;
                     true
                 },
-                _ -> vr_fail(r, VERR_BAD_EXPORT)
-            }
-        },
-        _ -> vr_fail(r, VERR_EOF)
-    }
-    machine chk_utf8(
-        b: @[u8],
-        i: u64,
-        end_p: u64
-    ) -> bool
-        requires i <= end_p, end_p <= 2147483648, end_p <= b.length
-        terminates by end_p - i
-    {
-        transition i < end_p {
-            true -> step_u(b, i, end_p),
-            _ -> {
-                i == end_p
-            }
-        }
-        machine step_u(
-            b: @[u8],
-            i: u64,
-            end_p: u64
-        ) -> bool
-            requires i < end_p, end_p <= 2147483648, end_p <= b.length
-        {
-            let b0: u8 = b[i];
-            transition {
-                b0 <= 127 -> chk_utf8(b, i + 1, end_p),
-                b0 >= 194 && b0 <= 223 && i + 1 < end_p -> chk_u2(b, b0, i, end_p),
-                b0 >= 224 && b0 <= 239 && i + 2 < end_p -> chk_u3(b, b0, i, end_p),
-                b0 >= 240 && b0 <= 244 && i + 3 < end_p -> chk_u4(b, b0, i, end_p),
-                _ -> false
-            }
-        }
-        machine chk_u2(
-            b: @[u8],
-            b0: u8,
-            i: u64,
-            end_p: u64
-        ) -> bool
-            requires i < 2147483648, end_p <= 2147483648, i + 1 < end_p, end_p <= b.length
-        {
-            let b1: u8 = b[i + 1];
-            let _x: u8 = b0;
-            transition b1 >= 128 && b1 <= 191 {
-                true -> chk_utf8(b, i + 2, end_p),
-                _ -> false
-            }
-        }
-        machine chk_u3(
-            b: @[u8],
-            b0: u8,
-            i: u64,
-            end_p: u64
-        ) -> bool
-            requires i < 2147483648, end_p <= 2147483648, i + 2 < end_p, end_p <= b.length
-        {
-            let b1: u8 = b[i + 1];
-            let b2: u8 = b[i + 2];
-            let ok: bool = b1 >= 128 && b1 <= 191 && b2 >= 128 && b2 <= 191 && !(b0 == 224 && b1 < 160) && !(b0 == 237 && b1 > 159);
-            transition ok {
-                true -> chk_utf8(b, i + 3, end_p),
-                _ -> false
-            }
-        }
-        machine chk_u4(
-            b: @[u8],
-            b0: u8,
-            i: u64,
-            end_p: u64
-        ) -> bool
-            requires i < 2147483648, end_p <= 2147483648, i + 3 < end_p, end_p <= b.length
-        {
-            let b1: u8 = b[i + 1];
-            let b2: u8 = b[i + 2];
-            let b3: u8 = b[i + 3];
-            let ok: bool = b1 >= 128 && b1 <= 191 && b2 >= 128 && b2 <= 191 && b3 >= 128 && b3 <= 191 && !(b0 == 240 && b1 < 144) && !(b0 == 244 && b1 > 143);
-            transition ok {
-                true -> chk_utf8(b, i + 4, end_p),
-                _ -> false
+                _ ->
+                    match dec.status == |leb|::CODEC_ERR_INVALID_UTF8 {
+                        true -> vr_fail(r, VERR_BAD_EXPORT),
+                        _ -> vr_fail(r, map_leb_err(dec.status))
+                    }
             }
         }
     }
@@ -341,26 +237,6 @@ machine is_valid_valtype(
     v: u8
 ) -> bool {
     v == 127 || v == 126 || v == 125 || v == 124 || v == 123 || v == 112 || v == 111
-}
-
-machine section_order_rank(
-    sec_id: u8
-) -> u8 {
-    transition sec_id {
-        1 -> 1,
-        2 -> 2,
-        3 -> 3,
-        4 -> 4,
-        5 -> 5,
-        6 -> 6,
-        7 -> 7,
-        8 -> 8,
-        9 -> 9,
-        12 -> 10, // DataCount MUST precede Code (10)
-        10 -> 11,
-        11 -> 12,
-        _ -> 0
-    }
 }
 
 public machine validate_core_wasm_binary(
@@ -575,7 +451,7 @@ public machine validate_core_wasm_binary(
         )
             requires r.pos <= sec_end, sec_end <= end, end <= b.length, steps < 64
         {
-            let rank: u8 = section_order_rank(sec_id);
+            let rank: u8 = |vb|::canonical_section_order_rank(sec_id);
             transition sec_id != 0 && (rank == 0 || rank <= $last_rank) {
                 true -> {
                     res.ok = false;
@@ -2531,29 +2407,26 @@ public machine validate_core_wasm_binary(
     }
 }
 
-data CompSpaces {
-    core_modules: u32;
-    core_instances: u32;
-    core_types: u32;
-    core_funcs: u32;
-    core_tables: u32;
-    core_memories: u32;
-    core_globals: u32;
-    components: u32;
-    comp_instances: u32;
-    comp_types: u32;
-    comp_funcs: u32;
-    comp_values: u32;
+machine map_comp_val_err(
+    status: u8
+) -> u8 {
+    match {
+        status == |cv|::COMP_VAL_ERR_SHORT_HEADER || status == |cv|::COMP_VAL_ERR_BAD_HEADER -> VERR_MAGIC,
+        status == |cv|::COMP_VAL_ERR_SECTION_TRUNCATED -> VERR_EOF,
+        status == |cv|::COMP_VAL_ERR_BAD_LEB128 -> VERR_LEB,
+        _ -> VERR_BAD_COMPONENT
+    }
 }
 
 public machine validate_component_wasm_binary(
     bytes: @[u8],
     len: u64
 ) -> WasmValidateResult {
+    let cval: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(bytes, len);
     mutable res: WasmValidateResult = WasmValidateResult {
         ok: false,
-        err_code: VERR_MAGIC,
-        err_pos: 0,
+        err_code: map_comp_val_err(cval.status),
+        err_pos: cval.error_offset,
         type_count: 0,
         import_count: 0,
         defined_func_count: 0,
@@ -2561,1119 +2434,116 @@ public machine validate_component_wasm_binary(
         mem_count: 0,
         core_module_count: 0
     };
-    let hdr_ok: bool = len >= 8 && len <= bytes.length && bytes[0] == 0 && bytes[1] == 97 && bytes[2] == 115 && bytes[3] == 109 && bytes[4] == 13
-        && bytes[5] == 0 && bytes[6] == 1 && bytes[7] == 0;
-    transition !hdr_ok {
-        true -> res,
-        _ -> walk_comp(bytes, len, @mutable res)
-    }
-
-    machine walk_comp(
-        b: @[u8],
-        end: u64,
-        res: @mutable WasmValidateResult
-    ) -> WasmValidateResult
-        requires end >= 8, end <= b.length
-    {
-        mutable r: ValReader = ValReader { pos: 8, limit: end, err: VERR_NONE, ok: true };
-        mutable sp: CompSpaces;
-        res.ok = true;
-        res.err_code = VERR_NONE;
-        step_comp(b, end, @mutable r, @mutable sp, res, 0);
-        match res.ok && res.core_module_count == 0 {
-            true -> {
-                res.ok = false;
-                res.err_code = VERR_BAD_COMPONENT;
-            },
-            _ -> {}
-        };
-        res
-    }
-
-    machine vr_comp_extern_name(
-        b: @[u8],
-        sr: @mutable ValReader
-    ) -> bool {
-        let kind: u8 = vr_u8(b, sr);
-        sr.ok && (kind == 0 || kind == 1) && vr_skip_name(b, sr)
-    }
-
-    machine inc_core_sort(
-        sp: @mutable CompSpaces,
-        s: u8
-    ) -> bool {
-        transition s {
-            0 ->
-                match sp.core_funcs < 1048576 {
-                    true -> {
-                        sp.core_funcs = sp.core_funcs + 1;
-                        true
-                    },
-                    _ -> false
-                },
-            1 ->
-                match sp.core_tables < 1048576 {
-                    true -> {
-                        sp.core_tables = sp.core_tables + 1;
-                        true
-                    },
-                    _ -> false
-                },
-            2 ->
-                match sp.core_memories < 1048576 {
-                    true -> {
-                        sp.core_memories = sp.core_memories + 1;
-                        true
-                    },
-                    _ -> false
-                },
-            3 ->
-                match sp.core_globals < 1048576 {
-                    true -> {
-                        sp.core_globals = sp.core_globals + 1;
-                        true
-                    },
-                    _ -> false
-                },
-            16 ->
-                match sp.core_types < 1048576 {
-                    true -> {
-                        sp.core_types = sp.core_types + 1;
-                        true
-                    },
-                    _ -> false
-                },
-            17 ->
-                match sp.core_modules < 1048576 {
-                    true -> {
-                        sp.core_modules = sp.core_modules + 1;
-                        true
-                    },
-                    _ -> false
-                },
-            18 ->
-                match sp.core_instances < 1048576 {
-                    true -> {
-                        sp.core_instances = sp.core_instances + 1;
-                        true
-                    },
-                    _ -> false
-                },
-            _ -> false
-        }
-    }
-
-    machine inc_comp_sort(
-        sp: @mutable CompSpaces,
-        s: u8
-    ) -> bool {
-        transition s {
-            1 ->
-                match sp.comp_funcs < 1048576 {
-                    true -> {
-                        sp.comp_funcs = sp.comp_funcs + 1;
-                        true
-                    },
-                    _ -> false
-                },
-            2 ->
-                match sp.comp_values < 1048576 {
-                    true -> {
-                        sp.comp_values = sp.comp_values + 1;
-                        true
-                    },
-                    _ -> false
-                },
-            3 ->
-                match sp.comp_types < 1048576 {
-                    true -> {
-                        sp.comp_types = sp.comp_types + 1;
-                        true
-                    },
-                    _ -> false
-                },
-            4 ->
-                match sp.components < 1048576 {
-                    true -> {
-                        sp.components = sp.components + 1;
-                        true
-                    },
-                    _ -> false
-                },
-            5 ->
-                match sp.comp_instances < 1048576 {
-                    true -> {
-                        sp.comp_instances = sp.comp_instances + 1;
-                        true
-                    },
-                    _ -> false
-                },
-            _ -> false
-        }
-    }
-
-    machine check_comp_sort_idx(
-        sp: @CompSpaces,
-        s: u8,
-        idx: u32
-    ) -> bool {
-        transition s {
-            1 -> {
-                idx < sp.comp_funcs
-            },
-            2 -> {
-                idx < sp.comp_values
-            },
-            3 -> {
-                idx < sp.comp_types
-            },
-            4 -> {
-                idx < sp.components
-            },
-            5 -> {
-                idx < sp.comp_instances
-            },
-            _ -> false
-        }
-    }
-
-    machine vr_comp_extern_desc(
-        b: @[u8],
-        sr: @mutable ValReader,
-        sp: @mutable CompSpaces,
-        do_inc: bool
-    ) -> bool {
-        let tag: u8 = vr_u8(b, sr);
-        sr.ok && match tag {
-            0 -> {
-                let s2: u8 = vr_u8(b, sr);
-                let tidx: u32 = vr_uleb32(b, sr);
-                sr.ok && s2 == 17 && tidx < sp.core_types && (!do_inc || inc_core_sort(sp, 17))
-            },
-            1 -> {
-                let tidx: u32 = vr_uleb32(b, sr);
-                sr.ok && tidx < sp.comp_types && (!do_inc || inc_comp_sort(sp, 1))
-            },
-            2 -> {
-                let vt: u8 = vr_u8(b, sr);
-                let ok_v: bool = sr.ok && ((vt >= 115 && vt <= 127) || vr_skip_sleb(b, sr));
-                ok_v && (!do_inc || inc_comp_sort(sp, 2))
-            },
-            3 -> {
-                let bnd: u8 = vr_u8(b, sr);
-                let ok_b: bool = sr.ok && match bnd {
-                    0 -> {
-                        let _ti: u32 = vr_uleb32(b, sr);
-                        sr.ok
-                    },
-                    1 -> true,
-                    _ -> false
-                };
-                ok_b && (!do_inc || inc_comp_sort(sp, 3))
-            },
-            4 -> {
-                let tidx: u32 = vr_uleb32(b, sr);
-                sr.ok && tidx < sp.comp_types && (!do_inc || inc_comp_sort(sp, 4))
-            },
-            5 -> {
-                let tidx: u32 = vr_uleb32(b, sr);
-                sr.ok && tidx < sp.comp_types && (!do_inc || inc_comp_sort(sp, 5))
-            },
-            _ -> false
-        }
-    }
-
-    machine vr_canon_opts(
-        b: @[u8],
-        sr: @mutable ValReader,
-        sp: @CompSpaces
-    ) -> bool {
-        let n: u32 = vr_uleb32(b, sr);
-        step_o(b, sr, sp, n, 0)
-        machine step_o(
-            b: @[u8],
-            sr: @mutable ValReader,
-            sp: @CompSpaces,
-            n: u32,
-            k: u32
-        ) -> bool
-            requires k <= 16
-            terminates by 16 - k
-        {
-            transition sr.ok && k < n && k < 16 {
+    let status_allows_core_scan: bool = (cval.status == |cv|::COMP_VAL_OK) || (cval.status == |cv|::COMP_VAL_ERR_INVALID_CORE_MODULE);
+    match status_allows_core_scan {
+        false -> res,
+        true ->
+            match (len >= 8u64) && (len <= bytes.length) {
+                false -> res,
                 true -> {
-                    let o: u8 = vr_u8(b, sr);
-                    let ok: bool = sr.ok && match o {
-                        0 -> true,
-                        1 -> true,
-                        2 -> true,
-                        3 -> {
-                            let m: u32 = vr_uleb32(b, sr);
-                            sr.ok && m < sp.core_memories
-                        },
-                        4 -> {
-                            let f: u32 = vr_uleb32(b, sr);
-                            sr.ok && f < sp.core_funcs
-                        },
-                        5 -> {
-                            let f: u32 = vr_uleb32(b, sr);
-                            sr.ok && f < sp.core_funcs
-                        },
-                        _ -> false
-                    };
-                    match ok {
-                        true -> step_o(b, sr, sp, n, k + 1),
-                        _ -> false
-                    }
-                },
-                _ -> {
-                    sr.ok && k >= n
-                }
-            }
-        }
-    }
-
-    machine vr_comp_type_def(
-        b: @[u8],
-        sr: @mutable ValReader,
-        sp: @CompSpaces,
-        depth: u32
-    ) -> bool {
-        transition depth < 8 {
-            true -> step_td(b, sr, sp, depth),
-            _ -> false
-        }
-        machine vr_cvaltype(
-            b: @[u8],
-            sr: @mutable ValReader
-        ) -> bool {
-            let b0: u8 = vr_u8(b, sr);
-            sr.ok && match b0 >= 115 && b0 <= 127 {
-                true -> true,
-                _ -> {
-                    (b0 & 128) == 0 || vr_skip_sleb(b, sr)
-                }
-            }
-        }
-        machine step_td(
-            b: @[u8],
-            sr: @mutable ValReader,
-            sp: @CompSpaces,
-            depth: u32
-        ) -> bool
-            requires depth < 8
-        {
-            let tag: u8 = vr_u8(b, sr);
-            sr.ok && match {
-                tag >= 115 && tag <= 127 -> true,
-                tag == 114 -> { // 0x72 Record
-                    let fc: u32 = vr_uleb32(b, sr);
-                    chk_rec(b, sr, fc, 0)
-                },
-                tag == 113 -> { // 0x71 Variant
-                    let cc: u32 = vr_uleb32(b, sr);
-                    chk_var(b, sr, cc, 0)
-                },
-                tag == 112 || tag == 107 -> vr_cvaltype(b, sr), // 0x70 List / 0x6B Option
-                tag == 111 -> { // 0x6F Tuple
-                    let ec: u32 = vr_uleb32(b, sr);
-                    chk_vt_n(b, sr, ec, 0)
-                },
-                tag == 110 || tag == 109 -> { // 0x6E Flags / 0x6D Enum
-                    let nc: u32 = vr_uleb32(b, sr);
-                    chk_nm_n(b, sr, nc, 0)
-                },
-                tag == 106 -> { // 0x6A Result (0=None, 1=Some(valtype))
-                    let o1: u8 = vr_u8(b, sr);
-                    let ok1: bool = sr.ok && match o1 {
-                        0 -> true,
-                        1 -> vr_cvaltype(b, sr),
-                        _ -> false
-                    };
-                    let o2: u8 = match ok1 {
-                        true -> vr_u8(b, sr),
-                        _ -> 255u8
-                    };
-                    ok1 && sr.ok && match o2 {
-                        0 -> true,
-                        1 -> vr_cvaltype(b, sr),
-                        _ -> false
-                    }
-                },
-                tag == 105 || tag == 104 -> {
-                    let _ti: u32 = vr_uleb32(b, sr);
-                    sr.ok
-                }, // 0x69 Own / 0x68 Borrow
-                tag == 64 -> { // 0x40 FuncType
-                    let pc: u32 = vr_uleb32(b, sr);
-                    let okp: bool = sr.ok && chk_rec(b, sr, pc, 0);
-                    let rtag: u8 = match okp {
-                        true -> vr_u8(b, sr),
-                        _ -> 255u8
-                    };
-                    okp && sr.ok && match rtag {
-                        0 -> vr_cvaltype(b, sr),
-                        1 -> {
-                            let rc: u32 = vr_uleb32(b, sr);
-                            sr.ok && chk_rec(b, sr, rc, 0)
-                        },
-                        _ -> false
-                    }
-                },
-                tag == 66 -> { // 0x42 InstanceType
-                    let dc: u32 = vr_uleb32(b, sr);
-                    chk_inst_decls(b, sr, sp, depth, dc, 0)
-                },
-                _ -> false
-            }
-        }
-        machine chk_rec(
-            b: @[u8],
-            sr: @mutable ValReader,
-            cnt: u32,
-            k: u32
-        ) -> bool
-            requires k <= 64
-            terminates by 64 - k
-        {
-            transition sr.ok && k < cnt && k < 64 {
-                true -> {
-                    match vr_skip_name(b, sr) && vr_cvaltype(b, sr) {
-                        true -> chk_rec(b, sr, cnt, k + 1),
-                        _ -> false
-                    }
-                },
-                _ -> {
-                    sr.ok && k >= cnt
-                }
-            }
-        }
-        machine chk_var(
-            b: @[u8],
-            sr: @mutable ValReader,
-            cnt: u32,
-            k: u32
-        ) -> bool
-            requires k <= 64
-            terminates by 64 - k
-        {
-            transition sr.ok && k < cnt && k < 64 {
-                true -> {
-                    let okn: bool = vr_skip_name(b, sr);
-                    let fl: u8 = match okn {
-                        true -> vr_u8(b, sr),
-                        _ -> 255u8
-                    };
-                    let okt: bool = okn && sr.ok && match fl {
-                        0 -> true,
-                        1 -> vr_cvaltype(b, sr),
-                        _ -> false
-                    };
-                    let rfl: u8 = match okt {
-                        true -> vr_u8(b, sr),
-                        _ -> 255u8
-                    };
-                    let okr: bool = okt && sr.ok && (rfl == 0 || rfl == 1);
-                    match okr {
-                        true -> chk_var(b, sr, cnt, k + 1),
-                        _ -> false
-                    }
-                },
-                _ -> {
-                    sr.ok && k >= cnt
-                }
-            }
-        }
-        machine chk_vt_n(
-            b: @[u8],
-            sr: @mutable ValReader,
-            cnt: u32,
-            k: u32
-        ) -> bool
-            requires k <= 64
-            terminates by 64 - k
-        {
-            transition sr.ok && k < cnt && k < 64 {
-                true ->
-                    match vr_cvaltype(b, sr) {
-                        true -> chk_vt_n(b, sr, cnt, k + 1),
-                        _ -> false
-                    },
-                _ -> {
-                    sr.ok && k >= cnt
-                }
-            }
-        }
-        machine chk_nm_n(
-            b: @[u8],
-            sr: @mutable ValReader,
-            cnt: u32,
-            k: u32
-        ) -> bool
-            requires k <= 64
-            terminates by 64 - k
-        {
-            transition sr.ok && k < cnt && k < 64 {
-                true ->
-                    match vr_skip_name(b, sr) {
-                        true -> chk_nm_n(b, sr, cnt, k + 1),
-                        _ -> false
-                    },
-                _ -> {
-                    sr.ok && k >= cnt
-                }
-            }
-        }
-        machine chk_inst_decls(
-            b: @[u8],
-            sr: @mutable ValReader,
-            sp: @CompSpaces,
-            depth: u32,
-            cnt: u32,
-            k: u32
-        ) -> bool
-            requires depth < 8, k <= 64
-            terminates by 64 - k
-        {
-            transition sr.ok && k < cnt && k < 64 {
-                true -> {
-                    let _d: u32 = depth;
-                    let dk: u8 = vr_u8(b, sr);
-                    let okd: bool = sr.ok && match dk {
-                        0 -> vr_cvaltype(b, sr),
-                        1 -> vr_cvaltype(b, sr),
-                        2 -> {
-                            let s: u8 = vr_u8(b, sr);
-                            let _s2: u8 = match s == 0 {
-                                true -> vr_u8(b, sr),
-                                _ -> 0u8
-                            };
-                            let tgt: u8 = vr_u8(b, sr);
-                            sr.ok && match tgt {
-                                0 -> {
-                                    let _ii: u32 = vr_uleb32(b, sr);
-                                    vr_skip_name(b, sr)
-                                },
-                                1 -> {
-                                    let _ii: u32 = vr_uleb32(b, sr);
-                                    vr_skip_name(b, sr)
-                                },
-                                2 -> {
-                                    let _ct: u32 = vr_uleb32(b, sr);
-                                    let _ix: u32 = vr_uleb32(b, sr);
-                                    sr.ok
-                                },
-                                _ -> false
-                            }
-                        },
-                        4 -> {
-                            let ok_n: bool = vr_comp_extern_name(b, sr);
-                            mutable tmp: CompSpaces = CompSpaces {
-                                core_modules: sp.core_modules,
-                                core_instances: sp.core_instances,
-                                core_types: 64,
-                                core_funcs: sp.core_funcs,
-                                core_tables: sp.core_tables,
-                                core_memories: sp.core_memories,
-                                core_globals: sp.core_globals,
-                                components: sp.components,
-                                comp_instances: sp.comp_instances,
-                                comp_types: 64,
-                                comp_funcs: sp.comp_funcs,
-                                comp_values: sp.comp_values
-                            };
-                            ok_n && vr_comp_extern_desc(b, sr, @mutable tmp, false)
-                        },
-                        _ -> false
-                    };
-                    match okd {
-                        true -> chk_inst_decls(b, sr, sp, depth, cnt, k + 1),
-                        _ -> false
-                    }
-                },
-                _ -> {
-                    sr.ok && k >= cnt
-                }
-            }
-        }
-    }
-
-    machine step_comp(
-        b: @[u8],
-        end: u64,
-        r: @mutable ValReader,
-        sp: @mutable CompSpaces,
-        res: @mutable WasmValidateResult,
-        steps: u64
-    )
-        requires end <= b.length, steps <= 64
-        terminates by 64 - steps
-    {
-        transition r.ok && r.pos < end && steps < 64 {
-            true -> do_comp_sec(b, end, r, sp, res, steps),
-            _ -> {}
-        }
-        machine do_comp_sec(
-            b: @[u8],
-            end: u64,
-            r: @mutable ValReader,
-            sp: @mutable CompSpaces,
-            res: @mutable WasmValidateResult,
-            steps: u64
-        )
-            requires r.pos < end, end <= b.length, steps < 64
-        {
-            let sec_off: u64 = r.pos;
-            let sec_id: u8 = vr_u8(b, r);
-            let sec_len: u32 = vr_uleb32(b, r);
-            let sl64: u64 = sec_len as u64;
-            let cur_pos: u64 = r.pos;
-            transition !r.ok || sec_id > 11 || cur_pos > 1073741824 || sl64 > 1073741824 || cur_pos + sl64 > end {
-                true -> {
-                    res.ok = false;
-                    res.err_code = VERR_BAD_COMPONENT;
-                    res.err_pos = sec_off;
-                },
-                _ -> {
-                    let sec_end: u64 = cur_pos + sl64;
-                    mutable sr: ValReader = ValReader { pos: cur_pos, limit: sec_end, err: VERR_NONE, ok: true };
-                    let sec_ok: bool = val_comp_sec(b, sec_id, cur_pos, sl64, @mutable sr, sp, res);
-                    let len_ok: bool = sec_id == 0 || sec_id == 1 || sec_id == 4 || sr.pos == sec_end;
-                    transition sec_ok && sr.ok && len_ok {
+                    res.ok = true;
+                    res.err_code = VERR_NONE;
+                    res.err_pos = 0u64;
+                    scan_core_modules(bytes, len, 8u64, len - 8u64, @mutable res);
+                    match (cval.status != |cv|::COMP_VAL_OK) && res.ok {
                         true -> {
-                            r.pos = sec_end;
-                            step_comp(b, end, r, sp, res, steps + 1)
-                        },
-                        _ -> {
                             res.ok = false;
-                            match res.err_code == 0 {
-                                true -> {
-                                    res.err_code = VERR_BAD_COMPONENT;
-                                    res.err_pos = sec_off;
-                                },
-                                _ -> {}
-                            };
-                        }
-                    }
-                }
-            }
-        }
-        machine val_comp_sec(
-            b: @[u8],
-            sec_id: u8,
-            cur_pos: u64,
-            sl64: u64,
-            sr: @mutable ValReader,
-            sp: @mutable CompSpaces,
-            res: @mutable WasmValidateResult
-        ) -> bool
-            requires cur_pos <= 1073741824, cur_pos <= sr.limit, sr.limit <= b.length
-        {
-            transition sec_id {
-                0 -> vr_skip_name(b, sr),
-                1 -> {
-                    let cres: WasmValidateResult = validate_core_wasm_binary(b, cur_pos, sl64, false, false);
-                    let ok_cm: bool = sp.core_modules < 1048576;
-                    match ok_cm {
-                        true -> {
-                            sp.core_modules = sp.core_modules + 1;
+                            res.err_code = VERR_BAD_COMPONENT;
+                            res.err_pos = cval.error_offset;
                         },
                         _ -> {}
                     };
-                    match res.core_module_count < 256 {
+                    match res.ok && (res.core_module_count == 0u32) {
                         true -> {
-                            res.core_module_count = res.core_module_count + 1;
+                            res.ok = false;
+                            res.err_code = VERR_BAD_COMPONENT;
                         },
                         _ -> {}
                     };
-                    res.type_count = cres.type_count;
-                    res.import_count = cres.import_count;
-                    res.defined_func_count = cres.defined_func_count;
-                    res.export_count = cres.export_count;
-                    res.mem_count = cres.mem_count;
-                    ok_cm && match !cres.ok {
-                        true -> {
-                            res.err_code = cres.err_code;
-                            res.err_pos = cres.err_pos;
-                            false
-                        },
-                        _ -> true
-                    }
-                },
-                2 -> {
-                    let cnt: u32 = vr_uleb32(b, sr);
-                    chk_core_insts(b, sr, sp, cnt, 0)
-                },
-                3 -> {
-                    sr.pos = sr.limit;
-                    true
-                }, // CoreType opaque count validated by framing
-                4 -> {
-                    let ok_n: bool = sl64 >= 8 && cur_pos + 7 < b.length && b[cur_pos] == 0 && b[cur_pos + 1] == 97 && b[cur_pos + 4] == 13 && sp.components < 1048576;
-                    match ok_n {
-                        true -> {
-                            sp.components = sp.components + 1;
-                            true
-                        },
-                        _ -> false
-                    }
-                },
-                5 -> {
-                    let cnt: u32 = vr_uleb32(b, sr);
-                    chk_comp_insts(b, sr, sp, cnt, 0)
-                },
-                6 -> {
-                    let cnt: u32 = vr_uleb32(b, sr);
-                    chk_aliases(b, sr, sp, cnt, 0)
-                },
-                7 -> {
-                    let cnt: u32 = vr_uleb32(b, sr);
-                    chk_comp_types(b, sr, sp, cnt, 0)
-                },
-                8 -> {
-                    let cnt: u32 = vr_uleb32(b, sr);
-                    chk_canons(b, sr, sp, cnt, 0)
-                },
-                9 -> {
-                    let fi: u32 = vr_uleb32(b, sr);
-                    let argc: u32 = vr_uleb32(b, sr);
-                    let oka: bool = sr.ok && fi < sp.comp_funcs && chk_start_args(b, sr, sp, argc, 0);
-                    let rc: u32 = match oka {
-                        true -> vr_uleb32(b, sr),
-                        _ -> 0u32
-                    };
-                    match oka && sr.ok && sp.comp_values <= 1048576 && rc <= 1048576 {
-                        true -> {
-                            sp.comp_values = sp.comp_values + rc;
-                            true
-                        },
-                        _ -> false
-                    }
-                },
-                10 -> {
-                    let cnt: u32 = vr_uleb32(b, sr);
-                    chk_comp_imps(b, sr, sp, cnt, 0)
-                },
-                11 -> {
-                    let cnt: u32 = vr_uleb32(b, sr);
-                    chk_comp_exps(b, sr, sp, cnt, 0)
-                },
-                _ -> false
-            }
-        }
-        machine chk_core_insts(
-            b: @[u8],
-            sr: @mutable ValReader,
-            sp: @mutable CompSpaces,
-            cnt: u32,
-            i: u32
-        ) -> bool
-            requires i <= 64
-            terminates by 64 - i
-        {
-            transition sr.ok && i < cnt && i < 64 {
-                true -> {
-                    let k: u8 = vr_u8(b, sr);
-                    let ok: bool = sr.ok && sp.core_instances < 1048576 && match k {
-                        0 -> {
-                            let midx: u32 = vr_uleb32(b, sr);
-                            let argc: u32 = vr_uleb32(b, sr);
-                            sr.ok && midx < sp.core_modules && chk_ci_args(b, sr, sp, argc, 0)
-                        },
-                        1 -> {
-                            let ecnt: u32 = vr_uleb32(b, sr);
-                            sr.ok && chk_ci_exps(b, sr, ecnt, 0)
-                        },
-                        _ -> false
-                    };
-                    match ok && sp.core_instances < 1048576 {
-                        true -> {
-                            sp.core_instances = sp.core_instances + 1;
-                            chk_core_insts(b, sr, sp, cnt, i + 1)
-                        },
-                        _ -> false
-                    }
-                },
-                _ -> {
-                    sr.ok && i >= cnt
+                    res
                 }
             }
-            machine chk_ci_args(
-                b: @[u8],
-                sr: @mutable ValReader,
-                sp: @CompSpaces,
-                argc: u32,
-                j: u32
-            ) -> bool
-                requires j <= 64
-                terminates by 64 - j
-            {
-                transition sr.ok && j < argc && j < 64 {
+    }
+
+    machine scan_core_modules(
+        b: @[u8],
+        end: u64,
+        pos: u64,
+        budget: u64,
+        res: @mutable WasmValidateResult
+    )
+        requires end >= 8u64 && end <= b.length && pos <= end
+        terminates by budget
+    {
+        transition (pos >= end) || (budget == 0u64) || !res.ok {
+            true ->
+                match res.ok && (pos < end) {
                     true -> {
-                        let okn: bool = vr_skip_name(b, sr);
-                        let s: u8 = vr_u8(b, sr);
-                        let idx: u32 = vr_uleb32(b, sr);
-                        match okn && sr.ok && s == 18 && idx < sp.core_instances {
-                            true -> chk_ci_args(b, sr, sp, argc, j + 1),
-                            _ -> false
-                        }
+                        res.ok = false;
+                        res.err_code = VERR_EOF;
+                        res.err_pos = pos;
+                    },
+                    _ -> {}
+                },
+            _ -> {
+                let sec_id: u8 = b[pos];
+                let len_dec: |leb|::DecodeU32Result = |leb|::decode_u32(@b[0..end], pos + 1u64);
+                match len_dec.status != |leb|::CODEC_OK {
+                    true -> {
+                        res.ok = false;
+                        res.err_code = map_leb_err(len_dec.status);
+                        res.err_pos = pos;
                     },
                     _ -> {
-                        sr.ok && j >= argc
-                    }
-                }
-            }
-            machine chk_ci_exps(
-                b: @[u8],
-                sr: @mutable ValReader,
-                ecnt: u32,
-                j: u32
-            ) -> bool
-                requires j <= 64
-                terminates by 64 - j
-            {
-                transition sr.ok && j < ecnt && j < 64 {
-                    true -> {
-                        let okn: bool = vr_skip_name(b, sr);
-                        let k: u8 = vr_u8(b, sr);
-                        let _idx: u32 = vr_uleb32(b, sr);
-                        match okn && sr.ok && k <= 3 {
-                            true -> chk_ci_exps(b, sr, ecnt, j + 1),
-                            _ -> false
+                        let payload_start: u64 = len_dec.next_cursor;
+                        let payload_len: u64 = len_dec.value as u64;
+                        match (payload_start <= pos) || (payload_start > end) {
+                            true -> {
+                                res.ok = false;
+                                res.err_code = VERR_EOF;
+                                res.err_pos = pos;
+                            },
+                            _ -> {
+                                let remaining: u64 = end - payload_start;
+                                match payload_len > remaining {
+                                    true -> {
+                                        res.ok = false;
+                                        res.err_code = VERR_EOF;
+                                        res.err_pos = pos;
+                                    },
+                                    _ -> {
+                                        let slack: u64 = remaining - payload_len;
+                                        let sec_end: u64 = end - slack;
+                                        match sec_id == |cm|::COMP_SECTION_CORE_MODULE {
+                                            true -> {
+                                                let cres: WasmValidateResult = validate_core_wasm_binary(b, payload_start, payload_len, false, false);
+                                                match res.core_module_count < 0xFFFFFFFFu32 {
+                                                    true -> {
+                                                        res.core_module_count = res.core_module_count + 1u32;
+                                                    },
+                                                    _ -> {}
+                                                };
+                                                res.type_count = cres.type_count;
+                                                res.import_count = cres.import_count;
+                                                res.defined_func_count = cres.defined_func_count;
+                                                res.export_count = cres.export_count;
+                                                res.mem_count = cres.mem_count;
+                                                match !cres.ok {
+                                                    true -> {
+                                                        res.ok = false;
+                                                        res.err_code = cres.err_code;
+                                                        res.err_pos = cres.err_pos;
+                                                    },
+                                                    _ -> scan_core_modules(b, end, sec_end, budget - 1u64, res)
+                                                }
+                                            },
+                                            _ -> scan_core_modules(b, end, sec_end, budget - 1u64, res)
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    },
-                    _ -> {
-                        sr.ok && j >= ecnt
                     }
-                }
-            }
-        }
-        machine chk_comp_insts(
-            b: @[u8],
-            sr: @mutable ValReader,
-            sp: @mutable CompSpaces,
-            cnt: u32,
-            i: u32
-        ) -> bool
-            requires i <= 64
-            terminates by 64 - i
-        {
-            transition sr.ok && i < cnt && i < 64 {
-                true -> {
-                    let k: u8 = vr_u8(b, sr);
-                    let ok: bool = sr.ok && match k {
-                        0 -> {
-                            let cidx: u32 = vr_uleb32(b, sr);
-                            let argc: u32 = vr_uleb32(b, sr);
-                            sr.ok && cidx < sp.components && chk_ci_cargs(b, sr, argc, 0)
-                        },
-                        1 -> {
-                            let ecnt: u32 = vr_uleb32(b, sr);
-                            sr.ok && chk_ci_cexps(b, sr, sp, ecnt, 0)
-                        },
-                        _ -> false
-                    };
-                    match ok && sp.comp_instances < 1048576 {
-                        true -> {
-                            sp.comp_instances = sp.comp_instances + 1;
-                            chk_comp_insts(b, sr, sp, cnt, i + 1)
-                        },
-                        _ -> false
-                    }
-                },
-                _ -> {
-                    sr.ok && i >= cnt
-                }
-            }
-            machine chk_ci_cargs(
-                b: @[u8],
-                sr: @mutable ValReader,
-                argc: u32,
-                j: u32
-            ) -> bool
-                requires j <= 64
-                terminates by 64 - j
-            {
-                transition sr.ok && j < argc && j < 64 {
-                    true -> {
-                        let okn: bool = vr_skip_name(b, sr);
-                        let _s: u8 = vr_u8(b, sr);
-                        let _s2: u8 = match _s == 0 {
-                            true -> vr_u8(b, sr),
-                            _ -> 0u8
-                        };
-                        let _ix: u32 = vr_uleb32(b, sr);
-                        match okn && sr.ok {
-                            true -> chk_ci_cargs(b, sr, argc, j + 1),
-                            _ -> false
-                        }
-                    },
-                    _ -> {
-                        sr.ok && j >= argc
-                    }
-                }
-            }
-            machine chk_ci_cexps(
-                b: @[u8],
-                sr: @mutable ValReader,
-                sp: @CompSpaces,
-                ecnt: u32,
-                j: u32
-            ) -> bool
-                requires j <= 64
-                terminates by 64 - j
-            {
-                transition sr.ok && j < ecnt && j < 64 {
-                    true -> {
-                        let okn: bool = vr_comp_extern_name(b, sr);
-                        let s: u8 = vr_u8(b, sr);
-                        let idx: u32 = vr_uleb32(b, sr);
-                        match okn && sr.ok && check_comp_sort_idx(sp, s, idx) {
-                            true -> chk_ci_cexps(b, sr, sp, ecnt, j + 1),
-                            _ -> false
-                        }
-                    },
-                    _ -> {
-                        sr.ok && j >= ecnt
-                    }
-                }
-            }
-        }
-        machine chk_aliases(
-            b: @[u8],
-            sr: @mutable ValReader,
-            sp: @mutable CompSpaces,
-            cnt: u32,
-            i: u32
-        ) -> bool
-            requires i <= 128
-            terminates by 128 - i
-        {
-            transition sr.ok && i < cnt && i < 128 {
-                true -> {
-                    let s0: u8 = vr_u8(b, sr);
-                    let is_core: bool = s0 == 0;
-                    let s1: u8 = match is_core {
-                        true -> vr_u8(b, sr),
-                        _ -> s0
-                    };
-                    let tgt: u8 = vr_u8(b, sr);
-                    let ok_t: bool = sr.ok && match tgt {
-                        0 -> {
-                            let ci: u32 = vr_uleb32(b, sr);
-                            sr.ok && ci < sp.comp_instances && vr_skip_name(b, sr)
-                        },
-                        1 -> {
-                            let ci: u32 = vr_uleb32(b, sr);
-                            sr.ok && ci < sp.core_instances && vr_skip_name(b, sr)
-                        },
-                        2 -> {
-                            let _oc: u32 = vr_uleb32(b, sr);
-                            let _oi: u32 = vr_uleb32(b, sr);
-                            sr.ok
-                        },
-                        _ -> false
-                    };
-                    let ok_i: bool = ok_t && match is_core {
-                        true -> inc_core_sort(sp, s1),
-                        _ -> inc_comp_sort(sp, s1)
-                    };
-                    match ok_i {
-                        true -> chk_aliases(b, sr, sp, cnt, i + 1),
-                        _ -> false
-                    }
-                },
-                _ -> {
-                    sr.ok && i >= cnt
-                }
-            }
-        }
-        machine chk_comp_types(
-            b: @[u8],
-            sr: @mutable ValReader,
-            sp: @mutable CompSpaces,
-            cnt: u32,
-            i: u32
-        ) -> bool
-            requires i <= 128
-            terminates by 128 - i
-        {
-            transition sr.ok && i < cnt && i < 128 {
-                true -> {
-                    let ok: bool = vr_comp_type_def(b, sr, sp, 0);
-                    match ok && sp.comp_types < 1048576 {
-                        true -> {
-                            sp.comp_types = sp.comp_types + 1;
-                            chk_comp_types(b, sr, sp, cnt, i + 1)
-                        },
-                        _ -> false
-                    }
-                },
-                _ -> {
-                    sr.ok && i >= cnt
-                }
-            }
-        }
-        machine chk_canons(
-            b: @[u8],
-            sr: @mutable ValReader,
-            sp: @mutable CompSpaces,
-            cnt: u32,
-            i: u32
-        ) -> bool
-            requires i <= 128
-            terminates by 128 - i
-        {
-            transition sr.ok && i < cnt && i < 128 {
-                true -> {
-                    let tag: u8 = vr_u8(b, sr);
-                    let ok: bool = sr.ok && match tag {
-                        0 -> {
-                            let z: u8 = vr_u8(b, sr);
-                            let cf: u32 = vr_uleb32(b, sr);
-                            let oko: bool = z == 0 && sr.ok && cf < sp.core_funcs && vr_canon_opts(b, sr, sp);
-                            let ti: u32 = match oko {
-                                true -> vr_uleb32(b, sr),
-                                _ -> 0u32
-                            };
-                            let ok_r: bool = oko && sr.ok && ti < sp.comp_types && sp.comp_funcs < 1048576;
-                            match ok_r {
-                                true -> {
-                                    sp.comp_funcs = sp.comp_funcs + 1;
-                                    true
-                                },
-                                _ -> false
-                            }
-                        },
-                        1 -> {
-                            let z: u8 = vr_u8(b, sr);
-                            let fi: u32 = vr_uleb32(b, sr);
-                            let oko: bool = z == 0 && sr.ok && fi < sp.comp_funcs && vr_canon_opts(b, sr, sp);
-                            match oko && sp.core_funcs < 1048576 {
-                                true -> {
-                                    sp.core_funcs = sp.core_funcs + 1;
-                                    true
-                                },
-                                _ -> false
-                            }
-                        },
-                        2 -> {
-                            let ti: u32 = vr_uleb32(b, sr);
-                            match sr.ok && ti < sp.comp_types && sp.core_funcs < 1048576 {
-                                true -> {
-                                    sp.core_funcs = sp.core_funcs + 1;
-                                    true
-                                },
-                                _ -> false
-                            }
-                        },
-                        3 -> {
-                            let ti: u32 = vr_uleb32(b, sr);
-                            match sr.ok && ti < sp.comp_types && sp.core_funcs < 1048576 {
-                                true -> {
-                                    sp.core_funcs = sp.core_funcs + 1;
-                                    true
-                                },
-                                _ -> false
-                            }
-                        },
-                        4 -> {
-                            let ti: u32 = vr_uleb32(b, sr);
-                            match sr.ok && ti < sp.comp_types && sp.core_funcs < 1048576 {
-                                true -> {
-                                    sp.core_funcs = sp.core_funcs + 1;
-                                    true
-                                },
-                                _ -> false
-                            }
-                        },
-                        _ -> false
-                    };
-                    match ok {
-                        true -> chk_canons(b, sr, sp, cnt, i + 1),
-                        _ -> false
-                    }
-                },
-                _ -> {
-                    sr.ok && i >= cnt
-                }
-            }
-        }
-        machine chk_start_args(
-            b: @[u8],
-            sr: @mutable ValReader,
-            sp: @CompSpaces,
-            argc: u32,
-            j: u32
-        ) -> bool
-            requires j <= 64
-            terminates by 64 - j
-        {
-            transition sr.ok && j < argc && j < 64 {
-                true -> {
-                    let v: u32 = vr_uleb32(b, sr);
-                    match sr.ok && v < sp.comp_values {
-                        true -> chk_start_args(b, sr, sp, argc, j + 1),
-                        _ -> false
-                    }
-                },
-                _ -> {
-                    sr.ok && j >= argc
-                }
-            }
-        }
-        machine chk_comp_imps(
-            b: @[u8],
-            sr: @mutable ValReader,
-            sp: @mutable CompSpaces,
-            cnt: u32,
-            i: u32
-        ) -> bool
-            requires i <= 128
-            terminates by 128 - i
-        {
-            transition sr.ok && i < cnt && i < 128 {
-                true -> {
-                    let ok: bool = vr_comp_extern_name(b, sr) && vr_comp_extern_desc(b, sr, sp, true);
-                    match ok {
-                        true -> chk_comp_imps(b, sr, sp, cnt, i + 1),
-                        _ -> false
-                    }
-                },
-                _ -> {
-                    sr.ok && i >= cnt
-                }
-            }
-        }
-        machine chk_comp_exps(
-            b: @[u8],
-            sr: @mutable ValReader,
-            sp: @mutable CompSpaces,
-            cnt: u32,
-            i: u32
-        ) -> bool
-            requires i <= 128
-            terminates by 128 - i
-        {
-            transition sr.ok && i < cnt && i < 128 {
-                true -> {
-                    let okn: bool = vr_comp_extern_name(b, sr);
-                    let s: u8 = vr_u8(b, sr);
-                    let idx: u32 = vr_uleb32(b, sr);
-                    let has_opt: u8 = vr_u8(b, sr);
-                    let ok_opt: bool = okn && sr.ok && check_comp_sort_idx(sp, s, idx) && match has_opt {
-                        0 -> true,
-                        1 -> vr_comp_extern_desc(b, sr, sp, false),
-                        _ -> false
-                    };
-                    let ok_inc: bool = ok_opt && inc_comp_sort(sp, s);
-                    match ok_inc {
-                        true -> chk_comp_exps(b, sr, sp, cnt, i + 1),
-                        _ -> false
-                    }
-                },
-                _ -> {
-                    sr.ok && i >= cnt
                 }
             }
         }
