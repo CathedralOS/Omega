@@ -17,46 +17,11 @@ pub fn check_integer_affine_bound_conversion(
     if let Some(required) = form.multiple_remainder_bounds() {
         return super::remainder::check_multiple_bound(form, required, root_bound, conclusion);
     }
-    let expected = map_integer_affine_bound(form, root_bound);
-    if expected
-        .as_ref()
-        .is_ok_and(|expected| conclusion == expected)
-    {
+    let expected = map_integer_affine_bound(form, root_bound)?;
+    if conclusion == &expected {
         return Ok(());
     }
-    if form
-        .endpoint_steps
-        .iter()
-        .any(|step| matches!(step, CheckedIntegerEndpointStep::Remainder(_)))
-        && map_integer_affine_bound_with_remainder_policy(
-            form,
-            root_bound,
-            RemainderUpperBound::TotalImage,
-        )
-        .as_ref()
-        .is_ok_and(|legacy| conclusion == legacy)
-    {
-        return Ok(());
-    }
-    expected?;
     Err(IntegerAffineBoundConversionError::ConclusionMismatch)
-}
-
-#[derive(Clone, Copy)]
-enum RemainderUpperBound {
-    DividendIntersection,
-    TotalImage,
-}
-
-pub fn map_integer_affine_bound(
-    form: &CheckedIntegerAffineForm,
-    root_bound: &Proposition,
-) -> Result<Proposition, IntegerAffineBoundConversionError> {
-    map_integer_affine_bound_with_remainder_policy(
-        form,
-        root_bound,
-        RemainderUpperBound::DividendIntersection,
-    )
 }
 
 #[derive(Clone, Copy)]
@@ -131,7 +96,6 @@ fn walk_endpoint_steps(
     strict: bool,
     root_is_lower_endpoint: bool,
     bound: &ScalarTerm,
-    remainder_upper_bound: RemainderUpperBound,
 ) -> Result<ChainWalk, IntegerAffineBoundConversionError> {
     let (integer, mut mapped) = bound
         .integer_big()
@@ -180,12 +144,7 @@ fn walk_endpoint_steps(
                     && (mapped.is_negative() || mapped.is_zero())
                 {
                     BigInt::zero()
-                } else if integer.sign() == IntegerSign::Unsigned
-                    && matches!(
-                        remainder_upper_bound,
-                        RemainderUpperBound::DividendIntersection
-                    )
-                {
+                } else if integer.sign() == IntegerSign::Unsigned {
                     mapped.min(maximum)
                 } else {
                     maximum
@@ -255,10 +214,9 @@ fn walk_endpoint_steps(
     })
 }
 
-fn map_integer_affine_bound_with_remainder_policy(
+pub fn map_integer_affine_bound(
     form: &CheckedIntegerAffineForm,
     root_bound: &Proposition,
-    remainder_upper_bound: RemainderUpperBound,
 ) -> Result<Proposition, IntegerAffineBoundConversionError> {
     match bound_route(form) {
         BoundRoute::Remainder => return super::remainder::map_bound(form, root_bound),
@@ -298,13 +256,7 @@ fn map_integer_affine_bound_with_remainder_policy(
     if relative_translation::applies(form, strict, bound) {
         return relative_translation::map(form, evidence_members);
     }
-    let mut walk = walk_endpoint_steps(
-        form,
-        strict,
-        root_is_lower_endpoint,
-        bound,
-        remainder_upper_bound,
-    )?;
+    let mut walk = walk_endpoint_steps(form, strict, root_is_lower_endpoint, bound)?;
     for member in evidence_members {
         let Some(position) = walk
             .required_evidence
@@ -393,14 +345,7 @@ pub fn integer_affine_wrapping_evidence(
     let BoundRoute::Chain = bound_route(form) else {
         return Ok(Vec::new());
     };
-    Ok(walk_endpoint_steps(
-        form,
-        strict,
-        root_is_lower_endpoint,
-        bound,
-        RemainderUpperBound::DividendIntersection,
-    )?
-    .required_evidence)
+    Ok(walk_endpoint_steps(form, strict, root_is_lower_endpoint, bound)?.required_evidence)
 }
 
 fn wrapping_side_needs_evidence(current_is_lower: bool, literal: i128) -> bool {
