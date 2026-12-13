@@ -94,6 +94,95 @@ fn affine_declaration(
 }
 
 #[test]
+fn store_collapses_only_complete_typed_siblings_at_the_selected_place() {
+    use super::field_stores::{Sibling, take_complete_siblings};
+    use terminal_psi::{StructuralAffineDiscard, StructuralPathSegment::FixedIndex};
+
+    let entry = |owner, index, ty| StructuralAffineDiscard {
+        place: place(owner),
+        path: vec![field("left"), FixedIndex(index)],
+        structural_type: structural_type(ty),
+    };
+    let mut parent = StructuralAffineDiscard {
+        place: place(2),
+        path: vec![field("left")],
+        structural_type: structural_type(1),
+    };
+    let mut frontier = crate::SortedIdSet::from([entry(1, 0, 2), entry(3, 0, 2), entry(2, 1, 3)]);
+    let elements = || {
+        (0..64).map(|index| {
+            Ok(Sibling {
+                case: None,
+                segment: FixedIndex(index),
+                structural_type: structural_type(2),
+            })
+        })
+    };
+    assert!(!take_complete_siblings(&mut frontier, &mut parent, std::iter::empty()).unwrap());
+    frontier.extend(
+        (0..64)
+            .filter(|&index| index != 1)
+            .map(|index| entry(2, index, 2)),
+    );
+    let incomplete = frontier.clone();
+    assert!(!take_complete_siblings(&mut frontier, &mut parent, elements()).unwrap());
+    assert_eq!(frontier, incomplete);
+    frontier.remove(&entry(2, 1, 3));
+    frontier.insert(entry(2, 1, 2));
+    assert!(take_complete_siblings(&mut frontier, &mut parent, elements()).unwrap());
+    assert_eq!(parent.path, [field("left")]);
+    assert_eq!(
+        frontier,
+        crate::SortedIdSet::from([entry(1, 0, 2), entry(3, 0, 2)])
+    );
+}
+
+#[test]
+fn store_checks_payload_and_common_fields_before_removing_any_siblings() {
+    use super::field_stores::{Sibling, take_complete_siblings};
+    use terminal_psi::{StructuralAffineDiscard, StructuralPathSegment::Case};
+
+    let case = semantic_vocabulary::StructuralCaseId::new(2).unwrap();
+    let entry = |path| StructuralAffineDiscard {
+        place: place(1),
+        path,
+        structural_type: structural_type(1),
+    };
+    let mut parent = entry(vec![]);
+    let other = entry(vec![field("right")]);
+    let mut frontier = crate::SortedIdSet::from([
+        entry(vec![field("left")]),
+        other.clone(),
+        entry(vec![field("middle")]),
+        entry(vec![Case(case), field("right")]),
+    ]);
+    let member = |case, name| {
+        Ok(Sibling {
+            case,
+            segment: field(name),
+            structural_type: structural_type(1),
+        })
+    };
+    let malformed = [
+        member(Some(case), "left"),
+        Err(TerminalInterpretError::AffineFrontierMismatch),
+    ];
+    let original = frontier.clone();
+    assert_eq!(
+        take_complete_siblings(&mut frontier, &mut parent, malformed.into_iter()),
+        Err(TerminalInterpretError::AffineFrontierMismatch)
+    );
+    assert_eq!(frontier, original);
+    let members = [
+        member(None, "middle"),
+        member(None, "left"),
+        member(Some(case), "right"),
+    ];
+    assert!(take_complete_siblings(&mut frontier, &mut parent, members.into_iter()).unwrap());
+    assert_eq!(frontier, crate::SortedIdSet::from([other]));
+}
+
+#[test]
 fn an_intact_owned_move_preserves_runtime_memberships_and_cannot_create_them() {
     use crate::engine::calls::frames::tests::empty_program;
     use crate::engine::execution::TerminalExecution;

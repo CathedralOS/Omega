@@ -2,7 +2,7 @@ use crate::SortedIdSet;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::StructuralRuntimePlace;
 use crate::engine::execution::TerminalExecution;
-use semantic_vocabulary::{PlaceId, StructuralPlaceKind, StructuralTypeId};
+use semantic_vocabulary::{PlaceId, StructuralCaseId, StructuralPlaceKind, StructuralTypeId};
 use terminal_psi::{
     StructuralAccess, StructuralAffineDiscard, StructuralMultiplicity, StructuralPathSegment,
     StructuralTypeShape,
@@ -66,87 +66,140 @@ impl TerminalExecution<'_> {
         if has_descendant {
             return Err(TerminalInterpretError::AffineFrontierMismatch);
         }
-        frontier.insert(StructuralAffineDiscard {
+        let types = self.structural_types();
+        let mut probe = StructuralAffineDiscard {
             place: destination,
-            path: selected_path.clone(),
+            path: selected_path,
             structural_type,
-        });
-        for depth in (0..selected_path.len()).rev() {
-            let parent_path = &selected_path[..depth];
+        };
+        frontier.insert(probe.clone());
+        for depth in (0..probe.path.len()).rev() {
+            probe.path.truncate(depth);
             // A case selects its payload namespace. The enclosing sum owns
             // the storage and can regain whole-value cleanup after the fill.
-            if matches!(parent_path.last(), Some(StructuralPathSegment::Case(_))) {
+            if matches!(probe.path.last(), Some(StructuralPathSegment::Case(_))) {
                 continue;
             }
             let parent_type = crate::engine::custody::resolve_structural_path_type(
-                &self.structural_types(),
+                &types,
                 root.structural_type,
-                parent_path,
+                &probe.path,
             )?;
             let declaration = self.structural_declaration(parent_type)?;
-            let children = match &declaration.shape {
+            let complete = match &declaration.shape {
                 StructuralTypeShape::Record { .. }
                 | terminal_psi::sum_or_mixed_shape_pattern!() => {
                     let case = match &declaration.shape {
                         StructuralTypeShape::Record { .. } => None,
                         _ => Some(
-                            self.stored_case_at_value(root, parent_path)
+                            self.stored_case_at_value(root, &probe.path)
                                 .ok_or(malformed())?,
                         ),
                     };
-                    terminal_psi::structural_initializer_declarations(&declaration.shape, case)
-                        .ok_or(malformed())?
-                        .filter_map(|(case, field)| {
-                            super::cleanup_field_type(&self.structural_types(), field)
-                                .transpose()
-                                .map(|ty| {
-                                    ty.map(|structural_type| {
-                                        let mut path = Vec::with_capacity(
-                                            parent_path.len() + 1 + usize::from(case.is_some()),
-                                        );
-                                        path.extend_from_slice(parent_path);
-                                        path.extend(case.map(StructuralPathSegment::Case));
-                                        path.push(StructuralPathSegment::Field(field.identity));
-                                        StructuralAffineDiscard {
-                                            place: destination,
-                                            path,
+                    let fields =
+                        terminal_psi::structural_initializer_declarations(&declaration.shape, case)
+                            .ok_or(malformed())?
+                            .filter_map(|(case, field)| {
+                                super::cleanup_field_type(&types, field)
+                                    .transpose()
+                                    .map(|ty| {
+                                        ty.map(|structural_type| Sibling {
+                                            case,
+                                            segment: StructuralPathSegment::Field(field.identity),
                                             structural_type,
-                                        }
+                                        })
                                     })
-                                })
-                        })
-                        .collect::<Result<Vec<_>, _>>()?
+                            });
+                    take_complete_siblings(frontier, &mut probe, fields)?
                 }
                 StructuralTypeShape::FixedArray {
                     element,
                     length: terminal_psi::ArrayExtent::Literal(length),
-                } if usize::try_from(*length).is_ok_and(|length| length <= frontier.len()) => (0
-                    ..*length)
-                    .map(|index| {
-                        let mut path = Vec::with_capacity(parent_path.len() + 1);
-                        path.extend_from_slice(parent_path);
-                        path.push(StructuralPathSegment::FixedIndex(index));
-                        StructuralAffineDiscard {
-                            place: destination,
-                            path,
+                } if usize::try_from(*length).is_ok_and(|length| length <= frontier.len()) => {
+                    let elements = (0..*length).map(|index| {
+                        Ok(Sibling {
+                            case: None,
+                            segment: StructuralPathSegment::FixedIndex(index),
                             structural_type: *element,
-                        }
-                    })
-                    .collect::<Vec<_>>(),
+                        })
+                    });
+                    take_complete_siblings(frontier, &mut probe, elements)?
+                }
                 _ => break,
             };
-            if children.is_empty() || !children.iter().all(|child| frontier.contains(child)) {
+            if !complete {
                 break;
             }
-            for child in children {
-                frontier.remove(&child);
-            }
-            frontier.insert(StructuralAffineDiscard {
-                place: destination,
-                path: parent_path.to_vec(),
-                structural_type: parent_type,
-            });
+            probe.structural_type = parent_type;
+            frontier.insert(probe.clone());
         }
         Ok(())
     }
+}
+
+pub(super) struct Sibling {
+    pub(super) case: Option<StructuralCaseId>,
+    pub(super) segment: StructuralPathSegment,
+    pub(super) structural_type: StructuralTypeId,
+}
+
+// A complete array or ordered record normally occupies one run in the sorted
+// frontier. Keep individual offsets only when fields arrive out of order or
+// other paths interleave. Commit removals only after validating every field.
+pub(super) fn take_complete_siblings(
+    frontier: &mut SortedIdSet<StructuralAffineDiscard>,
+    probe: &mut StructuralAffineDiscard,
+    mut siblings: impl Iterator<Item = Result<Sibling, TerminalInterpretError>>,
+) -> Result<bool, TerminalInterpretError> {
+    let depth = probe.path.len();
+    let rows = frontier.as_slice();
+    let mut run = 0..0;
+    let mut scattered = Vec::new();
+    while let Some(sibling) = siblings.next() {
+        let sibling = sibling?;
+        probe
+            .path
+            .extend(sibling.case.map(StructuralPathSegment::Case));
+        probe.path.push(sibling.segment);
+        probe.structural_type = sibling.structural_type;
+        let slot = if rows.get(run.end) == Some(probe) {
+            Ok(run.end)
+        } else {
+            rows.binary_search(probe)
+        };
+        probe.path.truncate(depth);
+        let Ok(slot) = slot else {
+            // A later inline carrier can still report a malformed declaration.
+            siblings.try_for_each(|sibling| sibling.map(|_| ()))?;
+            return Ok(false);
+        };
+        if run.is_empty() {
+            run = slot..slot + 1;
+        } else if slot == run.end {
+            run.end += 1;
+        } else if slot + 1 == run.start {
+            run.start = slot;
+        } else if !run.contains(&slot) {
+            scattered.extend(run);
+            run = slot..slot + 1;
+        }
+    }
+    if run.is_empty() {
+        return Ok(false);
+    }
+    if scattered.is_empty() {
+        frontier.remove_range(run);
+    } else {
+        scattered.extend(run);
+        scattered.sort_unstable();
+        scattered.dedup();
+        let mut removed = scattered.into_iter().peekable();
+        let mut slot = 0;
+        frontier.retain(|_| {
+            let keep = removed.next_if_eq(&slot).is_none();
+            slot += 1;
+            keep
+        });
+    }
+    Ok(true)
 }
