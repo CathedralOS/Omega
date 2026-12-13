@@ -1875,6 +1875,22 @@ public machine same_leaf_source(
             _ -> false
         }
     }
+    // SCCP folds executable arithmetic but leaves the erased contract
+    // expression intact. Compare the two checked values at the leaf of
+    // the enclosing relation, even when their instructions now differ.
+    machine folded_limit(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        literal: u64,
+        expression: u64,
+        operation: |psi|::Inst
+    ) -> bool
+        requires literal < |psi|::MAX_VALS, expression < |psi|::MAX_VALS
+    {
+        operation.imm == 0 && (operation.op == |psi|::OP_ADD_TRAP || operation.op == |psi|::OP_SUB_TRAP || operation.op == |psi|::OP_MUL_TRAP)
+            && ir.vals[literal].type_id == ir.vals[expression].type_id && |cint|::is_const_int_val(ir, cs, literal) && |cint|::is_const_int_val(ir, cs, expression)
+            && cs.val_lo_neg[literal] == cs.val_lo_neg[expression] && cs.val_lo[literal] == cs.val_lo[expression]
+    }
     // Cast inputs and uncast leaves use the same read identity. A record
     // without per-field slots can still have stable integer projections
     // when the exact read comes from an immutable parameter.
@@ -1892,6 +1908,8 @@ public machine same_leaf_source(
         transition {
             (left.op == |psi|::OP_READ || left.op == |psi|::OP_DEREF_READ) && (right.op == |psi|::OP_READ || right.op == |psi|::OP_DEREF_READ) ->
                 keyed && ((left.op == right.op && left.arg0 == right.arg0) || (left.op != right.op && left.type_id == right.type_id)),
+            left.op == |psi|::OP_CONST_INT && right.op != left.op -> folded_limit(ir, cs, a, b, right),
+            right.op == |psi|::OP_CONST_INT && left.op != right.op -> folded_limit(ir, cs, b, a, left),
             left.op != right.op -> false,
             left.op == |psi|::OP_CONST_INT -> left.imm == right.imm && left.arg0 == right.arg0,
             left.op == |psi|::OP_SLICE_LEN -> left.arg0 == right.arg0 && keyed,

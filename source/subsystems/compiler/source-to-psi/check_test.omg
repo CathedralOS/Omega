@@ -5816,6 +5816,18 @@ machine check_optimized_guard_and_midpoint(
     require_true(check_decl_id(midpoint, 2, tokens, program, mono, ir, state));
     require_true(recheck_fold(program, ir, state, |psi|::OP_SHR, |cst|::CHK_INDEX_OOB));
 
+    // Only the runtime guard folds. Its subexpression and the one in
+    // the call requirement must still denote the same integer.
+    let difference: @[u8] = "machine test(x:u64,y:u64)->u64 { transition y <= 120 && x <= (128 - 1) - y { true -> go(x,y), _ -> 0 } machine go(x:u64,y:u64)->u64 requires y <= 120, x <= (128 - 1) - y { x } }";
+    require_true(check_decl_id(difference, 1, tokens, program, mono, ir, state));
+    require_true(recheck_fold(program, ir, state, |psi|::OP_CONST_INT, |cst|::CHK_CALL_PRECOND));
+    let sum: @[u8] = "machine test(x:u64,y:u64)->u64 { transition y <= 120 && x <= (64 + 63) - y { true -> go(x,y), _ -> 0 } machine go(x:u64,y:u64)->u64 requires y <= 120, x <= (64 + 63) - y { x } }";
+    require_true(check_decl_id(sum, 1, tokens, program, mono, ir, state));
+    require_true(recheck_fold(program, ir, state, |psi|::OP_CONST_INT, |cst|::CHK_CALL_PRECOND));
+    let product: @[u8] = "machine test(x:u64,y:u64)->u64 { transition y <= 120 && x <= (9 * 14) - y { true -> go(x,y), _ -> 0 } machine go(x:u64,y:u64)->u64 requires y <= 120, x <= (9 * 14) - y { x } }";
+    require_true(check_decl_id(product, 1, tokens, program, mono, ir, state));
+    require_true(recheck_fold(program, ir, state, |psi|::OP_CONST_INT, |cst|::CHK_CALL_PRECOND));
+
     machine recheck_fold(
         program: @mutable |pops|::ProgramArena,
         ir: @mutable |psi|::TerminalMachine,
@@ -5845,6 +5857,12 @@ machine check_optimized_guard_and_midpoint(
                 let current: |psi|::Inst = ir.insts[index];
                 transition {
                     current.op != operation -> change_fold(ir, operation, index + 1),
+                    operation == |psi|::OP_CONST_INT && (current.imm == 127 || current.imm == 126) -> {
+                        // With y = 0 the weakened guard now permits x = 128.
+                        ir.insts[index].imm = 128;
+                        true
+                    },
+                    operation == |psi|::OP_CONST_INT -> change_fold(ir, operation, index + 1),
                     operation == |psi|::OP_CMP_NEQ && current.arg0 != current.arg1 -> {
                         // The new comparison can no longer cover the missing branch.
                         ir.insts[index].arg1 = current.arg0;
