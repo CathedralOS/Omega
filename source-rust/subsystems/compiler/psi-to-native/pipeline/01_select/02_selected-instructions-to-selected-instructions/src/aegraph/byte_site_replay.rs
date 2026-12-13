@@ -57,6 +57,7 @@ struct Missing {
 }
 
 struct Visit {
+    argument_owner: Option<usize>,
     serial: usize,
     machine: u64,
     // An operation can occur on excluded sites and in several regions.
@@ -135,6 +136,7 @@ struct Span {
 }
 
 struct Plan {
+    arguments: Option<bindings::arguments::Arguments>,
     serial: usize,
     owner: usize,
     target: usize,
@@ -229,6 +231,7 @@ impl Coverage {
         self.passes.push((
             target,
             Visit {
+                argument_owner: None,
                 serial: visit,
                 machine,
                 claims,
@@ -320,6 +323,7 @@ impl Coverage {
             let serial = fields.next().unwrap().parse().unwrap();
             self.serials.push(serial);
             self.plans.push(Plan {
+                arguments: None,
                 serial,
                 owner: fields.next().unwrap().parse().unwrap(),
                 target: target(fields.next().unwrap()),
@@ -327,6 +331,20 @@ impl Coverage {
                 functions: fields.next().unwrap().parse().unwrap(),
             });
             assert!(fields.next().is_none());
+        } else if let Some(row) = line.strip_prefix("DAGARGS2 ") {
+            let (owner, table) = row.split_once(' ').unwrap();
+            let serial = owner.parse::<usize>().unwrap();
+            let plan = self
+                .plans
+                .iter_mut()
+                .find(|plan| plan.serial == serial && plan.owner == serial)
+                .expect("missing argument owner");
+            assert!(
+                plan.arguments
+                    .replace(bindings::arguments::Arguments::parse(table))
+                    .is_none(),
+                "duplicate argument census"
+            );
         } else if let Some(row) = line.strip_prefix("DAGFUNC1 ") {
             let mut fields = row.split(' ');
             let serial = fields.next().unwrap().parse().unwrap();
@@ -352,14 +370,28 @@ impl Coverage {
             self.visit(serial, architecture, machine, sites);
             let remaining = self.expected.len() - start;
             let operands = fields.next().expect("missing operand stream");
-            if remaining != 0 {
-                self.pending
-                    .push(bindings::Input::new(serial, remaining, sites, operands));
+
+            let arguments = self
+                .plans
+                .iter_mut()
+                .rev()
+                .find(|plan| plan.target == architecture && plan.serial < serial)
+                .and_then(|plan| plan.arguments.as_mut().map(|table| (plan.serial, table)));
+            self.passes.last_mut().unwrap().1.argument_owner =
+                arguments.as_ref().map(|(owner, _)| *owner);
+            if remaining != 0 || (arguments.is_some() && operands != "!!") {
+                let input = bindings::Input::new(serial, remaining, sites, operands);
+                if let Some((_, arguments)) = arguments {
+                    arguments.observe(machine, &input, operands);
+                }
+                if remaining != 0 {
+                    self.pending.push(input);
+                }
             }
             assert!(fields.next().is_none());
         } else {
             assert!(
-                !["DAGBYTES", "DAGSTAGE", "DAGFUNC", "DAGPASS"]
+                !["DAGBYTES", "DAGSTAGE", "DAGFUNC", "DAGPASS", "DAGARGS"]
                     .iter()
                     .any(|tag| line.contains(tag)),
                 "bad trace record {line}"
@@ -412,6 +444,14 @@ impl Coverage {
             let input = &pair[0];
             let output = &pair[1];
             assert_eq!(input.serial, input.owner);
+            if let Some(arguments) = &input.arguments {
+                arguments.report(input.serial);
+            } else {
+                assert!(
+                    std::env::var_os("OMEGA_DAG_CALLS").is_none(),
+                    "missing checked argument inventory"
+                );
+            }
             assert_eq!(input.target, output.target);
             // Different machines may interleave. Overlapping stages for one
             // architecture would make the machine IDs ambiguous.
@@ -434,6 +474,13 @@ impl Coverage {
                         .then_some(function)
                 })
                 .collect();
+            assert!(
+                visits
+                    .iter()
+                    .all(|visit| visit.argument_owner
+                        == input.arguments.as_ref().map(|_| input.serial)),
+                "argument census outside stage"
+            );
             assigned += visits.len();
             visits.sort_unstable_by_key(|visit| (visit.machine, visit.serial));
             let start = self

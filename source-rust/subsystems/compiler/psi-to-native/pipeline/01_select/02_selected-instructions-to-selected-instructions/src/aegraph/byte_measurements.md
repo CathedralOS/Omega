@@ -38,6 +38,18 @@ Repeat the replay with `OMEGA_DAG_REQUIRE_IDENTITY=1` to require complete scalar
 
 The trust boundary is the incoming selected function. The inventory records types and provenance for diagnosis. Equality of scalar bit patterns alone cannot validate upstream checked Psi lowering, prove exact arithmetic premises, establish that all legal tiles were offered, independently price their encodings, or validate the register allocator's final homes and spills. Each needs separate evidence.
 
+### Checking forwarded scalar arguments
+
+Set `OMEGA_DAG_CALLS=1` with `OMEGA_DAG_COVERAGE=1` on capture and replay to audit ordered scalar arguments across structural rewrites. This requires a build with `dag-bytes`. Capture also emits the control-flow inventory. Replay requires a table for each input stage and refuses a missing or late table. Omit the option for earlier captures.
+
+Before rewriting, the compiler records a `DAGARGS2` table. Its header gives the input stage serial, the scalar argument count in reachable invocations and the number recorded as forwarded. Each row gives the caller, operation, direct callee, zero-based argument position, callee value, caller parameter position, actual value, entry evidence and scalar type. An unambiguous direct call forwarding a parameter of the same type can supply a row. A local computation or ambiguous call contributes to the total without supplying a row.
+
+A candidate copy has a single operation in common with its block terminator and the block has a successor. Its source comes through a unique entry-block copy of a caller parameter. Its destination names a formal position. Replay compares the caller's actual value, both positions, the receiver value and the scalar types. Swapping two unsigned halfwords can preserve both widths and prices while changing each helper's input.
+
+Nested expansions can inherit their parent's operation and formal numbering. The entry field records `leaf` when the callee has no reached invocations. Otherwise, for an entry beginning with consecutive copies followed by an immediate or zero comparison, the compared parameter can carry the copy count, zero-based ordinal and comparison opcode. Replay looks for the same sequence, operation, immediate and direct use of the receiver. All other nested cases carry `nested` or lack a matching sequence. Count these copies and their differences separately as unresolved. A disagreement on an identified copy stops the audit for inspection.
+
+The `DAG arguments` line counts distinct slots with agreement and observed copies separately. Unobserved slots include every scalar argument without such a match. A slot can have multiple copies. This structural check cannot distinguish identical nested sequences, detect every missing copy, establish a bijection of expansions or prove physical ABI delivery. It supplies no range premise or additional credit in region, token or price measurements.
+
 ## First paired run
 
 The Windows host compiled every non-negative application manifest in `samples/programs/algorithms` and `samples/programs/arithmetic` that declared both Linux architectures at base `3db0383b1367`. Of 33 manifests, 32 completed for both targets. The ordinary compiler timed out on `dutch_flag` for both. That is a missing input, so these data cannot qualify a release. The before and after binaries used the same source tree apart from the work here. The correction was tested at `b24715919f70` before the final rebase.

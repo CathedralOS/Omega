@@ -32,7 +32,8 @@ fn bindings(
     ranges: Option<&super::MachineValueRanges>,
 ) -> String {
     use super::{EdgeRegister, successor_registers, terminator_successors};
-    let control = std::env::var_os("OMEGA_DAG_CONTROL_FLOW").is_some();
+    let control = std::env::var_os("OMEGA_DAG_CONTROL_FLOW").is_some()
+        || std::env::var_os("OMEGA_DAG_CALLS").is_some();
     let mut result = String::new();
     for register in &function.virtual_registers {
         let interval = if let Some(ranges) = ranges
@@ -307,6 +308,9 @@ fn snapshot(plan: &SelectedInstructionPlan, input: Option<usize>) -> usize {
     let instructions = plan.instruction_count();
     let functions = plan.functions.len();
     eprintln!("DAGSTAGE1 {serial} {owner} {architecture:?} {instructions} {functions}");
+    if input.is_none() && std::env::var_os("OMEGA_DAG_CALLS").is_some() {
+        arguments(plan, serial);
+    }
     for function in &plan.functions {
         let machine = function.machine.get();
         let sites = roster(function, |_, _| 'i');
@@ -348,4 +352,117 @@ pub(super) fn inventory(
     let operands = bindings(function, &sites, ranges);
     eprintln!("DAGPASS2 {serial} {arch:?} {machine} {sites} {operands}");
     serial
+}
+
+// Use the execution contract before structural rewriting. In particular,
+// recover the caller's parameter from the checked argument, not the
+// register that an inline expansion subsequently chose to read.
+fn arguments(plan: &SelectedInstructionPlan, serial: usize) {
+    use terminal_psi::execution::callable_reach::CallableInvocationTarget;
+
+    let mut total = 0;
+    let mut recorded = 0;
+    let mut rows = String::new();
+    let Some(execution) = plan.contracts.execution() else {
+        eprintln!("DAGARGS2 {serial} unavailable");
+        return;
+    };
+    let calls = &execution.callable_invocations().invocations;
+    for call in calls {
+        let invocation = &call.invocation;
+        total += invocation.scalar_arguments.len();
+        let (Some(operation), CallableInvocationTarget::Machine(target)) =
+            (invocation.operation, &invocation.target)
+        else {
+            continue;
+        };
+        let (Some(caller), Some(callee)) = (
+            plan.contracts.function_abi(call.caller),
+            plan.contracts.function_abi(*target),
+        ) else {
+            continue;
+        };
+        if !matches!(
+            execution
+                .callable_invocations()
+                .operation(call.caller, operation),
+            Ok(Some(_))
+        ) || call.selected_machines != [*target]
+            || invocation.scalar_arguments.len() != callee.scalar_parameters.len()
+        {
+            continue;
+        }
+        for (slot, (&actual, formal)) in invocation
+            .scalar_arguments
+            .iter()
+            .zip(&callee.scalar_parameters)
+            .enumerate()
+        {
+            let Some(parameter) = caller
+                .scalar_parameters
+                .iter()
+                .position(|entry| entry.value == actual)
+            else {
+                continue;
+            };
+            if caller.scalar_parameters[parameter].scalar_type != formal.scalar_type {
+                continue;
+            }
+            let anchor = if calls
+                .binary_search_by_key(target, |call| call.caller)
+                .is_err()
+            {
+                "leaf".to_owned()
+            } else {
+                plan.function(*target)
+                    .and_then(|function| entry_use(function, formal.value.get()))
+                    .unwrap_or_else(|| "nested".to_owned())
+            };
+            write!(
+                rows,
+                "{},{},{},{slot},{},{parameter},{},{anchor},{:?};",
+                call.caller.get(),
+                operation.get(),
+                target.get(),
+                formal.value.get(),
+                actual.get(),
+                formal.scalar_type
+            )
+            .unwrap();
+            recorded += 1;
+        }
+    }
+    eprintln!(
+        "DAGARGS2 {serial} {total} {recorded} {}",
+        rows.replace(' ', "")
+    );
+}
+
+// A nested inline can have the same operation and formal position as
+// its parent. Record an entry use before any possible inner invocation.
+// Only a consecutive prefix of copies and its first comparison qualify.
+fn entry_use(function: &SelectedFunction, formal: u64) -> Option<String> {
+    let block = function
+        .blocks
+        .get(function.block_index(function.entry_block)?)?;
+    let count = block
+        .instructions
+        .iter()
+        .take_while(|row| matches!(row.kind, SelectedInstructionKind::CopyI64))
+        .count();
+    let compare = block.instructions.get(count)?;
+    if !matches!(
+        compare.kind,
+        SelectedInstructionKind::CompareI64Immediate { .. }
+            | SelectedInstructionKind::CompareI64Zero
+    ) {
+        return None;
+    }
+    let source = compare.vreg_uses().next()?;
+    let ordinal = block.instructions[..count].iter().position(|row| {
+        row.vreg_defs().eq([source])
+            && row.provenance.operations.is_empty()
+            && matches!(row.provenance.values.as_slice(), [value] if value.get() == formal)
+    })?;
+    Some(format!("{count}:{ordinal}:{:?}", compare.kind))
 }
