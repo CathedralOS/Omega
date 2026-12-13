@@ -139,6 +139,8 @@ public machine select_target_operations(
                 selected.sibling_tail[i] = !is_erased && sibling_tail_candidate(program, ir, ins, i);
                 let op_ok: bool = match {
                     is_erased -> true,
+                    ins.op == |psi|::OP_JUMP -> ins.arg0 > 0 && ins.arg0 <= ir.block_count,
+                    ins.op == |psi|::OP_BRANCH -> ins.arg1 > 0 && ins.arg1 <= ir.block_count && ins.imm > 0 && ins.imm <= ir.block_count,
                     hdr.arch == |tp|::ARCH_X86_64 && (ins.op == |psi|::OP_SHL || ins.op == |psi|::OP_SHR) && ins.imm != |psi|::ARITH_EXACT ->
                         select_shift(program, ir, ins, selected),
                     _ -> |intr|::op_is_known(ins.op)

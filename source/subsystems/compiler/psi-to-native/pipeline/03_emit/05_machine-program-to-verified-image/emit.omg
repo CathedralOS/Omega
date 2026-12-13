@@ -2159,7 +2159,7 @@ machine emit_branch_plan(
     t_blk: u64,
     f_blk: u64
 ) -> bool {
-    transition vb <= 16777216 && cond_v > 0 && cond_v < |psi|::MAX_VALS && t_blk > 0 && t_blk < 256 && f_blk > 0 && f_blk < 256 {
+    transition vb <= 16777216 && cond_v > 0 && cond_v < |psi|::MAX_VALS && t_blk > 0 && t_blk < |psi|::MAX_BLOCKS && f_blk > 0 && f_blk < |psi|::MAX_BLOCKS {
         true -> do_br(prog, ir, plan, out, vb, cur_blk, cond_v, t_blk, f_blk),
         _ -> false
     }
@@ -2300,8 +2300,8 @@ machine emit_branch_plan(
         f_blk: u64
     ) -> bool {
         transition {
-            cur_blk < 256 && f_blk == cur_blk + 1 -> emit_jcc_one(out, jcc, t_blk),
-            cur_blk < 256 && t_blk == cur_blk + 1 -> emit_jcc_one(out, jcc ^ 1, f_blk),
+            cur_blk < |psi|::MAX_BLOCKS - 1 && f_blk == cur_blk + 1 -> emit_jcc_one(out, jcc, t_blk),
+            cur_blk < |psi|::MAX_BLOCKS - 1 && t_blk == cur_blk + 1 -> emit_jcc_one(out, jcc ^ 1, f_blk),
             _ -> (emit_jcc_one(out, jcc, t_blk) && |xops|::emit_jump(out, f_blk))
         }
     }
@@ -2364,7 +2364,7 @@ machine emit_jump_plan(
     sret_save_off: u64,
     cs_base_off: u64
 ) -> bool {
-    transition cur_blk < 256 && target_blk == cur_blk + 1 {
+    transition cur_blk < |psi|::MAX_BLOCKS - 1 && target_blk == cur_blk + 1 {
         true -> true, // 0-byte fallthrough!
         _ -> try_leaf_ret(prog, ir, plan, out, vb, target_blk, abi, sret_save_off, cs_base_off)
     }

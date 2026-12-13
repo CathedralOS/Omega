@@ -4019,7 +4019,7 @@ machine emit_a64_inst(
         inst: |psi|::Inst,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool {
-        transition cur_blk < 255 && inst.arg0 == cur_blk + 1 {
+        transition cur_blk < |psi|::MAX_BLOCKS - 1 && inst.arg0 == cur_blk + 1 {
             true -> true, // 0-byte fallthrough!
             _ -> try_lr_a64(ir, plan, pc, cs_base, inst.arg0, out)
         }
@@ -4234,8 +4234,8 @@ machine emit_a64_inst(
             out: @mutable |obuf|::OutputBuffer
         ) -> bool {
             transition {
-                cur_blk < 255 && f_blk == cur_blk + 1 -> emit_bcond_one(cond, t_blk, out),
-                cur_blk < 255 && t_blk == cur_blk + 1 -> emit_bcond_one(cond ^ 1, f_blk, out),
+                cur_blk < |psi|::MAX_BLOCKS - 1 && f_blk == cur_blk + 1 -> emit_bcond_one(cond, t_blk, out),
+                cur_blk < |psi|::MAX_BLOCKS - 1 && t_blk == cur_blk + 1 -> emit_bcond_one(cond ^ 1, f_blk, out),
                 _ -> (emit_bcond_one(cond, t_blk, out) && emit_b_one(f_blk, out))
             }
         }
@@ -4301,8 +4301,8 @@ machine emit_a64_inst(
             out: @mutable |obuf|::OutputBuffer
         ) -> bool {
             transition {
-                cur_blk < 255 && f_blk == cur_blk + 1 -> emit_cb_one(false, r, t_blk, out),
-                cur_blk < 255 && t_blk == cur_blk + 1 -> emit_cb_one(true, r, f_blk, out),
+                cur_blk < |psi|::MAX_BLOCKS - 1 && f_blk == cur_blk + 1 -> emit_cb_one(false, r, t_blk, out),
+                cur_blk < |psi|::MAX_BLOCKS - 1 && t_blk == cur_blk + 1 -> emit_cb_one(true, r, f_blk, out),
                 _ -> (emit_cb_one(false, r, t_blk, out) && emit_b_one(f_blk, out))
             }
         }
@@ -5080,7 +5080,7 @@ machine patch_one_a64_fixup(
         p: u64,
         tid: u64
     ) -> bool {
-        transition tid > 0 && tid < 256 && p <= 65532 {
+        transition tid > 0 && tid < |psi|::MAX_BLOCKS && p <= 65532 {
             true -> do_b26_blk(out, p, tid),
             _ -> false
         }
@@ -5090,7 +5090,7 @@ machine patch_one_a64_fixup(
         p: u64,
         tid: u64
     ) -> bool
-        requires tid < 256, p <= 65532
+        requires tid < |psi|::MAX_BLOCKS, p <= 65532
     {
         let tgt: u64 = out.block_offsets[tid];
         do_b26(out, p, tgt)
@@ -5135,7 +5135,7 @@ machine patch_one_a64_fixup(
         p: u64,
         tid: u64
     ) -> bool {
-        transition tid > 0 && tid < 256 && p <= 65532 {
+        transition tid > 0 && tid < |psi|::MAX_BLOCKS && p <= 65532 {
             true -> do_b19_blk(out, p, tid),
             _ -> false
         }
@@ -5145,7 +5145,7 @@ machine patch_one_a64_fixup(
         p: u64,
         tid: u64
     ) -> bool
-        requires tid < 256, p <= 65532
+        requires tid < |psi|::MAX_BLOCKS, p <= 65532
     {
         let tgt: u64 = out.block_offsets[tid];
         do_b19(out, p, tgt)
@@ -5594,10 +5594,10 @@ public machine emit_arm64_with_ready_plan(
         bi: u64,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool
-        requires bi <= 256
-        terminates by ((256u64 - bi) * 2u64 + 1u64)
+        requires bi <= |psi|::MAX_BLOCKS
+        terminates by ((|psi|::MAX_BLOCKS - bi) * 2u64 + 1u64)
     {
-        transition bi <= ir.block_count && bi < 256 {
+        transition bi <= ir.block_count && bi < |psi|::MAX_BLOCKS {
             true -> step_blk(prog, ir, plan, cs_base, abi, bi, out),
             _ -> finish_fn(out)
         }
@@ -5611,8 +5611,8 @@ public machine emit_arm64_with_ready_plan(
         bi: u64,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool
-        requires bi < 256
-        terminates by ((256u64 - bi) * 2u64)
+        requires bi < |psi|::MAX_BLOCKS
+        terminates by ((|psi|::MAX_BLOCKS - bi) * 2u64)
     {
         let blk_start: u64 = out.len;
         let fix_start: u64 = out.fixup_count;
@@ -5805,10 +5805,10 @@ public machine record_arm64_debug(
         bi: u64,
         cur: |ud|::LineCursor
     ) -> bool
-        requires bi <= 256
-        terminates by ((256u64 - bi) * 2u64 + 1u64)
+        requires bi <= |psi|::MAX_BLOCKS
+        terminates by ((|psi|::MAX_BLOCKS - bi) * 2u64 + 1u64)
     {
-        transition bi <= ir.block_count && bi < 256 {
+        transition bi <= ir.block_count && bi < |psi|::MAX_BLOCKS {
             true -> step_blk(src, prog, ir, file_id, out, lm, bi, cur),
             _ -> true
         }
@@ -5824,8 +5824,8 @@ public machine record_arm64_debug(
         bi: u64,
         cur: |ud|::LineCursor
     ) -> bool
-        requires bi < 256
-        terminates by ((256u64 - bi) * 2u64)
+        requires bi < |psi|::MAX_BLOCKS
+        terminates by ((|psi|::MAX_BLOCKS - bi) * 2u64)
     {
         let b: |psi|::Block = ir.blocks[bi];
         let byte_pos: u64 = find_bp(prog, ir, b.first_inst, b.inst_count);

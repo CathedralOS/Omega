@@ -1910,40 +1910,12 @@ public machine push_fixup(
     }
 }
 
-// Branch: mov rax,[cond]; cmp rax,0; jne rel32(t_blk); jmp rel32(f_blk)
-machine emit_branch(
-    out: @mutable |obuf|::OutputBuffer,
-    plan: @|ra|::RegAllocPlan,
-    vb: u64,
-    cond_v: u64,
-    t_blk: u64,
-    f_blk: u64
-) -> bool {
-    transition vb <= 16777216 && cond_v > 0 && cond_v <= |psi|::MAX_VALS && t_blk > 0 && t_blk < 256 && f_blk > 0 && f_blk < 256 {
-        true -> do_branch(out, val_off(plan, vb, cond_v), t_blk, f_blk),
-        _ -> false
-    }
-    machine do_branch(
-        out: @mutable |obuf|::OutputBuffer,
-        cond_off: u64,
-        t_blk: u64,
-        f_blk: u64
-    ) -> bool {
-        let ok_cmp: bool = emit_rbp_byte(out, 139, cond_off) && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 248) && push_u8(out, 0) // cmp rax, 0
-            && push_u8(out, 15) && push_u8(out, 133); // 0F 85: jne rel32
-        let p_true: u64 = out.len;
-        let ok_t: bool = ok_cmp && push_u32_le(out, 0) && push_fixup(out, |obuf|::FIXUP_BLOCK, p_true, t_blk) && push_u8(out, 233); // E9: jmp rel32
-        let p_false: u64 = out.len;
-        ok_t && push_u32_le(out, 0) && push_fixup(out, |obuf|::FIXUP_BLOCK, p_false, f_blk)
-    }
-}
-
 // Unconditional jump: E9 rel32(target_blk) with FIXUP_BLOCK.
 public machine emit_jump(
     out: @mutable |obuf|::OutputBuffer,
     target_blk: u64
 ) -> bool {
-    transition target_blk > 0 && target_blk < 256 {
+    transition target_blk > 0 && target_blk < |psi|::MAX_BLOCKS {
         true -> do_jmp(out, target_blk),
         _ -> false
     }
