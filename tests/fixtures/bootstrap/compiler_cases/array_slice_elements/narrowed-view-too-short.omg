@@ -1,0 +1,9 @@
+machine read(rows: @[[u8; 3]], index: u64) -> u8 requires index < rows.length {
+    let row: [u8; 3] = rows[index];
+    row[2]
+}
+machine main() -> u8 {
+    mutable rows: [[u8; 3]; 3];
+    rows[2] = [7, 8, 42];
+    read(@rows[1..2], 1)
+}

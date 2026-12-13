@@ -29,6 +29,12 @@ machine omega_shared_slice(element: i32) -> i32 {
     machine nominal() {
         transition (element >= 100000) && (element < 104096) {
             true -> return 480000 + (element - 100000)
+            _ -> array()
+        }
+    }
+    machine array() {
+        transition omega_row_element(element) {
+            1 -> return 484096 + (element - 286016)
             _ -> return 0
         }
     }
@@ -36,14 +42,14 @@ machine omega_shared_slice(element: i32) -> i32 {
 
 machine omega_slice_type(element: i32, access: i32) -> i32 {
     let shared: i32 = omega_shared_slice(element);
-    transition (shared > 0) && (access >= 0) && (access < 2) {
+    transition (shared > 0) && (access >= 0) && (access < 2) && ((access == 0) || (omega_row_element(element) == 0)) {
         true -> return shared + 100000 * access
         _ -> return 0
     }
 }
 
 machine omega_slice_element(kind: i32) -> i32 {
-    transition kind >= 505000 {
+    transition (kind >= 505000) && (kind < 584096) {
         true -> return omega_shared_slice_element(kind - 100000)
         _ -> return omega_shared_slice_element(kind)
     }
@@ -57,6 +63,12 @@ machine omega_shared_slice_element(kind: i32) -> i32 {
     machine nominal() {
         transition (kind >= 480000) && (kind < 484096) {
             true -> return 100000 + (kind - 480000)
+            _ -> array()
+        }
+    }
+    machine array() {
+        transition (kind >= 484096) && (kind < 488192) {
+            true -> return 286016 + (kind - 484096)
             _ -> return 0
         }
     }

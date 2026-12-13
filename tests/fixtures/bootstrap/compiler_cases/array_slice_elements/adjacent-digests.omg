@@ -1,0 +1,24 @@
+machine read(rows: @[[u8; 32]], idx: u64) -> u8 requires idx <= rows.length {
+    transition idx < rows.length {
+        true -> {
+            transition idx > 0u64 {
+                true -> {
+                    let prev: [u8; 32] = rows[idx - 1u64];
+                    let cur: [u8; 32] = rows[idx];
+                    match prev[31] == 12 && cur[31] == 42 { true -> 42, _ -> 1 }
+                },
+                _ -> 2
+            }
+        },
+        _ -> 3
+    }
+}
+machine main() -> u8 {
+    mutable rows: [[u8; 32]; 3];
+    mutable digest: [u8; 32];
+    digest[31] = 12;
+    rows[1] = digest;
+    digest[31] = 42;
+    rows[2] = digest;
+    read(@rows[1..], 1)
+}

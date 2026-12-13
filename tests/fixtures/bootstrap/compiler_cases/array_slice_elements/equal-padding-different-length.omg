@@ -1,0 +1,5 @@
+machine size(rows: @[[u8; 31]]) -> u64 { rows.length }
+machine main() -> u8 {
+    mutable rows: [[u8; 32]; 3];
+    match size(@rows[1..]) == 2 { true -> 42, _ -> 3 }
+}

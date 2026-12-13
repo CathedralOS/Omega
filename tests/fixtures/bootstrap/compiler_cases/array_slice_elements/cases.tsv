@@ -1,0 +1,15 @@
+digest-copy	exit	42
+adjacent-digests	exit	42
+unproved-predecessor	refuse	2
+padded-subrange	exit	42
+word-rows	exit	42
+copy-from-array	exit	42
+equal-padding-different-length	refuse	2
+equal-size-different-carrier	refuse	2
+wrong-copy-width	refuse	1
+unproved-row-index	refuse	2
+unproved-column-index	refuse	1
+narrowed-view-too-short	refuse	2
+conflicting-row-shapes	refuse	2
+oversized-row	refuse	2
+exclusive-rows	refuse	2

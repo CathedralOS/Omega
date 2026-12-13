@@ -2317,13 +2317,15 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine slice_read(row: OmegaIndexedExpressionSyntax, slot: i32) {
-        transition expected == omega_slice_element(self.view_cell_type(slot)) {
+        transition self.matches_array_or_value(source, expected, omega_slice_element(self.view_cell_type(slot))) {
             true -> return self.check_slice_read(source, state_index, before, expression, row, slot)
             _ -> rejected(row.start)
         }
     }
     machine fixed_element() {
-        transition self.copy_index_element(source, expected) > 0 {
+        // A row destination may have its own local type handle. check_index
+        // verifies the source's copyability before we compare both shapes.
+        transition (self.copy_index_element(source, expected) > 0) || (self.indexable_array_row(expected, 0) >= 0) {
             true -> indexed_place()
             _ -> unsupported(self.diagnostic_offset)
         }
@@ -2335,7 +2337,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine indexed_type() {
-        transition self.place_types[expression] == expected {
+        transition self.matches_array_or_value(source, self.place_types[expression], expected) {
             true -> retain(OmegaCheckedValueKind::IndexedRead, expression)
             _ -> rejected(self.diagnostic_offset)
         }
@@ -4890,6 +4892,7 @@ machine OmegaScalarCompiler::compile_prepared_set(@mutable self, source: @[u8], 
 }
 
 machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], entry_unit: i32, entry: @[u8]) {
+    self.construction.element_shape_count = 0;
     self.exit_service = -1;
     self.exit_primitive = -1;
     self.exit_primitive_start = 0;
@@ -7114,7 +7117,8 @@ machine OmegaScalarCompiler::fixed_array_row(@mutable self, kind: i32) -> i32 {
         transition ((row < 16384) && (row < self.parser.type_reference_count)) ||
             ((self.parser.build_type_pool_active == 1) && (row >= 16384) &&
             (row - 16384 < self.parser.build_array_count)) || ((self.construction.active == 1) &&
-            (row >= 16384) && (row < 86016)) || ((row >= 65536) && (row < 69632)) {
+            (row >= 16384) && (row < 86016)) || ((row >= 65536) && (row < 69632)) ||
+            ((row >= 86016) && (row - 86016 < self.construction.element_shape_count)) {
             true -> return row
             _ -> return -1
         }
@@ -7145,7 +7149,63 @@ machine OmegaScalarCompiler::uses_stored_array_shape(@mutable self, row: i32) ->
 machine OmegaScalarCompiler::array_element_kind(@mutable self, source: @[u8], array: i32) -> i32 {
     transition self.uses_stored_array_shape(array) {
         true -> return self.construction.arrays[array - 16384].element
-        _ -> return self.scalar_type(source, self.parser.type_references[self.array_syntax(array)].payload0)
+        _ -> element(self.parser.type_references[self.array_syntax(array)].payload0)
+    }
+    machine element(index: i32) {
+        transition self.parser.type_references[index].kind {
+            OmegaTypeReferenceKind::FixedArray -> row(index)
+            _ -> return self.scalar_type(source, index)
+        }
+    }
+    machine row(index: i32) {
+        transition (self.construction.active == 0) && (self.construction_element_supported(source, index) == 0) {
+            true -> return self.scalar_type(source, index)
+            _ -> return self.array_row_type(source, index)
+        }
+    }
+}
+
+// A descriptor can cross a unit boundary, so its row must be independent of
+// file-local syntax. Equal byte sizes alone do not establish equal types.
+machine omega_row_element(kind: i32) -> i32 {
+    return (kind >= 286016) && (kind < 290112);
+}
+
+machine OmegaScalarCompiler::array_row_type(@mutable self, source: @[u8], index: i32) -> i32 {
+    let element: i32 = self.primitive_type(source, self.parser.type_references[index].payload0);
+    transition omega_plain_zero_scalar(element) {
+        1 -> validate(element, self.array_count(source, self.array_handle(index)))
+        _ -> return 0
+    }
+    machine validate(element: i32, count: i32) {
+        transition omega_array_storage_size(count, omega_scalar_stride(element)) > 0 {
+            true -> find(element, count, 0)
+            _ -> return 0
+        }
+    }
+    machine find(element: i32, count: i32, slot: i32) {
+        transition slot < self.construction.element_shape_count {
+            true -> compare(element, count, slot, self.construction.arrays[69632 + slot])
+            _ -> reserve(element, count, slot)
+        }
+    }
+    machine compare(element: i32, count: i32, slot: i32, shape: OmegaConstructionArray) {
+        transition (shape.element == element) && (shape.count == count) {
+            true -> return omega_fixed_array_type(86016 + slot, 0)
+            _ -> find(element, count, slot + 1)
+        }
+    }
+    machine reserve(element: i32, count: i32, slot: i32) {
+        transition slot < 4096 {
+            true -> retain(element, count, slot)
+            _ -> return 0
+        }
+    }
+    machine retain(element: i32, count: i32, slot: i32) {
+        self.construction.arrays[69632 + slot].element = element;
+        self.construction.arrays[69632 + slot].count = count;
+        self.construction.element_shape_count = slot + 1;
+        return omega_fixed_array_type(86016 + slot, 0);
     }
 }
 
@@ -7260,6 +7320,7 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
         transition self.parser.type_references[target.payload0].kind {
             OmegaTypeReferenceKind::Named -> return omega_slice_type(self.scalar_type(source, target.payload0), row.payload1)
             OmegaTypeReferenceKind::Constrained -> return omega_slice_type(self.primitive_type(source, target.payload0), row.payload1)
+            OmegaTypeReferenceKind::FixedArray -> return omega_slice_type(self.array_row_type(source, target.payload0), row.payload1)
             _ -> return 0
         }
     }
@@ -7373,23 +7434,24 @@ machine OmegaScalarCompiler::type_size_inner(@mutable self, source: @[u8], kind:
     }
     machine element(element_kind: i32, count: i32) {
         transition (count >= 0) && (element_kind > 0) && (element_kind < 400000) && (element_kind != 2) {
-            true -> extent(count, self.array_element_stride(source, element_kind))
+            true -> return omega_array_storage_size(count, self.array_element_stride(source, element_kind))
             _ -> return 0
         }
     }
-    machine extent(count: i32, stride: i32) {
-        transition stride > 0 {
-            true -> empty_or_bounded(count, stride)
-            _ -> return 0
-        }
+}
+
+machine omega_array_storage_size(count: i32, stride: i32) -> i32 {
+    transition stride > 0 {
+        true -> empty_or_bounded()
+        _ -> return 0
     }
-    machine empty_or_bounded(count: i32, stride: i32) {
+    machine empty_or_bounded() {
         transition count == 0 {
             true -> return 8
-            _ -> bounded(count, stride)
+            _ -> bounded()
         }
     }
-    machine bounded(count: i32, stride: i32) {
+    machine bounded() {
         transition (count > 0) && (count <= omega_storage_capacity() / stride) {
             true -> return ((count * stride + 7) / 8) * 8
             _ -> return 0
@@ -9024,16 +9086,15 @@ machine OmegaScalarCompiler::index_result_type(
     }
 }
 
-// Use the existing checked nominal layout and multiplicity for both read and
-// whole-element assignment. Both [copy] records and [copy] sums already prove
-// copyable payloads and zero-valid default storage during layout.
+// Whole-element assignment and reads require copyable, zero-valid storage.
+// Interned rows contain only plain scalars. Nominal layout checks payloads.
 machine OmegaScalarCompiler::copy_index_element(@mutable self, source: @[u8], kind: i32) -> i32 {
     transition (kind > 0) && (kind < 100000) && (kind != 2) && (self.type_copy(source, kind) == 1) {
         true -> return kind
         _ -> record()
     }
     machine record() {
-        transition (kind >= 100000) && (kind < 104096) {
+        transition ((kind >= 100000) && (kind < 104096)) || (omega_row_element(kind) == 1) {
             true -> shape()
             _ -> return -1
         }
