@@ -1,10 +1,11 @@
 // Positive and negative twin tests for `00_admit` Proof-Driven Automatic Loop
 // Fusion v1 (`#11028`, `8394dbae6b6`). Runs on both Psi interpreter and native
-// `macos_arm64` via `omega build --compare-tests`.
+// targets via `omega build --compare-tests`.
 
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/representations/target_program.omg as tp;
 use {compiler_psi_to_native}/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit.omg as adm;
@@ -637,8 +638,17 @@ machine t5_refuse_mismatched_trip_count(
     require_true(hdr.ok && st.fused_pairs == 0u32 && st.forwarded_reads == 0u32 && ir.blocks[5].inst_count > 0);
 }
 
-// Test 6 (Negative): in-loop OP_CALL, trapping arithmetic, and unchecked IR all fail closed.
-machine t6_refuse_call_trap_and_unchecked(
+machine require_unfused(
+    ir: @|psi|::TerminalMachine,
+    stats: |lf|::LoopFusionStats
+)
+    crashes? Trap
+{
+    require_true(stats.fused_pairs == 0u32 && stats.forwarded_reads == 0u32 && stats.hoisted_bridge_ops == 0u32 && stats.eliminated_blocks == 0u32);
+    require_true(term_imm(ir, 2) == 4 && ir.blocks[4].inst_count > 0 && ir.blocks[5].inst_count > 0 && ir.blocks[6].inst_count > 0);
+}
+
+machine test_call_requires_progress_and_refuses_fusion(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
@@ -647,22 +657,58 @@ machine t6_refuse_call_trap_and_unchecked(
     satisfies LoopFusionTests::run
     crashes? Trap
 {
-    // A: in-loop OP_CALL refuses fusion
     |arena|::reset_program(prog);
     cs.ok = true;
     _ = build_two_loop_cfg(ir, 4u8);
-    let hdr_a: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_MACOS_ARM64, prog, ir, cs);
-    let st_a: |lf|::LoopFusionStats = |adm|::admit_fuse_counted_loops_with_scratch(hdr_a, ir, cs, sc);
+    ir.decl_id = 2;
 
-    // B: trapping arithmetic (ARITH_TRAP) refuses fusion
+    // A call needs progress evidence bound to this body, even with a closed verdict.
+    let missing: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_MACOS_ARM64, prog, ir, cs);
+    require_true(!missing.ok && missing.err_code == |tp|::NATIVE_ERR_UNCHECKED);
+    require_true(|evidence|::bind_local(prog, ir, @mutable cs.local_progress));
+    let admitted: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_MACOS_ARM64, prog, ir, cs);
+    require_true(admitted.ok && cs.local_progress.owner == ir.decl_id);
+    let guarded: |lf|::LoopFusionStats = |adm|::admit_fuse_counted_loops_with_scratch(admitted, ir, cs, sc);
+    require_unfused(ir, guarded);
+
+    // Exercise the optimizer independently of admission, as the Rust test does.
+    let direct: |lf|::LoopFusionStats = |lf|::fuse_adjacent_counted_loops_with_scratch(ir, sc);
+    require_unfused(ir, direct);
+}
+
+machine test_trapping_sum_refuses_fusion(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    sc: @mutable |lf|::LoopFusionScratch
+)
+    satisfies LoopFusionTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    cs.ok = true;
     _ = build_two_loop_cfg(ir, 5u8);
-    let hdr_b: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_MACOS_ARM64, prog, ir, cs);
-    let st_b: |lf|::LoopFusionStats = |adm|::admit_fuse_counted_loops_with_scratch(hdr_b, ir, cs, sc);
+    let admitted: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_MACOS_ARM64, prog, ir, cs);
+    require_true(admitted.ok);
+    let stats: |lf|::LoopFusionStats = |adm|::admit_fuse_counted_loops_with_scratch(admitted, ir, cs, sc);
+    require_unfused(ir, stats);
+}
 
-    // C: unchecked CheckState (`cs.ok = false`) fails closed even on legal positive CFG
+machine test_unchecked_body_refuses_fusion(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    sc: @mutable |lf|::LoopFusionScratch
+)
+    satisfies LoopFusionTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    cs.ok = true;
     _ = build_two_loop_cfg(ir, 0u8);
+    let admitted: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_MACOS_ARM64, prog, ir, cs);
+    require_true(admitted.ok);
     cs.ok = false;
-    let st_c: |lf|::LoopFusionStats = |adm|::admit_fuse_counted_loops_with_scratch(hdr_a, ir, cs, sc);
-
-    require_true(hdr_a.ok && st_a.fused_pairs == 0u32 && hdr_b.ok && st_b.fused_pairs == 0u32 && st_c.fused_pairs == 0u32 && ir.blocks[5].inst_count > 0);
+    let stats: |lf|::LoopFusionStats = |adm|::admit_fuse_counted_loops_with_scratch(admitted, ir, cs, sc);
+    require_unfused(ir, stats);
 }
