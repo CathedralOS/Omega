@@ -6992,6 +6992,31 @@ machine check_scalar_types_in_contracts(
     require_true(!compile_and_check_mono(shadowed, ts, prog, mono, ir, cs));
 }
 
+machine check_inline_conformer_contracts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let omitted: @[u8] = "trait Step { machine run(x: u64) -> u64 requires x <= 8 ensures result == x; } Worker satisfies Step { machine run(n: u64) -> u64 { n } }";
+    require_true(compile_and_check_mono(omitted, ts, prog, mono, ir, cs));
+    let invalid: @[u8] = "trait Step { machine run(x: u64) -> u64 requires x <= 8 ensures result == x; } Worker satisfies Step { machine run(n: u64) -> u64 { 0 } }";
+    require_true(!compile_and_check_mono(invalid, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+    let partial: @[u8] = "trait Step { machine run(x: u64) -> u64 requires x <= 8 ensures result == x; } Worker satisfies Step { machine run(n: u64) -> u64 requires n <= 8 { n } }";
+    require_true(compile_and_check_mono(partial, ts, prog, mono, ir, cs));
+    let partial_wrong: @[u8] = "trait Step { machine run(x: u64) -> u64 requires x <= 8 ensures result == x; } Worker satisfies Step { machine run(n: u64) -> u64 requires n <= 8 { 0 } }";
+    require_true(!compile_and_check_mono(partial_wrong, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+    let assumed: @[u8] = "trait Step { machine run(x: u64) -> u64 requires x <= 8 ensures result <= 8; } Worker satisfies Step { machine run(n: u64) -> u64 ensures result <= 8 { n } }";
+    require_true(compile_and_check_mono(assumed, ts, prog, mono, ir, cs));
+    let selected: @[u8] = "trait Step { machine run(x: u64) -> u64 requires x <= 8 ensures result == x; } machine run(n: u64) -> u64 { n } Worker satisfies Step { Step::run = run; }";
+    require_true(!|index|::scan_file(selected, ts, prog) && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH);
+}
+
 machine check_partial_conformer_contracts(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

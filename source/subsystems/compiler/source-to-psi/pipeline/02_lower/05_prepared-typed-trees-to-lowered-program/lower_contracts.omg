@@ -5214,10 +5214,18 @@ public machine emit_decl_contracts_imm_sub(
             true -> |psi|::INST_ERASED | |psi|::INST_CONTRACT_OBSERVATION,
             _ -> |psi|::INST_ERASED
         };
-        // A declared conformer inherits each omitted kind independently.
+        // Both forms of body ownership inherit omitted kinds independently.
         // Use the selected signature's formal positions for inherited text.
-        let inherited: u64 = match d.kind == |arena|::DECL_MACHINE && d.alias_type_len > 0 && |arena|::count_decl_contracts(prog, d, want_kind) == 0 {
-            true -> resolve_machine_satisfies_sig(prog, did),
+        let inherited: u64 = match d.kind == |arena|::DECL_MACHINE && (d.alias_type_len > 0 || d.parent_decl > 0) && |arena|::count_decl_contracts(
+                prog,
+                d,
+                want_kind
+            ) == 0 {
+            true ->
+                match d.alias_type_len > 0 {
+                    true -> resolve_machine_satisfies_sig(prog, did),
+                    _ -> |arena|::inline_requirement(prog, did)
+                },
             _ -> 0
         };
         let owner: |ptab|::Decl = match inherited > 0 && inherited < |arena|::MAX_DECLS {

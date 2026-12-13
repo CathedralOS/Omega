@@ -1018,6 +1018,62 @@ public machine push_sat_row(
     }
 }
 
+// Only a named inline body owns a requirement. A selection row leaves
+// the original machine alone, and a boundary provider has separate rules
+// for guarantees supplied by admission.
+public machine inline_requirement(
+    prog: @|pops|::ProgramArena,
+    impl_did: u64
+) -> u64 {
+    transition impl_did > 0 && impl_did <= prog.decl_count && impl_did < |ptab|::MAX_DECLS {
+        true -> {
+            let parent: u64 = prog.decls[impl_did].parent_decl;
+            transition parent > 0 && parent <= prog.decl_count && parent < |ptab|::MAX_DECLS {
+                true -> {
+                    let sat: |ptab|::Decl = prog.decls[parent];
+                    match sat.kind == |ptab|::DECL_SATISFIES {
+                        true -> find_row(prog, impl_did, parent, sat.first_member, sat.member_count),
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+
+    machine find_row(
+        prog: @|pops|::ProgramArena,
+        impl_did: u64,
+        parent: u64,
+        slot: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition remaining > 0 && slot > 0 && slot <= prog.sat_row_count && slot < |ptab|::MAX_SAT_ROWS {
+            true -> {
+                let row: |ptab|::SatisfiesRow = prog.sat_rows[slot];
+                let member: u64 = row.trait_op_decl;
+                transition {
+                    row.sat_decl != parent -> 0,
+                    row.impl_decl != impl_did || row.row_kind != |ptab|::SAT_ROW_INLINE -> find_row(prog, impl_did, parent, slot + 1, remaining - 1),
+                    member > 0 && member <= prog.decl_count && member < |ptab|::MAX_DECLS -> {
+                        let sig: |ptab|::Decl = prog.decls[member];
+                        let owner: u64 = sig.parent_decl;
+                        match sig.kind == |ptab|::DECL_MACHINE && owner > 0 && owner <= prog.decl_count && owner < |ptab|::MAX_DECLS && prog.decls[owner].kind == |ptab|::DECL_TRAIT {
+                            true -> member,
+                            _ -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
 // --- ProviderTable helpers (O(1) reset, flat 2-state lookup) ---
 
 // Collect a trait and its transitive parents into a flat 8-slot TraitAncestorList (only 1 @mutable borrow, strict 2-state loops).
