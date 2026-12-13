@@ -12,8 +12,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -51,7 +50,7 @@ public machine test_function_signature_indirect_table_and_coroutine_layout()
     require_true(|lower_mod|::register_indirect_table_target(@mutable table, 20u64, 7u64) == 2u64);
     require_true(table.entry_count == 2u64);
 
-    // Coroutine header (64) + 2 scalars (16) + struct(12 -> 16) = 96; structural sret(20 -> 24) => reply at 120
+    // Coroutine header (96) + 2 scalars (16) + struct(12 -> 16) = 128; structural sret(20 -> 24) => reply at 152
     let struct_sizes: [u64; 1] = [12u64];
     let coro_layout: |lower_mod|::CoroutineArgResultLayout = |lower_mod|::plan_coroutine_arg_result_layout(
         2u64,
@@ -59,7 +58,7 @@ public machine test_function_signature_indirect_table_and_coroutine_layout()
         |lower_mod|::RESULT_STRUCTURAL,
         20u64
     );
-    require_true(coro_layout.result_offset_bytes == 96u64 && coro_layout.result_size_bytes == 24u64 && coro_layout.reply_offset_bytes == 120u64);
+    require_true(coro_layout.result_offset_bytes == 128u64 && coro_layout.result_size_bytes == 24u64 && coro_layout.reply_offset_bytes == 152u64);
 }
 
 public machine test_atomic_geometry_and_worker_toposort()

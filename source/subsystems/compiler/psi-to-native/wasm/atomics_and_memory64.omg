@@ -575,7 +575,7 @@ public machine emit_atomic_wait32(
     let s1: EmitStreamResult = push_op(out, s0, wasm_op_u32(OP_LOCAL_GET, addr_local));
     let s2: EmitStreamResult = push_op(out, s1, wasm_op_u32(OP_LOCAL_GET, expected_local));
     let s3: EmitStreamResult = push_op(out, s2, wasm_op_u32(OP_LOCAL_GET, timeout_local));
-    push_op(out, s3, atomic_instruction(SUBOP_MEMORY_ATOMIC_WAIT32, true, 4u32, 0u64))
+    push_op(out, s3, atomic_instruction(SUBOP_MEMORY_ATOMIC_WAIT32, true, 2u32, 0u64))
 }
 
 public machine emit_atomic_wait64(
@@ -593,7 +593,7 @@ public machine emit_atomic_wait64(
     let s1: EmitStreamResult = push_op(out, s0, wasm_op_u32(OP_LOCAL_GET, addr_local));
     let s2: EmitStreamResult = push_op(out, s1, wasm_op_u32(OP_LOCAL_GET, expected_local));
     let s3: EmitStreamResult = push_op(out, s2, wasm_op_u32(OP_LOCAL_GET, timeout_local));
-    push_op(out, s3, atomic_instruction(SUBOP_MEMORY_ATOMIC_WAIT64, true, 8u32, 0u64))
+    push_op(out, s3, atomic_instruction(SUBOP_MEMORY_ATOMIC_WAIT64, true, 3u32, 0u64))
 }
 
 public machine emit_atomic_notify(
@@ -609,7 +609,7 @@ public machine emit_atomic_notify(
     let s0: EmitStreamResult = emit_trap_if_unaligned(addr_local, 4u64, is_memory64, out, start_count);
     let s1: EmitStreamResult = push_op(out, s0, wasm_op_u32(OP_LOCAL_GET, addr_local));
     let s2: EmitStreamResult = push_op(out, s1, wasm_op_u32(OP_LOCAL_GET, count_local));
-    push_op(out, s2, atomic_instruction(SUBOP_MEMORY_ATOMIC_NOTIFY, true, 4u32, 0u64))
+    push_op(out, s2, atomic_instruction(SUBOP_MEMORY_ATOMIC_NOTIFY, true, 2u32, 0u64))
 }
 
 // Generates `$__wasm_init_memory` for shared linear memories:
@@ -630,7 +630,7 @@ public machine build_shared_memory_init_body(
     let s0: EmitStreamResult = EmitStreamResult { ok: true, count: start_count };
     // Fast path: if *flag_addr == 2, already initialized.
     let s1: EmitStreamResult = push_addr_const(out, s0, flag_addr, is_memory64);
-    let s2: EmitStreamResult = push_op(out, s1, atomic_instruction(SUBOP_I32_ATOMIC_LOAD, true, 4u32, 0u64));
+    let s2: EmitStreamResult = push_op(out, s1, atomic_instruction(SUBOP_I32_ATOMIC_LOAD, true, 2u32, 0u64));
     let s3: EmitStreamResult = push_op(out, s2, wasm_op_u32(OP_I32_CONST, 2u32));
     let s4: EmitStreamResult = push_op(out, s3, wasm_op_simple(OP_I32_EQ));
     let s5: EmitStreamResult = push_op(out, s4, wasm_op_block(OP_IF, BLOCK_EMPTY));
@@ -643,7 +643,7 @@ public machine build_shared_memory_init_body(
     let s10: EmitStreamResult = push_addr_const(out, s9, flag_addr, is_memory64);
     let s11: EmitStreamResult = push_op(out, s10, wasm_op_u32(OP_I32_CONST, 0u32));
     let s12: EmitStreamResult = push_op(out, s11, wasm_op_u32(OP_I32_CONST, 1u32));
-    let s13: EmitStreamResult = push_op(out, s12, atomic_instruction(SUBOP_I32_ATOMIC_RMW_CMPXCHG, true, 4u32, 0u64));
+    let s13: EmitStreamResult = push_op(out, s12, atomic_instruction(SUBOP_I32_ATOMIC_RMW_CMPXCHG, true, 2u32, 0u64));
     let s14: EmitStreamResult = push_op(out, s13, wasm_op_u32(OP_LOCAL_SET, status_local));
     let s15: EmitStreamResult = push_op(out, s14, wasm_op_u32(OP_LOCAL_GET, status_local));
     let s16: EmitStreamResult = push_op(out, s15, wasm_op_simple(OP_I32_EQZ));
@@ -654,11 +654,11 @@ public machine build_shared_memory_init_body(
     let s19: EmitStreamResult = push_op(out, s18, atomic_fence());
     let s20: EmitStreamResult = push_addr_const(out, s19, flag_addr, is_memory64);
     let s21: EmitStreamResult = push_op(out, s20, wasm_op_u32(OP_I32_CONST, 2u32));
-    let s22: EmitStreamResult = push_op(out, s21, atomic_instruction(SUBOP_I32_ATOMIC_STORE, true, 4u32, 0u64));
+    let s22: EmitStreamResult = push_op(out, s21, atomic_instruction(SUBOP_I32_ATOMIC_STORE, true, 2u32, 0u64));
     let s23: EmitStreamResult = push_op(out, s22, wasm_op_simple(OP_ELSE));
     let s24: EmitStreamResult = push_op(out, s23, wasm_op_block(OP_LOOP, BLOCK_EMPTY));
     let s25: EmitStreamResult = push_addr_const(out, s24, flag_addr, is_memory64);
-    let s26: EmitStreamResult = push_op(out, s25, atomic_instruction(SUBOP_I32_ATOMIC_LOAD, true, 4u32, 0u64));
+    let s26: EmitStreamResult = push_op(out, s25, atomic_instruction(SUBOP_I32_ATOMIC_LOAD, true, 2u32, 0u64));
     let s27: EmitStreamResult = push_op(out, s26, wasm_op_u32(OP_I32_CONST, 2u32));
     let s28: EmitStreamResult = push_op(out, s27, wasm_op_simple(OP_I32_NE));
     let s29: EmitStreamResult = push_op(out, s28, wasm_op_u32(OP_BR_IF, 0u32));

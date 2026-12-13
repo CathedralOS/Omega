@@ -103,10 +103,12 @@ public const SUBOP_I16X8_MIN_U: u32 = 0x97u32;
 public const SUBOP_I16X8_MAX_S: u32 = 0x98u32;
 public const SUBOP_I16X8_MAX_U: u32 = 0x99u32;
 public const SUBOP_I16X8_AVGR_U: u32 = 0x9Bu32;
-public const SUBOP_I32X4_EXTMUL_LOW_I16X8_S: u32 = 0x9Cu32;
-public const SUBOP_I32X4_EXTMUL_HIGH_I16X8_S: u32 = 0x9Du32;
-public const SUBOP_I32X4_EXTMUL_LOW_I16X8_U: u32 = 0x9Eu32;
-public const SUBOP_I32X4_EXTMUL_HIGH_I16X8_U: u32 = 0x9Fu32;
+// WebAssembly SIMD 1.0: i32x4.extmul_{low,high}_i16x8_{s,u} are 0xBC..0xBF
+// (0x9C..0x9F are i16x8.extmul_*_i8x16_*).
+public const SUBOP_I32X4_EXTMUL_LOW_I16X8_S: u32 = 0xBCu32;
+public const SUBOP_I32X4_EXTMUL_HIGH_I16X8_S: u32 = 0xBDu32;
+public const SUBOP_I32X4_EXTMUL_LOW_I16X8_U: u32 = 0xBEu32;
+public const SUBOP_I32X4_EXTMUL_HIGH_I16X8_U: u32 = 0xBFu32;
 
 public const SUBOP_I32X4_ABS: u32 = 0xA0u32;
 public const SUBOP_I32X4_BITMASK: u32 = 0xA4u32;
