@@ -1357,6 +1357,7 @@ public machine load_build_policies_leaf(
                     prog.remainder_mask = |optsel|::remainder_mask(cfg.optimizations, pol.requested_disabled);
                     prog.x86_elide_fallthrough = |optsel|::elide_fallthrough_jumps(cfg.optimizations, pol.requested_disabled);
                     prog.x86_thread_branches = |optsel|::thread_direct_branches(cfg.optimizations, pol.requested_disabled);
+                    prog.x86_relax_branches = |optsel|::relax_conditional_branches(cfg.optimizations, pol.requested_disabled);
                     pol.unqual_unsafe_mask = pol.unqual_unsafe_mask | |cli|::cli_cfg_unqual_unsafe_mask(cfg);
                     pol.excl_svc_mask = step_svc_mask;
                     pol.excl_std_mask = pol.excl_std_mask | step_std_mask;

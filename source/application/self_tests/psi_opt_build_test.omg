@@ -955,21 +955,25 @@ machine native_target_rules(
     let x86: u64 = |targets|::target_bit(|targets|::TGT_LINUX_X86_64) as u64;
     let load: u64 = |optsel|::named_rule("X86ScaledIndexedLoad", 0, 20);
     let thread: u64 = |optsel|::named_rule("X86ThreadDirectBranches", 0, 23);
+    let relax: u64 = |optsel|::named_rule("X86RelaxConditionalBranchesToRel8", 0, 33);
     let elide: u64 = |optsel|::named_rule("X86ElideFallthroughJumps", 0, 24);
     let portable: u64 = |catalog|::opt_bit(|catalog|::OPT_UNSIGNED_POWER_OF_TWO_REMAINDER_MASK);
-    let selected: u64 = load | thread | elide | portable;
+    let selected: u64 = load | thread | relax | elide | portable;
     let mixed: u8 = |optsel|::unsupported_arm64_rule(selected, portable, linux | x86);
     let layout: u8 = |optsel|::unsupported_arm64_rule(selected, load, macos);
-    let last: u8 = |optsel|::unsupported_arm64_rule(selected, load | thread, windows);
-    let rolled_back: u8 = |optsel|::unsupported_arm64_rule(selected, load | thread | elide, linux);
+    let middle: u8 = |optsel|::unsupported_arm64_rule(selected, load | thread, windows);
+    let last: u8 = |optsel|::unsupported_arm64_rule(selected, load | thread | relax, windows);
+    let rolled_back: u8 = |optsel|::unsupported_arm64_rule(selected, load | thread | relax | elide, linux);
     let enabled: bool = |optsel|::elide_fallthrough_jumps(selected, thread);
     let elision: bool = enabled && !|optsel|::elide_fallthrough_jumps(selected, elide) && !|optsel|::elide_fallthrough_jumps(thread, 0);
     let thread_enabled: bool = |optsel|::thread_direct_branches(selected, elide);
     let threading: bool = thread_enabled && !|optsel|::thread_direct_branches(selected, thread) && !|optsel|::thread_direct_branches(elide, 0);
+    let relaxing: bool = |optsel|::supported(relax) && |optsel|::relax_conditional_branches(selected, thread | elide)
+        && !|optsel|::relax_conditional_branches(selected, relax) && !|optsel|::relax_conditional_branches(thread, 0);
     let x86_ok: bool = |optsel|::unsupported_arm64_rule(selected, 0, x86) == |catalog|::OPT_NONE;
     let portable_ok: bool = |optsel|::unsupported_arm64_rule(portable, 0, linux) == |catalog|::OPT_NONE;
     threading && elision && x86_ok && portable_ok && rolled_back == |catalog|::OPT_NONE && mixed == |catalog|::OPT_X86_SCALED_INDEXED_LOAD && layout == |catalog|::OPT_X86_THREAD_DIRECT_BRANCHES
-        && last == |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS
+        && relaxing && middle == |catalog|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8 && last == |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS
 }
 
 machine build_selects_psi_passes(
