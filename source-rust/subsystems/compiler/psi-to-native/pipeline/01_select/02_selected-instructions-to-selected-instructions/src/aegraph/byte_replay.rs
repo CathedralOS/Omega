@@ -747,6 +747,8 @@ fn compare_production_traces() {
     let mut transfers = 0usize;
     let mut packed = 0usize;
     let mut rejected = 0usize;
+    let mut changed_origins = 0usize;
+    let mut missing_literals = 0usize;
     let report_evidence = std::env::var_os("OMEGA_DAG_EVIDENCE").as_deref() == Some("1".as_ref());
     let audit_shifts =
         std::env::var_os("OMEGA_DAG_SHIFT_CATALOG").is_some_and(|value| value == "1");
@@ -759,6 +761,9 @@ fn compare_production_traces() {
         }
         if std::env::var_os("OMEGA_DAG_REQUIRE_VISITS").is_some_and(|value| value == "1") {
             coverage.require_call_rosters();
+        }
+        if std::env::var_os("OMEGA_DAG_REQUIRE_FINAL_OPERANDS").is_some_and(|value| value == "1") {
+            coverage.require_final_operands();
         }
         if audit_shifts {
             coverage.shift_catalog = Some(Default::default());
@@ -804,7 +809,9 @@ fn compare_production_traces() {
         correspondence[1] += unsupported;
         rejected += failures;
         correspondence[2] += count - checked - unsupported - failures;
-        coverage.finish();
+        let final_gaps = coverage.finish();
+        changed_origins += final_gaps.changed_origins;
+        missing_literals += final_gaps.missing_literals;
         assert!(count > 0, "no observations in {}", path.display());
     }
     let [checked, unsupported, missing] = correspondence;
@@ -841,6 +848,8 @@ fn compare_production_traces() {
         assert_eq!(shifts.failed, 0, "incorrect x86 shift alternatives");
     }
     assert_eq!(rejected, 0, "invalid instruction correspondence");
+    assert_eq!(missing_literals, 0, "missing final scalar constant");
+    assert_eq!(changed_origins, 0, "changed final scalar origins");
     if std::env::var_os("OMEGA_DAG_REQUIRE_IDENTITY").is_some() {
         assert!(
             checked != 0 && unsupported == 0 && missing == 0,

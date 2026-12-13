@@ -129,6 +129,14 @@ Emission order may vary across threads.
   The roster still marks excluded instructions and settlements. These
   opcodes do not make a memory operation eligible for extraction.
 
+With invocation capture enabled, set `OMEGA_DAG_FINAL_OPERANDS=1`
+to record every output function, including functions without calls.
+DAGFINAL1 follows DAGFUNC1 and precedes the call records. It carries
+the output serial, machine and register, instruction and successor
+sections from the same snapshot. Use these local instruction and
+register numbers when tracing a final writer. A visit's numbers can
+refer to unrelated instructions in the output.
+
 A recorded load width alone does not prove the whole word at the callee.
 Check the extension, the reaching definitions, the ordered argument and
 its placement on every path to the receiving parameter. An absent opcode
@@ -261,7 +269,8 @@ compares arguments in declaration order and inputs in register order,
 with the integer bank first. Each bank requires distinct, untied inputs
 without early clobbers.
 Direct-only plans can use X9 through X15. The reader reports integer
-views, vector lanes and private X8 or X19 inputs separately.
+views, vector lanes and private X8 or X19 inputs separately. The hidden X8 result
+pointer follows both explicit argument banks, before any X19 owner.
 
 For a scalar passed directly in one ARM64 register, replay also compares
 the visit register's declared source value and full scalar type with its
@@ -284,6 +293,25 @@ of a private input. Indirect calls, x86-64 and bypasses get no credit
 for this comparison. Effects, argument bounds and proofs named by the
 references need separate evidence. These counts never change the
 correspondence verdict.
+
+### Final call operands
+
+Set `OMEGA_DAG_REQUIRE_FINAL_OPERANDS=1` with
+`OMEGA_DAG_REQUIRE_VISITS=1` on replay. Require one final operand
+stream for every output function. Compare the selected call records
+and declarations against that stream. For direct ARM64 calls compare
+the scalar register arguments with the last visit of the same machine.
+The call checks first establish the traversal position, inline path,
+argument order, placements and types. Check the declared producer at
+each observation using its own operand inventory.
+
+An argument with a known literal at the visit requires the same
+64-bit word at output. Follow at most 64 uniquely defined integer
+registers in the call's block through earlier CopyI64 instructions
+to a materialization. Count changed source IDs, transport registers and scratch registers
+separately and fail the final identity check even if their words match.
+This comparison alone cannot establish the identity of equal-valued
+operands, a proof transfer or the sign of an immediate spelling.
 
 ### Replay execution summaries
 

@@ -333,10 +333,19 @@ fn snapshot(plan: &SelectedInstructionPlan, input: Option<usize>) -> usize {
     if input.is_none() && std::env::var_os("OMEGA_DAG_CALLS").is_some() {
         arguments(plan, serial);
     }
+    // The final call declaration can refer to a reused register. Do
+    // not try to find its writer by reusing the last visit's numbering.
+    let final_operands = calls
+        && input.is_some()
+        && std::env::var_os("OMEGA_DAG_FINAL_OPERANDS").is_some_and(|value| value == "1");
     for function in &plan.functions {
         let machine = function.machine.get();
         let sites = roster(function, |_, _| 'i');
         eprintln!("DAGFUNC1 {serial} {machine} {sites}");
+        if final_operands {
+            let operands = bindings(function, &sites, None, true);
+            eprintln!("DAGFINAL1 {serial} {machine} {operands}");
+        }
         if calls {
             invocations::selected(plan, serial, function);
         }
