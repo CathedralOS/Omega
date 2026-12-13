@@ -74,7 +74,8 @@ data ConstructionBuildResult {
     first_optimization: i32;
     unapplied_optimization: i32;
     machine_end: i32;
-    calls_active: [i32; 4096];
+    // Build helpers follow the retained Product signatures in machine_items.
+    calls_active: [i32; 16384];
     selected_targets: [i32; 16];
     selected_console_targets: [i32; 16];
     bound_targets: [i32; 16];

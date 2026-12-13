@@ -1,0 +1,76 @@
+boundary trait Console {
+    machine exit_process(return_code: i32) -> never;
+    machine write_byte(value: i32);
+    machine read_byte() -> i32;
+    machine write_line(text: @[u8]);
+}
+
+data Main {
+    console: Console;
+    parser: OmegaParser;
+}
+
+// Seed the retained prefix counts just before a boundary. Each append
+// still parses ordinary machine syntax and allocates its own state rows.
+machine Main::main(@mutable self) {
+    let source: @[u8] = "public machine f() {}";
+    let nested: @[u8] = "machine outer() -> u8 { inner() machine inner() -> u8 { 42 } }";
+    self.parser.sources.single(source.len);
+    self.parser.parse_build_designators(source);
+    self.complete();
+    self.parser.machine_count = 4096;
+    self.parser.machine_state_count = 4096;
+    self.parser.defer_free_bodies = 1;
+    self.parser.append_unit(source, 0);
+    self.complete();
+    assert self.parser.machine_items[0].first_state == 0;
+    assert self.parser.machine_items[4096].first_state == 4096;
+    assert self.parser.machine_items[4096].deferred_body.end == source.len;
+    assert self.parser.machine_state_count == 4097;
+
+    self.parser.defer_free_bodies = 0;
+    self.parser.machine_state_count = 16382;
+    self.parser.append_unit(nested, 0);
+    self.complete();
+    assert self.parser.machine_items[4097].first_state == 16382;
+    assert self.parser.machine_items[4097].state_count == 2;
+    assert self.parser.machine_state_count == 16384;
+    self.parser.append_unit(source, 0);
+    self.full(16384);
+
+    self.parser.reset_syntax();
+    self.parser.build_type_pool_active = 1;
+    self.parser.machine_state_count = 16383;
+    self.parser.append_unit(nested, 0);
+    self.full(16384);
+
+    self.parser.reset_syntax();
+    self.parser.machine_state_count = 4095;
+    self.parser.append_unit(nested, 0);
+    self.full(4096);
+    self.console.exit_process(42);
+}
+
+machine Main::complete(@mutable self) {
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> return
+        _ -> self.console.exit_process(10)
+    }
+}
+
+machine Main::full(@mutable self, limit: i32) {
+    transition self.parser.status {
+        OmegaParserStatus::ResourceFailure -> check()
+        _ -> self.console.exit_process(11)
+    }
+    machine check() {
+        transition self.parser.resource {
+            OmegaParserResource::States -> extent()
+            _ -> self.console.exit_process(12)
+        }
+    }
+    machine extent() {
+        assert self.parser.resource_limit == limit;
+        assert self.parser.resource_requested == limit + 1;
+    }
+}
