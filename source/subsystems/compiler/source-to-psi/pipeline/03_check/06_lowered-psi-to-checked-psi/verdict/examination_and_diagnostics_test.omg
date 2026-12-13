@@ -1,0 +1,1038 @@
+// Verification suite for Stage 06 verdict examination, affine checking,
+// accepted-closure advisories & proof-callable acceptance, compilation verdict
+// orchestration, and structured diagnostic/refusal rendering & classification.
+
+use verdict.omg as vd;
+use witnesses.omg as wt;
+use examination_and_diagnostics.omg as ed;
+
+public trait ExaminationAndDiagnosticsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_span(
+    source_id: u64,
+    start_offset: u64,
+    end_offset: u64
+) -> |ed|::SourceSpan {
+    |ed|::SourceSpan {
+        has_span: true,
+        source_id: source_id,
+        start_offset: start_offset,
+        end_offset: end_offset
+    }
+}
+
+machine make_authored_origin(
+    source_id: u64,
+    start_offset: u64,
+    end_offset: u64
+) -> |ed|::SourceOrigin {
+    |ed|::SourceOrigin {
+        kind: |ed|::ORIGIN_AUTHORED,
+        span: make_span(source_id, start_offset, end_offset)
+    }
+}
+
+machine default_clean_gates(
+) -> |ed|::PublicationGateInput {
+    |ed|::PublicationGateInput {
+        ceilings_ok: true,
+        ceilings_refusal: |ed|::empty_located_refusal(),
+        exceeded_count: 0u64,
+        external_providers_ok: true,
+        external_providers_refusal: |ed|::empty_located_refusal(),
+        static_contracts_ok: true,
+        static_contracts_refusal: |ed|::empty_located_refusal(),
+        all_target_conditions_have_decl_owner: true,
+        all_array_extent_conditions_have_decl_owner: true,
+        proof_callables_ok: true,
+        proof_callables_refusal: |ed|::empty_located_refusal(),
+        generic_binders_count: 0u64,
+        seals_ok: true,
+        seals_refusal: |ed|::empty_located_refusal(),
+        opaque_storage_restore_ok: true
+    }
+}
+
+// 1. diagnostics.rs: obligation/axis refusal kinds, full fall_back_or_defect, Roster::locate, source_of.
+public machine test_diagnostics_refusal_classification_and_roster()
+    satisfies ExaminationAndDiagnosticsTests::run
+    crashes? Trap
+{
+    assert_true(|ed|::obligation_refusal_kind(|ed|::OBL_KIND_EXECUTABLE_MEMBERSHIP) == |ed|::CHECK_REFUSAL_UNPROVED_DOMAIN_MEMBERSHIP);
+    assert_true(|ed|::obligation_refusal_kind(|ed|::OBL_KIND_IRREFUTABLE_CASE) == |ed|::CHECK_REFUSAL_UNPROVED_DOMAIN_MEMBERSHIP);
+    assert_true(|ed|::obligation_refusal_kind(|ed|::OBL_KIND_ASSEMBLY_INSTRUCTION_CONTRACT) == |ed|::CHECK_REFUSAL_UNPROVED_ASSEMBLY_INSTRUCTION_CONTRACT);
+    assert_true(|ed|::obligation_refusal_kind(|ed|::OBL_KIND_COLLECTION_REQUIREMENT) == |ed|::CHECK_REFUSAL_UNPROVED_CALL_REQUIREMENT);
+    assert_true(|ed|::obligation_refusal_kind(|ed|::OBL_KIND_RANK_COMPARISON) == |ed|::CHECK_REFUSAL_UNPROVED_TERMINATION);
+    assert_true(|ed|::obligation_refusal_kind(|ed|::OBL_KIND_DOMAIN_DEBT) == |ed|::CHECK_REFUSAL_UNPROVED_CONSERVED_OBLIGATION);
+    assert_true(|ed|::obligation_refusal_kind(|ed|::OBL_KIND_RECORD_INDEX_COMPATIBILITY) == |ed|::CHECK_REFUSAL_UNPROVED_RECORD_INDEX_COMPATIBILITY);
+
+    assert_true(|ed|::exceeded_reach_refusal_kind(|ed|::AXIS_REACH) == |ed|::CHECK_REFUSAL_EXCEEDED_SERVICE_REACH);
+    assert_true(|ed|::exceeded_reach_refusal_kind(|ed|::AXIS_ENTRIES) == |ed|::CHECK_REFUSAL_EXCEEDED_SYNCHRONOUS_INVOCATION);
+    assert_true(|ed|::exceeded_reach_refusal_kind(|ed|::AXIS_SUSPENSION) == |ed|::CHECK_REFUSAL_EXCEEDED_SUSPENSION_CEILING);
+    assert_true(|ed|::exceeded_reach_refusal_kind(|ed|::AXIS_BLOCKING) == |ed|::CHECK_REFUSAL_EXCEEDED_BLOCKING_CEILING);
+    assert_true(|ed|::exceeded_reach_refusal_kind(|ed|::AXIS_TERMINATION) == |ed|::CHECK_REFUSAL_EXCEEDED_TERMINATION_CEILING);
+
+    let roster: [|ed|::MachineRosterRow; 1] = [|ed|::MachineRosterRow { machine: 7u64, has_name: true, machine_name_id: 77u64, declared_span: make_span(1u64, 10u64, 20u64) }];
+    let origins: [|ed|::ConstructOriginRow; 2] = [
+        |ed|::ConstructOriginRow {
+            machine: 7u64,
+            construct_kind: |ed|::CONSTRUCT_OPERATION,
+            construct_id: 3u64,
+            origin: make_authored_origin(1u64, 30u64, 40u64)
+        },
+        |ed|::ConstructOriginRow {
+            machine: 7u64,
+            construct_kind: |ed|::CONSTRUCT_EDGE,
+            construct_id: 4u64,
+            origin: |ed|::absent_origin()
+        }
+    ];
+
+    // Roster locates operation authored span and attaches machine name.
+    let raw_ceiling: |ed|::LocatedRefusal = |ed|::LocatedRefusal {
+        refusal: |vd|::Refusal {
+            reason: |ed|::REASON_EXCEEDED_CEILING,
+            site_kind: |vd|::SITE_MACHINE,
+            machine: 7u64,
+            construct: 3u64,
+            detail_code: 9u64
+        },
+        construct_kind: |ed|::CONSTRUCT_OPERATION,
+        payload_tag: |ed|::AXIS_BLOCKING,
+        span: |ed|::empty_span(),
+        has_machine_name: false,
+        machine_name_id: 0u64
+    };
+    let located_ceiling: |ed|::LocatedRefusal = |ed|::locate_refusal(@roster[..], @origins[..], raw_ceiling);
+    assert_true(located_ceiling.span.has_span && located_ceiling.span.start_offset == 30u64);
+    assert_true(located_ceiling.has_machine_name && located_ceiling.machine_name_id == 77u64);
+    let classified_ceiling: |ed|::RefusalClassification = |ed|::classify_refusal_full(located_ceiling);
+    assert_true(classified_ceiling.summary.outcome == |vd|::VERDICT_REJECTED && classified_ceiling.summary.exceeded_count == 1u64);
+    assert_true(classified_ceiling.refusal_kind == |ed|::CHECK_REFUSAL_EXCEEDED_BLOCKING_CEILING);
+
+    // Unpositioned edge falls back to machine declaration span.
+    let raw_edge: |ed|::LocatedRefusal = |ed|::LocatedRefusal {
+        refusal: |vd|::Refusal {
+            reason: |vd|::REASON_VIOLATION,
+            site_kind: |vd|::SITE_MACHINE,
+            machine: 7u64,
+            construct: 4u64,
+            detail_code: 12u64
+        },
+        construct_kind: |ed|::CONSTRUCT_EDGE,
+        payload_tag: 0u8,
+        span: |ed|::empty_span(),
+        has_machine_name: false,
+        machine_name_id: 0u64
+    };
+    let located_edge: |ed|::LocatedRefusal = |ed|::locate_refusal(@roster[..], @origins[..], raw_edge);
+    assert_true(located_edge.span.has_span && located_edge.span.start_offset == 10u64);
+
+    // Negative twin: Program-site Violation is an IR defect, while Program-site Unsupported is FallBack.
+    let prog_violation: |ed|::RefusalClassification = |ed|::classify_refusal_full(|ed|::LocatedRefusal {
+        refusal: |vd|::Refusal {
+            reason: |vd|::REASON_VIOLATION,
+            site_kind: |vd|::SITE_PROGRAM,
+            machine: 0u64,
+            construct: 0u64,
+            detail_code: 1u64
+        },
+        construct_kind: |ed|::CONSTRUCT_MACHINE,
+        payload_tag: 0u8,
+        span: |ed|::empty_span(),
+        has_machine_name: false,
+        machine_name_id: 0u64
+    });
+    assert_true(prog_violation.summary.outcome == |vd|::VERDICT_DEFECT);
+
+    let prog_unsupported: |ed|::RefusalClassification = |ed|::classify_refusal_full(|ed|::LocatedRefusal {
+        refusal: |vd|::Refusal {
+            reason: |vd|::REASON_UNSUPPORTED,
+            site_kind: |vd|::SITE_PROGRAM,
+            machine: 0u64,
+            construct: 0u64,
+            detail_code: 2u64
+        },
+        construct_kind: |ed|::CONSTRUCT_MACHINE,
+        payload_tag: 0u8,
+        span: |ed|::empty_span(),
+        has_machine_name: false,
+        machine_name_id: 0u64
+    });
+    assert_true(prog_unsupported.summary.outcome == |vd|::VERDICT_FALLBACK);
+
+    // Non-locatable construct never guesses a position.
+    let bad_lookup: |ed|::SourceLookupResult = |ed|::source_of_checked(@origins[..], 7u64, |ed|::CONSTRUCT_VALUE, 3u64);
+    assert_true(!bad_lookup.found && bad_lookup.defect_refusal.reason == |vd|::REASON_FOREIGN_IDENTITY);
+}
+
+// 2. diagnostics.rs: unclosed invariant windows, unestablished opening notes, conflict statements, owned locals.
+public machine test_diagnostic_rendering_and_conflict_statements()
+    satisfies ExaminationAndDiagnosticsTests::run
+    crashes? Trap
+{
+    let direct_unproved: |ed|::DiagnosticPair = |ed|::render_unproved_diagnostics(|ed|::UnprovedDetail {
+        machine: 2u64,
+        source_kind: |ed|::OBL_SOURCE_LOWERED,
+        source_id: 11u64,
+        obligation_kind: |ed|::OBL_KIND_CALL_REQUIREMENT,
+        published_target: 0u64,
+        site: make_authored_origin(1u64, 5u64, 15u64),
+        cause: |ed|::UNPROVED_CAUSE_NO_DERIVATION,
+        has_consumed: false,
+        consumed_construct_kind: |ed|::CONSTRUCT_OPERATION,
+        consumed_construct_id: 0u64,
+        consumed_site: |ed|::absent_origin(),
+        has_counterexample: true,
+        detail_code: 40u64
+    });
+    assert_true(direct_unproved.primary.refusal_kind == |ed|::CHECK_REFUSAL_UNPROVED_CALL_REQUIREMENT);
+    assert_true(!direct_unproved.has_secondary);
+
+    // Unclosed invariant window with ImplicitReturn emits primary at consumed site and secondary opening at write site.
+    let window_unproved: |ed|::DiagnosticPair = |ed|::render_unproved_diagnostics(|ed|::UnprovedDetail {
+        machine: 2u64,
+        source_kind: |ed|::OBL_SOURCE_LOWERED,
+        source_id: 12u64,
+        obligation_kind: |ed|::OBL_KIND_DATA_DOMAIN,
+        published_target: 0u64,
+        site: make_authored_origin(1u64, 20u64, 25u64),
+        cause: |ed|::UNPROVED_CAUSE_NO_DERIVATION,
+        has_consumed: true,
+        consumed_construct_kind: |ed|::CONSTRUCT_EDGE,
+        consumed_construct_id: 9u64,
+        consumed_site: |ed|::SourceOrigin { kind: |ed|::ORIGIN_IMPLICIT_RETURN, span: |ed|::empty_span() },
+        has_counterexample: false,
+        detail_code: 41u64
+    });
+    assert_true(window_unproved.primary.refusal_kind == |ed|::CHECK_REFUSAL_UNCLOSED_INVARIANT_WINDOW);
+    assert_true(window_unproved.primary.subject_kind == |ed|::SUBJECT_IMPLICIT_RETURN);
+    assert_true(window_unproved.has_secondary);
+    assert_true(window_unproved.secondary.refusal_kind == |ed|::CHECK_REFUSAL_INVARIANT_WINDOW_OPENING);
+    assert_true(window_unproved.secondary.span.start_offset == 20u64);
+
+    // Unestablished use emits opening note iff declared origin has an authored span.
+    let unest_with_note: |ed|::DiagnosticPair = |ed|::render_unestablished_diagnostics(|ed|::UnestablishedDetail {
+        machine: 2u64,
+        construct_kind: |ed|::CONSTRUCT_OPERATION,
+        construct_id: 5u64,
+        has_site: true,
+        site: make_authored_origin(1u64, 50u64, 55u64),
+        has_declared: true,
+        declared: make_authored_origin(1u64, 10u64, 14u64),
+        detail_code: 3u64,
+        has_local_name: false,
+        local_name_id: 0u64
+    });
+    assert_true(unest_with_note.primary.refusal_kind == |ed|::CHECK_REFUSAL_UNESTABLISHED_STORAGE);
+    assert_true(unest_with_note.has_secondary && unest_with_note.secondary.severity == |ed|::DIAG_SEVERITY_NOTE);
+
+    let unest_no_note: |ed|::DiagnosticPair = |ed|::render_unestablished_diagnostics(|ed|::UnestablishedDetail {
+        machine: 2u64,
+        construct_kind: |ed|::CONSTRUCT_OPERATION,
+        construct_id: 5u64,
+        has_site: true,
+        site: make_authored_origin(1u64, 50u64, 55u64),
+        has_declared: true,
+        declared: |ed|::absent_origin(),
+        detail_code: 3u64,
+        has_local_name: false,
+        local_name_id: 0u64
+    });
+    assert_true(!unest_no_note.has_secondary);
+
+    // Conflict statements discriminate retained move/read/mutate vs call-loan shapes.
+    let move_stmt: |ed|::ConflictStatementResult = |ed|::classify_conflict_statement(
+        |ed|::LOAN_CONFLICT_CHANGE_WHILE_BORROWED,
+        false,
+        false,
+        true,
+        true,
+        false,
+        true,
+        false
+    );
+    assert_true(move_stmt.statement_kind == |ed|::CONFLICT_STMT_RETAINED_MOVE_DEST);
+
+    let read_stmt: |ed|::ConflictStatementResult = |ed|::classify_conflict_statement(
+        |ed|::LOAN_CONFLICT_OBSERVE_WHILE_EXCLUSIVE,
+        false,
+        false,
+        true,
+        true,
+        true,
+        false,
+        false
+    );
+    assert_true(read_stmt.statement_kind == |ed|::CONFLICT_STMT_RETAINED_READ);
+
+    let call_stmt: |ed|::ConflictStatementResult = |ed|::classify_conflict_statement(
+        |ed|::LOAN_CONFLICT_TWICE_EXCLUSIVE,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        true
+    );
+    assert_true(call_stmt.statement_kind == |ed|::CONFLICT_STMT_CALLEE_AND_LENDER && call_stmt.append_earlier_local_borrow);
+
+    // owned_local_name positive/negative twin.
+    let local_ok: |ed|::LocalNameResult = |ed|::resolve_owned_local_name(true, true, true, 99u64);
+    assert_true(local_ok.found && local_ok.local_name_id == 99u64);
+    let local_ret: |ed|::LocalNameResult = |ed|::resolve_owned_local_name(true, true, false, 99u64);
+    assert_true(!local_ret.found);
+}
+
+// 3. affine.rs: no_shared_analyses, reference-end edge->op span override, machine-order plans & sorting.
+public machine test_affine_reference_end_location_and_machine_plans()
+    satisfies ExaminationAndDiagnosticsTests::run
+    crashes? Trap
+{
+    let roster: [|ed|::MachineRosterRow; 2] = [
+        |ed|::MachineRosterRow {
+            machine: 1u64,
+            has_name: true,
+            machine_name_id: 10u64,
+            declared_span: make_span(1u64, 1u64, 5u64)
+        },
+        |ed|::MachineRosterRow {
+            machine: 2u64,
+            has_name: true,
+            machine_name_id: 20u64,
+            declared_span: make_span(1u64, 6u64, 10u64)
+        }
+    ];
+    let origins: [|ed|::ConstructOriginRow; 3] = [
+        |ed|::ConstructOriginRow {
+            machine: 1u64,
+            construct_kind: |ed|::CONSTRUCT_EDGE,
+            construct_id: 5u64,
+            origin: |ed|::absent_origin()
+        },
+        |ed|::ConstructOriginRow {
+            machine: 1u64,
+            construct_kind: |ed|::CONSTRUCT_OPERATION,
+            construct_id: 8u64,
+            origin: make_authored_origin(1u64, 80u64, 90u64)
+        },
+        |ed|::ConstructOriginRow {
+            machine: 2u64,
+            construct_kind: |ed|::CONSTRUCT_OPERATION,
+            construct_id: 12u64,
+            origin: make_authored_origin(1u64, 120u64, 130u64)
+        }
+    ];
+
+    // Duplicate machine analyses refuse as ForeignIdentity IR defect.
+    let dup_defect: |ed|::RefusalClassification = |ed|::no_shared_analyses_verdict(@roster[..], @origins[..], 1u64, false, 0u64, 1u64);
+    assert_true(dup_defect.summary.outcome == |vd|::VERDICT_DEFECT && dup_defect.summary.primary_reason == |vd|::REASON_FOREIGN_IDENTITY);
+
+    // Cyclic ancestry ref-end error with unpositioned edge prefers operation's authored span and yields FallBack.
+    let ref_end_cyclic: |ed|::RefusalClassification = |ed|::locate_reference_end_error(
+        @roster[..],
+        @origins[..],
+        |ed|::ReferenceEndError {
+            machine: 1u64,
+            error_kind: |vd|::REF_END_CYCLIC_ANCESTRY,
+            has_edge: true,
+            edge_id: 5u64,
+            has_operation: true,
+            operation_id: 8u64,
+            has_block: false,
+            block_id: 0u64,
+            detail_code: 33u64
+        }
+    );
+    assert_true(ref_end_cyclic.summary.outcome == |vd|::VERDICT_FALLBACK);
+    assert_true(ref_end_cyclic.span.has_span && ref_end_cyclic.span.start_offset == 80u64);
+
+    // Missing declaration ref-end error is an IR defect.
+    let ref_end_missing: |ed|::RefusalClassification = |ed|::locate_reference_end_error(
+        @roster[..],
+        @origins[..],
+        |ed|::ReferenceEndError {
+            machine: 1u64,
+            error_kind: |vd|::REF_END_MISSING_DECL,
+            has_edge: false,
+            edge_id: 0u64,
+            has_operation: false,
+            operation_id: 0u64,
+            has_block: false,
+            block_id: 0u64,
+            detail_code: 34u64
+        }
+    );
+    assert_true(ref_end_missing.summary.outcome == |vd|::VERDICT_DEFECT);
+
+    // Unmaterialized reference end with non-empty candidates produces AFFINE_PLAN_DECIDED_DEFECT.
+    let dead_ref_plan: |ed|::AffineMachinePlanRow = |ed|::evaluate_single_affine_plan(
+        1u64,
+        true,
+        2u64,
+        1u64,
+        |ed|::AFFINE_PLAN_OK,
+        |ed|::empty_located_refusal(),
+        0u64,
+        0u64,
+        0u64,
+        true
+    );
+    assert_true(dead_ref_plan.status == |ed|::AFFINE_PLAN_DECIDED_DEFECT && |ed|::affine_refusal_decides(dead_ref_plan.status));
+    assert_true(!|ed|::affine_refusal_decides(|ed|::AFFINE_PLAN_UNSUPPORTED));
+
+    // Positive twin: machine 2 has unavailable use (no borrow ends recorded); machine 1 has 0 unavailable + borrow ends.
+    // Claims and borrow-end machine lists come out sorted ascending!
+    let ok_plans: [|ed|::AffineMachinePlanRow; 2] = [
+        |ed|::evaluate_single_affine_plan(2u64, true, 0u64, 0u64, |ed|::AFFINE_PLAN_OK, |ed|::empty_located_refusal(), 0u64, 1u64, 2u64, true),
+        |ed|::evaluate_single_affine_plan(1u64, true, 0u64, 0u64, |ed|::AFFINE_PLAN_OK, |ed|::empty_located_refusal(), 1u64, 0u64, 3u64, true)
+    ];
+    let unavailable_rows: [|ed|::AffineUnavailableRow; 1] = [|ed|::AffineUnavailableRow { machine: 2u64, site_kind: |ed|::UNAVAILABLE_SITE_OPERATION, site_id: 12u64, reason_kind: |ed|::UNAVAILABLE_REASON_USE, has_owned_local_name: true, owned_local_name_id: 55u64, detail_code: 9u64 }];
+    mutable unestablished_out: [|ed|::UnestablishedDetail; 4];
+    mutable borrow_end_machines_out: [u64; 4];
+    mutable claim_machines_out: [u64; 4];
+    mutable unsupported_scratch: [|vd|::UnsupportedEntry; 4];
+    mutable further_out: [|vd|::Refusal; 4];
+
+    let affine_res: |ed|::AffineCheckResult = |ed|::check_affine_plans(
+        @roster[..],
+        @origins[..],
+        @ok_plans[..],
+        @unavailable_rows[..],
+        @mutable unestablished_out[..],
+        @mutable borrow_end_machines_out[..],
+        @mutable claim_machines_out[..],
+        @mutable unsupported_scratch[..],
+        @mutable further_out[..]
+    );
+    assert_true(affine_res.ok);
+    assert_true(affine_res.unestablished_count == 1u64);
+    assert_true(unestablished_out[0u64].has_local_name && unestablished_out[0u64].local_name_id == 55u64);
+    assert_true(affine_res.verified_borrow_ends_count == 1u64 && borrow_end_machines_out[0u64] == 1u64);
+    assert_true(affine_res.claims_count == 2u64 && claim_machines_out[0u64] == 1u64 && claim_machines_out[1u64] == 2u64);
+
+    // Negative twin: a skipped machine without an earlier deciding refusal is a ForeignIdentity defect.
+    let skipped_plans: [|ed|::AffineMachinePlanRow; 1] = [|ed|::AffineMachinePlanRow { machine: 1u64, status: |ed|::AFFINE_PLAN_SKIPPED, has_candidates: true, remaining_reference_ends: 0u64, unavailable_start: 0u64, unavailable_count: 0u64, borrowed_header_ends_count: 0u64, has_sources: true, refusal: |ed|::empty_located_refusal() }];
+    let skipped_res: |ed|::AffineCheckResult = |ed|::check_affine_plans(
+        @roster[..],
+        @origins[..],
+        @skipped_plans[..],
+        @unavailable_rows[..],
+        @mutable unestablished_out[..],
+        @mutable borrow_end_machines_out[..],
+        @mutable claim_machines_out[..],
+        @mutable unsupported_scratch[..],
+        @mutable further_out[..]
+    );
+    assert_true(!skipped_res.ok && skipped_res.verdict.outcome == |vd|::VERDICT_DEFECT);
+}
+
+// 4. examination.rs: pre-check handoff defects, TargetSum recast violation, discharge refusal folding.
+public machine test_examine_prechecks_and_discharge_refusal_folding()
+    satisfies ExaminationAndDiagnosticsTests::run
+    crashes? Trap
+{
+    let roster: [|ed|::MachineRosterRow; 1] = [|ed|::MachineRosterRow { machine: 3u64, has_name: true, machine_name_id: 30u64, declared_span: make_span(2u64, 1u64, 10u64) }];
+    let origins: [|ed|::ConstructOriginRow; 2] = [
+        |ed|::ConstructOriginRow {
+            machine: 3u64,
+            construct_kind: |ed|::CONSTRUCT_OPERATION,
+            construct_id: 5u64,
+            origin: make_authored_origin(2u64, 40u64, 50u64)
+        },
+        |ed|::ConstructOriginRow {
+            machine: 3u64,
+            construct_kind: |ed|::CONSTRUCT_OBLIGATION,
+            construct_id: 9u64,
+            origin: make_authored_origin(2u64, 60u64, 70u64)
+        }
+    ];
+
+    let clean_precheck: |ed|::PrecheckInput = |ed|::PrecheckInput {
+        elaboration_ok: true,
+        elaboration_refusal: |ed|::empty_located_refusal(),
+        opaque_storage_ok: true,
+        has_target_sum: false,
+        target_sum_status: |ed|::REF_TARGET_OK,
+        target_sum_machine: 0u64,
+        target_sum_operation: 0u64,
+        target_sum_detail: 0u64,
+        generic_templates_count: 0u64,
+        conformance_witnesses_count: 0u64,
+        generic_storage_ok: true,
+        generic_storage_refusal: |ed|::empty_located_refusal(),
+        nominal_calls_ok: true,
+        nominal_calls_refusal: |ed|::empty_located_refusal(),
+        static_reach_ok: true,
+        static_reach_refusal: |ed|::empty_located_refusal(),
+        fx_control_ok: true,
+        fx_control_refusal: |ed|::empty_located_refusal(),
+        gs_regime_ok: true,
+        gs_regime_refusal: |ed|::empty_located_refusal(),
+        owned_cleanup_ok: true,
+        owned_cleanup_refusal: |ed|::empty_located_refusal()
+    };
+    assert_true(|ed|::run_examine_prechecks(@roster[..], @origins[..], clean_precheck).passed);
+
+    // Negative twin: unseparated generic templates refuse as ForeignIdentity defect (never FallBack).
+    let with_template: |ed|::PrecheckInput = |ed|::PrecheckInput {
+        elaboration_ok: true,
+        elaboration_refusal: |ed|::empty_located_refusal(),
+        opaque_storage_ok: true,
+        has_target_sum: false,
+        target_sum_status: |ed|::REF_TARGET_OK,
+        target_sum_machine: 0u64,
+        target_sum_operation: 0u64,
+        target_sum_detail: 0u64,
+        generic_templates_count: 1u64,
+        conformance_witnesses_count: 0u64,
+        generic_storage_ok: true,
+        generic_storage_refusal: |ed|::empty_located_refusal(),
+        nominal_calls_ok: true,
+        nominal_calls_refusal: |ed|::empty_located_refusal(),
+        static_reach_ok: true,
+        static_reach_refusal: |ed|::empty_located_refusal(),
+        fx_control_ok: true,
+        fx_control_refusal: |ed|::empty_located_refusal(),
+        gs_regime_ok: true,
+        gs_regime_refusal: |ed|::empty_located_refusal(),
+        owned_cleanup_ok: true,
+        owned_cleanup_refusal: |ed|::empty_located_refusal()
+    };
+    let template_res: |ed|::PrecheckResult = |ed|::run_examine_prechecks(@roster[..], @origins[..], with_template);
+    assert_true(!template_res.passed && template_res.summary.outcome == |vd|::VERDICT_DEFECT);
+    assert_true(template_res.summary.primary_reason == |vd|::REASON_FOREIGN_IDENTITY);
+
+    // TargetSum bad reference recast rejects as Violation with operation span.
+    let bad_recast: |ed|::PrecheckInput = |ed|::PrecheckInput {
+        elaboration_ok: true,
+        elaboration_refusal: |ed|::empty_located_refusal(),
+        opaque_storage_ok: true,
+        has_target_sum: true,
+        target_sum_status: |ed|::REF_TARGET_VIOLATION,
+        target_sum_machine: 3u64,
+        target_sum_operation: 5u64,
+        target_sum_detail: 7u64,
+        generic_templates_count: 0u64,
+        conformance_witnesses_count: 0u64,
+        generic_storage_ok: true,
+        generic_storage_refusal: |ed|::empty_located_refusal(),
+        nominal_calls_ok: true,
+        nominal_calls_refusal: |ed|::empty_located_refusal(),
+        static_reach_ok: true,
+        static_reach_refusal: |ed|::empty_located_refusal(),
+        fx_control_ok: true,
+        fx_control_refusal: |ed|::empty_located_refusal(),
+        gs_regime_ok: true,
+        gs_regime_refusal: |ed|::empty_located_refusal(),
+        owned_cleanup_ok: true,
+        owned_cleanup_refusal: |ed|::empty_located_refusal()
+    };
+    let recast_res: |ed|::PrecheckResult = |ed|::run_examine_prechecks(@roster[..], @origins[..], bad_recast);
+    assert_true(!recast_res.passed && recast_res.summary.outcome == |vd|::VERDICT_REJECTED);
+    assert_true(recast_res.refusal_kind == |ed|::CHECK_REFUSAL_RULE_VIOLATION && recast_res.span.start_offset == 40u64);
+
+    // ContentConservation published guarantee folds extra Violation, extra Unsupported -> further, and affine unavailable.
+    let primary_cc: |ed|::LocatedRefusal = |ed|::LocatedRefusal {
+        refusal: |vd|::Refusal {
+            reason: |ed|::REASON_UNPROVED,
+            site_kind: |vd|::SITE_MACHINE,
+            machine: 3u64,
+            construct: 9u64,
+            detail_code: 100u64
+        },
+        construct_kind: |ed|::CONSTRUCT_OBLIGATION,
+        payload_tag: |ed|::UNPROVED_CAUSE_NO_DERIVATION,
+        span: |ed|::empty_span(),
+        has_machine_name: false,
+        machine_name_id: 0u64
+    };
+    let extras: [|ed|::LocatedRefusal; 2] = [
+        |ed|::LocatedRefusal {
+            refusal: |vd|::Refusal {
+                reason: |vd|::REASON_VIOLATION,
+                site_kind: |vd|::SITE_MACHINE,
+                machine: 3u64,
+                construct: 5u64,
+                detail_code: 101u64
+            },
+            construct_kind: |ed|::CONSTRUCT_OPERATION,
+            payload_tag: 0u8,
+            span: |ed|::empty_span(),
+            has_machine_name: false,
+            machine_name_id: 0u64
+        },
+        |ed|::LocatedRefusal {
+            refusal: |vd|::Refusal {
+                reason: |vd|::REASON_UNSUPPORTED,
+                site_kind: |vd|::SITE_MACHINE,
+                machine: 3u64,
+                construct: 5u64,
+                detail_code: 102u64
+            },
+            construct_kind: |ed|::CONSTRUCT_OPERATION,
+            payload_tag: 0u8,
+            span: |ed|::empty_span(),
+            has_machine_name: false,
+            machine_name_id: 0u64
+        }
+    ];
+    mutable further_out: [|vd|::Refusal; 4];
+    let folded: |ed|::DischargeRefusalResult = |ed|::fold_discharge_refusals(
+        @roster[..],
+        @origins[..],
+        primary_cc,
+        true,
+        true,
+        @extras[..],
+        2u64,
+        @mutable further_out[..]
+    );
+    assert_true(folded.summary.outcome == |vd|::VERDICT_REJECTED);
+    assert_true(folded.summary.unproved_count == 1u64 && folded.summary.violations_count == 1u64 && folded.summary.unestablished_count == 2u64);
+    assert_true(folded.further_count == 1u64 && further_out[0u64].detail_code == 102u64);
+}
+
+// 5. examination.rs: conclude_examination window dedup, sync provider boundary, deadlock vs unproved, seal gating.
+public machine test_conclude_examination_precedence_windows_and_sync()
+    satisfies ExaminationAndDiagnosticsTests::run
+    crashes? Trap
+{
+    let providers: [|ed|::ProviderBindingRow; 3] = [
+        |ed|::ProviderBindingRow { boundary_slot: 10u64, candidate_machine: 100u64 },
+        |ed|::ProviderBindingRow { boundary_slot: 20u64, candidate_machine: 200u64 },
+        |ed|::ProviderBindingRow { boundary_slot: 20u64, candidate_machine: 201u64 }
+    ];
+    let boundary_rows: [|ed|::BoundaryExecutionRow; 2] = [
+        |ed|::BoundaryExecutionRow { boundary_slot: 20u64, is_provider_execution: true },
+        |ed|::BoundaryExecutionRow { boundary_slot: 30u64, is_provider_execution: false }
+    ];
+    let unique_call: |ed|::SelectedCallResult = |ed|::resolve_sync_boundary(@providers[..], @boundary_rows[..], 10u64);
+    assert_true(unique_call.kind == |ed|::SELECTED_CALL_LOCAL && unique_call.local_machine == 100u64);
+    let ambiguous_call: |ed|::SelectedCallResult = |ed|::resolve_sync_boundary(@providers[..], @boundary_rows[..], 20u64);
+    assert_true(ambiguous_call.kind == |ed|::SELECTED_CALL_PENDING_PROVIDER);
+    let missing_call: |ed|::SelectedCallResult = |ed|::resolve_sync_boundary(@providers[..], @boundary_rows[..], 30u64);
+    assert_true(missing_call.kind == |ed|::SELECTED_CALL_NONE);
+
+    let roster: [|ed|::MachineRosterRow; 1] = [|ed|::MachineRosterRow { machine: 1u64, has_name: true, machine_name_id: 1u64, declared_span: make_span(1u64, 1u64, 10u64) }];
+    let origins: [|ed|::ConstructOriginRow; 3] = [
+        |ed|::ConstructOriginRow {
+            machine: 1u64,
+            construct_kind: |ed|::CONSTRUCT_OBLIGATION,
+            construct_id: 50u64,
+            origin: make_authored_origin(1u64, 10u64, 20u64)
+        },
+        |ed|::ConstructOriginRow {
+            machine: 1u64,
+            construct_kind: |ed|::CONSTRUCT_OPERATION,
+            construct_id: 60u64,
+            origin: make_authored_origin(1u64, 30u64, 40u64)
+        },
+        |ed|::ConstructOriginRow {
+            machine: 1u64,
+            construct_kind: |ed|::CONSTRUCT_OPERATION,
+            construct_id: 61u64,
+            origin: make_authored_origin(1u64, 50u64, 60u64)
+        }
+    ];
+
+    // Two failing window consumption points sharing opened_by == 50 must deduplicate to 1 unproved obligation.
+    let headers_window: [|ed|::MachineDischargeHeader; 1] = [|ed|::MachineDischargeHeader { machine: 1u64, is_requirement: false, has_tables: true, has_sources: true, expected_obligations: 0u64, verdicts_start: 0u64, verdicts_count: 0u64, windows_start: 0u64, windows_count: 2u64, conflicts_start: 0u64, conflicts_count: 0u64, uses_start: 0u64, uses_count: 0u64 }];
+    let empty_verdicts: [|ed|::MachineObligationVerdictRow; 0] = [];
+    let unproved_refusal: |ed|::LocatedRefusal = |ed|::LocatedRefusal {
+        refusal: |vd|::Refusal {
+            reason: |ed|::REASON_UNPROVED,
+            site_kind: |vd|::SITE_MACHINE,
+            machine: 1u64,
+            construct: 50u64,
+            detail_code: 1u64
+        },
+        construct_kind: |ed|::CONSTRUCT_OBLIGATION,
+        payload_tag: |ed|::UNPROVED_CAUSE_NO_DERIVATION,
+        span: |ed|::empty_span(),
+        has_machine_name: false,
+        machine_name_id: 0u64
+    };
+    let window_rows: [|ed|::MachineWindowRow; 2] = [
+        |ed|::MachineWindowRow {
+            machine: 1u64,
+            opened_by: 50u64,
+            ok: false,
+            refusal: unproved_refusal,
+            cause: |ed|::UNPROVED_CAUSE_NO_DERIVATION,
+            obligation_kind: |ed|::OBL_KIND_DATA_DOMAIN,
+            at_construct_kind: |ed|::CONSTRUCT_OPERATION,
+            at_construct_id: 60u64
+        },
+        |ed|::MachineWindowRow {
+            machine: 1u64,
+            opened_by: 50u64,
+            ok: false,
+            refusal: unproved_refusal,
+            cause: |ed|::UNPROVED_CAUSE_NO_DERIVATION,
+            obligation_kind: |ed|::OBL_KIND_DATA_DOMAIN,
+            at_construct_kind: |ed|::CONSTRUCT_OPERATION,
+            at_construct_id: 61u64
+        }
+    ];
+    let empty_conflicts: [|ed|::MachineConflictRow; 0] = [];
+    let empty_uses: [|ed|::MachineUseRow; 0] = [];
+    let no_sync_failure: |ed|::SyncFailureInput = |ed|::SyncFailureInput {
+        cause: |ed|::PROGRESS_OK,
+        machine: 0u64,
+        operation_id: 0u64,
+        detail_code: 0u64
+    };
+    mutable reported_scratch: [u64; 4];
+    mutable unproved_scratch: [|vd|::UnprovedObligation; 4];
+    mutable filtered_unproved_out: [|vd|::UnprovedObligation; 4];
+    mutable unsupported_scratch: [|vd|::UnsupportedEntry; 4];
+    mutable further_out: [|vd|::Refusal; 4];
+
+    let dedup_res: |ed|::ConcludeResult = |ed|::conclude_examination(
+        @roster[..],
+        @origins[..],
+        @headers_window[..],
+        @empty_verdicts[..],
+        @window_rows[..],
+        @empty_conflicts[..],
+        @empty_uses[..],
+        0u64,
+        |ed|::APPLIED_UNDECIDED,
+        |ed|::SUBJECT_SELECTED_CLOSURE,
+        no_sync_failure,
+        default_clean_gates(),
+        @mutable reported_scratch[..],
+        @mutable unproved_scratch[..],
+        @mutable filtered_unproved_out[..],
+        @mutable unsupported_scratch[..],
+        @mutable further_out[..]
+    );
+    assert_true(dedup_res.summary.outcome == |vd|::VERDICT_REJECTED && dedup_res.kept_unproved_count == 1u64);
+
+    // Accepted SelectedClosure with 0 generic binders emits seals; GenericFormOrWitness does not!
+    let empty_headers: [|ed|::MachineDischargeHeader; 0] = [];
+    let empty_windows: [|ed|::MachineWindowRow; 0] = [];
+    let accepted_selected: |ed|::ConcludeResult = |ed|::conclude_examination(
+        @roster[..],
+        @origins[..],
+        @empty_headers[..],
+        @empty_verdicts[..],
+        @empty_windows[..],
+        @empty_conflicts[..],
+        @empty_uses[..],
+        0u64,
+        |ed|::APPLIED_UNDECIDED,
+        |ed|::SUBJECT_SELECTED_CLOSURE,
+        no_sync_failure,
+        default_clean_gates(),
+        @mutable reported_scratch[..],
+        @mutable unproved_scratch[..],
+        @mutable filtered_unproved_out[..],
+        @mutable unsupported_scratch[..],
+        @mutable further_out[..]
+    );
+    assert_true(accepted_selected.summary.outcome == |vd|::VERDICT_ACCEPTED && accepted_selected.emit_operation_seals);
+
+    let accepted_witness: |ed|::ConcludeResult = |ed|::conclude_examination(
+        @roster[..],
+        @origins[..],
+        @empty_headers[..],
+        @empty_verdicts[..],
+        @empty_windows[..],
+        @empty_conflicts[..],
+        @empty_uses[..],
+        0u64,
+        |ed|::APPLIED_OWN_CHECK_FORMS,
+        |ed|::SUBJECT_GENERIC_FORM_OR_WITNESS,
+        no_sync_failure,
+        default_clean_gates(),
+        @mutable reported_scratch[..],
+        @mutable unproved_scratch[..],
+        @mutable filtered_unproved_out[..],
+        @mutable unsupported_scratch[..],
+        @mutable further_out[..]
+    );
+    assert_true(accepted_witness.summary.outcome == |vd|::VERDICT_ACCEPTED && !accepted_witness.emit_operation_seals);
+
+    // Synchronization deadlock turns into Violation rejection.
+    let deadlock_res: |ed|::ConcludeResult = |ed|::conclude_examination(
+        @roster[..],
+        @origins[..],
+        @empty_headers[..],
+        @empty_verdicts[..],
+        @empty_windows[..],
+        @empty_conflicts[..],
+        @empty_uses[..],
+        0u64,
+        |ed|::APPLIED_UNDECIDED,
+        |ed|::SUBJECT_SELECTED_CLOSURE,
+        |ed|::SyncFailureInput {
+            cause: |ed|::PROGRESS_DEADLOCK,
+            machine: 1u64,
+            operation_id: 60u64,
+            detail_code: 99u64
+        },
+        default_clean_gates(),
+        @mutable reported_scratch[..],
+        @mutable unproved_scratch[..],
+        @mutable filtered_unproved_out[..],
+        @mutable unsupported_scratch[..],
+        @mutable further_out[..]
+    );
+    assert_true(deadlock_res.summary.outcome == |vd|::VERDICT_REJECTED && deadlock_res.summary.violations_count == 1u64);
+}
+
+// 6. accepted.rs: two-entry source arm deduplication and full advisory aggregation.
+public machine test_impossible_authored_arms_and_advisories()
+    satisfies ExaminationAndDiagnosticsTests::run
+    crashes? Trap
+{
+    let shared_origin: |ed|::SourceOrigin = make_authored_origin(1u64, 4u64, 8u64);
+    let branches: [|ed|::AuthoredBranchRow; 2] = [
+        |ed|::AuthoredBranchRow {
+            block_id: 2u64,
+            arm_origin: shared_origin,
+            condition_origin: shared_origin
+        },
+        |ed|::AuthoredBranchRow {
+            block_id: 7u64,
+            arm_origin: shared_origin,
+            condition_origin: shared_origin
+        }
+    ];
+    let first_only: [|ed|::ImpossibleArmRow; 1] = [|ed|::ImpossibleArmRow { block_id: 2u64, premise_count: 1u64 }];
+    let second_only: [|ed|::ImpossibleArmRow; 1] = [|ed|::ImpossibleArmRow { block_id: 7u64, premise_count: 2u64 }];
+    let both_impossible: [|ed|::ImpossibleArmRow; 2] = [
+        |ed|::ImpossibleArmRow { block_id: 2u64, premise_count: 1u64 },
+        |ed|::ImpossibleArmRow { block_id: 7u64, premise_count: 2u64 }
+    ];
+
+    mutable excluded_scratch: [|ed|::SourceSpan; 4];
+    mutable emitted_out: [|ed|::EmittedImpossibleArm; 4];
+
+    // If either lowered copy is reachable, emit 0 warnings.
+    assert_true(|ed|::filter_impossible_authored_arms(@branches[..], @first_only[..], @mutable excluded_scratch[..], @mutable emitted_out[..]) == 0u64);
+    assert_true(|ed|::filter_impossible_authored_arms(@branches[..], @second_only[..], @mutable excluded_scratch[..], @mutable emitted_out[..]) == 0u64);
+
+    // Only when both copies are refuted, emit exactly 1 warning.
+    let both_count: u64 = |ed|::filter_impossible_authored_arms(@branches[..], @both_impossible[..], @mutable excluded_scratch[..], @mutable emitted_out[..]);
+    assert_true(both_count == 1u64 && emitted_out[0u64].branch_index == 0u64);
+
+    let unreachable_stmts: [|ed|::UnreachableStmtRow; 1] = [|ed|::UnreachableStmtRow { machine: 1u64, statement_origin: make_authored_origin(1u64, 20u64, 30u64), call_origin: make_authored_origin(1u64, 10u64, 18u64) }];
+    let dead_wildcards: [|ed|::DeadWildcardRow; 1] = [|ed|::DeadWildcardRow { machine: 1u64, arm_origin: make_authored_origin(1u64, 40u64, 45u64) }];
+    let shadowed_patterns: [|ed|::ShadowedPatternRow; 1] = [|ed|::ShadowedPatternRow { machine: 1u64, arm_span: make_span(1u64, 60u64, 65u64), earlier_span: make_span(1u64, 50u64, 55u64) }];
+    mutable advisories_out: [|ed|::AdvisoryRecord; 8];
+    let total_advisories: u64 = |ed|::collect_accepted_advisories(
+        @unreachable_stmts[..],
+        1u64,
+        @emitted_out[..],
+        both_count,
+        @dead_wildcards[..],
+        @shadowed_patterns[..],
+        @mutable advisories_out[..]
+    );
+    // 2 (unreachable stmt) + 1 (impossible arm) + 1 (dead wildcard) + 2 (shadowed pattern) = 6.
+    assert_true(total_advisories == 6u64);
+    assert_true(advisories_out[0u64].kind == |ed|::ADVISORY_UNREACHABLE_STMT_WARNING);
+    assert_true(advisories_out[1u64].kind == |ed|::ADVISORY_UNREACHABLE_STMT_NOTE);
+    assert_true(advisories_out[2u64].kind == |ed|::ADVISORY_IMPOSSIBLE_ARM_WARNING);
+    assert_true(advisories_out[3u64].kind == |ed|::ADVISORY_DEAD_WILDCARD_WARNING);
+    assert_true(advisories_out[4u64].kind == |ed|::ADVISORY_SHADOWED_PATTERN_WARNING);
+    assert_true(advisories_out[5u64].kind == |ed|::ADVISORY_SHADOWED_PATTERN_NOTE);
+}
+
+// 7. accepted.rs: accept_proof_callables validation, local_terminates propagation, and recursive component recording.
+public machine test_accept_proof_callables_and_recursive_components()
+    satisfies ExaminationAndDiagnosticsTests::run
+    crashes? Trap
+{
+    let bodies: [|ed|::ProofCallableBodyAssoc; 2] = [
+        |ed|::ProofCallableBodyAssoc { declaration_id: 1u64, machine_id: 10u64 },
+        |ed|::ProofCallableBodyAssoc { declaration_id: 2u64, machine_id: 20u64 }
+    ];
+    mutable headers: [|ed|::ProofCallableHeaderRow; 2] = [
+        |ed|::ProofCallableHeaderRow {
+            declaration_id: 1u64,
+            supplies_checked_body: false,
+            callable_matches_accepted: true,
+            saved_declaration_matches: true,
+            local_terminates: false,
+            has_compiler_evaluation: true
+        },
+        |ed|::ProofCallableHeaderRow {
+            declaration_id: 2u64,
+            supplies_checked_body: false,
+            callable_matches_accepted: true,
+            saved_declaration_matches: true,
+            local_terminates: false,
+            has_compiler_evaluation: true
+        }
+    ];
+    let machines: [|ed|::ProofMachineBodyInfo; 2] = [
+        |ed|::ProofMachineBodyInfo {
+            machine_id: 10u64,
+            has_declaration: true,
+            is_discharged: true,
+            terminates: true,
+            has_ranked_scc: false,
+            has_rank_decrease_establishment: true
+        },
+        |ed|::ProofMachineBodyInfo {
+            machine_id: 20u64,
+            has_declaration: true,
+            is_discharged: true,
+            terminates: true,
+            has_ranked_scc: false,
+            has_rank_decrease_establishment: true
+        }
+    ];
+    let already_recorded: [u64; 0] = [];
+    let call_edges: [|ed|::ProofCallEdgeRow; 1] = [|ed|::ProofCallEdgeRow { caller_decl: 1u64, call_ordinal: 0u32, callee_symbol: 200u64 }];
+    let plan_symbols: [|ed|::ProofPlanSymbolRow; 1] = [|ed|::ProofPlanSymbolRow { machine_decl: 2u64, symbol_id: 200u64 }];
+    mutable fresh_out: [u64; 4];
+    mutable recorded_calls_out: [|ed|::ProofCheckedRecursiveCall; 4];
+
+    let accept_res: |ed|::AcceptProofCallablesResult = |ed|::accept_proof_callables(
+        @bodies[..],
+        @mutable headers[..],
+        @machines[..],
+        @already_recorded[..],
+        @call_edges[..],
+        @plan_symbols[..],
+        @mutable fresh_out[..],
+        @mutable recorded_calls_out[..]
+    );
+    assert_true(accept_res.ok && accept_res.updated_headers_count == 2u64);
+    assert_true(headers[0u64].supplies_checked_body && headers[0u64].local_terminates);
+    assert_true(accept_res.fresh_non_tail_ranked_count == 2u64);
+    assert_true(accept_res.created_recursive_component && accept_res.recorded_calls_count == 1u64);
+    assert_true(recorded_calls_out[0u64].caller_decl == 1u64 && recorded_calls_out[0u64].callee_decl == 2u64);
+
+    // Negative twin: header claiming accepted body without association fails with CALLABLE_ERR_CLAIMS_WITHOUT_ASSOC.
+    let empty_bodies: [|ed|::ProofCallableBodyAssoc; 0] = [];
+    let orphan_res: |ed|::AcceptProofCallablesResult = |ed|::accept_proof_callables(
+        @empty_bodies[..],
+        @mutable headers[..],
+        @machines[..],
+        @already_recorded[..],
+        @call_edges[..],
+        @plan_symbols[..],
+        @mutable fresh_out[..],
+        @mutable recorded_calls_out[..]
+    );
+    assert_true(!orphan_res.ok && orphan_res.error_code == |ed|::CALLABLE_ERR_CLAIMS_WITHOUT_ASSOC);
+}
+
+// 8. compilation.rs: arrivals verdict, root-callee verification, and whole-compilation verdict ordering.
+public machine test_compilation_judgment_arrivals_and_root_callees()
+    satisfies ExaminationAndDiagnosticsTests::run
+    crashes? Trap
+{
+    let incomplete_arrivals: [|vd|::UnprovedObligation; 1] = [|vd|::UnprovedObligation { machine: 1u64, kind: |vd|::OBL_OTHER, source_obligation: 1u64, published_target: 0u64, is_incomplete: true }];
+    let arrivals_inc: |ed|::ArrivalsCheckResult = |ed|::check_compilation_arrivals_verdict(
+        |ed|::ARRIVALS_OK,
+        @incomplete_arrivals[..],
+        1u64,
+        |ed|::empty_located_refusal()
+    );
+    assert_true(arrivals_inc.has_terminal && arrivals_inc.verdict.kind == |ed|::COMP_VERDICT_INCOMPLETE);
+
+    let arrivals_ok: |ed|::ArrivalsCheckResult = |ed|::check_compilation_arrivals_verdict(
+        |ed|::ARRIVALS_OK,
+        @incomplete_arrivals[..],
+        0u64,
+        |ed|::empty_located_refusal()
+    );
+    assert_true(!arrivals_ok.has_terminal);
+
+    let accepted_row: |ed|::CompilationVerdictRow = |ed|::CompilationVerdictRow {
+        kind: |ed|::COMP_VERDICT_ACCEPTED,
+        refusal_kind: |ed|::COMP_REFUSAL_NONE,
+        refusal_reason: 0u8,
+        detail_code: 0u64,
+        count: 0u64
+    };
+    let form_entries: [|ed|::FormVerdictEntry; 1] = [|ed|::FormVerdictEntry { form_state: |wt|::FORM_EXAMINED, verdict: accepted_row }];
+    let witness_verdicts: [|ed|::CompilationVerdictRow; 2] = [accepted_row, accepted_row];
+    let witness_props: [|ed|::PropositionDigestRow; 2] = [
+        |ed|::PropositionDigestRow { valid: true, digest: 111u64 },
+        |ed|::PropositionDigestRow { valid: true, digest: 222u64 }
+    ];
+    let root_props: [|ed|::PropositionDigestRow; 3] = [
+        |ed|::PropositionDigestRow { valid: true, digest: 111u64 },
+        |ed|::PropositionDigestRow { valid: true, digest: 333u64 },
+        |ed|::PropositionDigestRow { valid: true, digest: 222u64 }
+    ];
+    let valid_links: [|ed|::RootWitnessCalleeLink; 1] = [|ed|::RootWitnessCalleeLink { witness_index: 0u64, requirement_machine: 2u64, body_machine: 5u64, header_blocks_count: 0u64, header_has_published_writes: false, header_is_requirement: true, concrete_blocks_count: 3u64, concrete_is_requirement: false, symbol_matches_and_valid: true, decl_identity_matches: true, header_requires_start: 0u64, header_requires_count: 1u64, concrete_requires_start: 0u64, concrete_requires_count: 1u64, header_ensures_start: 1u64, header_ensures_count: 1u64, concrete_ensures_start: 1u64, concrete_ensures_count: 2u64 }];
+    let prepared_further: [|ed|::LocatedRefusal; 0] = [];
+    let exam_further: [|vd|::Refusal; 1] = [|vd|::Refusal { reason: |vd|::REASON_UNSUPPORTED, site_kind: |vd|::SITE_MACHINE, machine: 9u64, construct: 1u64, detail_code: 88u64 }];
+    mutable verdicts_out: [|ed|::CompilationVerdictRow; 8];
+
+    // Positive twin: full ordering [root, form, witness0, witness1, exam_further, laws], witness_start == 2.
+    let full_judgment: |ed|::CompilationJudgmentResult = |ed|::assemble_compilation_judgment(
+        |ed|::COMP_INPUT_PREPARED,
+        0u64,
+        0u64,
+        arrivals_ok,
+        accepted_row,
+        0u64,
+        @form_entries[..],
+        @witness_verdicts[..],
+        @valid_links[..],
+        @witness_props[..],
+        @root_props[..],
+        @prepared_further[..],
+        @exam_further[..],
+        1u64,
+        |ed|::LAWS_PROVED,
+        0u64,
+        @mutable verdicts_out[..]
+    );
+    assert_true(!full_judgment.short_circuited);
+    assert_true(full_judgment.witness_start == 2u64 && full_judgment.witness_count == 2u64);
+    assert_true(full_judgment.total_verdicts == 6u64);
+    assert_true(verdicts_out[4u64].kind == |ed|::COMP_VERDICT_FALLBACK && verdicts_out[4u64].detail_code == 88u64);
+    assert_true(verdicts_out[5u64].kind == |ed|::COMP_VERDICT_LAWS);
+
+    // Negative twin: root importing its own witness helpers short-circuits to a single ForeignIdentity refusal.
+    let bad_root_judgment: |ed|::CompilationJudgmentResult = |ed|::assemble_compilation_judgment(
+        |ed|::COMP_INPUT_PREPARED,
+        0u64,
+        0u64,
+        arrivals_ok,
+        accepted_row,
+        1u64,
+        @form_entries[..],
+        @witness_verdicts[..],
+        @valid_links[..],
+        @witness_props[..],
+        @root_props[..],
+        @prepared_further[..],
+        @exam_further[..],
+        0u64,
+        |ed|::LAWS_NONE,
+        0u64,
+        @mutable verdicts_out[..]
+    );
+    assert_true(bad_root_judgment.short_circuited && bad_root_judgment.total_verdicts == 1u64);
+    assert_true(verdicts_out[0u64].kind == |ed|::COMP_VERDICT_REFUSAL && verdicts_out[0u64].refusal_kind == |ed|::COMP_REFUSAL_ELABORATION);
+}
