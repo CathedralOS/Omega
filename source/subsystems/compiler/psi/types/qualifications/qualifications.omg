@@ -245,7 +245,7 @@ machine has_blocking_ancestor_step(
     transition projected_index == projected_count {
         true -> false,
         false -> {
-            let row: PathQualification = projected[projected_index];
+            let row: @PathQualification = @projected[projected_index];
             transition row.path_len < path_length {
                 false -> has_blocking_ancestor_step(projected, projected_index + 1u64, projected_count, segments, path_start, path_length),
                 true -> {
@@ -259,7 +259,7 @@ machine has_blocking_ancestor_step(
     }
 }
 
-// Mirrors `StructuralPathQualification::select_restorable` guard:
+// Mirrors `StructuralPathQualification::is_selection_restorable`:
 // cannot restore a sub-path if whole qualifications exist or any strict ancestor is qualified.
 public machine is_selection_restorable(
     whole_len: u64,
@@ -271,8 +271,8 @@ public machine is_selection_restorable(
 ) -> bool
     requires projected_len <= projected.length
 {
-    transition path_length != 0u64 && whole_len != 0u64 {
-        true -> false,
-        false -> !has_blocking_ancestor_step(projected, 0u64, projected_len, segments, path_start, path_length)
+    transition path_length == 0u64 {
+        true -> true,
+        false -> whole_len == 0u64 && !has_blocking_ancestor_step(projected, 0u64, projected_len, segments, path_start, path_length)
     }
 }

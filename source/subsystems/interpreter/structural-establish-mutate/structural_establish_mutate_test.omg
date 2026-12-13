@@ -190,6 +190,37 @@ machine test_enclosing_membership_repair()
     // Non-restorable matching owner rejects the store.
     let bad: |fm|::MembershipRepairResult = |fm|::repair_enclosing_memberships(owners, 3u64, 99u64, false, 8u64, 16u64);
     assert_true(bad.status == |fm|::MUT_MEMBERSHIP_MISMATCH);
+
+    mutable blocked: |fm|::EnclosingOwner = exact_owner;
+    blocked.restorable = false;
+    let mixed: [|fm|::EnclosingOwner; 8] = [
+        parent_owner,
+        blocked,
+        exact_owner,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty
+    ];
+    let stopped: |fm|::MembershipRepairResult = |fm|::repair_enclosing_memberships(mixed, 3u64, 50u64, false, 8u64, 16u64);
+    assert_true(stopped.status == |fm|::MUT_MEMBERSHIP_MISMATCH && stopped.repaired_count == 1u64);
+    assert_true(stopped.owners[0u64].proj_qual_mask == 26u64 && stopped.owners[1u64].proj_qual_mask == 2u64 && stopped.owners[2u64].proj_qual_mask == 2u64);
+
+    let full: [|fm|::EnclosingOwner; 8] = [
+        parent_owner,
+        parent_owner,
+        parent_owner,
+        parent_owner,
+        exact_owner,
+        exact_owner,
+        exact_owner,
+        exact_owner
+    ];
+    let last: |fm|::MembershipRepairResult = |fm|::repair_enclosing_memberships(full, 9u64, 50u64, false, 8u64, 16u64);
+    assert_true(last.status == |fm|::MUT_OK && last.repaired_count == 8u64 && last.owners[7u64].whole_qual_mask == 8u64);
+    let partial: |fm|::MembershipRepairResult = |fm|::repair_enclosing_memberships(full, 7u64, 50u64, false, 8u64, 16u64);
+    assert_true(partial.repaired_count == 7u64 && partial.owners[7u64].whole_qual_mask == 1u64);
 }
 
 machine test_whole_element_view_replace_and_field_type_match()
