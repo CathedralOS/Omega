@@ -1,0 +1,92 @@
+machine pick(
+    count: u64,
+    answer: u64
+) -> u64
+    requires count >= 1
+    terminates?
+{
+    let chosen: u64 = match count {
+        1 -> answer,
+        2 -> count,
+        3 -> answer,
+        4 -> count,
+        5 -> answer,
+        6 -> count,
+        7 -> answer,
+        8 -> count,
+        9 -> answer,
+        10 -> count,
+        11 -> answer,
+        12 -> count,
+        13 -> answer,
+        14 -> count,
+        15 -> answer,
+        16 -> count,
+        17 -> answer,
+        18 -> count,
+        19 -> answer,
+        20 -> count,
+        21 -> answer,
+        22 -> count,
+        23 -> answer,
+        24 -> count,
+        25 -> answer,
+        26 -> count,
+        27 -> answer,
+        28 -> count,
+        29 -> answer,
+        30 -> count,
+        31 -> answer,
+        32 -> count,
+        33 -> answer,
+        34 -> count,
+        35 -> answer,
+        36 -> count,
+        37 -> answer,
+        38 -> count,
+        39 -> answer,
+        40 -> count,
+        41 -> answer,
+        42 -> count,
+        43 -> answer,
+        44 -> count,
+        45 -> answer,
+        46 -> count,
+        47 -> answer,
+        48 -> count,
+        49 -> answer,
+        _ -> answer
+    };
+    (chosen)
+}
+
+machine pair(
+    left: u64,
+    right: u64
+)
+    requires left >= 1
+    requires right >= 1
+    terminates?
+{
+    _ = pick(left, right);
+    _ = pick(right, left);
+}
+
+machine relay(
+    first: u64,
+    second: u64
+)
+    requires first >= 1
+    requires second >= 1
+    terminates?
+{
+    pair(second, first);
+}
+
+machine main()
+    terminates?
+{
+    relay(19u64, 37u64);
+    relay(37u64, 37u64);
+    _ = pick(5u64, 7u64);
+}
