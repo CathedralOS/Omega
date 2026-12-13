@@ -255,12 +255,82 @@ machine calling_storage_extents_and_slots_test()
     assert_true(ext.error == |calling|::EXT_OK && ext.count == 2u64);
     assert_true(apps[0u64] == 55u64 && apps[1u64] == 77u64);
 
-    // Callback storage slots detects nested record 5 with private_callback_demands = true
-    let sf: |calling|::SlotFrame = |calling|::SlotFrame { type_id: 0u64, next_field: 0u64, end_field: 0u64 };
-    mutable sstack: [|calling|::SlotFrame; 8] = [sf, sf, sf, sf, sf, sf, sf, sf];
-    mutable clear: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let has_slots: u8 = |calling|::callback_storage_has_slots(@types[..], @fields[..], 1u64, @mutable sstack[..], @mutable clear[..], 32u64);
+    // Record 5 reports a demand without needing another frame.
+    mutable slot_stack: [|calling|::SlotFrame; 1] = [|calling|::SlotFrame { .. }];
+    mutable visits: [u64; 1] = [0u64];
+    let has_slots: u8 = |calling|::callback_storage_has_slots(@types[..], @fields[..], 1u64, @mutable slot_stack[..], @mutable visits[..], 3u64);
     assert_true(has_slots == |calling|::SLOT_TRUE);
+}
+
+data CallbackChain {
+    types: [|calling|::ForeignTypeRow; 130];
+    fields: [|calling|::RecordFieldEdge; 130];
+    frames: [|calling|::SlotFrame; 130];
+    clear: [u64; 5];
+}
+
+machine deep_callback_storage_test()
+    satisfies PsiSemanticsArrivalCallingStorageTests::run
+    crashes? Trap
+{
+    mutable chain: CallbackChain = CallbackChain { .. };
+    fill(@mutable chain.types[..], @mutable chain.fields[..], 0u64);
+    chain.types[129u64].field_len = 0u64;
+    assert_true(query(@mutable chain, 130u64, 5u64, 259u64) == |calling|::SLOT_FALSE);
+    assert_true(query(@mutable chain, 130u64, 0u64, 259u64) == |calling|::SLOT_FALSE);
+    assert_true(query(@mutable chain, 130u64, 5u64, 258u64) == |calling|::SLOT_ERR_CYCLE);
+    assert_true(query(@mutable chain, 129u64, 5u64, 259u64) == |calling|::SLOT_ERR_CYCLE);
+    chain.types[129u64].has_private_callback_demands = true;
+    chain.fields[128u64].stored_as_scalar = true;
+    assert_true(query(@mutable chain, 130u64, 5u64, 129u64) == |calling|::SLOT_TRUE);
+    chain.types[129u64].has_private_callback_demands = false;
+    chain.types[129u64].field_len = 1u64;
+    chain.fields[129u64].child_type_id = 1u64;
+    assert_true(query(@mutable chain, 130u64, 5u64, 260u64) == |calling|::SLOT_ERR_CYCLE);
+    chain.fields[129u64].child_type_id = 0u64;
+    assert_true(query(@mutable chain, 130u64, 5u64, 260u64) == |calling|::SLOT_ERR_MISSING);
+    chain.fields[129u64].is_erased = true;
+    // The root's second edge reaches a record already completed by the first.
+    chain.types[0u64].field_len = 2u64;
+    assert_true(query(@mutable chain, 130u64, 5u64, 261u64) == |calling|::SLOT_FALSE)
+
+    machine query(
+        chain: @mutable CallbackChain,
+        depth: u64,
+        words: u64,
+        fuel: u64
+    ) -> u8
+        requires depth <= 130u64
+        requires words <= 5u64
+    {
+        |calling|::callback_storage_has_slots(@chain.types[..], @chain.fields[..], 1u64, @mutable chain.frames[..depth], @mutable chain.clear[..words], fuel)
+    }
+
+    machine fill(
+        types: @mutable [|calling|::ForeignTypeRow],
+        fields: @mutable [|calling|::RecordFieldEdge],
+        position: u64
+    )
+        requires types.length == fields.length
+        requires position <= types.length
+        requires types.length <= 130u64
+        terminates by types.length - position
+    {
+        transition position < types.length {
+            true -> {
+                types[position] = |calling|::ForeignTypeRow {
+                    type_id: position + 1u64,
+                    shape_kind: |calling|::CALL_SHAPE_RECORD,
+                    field_start: position,
+                    field_len: 1u64,
+                    ..
+                };
+                fields[position] = |calling|::RecordFieldEdge { is_structural: true, child_type_id: position + 2u64, .. };
+                fill(types, fields, position + 1u64)
+            },
+            false -> {}
+        }
+    }
 }
 
 data WideRecord {

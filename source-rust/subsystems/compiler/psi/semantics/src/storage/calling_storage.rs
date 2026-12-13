@@ -271,6 +271,40 @@ pub fn calling_abi_extent_dependencies(
     foreign_storage_extent_dependencies(module, roots, target)
 }
 
+// Keep short paths inline. Only active parents need a cursor, regardless of
+// how many sibling fields a record has.
+#[derive(Clone, Copy, Default)]
+struct CallbackCursor {
+    slot: usize,
+    next_field: usize,
+}
+
+#[derive(Default)]
+struct CallbackCursorStack {
+    inline: [CallbackCursor; 16],
+    inline_count: usize,
+    overflow: Vec<CallbackCursor>,
+}
+
+impl CallbackCursorStack {
+    fn push(&mut self, cursor: CallbackCursor) {
+        if self.inline_count < self.inline.len() {
+            self.inline[self.inline_count] = cursor;
+            self.inline_count += 1;
+        } else {
+            self.overflow.push(cursor);
+        }
+    }
+
+    fn pop(&mut self) -> Option<CallbackCursor> {
+        if let Some(cursor) = self.overflow.pop() {
+            return Some(cursor);
+        }
+        self.inline_count = self.inline_count.checked_sub(1)?;
+        Some(self.inline[self.inline_count])
+    }
+}
+
 pub fn callback_storage_has_slots(
     module: &TerminalModule,
     target: &str,
@@ -279,55 +313,77 @@ pub fn callback_storage_has_slots(
     let catalog = &module.types.structural_types;
     let root = terminal_psi::types::structural_type_position(catalog, record)
         .ok_or("callback backing root has no retained storage declaration")?;
-    let mut visits = StorageVisits::new(catalog.len());
-    storage_has_slots(module, target, root, &mut visits, 0)
-}
-
-fn storage_has_slots(
-    module: &TerminalModule,
-    target: &str,
-    slot: usize,
-    visits: &mut StorageVisits,
-    depth: usize,
-) -> Result<bool, String> {
-    let catalog = &module.types.structural_types;
-    let declaration = &catalog[slot];
-    let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
+    if !matches!(catalog[root].shape, StructuralTypeShape::Record { .. }) {
         return Ok(false);
+    }
+    let mut visits = StorageVisits::new(catalog.len());
+    visits.enter(root);
+    let mut parents = CallbackCursorStack::default();
+    let mut cursor = CallbackCursor {
+        slot: root,
+        next_field: 0,
     };
-    let recursive = "canonical callback storage has a recursive inline record path";
-    if depth >= 128 {
-        return Err(recursive.into());
-    }
-    match visits.enter(slot) {
-        Visit::Active => return Err(recursive.into()),
-        Visit::Complete => return Ok(false),
-        Visit::New => {}
-    }
-    let native = module
-        .layouts
-        .native_layouts
-        .record(declaration.id)
-        .ok_or("callback backing record lost its native layout association")?;
-    if module
-        .layouts
-        .native_layouts
-        .for_target(native, target)?
-        .is_some_and(|row| !row.report.private_callback_demands.is_empty())
-    {
-        return Ok(true);
-    }
-    for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
-        if let Some(child) = field.field_type.as_structural() {
-            let child_slot = terminal_psi::types::structural_type_position(catalog, child)
-                .ok_or("callback inline field has no retained storage declaration")?;
-            if storage_has_slots(module, target, child_slot, visits, depth + 1)? {
+    'walk: loop {
+        let CallbackCursor { slot, next_field } = cursor;
+        let declaration = &catalog[slot];
+        let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
+            unreachable!("callback cursors are only installed for records");
+        };
+        if next_field == 0 {
+            let native = module
+                .layouts
+                .native_layouts
+                .record(declaration.id)
+                .ok_or("callback backing record lost its native layout association")?;
+            if module
+                .layouts
+                .native_layouts
+                .for_target(native, target)?
+                .is_some_and(|row| !row.report.private_callback_demands.is_empty())
+            {
                 return Ok(true);
             }
         }
+        for (position, field) in fields.iter().enumerate().skip(next_field) {
+            if field.relevance.is_erased() {
+                continue;
+            }
+            let Some(child) = field.field_type.as_structural() else {
+                continue;
+            };
+            let child_slot = terminal_psi::types::structural_type_position(catalog, child)
+                .ok_or("callback inline field has no retained storage declaration")?;
+            if !matches!(
+                catalog[child_slot].shape,
+                StructuralTypeShape::Record { .. }
+            ) {
+                continue;
+            }
+            match visits.enter(child_slot) {
+                Visit::Active => {
+                    return Err(
+                        "canonical callback storage has a recursive inline record path".into(),
+                    );
+                }
+                Visit::Complete => continue,
+                Visit::New => {}
+            }
+            parents.push(CallbackCursor {
+                slot,
+                next_field: position + 1,
+            });
+            cursor = CallbackCursor {
+                slot: child_slot,
+                next_field: 0,
+            };
+            continue 'walk;
+        }
+        visits.finish(slot);
+        let Some(parent) = parents.pop() else {
+            return Ok(false);
+        };
+        cursor = parent;
     }
-    visits.finish(slot);
-    Ok(false)
 }
 
 #[cfg(test)]

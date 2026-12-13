@@ -418,224 +418,148 @@ public machine foreign_storage_extent_dependencies(
     }
 }
 
-machine contains_id_loop(
-    arr: @[u64],
-    count: u64,
-    target: u64,
-    idx: u64
-) -> bool
-    requires count <= arr.length
-    requires idx <= count
-    terminates by count - idx
-{
-    transition (idx == count) {
-        true -> false,
-        false -> {
-            transition (arr[idx] == target) {
-                true -> true,
-                false -> contains_id_loop(arr, count, target, idx + 1u64)
-            }
-        }
-    }
-}
-
 public data SlotFrame [copy] {
-    type_id: u64;
+    slot: u64;
     next_field: u64;
     end_field: u64;
 }
 
-machine slot_stack_contains_loop(
-    stack: @[SlotFrame],
-    depth: u64,
-    target: u64,
-    idx: u64
-) -> bool
-    requires depth <= stack.length
-    requires idx <= depth
-    terminates by depth - idx
+// Each pair of bits records entry and completion for one catalog slot.
+// The 4096-row catalog bound needs at most 128 words if caller scratch is short.
+data CallbackVisits {
+    words: [u64; 128];
+}
+
+data CallbackStep [copy] {
+    case Resume(depth: u64);
+    case Stop(status: u8);
+}
+
+machine reset_visits(
+    words: @mutable [u64],
+    count: u64
+)
+    requires count <= words.length
+    terminates by count
 {
-    transition (idx == depth) {
-        true -> false,
+    transition count == 0u64 {
+        true -> {},
         false -> {
-            transition (stack[idx].type_id == target) {
-                true -> true,
-                false -> slot_stack_contains_loop(stack, depth, target, idx + 1u64)
+            words[count - 1u64] = 0u64;
+            reset_visits(words, count - 1u64)
+        }
+    }
+}
+
+machine enter_callback_record(
+    types: @[ForeignTypeRow],
+    field_count: u64,
+    identity: u64,
+    stack: @mutable [SlotFrame],
+    depth: u64,
+    visits: @mutable [u64]
+) -> CallbackStep {
+    let slot: u64 = find_type_row_loop(types, identity, 0u64);
+    let word: u64 = slot / 32u64;
+    let shift: u64 = 2u64 * (slot % 32u64);
+    let missing: CallbackStep = CallbackStep::Stop { status: SLOT_ERR_MISSING };
+    let resume: CallbackStep = CallbackStep::Resume { depth: depth };
+    let cycle: CallbackStep = CallbackStep::Stop { status: SLOT_ERR_CYCLE };
+    transition {
+        identity == 0u64 || slot >= types.length || word >= visits.length -> missing,
+        _ -> {
+            let row: ForeignTypeRow = types[slot];
+            let start: u64 = row.field_start;
+            let length: u64 = row.field_len;
+            let state: u64 = visits[word];
+            transition {
+                row.shape_kind != CALL_SHAPE_RECORD -> resume,
+                (state & (2u64 << shift)) != 0u64 -> resume,
+                (state & (1u64 << shift)) != 0u64 -> cycle,
+                row.has_private_callback_demands -> CallbackStep::Stop { status: SLOT_TRUE },
+                depth >= stack.length -> cycle,
+                start > field_count || length > field_count - start -> missing,
+                _ -> {
+                    visits[word] = state | (1u64 << shift);
+                    stack[depth] = SlotFrame { slot: slot, next_field: start, end_field: start + length };
+                    CallbackStep::Resume { depth: depth + 1u64 }
+                }
             }
         }
     }
 }
 
-machine callback_slots_dfs_loop(
+machine callback_step(
     types: @[ForeignTypeRow],
     fields: @[RecordFieldEdge],
     stack: @mutable [SlotFrame],
     depth: u64,
-    clear: @mutable [u64],
-    clear_count: u64,
-    rem_types: u64,
-    rem_fields: u64,
-    steps: u64,
-    max_steps: u64
-) -> u8
-    requires fields.length <= 4096u64
-    requires depth <= 128u64
-    requires depth <= stack.length
-    requires clear_count <= clear.length
-    requires rem_types <= 4096u64
-    requires rem_fields <= 1048576u64
-    terminates by 4098u64 * rem_types + rem_fields + depth
+    visits: @mutable [u64]
+) -> CallbackStep
+    requires depth > 0u64 && depth <= stack.length
 {
-    transition (depth == 0u64) {
-        true -> SLOT_FALSE,
-        false -> {
-            transition (steps >= max_steps) {
-                true -> SLOT_ERR_CYCLE,
-                false -> {
-                    let top_idx: u64 = depth - 1u64;
-                    let frame: SlotFrame = stack[top_idx];
-                    transition (frame.next_field >= frame.end_field || frame.next_field >= fields.length) {
-                        true -> {
-                            transition (clear_count < clear.length && !contains_id_loop(clear, clear_count, frame.type_id, 0u64)) {
-                                true -> {
-                                    clear[clear_count] = frame.type_id;
-                                    callback_slots_dfs_loop(
-                                        types,
-                                        fields,
-                                        stack,
-                                        top_idx,
-                                        clear,
-                                        clear_count + 1u64,
-                                        rem_types,
-                                        rem_fields,
-                                        steps +% 1u64,
-                                        max_steps
-                                    )
-                                },
-                                false ->
-                                    callback_slots_dfs_loop(types, fields, stack, top_idx, clear, clear_count, rem_types, rem_fields, steps +% 1u64, max_steps)
-                            }
-                        },
-                        false -> {
-                            transition (rem_fields == 0u64) {
-                                true -> SLOT_ERR_CYCLE,
-                                false -> {
-                                    let f: RecordFieldEdge = fields[frame.next_field];
-                                    let next_rem_fields: u64 = rem_fields - 1u64;
-                                    stack[top_idx] = SlotFrame {
-                                        type_id: frame.type_id,
-                                        next_field: frame.next_field + 1u64,
-                                        end_field: frame.end_field
-                                    };
-                                    transition (f.is_erased || !f.is_structural) {
-                                        true ->
-                                            callback_slots_dfs_loop(
-                                                types,
-                                                fields,
-                                                stack,
-                                                depth,
-                                                clear,
-                                                clear_count,
-                                                rem_types,
-                                                next_rem_fields,
-                                                steps +% 1u64,
-                                                max_steps
-                                            ),
-                                        false -> {
-                                            let cidx: u64 = find_type_row_loop(types, f.child_type_id, 0u64);
-                                            transition (cidx == types.length) {
-                                                true -> SLOT_ERR_MISSING,
-                                                false -> {
-                                                    let child: ForeignTypeRow = types[cidx];
-                                                    transition (child.shape_kind != CALL_SHAPE_RECORD) {
-                                                        true ->
-                                                            callback_slots_dfs_loop(
-                                                                types,
-                                                                fields,
-                                                                stack,
-                                                                depth,
-                                                                clear,
-                                                                clear_count,
-                                                                rem_types,
-                                                                next_rem_fields,
-                                                                steps +% 1u64,
-                                                                max_steps
-                                                            ),
-                                                        false -> {
-                                                            transition (depth >= 128u64 || depth == stack.length || slot_stack_contains_loop(
-                                                                    stack,
-                                                                    depth,
-                                                                    f.child_type_id,
-                                                                    0u64
-                                                                )) {
-                                                                true -> SLOT_ERR_CYCLE,
-                                                                false -> {
-                                                                    transition (contains_id_loop(clear, clear_count, f.child_type_id, 0u64)) {
-                                                                        true ->
-                                                                            callback_slots_dfs_loop(
-                                                                                types,
-                                                                                fields,
-                                                                                stack,
-                                                                                depth,
-                                                                                clear,
-                                                                                clear_count,
-                                                                                rem_types,
-                                                                                next_rem_fields,
-                                                                                steps +% 1u64,
-                                                                                max_steps
-                                                                            ),
-                                                                        false -> {
-                                                                            transition (child.has_private_callback_demands) {
-                                                                                true -> SLOT_TRUE,
-                                                                                false -> {
-                                                                                    let c_start: u64 = child.field_start;
-                                                                                    let c_len: u64 = child.field_len;
-                                                                                    transition (c_start <= fields.length && c_len <= fields.length - c_start) {
-                                                                                        false -> SLOT_ERR_MISSING,
-                                                                                        true -> {
-                                                                                            transition (rem_types > 0u64 && next_rem_fields + c_len <= 1048576u64
-                                                                                                    && 4098u64 * (rem_types - 1u64) + (next_rem_fields + c_len) + (depth + 1u64) < 4098u64 * rem_types + rem_fields + depth) {
-                                                                                                false -> SLOT_ERR_CYCLE,
-                                                                                                true -> {
-                                                                                                    stack[depth] = SlotFrame {
-                                                                                                        type_id: f.child_type_id,
-                                                                                                        next_field: c_start,
-                                                                                                        end_field: c_start + c_len
-                                                                                                    };
-                                                                                                    callback_slots_dfs_loop(
-                                                                                                        types,
-                                                                                                        fields,
-                                                                                                        stack,
-                                                                                                        depth + 1u64,
-                                                                                                        clear,
-                                                                                                        clear_count,
-                                                                                                        rem_types - 1u64,
-                                                                                                        next_rem_fields + c_len,
-                                                                                                        steps +% 1u64,
-                                                                                                        max_steps
-                                                                                                    )
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+    let top: u64 = depth - 1u64;
+    let frame: SlotFrame = stack[top];
+    let word: u64 = frame.slot / 32u64;
+    let position: u64 = frame.next_field;
+    transition {
+        word >= visits.length -> CallbackStep::Stop { status: SLOT_ERR_MISSING },
+        position >= frame.end_field -> {
+            visits[word] = visits[word] | (2u64 << (2u64 * (frame.slot % 32u64)));
+            CallbackStep::Resume { depth: top }
+        },
+        position >= fields.length -> CallbackStep::Stop { status: SLOT_ERR_MISSING },
+        _ -> {
+            let field: RecordFieldEdge = fields[position];
+            stack[top].next_field = position + 1u64;
+            transition field.is_erased || !field.is_structural {
+                true -> CallbackStep::Resume { depth: depth },
+                false -> enter_callback_record(types, fields.length, field.child_type_id, stack, depth, visits)
+            }
+        }
+    }
+}
+
+// Charge one step per field or finished record, including skipped fields.
+machine walk_callback_records(
+    types: @[ForeignTypeRow],
+    fields: @[RecordFieldEdge],
+    stack: @mutable [SlotFrame],
+    visits: @mutable [u64],
+    step: CallbackStep,
+    fuel: u64
+) -> u8
+    terminates by fuel
+{
+    match step {
+        CallbackStep::Stop { status } -> status,
+        CallbackStep::Resume { depth } -> {
+            transition {
+                depth == 0u64 -> SLOT_FALSE,
+                depth > stack.length || fuel == 0u64 -> SLOT_ERR_CYCLE,
+                _ -> {
+                    let next: CallbackStep = callback_step(types, fields, stack, depth, visits);
+                    walk_callback_records(types, fields, stack, visits, next, fuel - 1u64)
                 }
             }
+        }
+    }
+}
+
+machine start_callback_walk(
+    types: @[ForeignTypeRow],
+    fields: @[RecordFieldEdge],
+    root: u64,
+    stack: @mutable [SlotFrame],
+    visits: @mutable [u64],
+    fuel: u64
+) -> u8 {
+    let word: u64 = root / 32u64;
+    transition word < visits.length {
+        false -> SLOT_ERR_MISSING,
+        true -> {
+            visits[word] = 1u64 << (2u64 * (root % 32u64));
+            walk_callback_records(types, fields, stack, visits, CallbackStep::Resume { depth: 1u64 }, fuel)
         }
     }
 }
@@ -648,36 +572,30 @@ public machine callback_storage_has_slots(
     clear: @mutable [u64],
     fuel: u64
 ) -> u8 {
-    let ridx: u64 = find_type_row_loop(types, record_id, 0u64);
-    transition (ridx == types.length) {
-        true -> SLOT_ERR_MISSING,
-        false -> {
-            let row: ForeignTypeRow = types[ridx];
-            transition (row.shape_kind != CALL_SHAPE_RECORD) {
-                true -> SLOT_FALSE,
-                false -> {
-                    transition (row.has_private_callback_demands) {
-                        true -> SLOT_TRUE,
+    let root: u64 = find_type_row_loop(types, record_id, 0u64);
+    transition {
+        record_id == 0u64 || root >= types.length -> SLOT_ERR_MISSING,
+        _ -> {
+            let row: ForeignTypeRow = types[root];
+            let start: u64 = row.field_start;
+            let length: u64 = row.field_len;
+            transition {
+                row.shape_kind != CALL_SHAPE_RECORD -> SLOT_FALSE,
+                row.has_private_callback_demands -> SLOT_TRUE,
+                length == 0u64 -> SLOT_FALSE,
+                stack.length == 0u64 || types.length > 4096u64 || fields.length > 4096u64 -> SLOT_ERR_MISSING,
+                start > fields.length || length > fields.length - start -> SLOT_ERR_MISSING,
+                _ -> {
+                    stack[0u64] = SlotFrame { slot: root, next_field: start, end_field: start + length };
+                    let count: u64 = (types.length + 31u64) / 32u64;
+                    transition count <= clear.length {
+                        true -> {
+                            reset_visits(clear, count);
+                            start_callback_walk(types, fields, root, stack, clear, fuel)
+                        },
                         false -> {
-                            let r_start: u64 = row.field_start;
-                            let r_len: u64 = row.field_len;
-                            transition (r_len == 0u64) {
-                                true -> SLOT_FALSE,
-                                false -> {
-                                    transition (stack.length == 0u64 || fields.length > 4096u64 || types.length > 4096u64 || r_start > fields.length
-                                            || r_len > fields.length - r_start) {
-                                        true -> SLOT_ERR_MISSING,
-                                        false -> {
-                                            stack[0u64] = SlotFrame {
-                                                type_id: record_id,
-                                                next_field: r_start,
-                                                end_field: r_start + r_len
-                                            };
-                                            callback_slots_dfs_loop(types, fields, stack, 1u64, clear, 0u64, types.length, r_len, 0u64, fuel)
-                                        }
-                                    }
-                                }
-                            }
+                            mutable scratch: CallbackVisits = CallbackVisits { .. };
+                            start_callback_walk(types, fields, root, stack, @mutable scratch.words[..], fuel)
                         }
                     }
                 }
