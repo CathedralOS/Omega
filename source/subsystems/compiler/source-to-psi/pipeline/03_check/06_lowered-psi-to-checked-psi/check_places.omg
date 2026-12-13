@@ -1459,9 +1459,44 @@ public machine check_store_inst(
                 };
                 transition {
                     header > 0 && header < 128 -> cs.slice_len_val[header],
-                    op.type_id == |psi|::TY_SLICE && (op.op == |psi|::OP_DEREF_FIELD_READ || op.op == |psi|::OP_FIELD_READ) && tracked_slice_field(ir, cs, op) ->
-                        observed_field_length(ir, cs, op, di, 1),
+                    op.type_id == |psi|::TY_SLICE && (op.op == |psi|::OP_DEREF_FIELD_READ || op.op == |psi|::OP_FIELD_READ) && tracked_slice_field(ir, cs, op, op) ->
+                        observed_field_length(ir, cs, op, op, di, 1),
+                    op.type_id == |psi|::TY_SLICE && op.op == |psi|::OP_DEREF_READ && di + 1 == before -> reborrowed_descriptor_length(ir, cs, op, di),
                     op.op == |psi|::OP_ADMIT_DOMAIN || op.op == |psi|::OP_STRIP_DOMAIN -> stored_slice_length(ir, cs, op.arg0, di),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+    // Only a live, direct field reborrow can take its descriptor length from
+    // an earlier observation. Check the reference store, source slot, byte
+    // offset and current field version before reusing that observation.
+    machine reborrowed_descriptor_length(
+        body: @|psi|::TerminalMachine,
+        state: @|cst|::CheckState,
+        read: |psi|::Inst,
+        at_read: u64
+    ) -> u64 {
+        let descriptor: u64 = read.arg0;
+        let loan: u64 = match read.dst > 0 && read.dst < |psi|::MAX_VALS {
+            true -> state.val_loan_id[read.dst] as u64,
+            _ -> 0
+        };
+        transition at_read >= 3 && at_read < |psi|::MAX_INSTS && descriptor > 0 && descriptor < |psi|::MAX_PLACES && loan > 0 && loan < 32 {
+            true -> {
+                let saved: |psi|::Inst = body.insts[at_read - 1];
+                let projection: |psi|::Inst = body.insts[at_read - 2];
+                let parent: u64 = state.loan_parent[loan] as u64;
+                let root: u64 = projection.arg0;
+                let same: bool = projection.op == |psi|::OP_REBORROW && projection.dst > 0 && projection.dst < |psi|::MAX_VALS && saved.op == |psi|::OP_STORE
+                    && saved.dst == descriptor && saved.arg0 == projection.dst && saved.type_id == projection.type_id && body.places[descriptor].elem_type == |psi|::TY_SLICE
+                    && state.loan_val[loan] as u64 == projection.dst && state.loan_active[loan] == |cst|::LOAN_ACTIVE && state.loan_root_is_recast[loan] == 0
+                    && state.loan_alias_mask[loan] == 0 && state.loan_root[loan] as u64 == root && state.loan_root_fidx[loan] as u64 == projection.arg1
+                    && parent > 0 && parent < 32 && state.loan_parent[parent] == 0 && state.loan_root[parent] as u64 == root && root > 0 && root < |psi|::MAX_PLACES
+                    && state.place_loan_id[root] as u64 == parent;
+                transition same && tracked_slice_field(body, state, read, projection) {
+                    true -> observed_field_length(body, state, read, projection, at_read - 2, 1),
                     _ -> 0
                 }
             },
@@ -1471,10 +1506,11 @@ public machine check_store_inst(
     machine tracked_slice_field(
         body: @|psi|::TerminalMachine,
         state: @|cst|::CheckState,
-        read: |psi|::Inst
+        read: |psi|::Inst,
+        projection: |psi|::Inst
     ) -> bool {
-        let root: u64 = read.arg0;
-        let field: u64 = read.arg1;
+        let root: u64 = projection.arg0;
+        let field: u64 = projection.arg1;
         transition root > 0 && root <= body.place_count && root < |psi|::MAX_PLACES && field < 16 {
             true -> {
                 let place: |psi|::Place = body.places[root];
@@ -1497,6 +1533,7 @@ public machine check_store_inst(
         body: @|psi|::TerminalMachine,
         state: @|cst|::CheckState,
         read: |psi|::Inst,
+        projection: |psi|::Inst,
         before: u64,
         header: u64
     ) -> u64
@@ -1516,19 +1553,24 @@ public machine check_store_inst(
                         let measured: |psi|::Inst = body.insts[length];
                         let store: |psi|::Inst = body.insts[length - 1];
                         let origin: |psi|::Inst = body.insts[length - 2];
-                        let root: u64 = read.arg0;
+                        let root: u64 = projection.arg0;
                         measured.op == |psi|::OP_SLICE_LEN && measured.dst == value && measured.arg0 == header && store.op == |psi|::OP_STORE
-                            && store.type_id == |psi|::TY_SLICE && store.dst == header && store.arg0 == origin.dst && origin.op == read.op && origin.type_id == read.type_id
-                            && origin.arg0 == root && origin.arg1 == read.arg1 && origin.imm == read.imm && root > 0 && root < |psi|::MAX_PLACES
-                            && body.places[root].kind == |psi|::PLACE_PARAM && state.place_state[root] == |cst|::PSTATE_INIT && state.place_ver[root] == 0
-                            && origin.dst > 0 && origin.dst < |psi|::MAX_VALS && read.dst > 0 && read.dst < |psi|::MAX_VALS && state.val_key[read.dst] != 0
-                            && state.val_key[read.dst] == state.val_key[origin.dst] && state.val_key[read.dst] == |cint|::place_val_key(body, state, header)
+                            && store.type_id == |psi|::TY_SLICE && store.dst == header && store.arg0 == origin.dst && origin.type_id == read.type_id
+                            && origin.arg0 == root && origin.arg1 == projection.arg1 && ((projection.op == |psi|::OP_REBORROW && origin.op == |psi|::OP_DEREF_FIELD_READ
+                            && origin.imm == (projection.imm & 4294967295)) || (projection.op == read.op && origin.op == read.op && origin.imm == read.imm))
+                            && root > 0 && root < |psi|::MAX_PLACES && body.places[root].kind == |psi|::PLACE_PARAM && state.place_state[root] == |cst|::PSTATE_INIT
+                            && state.place_ver[root] == 0 && origin.dst > 0 && origin.dst < |psi|::MAX_VALS && read.dst > 0 && read.dst < |psi|::MAX_VALS
+                            && state.val_key[read.dst] != 0 && state.val_key[read.dst] == state.val_key[origin.dst] && state.val_key[read.dst] == |cint|::place_val_key(
+                            body,
+                            state,
+                            header
+                        )
                     },
                     _ -> false
                 };
                 match same {
                     true -> value,
-                    _ -> observed_field_length(body, state, read, before, header + 1)
+                    _ -> observed_field_length(body, state, read, projection, before, header + 1)
                 }
             },
             _ -> 0
