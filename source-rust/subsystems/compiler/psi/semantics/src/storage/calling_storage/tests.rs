@@ -332,14 +332,12 @@ fn nested_target_masks_preserve_fields_across_word_boundaries() {
     );
 }
 
-#[test]
-fn wide_boundary_records_visit_every_child_in_field_order() {
+fn callback_module() -> TerminalModule {
     use terminal_psi::{NativeLayoutRealization, native_layouts::PrivateCallbackSlotSelection};
     let mut module = array_module();
     let absent = TerminalIdentityIndex::ABSENT;
-    let target = "linux_x86_64";
     let mut callback = NativeLayoutRealization::default();
-    let encoding = b"wide-record-callback";
+    let encoding = b"record-callback";
     let (application_report_fingerprint, application_commitment) =
         application_identity::conformance_identity::source_identity_commitments(encoding);
     callback.report.private_callback_demands.push(
@@ -375,6 +373,74 @@ fn wide_boundary_records_visit_every_child_in_field_order() {
             storage: StructuralRecordStorage::Packed,
         },
     ));
+    module
+}
+
+#[test]
+fn callback_storage_distinguishes_deep_paths_from_back_edges() {
+    let mut module = callback_module();
+    let absent = TerminalIdentityIndex::ABSENT;
+    let target = "linux_x86_64";
+    for value in 4..=133 {
+        let child = if value == 133 { 1 } else { value + 1 };
+        module
+            .layouts
+            .native_layouts
+            .insert(identity(value), absent, absent, absent, [], []);
+        module.types.structural_types.push(declaration(
+            value,
+            StructuralTypeShape::Record {
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    id: StructuralFieldId::new(1).unwrap(),
+                    identity: absent,
+                    inline_carrier: None,
+                    relevance: terminal_psi::BindingRelevance::Relevant,
+                    field_type: StructuralFieldType::Structural(identity(child)),
+                    storage: None,
+                }],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ));
+    }
+    let root = identity(4);
+    assert!(!callback_storage_has_slots(&module, target, root).unwrap());
+    for (child, expected) in [
+        (
+            root,
+            "canonical callback storage has a recursive inline record path",
+        ),
+        (
+            identity(134),
+            "callback inline field has no retained storage declaration",
+        ),
+    ] {
+        let StructuralTypeShape::Record { fields, .. } =
+            &mut module.types.structural_types.last_mut().unwrap().shape
+        else {
+            unreachable!()
+        };
+        fields[0].field_type = StructuralFieldType::Structural(child);
+        assert_eq!(
+            callback_storage_has_slots(&module, target, root).unwrap_err(),
+            expected
+        );
+    }
+
+    let StructuralTypeShape::Record { fields, .. } =
+        &mut module.types.structural_types.last_mut().unwrap().shape
+    else {
+        unreachable!()
+    };
+    fields[0].field_type = StructuralFieldType::Structural(identity(3));
+    assert!(callback_storage_has_slots(&module, target, root).unwrap());
+}
+
+#[test]
+fn wide_boundary_records_visit_every_child_in_field_order() {
+    let mut module = callback_module();
+    let absent = TerminalIdentityIndex::ABSENT;
+    let target = "linux_x86_64";
     let root = identity(4000);
     module
         .layouts
