@@ -408,7 +408,7 @@ public machine canonical_stage03_append_checked(
             !plan_fixpoint(ir, cs, flow, ir.block_count) -> false,
             // Terminating machines with control cycles require ranked_scc,
             // which this scalar profile does not yet emit. Fail closed.
-            requires_termination && has_control_cycle(ir, @flow) -> false,
+            requires_termination && has_control_cycle(ir, flow) -> false,
             _ -> analyze_fixpoint(ir, flow, ir.block_count + 1)
         }
     }
@@ -511,6 +511,46 @@ public machine canonical_stage03_append_checked(
         peel_rounds(ir, flow, @mutable indegree, @mutable peeled, ir.block_count);
         any_unpeeled(ir, flow, @peeled, 1)
 
+        // Count and remove the same edges, including both arms when
+        // a branch has a single destination.
+        machine update_successors(
+            term: |psi|::Inst,
+            indegree: @mutable [u16; 512],
+            remove: bool
+        ) {
+            match term.op {
+                |psi|::OP_JUMP -> update_edge(indegree, term.arg0, remove),
+                |psi|::OP_BRANCH -> {
+                    update_edge(indegree, term.arg1, remove);
+                    update_edge(indegree, term.imm, remove);
+                },
+                _ -> {}
+            }
+        }
+
+        machine update_edge(
+            indegree: @mutable [u16; 512],
+            target: u64,
+            remove: bool
+        ) {
+            match target < |psi|::MAX_BLOCKS {
+                true -> {
+                    let count: u16 = indegree[target];
+                    match {
+                        // Each of at most 511 blocks contributes at most two edges.
+                        !remove -> {
+                            indegree[target] = count +% 1u16;
+                        },
+                        count > 0u16 -> {
+                            indegree[target] = count - 1u16;
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        }
+
         machine count_indegrees(
             ir: @|psi|::TerminalMachine,
             flow: @ScalarFlow,
@@ -524,27 +564,7 @@ public machine canonical_stage03_append_checked(
                 id > ir.block_count || id >= |psi|::MAX_BLOCKS -> {},
                 !flow.reached[id] -> count_indegrees(ir, flow, indegree, id + 1),
                 _ -> {
-                    let term: |psi|::Inst = flow.terminators[id];
-                    match {
-                        term.op == |psi|::OP_JUMP && term.arg0 < |psi|::MAX_BLOCKS -> {
-                            indegree[term.arg0] = indegree[term.arg0] +% 1u16;
-                        },
-                        term.op == |psi|::OP_BRANCH -> {
-                            match term.arg1 < |psi|::MAX_BLOCKS {
-                                true -> {
-                                    indegree[term.arg1] = indegree[term.arg1] +% 1u16;
-                                },
-                                _ -> {}
-                            };
-                            match term.imm < |psi|::MAX_BLOCKS {
-                                true -> {
-                                    indegree[term.imm] = indegree[term.imm] +% 1u16;
-                                },
-                                _ -> {}
-                            };
-                        },
-                        _ -> {}
-                    };
+                    update_successors(flow.terminators[id], indegree, false);
                     count_indegrees(ir, flow, indegree, id + 1)
                 }
             }
@@ -586,27 +606,7 @@ public machine canonical_stage03_append_checked(
                 !flow.reached[id] || peeled[id] || indegree[id] != 0u16 -> peel_once(ir, flow, indegree, peeled, id + 1, changed),
                 _ -> {
                     peeled[id] = true;
-                    let term: |psi|::Inst = flow.terminators[id];
-                    match {
-                        term.op == |psi|::OP_JUMP && term.arg0 < |psi|::MAX_BLOCKS && indegree[term.arg0] > 0u16 -> {
-                            indegree[term.arg0] = indegree[term.arg0] - 1u16;
-                        },
-                        term.op == |psi|::OP_BRANCH -> {
-                            match term.arg1 < |psi|::MAX_BLOCKS && indegree[term.arg1] > 0u16 {
-                                true -> {
-                                    indegree[term.arg1] = indegree[term.arg1] - 1u16;
-                                },
-                                _ -> {}
-                            };
-                            match term.imm < |psi|::MAX_BLOCKS && indegree[term.imm] > 0u16 {
-                                true -> {
-                                    indegree[term.imm] = indegree[term.imm] - 1u16;
-                                },
-                                _ -> {}
-                            };
-                        },
-                        _ -> {}
-                    };
+                    update_successors(flow.terminators[id], indegree, true);
                     peel_once(ir, flow, indegree, peeled, id + 1, true)
                 }
             }
@@ -670,7 +670,7 @@ public machine canonical_stage03_append_checked(
                     _ -> 0
                 };
                 mutable next_inputs: BlockInputs;
-                inherit_into(@mutable next_inputs, @flow, first, second, 0);
+                inherit_into(@mutable next_inputs, flow, first, second, 0);
                 let ok: bool = match term.op == |psi|::OP_JUMP || term.arg0 == 0 {
                     true -> true,
                     _ -> need_value(@mutable next_inputs, term.arg0)
