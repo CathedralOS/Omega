@@ -154,7 +154,13 @@ fn hosted_import_return_requires_its_exact_control_restore() {
     assert!(record.call.binding.same_stack_contribution().is_none());
     let transport = resolve(&function, &block, &record).unwrap();
     assert_eq!(
-        save_position(&function, &block, &record, transport.call_position, None),
+        save_position(
+            &function,
+            &block,
+            &record,
+            transport.call_position,
+            SpillRows::default()
+        ),
         Some(0)
     );
     assert_eq!(transport.restore_position, Some(2));
@@ -223,7 +229,16 @@ fn hosted_save_checks_the_last_store_before_a_direct_spill_reload() {
     block.instructions.insert(0, first);
     block.instructions.insert(1, store.clone());
     let position = |function: &SelectedFunction, block: &SelectedBlock| {
-        save_position(function, block, &record, 4, Some(&row))
+        save_position(
+            function,
+            block,
+            &record,
+            4,
+            SpillRows {
+                word: Some(&row),
+                ..Default::default()
+            },
+        )
     };
     // The original value has already been overwritten.
     assert_eq!(position(&function, &block), None);
@@ -336,10 +351,22 @@ fn hosted_save_accepts_only_a_private_direct_spill_reload() {
     };
     let load = block.instructions[1].clone();
     let position = |function: &SelectedFunction, block: &SelectedBlock| {
-        save_position(function, block, &record, 2, Some(&row))
+        save_position(
+            function,
+            block,
+            &record,
+            2,
+            SpillRows {
+                word: Some(&row),
+                ..Default::default()
+            },
+        )
     };
     assert_eq!(position(&function, &block), Some(0));
-    assert_eq!(save_position(&function, &block, &record, 2, None), None);
+    assert_eq!(
+        save_position(&function, &block, &record, 2, SpillRows::default()),
+        None
+    );
     block.instructions[1]
         .clobbers
         .push(register_model::RegisterUnitId(6));
