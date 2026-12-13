@@ -358,8 +358,8 @@ public machine eval_simple_op(
                 let addr: u64 = |pw_cod|::place_addr(st, f, a0);
                 do_set_ptr(st, f, dst, addr, 1)
             },
-            56 -> do_slice_read(st, f, dst, rty, a0, v1, imm),
-            63 -> do_slice_write(st, f, dst, rty, v0, v1, imm),
+            56 -> do_slice_read(m, st, f, dst, rty, a0, v1, imm),
+            63 -> do_slice_write(m, st, f, dst, rty, v0, a1, v1, imm),
             11 ->
                 do_set(
                     st,
@@ -699,8 +699,7 @@ public machine eval_simple_op(
             let eq: bool = (prior & wmask) == (exp & wmask);
             match eq {
                 true -> |pw_cod|::mem_write_le(st, addr, width, des),
-                _ -> {
-                }
+                _ -> {}
             };
             do_set(
                 st,
@@ -756,6 +755,39 @@ public machine eval_simple_op(
         |pw_cod|::set_val_ptr(st, f, dst, ptr_flag);
         true
     }
+    machine snapshot_address(
+        state: @mutable |pw_cod|::PsiExecState,
+        frame: u64,
+        source: u64,
+        width: u64
+    ) -> u64
+        requires frame < |pw_cod|::PSI_MAX_FRAMES
+    {
+        let cursor: u64 = state.frame_mem_end[frame] as u64;
+        transition width > 0 && width <= |pw_cod|::PSI_MAX_MEM - 8 && source <= |pw_cod|::PSI_MAX_MEM && width <= |pw_cod|::PSI_MAX_MEM - source
+                && cursor <= |pw_cod|::PSI_MAX_MEM && ((width + 7) / 8) * 8 <= |pw_cod|::PSI_MAX_MEM - cursor {
+            true -> {
+                |pw_cod|::mem_copy_n(state, cursor, source, width);
+                state.frame_mem_end[frame] = (cursor + ((width + 7) / 8) * 8) as u32;
+                cursor
+            },
+            _ -> |pw_cod|::PSI_MAX_MEM
+        }
+    }
+    machine set_aggregate(
+        state: @mutable |pw_cod|::PsiExecState,
+        frame: u64,
+        destination: u64,
+        address: u64,
+        width: u64
+    ) -> bool
+        requires frame < |pw_cod|::PSI_MAX_FRAMES
+    {
+        |pw_cod|::set_val(state, frame, destination, address);
+        |pw_cod|::set_val_agg(state, frame, destination, 1);
+        |pw_cod|::set_val_agg_size(state, frame, destination, width);
+        true
+    }
     machine snapshot_agg_val(
         st: @mutable |pw_cod|::PsiExecState,
         f: u64,
@@ -765,25 +797,12 @@ public machine eval_simple_op(
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
     {
-        let cur_end: u64 = st.frame_mem_end[f] as u64;
-        let aligned_sz: u64 = match agg_sz <= |pw_cod|::PSI_MAX_MEM - 8 {
-            true -> ((agg_sz + 7) / 8) * 8,
-            _ -> |pw_cod|::PSI_MAX_MEM
-        };
-        let can_copy: bool = agg_sz > 0 && agg_sz <= |pw_cod|::PSI_MAX_MEM && src_addr <= |pw_cod|::PSI_MAX_MEM && agg_sz <= |pw_cod|::PSI_MAX_MEM - src_addr
-            && cur_end <= |pw_cod|::PSI_MAX_MEM && aligned_sz <= |pw_cod|::PSI_MAX_MEM - cur_end;
-        let out_addr: u64 = match can_copy {
-            true -> {
-                |pw_cod|::mem_copy_n(st, cur_end, src_addr, agg_sz);
-                st.frame_mem_end[f] = (cur_end + aligned_sz) as u32;
-                cur_end
-            },
+        let snapshot: u64 = snapshot_address(st, f, src_addr, agg_sz);
+        let out_addr: u64 = match snapshot < |pw_cod|::PSI_MAX_MEM {
+            true -> snapshot,
             _ -> src_addr
         };
-        |pw_cod|::set_val(st, f, dst, out_addr);
-        |pw_cod|::set_val_agg(st, f, dst, 1);
-        |pw_cod|::set_val_agg_size(st, f, dst, agg_sz);
-        true
+        set_aggregate(st, f, dst, out_addr, agg_sz)
     }
     machine do_select(
         st: @mutable |pw_cod|::PsiExecState,
@@ -965,8 +984,7 @@ public machine eval_simple_op(
             true -> {
                 st.places_hi[ph] = |pw_cod|::get_vec_hi(st, f, src_v);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -1014,8 +1032,7 @@ public machine eval_simple_op(
     {
         transition k < fc && k < |pw_cod|::PSI_MAX_CALL_ARGS && first_ca > 0 && first_ca < |pw_cod|::PSI_MAX_CALL_ARGS && k < |pw_cod|::PSI_MAX_CALL_ARGS - first_ca {
             true -> step_cf(m, st, f, base, first_ca, fc, k),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_cf(
@@ -2269,27 +2286,40 @@ public machine eval_simple_op(
         };
         do_set(st, f, dst, slen)
     }
-    // Project at the array element stride before selecting a scalar field.
-    // A plain scalar slice has no encoded projection.
-    machine slice_scalar_address(
-        data: u64,
+    // A projection carries the containing element stride. Size the selected
+    // value from the module layout, not from its address-sized carrier.
+    machine slice_access_address(
+        state: @|pw_cod|::PsiExecState,
+        frame: u64,
+        place: u64,
         index: u64,
         projection: u64,
-        width: u64
-    ) -> u64 {
+        width: u64,
+        indirect: bool
+    ) -> u64
+        requires frame < |pw_cod|::PSI_MAX_FRAMES
+    {
+        let header: u64 = |pw_evl|::get_place(state, frame, place);
+        let data_address: u64 = |pw_cod|::mem_read_le(state, header, 8);
+        let valid_header: bool = header >= 64 && header <= |pw_cod|::PSI_MAX_MEM - 16 && (header & 7) == 0 && data_address >= 64;
+        let in_bounds: bool = match valid_header {
+            true -> index < |pw_cod|::mem_read_le(state, |pw_cod|::add_addr(header, 8), 8),
+            _ -> !indirect
+        };
         let offset: u64 = projection & 16777215;
         let element_size: u64 = (projection >> 24) & 65535;
         let stride: u64 = match element_size > 0 {
             true -> element_size,
             _ -> width
         };
-        transition index < |pw_cod|::PSI_MAX_MEM && stride > 0 && stride <= |pw_cod|::PSI_MAX_MEM && offset < stride && width <= stride - offset
-                && width <= 8 {
-            true -> |pw_cod|::add_addr(|pw_cod|::add_addr(data, index * stride), offset),
+        transition in_bounds && index < |pw_cod|::PSI_MAX_MEM && stride > 0 && stride <= |pw_cod|::PSI_MAX_MEM && offset < stride && width > 0
+                && width <= stride - offset && (indirect || width <= 8) {
+            true -> |pw_cod|::add_addr(|pw_cod|::add_addr(data_address, index * stride), offset),
             _ -> |pw_cod|::PSI_MAX_MEM
         }
     }
     machine do_slice_read(
+        m: @|pw_cod|::PsiModule,
         st: @mutable |pw_cod|::PsiExecState,
         f: u64,
         dst: u64,
@@ -2300,49 +2330,63 @@ public machine eval_simple_op(
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
     {
-        let hdr_addr: u64 = |pw_evl|::get_place(st, f, slice_p);
-        let data_ptr: u64 = |pw_cod|::mem_read_le(st, hdr_addr, 8);
-        let is_hdr: bool = hdr_addr >= 64 && hdr_addr <= |pw_cod|::PSI_MAX_MEM - 16 && (hdr_addr & 7) == 0 && data_ptr >= 64;
-        let slen: u64 = match is_hdr {
-            true -> |pw_cod|::mem_read_le(st, |pw_cod|::add_addr(hdr_addr, 8), 8),
-            _ -> 0
-        };
-        let sz: u64 = |psi|::scalar_byte_size(rty);
-        let eff_addr: u64 = slice_scalar_address(data_ptr, idx, projection, sz);
-        transition (!is_hdr || idx < slen) && sz > 0 && eff_addr <= |pw_cod|::PSI_MAX_MEM && sz <= |pw_cod|::PSI_MAX_MEM - eff_addr {
-            true -> {
-                let rv: u64 = |pw_cod|::mem_read_le(st, eff_addr, sz);
-                do_set(st, f, dst, |pw_cod|::mask_carrier(rty, rv))
+        let aggregate: bool = |pw_cod|::is_agg_ir_type_id(rty);
+        let width: u64 = |pw_cod|::type_byte_size_m(m, rty);
+        let address: u64 = slice_access_address(st, f, slice_p, idx, projection, width, aggregate || rty == |psi|::TY_SLICE);
+        transition {
+            width == 0 || address > |pw_cod|::PSI_MAX_MEM || width > |pw_cod|::PSI_MAX_MEM - address -> false,
+            aggregate || rty == |psi|::TY_SLICE -> {
+                // Snapshot the value, including both words when the element
+                // is itself a descriptor. A later store can replace the slot.
+                let snapshot: u64 = snapshot_address(st, f, address, width);
+                transition {
+                    snapshot == |pw_cod|::PSI_MAX_MEM -> false,
+                    rty == |psi|::TY_SLICE -> do_set_ptr(st, f, dst, snapshot, 2),
+                    _ -> set_aggregate(st, f, dst, snapshot, width)
+                }
             },
-            _ -> false
+            _ -> {
+                let raw: u64 = |pw_cod|::mem_read_le(st, address, width);
+                do_set(st, f, dst, |pw_cod|::mask_carrier(rty, raw))
+            }
         }
     }
     machine do_slice_write(
+        m: @|pw_cod|::PsiModule,
         st: @mutable |pw_cod|::PsiExecState,
         f: u64,
         slice_p: u64,
         rty: u16,
         idx: u64,
-        v: u64,
+        source: u64,
+        value: u64,
         projection: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
     {
-        let hdr_addr: u64 = |pw_evl|::get_place(st, f, slice_p);
-        let data_ptr: u64 = |pw_cod|::mem_read_le(st, hdr_addr, 8);
-        let is_hdr: bool = hdr_addr >= 64 && hdr_addr <= |pw_cod|::PSI_MAX_MEM - 16 && (hdr_addr & 7) == 0 && data_ptr >= 64;
-        let slen: u64 = match is_hdr {
-            true -> |pw_cod|::mem_read_le(st, |pw_cod|::add_addr(hdr_addr, 8), 8),
-            _ -> 0
-        };
-        let sz: u64 = |psi|::scalar_byte_size(rty);
-        let eff_addr: u64 = slice_scalar_address(data_ptr, idx, projection, sz);
-        transition (!is_hdr || idx < slen) && sz > 0 && eff_addr <= |pw_cod|::PSI_MAX_MEM && sz <= |pw_cod|::PSI_MAX_MEM - eff_addr {
-            true -> {
-                |pw_cod|::mem_write_le(st, eff_addr, sz, v);
-                true
+        let aggregate: bool = |pw_cod|::is_agg_ir_type_id(rty);
+        let width: u64 = |pw_cod|::type_byte_size_m(m, rty);
+        let address: u64 = slice_access_address(st, f, slice_p, idx, projection, width, aggregate || rty == |psi|::TY_SLICE);
+        transition {
+            width == 0 || address > |pw_cod|::PSI_MAX_MEM || width > |pw_cod|::PSI_MAX_MEM - address -> false,
+            aggregate && |pw_cod|::get_val_agg(st, f, source) == 0 && |pw_cod|::is_boundary_stub_m(m, rty) -> write_inline_opaque(st, address, width, value),
+            aggregate || rty == |psi|::TY_SLICE -> {
+                let valid: bool = match aggregate {
+                    true -> |pw_cod|::get_val_agg(st, f, source) != 0 && |pw_cod|::get_val_agg_size(st, f, source) == width,
+                    _ -> |pw_cod|::get_val_ptr(st, f, source) == 2
+                };
+                transition valid && value >= 64 && value <= |pw_cod|::PSI_MAX_MEM && width <= |pw_cod|::PSI_MAX_MEM - value {
+                    true -> {
+                        |pw_cod|::mem_copy_n(st, address, value, width);
+                        true
+                    },
+                    _ -> false
+                }
             },
-            _ -> false
+            _ -> {
+                |pw_cod|::mem_write_le(st, address, width, value);
+                true
+            }
         }
     }
     machine do_get_tag(
@@ -2731,8 +2775,7 @@ public machine eval_simple_op(
             true -> {
                 st.places_hi[ph] = |pw_cod|::get_vec_hi(st, f, vec_v);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
