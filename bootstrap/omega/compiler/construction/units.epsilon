@@ -111,6 +111,10 @@ data OmegaConstructionDirectory {
     demand_queue: [i32; 1024];
     demand_head: i32;
     demand_tail: i32;
+    // One bucket and one link per unit in the validated demand inventory.
+    file_heads: [i32; 1024];
+    file_links: [i32; 1024];
+    file_count: i32;
 }
 
 machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], entry: @[u8]) {

@@ -56,26 +56,55 @@ machine OmegaScalarCompiler::dependency_file(@mutable self, source: @[u8], reque
     }
 }
 
+// Sample the path in constant time, as for declaration names. Most files
+// share the .omg suffix. Empty paths are legal in a single-file invocation.
+// These buckets select candidates only. Compare the full package and path.
+machine omega_file_bucket(source: @[u8], package: i32, path: OmegaRelativeSpan, count: i32) -> i32 {
+    let size: i32 = path.end - path.start;
+    transition size > 0 {
+        true -> sample(package + (size & 1023) * 67 + source[path.start] * 3 +
+            source[path.start + size / 2] * 5)
+        _ -> return package % count
+    }
+    machine sample(key: i32) {
+        transition path.end - path.start > 4 {
+            true -> return (key + source[path.end - 5] * 7) % count
+            _ -> return key % count
+        }
+    }
+}
+
 // Find one physical source unit at an already resolved package identity.
 // Build and Product binding tables can independently select that supplier.
 machine OmegaScalarCompiler::package_file(@mutable self, source: @[u8], package: i32, path: OmegaRelativeSpan) -> i32 {
-    transition true { true -> file(0, -1) }
-    machine file(index: i32, selected: i32) {
-        transition index < self.parser.sources.unit_count {
-            true -> candidate(index, selected, self.parser.sources.units[index])
+    let count: i32 = self.parser.sources.unit_count;
+    transition (self.parser.sources.demand_active == 1) && (count > 0) &&
+        (self.construction.file_count == count) && (package >= 0) && (package < self.parser.sources.package_count) {
+        true -> file(self.construction.file_heads[omega_file_bucket(source, package, path, count)] - 1, -1, 1)
+        _ -> file(0, -1, 0)
+    }
+    machine file(index: i32, selected: i32, linked: i32) {
+        transition (index >= 0) && (index < self.parser.sources.unit_count) {
+            true -> candidate(index, selected, linked, self.parser.sources.units[index])
             _ -> return selected
         }
     }
-    machine candidate(index: i32, selected: i32, unit: OmegaSourceUnit) {
+    machine candidate(index: i32, selected: i32, linked: i32, unit: OmegaSourceUnit) {
         transition (unit.package == package) && (self.parser.sources.equal_name(source, path, unit.path) == 1) {
-            true -> found(index, selected)
-            _ -> file(index + 1, selected)
+            true -> found(index, selected, linked)
+            _ -> advance(index, selected, linked)
         }
     }
-    machine found(index: i32, selected: i32) {
+    machine found(index: i32, selected: i32, linked: i32) {
         transition selected < 0 {
-            true -> file(index + 1, index)
+            true -> advance(index, index, linked)
             _ -> return -2
+        }
+    }
+    machine advance(index: i32, selected: i32, linked: i32) {
+        transition linked {
+            1 -> file(self.construction.file_links[index] - 1, selected, 1)
+            _ -> file(index + 1, selected, 0)
         }
     }
 }
