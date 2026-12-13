@@ -337,7 +337,7 @@ public machine merge_requested_scalars(
                                     MergeScalarsOutcome { ok: true, count: uniq }
                                 },
                                 _ -> {
-                                    insertion_sort(out_buf, total, 1u64);
+                                    sort_u32_heapsort(out_buf, total);
                                     let uniq: u64 = dedup_sorted(out_buf, total, 1u64, 1u64);
                                     MergeScalarsOutcome { ok: true, count: uniq }
                                 }
@@ -404,48 +404,99 @@ public machine merge_requested_scalars(
         }
     }
 
-    machine shift_insert(
+    machine sift_down_u32(
         buf: @mutable [u32],
-        pos: u64,
-        key: u32
+        heap_count: u64,
+        root_index: u64,
+        steps_remaining: u64
     )
-        requires pos < buf.length
-        terminates by pos
+        requires heap_count <= buf.length && root_index < heap_count
+        terminates by steps_remaining
     {
-        match pos == 0u64 {
-            true -> {
-                buf[0u64] = key;
-            },
+        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+            false -> {},
             _ -> {
-                let prev: u32 = buf[pos - 1u64];
-                match prev > key {
-                    true -> {
-                        buf[pos] = prev;
-                        shift_insert(buf, pos - 1u64, key)
-                    },
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                match left_child < heap_count && left_child < buf.length {
+                    false -> {},
                     _ -> {
-                        buf[pos] = key;
+                        let right_child: u64 = left_child + 1u64;
+                        let largest_with_left: u64 = match buf[root_index] < buf[left_child] {
+                            true -> left_child,
+                            _ -> root_index
+                        };
+                        let largest_index: u64 = match right_child < heap_count && right_child < buf.length {
+                            true ->
+                                match buf[largest_with_left] < buf[right_child] {
+                                    true -> right_child,
+                                    _ -> largest_with_left
+                                },
+                            _ -> largest_with_left
+                        };
+                        match largest_index == root_index {
+                            true -> {},
+                            _ -> {
+                                let saved_root: u32 = buf[root_index];
+                                buf[root_index] = buf[largest_index];
+                                buf[largest_index] = saved_root;
+                                sift_down_u32(buf, heap_count, largest_index, steps_remaining - 1u64)
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    machine insertion_sort(
+    machine build_u32_heap(
         buf: @mutable [u32],
-        len: u64,
-        idx: u64
+        heap_count: u64,
+        next_root: u64
     )
-        requires len <= buf.length && idx <= len
-        terminates by len - idx
+        requires heap_count <= buf.length && next_root <= heap_count
+        terminates by next_root
     {
-        match idx >= len {
-            true -> {
-            },
+        match next_root == 0u64 {
+            true -> {},
             _ -> {
-                let key: u32 = buf[idx];
-                shift_insert(buf, idx, key);
-                insertion_sort(buf, len, idx + 1u64)
+                let root_index: u64 = next_root - 1u64;
+                sift_down_u32(buf, heap_count, root_index, 64u64);
+                build_u32_heap(buf, heap_count, root_index)
+            }
+        }
+    }
+
+    machine extract_u32_heap(
+        buf: @mutable [u32],
+        heap_count: u64
+    )
+        requires heap_count <= buf.length
+        terminates by heap_count
+    {
+        match heap_count <= 1u64 {
+            true -> {},
+            _ -> {
+                let last_index: u64 = heap_count - 1u64;
+                let top_item: u32 = buf[0u64];
+                buf[0u64] = buf[last_index];
+                buf[last_index] = top_item;
+                sift_down_u32(buf, last_index, 0u64, 64u64);
+                extract_u32_heap(buf, last_index)
+            }
+        }
+    }
+
+    machine sort_u32_heapsort(
+        buf: @mutable [u32],
+        len: u64
+    )
+        requires len <= buf.length
+    {
+        match len <= 1u64 {
+            true -> {},
+            _ -> {
+                build_u32_heap(buf, len, len / 2u64);
+                extract_u32_heap(buf, len);
             }
         }
     }
