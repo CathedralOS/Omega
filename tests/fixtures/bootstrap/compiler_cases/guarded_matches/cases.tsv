@@ -17,3 +17,9 @@ unreachable-bad-arm	refuse	1
 bad-fallback	refuse	1
 missing-fallback	refuse	2
 guard-after-fallback	refuse	2
+case-at-arrow	exit	42
+case-fallback	exit	7
+case-wrong-owner	refuse	1	0	in Other::Host
+case-missing	refuse	1	0	Unknown
+cast-at-arrow	exit	42
+cast-wrong-guard	refuse	1

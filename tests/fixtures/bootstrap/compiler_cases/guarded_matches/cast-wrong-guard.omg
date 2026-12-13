@@ -1,0 +1,8 @@
+machine main() -> u8 {
+    let owner: u8 = 3;
+    let slot: u16 = 3;
+    match {
+        owner as u16 -> 42,
+        _ -> 7
+    }
+}

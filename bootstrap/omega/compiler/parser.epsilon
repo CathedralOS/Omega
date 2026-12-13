@@ -6272,6 +6272,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine membership_expression_tail_punctuation() {
         transition self.scan.punctuation {
+            OmegaPunctuationKind::Arrow -> finish_condition_at_arrow()
             OmegaPunctuationKind::RightBrace -> finish_right_brace_expression()
             OmegaPunctuationKind::RightBracket -> finish_index_expression()
             OmegaPunctuationKind::LeftBrace -> finish_left_brace_expression()
@@ -15923,6 +15924,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine cast_expression_end(after_domain: i32) {
         transition self.scan.punctuation {
+            OmegaPunctuationKind::Arrow -> retain_cast_after_end(after_domain)
             OmegaPunctuationKind::Semicolon -> retain_cast_after_end(after_domain)
             OmegaPunctuationKind::Comma -> retain_cast_after_end(after_domain)
             OmegaPunctuationKind::RightParen -> retain_cast_after_end(after_domain)
