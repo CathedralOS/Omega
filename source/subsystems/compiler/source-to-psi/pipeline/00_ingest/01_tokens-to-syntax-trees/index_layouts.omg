@@ -2991,9 +2991,30 @@ public machine resolve_one_decl_ref(
         let afid: u64 = prog.decls[i].file_id;
         let tdid: u64 = |ityp|::lookup_or_synth_core_trait(src, prog, afid, sp.name_s, sp.name_l);
         transition {
+            stream_mode && tdid > 0 && afid > 0 && afid < |arena|::MAX_FILES && prog.mods.file_pkg_id[afid] != |arena|::PKG_OMEGA && needs_import(src, prog, prog.decls[i].first_member, prog.decls[i].member_count) ->
+                true,
             tdid > 0 -> write_sat(prog, i, tdid, sp.args_s, sp.args_l),
             stream_mode -> true,
             _ -> |arena|::fail_program(prog, s)
+        }
+    }
+    // Keep the whole requirement path until both sides can be resolved.
+    // Even a local trait can select an implementation from a later file.
+    machine needs_import(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        first: u64,
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        transition count > 0 && first > 0 && first <= prog.sat_row_count && first < |arena|::MAX_SAT_ROWS {
+            true -> {
+                let row: |ptab|::SatisfiesRow = prog.sat_rows[first];
+                (row.row_kind == |arena|::SAT_ROW_SELECT && |arena|::split_file_qual_span(src, row.sel_name_start, row.sel_name_len).is_qual)
+                    || needs_import(src, prog, first + 1, count - 1)
+            },
+            _ -> false
         }
     }
     machine write_sat(
@@ -5965,7 +5986,7 @@ public machine validate_stream_sat_sidx(
                 binding.name_start = start;
                 binding.name_len = len;
                 binding.file = file;
-                binding.slot = find_binding(sidx, pkg, pkg, 0, |arena|::fnv1a_span(src, start, len), kind);
+                binding.slot = find_binding(sidx, pkg, pkg, sidx.cur_file_hash, |arena|::fnv1a_span(src, start, len), kind);
                 binding
             },
             qn.is_qual && qn.name_l > 0 && imp > 0 && imp < |arena|::MAX_IMPORTS -> {
