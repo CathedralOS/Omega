@@ -671,7 +671,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     self.build.provider_definition.end = 0;
     self.build.primitive_definition.end = 0;
     transition (selected_target >= 0) && (selected_target <= 12) &&
-        (config > 0) && (config < 1024) && (entry_unit >= 0) && (entry_unit < config) &&
+        (config > 0) && (config < 2048) && (entry_unit >= 0) && (entry_unit < config) &&
         (self.parser.sources.unit_count == config + 1) && (self.parser.sources.valid(source) == 1) {
         true -> products()
         _ -> return 0

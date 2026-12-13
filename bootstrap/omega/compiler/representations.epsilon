@@ -267,12 +267,12 @@ data OmegaSourceUnit {
 data OmegaSourceSet {
     packages: [OmegaSourcePackage; 64];
     dependencies: [OmegaSourceDependency; 256];
-    units: [OmegaSourceUnit; 1024];
+    units: [OmegaSourceUnit; 2048];
     package_count: i32;
     dependency_count: i32;
     unit_count: i32;
     demand_active: i32;
-    unit_demanded: [i32; 1024];
+    unit_demanded: [i32; 2048];
 }
 
 data OmegaDeclarationKind {
@@ -1799,7 +1799,7 @@ data OmegaParser {
     build_type_pool_active: i32;
     product_const_pool_active: i32;
     build_file_count: i32;
-    build_file_starts: [OmegaBuildFileStart; 1025];
+    build_file_starts: [OmegaBuildFileStart; 2049];
     unit_first_type_reference: i32;
     unit_first_path_member: i32;
     unit_first_machine_state: i32;

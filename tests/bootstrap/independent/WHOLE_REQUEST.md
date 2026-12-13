@@ -564,7 +564,9 @@ approval, and the 8 MiB boundary. These are observations of the payload
 check.
 
 The independently matched v2 constructor admits the same combined
-1,024 Product and Build source descriptors as the Omega origin reader.
+2,048 Product and Build source descriptors as the Omega origin reader.
+At most 512 describe Build files. The combined limit applies before the
+reader publishes any rows or the constructor starts loading syntax.
 The temporary Build scope occupies one source descriptor during its
 activation. Original source ordinals, package owners, path spans and byte
 coordinates stay available to the resolver. The per-file directory maps
