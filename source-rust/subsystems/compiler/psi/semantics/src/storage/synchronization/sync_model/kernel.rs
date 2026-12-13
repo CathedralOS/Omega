@@ -611,6 +611,54 @@ fn check_capacity_interleaving_sorted(
     }
 }
 
+/// Possible publications before a single owner's current request. Other
+/// participants can run ahead, but the owner contributes only its prefix.
+/// Page zero is empty. One-based pages cover even sparse signal identities.
+#[derive(Default)]
+struct PossiblePublications {
+    page: u32,
+    signals: u64,
+}
+
+impl PossiblePublications {
+    fn page_for(signal: SignalId) -> u32 {
+        signal.0 / u64::BITS + 1
+    }
+
+    fn record(&mut self, signal: SignalId) {
+        if self.page == Self::page_for(signal) {
+            self.signals |= 1u64 << (signal.0 % u64::BITS);
+        }
+    }
+
+    fn contains(
+        &mut self,
+        participants: &[ParticipantProtocol],
+        owner: usize,
+        request_index: usize,
+        signal: SignalId,
+    ) -> bool {
+        let page = Self::page_for(signal);
+        if self.page != page {
+            self.page = page;
+            self.signals = 0;
+            for (index, participant) in participants.iter().enumerate() {
+                let steps = if index == owner {
+                    &participant.steps[..request_index]
+                } else {
+                    &participant.steps
+                };
+                for step in steps {
+                    if let ProtocolStep::EnableSignal(published) = step {
+                        self.record(*published);
+                    }
+                }
+            }
+        }
+        self.signals & (1u64 << (signal.0 % u64::BITS)) != 0
+    }
+}
+
 fn check_pool(
     initial: &[SignalId],
     participants: &[ParticipantProtocol],
@@ -623,8 +671,13 @@ fn check_pool(
     };
     for (owner, participant) in participants.iter().enumerate() {
         let mut held = 0usize;
-        for (pc, step) in participant.steps.iter().enumerate() {
+        let mut publications = PossiblePublications::default();
+        for (request_index, step) in participant.steps.iter().enumerate() {
             let (need, machine, operation) = match step {
+                EnableSignal(signal) => {
+                    publications.record(*signal);
+                    continue;
+                }
                 AcquireCapacity {
                     pool: id,
                     permits,
@@ -659,16 +712,8 @@ fn check_pool(
             else {
                 return Some(blocked);
             };
-            // A peer cannot have passed a mandatory wait whose only publisher
-            // is still behind the request under consideration.
-            let possible = |signal| {
-                participants.iter().enumerate().any(|(i, p)| {
-                    let prefix = if i == owner { &p.steps[..pc] } else { &p.steps };
-                    prefix.contains(&EnableSignal(signal))
-                })
-            };
-            for (i, peer) in participants.iter().enumerate() {
-                if i == owner {
+            for (peer_index, peer) in participants.iter().enumerate() {
+                if peer_index == owner {
                     continue;
                 }
                 let mut retained = 0usize;
@@ -692,9 +737,15 @@ fn check_pool(
                     };
                     if can_park {
                         peak = peak.max(retained);
+                        // A mandatory wait cuts off the peer's suffix when its
+                        // only publisher is still behind this request.
+                        if let WaitSignal { signal, .. } = event
+                            && !publications.contains(participants, owner, request_index, *signal)
+                        {
+                            break;
+                        }
                     }
                     match event {
-                        WaitSignal { signal, .. } if can_park && !possible(*signal) => break,
                         AcquireCapacity {
                             pool: id, permits, ..
                         } if *id == pool => {
@@ -1125,6 +1176,106 @@ mod tests {
                 "unsafe waker ({may_diverge}, {may_crash}, {has_unknown_call}) must not discharge wait"
             );
         }
+    }
+
+    #[test]
+    fn possible_publications_follow_the_owner_prefix_across_signal_pages() {
+        use ProtocolStep::EnableSignal;
+        let participants = [
+            ParticipantProtocol {
+                steps: vec![
+                    EnableSignal(SignalId(63)),
+                    EnableSignal(SignalId(63)),
+                    EnableSignal(SignalId(64)),
+                    EnableSignal(SignalId(u32::MAX)),
+                ],
+            },
+            ParticipantProtocol {
+                steps: vec![EnableSignal(SignalId(0)), EnableSignal(SignalId(64))],
+            },
+        ];
+        for (owner, participant) in participants.iter().enumerate() {
+            let mut publications = PossiblePublications::default();
+            for position in 0..=participant.steps.len() {
+                for signal in [63, 0, 1, 64, 65, u32::MAX, 63] {
+                    let signal = SignalId(signal);
+                    let expected = participants.iter().enumerate().any(|(index, writer)| {
+                        let end = if index == owner {
+                            position
+                        } else {
+                            writer.steps.len()
+                        };
+                        writer.steps[..end].contains(&EnableSignal(signal))
+                    });
+                    assert_eq!(
+                        publications.contains(&participants, owner, position, signal),
+                        expected,
+                        "owner {owner}, position {position}, signal {signal:?}"
+                    );
+                }
+                if let Some(EnableSignal(signal)) = participant.steps.get(position) {
+                    publications.record(*signal);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn publication_between_capacity_requests_changes_the_second_verdict() {
+        use ProtocolStep::{AcquireCapacity, EnableSignal, ReleaseCapacity, WaitSignal};
+
+        let pool = PoolId(0);
+        let pools = [CapacityPool {
+            id: pool,
+            capacity: 2,
+        }];
+        let acquire = |site| AcquireCapacity {
+            pool,
+            permits: 1,
+            machine: machine(1),
+            operation: op(site),
+        };
+        let wait = |signal, site| WaitSignal {
+            signal,
+            machine: machine(2),
+            operation: op(site),
+        };
+        let start = SignalId(63);
+        let finish = SignalId(64);
+        let mut participants = [
+            ParticipantProtocol {
+                steps: vec![
+                    acquire(1),
+                    EnableSignal(start),
+                    acquire(3),
+                    ReleaseCapacity { pool, permits: 2 },
+                    EnableSignal(finish),
+                ],
+            },
+            ParticipantProtocol {
+                steps: vec![
+                    wait(start, 6),
+                    AcquireCapacity {
+                        pool,
+                        permits: 1,
+                        machine: machine(2),
+                        operation: op(7),
+                    },
+                    wait(finish, 8),
+                    ReleaseCapacity { pool, permits: 1 },
+                ],
+            },
+        ];
+        assert_eq!(
+            check_protocol_composition(&[], &pools, &participants),
+            Some(PrivateWaitFailure {
+                machine: machine(1),
+                operation: op(3),
+                cause: ProgressFailure::CapacityExhausted,
+            })
+        );
+        participants[1].steps.swap(0, 2);
+        assert_eq!(check_protocol_composition(&[], &pools, &participants), None);
     }
 
     #[test]

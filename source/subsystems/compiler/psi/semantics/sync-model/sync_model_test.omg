@@ -655,6 +655,75 @@ public machine test_lock_order_wait_discharge_and_protocol()
     require_true(pr_cap.cause == |sm|::CAUSE_CAPACITY_EXHAUSTED && pr_cap.operation_id == 1u64);
 }
 
+public machine test_publication_between_capacity_requests()
+    satisfies SyncModelTests::run
+    crashes? Trap
+{
+    let capacity: [u64; 1] = [2];
+    let empty: [u64; 0] = [];
+    let participants: [|sm|::ParticipantProtocolRow; 2] = [
+        |sm|::ParticipantProtocolRow { step_start: 0, step_len: 5 },
+        |sm|::ParticipantProtocolRow { step_start: 5, step_len: 4 }
+    ];
+    mutable positions: [u64; 2];
+    mutable enabled: [bool; 65];
+    mutable available: [u64; 1];
+
+    // The peer can hold one permit only after signal 63. The owner
+    // needs the second permit before it can release the peer with 64.
+    mutable steps: [|sm|::ProtocolStepRow; 9] = [
+        step(|sm|::STEP_ACQUIRE_CAPACITY, 0, 1, 1),
+        step(|sm|::STEP_ENABLE_MASK, 1u64 << 63, 0, 2),
+        step(|sm|::STEP_ACQUIRE_CAPACITY, 0, 1, 3),
+        step(|sm|::STEP_RELEASE_CAPACITY, 0, 2, 4),
+        step(|sm|::STEP_ENABLE_SIGNAL, 64, 0, 5),
+        step(|sm|::STEP_WAIT_SIGNAL, 63, 0, 6),
+        step(|sm|::STEP_ACQUIRE_CAPACITY, 0, 1, 7),
+        step(|sm|::STEP_WAIT_SIGNAL, 64, 0, 8),
+        step(|sm|::STEP_RELEASE_CAPACITY, 0, 1, 9)
+    ];
+    let blocked: |sm|::SyncFailure = |sm|::check_protocol_composition(
+        @empty[..],
+        @capacity[..],
+        @participants[..],
+        @steps[..],
+        @empty[..],
+        @mutable positions[..],
+        @mutable enabled[..],
+        @mutable available[..]
+    );
+    require_true(blocked.cause == |sm|::CAUSE_CAPACITY_EXHAUSTED && blocked.operation_id == 3);
+    // Waiting for 64 first keeps the peer out until both permits are free.
+    steps[5].target_id = 64;
+    steps[7].target_id = 63;
+    let safe: |sm|::SyncFailure = |sm|::check_protocol_composition(
+        @empty[..],
+        @capacity[..],
+        @participants[..],
+        @steps[..],
+        @empty[..],
+        @mutable positions[..],
+        @mutable enabled[..],
+        @mutable available[..]
+    );
+    require_true(safe.cause == |sm|::CAUSE_OK);
+
+    machine step(
+        kind: u64,
+        target: u64,
+        permits: u64,
+        operation: u64
+    ) -> |sm|::ProtocolStepRow {
+        mutable row: |sm|::ProtocolStepRow;
+        row.kind = kind;
+        row.target_id = target;
+        row.permits = permits;
+        row.machine_id = 1;
+        row.operation_id = operation;
+        row
+    }
+}
+
 public machine test_check_lock_order_acyclic_csr()
     satisfies SyncModelTests::run
     crashes? Trap
