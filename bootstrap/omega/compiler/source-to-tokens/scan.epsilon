@@ -1585,13 +1585,31 @@ machine OmegaLexScan::validated_import_extent(
     machine check_identifier(cursor: i32, byte: i32, extent: i32) {
         transition (byte != 'r') && (omega_is_identifier_start(byte) == 1) {
             true -> identifier(cursor, byte, omega_identifier_end(source, cursor + 1), extent)
-            _ -> token(cursor, extent)
+            _ -> separator(cursor, byte, extent)
         }
     }
     machine identifier(cursor: i32, byte: i32, end: i32, extent: i32) {
         transition (byte == 'u') && (self.span_equals(source, cursor, end, "use") == 1) {
             true -> scan(end, end)
             _ -> scan(end, extent)
+        }
+    }
+
+    // These punctuation bytes always form one token on their own. Only
+    // the parser needs its kind. Keep possible prefixes (including . and /
+    // before a number or comment) on the ordinary longest-match path.
+    machine separator(cursor: i32, byte: i32, extent: i32) {
+        transition byte {
+            ',' -> scan(cursor + 1, extent)
+            '(' -> scan(cursor + 1, extent)
+            ')' -> scan(cursor + 1, extent)
+            ';' -> scan(cursor + 1, extent)
+            '{' -> scan(cursor + 1, extent)
+            '}' -> scan(cursor + 1, extent)
+            '[' -> scan(cursor + 1, extent)
+            ']' -> scan(cursor + 1, extent)
+            '@' -> scan(cursor + 1, extent)
+            _ -> token(cursor, extent)
         }
     }
 
