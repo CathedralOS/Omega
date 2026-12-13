@@ -1789,6 +1789,97 @@ machine lower_record_length_contract(
     ));
 }
 
+machine lower_scalar_array_results(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable checker: |cst|::CheckState;
+    let case_wire: @[u8] = "machine bytes(value:u16) -> [u8;2] { [(value & 255u16) as u8, ((value >> 8) & 255u16) as u8] }";
+    require_true((|index|::scan_file(case_wire, ts, prog) && lower_plain(case_wire, prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable checker
+    )));
+    let case_context: @[u8] = "machine pair(x:u8) -> [u8;2] { [x,2] }";
+    require_true((|index|::scan_file(case_context, ts, prog) && lower_plain(case_context, prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable checker
+    )));
+    let case_bool: @[u8] = "machine bits(x:bool) -> [bool;2] { [x,!x] }";
+    require_true((|index|::scan_file(case_bool, ts, prog) && lower_plain(case_bool, prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable checker
+    )));
+    let case_branch: @[u8] = "machine pair(x:u8,f:bool) -> [u8;2] { transition f { true -> [x,2], _ -> [2,x] } }";
+    require_true((|index|::scan_file(case_branch, ts, prog) && lower_plain(case_branch, prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable checker
+    )));
+    let case_suffix: @[u8] = "machine pair() -> [u8;2] { [1u8,2u8] }";
+    require_true((|index|::scan_file(case_suffix, ts, prog) && lower_plain(case_suffix, prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable checker
+    )));
+    let case_local: @[u8] = "machine bytes(value:u16) -> [u8;2] { let b:[u8;2] = [(value & 255u16) as u8, ((value >> 8) & 255u16) as u8]; b }";
+    require_true((|index|::scan_file(case_local, ts, prog) && lower_plain(case_local, prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable checker
+    )));
+    let case_short: @[u8] = "machine pair(x:u8) -> [u8;2] { [x] }";
+    require_true(!(|index|::scan_file(case_short, ts, prog) && lower_plain(case_short, prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable checker
+    )));
+    let case_wide: @[u8] = "machine pair(x:u8) -> [u8;2] { [x,x,x] }";
+    require_true(!(|index|::scan_file(case_wide, ts, prog) && lower_plain(case_wide, prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable checker
+    )));
+    let case_mismatch: @[u8] = "machine pair(x:u8) -> [u8;2] { [x,1u64] }";
+    require_true(!(|index|::scan_file(case_mismatch, ts, prog) && lower_plain(case_mismatch, prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable checker
+    )));
+    let case_bad: @[u8] = "machine pair(x:u8) -> [u8;2] { [x,true] }";
+    require_true(!(|index|::scan_file(case_bad, ts, prog) && lower_plain(case_bad, prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable checker
+    )));
+    let case_missing: @[u8] = "machine pair(x:u8) -> [u8;2] { [x x] }";
+    require_true(!(|index|::scan_file(case_missing, ts, prog) && lower_plain(case_missing, prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable checker
+    )));
+    let case_repLocal: @[u8] = "machine f(){ let a:[u8;3] = [2u8;3]; }";
+    require_true(!(|index|::scan_file(case_repLocal, ts, prog) && lower_plain(case_repLocal, prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable checker
+    )));
+    let case_trailing: @[u8] = "machine pair(x:u8) -> [u8;2] { [x,2u8,] }";
+    require_true(!(|index|::scan_file(case_trailing, ts, prog) && lower_plain(case_trailing, prog, mono, 1, ts, ir) && ir.ok && |chk|::check_machine(
+        prog,
+        ir,
+        @mutable checker
+    )));
+}
+
 machine lower_quoted_constant_array_index(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
