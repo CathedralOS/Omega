@@ -466,15 +466,19 @@ machine chase_trampoline_loop(
     terminates by trampolines.length - hops
 {
     let found: u64 = find_trampoline_edge(trampolines, cur, 0u64);
-    transition (found < trampolines.length && hops < trampolines.length) {
+    transition (found < trampolines.length) {
         false -> cur,
-        true -> {
-            let nxt: u32 = trampolines[found].to_machine;
-            match nxt == start {
-                true -> start,
-                false -> chase_trampoline_loop(trampolines, start, nxt, hops + 1u64)
+        true ->
+            match hops < trampolines.length {
+                false -> start,
+                true -> {
+                    let nxt: u32 = trampolines[found].to_machine;
+                    match nxt == start {
+                        true -> start,
+                        false -> chase_trampoline_loop(trampolines, start, nxt, hops + 1u64)
+                    }
+                }
             }
-        }
     }
 }
 

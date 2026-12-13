@@ -58,6 +58,21 @@ public machine text_section_alignment(
     reaches none
 {
     match arch == |tp|::ARCH_X86_64 {
+        true -> X86_64_FUNCTION_ALIGNMENT,
+        false ->
+            match arch == |tp|::ARCH_AARCH64 {
+                true -> 4u64,
+                false -> 0u64
+            }
+    }
+}
+
+public machine text_instruction_alignment(
+    arch: u8
+) -> u64
+    reaches none
+{
+    match arch == |tp|::ARCH_X86_64 {
         true -> 1u64,
         false ->
             match arch == |tp|::ARCH_AARCH64 {
@@ -189,8 +204,7 @@ public machine append_x86_64_nop_padding(
         terminates by chunk_len - byte_index
     {
         transition byte_index < chunk_len {
-            false -> {
-            },
+            false -> {},
             true -> {
                 buf[chunk_start + byte_index] = x86_64_nop_byte(chunk_len, byte_index);
                 write_nop_chunk(buf, chunk_start, chunk_len, byte_index + 1u64)
@@ -207,8 +221,7 @@ public machine append_x86_64_nop_padding(
         terminates by buf.length - write_offset
     {
         transition write_offset < buf.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let remaining: u64 = buf.length - write_offset;
                 transition remaining >= 9u64 {
@@ -255,7 +268,8 @@ public machine place_function_offsets_dense(
     reaches none
 {
     let align: u64 = text_section_alignment(arch);
-    match align == 0u64 {
+    let insn_align: u64 = text_instruction_alignment(arch);
+    match align == 0u64 || insn_align == 0u64 {
         true -> PlaceOffsetsResult {
                 status: TP_ERR_UNSUPPORTED_ARCH,
                 total_bytes: 0u64,
@@ -270,7 +284,7 @@ public machine place_function_offsets_dense(
                     },
                 true -> {
                     let _z: u64 = clear_offsets(offset_by_machine, 0u64);
-                    place_loop(align, machine_ids, byte_counts, out_offsets, offset_by_machine, 0u64, 0u64)
+                    place_loop(arch, align, insn_align, machine_ids, byte_counts, out_offsets, offset_by_machine, 0u64, 0u64)
                 }
             }
     }
@@ -293,7 +307,9 @@ public machine place_function_offsets_dense(
     }
 
     machine place_loop(
+        arch: u8,
         align: u64,
+        insn_align: u64,
         ids: @[u32],
         lens: @[u64],
         out: @mutable [u64],
@@ -301,7 +317,7 @@ public machine place_function_offsets_dense(
         idx: u64,
         next_off: u64
     ) -> PlaceOffsetsResult
-        requires align > 0u64 && ids.length == lens.length && out.length >= ids.length && idx <= ids.length
+        requires align > 0u64 && insn_align > 0u64 && ids.length == lens.length && out.length >= ids.length && idx <= ids.length
         reaches none
         terminates by ids.length - idx
     {
@@ -328,24 +344,34 @@ public machine place_function_offsets_dense(
                                     section_alignment: align
                                 },
                             false ->
-                                match next_off % align != 0u64 || sz % align != 0u64 {
+                                match next_off % align != 0u64 || sz % insn_align != 0u64 {
                                     true -> PlaceOffsetsResult {
                                             status: TP_ERR_MISALIGNED,
                                             total_bytes: 0u64,
                                             section_alignment: align
                                         },
                                     false -> {
-                                        let sum: |cb|::OptU64 = checked_add_u64(next_off, sz);
-                                        match !sum.some || sum.value == OFFSET_UNSET {
+                                        let padded: PaddedByteCountResult = padded_function_byte_count(arch, sz);
+                                        match padded.status != TP_OK {
                                             true -> PlaceOffsetsResult {
-                                                    status: TP_ERR_OVERFLOW,
+                                                    status: padded.status,
                                                     total_bytes: 0u64,
                                                     section_alignment: align
                                                 },
                                             false -> {
-                                                by_id[mid] = next_off;
-                                                out[idx] = next_off;
-                                                place_loop(align, ids, lens, out, by_id, idx + 1u64, sum.value)
+                                                let sum: |cb|::OptU64 = checked_add_u64(next_off, padded.byte_count);
+                                                match !sum.some || sum.value == OFFSET_UNSET {
+                                                    true -> PlaceOffsetsResult {
+                                                            status: TP_ERR_OVERFLOW,
+                                                            total_bytes: 0u64,
+                                                            section_alignment: align
+                                                        },
+                                                    false -> {
+                                                        by_id[mid] = next_off;
+                                                        out[idx] = next_off;
+                                                        place_loop(arch, align, insn_align, ids, lens, out, by_id, idx + 1u64, sum.value)
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -410,15 +436,19 @@ public machine resolve_trampoline_chain(
         terminates by pairs.length - hops
     {
         let found: u64 = find_next(pairs, cur, 0u64);
-        transition found < pairs.length && hops < pairs.length {
+        transition found < pairs.length {
             false -> cur,
-            true -> {
-                let nxt: u32 = pairs[found].to_machine;
-                match nxt == start {
-                    true -> start,
-                    false -> step(pairs, start, nxt, hops + 1u64)
+            true ->
+                match hops < pairs.length {
+                    false -> start,
+                    true -> {
+                        let nxt: u32 = pairs[found].to_machine;
+                        match nxt == start {
+                            true -> start,
+                            false -> step(pairs, start, nxt, hops + 1u64)
+                        }
+                    }
                 }
-            }
         }
     }
 }
