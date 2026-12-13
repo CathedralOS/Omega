@@ -5,15 +5,22 @@
 // referenced by a demanded declaration. Unreferenced dependency declarations
 // stay in name resolution (so deferral never hides collisions or overloads)
 // while skipping body/layout/signature checks and Alpha emission.
+data OmegaDemandedDeclaration {
+    case Machine(index: i32);
+    case Data(index: i32);
+    case Const(index: i32);
+    case Alias(index: i32);
+}
+
 data OmegaDeclarationDemand {
-    machines: [i32; 4096];
-    selections: [OmegaCallbackSelection; 4096];
+    machines: [i32; 16384];
+    selections: [OmegaCallbackSelection; 16384];
     types: [i32; 4096];
     consts: [i32; 4096];
     aliases: [i32; 4096];
-    // Queue entries encode group * 4096 + index:
-    // 0 = Machine, 1 = Data, 2 = Const, 3 = Alias.
-    queue: [i32; 16384];
+    // Each row enters the queue once, on its first zero-to-one change.
+    // Reserve the sum of all four declaration capacities.
+    queue: [OmegaDemandedDeclaration; 28672];
     head: i32;
     tail: i32;
     expr_stack: [i32; 2048];
@@ -82,52 +89,52 @@ machine OmegaScalarCompiler::unit_has_demanded_machines(@mutable self, unit: i32
 
 machine OmegaScalarCompiler::demand_machine(@mutable self, index: i32) {
     transition (index >= 0) && (index < self.parser.machine_count) &&
-        (self.demand.machines[index] == 0) && (self.demand.tail < 16384) {
+        (self.demand.machines[index] == 0) {
         true -> add()
         _ -> return
     }
     machine add() {
         self.demand.machines[index] = 1;
-        self.demand.queue[self.demand.tail] = index;
+        self.demand.queue[self.demand.tail] = OmegaDemandedDeclaration::Machine(index);
         self.demand.tail = self.demand.tail + 1;
     }
 }
 
 machine OmegaScalarCompiler::demand_data(@mutable self, index: i32) {
     transition (index >= 0) && (index < self.parser.data_count) &&
-        (self.demand.types[index] == 0) && (self.demand.tail < 16384) {
+        (self.demand.types[index] == 0) {
         true -> add()
         _ -> return
     }
     machine add() {
         self.demand.types[index] = 1;
-        self.demand.queue[self.demand.tail] = 4096 + index;
+        self.demand.queue[self.demand.tail] = OmegaDemandedDeclaration::Data(index);
         self.demand.tail = self.demand.tail + 1;
     }
 }
 
 machine OmegaScalarCompiler::demand_const(@mutable self, index: i32) {
     transition (index >= 0) && (index < self.parser.const_count) &&
-        (self.demand.consts[index] == 0) && (self.demand.tail < 16384) {
+        (self.demand.consts[index] == 0) {
         true -> add()
         _ -> return
     }
     machine add() {
         self.demand.consts[index] = 1;
-        self.demand.queue[self.demand.tail] = 8192 + index;
+        self.demand.queue[self.demand.tail] = OmegaDemandedDeclaration::Const(index);
         self.demand.tail = self.demand.tail + 1;
     }
 }
 
 machine OmegaScalarCompiler::demand_alias(@mutable self, index: i32) {
     transition (index >= 0) && (index < self.parser.type_alias_count) &&
-        (self.demand.aliases[index] == 0) && (self.demand.tail < 16384) {
+        (self.demand.aliases[index] == 0) {
         true -> add()
         _ -> return
     }
     machine add() {
         self.demand.aliases[index] = 1;
-        self.demand.queue[self.demand.tail] = 12288 + index;
+        self.demand.queue[self.demand.tail] = OmegaDemandedDeclaration::Alias(index);
         self.demand.tail = self.demand.tail + 1;
     }
 }
@@ -712,15 +719,13 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
             _ -> return 1
         }
     }
-    machine dispatch(item: i32) {
+    machine dispatch(item: OmegaDemandedDeclaration) {
         self.demand.head = self.demand.head + 1;
-        let group: i32 = item / 4096;
-        let index: i32 = item - group * 4096;
-        transition group {
-            0 -> load_machine(index)
-            1 -> load_data(index)
-            2 -> load_const(index)
-            _ -> load_alias(index)
+        transition item {
+            OmegaDemandedDeclaration::Machine{index} -> load_machine(index)
+            OmegaDemandedDeclaration::Data{index} -> load_data(index)
+            OmegaDemandedDeclaration::Const{index} -> load_const(index)
+            OmegaDemandedDeclaration::Alias{index} -> load_alias(index)
         }
     }
     machine load_machine(index: i32) {
