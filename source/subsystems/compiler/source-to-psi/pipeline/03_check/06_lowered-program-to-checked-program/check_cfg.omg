@@ -950,16 +950,18 @@ machine merge_cfg_state(
             mutable ohi: [u64; 32];
             let dq_cnt: u64 = packed & 63;
             let wg_cnt: u64 = (packed >> 8) & 63;
-            let n1: u64 = match c1 > 0 {
-                true -> keep_from_s1(bcg, c1, c2, 0, 0, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs),
+            // Give facts established by this join room before carrying older
+            // guards forward. Otherwise 32 unrelated tests can hide this result.
+            let n1: u64 = match dq_cnt > 0 && wg_cnt > 0 {
+                true -> derive_witnesses(bp, packed, 0, 0, diff_q, wit_g, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs),
                 _ -> 0
             };
-            let n2: u64 = match c2 > 0 {
-                true -> keep_from_s2(bp, max_p, c2, 0, n1, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs),
+            let n2: u64 = match c1 > 0 {
+                true -> keep_from_s1(bcg, c1, c2, 0, n1, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs),
                 _ -> n1
             };
-            let n3: u64 = match dq_cnt > 0 && wg_cnt > 0 {
-                true -> derive_witnesses(bp, packed, 0, n2, diff_q, wit_g, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs),
+            let n3: u64 = match c2 > 0 {
+                true -> keep_from_s2(bp, max_p, c2, 0, n2, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs),
                 _ -> n2
             };
             cs.cfg.cg_cnt[slot] = n3 as u8;
