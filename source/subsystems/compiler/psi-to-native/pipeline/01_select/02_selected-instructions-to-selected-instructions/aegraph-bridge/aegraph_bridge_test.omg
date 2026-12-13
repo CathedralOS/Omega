@@ -6,10 +6,12 @@ use pressure_and_accept.omg as pa;
 use visibility.omg as vis;
 use placement.omg as pl;
 use flow_dominance.omg as fd;
+use shift_catalog_and_call_literal.omg as sc;
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
     flow_ws: |fd|::FlowWorkspace;
+    shift_ws: |sc|::ShiftWorkspace;
     insts: [|rp|::BridgeInst; 16];
     live_after: [u64; 16];
     known_consts: [u64; 16];
@@ -1367,4 +1369,364 @@ machine test_flow_dominates_and_branch_bounds(
         @bufs.flow_ws
     );
     require_true(!u_contra.valid);
+}
+
+machine test_shift_catalog_and_dominating_call_literal(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. Unmasked shift catalog (`shifts.rs::tests`):
+    //    class 0: input~0 (reg 0), class 1: input~0 (reg 1),
+    //    class 2: ShlImm(_, 8)~1@7(child=1) + MulImm(_, 256)~3@7(child=1)
+    let u_actions: [|sc|::ShiftGraphAction; 4] = [
+        |sc|::ShiftGraphAction {
+            action_kind: |sc|::SHIFT_ACTION_INPUT,
+            param_value: 0u64,
+            cost_tag: 0u8,
+            has_bytes: true,
+            encoded_bytes: 0u32,
+            child_count: 0u8,
+            child0: 0u64,
+            child1: 0u64
+        },
+        |sc|::ShiftGraphAction {
+            action_kind: |sc|::SHIFT_ACTION_INPUT,
+            param_value: 0u64,
+            cost_tag: 0u8,
+            has_bytes: true,
+            encoded_bytes: 0u32,
+            child_count: 0u8,
+            child0: 0u64,
+            child1: 0u64
+        },
+        |sc|::ShiftGraphAction {
+            action_kind: |sc|::SHIFT_ACTION_MUL_IMM,
+            param_value: 256u64,
+            cost_tag: 3u8,
+            has_bytes: true,
+            encoded_bytes: 7u32,
+            child_count: 1u8,
+            child0: 1u64,
+            child1: 0u64
+        },
+        |sc|::ShiftGraphAction {
+            action_kind: |sc|::SHIFT_ACTION_SHL_IMM,
+            param_value: 8u64,
+            cost_tag: 1u8,
+            has_bytes: true,
+            encoded_bytes: 7u32,
+            child_count: 1u8,
+            child0: 1u64,
+            child1: 0u64
+        }
+    ];
+    let u_classes: [|sc|::ShiftGraphClassSpan; 3] = [
+        |sc|::ShiftGraphClassSpan { actions_start: 0u32, actions_len: 1u32 },
+        |sc|::ShiftGraphClassSpan { actions_start: 1u32, actions_len: 1u32 },
+        |sc|::ShiftGraphClassSpan { actions_start: 2u32, actions_len: 2u32 }
+    ];
+    let u_roots: [u64; 1] = [2u64];
+    let u_leaves: [u64; 2] = [0u64, 1u64];
+    require_true(|sc|::shift_check_pair(3u64, @u_classes[..], @u_actions[..], @u_roots[..], @u_leaves[..], 1u64, 8u32, @mutable bufs.shift_ws) == |sc|::SHIFT_VERDICT_VALID);
+    // Unreachable shift class (roots = [0]) -> INVALID.
+    let u_unreach_roots: [u64; 1] = [0u64];
+    require_true(|sc|::shift_check_pair(3u64, @u_classes[..], @u_actions[..], @u_unreach_roots[..], @u_leaves[..], 1u64, 8u32, @mutable bufs.shift_ws) == |sc|::SHIFT_VERDICT_INVALID);
+    // Missing MulImm partner (only ShlImm in class 2) -> INVALID.
+    let u_missing_mul: [|sc|::ShiftGraphClassSpan; 3] = [
+        |sc|::ShiftGraphClassSpan { actions_start: 0u32, actions_len: 1u32 },
+        |sc|::ShiftGraphClassSpan { actions_start: 1u32, actions_len: 1u32 },
+        |sc|::ShiftGraphClassSpan { actions_start: 3u32, actions_len: 1u32 }
+    ];
+    require_true(|sc|::shift_check_pair(3u64, @u_missing_mul[..], @u_actions[..], @u_roots[..], @u_leaves[..], 1u64, 8u32, @mutable bufs.shift_ws) == |sc|::SHIFT_VERDICT_INVALID);
+
+    // Boundary check: shift=1 (shift_bytes=6, factor=2, product_bytes=4).
+    let b_actions: [|sc|::ShiftGraphAction; 3] = [
+        |sc|::ShiftGraphAction {
+            action_kind: |sc|::SHIFT_ACTION_INPUT,
+            param_value: 0u64,
+            cost_tag: 0u8,
+            has_bytes: true,
+            encoded_bytes: 0u32,
+            child_count: 0u8,
+            child0: 0u64,
+            child1: 0u64
+        },
+        |sc|::ShiftGraphAction {
+            action_kind: |sc|::SHIFT_ACTION_SHL_IMM,
+            param_value: 1u64,
+            cost_tag: 1u8,
+            has_bytes: true,
+            encoded_bytes: 6u32,
+            child_count: 1u8,
+            child0: 0u64,
+            child1: 0u64
+        },
+        |sc|::ShiftGraphAction {
+            action_kind: |sc|::SHIFT_ACTION_MUL_IMM,
+            param_value: 2u64,
+            cost_tag: 3u8,
+            has_bytes: true,
+            encoded_bytes: 4u32,
+            child_count: 1u8,
+            child0: 0u64,
+            child1: 0u64
+        }
+    ];
+    let b_classes: [|sc|::ShiftGraphClassSpan; 2] = [
+        |sc|::ShiftGraphClassSpan { actions_start: 0u32, actions_len: 1u32 },
+        |sc|::ShiftGraphClassSpan { actions_start: 1u32, actions_len: 2u32 }
+    ];
+    let b_roots: [u64; 1] = [1u64];
+    let b_leaves: [u64; 1] = [81u64];
+    require_true(|sc|::shift_check_pair(2u64, @b_classes[..], @b_actions[..], @b_roots[..], @b_leaves[..], 81u64, 1u32, @mutable bufs.shift_ws) == |sc|::SHIFT_VERDICT_VALID);
+    require_true(|sc|::shift_check_pair(2u64, @b_classes[..], @b_actions[..], @b_roots[..], @b_leaves[..], 82u64, 1u32, @mutable bufs.shift_ws) == |sc|::SHIFT_VERDICT_SKIP);
+
+    // 2. Masked left shift (`#15760`):
+    //    rows: [BitwiseAndI64Mask{width:5} r0->r1, ShiftLeftI64Immediate{shift:16} r1->r2]
+    //    graph: class 0 = MulImm(_,65536)~3@7(1) + ShlImm(_,16)~1@7(1), class 1 = AndMask(_,5)~1@5(2), class 2 = input~0
+    let m_regs: [|sc|::ShiftRegisterInfo; 3] = [
+        |sc|::ShiftRegisterInfo {
+            is_integer: true,
+            reg_class: 0u16,
+            definition_count: 1u32,
+            use_count: 1u32,
+            has_literal: false,
+            literal_value: 0u64,
+            has_producer: false,
+            producer_row: 0u64
+        },
+        |sc|::ShiftRegisterInfo {
+            is_integer: true,
+            reg_class: 0u16,
+            definition_count: 1u32,
+            use_count: 1u32,
+            has_literal: false,
+            literal_value: 0u64,
+            has_producer: true,
+            producer_row: 0u64
+        },
+        |sc|::ShiftRegisterInfo {
+            is_integer: true,
+            reg_class: 0u16,
+            definition_count: 1u32,
+            use_count: 1u32,
+            has_literal: false,
+            literal_value: 0u64,
+            has_producer: true,
+            producer_row: 1u64
+        }
+    ];
+    let m_rows: [|sc|::ShiftRegionRow; 2] = [
+        |sc|::ShiftRegionRow {
+            row_kind: |sc|::SHIFT_ROW_AND_MASK,
+            read_count: 1u8,
+            read0: 0u64,
+            write_count: 1u8,
+            write0: 1u64,
+            shift_or_width: 5u32,
+            has_op_ref: false
+        },
+        |sc|::ShiftRegionRow {
+            row_kind: |sc|::SHIFT_ROW_SHL_IMM,
+            read_count: 1u8,
+            read0: 1u64,
+            write_count: 1u8,
+            write0: 2u64,
+            shift_or_width: 16u32,
+            has_op_ref: false
+        }
+    ];
+    let msrc: |sc|::MaskedSourceResult = |sc|::shift_resolve_masked_source(@m_regs[..], @m_rows[..]);
+    require_true(msrc.found && msrc.source_reg == 0u64 && msrc.mask_width == 5u32);
+
+    let m_actions: [|sc|::ShiftGraphAction; 4] = [
+        |sc|::ShiftGraphAction {
+            action_kind: |sc|::SHIFT_ACTION_MUL_IMM,
+            param_value: 65536u64,
+            cost_tag: 3u8,
+            has_bytes: true,
+            encoded_bytes: 7u32,
+            child_count: 1u8,
+            child0: 1u64,
+            child1: 0u64
+        },
+        |sc|::ShiftGraphAction {
+            action_kind: |sc|::SHIFT_ACTION_SHL_IMM,
+            param_value: 16u64,
+            cost_tag: 1u8,
+            has_bytes: true,
+            encoded_bytes: 7u32,
+            child_count: 1u8,
+            child0: 1u64,
+            child1: 0u64
+        },
+        |sc|::ShiftGraphAction {
+            action_kind: |sc|::SHIFT_ACTION_AND_MASK,
+            param_value: 5u64,
+            cost_tag: 1u8,
+            has_bytes: true,
+            encoded_bytes: 5u32,
+            child_count: 1u8,
+            child0: 2u64,
+            child1: 0u64
+        },
+        |sc|::ShiftGraphAction {
+            action_kind: |sc|::SHIFT_ACTION_INPUT,
+            param_value: 0u64,
+            cost_tag: 0u8,
+            has_bytes: true,
+            encoded_bytes: 0u32,
+            child_count: 0u8,
+            child0: 0u64,
+            child1: 0u64
+        }
+    ];
+    let m_classes: [|sc|::ShiftGraphClassSpan; 3] = [
+        |sc|::ShiftGraphClassSpan { actions_start: 0u32, actions_len: 2u32 },
+        |sc|::ShiftGraphClassSpan { actions_start: 2u32, actions_len: 1u32 },
+        |sc|::ShiftGraphClassSpan { actions_start: 3u32, actions_len: 1u32 }
+    ];
+    let m_roots: [u64; 1] = [0u64];
+    let m_leaves: [u64; 1] = [0u64];
+    require_true(|sc|::shift_check_masked_pair(3u64, @m_classes[..], @m_actions[..], @m_roots[..], @m_leaves[..], 0u64, 5u32, 16u32, @mutable bufs.shift_ws) == |sc|::SHIFT_VERDICT_VALID);
+    // Forged mask width (6 != 5) -> INVALID.
+    require_true(|sc|::shift_check_masked_pair(3u64, @m_classes[..], @m_actions[..], @m_roots[..], @m_leaves[..], 0u64, 6u32, 16u32, @mutable bufs.shift_ws) == |sc|::SHIFT_VERDICT_INVALID);
+    // Root == mask class -> INVALID.
+    let m_bad_root: [u64; 1] = [1u64];
+    require_true(|sc|::shift_check_masked_pair(3u64, @m_classes[..], @m_actions[..], @m_bad_root[..], @m_leaves[..], 0u64, 5u32, 16u32, @mutable bufs.shift_ws) == |sc|::SHIFT_VERDICT_INVALID);
+
+    // 3. Cross-block dominating call literal resolution (`bindings.rs::call_literal`, `#15766`):
+    //    CFG: block 0 (rows 0..2: lit 42 -> r0, term) -> block 1 (rows 2..4: copy r0->r1, call at row 3)
+    //    Also test bypass CFG where block 0 -> {1, 2}, block 1 -> 2: writer in block 1 does NOT dominate block 2!
+    let c_blocks: [|fd|::FlowBlockSpec; 3] = [
+        mk_flow_block(1u8, 1u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(1u8, 2u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(0u8, 0u64, 0u64, false, 0u64, 0u16, 0u32, false, false)
+    ];
+    let c_starts: [u64; 4] = [0u64, 2u64, 4u64, 6u64];
+    let c_regs: [|sc|::ShiftRegisterInfo; 2] = [
+        |sc|::ShiftRegisterInfo {
+            is_integer: true,
+            reg_class: 0u16,
+            definition_count: 1u32,
+            use_count: 1u32,
+            has_literal: true,
+            literal_value: 42u64,
+            has_producer: true,
+            producer_row: 0u64
+        },
+        |sc|::ShiftRegisterInfo {
+            is_integer: true,
+            reg_class: 0u16,
+            definition_count: 1u32,
+            use_count: 1u32,
+            has_literal: false,
+            literal_value: 0u64,
+            has_producer: true,
+            producer_row: 2u64
+        }
+    ];
+    let c_rows: [|sc|::ShiftRegionRow; 6] = [
+        |sc|::ShiftRegionRow {
+            row_kind: |sc|::SHIFT_ROW_MATERIALIZE_LITERAL,
+            read_count: 0u8,
+            read0: 0u64,
+            write_count: 1u8,
+            write0: 0u64,
+            shift_or_width: 0u32,
+            has_op_ref: false
+        },
+        |sc|::ShiftRegionRow {
+            row_kind: |sc|::SHIFT_ROW_OTHER,
+            read_count: 0u8,
+            read0: 0u64,
+            write_count: 0u8,
+            write0: 0u64,
+            shift_or_width: 0u32,
+            has_op_ref: false
+        },
+        |sc|::ShiftRegionRow {
+            row_kind: |sc|::SHIFT_ROW_COPY_I64,
+            read_count: 1u8,
+            read0: 0u64,
+            write_count: 1u8,
+            write0: 1u64,
+            shift_or_width: 0u32,
+            has_op_ref: false
+        },
+        |sc|::ShiftRegionRow {
+            row_kind: |sc|::SHIFT_ROW_OTHER,
+            read_count: 1u8,
+            read0: 1u64,
+            write_count: 0u8,
+            write0: 0u64,
+            shift_or_width: 0u32,
+            has_op_ref: false
+        },
+        |sc|::ShiftRegionRow {
+            row_kind: |sc|::SHIFT_ROW_OTHER,
+            read_count: 1u8,
+            read0: 1u64,
+            write_count: 0u8,
+            write0: 0u64,
+            shift_or_width: 0u32,
+            has_op_ref: false
+        },
+        |sc|::ShiftRegionRow {
+            row_kind: |sc|::SHIFT_ROW_OTHER,
+            read_count: 0u8,
+            read0: 0u64,
+            write_count: 0u8,
+            write0: 0u64,
+            shift_or_width: 0u32,
+            has_op_ref: false
+        }
+    ];
+    let cl_dom: |sc|::CallLiteralResult = |sc|::call_resolve_dominating_literal(
+        0u64,
+        3u64,
+        @c_blocks[..],
+        @c_starts[..],
+        @c_regs[..],
+        @c_rows[..],
+        4u64,
+        1u64,
+        @mutable bufs.flow_ws
+    );
+    require_true(cl_dom.found && cl_dom.literal_value == 42u64 && cl_dom.crossed_block);
+
+    // Same-block earlier literal (call at row 1 in block 0 reads r0 defined at row 0) -> crossed_block == false.
+    let cl_same: |sc|::CallLiteralResult = |sc|::call_resolve_dominating_literal(
+        0u64,
+        3u64,
+        @c_blocks[..],
+        @c_starts[..],
+        @c_regs[..],
+        @c_rows[..],
+        1u64,
+        0u64,
+        @mutable bufs.flow_ws
+    );
+    require_true(cl_same.found && cl_same.literal_value == 42u64 && !cl_same.crossed_block);
+
+    // Bypass CFG (0 -> {1, 2}, 1 -> 2): r1 written in block 1 does NOT dominate call at row 4 in block 2 -> found == false!
+    let c_bypass: [|fd|::FlowBlockSpec; 3] = [
+        mk_flow_block(2u8, 1u64, 2u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(1u8, 2u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
+        mk_flow_block(0u8, 0u64, 0u64, false, 0u64, 0u16, 0u32, false, false)
+    ];
+    let cl_bypass: |sc|::CallLiteralResult = |sc|::call_resolve_dominating_literal(
+        0u64,
+        3u64,
+        @c_bypass[..],
+        @c_starts[..],
+        @c_regs[..],
+        @c_rows[..],
+        4u64,
+        1u64,
+        @mutable bufs.flow_ws
+    );
+    require_true(!cl_bypass.found);
 }
