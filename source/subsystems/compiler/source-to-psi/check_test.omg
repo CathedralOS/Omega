@@ -8122,6 +8122,31 @@ machine check_ranked_field_bounds(
     require_true(!compile_and_check_mono(unchanged_rank, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
 }
 
+machine check_wide_field_join_calls(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // Entry bound on a wide @mutable record survives read-only calls inside match joins.
+    let join_readonly_calls: @[u8] = "data Row { cells: [u8; 64]; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; count:u64; other:u64; } machine hash_bytes(src: @[u8], n: u64) -> u64 { transition n < src.length { true -> src[n] as u64, _ -> 0 } } machine f(src: @[u8], p: @mutable Row, flag: bool) -> u64 requires p.count < 64 { let a: u64 = match flag { true -> hash_bytes(src, 0), _ -> 0 }; let b: u64 = match a > 0 { true -> hash_bytes(src, 1), _ -> 0 }; p.count + 1 }";
+    require_true(compile_and_check_mono(join_readonly_calls, ts, prog, mono, ir, cs));
+    // Negative twins: a mutating call, field borrow mutation, or write inside a branch must still invalidate the bound.
+    let join_mut_call: @[u8] = "data Row { cells: [u8; 64]; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; count:u64; other:u64; } machine change(p: @mutable Row) { p.count = p.other; } machine f(p: @mutable Row, flag: bool) -> u64 requires p.count < 64 { match flag { true -> { change(p); }, _ -> {} }; p.count + 1 }";
+    require_true(!compile_and_check_mono(join_mut_call, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    let join_mut_field_loan: @[u8] = "data Row { cells: [u8; 64]; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; count:u64; other:u64; } machine bump(x: @mutable u64, v: u64) { $x = v; } machine f(p: @mutable Row, flag: bool) -> u64 requires p.count < 64 { match flag { true -> { bump(@mutable p.count, p.other); }, _ -> {} }; p.count + 1 }";
+    require_true(!compile_and_check_mono(join_mut_field_loan, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    let join_branch_write: @[u8] = "data Row { cells: [u8; 64]; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; count:u64; other:u64; } machine f(p: @mutable Row, flag: bool) -> u64 requires p.count < 64 { match flag { true -> { p.count = p.other; }, _ -> {} }; p.count + 1 }";
+    require_true(!compile_and_check_mono(join_branch_write, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    let join_cond_zero_write: @[u8] = "data Row { cells: [u8; 64]; f0: u64; f1: u64; f2: u64; f3: u64; f4: u64; f5: u64; f6: u64; f7: u64; f8: u64; f9: u64; f10: u64; f11: u64; f12: u64; f13: u64; count:u64; other:u64; } machine f(p: @mutable Row, flag: bool) -> u64 { match flag { true -> { p.count = 0; }, _ -> {} }; p.count + 1 }";
+    require_true(!compile_and_check_mono(join_cond_zero_write, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+}
+
 machine check_wide_field_preconditions(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
