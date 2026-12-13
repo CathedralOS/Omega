@@ -1,0 +1,2 @@
+use {helper}/sizes.omg;
+machine main() -> u8 { |sizes|::Size::VBLUE }

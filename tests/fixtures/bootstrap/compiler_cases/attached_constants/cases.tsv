@@ -16,3 +16,7 @@ duplicate-member	refuse	1
 private-member	refuse	2
 scoped-cycle	refuse	1
 untyped-member	refuse	1
+indexed-siblings	exit	42
+indexed-reverse	exit	7
+indexed-private	refuse	2
+indexed-duplicate	refuse	1
