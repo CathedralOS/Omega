@@ -42,7 +42,7 @@ impl OpeningScope<'_> {
             let Some(field) = program.package_projection(argument) else {
                 return Ok(None);
             };
-            if !self.facts.openings.contains(&field.opening)
+            if !self.facts.contains_opening(field.opening)
                 || borrowed.is_some_and(|old| old != field.opening)
                 || !reborrows_witness(program, field, parameter.type_reference)
             {

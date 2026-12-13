@@ -117,16 +117,84 @@ impl DomainUse<'_> {
     }
 }
 
+const QUALIFICATION_INLINE_THRESHOLD: usize = 16;
+
+fn qualification_symbol_hash(symbol: SymbolHandle) -> usize {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(symbol) as usize
+}
+
 /// Applications that the surrounding entries could supply. Selection removes
 /// a candidate only when its declared carrier requires an absent application.
 /// Formation and evidence for the selected application are checked downstream.
 #[derive(Default)]
 pub(crate) struct CarrierQualifications {
     domains: Vec<Application>,
+    domain_slots: Vec<Option<usize>>,
     policies: Vec<ArithmeticDomain>,
 }
 
 impl CarrierQualifications {
+    fn place_domain_slot(slots: &mut [Option<usize>], symbol: SymbolHandle, entry_index: usize) {
+        let mask = slots.len() - 1;
+        let mut slot_position = qualification_symbol_hash(symbol) & mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+
+    fn rebuild_domain_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity];
+        for (entry_index, (symbol, _)) in self.domains.iter().enumerate() {
+            Self::place_domain_slot(&mut slots, *symbol, entry_index);
+        }
+        self.domain_slots = slots;
+    }
+
+    fn push_domain(&mut self, symbol: SymbolHandle, indices: Vec<TypeReferenceHandle>) {
+        let entry_index = self.domains.len();
+        self.domains.push((symbol, indices));
+        let domain_count = self.domains.len();
+        if domain_count <= QUALIFICATION_INLINE_THRESHOLD {
+            return;
+        }
+        if self.domain_slots.is_empty() {
+            let capacity = domain_count
+                .saturating_mul(2)
+                .max(QUALIFICATION_INLINE_THRESHOLD * 2)
+                .next_power_of_two();
+            self.rebuild_domain_slots(capacity);
+        } else if domain_count.saturating_mul(4) >= self.domain_slots.len().saturating_mul(3) {
+            let capacity = self.domain_slots.len().saturating_mul(2);
+            self.rebuild_domain_slots(capacity);
+        } else {
+            Self::place_domain_slot(&mut self.domain_slots, symbol, entry_index);
+        }
+    }
+
+    fn any_domain_for_symbol(
+        &self,
+        symbol: SymbolHandle,
+        mut predicate: impl FnMut(&[TypeReferenceHandle]) -> bool,
+    ) -> bool {
+        if self.domain_slots.is_empty() {
+            return self
+                .domains
+                .iter()
+                .any(|(supplied, indices)| *supplied == symbol && predicate(indices));
+        }
+        let mask = self.domain_slots.len() - 1;
+        let mut slot_position = qualification_symbol_hash(symbol) & mask;
+        while let Some(entry_index) = self.domain_slots[slot_position] {
+            let (supplied, indices) = &self.domains[entry_index];
+            if *supplied == symbol && predicate(indices) {
+                return true;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        false
+    }
     pub(crate) fn for_type(
         source: &SymbolResolvedTrees,
         program: &mut TypedTrees,
@@ -183,10 +251,10 @@ impl CarrierQualifications {
                 let mut indices = indices.into_owned();
                 while let Some(declaration) = program.domain_definition(symbol) {
                     let Some(parent) = refinement_parent(program, declaration) else {
-                        self.domains.push((symbol, indices));
+                        self.push_domain(symbol, indices);
                         break;
                     };
-                    self.domains.push((symbol, indices.clone()));
+                    self.push_domain(symbol, indices.clone());
                     let parent_symbol = parent.domain_symbol;
                     let mut arguments = program
                         .type_reference_table
@@ -290,7 +358,7 @@ impl CarrierQualifications {
         arguments: &[TypeReferenceHandle],
         substitutions: &[(SymbolHandle, IndexIdentityArgument<'_>)],
     ) -> bool {
-        if !self.domains.iter().any(|(supplied, _)| *supplied == symbol) {
+        if !self.any_domain_for_symbol(symbol, |_| true) {
             return false;
         }
         let Some(declaration) = program.domain_definition(symbol) else {
@@ -299,10 +367,7 @@ impl CarrierQualifications {
         let parameters = index_parameters(program, declaration);
         if parameters.is_empty()
             && arguments.is_empty()
-            && self
-                .domains
-                .iter()
-                .any(|(supplied, indices)| *supplied == symbol && indices.is_empty())
+            && self.any_domain_for_symbol(symbol, <[TypeReferenceHandle]>::is_empty)
         {
             return true;
         }
@@ -313,10 +378,7 @@ impl CarrierQualifications {
             arguments,
             substitutions,
         );
-        self.domains.iter().any(|(supplied, indices)| {
-            if *supplied != symbol {
-                return false;
-            }
+        self.any_domain_for_symbol(symbol, |indices| {
             let supplied = indexed_domain_instance_name_with_substitutions(
                 program,
                 declaration,
@@ -362,4 +424,27 @@ pub(crate) fn substitute_indices(
         *argument = applied;
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn carrier_qualifications_indexes_multiple_entries_per_symbol_past_inline_threshold() {
+        let mut qual = CarrierQualifications::default();
+        for ordinal in 0..40u32 {
+            let symbol = SymbolHandle::from_parts(ordinal / 2, 1);
+            let arg = TypeReferenceHandle::from_parts(ordinal, 1);
+            qual.push_domain(symbol, vec![arg]);
+        }
+        assert!(!qual.domain_slots.is_empty());
+        for ordinal in 0..40u32 {
+            let symbol = SymbolHandle::from_parts(ordinal / 2, 1);
+            let expected = TypeReferenceHandle::from_parts(ordinal, 1);
+            assert!(qual.any_domain_for_symbol(symbol, |indices| indices == [expected]));
+        }
+        let absent = SymbolHandle::from_parts(99, 1);
+        assert!(!qual.any_domain_for_symbol(absent, |_| true));
+    }
 }
