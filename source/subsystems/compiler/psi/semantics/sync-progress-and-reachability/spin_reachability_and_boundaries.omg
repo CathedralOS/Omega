@@ -386,7 +386,7 @@ machine index_calls(
     callees: @mutable [u64]
 ) -> bool
     requires index <= edges.length
-    requires handles.length == 64u64 && callers.length == 64u64 && callees.length == 64u64
+    requires handles.length == 64u64 && (callers.length == 0u64 || callers.length == 64u64) && callees.length == 64u64
     terminates by edges.length - index
 {
     match index == edges.length {
@@ -401,7 +401,12 @@ machine index_calls(
                     match caller < 64u64 && callee < 64u64 {
                         false -> false,
                         true -> {
-                            callers[callee] = callers[callee] | (1u64 << caller);
+                            match callee < callers.length {
+                                true -> {
+                                    callers[callee] = callers[callee] | (1u64 << caller);
+                                },
+                                false -> {}
+                            };
                             callees[caller] = callees[caller] | (1u64 << callee);
                             index_calls(edges, index + 1u64, machine_count, handles, callers, callees)
                         }
@@ -498,31 +503,6 @@ public machine may_any_machine_spin(
     machines: @[MachineNode],
     edges: @[CallEdge]
 ) -> bool {
-    spin_reachability(machines, edges, 0u64)
-}
-
-public machine may_observe_from(
-    machines: @[MachineNode],
-    edges: @[CallEdge],
-    start_slot: u64
-) -> bool {
-    match {
-        start_slot >= machines.length -> false,
-        machines[start_slot].direct_atomic || machines[start_slot].has_callback || machines[start_slot].calls_non_local_atomic_boundary -> true,
-        edges.length == 0u64 -> false,
-        _ -> spin_reachability(machines, edges, start_slot + 1u64)
-    }
-}
-
-// A nonzero entry handle asks only whether that machine reaches an
-// observer. The whole-module query also checks loops and recursion.
-machine spin_reachability(
-    machines: @[MachineNode],
-    edges: @[CallEdge],
-    entry_handle: u64
-) -> bool
-    requires entry_handle <= machines.length
-{
     mutable handles: [u64; 64];
     mutable callers: [u64; 64];
     mutable callees: [u64; 64];
@@ -530,16 +510,6 @@ machine spin_reachability(
     mutable initial: SpinFacts;
     let facts: SpinFacts = scan_machines(machines, @handles[..], 0u64, initial);
     match {
-        entry_handle != 0u64 -> {
-            match {
-                !facts.has_atomic && !facts.has_callback -> false,
-                !complete -> true,
-                _ -> {
-                    let entry: u64 = graph_bit(@handles[..], machines.length, entry_handle - 1u64);
-                    (reachable_slots(@callees[..], entry, entry, 64u64) & facts.observers) != 0u64
-                }
-            }
-        },
         !facts.has_atomic -> false,
         facts.direct_spin || facts.has_callback || !complete -> true,
         edges.length == 0u64 -> false,
@@ -549,6 +519,188 @@ machine spin_reachability(
                 (observers & facts.backedges) != 0u64 -> true,
                 facts.unproved_loops != 0u64 && (reachable_slots(@callees[..], observers, observers, 64u64) & facts.unproved_loops) != 0u64 -> true,
                 _ -> observer_cycle(@callers[..], @callees[..], observers)
+            }
+        }
+    }
+}
+
+machine observes_directly(
+    node: MachineNode
+) -> bool {
+    node.direct_atomic || node.has_callback || node.calls_non_local_atomic_boundary
+}
+
+public machine may_observe_from(
+    machines: @[MachineNode],
+    edges: @[CallEdge],
+    start_slot: u64
+) -> bool {
+    match {
+        start_slot >= machines.length -> false,
+        observes_directly(machines[start_slot]) -> true,
+        edges.length == 0u64 -> false,
+        _ -> {
+            mutable handles: [u64; 64];
+            mutable callees: [u64; 64];
+            mutable no_callers: [u64; 0] = [];
+            match index_calls(edges, 0u64, machines.length, @mutable handles[..], @mutable no_callers[..], @mutable callees[..]) {
+                false -> observe_by_pages(machines, edges, start_slot),
+                true -> {
+                    let entry: u64 = graph_bit(@handles[..], machines.length, start_slot);
+                    let reached: u64 = reachable_slots(@callees[..], entry, entry, 64u64);
+                    reached_observer(machines, @handles[..], reached)
+                }
+            }
+        }
+    }
+}
+
+machine reached_observer(
+    machines: @[MachineNode],
+    handles: @[u64],
+    reached: u64
+) -> bool
+    requires handles.length == 64u64
+    terminates by reached
+{
+    match reached == 0u64 {
+        true -> false,
+        false -> {
+            let position: u64 = |integer|::trailing_zeros_u64(reached) % 64u64;
+            let slot: u64 = match {
+                machines.length <= 64u64 -> position,
+                handles[position] == 0u64 -> machines.length,
+                _ -> handles[position] - 1u64
+            };
+            match {
+                slot >= machines.length -> true,
+                observes_directly(machines[slot]) -> true,
+                _ -> reached_observer(machines, handles, reached & (reached - 1u64))
+            }
+        }
+    }
+}
+
+// When the complete call graph does not fit, reserve one word for each
+// reachable group of 64 slots. Disconnected edges never allocate a word.
+machine observe_by_pages(
+    machines: @[MachineNode],
+    edges: @[CallEdge],
+    start_slot: u64
+) -> bool
+    requires start_slot < machines.length
+{
+    mutable pages: [u64; 64];
+    mutable seen: [u64; 64];
+    let first: u64 = page_position(@pages[..], machines.length, start_slot);
+    match first < 64u64 {
+        false -> true,
+        true -> {
+            pages[first] = start_slot / 64u64 + 1u64;
+            seen[first] = 1u64 << (start_slot % 64u64);
+            propagate_calls(machines, edges, @mutable pages[..], @mutable seen[..], machines.length)
+        }
+    }
+}
+
+// On sparse inputs graph_position returns the existing page, the first
+// unused word (whose bits are zero), or pages.length on exhaustion.
+machine page_position(
+    pages: @[u64],
+    machine_count: u64,
+    slot: u64
+) -> u64 {
+    let page: u64 = slot / 64u64;
+    match machine_count <= 4096u64 {
+        true -> page,
+        false -> graph_position(pages, page + 1u64, 0u64)
+    }
+}
+
+data ObservationPass [copy] {
+    observed: bool;
+    changed: bool;
+}
+
+machine propagate_calls(
+    machines: @[MachineNode],
+    edges: @[CallEdge],
+    pages: @mutable [u64],
+    seen: @mutable [u64],
+    remaining: u64
+) -> bool
+    requires pages.length == 64u64 && seen.length == 64u64
+    terminates by remaining
+{
+    let pass: ObservationPass = follow_edges(machines, edges, 0u64, pages, seen, false);
+    match {
+        pass.observed -> true,
+        !pass.changed -> false,
+        remaining == 0u64 -> true,
+        _ -> propagate_calls(machines, edges, pages, seen, remaining - 1u64)
+    }
+}
+
+machine follow_edges(
+    machines: @[MachineNode],
+    edges: @[CallEdge],
+    index: u64,
+    pages: @mutable [u64],
+    seen: @mutable [u64],
+    changed: bool
+) -> ObservationPass
+    requires pages.length == 64u64 && seen.length == 64u64
+    requires index <= edges.length
+    terminates by edges.length - index
+{
+    match index == edges.length {
+        true -> ObservationPass { observed: false, changed: changed },
+        false -> {
+            let caller: u64 = edges[index].caller_slot;
+            let callee: u64 = edges[index].callee_slot;
+            let source: u64 = page_position(@pages[..], machines.length, caller);
+            match {
+                source >= 64u64 || (seen[source] & (1u64 << (caller % 64u64))) == 0u64 -> follow_edges(machines, edges, index + 1u64, pages, seen, changed),
+                callee >= machines.length || observes_directly(machines[callee]) -> ObservationPass { observed: true, changed: changed },
+                _ -> {
+                    let destination: u64 = page_position(@pages[..], machines.length, callee);
+                    let bit: u64 = 1u64 << (callee % 64u64);
+                    match {
+                        destination >= 64u64 -> ObservationPass {
+                                observed: any_observing_callee(machines, edges, 0u64),
+                                changed: false
+                            },
+                        (seen[destination] & bit) != 0u64 -> follow_edges(machines, edges, index + 1u64, pages, seen, changed),
+                        _ -> {
+                            pages[destination] = callee / 64u64 + 1u64;
+                            seen[destination] = seen[destination] | bit;
+                            follow_edges(machines, edges, index + 1u64, pages, seen, true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Even if the reachable pages overflow, a non-observing entry can
+// only reach an observer through an edge that names one.
+machine any_observing_callee(
+    machines: @[MachineNode],
+    edges: @[CallEdge],
+    index: u64
+) -> bool
+    requires index <= edges.length
+    terminates by edges.length - index
+{
+    match index == edges.length {
+        true -> false,
+        false -> {
+            let callee: u64 = edges[index].callee_slot;
+            match {
+                callee >= machines.length -> true,
+                observes_directly(machines[callee]) -> true,
+                _ -> any_observing_callee(machines, edges, index + 1u64)
             }
         }
     }

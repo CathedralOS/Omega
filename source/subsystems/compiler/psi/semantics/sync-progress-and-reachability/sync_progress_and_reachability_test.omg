@@ -422,6 +422,93 @@ public machine test_boundary_classification()
     assert_true(|srb|::is_inert_compiler_boundary(@boundaries[..], 4u64));
 }
 
+public machine test_disconnected_observer_outside_the_entry_component()
+    satisfies SyncProgressAndReachabilityTests::run
+    crashes? Trap
+{
+    mutable machines: [|srb|::MachineNode; 66];
+    machines[65].direct_atomic = true;
+    mutable edges: [|srb|::CallEdge; 195];
+    fill(@mutable edges[..66], 0u64);
+    repeat_call(@mutable edges[66..], 0u64);
+    assert_true(!|srb|::may_observe_from(@machines[..], @edges[..], 0));
+    assert_true(|srb|::may_observe_from(@machines[..], @edges[..], 65));
+    // The edge from the helper precedes all the calls that reach it.
+    edges[1].callee_slot = 65;
+    assert_true(|srb|::may_observe_from(@machines[..], @edges[..], 0));
+    machines[65].direct_atomic = false;
+    assert_true(!|srb|::may_observe_from(@machines[..], @edges[..], 0));
+    machines[65].has_callback = true;
+    assert_true(|srb|::may_observe_from(@machines[..], @edges[..], 0));
+    assert_true(!|srb|::may_observe_from(@machines[..], @edges[..], 66));
+
+    machine repeat_call(
+        edges: @mutable [|srb|::CallEdge],
+        index: u64
+    )
+        requires index <= edges.length
+        terminates by edges.length - index
+    {
+        match index < edges.length {
+            true -> {
+                edges[index].callee_slot = 1;
+                repeat_call(edges, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill(
+        edges: @mutable [|srb|::CallEdge],
+        slot: u64
+    )
+        requires slot <= edges.length
+        terminates by edges.length - slot
+    {
+        match slot < edges.length {
+            true -> {
+                edges[slot].caller_slot = slot;
+                edges[slot].callee_slot = slot;
+                fill(edges, slot + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine test_local_observation_across_sparse_pages()
+    satisfies SyncProgressAndReachabilityTests::run
+    crashes? Trap
+{
+    mutable machines: [|srb|::MachineNode; 4098];
+    mutable edges: [|srb|::CallEdge; 64];
+    link_pages(@mutable edges[..], 0);
+    // All 65 pages are reachable, but no callee observes anything.
+    machines[4097].direct_atomic = true;
+    assert_true(!|srb|::may_observe_from(@machines[..], @edges[..], 0));
+    machines[4096].calls_non_local_atomic_boundary = true;
+    assert_true(|srb|::may_observe_from(@machines[..], @edges[..], 0));
+    edges[0].callee_slot = 0;
+    assert_true(!|srb|::may_observe_from(@machines[..], @edges[..], 0));
+
+    machine link_pages(
+        edges: @mutable [|srb|::CallEdge],
+        index: u64
+    )
+        requires index <= edges.length && edges.length <= 64u64
+        terminates by edges.length - index
+    {
+        match index < edges.length {
+            true -> {
+                edges[index].caller_slot = index * 64u64;
+                edges[index].callee_slot = (index + 1u64) * 64u64;
+                link_pages(edges, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine test_spin_edges_preserve_high_slots_and_only_peel_observer_roots()
     satisfies SyncProgressAndReachabilityTests::run
     crashes? Trap

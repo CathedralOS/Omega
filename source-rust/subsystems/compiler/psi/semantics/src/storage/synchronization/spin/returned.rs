@@ -65,7 +65,7 @@ fn structural_type_may_contain_atomic(
     module: &TerminalModule,
     root: semantic_vocabulary::StructuralTypeId,
 ) -> bool {
-    use crate::storage::synchronization::type_worklist::TypeWorklist;
+    use crate::storage::synchronization::slot_worklist::SlotWorklist;
     use terminal_psi::{StructuralFieldType, StructuralTypeShape};
     let catalog = &module.types.structural_types;
     let Some(root_slot) = terminal_psi::types::structural_type_position(catalog, root) else {
@@ -85,7 +85,7 @@ fn structural_type_may_contain_atomic(
         | StructuralTypeShape::TypeParameter => return true,
         _ => {}
     }
-    let mut worklist = TypeWorklist::default();
+    let mut worklist = SlotWorklist::default();
     worklist.enqueue_slot(root_slot);
     while let Some(slot) = worklist.pop() {
         let declaration = &catalog[slot];
@@ -108,7 +108,7 @@ fn structural_type_may_contain_atomic(
                     StructuralFieldType::Atomic(_)
                     | StructuralFieldType::AtomicBoundedInteger(_) => return true,
                     StructuralFieldType::Structural(nested) => {
-                        if !worklist.enqueue(catalog, *nested) {
+                        if !worklist.enqueue_type(catalog, *nested) {
                             return true;
                         }
                     }
@@ -123,7 +123,7 @@ fn structural_type_may_contain_atomic(
             }
             | StructuralTypeShape::ElementView { element: child, .. }
             | StructuralTypeShape::FixedArray { element: child, .. } => {
-                if !worklist.enqueue(catalog, *child) {
+                if !worklist.enqueue_type(catalog, *child) {
                     return true;
                 }
             }
@@ -421,50 +421,54 @@ fn calls_may_spin(states: &mut [SpinState], callee_offsets: &[usize], callees: &
 /// Ordinary scalar calls in loops are common. Only visit the caller's wait
 /// state if a reachable scalar helper can actually observe an atomic word.
 pub(super) fn may_observe(module: &TerminalModule, entry: TargetMachineCallable) -> bool {
-    if let TargetMachineCallable::Boundary(b_slot) = entry {
-        return !(is_inert_compiler_boundary(module, b_slot)
-            || is_non_atomic_external_boundary(module, b_slot));
-    }
-    let mut pending = vec![entry];
-    let mut seen = Facts::default();
-    while let Some(call) = pending.pop() {
-        let TargetMachineCallable::Machine(id) = call else {
-            if let TargetMachineCallable::Boundary(b_slot) = call
-                && (is_inert_compiler_boundary(module, b_slot)
-                    || is_non_atomic_external_boundary(module, b_slot))
-            {
-                continue;
-            }
-            return true;
-        };
-        if seen.insert(id, ()).is_some() {
-            continue;
+    use crate::storage::synchronization::slot_worklist::SlotWorklist;
+
+    // Boundaries have no local body to schedule. For a machine, reserve its
+    // catalog bit before following another edge to the same body.
+    let observe_or_enqueue = |pending: &mut SlotWorklist, target| match target {
+        TargetMachineCallable::Boundary(identity) => {
+            !is_inert_compiler_boundary(module, identity)
+                && !is_non_atomic_external_boundary(module, identity)
         }
-        let Some(body) = module.machine(id) else {
-            continue;
-        };
-        for block in &body.blocks {
-            for op in &block.operations {
-                if matches!(op.kind,
+        TargetMachineCallable::Machine(identity) => {
+            if let Some(slot) = module.machine_position(identity) {
+                pending.enqueue_slot(slot);
+            }
+            false
+        }
+    };
+    let mut pending = SlotWorklist::default();
+    if observe_or_enqueue(&mut pending, entry) {
+        return true;
+    }
+    while let Some(slot) = pending.pop() {
+        for block in &module.machines[slot].blocks {
+            for operation in &block.operations {
+                if matches!(operation.kind,
                     terminal_psi::OperationKind::AtomicAccess { event, .. }
                     if !matches!(event, terminal_psi::AtomicAccessEvent::Store { .. }))
-                    || op.kind.callable_invocation().is_some()
+                    || operation.kind.callable_invocation().is_some()
                 {
                     return true;
                 }
-                if let Some(call) = op.declared_invocation() {
-                    pending.push(call.callee);
+                if let Some(call) = operation.declared_invocation()
+                    && observe_or_enqueue(&mut pending, call.callee)
+                {
+                    return true;
                 }
             }
-            if let Some((_, call)) = block.terminator.declared_invocation() {
-                pending.push(call.callee);
+            if let Some((_, call)) = block.terminator.declared_invocation()
+                && observe_or_enqueue(&mut pending, call.callee)
+            {
+                return true;
             }
             for (_, roster) in block.terminator.cleanup_rosters() {
                 for action in roster {
                     if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(invocation) =
                         action
+                        && let Some(cleanup) = module.machine_position(invocation.cleanup_machine)
                     {
-                        pending.push(TargetMachineCallable::Machine(invocation.cleanup_machine));
+                        pending.enqueue_slot(cleanup);
                     }
                 }
             }
@@ -722,6 +726,84 @@ mod tests {
         assert!(calls_may_spin(&mut { states }, &offsets, &callees));
         states[0].has_backedge = false;
         assert!(calls_may_spin(&mut states, &offsets, &[32, 32, 1, 0]));
+    }
+
+    #[test]
+    fn local_observation_follows_only_reachable_machine_slots() {
+        use semantic_vocabulary::{BlockId, ContractId, EdgeId, MachineId, OperationId};
+        use terminal_psi::{
+            Block, MachineContract, Operation, OperationKind, OperationResult, TerminalMachine,
+        };
+
+        let identity = |slot: u64| MachineId::new(1_000_000 + slot * 7).unwrap();
+        let call = |position, callee| {
+            Operation::unsuspended(
+                OperationId::new(position).unwrap(),
+                OperationResult::Unit,
+                OperationKind::CallUnit {
+                    callee,
+                    arguments: vec![],
+                    erased_arguments: vec![],
+                    erased_proof_arguments: vec![],
+                    structural_arguments: vec![],
+                    claim_transfers: vec![],
+                    requirement_obligations: vec![],
+                    crash_continuations: vec![],
+                },
+            )
+        };
+        let mut module = TerminalModule::declarations();
+        let entry = BlockId::new(1).unwrap();
+        for slot in 0..66 {
+            let mut block = Block::plain(
+                entry,
+                vec![],
+                Terminator::ReturnUnit {
+                    edge: EdgeId::new(1).unwrap(),
+                    cleanup_actions: vec![],
+                },
+            );
+            block.operations.push(call(1, identity(slot)));
+            module.machines.push(TerminalMachine {
+                id: identity(slot),
+                assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+                entry,
+                blocks: vec![block],
+                contract: MachineContract::empty(ContractId::new(slot + 1).unwrap()),
+                attachment: None,
+                ranked_scc: None,
+                structural_places: vec![],
+                block_entry_claims: vec![],
+                call_formations: vec![],
+                loan_completions: vec![],
+                content_identity_reshuffles: vec![],
+                content_partition_compositions: vec![],
+            });
+        }
+        module.machines[65].blocks[0]
+            .operations
+            .push(Operation::unsuspended(
+                OperationId::new(2).unwrap(),
+                OperationResult::Unit,
+                OperationKind::BoundaryCall {
+                    boundary: BoundaryMachineId::new(1).unwrap(),
+                    arguments: vec![],
+                    structural_arguments: vec![],
+                    completion_receipts: vec![],
+                    requirement_obligations: vec![],
+                },
+            ));
+        let root = TargetMachineCallable::Machine(identity(0));
+        for position in 2..=130 {
+            module.machines[0].blocks[0]
+                .operations
+                .push(call(position, identity(1)));
+        }
+        assert!(!may_observe(&module, root));
+        module.machines[1].blocks[0]
+            .operations
+            .push(call(2, identity(65)));
+        assert!(may_observe(&module, root));
     }
 
     fn boundary_decl(

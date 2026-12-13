@@ -101,7 +101,12 @@ impl Psi {
     }
 
     pub fn machine(&self, id: MachineId) -> Option<&TerminalMachine> {
-        crate::find_by_identity(&self.machines, id, |machine| machine.id)
+        self.machine_position(id).map(|slot| &self.machines[slot])
+    }
+
+    /// Use the catalog slot for machine-indexed scratch, even for sparse IDs.
+    pub fn machine_position(&self, id: MachineId) -> Option<usize> {
+        crate::position_by_identity(&self.machines, id, |machine| machine.id)
     }
 
     /// Whether any block can end the whole process (`ProcessExit`) instead of

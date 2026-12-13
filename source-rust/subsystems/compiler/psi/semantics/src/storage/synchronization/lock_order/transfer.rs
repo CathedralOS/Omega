@@ -342,11 +342,11 @@ pub(super) fn structural_type_is_purely_owned(
     module: &TerminalModule,
     root: semantic_vocabulary::StructuralTypeId,
 ) -> bool {
-    use crate::storage::synchronization::type_worklist::TypeWorklist;
+    use crate::storage::synchronization::slot_worklist::SlotWorklist;
     use terminal_psi::{ByteSequenceCarrier, StructuralFieldType, StructuralTypeShape};
     let catalog = &module.types.structural_types;
-    let mut worklist = TypeWorklist::default();
-    if !worklist.enqueue(catalog, root) {
+    let mut worklist = SlotWorklist::default();
+    if !worklist.enqueue_type(catalog, root) {
         return false;
     }
     while let Some(slot) = worklist.pop() {
@@ -361,7 +361,7 @@ pub(super) fn structural_type_is_purely_owned(
                 }
                 match &field.field_type {
                     StructuralFieldType::Structural(nested) => {
-                        if !worklist.enqueue(catalog, *nested) {
+                        if !worklist.enqueue_type(catalog, *nested) {
                             return false;
                         }
                     }
@@ -385,7 +385,7 @@ pub(super) fn structural_type_is_purely_owned(
             | StructuralTypeShape::AtomicCell(_)
             | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. }) => {}
             StructuralTypeShape::FixedArray { element, .. } => {
-                if !worklist.enqueue(catalog, *element) {
+                if !worklist.enqueue_type(catalog, *element) {
                     return false;
                 }
             }
