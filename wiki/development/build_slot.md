@@ -141,14 +141,25 @@ while it ran.
   there. `omega-remote` routes every command that names `mbx`, `cargo` or a
   built binary through it. Wait, or use the other VM. For a deliberate overlap,
   start the command with `OMEGA_REMOTE_SHARE=1`.
-- `mbx xtask vm` starts a job under `vm-heavy` and shows its progress while it
-  runs, so nobody has to ssh in and grep a log. Run it from any checkout:
+- `mbx xtask vm` starts a job under `vm-heavy`, watches its progress, fetches
+  result artifacts back, and orchestrates optional measurement workflows across
+  the LAN VMs (`omega-linux`, `omega-win`, `omega-mac`), so nobody has to ssh
+  in, grep logs, or wait on a GitHub Actions self-hosted runner. Run it from
+  any checkout:
 
   ```sh
   mbx xtask vm start omega-linux both-output both-output.sh  # or: -- <command...>
   mbx xtask vm status omega-linux both-output    # state, elapsed, counts, last lines
   mbx xtask vm follow omega-linux both-output    # stream the log until the job ends
+  mbx xtask vm fetch omega-linux both-output artifacts build/out  # pull job outputs
   mbx xtask vm status omega-linux                # lock holder and every job
+
+  # Optional LAN-VM orchestrations (collect results locally; commit updates for Pages):
+  mbx xtask vm complexity --pr 14757             # advisory Psi work comparison on omega-linux
+  mbx xtask vm status-refresh                    # sample-gate across LAN VMs -> status-pack
+  mbx xtask vm bench-refresh --host omega-mac \
+    --data-file wiki/benchmarks/data/macos_arm64--apple-m4-10c-16g.json
+  mbx xtask vm qualify --target wasm32_wasi      # Wasm/native qualification on a LAN VM
   ```
 
   `start` copies the script to `~/omega-agent/jobs/<label>/job.sh` on the VM,
@@ -160,8 +171,14 @@ while it ran.
   the failed tests, and groups comparison diagnostics labeled `DIVERGENCE` and
   `error` lines by text. `follow` exits with the job's exit code, so an agent
   can run it in the background and be woken when the job ends; stopping
-  `follow` leaves the job running. A job that is still running keeps its
-  label: `start` refuses to replace it.
+  `follow` leaves the job running. `fetch` streams a single file or directory
+  tree out of `~/omega-agent/jobs/<label>/` over `ssh <host> sh -s` so the
+  orchestrated commands can collect reports on Linux, macOS, and Windows without
+  `scp` quoting hazards. Each orchestration prepares a clean detached worktree
+  under `~/omega-agent/worktrees/` on the VM (leaving the VM's primary checkout
+  untouched while keeping Cargo's `target/` cache warm) and runs inside one
+  `vm-heavy` lock hold. A job that is still running keeps its label: `start`
+  refuses to replace it.
 - Do not change the settings of a job that is already running. Measure one
   unit first (one build), choose the settings, then leave them.
 - On `omega-win`, Defender scanned every file a slot worktree touched until

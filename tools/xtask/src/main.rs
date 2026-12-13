@@ -18,7 +18,7 @@
 //! - `cargo xtask source-closure MANIFEST OUTPUT [--prefix ENTRY]`
 //! - `cargo xtask bench <suite|runtime|diff|runtime-diff|gate|collect|all|validate> [options]`
 //! - `cargo xtask audit-diff [--base <rev>] [--target <rev>] [--out <path>] [--max-diff-lines <N>] [--no-diff] [--skip-gates]`
-//! - `cargo xtask vm <start|status|follow> <host> [<label>] ...`
+//! - `cargo xtask vm <start|status|follow|fetch|complexity|status-refresh|bench-refresh|qualify> ...`
 
 mod alpha_forge;
 mod audit_diff;
@@ -83,7 +83,7 @@ verification and gates:
   bench                     Run suite/v1, runtime/v1, diff/gate, collect-dashboard, and validate benchmark data
   audit-diff                Emit a compact raw-diff review packet with stale-main overlap and risk flags
   rust-producer-omission    Audit declared bootstrap dependencies (developer-only)
-  vm                        Start a heavy job on a LAN VM under vm-heavy and watch its progress
+  vm                        Run LAN VM jobs under vm-heavy, fetch artifacts, and orchestrate measurements
 
 formatting:
   fmt                       Format all workspace targets in bounded rustfmt chunks
