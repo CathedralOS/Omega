@@ -7,7 +7,7 @@ use selected_instructions::{
 };
 use target::NativeTarget;
 
-fn example(target: NativeTarget, order: [u32; 4]) -> SelectedFunction {
+pub(super) fn example(target: NativeTarget, order: [u32; 4]) -> SelectedFunction {
     let environment = baseline_target_register_environment(target).unwrap();
     let keys = environment.selected_keys();
     let mut function = caller_and_callee(&environment).caller;
@@ -210,4 +210,29 @@ fn wrapping_subtraction_keeps_the_minuend_and_left_spine() {
         row.operands[1].virtual_register = partial;
         assert!(plan(&right_nested, mode).is_none());
     }
+}
+
+#[test]
+fn regrouping_keeps_work_at_its_operation_and_rejects_a_tampered_record() {
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use semantic_vocabulary::OperationId;
+
+    let mut input = example(NativeTarget::windows_x64(), [0, 3, 1, 2]);
+    for (site, row) in (51..).zip(input.blocks[0].instructions[8..].iter_mut()) {
+        let operation = OperationId::new(site).unwrap();
+        row.provenance.operations.push(operation);
+        row.provenance.work.push(WorkSettlement {
+            site: PsiProvenance::Operation(operation),
+            units: 1,
+        });
+    }
+    let (mut output, _, _, _, _) = plan(&input, Mode::parse("combined").unwrap()).unwrap();
+    assert!(certificate::valid(&input, &output, true, true));
+    let first = output.blocks[0]
+        .instructions
+        .iter_mut()
+        .find(|row| reduction(row))
+        .unwrap();
+    first.provenance.work.clear();
+    assert!(!certificate::valid(&input, &output, true, true));
 }

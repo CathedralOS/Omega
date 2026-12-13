@@ -10,6 +10,8 @@ use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 
 #[path = "pressure_order/certificate.rs"]
 mod certificate;
+#[path = "pressure_order/interactions.rs"]
+mod interactions;
 #[path = "pressure_order/tests.rs"]
 mod tests;
 
