@@ -554,40 +554,96 @@ machine is_sorted_u64_rec(
     }
 }
 
-machine insert_u64_step(
+machine u64_heap_sift_down(
     buf: @mutable [u64; 128],
-    j: u64,
-    key: u64
+    root_index: u64,
+    heap_len: u64,
+    steps_remaining: u64
 )
-    requires j < 128u64
-    terminates by j
+    requires heap_len <= 128u64 && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition j > 0u64 && buf[j - 1u64] > key {
-        true -> {
-            buf[j] = buf[j - 1u64];
-            insert_u64_step(buf, j - 1u64, key)
-        },
-        _ -> {
-            buf[j] = key;
+    match steps_remaining == 0u64 {
+        true -> {},
+        false -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < 128u64 {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_len && right_child < 128u64 {
+                        true ->
+                            match buf[left_child] < buf[right_child] {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match buf[root_index] < buf[best_child] {
+                        true -> {
+                            let tmp: u64 = buf[root_index];
+                            buf[root_index] = buf[best_child];
+                            buf[best_child] = tmp;
+                            u64_heap_sift_down(buf, best_child, heap_len, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
         }
     }
 }
 
-machine insertion_sort_u64_rec(
+machine u64_heap_build(
     buf: @mutable [u64; 128],
-    i: u64,
-    n: u64
+    len: u64,
+    remaining_parents: u64
 )
-    requires i <= n && n <= 128u64
-    terminates by n - i
+    requires len <= 128u64 && remaining_parents <= len
+    terminates by remaining_parents
 {
-    transition i < n {
-        true -> {
-            let key: u64 = buf[i];
-            insert_u64_step(buf, i, key);
-            insertion_sort_u64_rec(buf, i + 1u64, n)
-        },
-        _ -> {}
+    match remaining_parents == 0u64 {
+        true -> {},
+        false -> {
+            let parent_index: u64 = remaining_parents - 1u64;
+            u64_heap_sift_down(buf, parent_index, len, len);
+            u64_heap_build(buf, len, parent_index)
+        }
+    }
+}
+
+machine u64_heap_extract(
+    buf: @mutable [u64; 128],
+    heap_len: u64
+)
+    requires heap_len <= 128u64
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_val: u64 = buf[0u64];
+            buf[0u64] = buf[last_index];
+            buf[last_index] = max_val;
+            u64_heap_sift_down(buf, 0u64, last_index, last_index);
+            u64_heap_extract(buf, last_index)
+        }
+    }
+}
+
+machine sort_u64_heapsort(
+    buf: @mutable [u64; 128],
+    len: u64
+)
+    requires len <= 128u64
+{
+    match len <= 1u64 {
+        true -> {},
+        false -> {
+            u64_heap_build(buf, len, len / 2u64);
+            u64_heap_extract(buf, len);
+        }
     }
 }
 
@@ -599,7 +655,7 @@ public machine sorted_scratch_finalize(
         true ->
             match is_sorted_u64_rec(@s.items, 0u64, n) {
                 true -> {},
-                _ -> insertion_sort_u64_rec(@mutable s.items, 1u64, n)
+                _ -> sort_u64_heapsort(@mutable s.items, n)
             },
         _ -> {}
     }
