@@ -242,8 +242,7 @@ machine copy_domain_bytes_loop(
     terminates by domain_length - byte_index
 {
     match byte_index == domain_length {
-        true -> {
-        },
+        true -> {},
         false -> {
             output[byte_index] = domain[byte_index];
             copy_domain_bytes_loop(domain, domain_length, byte_index + 1u64, output)
@@ -430,8 +429,7 @@ machine sort_witness_scopes_loop(
     terminates by scope_count - current_index
 {
     match current_index == scope_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let value: WitnessScopeKey = scopes[current_index];
             insert_witness_scope_loop(scopes, value, current_index);
@@ -486,8 +484,7 @@ public machine collect_package_witness_scopes(
                 true -> scope_count,
                 false -> {
                     match witness_scopes_are_sorted_loop(out_scopes, scope_count, 1u64) {
-                        true -> {
-                        },
+                        true -> {},
                         false -> {
                             sort_witness_scopes_loop(out_scopes, scope_count, 1u64);
                         }
@@ -719,8 +716,7 @@ machine sort_record_fields_loop(
     terminates by field_count - current_index
 {
     match current_index == field_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let value: RecordFieldIdentity = fields[current_index];
             insert_record_field_loop(fields, value, current_index);
@@ -797,4 +793,392 @@ public machine find_record_field_identity(
     requires field_count <= fields.length
 {
     find_record_field_loop(fields, 0u64, field_count, target_field_id)
+}
+
+// Hash-prefiltered inline-16-to-open-addressed CallableDeclarationTable & CoreOperatorTable
+// (mirrors `selection_publication/declarations.rs::{CallableDeclarationTable, CoreOperatorTable}`).
+public const DECL_TABLE_INLINE_LIMIT: u64 = 16u64;
+public const DECL_TABLE_MAX_ENTRIES: u64 = 64u64;
+public const DECL_TABLE_SLOT_COUNT: u64 = 128u64;
+
+public data CallableDeclarationEntry [copy] {
+    entry_hash: u64;
+    purpose_tag: u64;
+    identity_digest: u64;
+    declaration_id: u64;
+}
+
+public data CallableDeclarationTable [copy] {
+    entry_count: u64;
+    use_slots: bool;
+    entries: [CallableDeclarationEntry; 64];
+    slots: [u16; 128];
+}
+
+public data CoreOperatorEntry [copy] {
+    operator_key: u64;
+    declaration_id: u64;
+}
+
+public data CoreOperatorTable [copy] {
+    entry_count: u64;
+    use_slots: bool;
+    entries: [CoreOperatorEntry; 64];
+    slots: [u16; 128];
+}
+
+public data DeclarationIdLookup [copy] {
+    found: bool;
+    declaration_id: u64;
+}
+
+public machine callable_declaration_table_empty(
+) -> CallableDeclarationTable {
+    zero_value::<CallableDeclarationTable>()
+}
+
+public machine core_operator_table_empty(
+) -> CoreOperatorTable {
+    zero_value::<CoreOperatorTable>()
+}
+
+machine callable_key_hash(
+    purpose_tag: u64,
+    identity_digest: u64
+) -> u64 {
+    let p_mix: u64 = (purpose_tag & 4294967295u64) * 3266489917u64;
+    let d_lo: u64 = (identity_digest & 4294967295u64) * 2654435761u64;
+    let d_hi: u64 = ((identity_digest >> 32u64) & 4294967295u64) * 2246822519u64;
+    let combined: u64 = p_mix ^ d_lo ^ d_hi;
+    combined ^ (combined >> 16u64) ^ (combined >> 32u64)
+}
+
+machine operator_key_hash_slot(
+    operator_key: u64
+) -> u64
+    ensures result < DECL_TABLE_SLOT_COUNT
+{
+    let lo: u64 = (operator_key & 4294967295u64) * 2654435761u64;
+    let hi: u64 = ((operator_key >> 32u64) & 4294967295u64) * 2246822519u64;
+    let combined: u64 = lo ^ hi;
+    let folded: u64 = combined ^ (combined >> 16u64);
+    folded & (DECL_TABLE_SLOT_COUNT - 1u64)
+}
+
+machine callable_linear_find(
+    table: @CallableDeclarationTable,
+    purpose_tag: u64,
+    identity_digest: u64,
+    entry_hash: u64,
+    entry_index: u64
+) -> u64
+    requires entry_index <= DECL_TABLE_MAX_ENTRIES
+    ensures result <= DECL_TABLE_MAX_ENTRIES
+    terminates by DECL_TABLE_MAX_ENTRIES - entry_index
+{
+    match entry_index < table.entry_count && entry_index < DECL_TABLE_MAX_ENTRIES {
+        false -> DECL_TABLE_MAX_ENTRIES,
+        true ->
+            match table.entries[entry_index].entry_hash == entry_hash && table.entries[entry_index].purpose_tag == purpose_tag && table.entries[entry_index].identity_digest == identity_digest {
+                true -> entry_index,
+                false -> callable_linear_find(table, purpose_tag, identity_digest, entry_hash, entry_index + 1u64)
+            }
+    }
+}
+
+machine callable_probe_find(
+    table: @CallableDeclarationTable,
+    purpose_tag: u64,
+    identity_digest: u64,
+    entry_hash: u64,
+    slot_position: u64,
+    probe_step: u64
+) -> u64
+    requires slot_position < DECL_TABLE_SLOT_COUNT
+    requires probe_step <= DECL_TABLE_SLOT_COUNT
+    ensures result <= DECL_TABLE_MAX_ENTRIES
+    terminates by DECL_TABLE_SLOT_COUNT - probe_step
+{
+    match probe_step < DECL_TABLE_SLOT_COUNT {
+        false -> DECL_TABLE_MAX_ENTRIES,
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> DECL_TABLE_MAX_ENTRIES,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < DECL_TABLE_MAX_ENTRIES && table.entries[entry_index].entry_hash == entry_hash && table.entries[entry_index].purpose_tag == purpose_tag
+                            && table.entries[entry_index].identity_digest == identity_digest {
+                        true -> entry_index,
+                        false ->
+                            callable_probe_find(
+                                table,
+                                purpose_tag,
+                                identity_digest,
+                                entry_hash,
+                                (slot_position + 1u64) & (DECL_TABLE_SLOT_COUNT - 1u64),
+                                probe_step + 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine callable_place_slot(
+    table: @mutable CallableDeclarationTable,
+    entry_index: u64,
+    slot_position: u64,
+    probe_step: u64
+)
+    requires entry_index < DECL_TABLE_MAX_ENTRIES
+    requires slot_position < DECL_TABLE_SLOT_COUNT
+    requires probe_step <= DECL_TABLE_SLOT_COUNT
+    terminates by DECL_TABLE_SLOT_COUNT - probe_step
+{
+    transition probe_step < DECL_TABLE_SLOT_COUNT {
+        false -> {},
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            transition encoded > 0u64 {
+                false -> {
+                    table.slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                true -> callable_place_slot(table, entry_index, (slot_position + 1u64) & (DECL_TABLE_SLOT_COUNT - 1u64), probe_step + 1u64)
+            }
+        }
+    }
+}
+
+machine callable_rebuild_slots(
+    table: @mutable CallableDeclarationTable,
+    entry_index: u64
+)
+    requires entry_index <= DECL_TABLE_MAX_ENTRIES
+    terminates by DECL_TABLE_MAX_ENTRIES - entry_index
+{
+    transition entry_index < table.entry_count && entry_index < DECL_TABLE_MAX_ENTRIES {
+        false -> {},
+        true -> {
+            let slot_position: u64 = table.entries[entry_index].entry_hash & (DECL_TABLE_SLOT_COUNT - 1u64);
+            callable_place_slot(table, entry_index, slot_position, 0u64);
+            callable_rebuild_slots(table, entry_index + 1u64)
+        }
+    }
+}
+
+public machine callable_declaration_table_get(
+    table: @CallableDeclarationTable,
+    purpose_tag: u64,
+    identity_digest: u64
+) -> DeclarationIdLookup {
+    let entry_hash: u64 = callable_key_hash(purpose_tag, identity_digest);
+    let entry_index: u64 = match table.use_slots {
+        false -> callable_linear_find(table, purpose_tag, identity_digest, entry_hash, 0u64),
+        true -> callable_probe_find(table, purpose_tag, identity_digest, entry_hash, entry_hash & (DECL_TABLE_SLOT_COUNT - 1u64), 0u64)
+    };
+    match entry_index < DECL_TABLE_MAX_ENTRIES {
+        false -> DeclarationIdLookup { found: false, declaration_id: 0u64 },
+        true -> DeclarationIdLookup {
+                found: true,
+                declaration_id: table.entries[entry_index].declaration_id
+            }
+    }
+}
+
+public machine callable_declaration_table_insert(
+    table: @mutable CallableDeclarationTable,
+    purpose_tag: u64,
+    identity_digest: u64,
+    declaration_id: u64
+) -> bool {
+    let entry_hash: u64 = callable_key_hash(purpose_tag, identity_digest);
+    let existing: u64 = match table.use_slots {
+        false -> callable_linear_find(table, purpose_tag, identity_digest, entry_hash, 0u64),
+        true -> callable_probe_find(table, purpose_tag, identity_digest, entry_hash, entry_hash & (DECL_TABLE_SLOT_COUNT - 1u64), 0u64)
+    };
+    match existing < DECL_TABLE_MAX_ENTRIES {
+        true -> {
+            table.entries[existing].declaration_id = declaration_id;
+            true
+        },
+        false ->
+            match table.entry_count < DECL_TABLE_MAX_ENTRIES {
+                false -> false,
+                true -> {
+                    let entry_index: u64 = table.entry_count;
+                    table.entries[entry_index] = CallableDeclarationEntry {
+                        entry_hash: entry_hash,
+                        purpose_tag: purpose_tag,
+                        identity_digest: identity_digest,
+                        declaration_id: declaration_id
+                    };
+                    table.entry_count = entry_index + 1u64;
+                    match table.use_slots {
+                        true -> {
+                            callable_place_slot(table, entry_index, entry_hash & (DECL_TABLE_SLOT_COUNT - 1u64), 0u64);
+                        },
+                        false -> {
+                            match table.entry_count > DECL_TABLE_INLINE_LIMIT {
+                                false -> {},
+                                true -> {
+                                    table.use_slots = true;
+                                    callable_rebuild_slots(table, 0u64);
+                                }
+                            };
+                        }
+                    };
+                    true
+                }
+            }
+    }
+}
+
+machine operator_linear_find(
+    table: @CoreOperatorTable,
+    operator_key: u64,
+    entry_index: u64
+) -> u64
+    requires entry_index <= DECL_TABLE_MAX_ENTRIES
+    ensures result <= DECL_TABLE_MAX_ENTRIES
+    terminates by DECL_TABLE_MAX_ENTRIES - entry_index
+{
+    match entry_index < table.entry_count && entry_index < DECL_TABLE_MAX_ENTRIES {
+        false -> DECL_TABLE_MAX_ENTRIES,
+        true ->
+            match table.entries[entry_index].operator_key == operator_key {
+                true -> entry_index,
+                false -> operator_linear_find(table, operator_key, entry_index + 1u64)
+            }
+    }
+}
+
+machine operator_probe_find(
+    table: @CoreOperatorTable,
+    operator_key: u64,
+    slot_position: u64,
+    probe_step: u64
+) -> u64
+    requires slot_position < DECL_TABLE_SLOT_COUNT
+    requires probe_step <= DECL_TABLE_SLOT_COUNT
+    ensures result <= DECL_TABLE_MAX_ENTRIES
+    terminates by DECL_TABLE_SLOT_COUNT - probe_step
+{
+    match probe_step < DECL_TABLE_SLOT_COUNT {
+        false -> DECL_TABLE_MAX_ENTRIES,
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> DECL_TABLE_MAX_ENTRIES,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < DECL_TABLE_MAX_ENTRIES && table.entries[entry_index].operator_key == operator_key {
+                        true -> entry_index,
+                        false -> operator_probe_find(table, operator_key, (slot_position + 1u64) & (DECL_TABLE_SLOT_COUNT - 1u64), probe_step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine operator_place_slot(
+    table: @mutable CoreOperatorTable,
+    entry_index: u64,
+    slot_position: u64,
+    probe_step: u64
+)
+    requires entry_index < DECL_TABLE_MAX_ENTRIES
+    requires slot_position < DECL_TABLE_SLOT_COUNT
+    requires probe_step <= DECL_TABLE_SLOT_COUNT
+    terminates by DECL_TABLE_SLOT_COUNT - probe_step
+{
+    transition probe_step < DECL_TABLE_SLOT_COUNT {
+        false -> {},
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            transition encoded > 0u64 {
+                false -> {
+                    table.slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                true -> operator_place_slot(table, entry_index, (slot_position + 1u64) & (DECL_TABLE_SLOT_COUNT - 1u64), probe_step + 1u64)
+            }
+        }
+    }
+}
+
+machine operator_rebuild_slots(
+    table: @mutable CoreOperatorTable,
+    entry_index: u64
+)
+    requires entry_index <= DECL_TABLE_MAX_ENTRIES
+    terminates by DECL_TABLE_MAX_ENTRIES - entry_index
+{
+    transition entry_index < table.entry_count && entry_index < DECL_TABLE_MAX_ENTRIES {
+        false -> {},
+        true -> {
+            let slot_position: u64 = operator_key_hash_slot(table.entries[entry_index].operator_key);
+            operator_place_slot(table, entry_index, slot_position, 0u64);
+            operator_rebuild_slots(table, entry_index + 1u64)
+        }
+    }
+}
+
+public machine core_operator_table_get(
+    table: @CoreOperatorTable,
+    operator_key: u64
+) -> DeclarationIdLookup {
+    let entry_index: u64 = match table.use_slots {
+        false -> operator_linear_find(table, operator_key, 0u64),
+        true -> operator_probe_find(table, operator_key, operator_key_hash_slot(operator_key), 0u64)
+    };
+    match entry_index < DECL_TABLE_MAX_ENTRIES {
+        false -> DeclarationIdLookup { found: false, declaration_id: 0u64 },
+        true -> DeclarationIdLookup {
+                found: true,
+                declaration_id: table.entries[entry_index].declaration_id
+            }
+    }
+}
+
+public machine core_operator_table_insert(
+    table: @mutable CoreOperatorTable,
+    operator_key: u64,
+    declaration_id: u64
+) -> bool {
+    let existing: u64 = match table.use_slots {
+        false -> operator_linear_find(table, operator_key, 0u64),
+        true -> operator_probe_find(table, operator_key, operator_key_hash_slot(operator_key), 0u64)
+    };
+    match existing < DECL_TABLE_MAX_ENTRIES {
+        true -> {
+            table.entries[existing].declaration_id = declaration_id;
+            true
+        },
+        false ->
+            match table.entry_count < DECL_TABLE_MAX_ENTRIES {
+                false -> false,
+                true -> {
+                    let entry_index: u64 = table.entry_count;
+                    table.entries[entry_index] = CoreOperatorEntry { operator_key: operator_key, declaration_id: declaration_id };
+                    table.entry_count = entry_index + 1u64;
+                    match table.use_slots {
+                        true -> {
+                            operator_place_slot(table, entry_index, operator_key_hash_slot(operator_key), 0u64);
+                        },
+                        false -> {
+                            match table.entry_count > DECL_TABLE_INLINE_LIMIT {
+                                false -> {},
+                                true -> {
+                                    table.use_slots = true;
+                                    operator_rebuild_slots(table, 0u64);
+                                }
+                            };
+                        }
+                    };
+                    true
+                }
+            }
+    }
 }

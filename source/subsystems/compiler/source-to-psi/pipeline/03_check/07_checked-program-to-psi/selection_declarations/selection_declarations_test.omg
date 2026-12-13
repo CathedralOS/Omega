@@ -16,8 +16,7 @@ machine assert_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -253,4 +252,65 @@ public machine test_written_declaration_and_record_field_lookup()
 
     let missing_field: |declarations|::RecordFieldLookup = |declarations|::find_record_field_identity(@fields[..], 3u64, 4u64);
     assert_true(!missing_field.found);
+}
+
+machine fill_decl_tables_loop(
+    callables: @mutable |declarations|::CallableDeclarationTable,
+    operators: @mutable |declarations|::CoreOperatorTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 30u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let id_key: u64 = step + 1u64;
+            assert_true(|declarations|::callable_declaration_table_insert(callables, 0u64, id_key, id_key * 2u64));
+            assert_true(|declarations|::callable_declaration_table_insert(callables, 1u64, id_key, id_key * 2u64 + 1u64));
+            assert_true(|declarations|::core_operator_table_insert(operators, id_key + 100u64, id_key));
+            fill_decl_tables_loop(callables, operators, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_decl_tables_loop(
+    callables: @|declarations|::CallableDeclarationTable,
+    operators: @|declarations|::CoreOperatorTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 30u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let id_key: u64 = step + 1u64;
+            let build_hit: |declarations|::DeclarationIdLookup = |declarations|::callable_declaration_table_get(callables, 0u64, id_key);
+            let prod_hit: |declarations|::DeclarationIdLookup = |declarations|::callable_declaration_table_get(callables, 1u64, id_key);
+            let op_hit: |declarations|::DeclarationIdLookup = |declarations|::core_operator_table_get(operators, id_key + 100u64);
+            assert_true(build_hit.found && build_hit.declaration_id == id_key * 2u64);
+            assert_true(prod_hit.found && prod_hit.declaration_id == id_key * 2u64 + 1u64);
+            assert_true(op_hit.found && op_hit.declaration_id == id_key);
+            verify_decl_tables_loop(callables, operators, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_callable_and_core_operator_tables_rehash()
+    satisfies Stage07SelectionDeclarationsTests::run
+    crashes? Trap
+{
+    mutable callables: |declarations|::CallableDeclarationTable = |declarations|::callable_declaration_table_empty();
+    mutable operators: |declarations|::CoreOperatorTable = |declarations|::core_operator_table_empty();
+    fill_decl_tables_loop(@mutable callables, @mutable operators, 0u64, 24u64);
+    assert_true(callables.use_slots && callables.entry_count == 48u64);
+    assert_true(operators.use_slots && operators.entry_count == 24u64);
+    verify_decl_tables_loop(@callables, @operators, 0u64, 24u64);
+    assert_true(!|declarations|::callable_declaration_table_get(@callables, 0u64, 999u64).found);
+    assert_true(!|declarations|::core_operator_table_get(@operators, 999u64).found);
 }

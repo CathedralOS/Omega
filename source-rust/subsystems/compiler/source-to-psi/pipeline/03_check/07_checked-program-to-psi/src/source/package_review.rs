@@ -7,11 +7,94 @@ use std::sync::Mutex;
 
 type NumericRequirements = Result<Vec<BoundaryMachineId>, &'static str>;
 
+const REVIEW_INVENTORY_INLINE_LIMIT: usize = 16;
+
+fn review_roots_hash(roots: &[MachineId]) -> u64 {
+    std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, roots)
+}
+
+#[derive(Debug, Default)]
+struct ReviewInventoryTable {
+    hashes: Vec<u64>,
+    entries: Vec<(Vec<MachineId>, NumericRequirements)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl ReviewInventoryTable {
+    fn find_entry(&self, roots: &[MachineId], roots_hash: u64) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .hashes
+                .iter()
+                .enumerate()
+                .position(|(entry_index, &entry_hash)| {
+                    entry_hash == roots_hash && self.entries[entry_index].0.as_slice() == roots
+                });
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (roots_hash as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.hashes[entry_index] == roots_hash
+                && self.entries[entry_index].0.as_slice() == roots
+            {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, &entry_hash) in self.hashes.iter().enumerate() {
+            let mut slot_position = (entry_hash as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn get(&self, roots: &[MachineId]) -> Option<&NumericRequirements> {
+        let roots_hash = review_roots_hash(roots);
+        let entry_index = self.find_entry(roots, roots_hash)?;
+        Some(&self.entries[entry_index].1)
+    }
+
+    fn insert(&mut self, roots: Vec<MachineId>, requirements: NumericRequirements) {
+        let roots_hash = review_roots_hash(&roots);
+        if let Some(entry_index) = self.find_entry(&roots, roots_hash) {
+            self.entries[entry_index].1 = requirements;
+            return;
+        }
+        let entry_index = self.entries.len();
+        self.hashes.push(roots_hash);
+        self.entries.push((roots, requirements));
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if self.entries.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(32);
+                self.rebuild_slots(next_slot_count);
+            } else {
+                let slot_mask = slots.len() - 1;
+                let mut slot_position = (roots_hash as usize) & slot_mask;
+                while slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                slots[slot_position] = Some(entry_index);
+            }
+        } else if self.entries.len() > REVIEW_INVENTORY_INLINE_LIMIT {
+            self.rebuild_slots(64);
+        }
+    }
+}
+
 /// One immutable answer per entry and selected provider-body set of this
 /// judgment. Deployments selecting the same bodies share the same source fact.
 #[derive(Debug, Default)]
 pub(crate) struct NumericReviewInventory {
-    by_roots: Mutex<Vec<(Vec<MachineId>, NumericRequirements)>>,
+    by_roots: Mutex<ReviewInventoryTable>,
 }
 
 fn canonicalize_review_roots(
@@ -47,14 +130,12 @@ impl crate::AcceptedTerminalSource {
             .by_roots
             .lock()
             .map_err(|_| "the package's checked numeric review inventory")?;
-        match published.binary_search_by(|(existing, _)| existing.cmp(&roots)) {
-            Ok(index) => published[index].1.clone(),
-            Err(index) => {
-                let requirements = self.compute_numeric_requirements(&roots);
-                published.insert(index, (roots, requirements.clone()));
-                requirements
-            }
+        if let Some(existing) = published.get(&roots) {
+            return existing.clone();
         }
+        let requirements = self.compute_numeric_requirements(&roots);
+        published.insert(roots, requirements.clone());
+        requirements
     }
 
     /// Return the source fact issued during provider publication. Package
@@ -72,10 +153,10 @@ impl crate::AcceptedTerminalSource {
             .by_roots
             .lock()
             .map_err(|_| "the package's checked numeric review inventory")?;
-        let index = published
-            .binary_search_by(|(existing, _)| existing.cmp(&roots))
-            .map_err(|_| "the package's checked numeric review inventory")?;
-        published[index].1.clone()
+        published
+            .get(&roots)
+            .ok_or("the package's checked numeric review inventory")?
+            .clone()
     }
 
     fn compute_numeric_requirements(&self, roots: &[MachineId]) -> NumericRequirements {
@@ -155,5 +236,22 @@ mod tests {
             ),
             vec![machine(1), machine(2), machine(4)]
         );
+    }
+
+    #[test]
+    fn review_inventory_table_rehashes_and_matches_root_slices() {
+        let mut table = super::ReviewInventoryTable::default();
+        for step in 1u64..=30 {
+            let roots = vec![machine(step), machine(step + 100)];
+            let boundary = super::BoundaryMachineId::new(step * 3).expect("boundary id");
+            table.insert(roots, Ok(vec![boundary]));
+        }
+        assert!(table.slots.is_some());
+        for step in 1u64..=30 {
+            let roots = [machine(step), machine(step + 100)];
+            let boundary = super::BoundaryMachineId::new(step * 3).expect("boundary id");
+            assert_eq!(table.get(&roots), Some(&Ok(vec![boundary])));
+        }
+        assert_eq!(table.get(&[machine(999)]), None);
     }
 }

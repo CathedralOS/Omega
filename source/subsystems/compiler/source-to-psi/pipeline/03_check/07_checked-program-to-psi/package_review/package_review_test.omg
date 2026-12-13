@@ -16,8 +16,7 @@ machine require_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -216,4 +215,70 @@ public machine test_numeric_requirements_with_closure_saturation_and_missing_tab
         @mutable out_demanded[..]
     );
     require_true(res_missing.status == |rev|::REVIEW_ERR_MISSING_MACHINE_TABLE);
+}
+
+machine fill_review_inventory_loop(
+    table: @mutable |rev|::ReviewInventoryTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let roots_key: |rev|::ReviewRootKey = |rev|::ReviewRootKey {
+                root_count: 2u64,
+                first_root: step + 1u64,
+                last_root: step + 101u64,
+                roots_digest: (step + 1u64) * 31u64
+            };
+            require_true(|rev|::review_inventory_insert(table, roots_key, 1u64, (step + 1u64) * 3u64));
+            fill_review_inventory_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_review_inventory_loop(
+    table: @|rev|::ReviewInventoryTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let roots_key: |rev|::ReviewRootKey = |rev|::ReviewRootKey {
+                root_count: 2u64,
+                first_root: step + 1u64,
+                last_root: step + 101u64,
+                roots_digest: (step + 1u64) * 31u64
+            };
+            let hit: |rev|::ReviewInventoryLookup = |rev|::review_inventory_get(table, roots_key);
+            require_true(hit.found && hit.demanded_count == 1u64 && hit.first_boundary_id == (step + 1u64) * 3u64);
+            verify_review_inventory_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_review_inventory_table_rehashes_and_matches_roots()
+    satisfies Stage07PackageReviewTests::run
+    crashes? Trap
+{
+    mutable inventory: |rev|::ReviewInventoryTable = |rev|::review_inventory_empty();
+    fill_review_inventory_loop(@mutable inventory, 0u64, 30u64);
+    require_true(inventory.use_slots && inventory.entry_count == 30u64);
+    verify_review_inventory_loop(@inventory, 0u64, 30u64);
+    let absent: |rev|::ReviewRootKey = |rev|::ReviewRootKey {
+        root_count: 1u64,
+        first_root: 999u64,
+        last_root: 999u64,
+        roots_digest: 999u64
+    };
+    require_true(!|rev|::review_inventory_get(@inventory, absent).found);
 }

@@ -113,8 +113,7 @@ machine sort_u64_loop(
     terminates by value_count - current_index
 {
     match current_index < value_count {
-        false -> {
-        },
+        false -> {},
         true -> {
             let current_value: u64 = values[current_index];
             shift_u64_right(values, current_index, current_value);
@@ -130,12 +129,10 @@ machine sort_u64_guarded(
     requires value_count <= values.length
 {
     match value_count <= 1u64 {
-        true -> {
-        },
+        true -> {},
         false ->
             match is_sorted_u64_loop(values, value_count, 1u64) {
-                true -> {
-                },
+                true -> {},
                 false -> sort_u64_loop(values, value_count, 1u64)
             }
     }
@@ -303,8 +300,7 @@ machine clear_seen_loop(
     terminates by flag_count - flag_index
 {
     match flag_index < flag_count {
-        false -> {
-        },
+        false -> {},
         true -> {
             seen_flags[flag_index] = false;
             clear_seen_loop(seen_flags, flag_count, flag_index + 1u64)
@@ -547,5 +543,233 @@ public machine compute_numeric_requirements(
                 }
             }
         }
+    }
+}
+
+// Hash-prefiltered inline-16-to-open-addressed review inventory table
+// (mirrors `source/package_review.rs::ReviewInventoryTable`).
+public const REVIEW_TABLE_INLINE_LIMIT: u64 = 16u64;
+public const REVIEW_TABLE_MAX_ENTRIES: u64 = 64u64;
+public const REVIEW_TABLE_SLOT_COUNT: u64 = 128u64;
+
+public data ReviewRootKey [copy] {
+    root_count: u64;
+    first_root: u64;
+    last_root: u64;
+    roots_digest: u64;
+}
+
+public data ReviewInventoryEntry [copy] {
+    key_hash: u64;
+    roots_key: ReviewRootKey;
+    demanded_count: u64;
+    first_boundary_id: u64;
+}
+
+public data ReviewInventoryTable [copy] {
+    entry_count: u64;
+    use_slots: bool;
+    entries: [ReviewInventoryEntry; 64];
+    slots: [u16; 128];
+}
+
+public data ReviewInventoryLookup [copy] {
+    found: bool;
+    demanded_count: u64;
+    first_boundary_id: u64;
+}
+
+public machine review_inventory_empty(
+) -> ReviewInventoryTable {
+    zero_value::<ReviewInventoryTable>()
+}
+
+machine review_root_key_same(
+    left: ReviewRootKey,
+    right: ReviewRootKey
+) -> bool {
+    left.root_count == right.root_count && left.first_root == right.first_root && left.last_root == right.last_root && left.roots_digest == right.roots_digest
+}
+
+machine review_root_key_hash(
+    roots_key: ReviewRootKey
+) -> u64 {
+    let a: u64 = (roots_key.root_count & 4294967295u64) * 2654435761u64;
+    let b: u64 = (roots_key.first_root & 4294967295u64) * 2246822519u64;
+    let c: u64 = (roots_key.last_root & 4294967295u64) * 3266489917u64;
+    let d_lo: u64 = (roots_key.roots_digest & 4294967295u64) * 2654435761u64;
+    let d_hi: u64 = ((roots_key.roots_digest >> 32u64) & 4294967295u64) * 2246822519u64;
+    let combined: u64 = a ^ b ^ c ^ d_lo ^ d_hi;
+    combined ^ (combined >> 16u64) ^ (combined >> 32u64)
+}
+
+machine review_linear_find(
+    table: @ReviewInventoryTable,
+    roots_key: ReviewRootKey,
+    key_hash: u64,
+    entry_index: u64
+) -> u64
+    requires entry_index <= REVIEW_TABLE_MAX_ENTRIES
+    ensures result <= REVIEW_TABLE_MAX_ENTRIES
+    terminates by REVIEW_TABLE_MAX_ENTRIES - entry_index
+{
+    match entry_index < table.entry_count && entry_index < REVIEW_TABLE_MAX_ENTRIES {
+        false -> REVIEW_TABLE_MAX_ENTRIES,
+        true ->
+            match table.entries[entry_index].key_hash == key_hash && review_root_key_same(table.entries[entry_index].roots_key, roots_key) {
+                true -> entry_index,
+                false -> review_linear_find(table, roots_key, key_hash, entry_index + 1u64)
+            }
+    }
+}
+
+machine review_probe_find(
+    table: @ReviewInventoryTable,
+    roots_key: ReviewRootKey,
+    key_hash: u64,
+    slot_position: u64,
+    probe_step: u64
+) -> u64
+    requires slot_position < REVIEW_TABLE_SLOT_COUNT
+    requires probe_step <= REVIEW_TABLE_SLOT_COUNT
+    ensures result <= REVIEW_TABLE_MAX_ENTRIES
+    terminates by REVIEW_TABLE_SLOT_COUNT - probe_step
+{
+    match probe_step < REVIEW_TABLE_SLOT_COUNT {
+        false -> REVIEW_TABLE_MAX_ENTRIES,
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> REVIEW_TABLE_MAX_ENTRIES,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < REVIEW_TABLE_MAX_ENTRIES && table.entries[entry_index].key_hash == key_hash && review_root_key_same(
+                            table.entries[entry_index].roots_key,
+                            roots_key
+                        ) {
+                        true -> entry_index,
+                        false -> review_probe_find(table, roots_key, key_hash, (slot_position + 1u64) & (REVIEW_TABLE_SLOT_COUNT - 1u64), probe_step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine review_find_entry(
+    table: @ReviewInventoryTable,
+    roots_key: ReviewRootKey,
+    key_hash: u64
+) -> u64
+    ensures result <= REVIEW_TABLE_MAX_ENTRIES
+{
+    match table.use_slots {
+        false -> review_linear_find(table, roots_key, key_hash, 0u64),
+        true -> review_probe_find(table, roots_key, key_hash, key_hash & (REVIEW_TABLE_SLOT_COUNT - 1u64), 0u64)
+    }
+}
+
+machine review_place_slot(
+    table: @mutable ReviewInventoryTable,
+    entry_index: u64,
+    slot_position: u64,
+    probe_step: u64
+)
+    requires entry_index < REVIEW_TABLE_MAX_ENTRIES
+    requires slot_position < REVIEW_TABLE_SLOT_COUNT
+    requires probe_step <= REVIEW_TABLE_SLOT_COUNT
+    terminates by REVIEW_TABLE_SLOT_COUNT - probe_step
+{
+    transition probe_step < REVIEW_TABLE_SLOT_COUNT {
+        false -> {},
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            transition encoded > 0u64 {
+                false -> {
+                    table.slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                true -> review_place_slot(table, entry_index, (slot_position + 1u64) & (REVIEW_TABLE_SLOT_COUNT - 1u64), probe_step + 1u64)
+            }
+        }
+    }
+}
+
+machine review_rebuild_slots(
+    table: @mutable ReviewInventoryTable,
+    entry_index: u64
+)
+    requires entry_index <= REVIEW_TABLE_MAX_ENTRIES
+    terminates by REVIEW_TABLE_MAX_ENTRIES - entry_index
+{
+    transition entry_index < table.entry_count && entry_index < REVIEW_TABLE_MAX_ENTRIES {
+        false -> {},
+        true -> {
+            let slot_position: u64 = table.entries[entry_index].key_hash & (REVIEW_TABLE_SLOT_COUNT - 1u64);
+            review_place_slot(table, entry_index, slot_position, 0u64);
+            review_rebuild_slots(table, entry_index + 1u64)
+        }
+    }
+}
+
+public machine review_inventory_get(
+    table: @ReviewInventoryTable,
+    roots_key: ReviewRootKey
+) -> ReviewInventoryLookup {
+    let key_hash: u64 = review_root_key_hash(roots_key);
+    let entry_index: u64 = review_find_entry(table, roots_key, key_hash);
+    match entry_index < REVIEW_TABLE_MAX_ENTRIES {
+        false -> ReviewInventoryLookup { found: false, demanded_count: 0u64, first_boundary_id: 0u64 },
+        true ->
+            ReviewInventoryLookup {
+                found: true,
+                demanded_count: table.entries[entry_index].demanded_count,
+                first_boundary_id: table.entries[entry_index].first_boundary_id
+            }
+    }
+}
+
+public machine review_inventory_insert(
+    table: @mutable ReviewInventoryTable,
+    roots_key: ReviewRootKey,
+    demanded_count: u64,
+    first_boundary_id: u64
+) -> bool {
+    let key_hash: u64 = review_root_key_hash(roots_key);
+    let existing: u64 = review_find_entry(table, roots_key, key_hash);
+    match existing < REVIEW_TABLE_MAX_ENTRIES {
+        true -> {
+            table.entries[existing].demanded_count = demanded_count;
+            table.entries[existing].first_boundary_id = first_boundary_id;
+            true
+        },
+        false ->
+            match table.entry_count < REVIEW_TABLE_MAX_ENTRIES {
+                false -> false,
+                true -> {
+                    let entry_index: u64 = table.entry_count;
+                    table.entries[entry_index] = ReviewInventoryEntry {
+                        key_hash: key_hash,
+                        roots_key: roots_key,
+                        demanded_count: demanded_count,
+                        first_boundary_id: first_boundary_id
+                    };
+                    table.entry_count = entry_index + 1u64;
+                    match table.use_slots {
+                        true -> {
+                            review_place_slot(table, entry_index, key_hash & (REVIEW_TABLE_SLOT_COUNT - 1u64), 0u64);
+                        },
+                        false -> {
+                            match table.entry_count > REVIEW_TABLE_INLINE_LIMIT {
+                                false -> {},
+                                true -> {
+                                    table.use_slots = true;
+                                    review_rebuild_slots(table, 0u64);
+                                }
+                            };
+                        }
+                    };
+                    true
+                }
+            }
     }
 }

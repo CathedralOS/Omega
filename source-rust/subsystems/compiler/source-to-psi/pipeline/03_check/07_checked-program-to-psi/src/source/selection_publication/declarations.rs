@@ -115,17 +115,189 @@ fn collect_package_witness_scopes(typed: &TypedTrees) -> Vec<WitnessScopeKey> {
     scopes
 }
 
+const DECLARATION_TABLE_INLINE_LIMIT: usize = 16;
+
+fn callable_declaration_hash(purpose: SelectionPurpose, identity: &str) -> u64 {
+    std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, (purpose, identity))
+}
+
+#[derive(Default)]
+pub(super) struct CallableDeclarationTable {
+    hashes: Vec<u64>,
+    entries: Vec<((SelectionPurpose, String), SelectionDeclarationId)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl CallableDeclarationTable {
+    fn find_entry(
+        &self,
+        purpose: SelectionPurpose,
+        identity: &str,
+        entry_hash: u64,
+    ) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .hashes
+                .iter()
+                .enumerate()
+                .position(|(entry_index, &existing_hash)| {
+                    existing_hash == entry_hash
+                        && self.entries[entry_index].0.0 == purpose
+                        && self.entries[entry_index].0.1 == identity
+                });
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (entry_hash as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.hashes[entry_index] == entry_hash
+                && self.entries[entry_index].0.0 == purpose
+                && self.entries[entry_index].0.1 == identity
+            {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, &entry_hash) in self.hashes.iter().enumerate() {
+            let mut slot_position = (entry_hash as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn get(&self, purpose: SelectionPurpose, identity: &str) -> Option<SelectionDeclarationId> {
+        let entry_hash = callable_declaration_hash(purpose, identity);
+        let entry_index = self.find_entry(purpose, identity, entry_hash)?;
+        Some(self.entries[entry_index].1)
+    }
+
+    fn insert(
+        &mut self,
+        purpose: SelectionPurpose,
+        identity: String,
+        declaration_id: SelectionDeclarationId,
+    ) {
+        let entry_hash = callable_declaration_hash(purpose, identity.as_str());
+        if let Some(entry_index) = self.find_entry(purpose, identity.as_str(), entry_hash) {
+            self.entries[entry_index].1 = declaration_id;
+            return;
+        }
+        let entry_index = self.entries.len();
+        self.hashes.push(entry_hash);
+        self.entries.push(((purpose, identity), declaration_id));
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if self.entries.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(32);
+                self.rebuild_slots(next_slot_count);
+            } else {
+                let slot_mask = slots.len() - 1;
+                let mut slot_position = (entry_hash as usize) & slot_mask;
+                while slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                slots[slot_position] = Some(entry_index);
+            }
+        } else if self.entries.len() > DECLARATION_TABLE_INLINE_LIMIT {
+            self.rebuild_slots(64);
+        }
+    }
+}
+
+fn core_operator_hash(application: CoreIntegerOperatorSignature) -> u64 {
+    std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, application)
+}
+
+#[derive(Default)]
+pub(super) struct CoreOperatorTable {
+    entries: Vec<(CoreIntegerOperatorSignature, SelectionDeclarationId)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl CoreOperatorTable {
+    fn find_entry(&self, application: CoreIntegerOperatorSignature) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|(existing, _)| *existing == application);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (core_operator_hash(application) as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.entries[entry_index].0 == application {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, (application, _)) in self.entries.iter().copied().enumerate() {
+            let mut slot_position = (core_operator_hash(application) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn get(&self, application: CoreIntegerOperatorSignature) -> Option<SelectionDeclarationId> {
+        let entry_index = self.find_entry(application)?;
+        Some(self.entries[entry_index].1)
+    }
+
+    fn insert(
+        &mut self,
+        application: CoreIntegerOperatorSignature,
+        declaration_id: SelectionDeclarationId,
+    ) {
+        if let Some(entry_index) = self.find_entry(application) {
+            self.entries[entry_index].1 = declaration_id;
+            return;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((application, declaration_id));
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if self.entries.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(32);
+                self.rebuild_slots(next_slot_count);
+            } else {
+                let slot_mask = slots.len() - 1;
+                let mut slot_position = (core_operator_hash(application) as usize) & slot_mask;
+                while slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                slots[slot_position] = Some(entry_index);
+            }
+        } else if self.entries.len() > DECLARATION_TABLE_INLINE_LIMIT {
+            self.rebuild_slots(64);
+        }
+    }
+}
+
 pub(super) struct Declarations<'source> {
     pub(super) typed: &'source TypedTrees,
     pub(super) build_entry_source: Option<&'source source_admission::SourceFile>,
     pub(super) ids: SymbolRows<SelectionDeclarationId>,
     pub(super) identities: SymbolRows<DeclarationIdentity>,
     pub(super) contracts: SymbolRows<CallableScope>,
-    pub(super) callable_declarations: Vec<((SelectionPurpose, String), SelectionDeclarationId)>,
+    pub(super) callable_declarations: CallableDeclarationTable,
     pub(super) slot_boundaries:
         arena::IdTable<semantic_vocabulary::BoundaryMachineId, Option<SelectionDeclarationId>>,
     pub(super) sources: Vec<(SelectionDeclarationId, source_text::SourceSpan)>,
-    pub(super) core_operators: Vec<(CoreIntegerOperatorSignature, SelectionDeclarationId)>,
+    pub(super) core_operators: CoreOperatorTable,
     package_witness_scopes: Vec<WitnessScopeKey>,
     scope_scratch: Vec<SymbolHandle>,
 }
@@ -252,10 +424,10 @@ impl<'source> Declarations<'source> {
             ids: SymbolRows::new(source.source().symbols.symbols().nodes().len()),
             identities,
             contracts,
-            callable_declarations: Vec::new(),
+            callable_declarations: CallableDeclarationTable::default(),
             slot_boundaries: elaboration.boundaries.map(|_, _| None),
             sources: Vec::new(),
-            core_operators: Vec::new(),
+            core_operators: CoreOperatorTable::default(),
             package_witness_scopes,
             scope_scratch: Vec::new(),
         })
@@ -271,10 +443,10 @@ impl<'source> Declarations<'source> {
             ids: SymbolRows::new(count),
             identities: SymbolRows::new(count),
             contracts: SymbolRows::new(count),
-            callable_declarations: Vec::new(),
+            callable_declarations: CallableDeclarationTable::default(),
             slot_boundaries: arena::IdTable::default(),
             sources: Vec::new(),
-            core_operators: Vec::new(),
+            core_operators: CoreOperatorTable::default(),
             package_witness_scopes: collect_package_witness_scopes(typed),
             scope_scratch: Vec::new(),
         }
@@ -290,13 +462,9 @@ impl<'source> Declarations<'source> {
                 "core integer operator has an invalid catalog application",
             ));
         }
-        let insert_at = match self
-            .core_operators
-            .binary_search_by(|(existing, _)| existing.cmp(&application))
-        {
-            Ok(index) => return Ok(self.core_operators[index].1),
-            Err(index) => index,
-        };
+        if let Some(existing_id) = self.core_operators.get(application) {
+            return Ok(existing_id);
+        }
         let identity = intrinsic_identity(&application, "core-integer-policy-operator-v1:")?;
         let id = output.declarations.push(SelectionDeclaration {
             identity: identity.clone(),
@@ -305,7 +473,7 @@ impl<'source> Declarations<'source> {
             custody: DeclarationCustody::Toolchain,
             purpose: SelectionPurpose::Product,
         });
-        self.core_operators.insert(insert_at, (application, id));
+        self.core_operators.insert(application, id);
         Ok(id)
     }
 
@@ -567,32 +735,24 @@ impl<'source> Declarations<'source> {
         };
         // Deduplicate callable declarations by purpose and applied identity.
         let id = if declaration.callable_identity.is_some() {
-            match self.callable_declarations.binary_search_by(
-                |((existing_purpose, existing_identity), _)| {
-                    (*existing_purpose, existing_identity.as_str())
-                        .cmp(&(purpose, declaration.identity.as_str()))
-                },
-            ) {
-                Ok(index) => {
-                    let id = self.callable_declarations[index].1;
-                    if output.declarations.get(id) != Some(&declaration)
-                        || self.source_span(id)? != span
-                    {
-                        return Err(refused(
-                            "one callable declaration identity has competing source evidence",
-                        ));
-                    }
-                    self.ids.insert(symbol, id)?;
-                    return Ok(id);
+            if let Some(id) = self
+                .callable_declarations
+                .get(purpose, declaration.identity.as_str())
+            {
+                if output.declarations.get(id) != Some(&declaration)
+                    || self.source_span(id)? != span
+                {
+                    return Err(refused(
+                        "one callable declaration identity has competing source evidence",
+                    ));
                 }
-                Err(index) => {
-                    let identity_key = declaration.identity.clone();
-                    let id = output.declarations.push(declaration);
-                    self.callable_declarations
-                        .insert(index, ((purpose, identity_key), id));
-                    id
-                }
+                self.ids.insert(symbol, id)?;
+                return Ok(id);
             }
+            let identity_key = declaration.identity.clone();
+            let id = output.declarations.push(declaration);
+            self.callable_declarations.insert(purpose, identity_key, id);
+            id
         } else {
             output.declarations.push(declaration)
         };
@@ -877,5 +1037,74 @@ mod tests {
             intrinsic_identity(&value, "test-domain-v1:").unwrap(),
             expected
         );
+    }
+
+    #[test]
+    fn callable_and_core_operator_tables_rehash_cleanly() {
+        let mut callables = super::CallableDeclarationTable::default();
+        for step in 1u64..=30 {
+            let id_build = super::SelectionDeclarationId::new(step * 2).unwrap();
+            let id_product = super::SelectionDeclarationId::new(step * 2 + 1).unwrap();
+            let identity = format!("callable-id-{step}");
+            callables.insert(super::SelectionPurpose::Build, identity.clone(), id_build);
+            callables.insert(super::SelectionPurpose::Product, identity, id_product);
+        }
+        assert!(callables.slots.is_some());
+        for step in 1u64..=30 {
+            let identity = format!("callable-id-{step}");
+            assert_eq!(
+                callables.get(super::SelectionPurpose::Build, identity.as_str()),
+                super::SelectionDeclarationId::new(step * 2)
+            );
+            assert_eq!(
+                callables.get(super::SelectionPurpose::Product, identity.as_str()),
+                super::SelectionDeclarationId::new(step * 2 + 1)
+            );
+        }
+        assert_eq!(
+            callables.get(super::SelectionPurpose::Build, "missing-callable"),
+            None
+        );
+
+        let mut operators = super::CoreOperatorTable::default();
+        for width in 1u64..=30 {
+            let operand = numerics::intrinsics::CoreIntegerOperand {
+                carrier: numerics::integer_carrier::FixedInteger::unsigned(width),
+                policy: numerics::arithmetic::ArithmeticDomain::Wrapping,
+            };
+            let sig = super::CoreIntegerOperatorSignature::select(
+                numerics::intrinsics::ScalarBinaryOperation::Add,
+                [operand, operand],
+            )
+            .unwrap();
+            let id = super::SelectionDeclarationId::new(width).unwrap();
+            operators.insert(sig, id);
+        }
+        assert!(operators.slots.is_some());
+        for width in 1u64..=30 {
+            let operand = numerics::intrinsics::CoreIntegerOperand {
+                carrier: numerics::integer_carrier::FixedInteger::unsigned(width),
+                policy: numerics::arithmetic::ArithmeticDomain::Wrapping,
+            };
+            let sig = super::CoreIntegerOperatorSignature::select(
+                numerics::intrinsics::ScalarBinaryOperation::Add,
+                [operand, operand],
+            )
+            .unwrap();
+            assert_eq!(
+                operators.get(sig),
+                super::SelectionDeclarationId::new(width)
+            );
+        }
+        let absent_operand = numerics::intrinsics::CoreIntegerOperand {
+            carrier: numerics::integer_carrier::FixedInteger::unsigned(64),
+            policy: numerics::arithmetic::ArithmeticDomain::Wrapping,
+        };
+        let absent = super::CoreIntegerOperatorSignature::select(
+            numerics::intrinsics::ScalarBinaryOperation::Subtract,
+            [absent_operand, absent_operand],
+        )
+        .unwrap();
+        assert_eq!(operators.get(absent), None);
     }
 }
