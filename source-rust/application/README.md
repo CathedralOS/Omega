@@ -124,8 +124,7 @@ still passes representations through ordinary functions.
 
 The [command-line contract](../../wiki/spec/build/command_line.md) owns
 ratified subsystem routing and public **Psi** naming; the spellings below follow
-it. Flat `install`/`update`, action-first `audit`, and
-`inspect-terminal` are rejected, not aliases.
+it.
 The CLI passes the named path to the source subsystem. Its parse action checks the file with the compiler’s lexer and parser. Imported files may be absent.
 `omega source complexity <root.omg>` [reports logical work](../subsystems/source/complexity/README.md)
 for the published entry. Select another entry with `--machine` or inspect an already published dependency with `--helper`. Use `--budget` for a work threshold,
