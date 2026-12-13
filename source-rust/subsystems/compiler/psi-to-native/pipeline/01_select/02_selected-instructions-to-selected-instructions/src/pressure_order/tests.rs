@@ -125,3 +125,52 @@ fn reject_changed_effects_missing_leaves_and_illegal_sources() {
         assert!(plan(&invalid, mode).is_none());
     }
 }
+
+#[test]
+fn stop_at_the_first_exhausted_resource_and_reindex_call_contracts() {
+    let original = example(NativeTarget::windows_x64(), [0, 3, 1, 2]);
+    let combined = Mode::parse("combined").unwrap();
+    for (limits, count) in [
+        ([1, 2, 1000, 2], 0),
+        ([1000, 2, 1, 2], 0),
+        ([1000, 1, 1000, 2], 1),
+        ([1000, 2, 1000, 1], 1),
+        ([1000, 2, 1000, 2], 2),
+    ] {
+        let [visits, candidates, checks, commits] = limits;
+        let budget = OptimizationWorkBudget::new(visits, candidates, checks, commits, 1).unwrap();
+        let mut input = [original.clone(), original.clone()];
+        assert_eq!(experiment(&mut input, combined, budget), count);
+        for function in &input[..count] {
+            assert_eq!(cost(function).peak, 2);
+            assert!(function.ids_are_positions());
+            let ids: Vec<_> = function
+                .instructions()
+                .filter(|row| matches!(row.kind, Kind::CallScalar { .. }))
+                .map(|row| row.id)
+                .collect();
+            assert_eq!(ids.len(), 4);
+            for (contract, expected) in function.calls.iter().zip(ids) {
+                assert_eq!(contract.instruction, expected);
+            }
+        }
+        assert!(input[count..].iter().all(|function| function == &original));
+    }
+}
+
+#[test]
+fn keep_terminal_reads_and_reject_observers_of_moved_flags() {
+    let combined = Mode::parse("combined").unwrap();
+    let mut original = example(NativeTarget::windows_x64(), [0, 3, 1, 2]);
+    let flags = original.blocks[0].instructions[8].clobbers[0];
+    let stack = original.blocks[0].instructions[0].implicit_uses[0];
+    assert_ne!(flags, stack);
+    terminator_instruction_mut(&mut original.blocks[0].terminator)
+        .implicit_uses
+        .push(stack);
+    let (candidate, _, _, _, _) = plan(&original, combined).unwrap();
+    assert!(certificate::valid(&original, &candidate, true, true));
+    original.blocks[0].instructions[4].implicit_uses.push(flags);
+    let (interfering, _, _, _, _) = plan(&original, combined).unwrap();
+    assert!(!certificate::valid(&original, &interfering, true, true));
+}

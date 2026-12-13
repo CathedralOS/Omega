@@ -1,19 +1,15 @@
 //! Research only. Price scheduling and regrouping independently on the same
 //! selected input. Normal compilation has neither this code nor its controls.
-use std::io::Write;
-use std::sync::Arc;
-
 use optimization_core::OptimizationWorkBudget;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
     SelectedCallTarget, SelectedFunction, SelectedInstruction, SelectedInstructionKind as Kind,
-    SelectedProgram, SelectedTerminator, VirtualRegisterOrigin, compaction::renumber_function,
+    SelectedTerminator, VirtualRegisterOrigin, compaction::renumber_function,
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 
 #[path = "pressure_order/certificate.rs"]
 mod certificate;
-#[cfg(test)]
 #[path = "pressure_order/tests.rs"]
 mod tests;
 
@@ -38,62 +34,23 @@ impl Mode {
     }
 }
 
-pub(super) fn experiment(program: &mut SelectedProgram, budget: OptimizationWorkBudget) {
-    let Some(directory) = std::env::var_os("OMEGA_ALLOCATION_DIR") else {
-        return;
-    };
-    // The optional trace is a diagnostic for examining declined shapes. It
-    // never supplies input to a transformation or modifies the work budget.
-    if std::env::var_os("OMEGA_PRESSURE_TRACE").is_some() {
-        let mut output =
-            std::fs::File::create(std::path::Path::new(&directory).join("selected.txt")).unwrap();
-        writeln!(output, "{budget:?}").unwrap();
-        for function in program.plan.functions.iter().take(256) {
-            if function.calls.len() < 2
-                || function.blocks.len() != 1
-                || function.virtual_registers.len() > 4096
-                || function.blocks[0].instructions.len() > 1024
-            {
-                continue;
-            }
-            writeln!(
-                output,
-                "machine {:?} {} blocks {} calls",
-                function.machine,
-                function.blocks.len(),
-                function.calls.len()
-            )
-            .unwrap();
-            writeln!(output, "ids {} memory {} outgoing {} settlements {} direct {} plan {:?} first contract {:?}", function.ids_are_positions(), function.memory_accesses.len(), function.outgoing_arguments.len(),function.boundary_settlements.len(),direct_calls(function), plan(function, Mode::parse("combined").unwrap()).map(|(candidate,_,_,regrouped,_)|certificate::valid(function,&candidate,regrouped,true)),function.calls.first()).unwrap();
-            for value in &function.virtual_registers {
-                writeln!(output, "{value:?}").unwrap();
-            }
-            for row in function.instructions_and_terminators() {
-                writeln!(output, "{row:?}").unwrap();
-            }
-        }
-    }
-    let Some(mode) = std::env::var("OMEGA_ORDER_RESEARCH")
-        .ok()
-        .and_then(|name| Mode::parse(&name))
-    else {
-        return;
-    };
+// Apply at most one schedule to each function of a detached test input.
+// Production Build never reads a treatment or invokes this experiment.
+fn experiment(
+    functions: &mut [SelectedFunction],
+    mode: Mode,
+    budget: OptimizationWorkBudget,
+) -> usize {
+    let mut accepted = 0;
     let mut remaining = budget.commits().min(64);
     let mut visits = budget.rule_evaluations().min(65_536);
     let mut candidates = budget.candidates().min(256);
     let mut checks = budget.validation_steps().min(65_536);
-    let mut evidence = std::env::var_os("OMEGA_ALLOCATION_TIMING_ONLY").is_none().then(|| {
-        let mut file = std::fs::File::create(std::path::Path::new(&directory).join("ordering.csv")).unwrap();
-        writeln!(file, "machine,operator,terms,reassociated,moved,old_peak,new_peak,old_crossings,new_crossings").unwrap();
-        file
-    });
-    for index in 0..program.plan.functions.len() {
+    for original in functions {
         if remaining == 0 || candidates == 0 || visits == 0 {
             break;
         }
         visits -= 1;
-        let original = &program.plan.functions[index];
         if original.blocks.len() != 1 || original.calls.len() < 2 || original.calls.len() > 128 {
             continue;
         }
@@ -104,7 +61,7 @@ pub(super) fn experiment(program: &mut SelectedProgram, budget: OptimizationWork
         }
         visits -= extent;
         candidates -= 1;
-        let Some((mut candidate, first, terms, regrouped, moved)) = plan(original, mode) else {
+        let Some((mut candidate, _, _, regrouped, _)) = plan(original, mode) else {
             continue;
         };
         checks -= extent;
@@ -117,23 +74,12 @@ pub(super) fn experiment(program: &mut SelectedProgram, budget: OptimizationWork
         if new.peak > old.peak || new.crossings > old.crossings {
             continue;
         }
-        if let Some(output) = &mut evidence {
-            writeln!(
-                output,
-                "{},{:?},{terms},{regrouped},{moved},{},{},{},{}",
-                original.machine.get(),
-                original.blocks[0].instructions[first].kind,
-                old.peak,
-                new.peak,
-                old.crossings,
-                new.crossings
-            )
-            .unwrap();
-        }
         renumber_function(&mut candidate);
-        Arc::make_mut(&mut program.plan).functions[index] = candidate;
+        *original = candidate;
         remaining -= 1;
+        accepted += 1;
     }
+    accepted
 }
 
 // Measure cuts between instructions with scalar operands, counting a live

@@ -14,7 +14,7 @@ extern crate selected_instruction_analyses;
 #[path = "src/aegraph/mod.rs"]
 pub(crate) mod aegraph;
 mod optimization_output;
-#[cfg(feature = "pressure-order-research")]
+#[cfg(test)]
 #[path = "src/pressure_order.rs"]
 mod pressure_order;
 #[path = "src/selected_rewrites/mod.rs"]
@@ -86,10 +86,6 @@ pub fn optimize_selected_instructions(
             selected_instructions::SelectedInstructionPlanHandle::of(&plan),
         );
         program.plan = plan;
-    }
-    #[cfg(feature = "pressure-order-research")]
-    if selections.is_empty() {
-        pressure_order::experiment(&mut program, budget_per_pass);
     }
     selected_instructions::verify_selected_plan_invariants(&program.plan)
         .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
