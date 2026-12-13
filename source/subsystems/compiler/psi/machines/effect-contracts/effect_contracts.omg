@@ -11,14 +11,19 @@ public const EC_OK: u8 = 0u8;
 public const EC_ERR_NOT_NORMALIZED: u8 = 1u8;
 public const EC_ERR_OUT_OF_TELESCOPE: u8 = 2u8;
 
+// Overflow marks an incomplete union. A join can already have normalized
+// or extended a prefix when it runs out of space. Only use the result as
+// a contract when overflow is false.
 public data BoolDepResult [copy] {
     concrete: bool;
     param_count: u64;
+    overflow: bool;
 }
 
 public data SetDepResult [copy] {
     concrete_count: u64;
     param_count: u64;
+    overflow: bool;
 }
 
 machine insert_sorted_u32_step(
@@ -159,11 +164,8 @@ public machine bool_dep_normalize(
     requires param_count <= params.length
 {
     transition concrete {
-        true -> BoolDepResult { concrete: true, param_count: 0u64 },
-        false -> BoolDepResult {
-                concrete: false,
-                param_count: sort_and_dedup_u32(params, param_count)
-            }
+        true -> BoolDepResult { concrete: true, .. },
+        false -> BoolDepResult { param_count: sort_and_dedup_u32(params, param_count), .. }
     }
 }
 
@@ -177,27 +179,6 @@ public machine bool_dep_is_normalized(
     transition concrete && param_count > 0u64 {
         true -> false,
         false -> is_strictly_increasing_u32(params, param_count)
-    }
-}
-
-machine append_u32_loop(
-    dst: @mutable [u32],
-    dst_len: u64,
-    src: @[u32],
-    src_idx: u64,
-    src_len: u64
-) -> u64
-    requires src_len <= src.length
-    requires src_idx <= src_len
-    terminates by src_len - src_idx
-{
-    let dcap: u64 = dst.length;
-    transition src_idx >= src_len || dst_len >= dcap {
-        true -> dst_len,
-        false -> {
-            dst[dst_len] = src[src_idx];
-            append_u32_loop(dst, dst_len + 1u64, src, src_idx + 1u64, src_len)
-        }
     }
 }
 
@@ -231,223 +212,206 @@ machine sorted_lower_bound_u32(
     }
 }
 
-machine sorted_contains_u32(
-    buf: @[u32],
-    len: u64,
-    item: u32
-) -> bool
-    requires len <= buf.length
-{
-    match len == 0u64 {
-        true -> false,
-        false -> {
-            let first: u32 = buf[0u64];
-            match item <= first {
-                true -> item == first,
-                false -> {
-                    let last_index: u64 = len - 1u64;
-                    let last: u32 = buf[last_index];
-                    match item >= last {
-                        true -> item == last,
-                        false ->
-                            match last_index <= 1u64 {
-                                true -> false,
-                                false -> {
-                                    let slot: u64 = sorted_lower_bound_u32(buf, item, last_index, 1u64, last_index - 1u64);
-                                    slot < last_index && buf[slot] == item
-                                }
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine all_contained_u32(
-    dst: @[u32],
-    dst_len: u64,
-    src: @[u32],
-    src_idx: u64,
-    src_len: u64
-) -> bool
-    requires dst_len <= dst.length
-    requires src_len <= src.length
-    requires src_idx <= src_len
-    terminates by src_len - src_idx
-{
-    transition src_idx >= src_len {
-        true -> true,
-        false ->
-            match sorted_contains_u32(dst, dst_len, src[src_idx]) {
-                true -> all_contained_u32(dst, dst_len, src, src_idx + 1u64, src_len),
-                false -> false
-            }
-    }
+data UnionSize [copy] {
+    count: u64;
+    overflow: bool;
 }
 
 machine shift_up_u32(
-    buf: @mutable [u32],
+    entries: @mutable [u32],
     slot: u64,
-    pos: u64
+    end: u64
 )
-    requires slot <= pos && pos < buf.length
-    terminates by pos - slot
+    requires slot <= end && end < entries.length
+    terminates by end - slot
 {
-    transition pos > slot {
+    transition end > slot {
         true -> {
-            buf[pos] = buf[pos - 1u64];
-            shift_up_u32(buf, slot, pos - 1u64)
+            entries[end] = entries[end - 1u64];
+            shift_up_u32(entries, slot, end - 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
 machine insert_unique_sorted_u32(
-    buf: @mutable [u32],
-    len: u64,
+    entries: @mutable [u32],
+    count: u64,
+    item: u32
+) -> UnionSize
+    requires count <= entries.length
+    ensures result.count <= entries.length
+{
+    let slot: u64 = match {
+        count == 0u64 || item > entries[count - 1u64] -> count,
+        item == entries[count - 1u64] -> count - 1u64,
+        _ -> sorted_lower_bound_u32(@entries[..], item, count, 0u64, count)
+    };
+    transition {
+        slot < count && entries[slot] == item -> UnionSize { count: count, .. },
+        count < entries.length && slot <= count -> {
+            shift_up_u32(entries, slot, count);
+            entries[slot] = item;
+            UnionSize { count: count + 1u64, .. }
+        },
+        _ -> UnionSize { count: count, overflow: true }
+    }
+}
+
+// A noncanonical input can repeat the same contribution. Insert each
+// new item into the sorted prefix so duplicates never occupy spare slots.
+machine insert_source_u32(
+    destination: @mutable [u32],
+    count: u64,
+    source: @[u32],
+    position: u64,
+    source_count: u64
+) -> UnionSize
+    requires count <= destination.length
+    requires position <= source_count && source_count <= source.length
+    ensures result.count <= destination.length
+    terminates by source_count - position
+{
+    transition position == source_count {
+        true -> UnionSize { count: count, .. },
+        false -> {
+            let inserted: UnionSize = insert_unique_sorted_u32(destination, count, source[position]);
+            transition inserted.overflow {
+                true -> inserted,
+                false -> insert_source_u32(destination, inserted.count, source, position + 1u64, source_count)
+            }
+        }
+    }
+}
+
+// Return the first remaining target position that could contain this ID.
+machine advance_to_entry(
+    destination: @[u32],
+    position: u64,
     item: u32
 ) -> u64
-    requires len <= buf.length
-    ensures result <= buf.length
+    requires position <= destination.length
+    ensures result <= destination.length
+    terminates by destination.length - position
 {
-    match len == 0u64 {
-        true ->
-            match buf.length > 0u64 {
-                true -> {
-                    buf[0u64] = item;
-                    1u64
+    transition position < destination.length && destination[position] < item {
+        true -> advance_to_entry(destination, position + 1u64, item),
+        _ -> position
+    }
+}
+
+// Each row is canonical. A match consumes one entry from both rows.
+machine missing_entry_count(
+    destination: @[u32],
+    source: @[u32],
+    position: u64,
+    source_index: u64,
+    matches: u64
+) -> u64
+    requires position <= destination.length && matches <= source_index && source_index <= source.length
+    terminates by source.length - source_index
+{
+    transition position < destination.length && source_index < source.length {
+        true -> {
+            let item: u32 = source[source_index];
+            let candidate: u64 = advance_to_entry(destination, position, item);
+            transition candidate < destination.length && destination[candidate] == item {
+                true -> missing_entry_count(destination, source, candidate + 1u64, source_index + 1u64, matches + 1u64),
+                _ -> missing_entry_count(destination, source, candidate, source_index + 1u64, matches)
+            }
+        },
+        _ -> {
+            source.length - matches
+        }
+    }
+}
+
+// Fill from the end. Once the output meets the unread destination,
+// the rest of the source is already present.
+machine merge_back_u32(
+    destination: @mutable [u32],
+    left: u64,
+    source: @[u32],
+    right: u64,
+    output: u64
+)
+    requires left <= destination.length
+    requires right <= source.length
+    requires output <= destination.length
+    terminates by output
+{
+    transition {
+        output <= left || right == 0u64 -> {},
+        _ -> {
+            let item: u32 = source[right - 1u64];
+            transition {
+                left > 0u64 && destination[left - 1u64] > item -> {
+                    destination[output - 1u64] = destination[left - 1u64];
+                    merge_back_u32(destination, left - 1u64, source, right, output - 1u64)
                 },
-                false -> 0u64
-            },
-        false -> {
-            let last_index: u64 = len - 1u64;
-            let last_val: u32 = buf[last_index];
-            match item == last_val {
-                true -> len,
-                false ->
-                    match item > last_val {
-                        true ->
-                            match len < buf.length {
-                                true -> {
-                                    buf[len] = item;
-                                    len + 1u64
-                                },
-                                false -> len
-                            },
-                        false -> {
-                            let first_val: u32 = buf[0u64];
-                            match item == first_val {
-                                true -> len,
-                                false ->
-                                    match item < first_val {
-                                        true ->
-                                            match len < buf.length {
-                                                true -> {
-                                                    shift_up_u32(buf, 0u64, len);
-                                                    buf[0u64] = item;
-                                                    len + 1u64
-                                                },
-                                                false -> len
-                                            },
-                                        false -> {
-                                            let slot: u64 = match last_index <= 1u64 {
-                                                true -> 1u64,
-                                                false -> sorted_lower_bound_u32(@buf[..], item, last_index, 1u64, last_index - 1u64)
-                                            };
-                                            match slot < len && buf[slot] == item {
-                                                true -> len,
-                                                false ->
-                                                    match len < buf.length && slot <= len {
-                                                        true -> {
-                                                            shift_up_u32(buf, slot, len);
-                                                            buf[slot] = item;
-                                                            len + 1u64
-                                                        },
-                                                        false -> len
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
-                    }
+                _ -> {
+                    let prefix: u64 = match left > 0u64 && destination[left - 1u64] == item {
+                        true -> left - 1u64,
+                        false -> left
+                    };
+                    destination[output - 1u64] = item;
+                    merge_back_u32(destination, prefix, source, right - 1u64, output - 1u64)
+                }
             }
         }
     }
 }
 
 machine extend_sorted_dedup_u32(
-    dst: @mutable [u32],
-    dst_len: u64,
-    src: @[u32],
-    src_len: u64
-) -> u64
-    requires dst_len <= dst.length
-    requires src_len <= src.length
-    ensures result <= dst.length
+    destination: @mutable [u32],
+    destination_count: u64,
+    source: @[u32],
+    source_count: u64
+) -> UnionSize
+    requires destination_count <= destination.length
+    requires source_count <= source.length
+    ensures result.count <= destination.length
 {
-    match src_len == 0u64 {
-        true -> sort_and_dedup_u32(dst, dst_len),
-        false ->
-            match dst_len > 0u64 && is_strictly_increasing_u32(@dst[..], dst_len) {
-                true ->
-                    match src_len == 1u64 {
-                        true -> insert_unique_sorted_u32(dst, dst_len, src[0u64]),
-                        false ->
-                            match dst[dst_len - 1u64] < src[0u64] && is_strictly_increasing_u32(src, src_len) {
-                                true -> {
-                                    let appended: u64 = append_u32_loop(dst, dst_len, src, 0u64, src_len);
-                                    let dcap: u64 = dst.length;
-                                    match appended <= dcap {
-                                        true -> appended,
-                                        false -> dcap
-                                    }
-                                },
-                                false ->
-                                    match all_contained_u32(@dst[..], dst_len, src, 0u64, src_len) {
-                                        true -> dst_len,
-                                        false -> {
-                                            let combined: u64 = append_u32_loop(dst, dst_len, src, 0u64, src_len);
-                                            let dcap: u64 = dst.length;
-                                            match combined <= dcap {
-                                                true -> sort_and_dedup_u32(dst, combined),
-                                                false -> dcap
-                                            }
-                                        }
-                                    }
-                            }
-                    },
-                false -> {
-                    let combined: u64 = append_u32_loop(dst, dst_len, src, 0u64, src_len);
-                    let dcap: u64 = dst.length;
-                    match combined <= dcap {
-                        true -> sort_and_dedup_u32(dst, combined),
-                        false -> dcap
-                    }
+    let count: u64 = sort_and_dedup_u32(destination, destination_count);
+    transition {
+        source_count == 0u64 -> UnionSize { count: count, .. },
+        source_count == 1u64 -> insert_unique_sorted_u32(destination, count, source[0u64]),
+        !is_strictly_increasing_u32(source, source_count) -> insert_source_u32(destination, count, source, 0u64, source_count),
+        _ -> {
+            let missing: u64 = match count == 0u64 || destination[count - 1u64] < source[0u64] {
+                true -> source_count,
+                false -> missing_entry_count(@destination[..count], @source[..source_count], 0u64, 0u64, 0u64)
+            };
+            transition {
+                missing == 0u64 -> UnionSize { count: count, .. },
+                missing > destination.length - count -> UnionSize { count: count, overflow: true },
+                _ -> {
+                    let total: u64 = count + missing;
+                    merge_back_u32(destination, count, source, source_count, total);
+                    UnionSize { count: total, .. }
                 }
             }
+        }
     }
 }
 
 public machine bool_dep_join(
-    dst_concrete: bool,
-    dst_params: @mutable [u32],
-    dst_len: u64,
-    src_concrete: bool,
-    src_params: @[u32],
-    src_len: u64
+    destination_concrete: bool,
+    destination_parameters: @mutable [u32],
+    destination_count: u64,
+    source_concrete: bool,
+    source_parameters: @[u32],
+    source_count: u64
 ) -> BoolDepResult
-    requires dst_len <= dst_params.length
-    requires src_len <= src_params.length
+    requires destination_count <= destination_parameters.length
+    requires source_count <= source_parameters.length
 {
-    transition dst_concrete || src_concrete {
-        true -> BoolDepResult { concrete: true, param_count: 0u64 },
-        false -> BoolDepResult {
-                concrete: false,
-                param_count: extend_sorted_dedup_u32(dst_params, dst_len, src_params, src_len)
-            }
+    transition destination_concrete || source_concrete {
+        true -> BoolDepResult { concrete: true, .. },
+        false -> {
+            let joined: UnionSize = extend_sorted_dedup_u32(destination_parameters, destination_count, source_parameters, source_count);
+            BoolDepResult { param_count: joined.count, overflow: joined.overflow, .. }
+        }
     }
 }
 
@@ -520,22 +484,13 @@ public machine bool_dep_insert_parameter(
     requires param_count <= params.length
     ensures result.param_count <= params.length
 {
-    match concrete {
-        true -> BoolDepResult { concrete: true, param_count: 0u64 },
-        false ->
-            match is_strictly_increasing_u32(@params[..], param_count) {
-                true -> BoolDepResult {
-                        concrete: false,
-                        param_count: insert_unique_sorted_u32(params, param_count, parameter)
-                    },
-                false -> {
-                    let norm_count: u64 = sort_and_dedup_u32(params, param_count);
-                    BoolDepResult {
-                        concrete: false,
-                        param_count: insert_unique_sorted_u32(params, norm_count, parameter)
-                    }
-                }
-            }
+    transition concrete {
+        true -> BoolDepResult { concrete: true, .. },
+        false -> {
+            let count: u64 = sort_and_dedup_u32(params, param_count);
+            let inserted: UnionSize = insert_unique_sorted_u32(params, count, parameter);
+            BoolDepResult { param_count: inserted.count, overflow: inserted.overflow, .. }
+        }
     }
 }
 
@@ -548,29 +503,37 @@ public machine set_dep_normalize(
     requires concrete_len <= concrete.length
     requires param_len <= params.length
 {
-    let nc: u64 = sort_and_dedup_u32(concrete, concrete_len);
-    let np: u64 = sort_and_dedup_u32(params, param_len);
-    SetDepResult { concrete_count: nc, param_count: np }
+    let concrete_count: u64 = sort_and_dedup_u32(concrete, concrete_len);
+    let parameter_count: u64 = sort_and_dedup_u32(params, param_len);
+    SetDepResult {
+        concrete_count: concrete_count,
+        param_count: parameter_count,
+        ..
+    }
 }
 
 public machine set_dep_join(
-    dst_concrete: @mutable [u32],
-    dst_concrete_len: u64,
-    dst_params: @mutable [u32],
-    dst_param_len: u64,
-    src_concrete: @[u32],
-    src_concrete_len: u64,
-    src_params: @[u32],
-    src_param_len: u64
+    destination_concrete: @mutable [u32],
+    destination_concrete_count: u64,
+    destination_parameters: @mutable [u32],
+    destination_parameter_count: u64,
+    source_concrete: @[u32],
+    source_concrete_count: u64,
+    source_parameters: @[u32],
+    source_parameter_count: u64
 ) -> SetDepResult
-    requires dst_concrete_len <= dst_concrete.length
-    requires dst_param_len <= dst_params.length
-    requires src_concrete_len <= src_concrete.length
-    requires src_param_len <= src_params.length
+    requires destination_concrete_count <= destination_concrete.length
+    requires destination_parameter_count <= destination_parameters.length
+    requires source_concrete_count <= source_concrete.length
+    requires source_parameter_count <= source_parameters.length
 {
-    let nc: u64 = extend_sorted_dedup_u32(dst_concrete, dst_concrete_len, src_concrete, src_concrete_len);
-    let np: u64 = extend_sorted_dedup_u32(dst_params, dst_param_len, src_params, src_param_len);
-    SetDepResult { concrete_count: nc, param_count: np }
+    let concrete: UnionSize = extend_sorted_dedup_u32(destination_concrete, destination_concrete_count, source_concrete, source_concrete_count);
+    let parameters: UnionSize = extend_sorted_dedup_u32(destination_parameters, destination_parameter_count, source_parameters, source_parameter_count);
+    SetDepResult {
+        concrete_count: concrete.count,
+        param_count: parameters.count,
+        overflow: concrete.overflow || parameters.overflow
+    }
 }
 
 public machine validate_published_set_dep(
