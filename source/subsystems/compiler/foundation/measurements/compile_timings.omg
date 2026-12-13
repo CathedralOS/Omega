@@ -11,29 +11,29 @@ public const TIMINGS_LABEL_POOL_CAP: u64 = 4096u64;
 public const TIMINGS_KIND_POOL_CAP: u64 = 1024u64;
 
 public data BoundaryCounts [copy] {
-    has_input: bool;
     input_units: u64;
+    output_units: u64;
     input_kind_off: u32;
     input_kind_len: u32;
-    has_output: bool;
-    output_units: u64;
     output_kind_off: u32;
     output_kind_len: u32;
+    has_input: bool;
+    has_output: bool;
 }
 
 public data PhaseTiming [copy] {
-    phase_off: u32;
-    phase_len: u32;
     microseconds: u64;
     measurements: u64;
-    has_input: bool;
     input_units: u64;
+    output_units: u64;
+    phase_off: u32;
+    phase_len: u32;
     input_kind_off: u32;
     input_kind_len: u32;
-    has_output: bool;
-    output_units: u64;
     output_kind_off: u32;
     output_kind_len: u32;
+    has_input: bool;
+    has_output: bool;
 }
 
 public data CompileTimings {
@@ -172,8 +172,7 @@ machine copy_into_kind_pool(
                 t.kind_pool[dst_off + byte_index] = kind[k_off + byte_index];
                 copy_loop(t, kind, k_off, dst_off, len, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -214,8 +213,7 @@ machine copy_into_label_pool(
                 t.label_pool[dst_off + byte_index] = label[l_off + byte_index];
                 copy_loop(t, label, l_off, dst_off, len, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -309,8 +307,7 @@ machine merge_phase_input(
                     t.phases[phase_index].input_kind_off = off as u32;
                     t.phases[phase_index].input_kind_len = in_len as u32;
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         },
         true ->
@@ -349,8 +346,7 @@ machine merge_phase_output(
                     t.phases[phase_index].output_kind_off = off as u32;
                     t.phases[phase_index].output_kind_len = out_len as u32;
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         },
         true ->
@@ -390,13 +386,11 @@ machine update_existing_phase(
     t.phases[phase_index].measurements = sat_add_u64(t.phases[phase_index].measurements, measurements);
     match has_input {
         true -> merge_phase_input(t, phase_index, in_units, in_kind, in_off, in_len),
-        _ -> {
-        }
+        _ -> {}
     };
     match has_output {
         true -> merge_phase_output(t, phase_index, out_units, out_kind, out_off, out_len),
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -437,13 +431,11 @@ machine insert_new_phase(
             t.phase_count = phase_index + 1u64;
             match has_input {
                 true -> merge_phase_input(t, phase_index, in_units, in_kind, in_off, in_len),
-                _ -> {
-                }
+                _ -> {}
             };
             match has_output {
                 true -> merge_phase_output(t, phase_index, out_units, out_kind, out_off, out_len),
-                _ -> {
-                }
+                _ -> {}
             };
             true
         },
@@ -550,14 +542,12 @@ public machine timings_add_stage_measurements(
                                 out_len
                             );
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     }
                 }
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -622,14 +612,12 @@ public machine timings_add_phase_slice(
                                 out_len
                             );
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     }
                 }
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -639,8 +627,7 @@ public machine timings_extend(
 ) {
     match dst.enabled && shared.phase_count <= TIMINGS_MAX_PHASES {
         true -> extend_loop(dst, shared, shared.phase_count, 0u64),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine extend_loop(
@@ -675,8 +662,7 @@ public machine timings_extend(
                 );
                 extend_loop(dst, shared, count, phase_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

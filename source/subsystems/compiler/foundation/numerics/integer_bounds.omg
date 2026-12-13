@@ -27,10 +27,10 @@ public const BOUNDS_ERR_MISSING_OBSERVATION: u8 = 9u8;
 const BOUNDS_STACK_MAX: u64 = 64u64;
 
 public data IntegerBoundStep [copy] {
-    kind: u8;
     low: i64;
     high: i64;
     obs_index: u32;
+    kind: u8;
 }
 
 public data BoundsEvalResult [copy] {

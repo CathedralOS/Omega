@@ -40,12 +40,12 @@ public data OptFloatProjectionOp [copy] {
 }
 
 public data FloatIntegerConversionRecord [copy] {
-    source_valid: bool;
     source_scalar: |sc|::ScalarTypeDesc;
-    result_valid: bool;
     result_scalar: |sc|::ScalarTypeDesc;
-    projection: |fp|::FloatProjectionContractIdentity;
     operation: |fs|::FloatSemanticContractIdentity;
+    projection: |fp|::FloatProjectionContractIdentity;
+    source_valid: bool;
+    result_valid: bool;
 }
 
 public data ConversionFailureRow [copy] {

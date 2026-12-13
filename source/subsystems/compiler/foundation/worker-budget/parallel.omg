@@ -25,10 +25,10 @@ public data EarliestMatchTracker [copy] {
 }
 
 public data TryCollectTracker [copy] {
-    cancelled: bool;
-    has_error: bool;
     first_err_idx: u64;
     first_err_code: u32;
+    cancelled: bool;
+    has_error: bool;
 }
 
 public machine par_chunk_count(
@@ -111,8 +111,7 @@ public machine earliest_record(
             t.found = true;
             t.value = value;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -137,8 +136,7 @@ public machine try_collect_record_error(
             t.first_err_idx = idx;
             t.first_err_code = code;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -160,10 +158,10 @@ public data ZipPlan [copy] {
 }
 
 public data TryForEachTracker [copy] {
-    cancelled: bool;
-    has_error: bool;
     earliest_error_index: u64;
     earliest_error_code: u32;
+    cancelled: bool;
+    has_error: bool;
 }
 
 public data OptionalSlotU64 [copy] {
@@ -172,9 +170,9 @@ public data OptionalSlotU64 [copy] {
 }
 
 public data ResultSlotU64 [copy] {
-    is_ok: bool;
     ok_value: u64;
     error_code: u32;
+    is_ok: bool;
 }
 
 public data SegmentSpan [copy] {
@@ -189,10 +187,10 @@ public data FlattenOutcome [copy] {
 }
 
 public data ResultCollectOutcome [copy] {
-    is_ok: bool;
     written_count: u64;
     first_error_index: u64;
     first_error_code: u32;
+    is_ok: bool;
 }
 
 public data OptionCollectOutcome [copy] {
@@ -305,8 +303,7 @@ public machine try_for_each_record_error(
             tracker.earliest_error_index = item_index;
             tracker.earliest_error_code = error_code;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -365,8 +362,7 @@ machine copy_u64_slice_loop(
     terminates by source_values.length - item_index
 {
     transition {
-        item_index >= source_values.length -> {
-        },
+        item_index >= source_values.length -> {},
         _ -> {
             output_values[item_index] = source_values[item_index];
             copy_u64_slice_loop(source_values, output_values, item_index + 1u64)

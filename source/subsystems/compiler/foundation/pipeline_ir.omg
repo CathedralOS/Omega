@@ -421,8 +421,7 @@ public machine body_symbols_reset(
                 syms.expr_syms[i as u64] = SymbolId { raw: 0 };
                 clear_exprs(syms, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine clear_tys(
@@ -438,8 +437,7 @@ public machine body_symbols_reset(
                 syms.ty_syms[i as u64] = SymbolId { raw: 0 };
                 clear_tys(syms, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -523,8 +521,7 @@ public machine body_types_reset(
                 tys.expr_types[i as u64] = TypeId { raw: 0 };
                 clear_exprs(tys, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -637,8 +634,7 @@ public machine body_prepared_reset(
                 prep.spec_expr_syms[idx] = SymbolId { raw: 0 };
                 clear_slots(prep, i + 1, lim)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -709,9 +705,6 @@ public const DUMP_PUBLISHED: u32 = 128;
 
 public data PipelineStats [copy] {
     source_bytes: u64;
-    files_count: u32;
-    decls_count: u32;
-    specs_count: u32;
     ast_nodes_count: u64;
     psi_blocks_count: u64;
     psi_ops_count: u64;
@@ -730,6 +723,9 @@ public data PipelineStats [copy] {
     bodies_checked: u64;
     bodies_optimized: u64;
     bodies_emitted: u64;
+    files_count: u32;
+    decls_count: u32;
+    specs_count: u32;
     opt_bypassed: bool;
 }
 
@@ -794,15 +790,13 @@ public machine pipeline_stats_record_ir(
         true -> {
             st.bodies_checked = sat_add_u64(st.bodies_checked, 1);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match optimized {
         true -> {
             st.bodies_optimized = sat_add_u64(st.bodies_optimized, 1);
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -824,8 +818,7 @@ public machine pipeline_stats_record_alloc(
         true -> {
             st.peak_live_bytes = live_bytes;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 

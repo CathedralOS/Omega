@@ -33,10 +33,10 @@ public data PathBytes [copy] {
 }
 
 public data CargoOutputProbe [copy] {
+    relative_depth: u64;
     matches_dedicated: bool;
     matches_profile: bool;
     under_target_root: bool;
-    relative_depth: u64;
     is_rustc_info_json: bool;
     has_cargo_lock_file: bool;
     has_build_dir: bool;
@@ -128,13 +128,11 @@ public machine normalize_relative_path_separators(
                     true -> {
                         buf[byte_index] = 47u8;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 replace_slashes(buf, byte_index + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

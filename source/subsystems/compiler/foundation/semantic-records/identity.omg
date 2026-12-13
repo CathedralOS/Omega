@@ -36,9 +36,9 @@ public const CALL_OPERAND_PROOF: u8 = 6u8;
 const DOMAIN_DECL_ABI_APP: [u8; 36] = "omega.declaration-abi-application.v1";
 
 public data InvocationSite [copy] {
-    kind: u8;
     id: u64;
     action_ordinal: u32;
+    kind: u8;
 }
 
 public data OptInvocationSite [copy] {

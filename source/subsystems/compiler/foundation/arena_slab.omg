@@ -54,8 +54,8 @@ public data ExtentLedger [copy] {
 }
 
 public data SlabExtent [copy] {
-    id: u32;
     bytes: u64;
+    id: u32;
     in_use: bool;
 }
 
@@ -175,11 +175,11 @@ public machine extent_verify_conservation(
 // --- Dual-Mode Growable `TokenStreamView` (SoA parallel slices, slot 0 = ZII sentinel) ---
 
 public data TokenStreamView [copy] {
-    mode: u8;
     count: u64; // Live tokens occupy 1..=count
     cap: u64; // Total slice length (max live tokens = cap - 1)
     growth_count: u32;
     extent_id: u32;
+    mode: u8;
     err_code: u8;
     ok: bool;
 }
@@ -729,13 +729,13 @@ public machine prog_view_grow_copy(
 // --- Dual-Mode Growable `OutputView` (widened `u32` fixup target IDs, >64 KiB code) ---
 
 public data OutputView [copy] {
-    mode: u8;
     len: u64;
     cap: u64;
     fixup_count: u64;
     fixup_cap: u64;
     growth_count: u32;
     extent_id: u32;
+    mode: u8;
     err_code: u8;
     ok: bool;
 }
@@ -1347,10 +1347,10 @@ public machine out_view_grow_fixups(
 // --- Dual-Mode Growable `ImageView` (dynamic multi-sector PE64 / ELF64 / Mach-O) ---
 
 public data ImageView [copy] {
-    mode: u8;
     len: u64;
     cap: u64;
     extent_id: u32;
+    mode: u8;
     err_code: u8;
     ok: bool;
 }

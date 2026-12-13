@@ -35,13 +35,13 @@ public data FloatMeaningOperand [copy] {
 }
 
 public data FloatMeaningValue [copy] {
-    kind: u8;
     contract_id: u32;
-    format: u8;
     source_id: u32;
+    operands: [FloatMeaningOperand; 4];
+    kind: u8;
+    format: u8;
     has_format_param: bool;
     operand_count: u8;
-    operands: [FloatMeaningOperand; 4];
 }
 
 public data FloatMeaningClause [copy] {
@@ -221,8 +221,7 @@ machine fm_clear_reached(
             scratch.reached[slot_index] = false;
             fm_clear_reached(scratch, slot_index + 1u64, n)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -249,8 +248,7 @@ machine fm_push_meaning_operands(
                 _ -> fm_push_meaning_operands(val, scratch, operand_index + 1u64, op_n)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -286,15 +284,13 @@ machine fm_mark_reachable(
                                     let next_sp: u64 = scratch.pending_len;
                                     transition rem_unvisited > 0u64 && next_sp <= 32u64 && 33u64 * (rem_unvisited - 1u64) + next_sp < 33u64 * rem_unvisited + sp {
                                         true -> fm_mark_reachable(clause, scratch, n, rem_unvisited - 1u64, next_sp),
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     }
                                 },
                                 _ -> {
                                     transition rem_unvisited > 0u64 && 33u64 * (rem_unvisited - 1u64) + top < 33u64 * rem_unvisited + sp {
                                         true -> fm_mark_reachable(clause, scratch, n, rem_unvisited - 1u64, top),
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     }
                                 }
                             }
@@ -304,8 +300,7 @@ machine fm_mark_reachable(
                 _ -> fm_mark_reachable(clause, scratch, n, rem_unvisited, top)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -431,8 +426,7 @@ machine fm_remap_operands(
                 }
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -463,8 +457,7 @@ machine fm_intern_loop(
                         true -> {
                             fm_remap_operands(@sv, @mutable mapped, scratch, remap_from, remap_to, 0u64, op_n);
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 }
             };
