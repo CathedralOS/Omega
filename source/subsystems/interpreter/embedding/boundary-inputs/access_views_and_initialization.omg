@@ -593,6 +593,48 @@ public data LeafPartitionSummary [copy] {
     has_opaque_or_byte_field: bool;
 }
 
+machine is_visible_contents_leaf(
+    kind: u8
+) -> bool {
+    kind == LEAF_KIND_SCALAR || kind == LEAF_KIND_CASE || kind == LEAF_KIND_BYTE_FIELD || kind == LEAF_KIND_OPAQUE
+}
+
+// Only visible paths participate in canonical ordering. Deferred arrays
+// keep their declaration order independently of the visible traversal.
+public machine visible_contents_paths_ordered(
+    leaf_kinds: @[u8],
+    path_keys: @[u64]
+) -> bool
+    requires leaf_kinds.length == path_keys.length
+{
+    // Zero is the lower bound for every path key, including the root.
+    visible_contents_paths_ordered_loop(leaf_kinds, path_keys, 0u64, 0u64)
+}
+
+machine visible_contents_paths_ordered_loop(
+    leaf_kinds: @[u8],
+    path_keys: @[u64],
+    index: u64,
+    previous_key: u64
+) -> bool
+    requires leaf_kinds.length == path_keys.length
+    requires index <= leaf_kinds.length
+    terminates by leaf_kinds.length - index
+{
+    match index < leaf_kinds.length {
+        false -> true,
+        true ->
+            match is_visible_contents_leaf(leaf_kinds[index]) {
+                false -> visible_contents_paths_ordered_loop(leaf_kinds, path_keys, index + 1u64, previous_key),
+                true ->
+                    match previous_key <= path_keys[index] {
+                        false -> false,
+                        true -> visible_contents_paths_ordered_loop(leaf_kinds, path_keys, index + 1u64, path_keys[index])
+                    }
+            }
+    }
+}
+
 machine partition_contents_leaves_single_pass_loop(
     leaf_kinds: @[u8],
     leaf_count: u64,
@@ -619,7 +661,7 @@ machine partition_contents_leaves_single_pass_loop(
             },
         true -> {
             let kind: u8 = leaf_kinds[leaf_index];
-            let is_visible: bool = kind == LEAF_KIND_SCALAR || kind == LEAF_KIND_CASE || kind == LEAF_KIND_BYTE_FIELD || kind == LEAF_KIND_OPAQUE;
+            let is_visible: bool = is_visible_contents_leaf(kind);
             let is_byte_array: bool = kind == LEAF_KIND_BYTE_ARRAY;
             let is_deferred: bool = is_byte_array || kind == LEAF_KIND_EMPTY_SCALAR_ARRAY;
             let is_opaque_or_byte: bool = kind == LEAF_KIND_BYTE_FIELD || kind == LEAF_KIND_OPAQUE;

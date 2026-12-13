@@ -1,7 +1,7 @@
 use crate::boundary::errors::TerminalInterpretError;
 use crate::engine::execution::TerminalExecution;
 use crate::storage::record::storage::ConstructorStorage;
-use crate::storage::structural_storage::contents::{self, StorageLeafKind};
+use crate::storage::structural_storage::contents::{self, StorageLeaf, StorageLeafKind};
 use crate::{TerminalBoundaryStorageValue, TerminalStorageContents};
 
 fn partition_point_sorted<T>(entries: &[T], mut predicate: impl FnMut(&T) -> bool) -> usize {
@@ -19,6 +19,30 @@ fn partition_point_sorted<T>(entries: &[T], mut predicate: impl FnMut(&T) -> boo
         return 1;
     }
     1 + entries[1..last_index].partition_point(predicate)
+}
+
+// Array descriptors are staged separately, in declaration order. Only
+// materialize the visible references if their paths need reordering.
+fn ordered_contents_leaves(
+    leaves: &[StorageLeaf],
+    visible_count: usize,
+) -> impl Iterator<Item = &StorageLeaf> {
+    let mut visible = leaves.iter().filter(|leaf| {
+        !matches!(
+            leaf.kind,
+            StorageLeafKind::ByteArray { .. } | StorageLeafKind::EmptyScalarArray { .. }
+        )
+    });
+    let mut reordered = Vec::new();
+    if !visible
+        .clone()
+        .is_sorted_by(|left, right| left.path <= right.path)
+    {
+        reordered.reserve_exact(visible_count);
+        reordered.extend(visible.by_ref());
+        reordered.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    }
+    visible.chain(reordered)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -230,18 +254,14 @@ impl TerminalExecution<'_> {
                 TerminalStorageContents::Bytes(_) | TerminalStorageContents::Elements { .. }
             )
         });
-        let mut visible = Vec::with_capacity(leaves.len());
         let mut byte_arrays = Vec::new();
         let mut deferred_arrays = Vec::new();
         let mut has_opaque_or_byte_field = false;
         for leaf in &leaves {
             match &leaf.kind {
-                StorageLeafKind::Scalar { .. } | StorageLeafKind::Case { .. } => {
-                    visible.push(leaf);
-                }
+                StorageLeafKind::Scalar { .. } | StorageLeafKind::Case { .. } => {}
                 StorageLeafKind::ByteField { .. } | StorageLeafKind::Opaque { .. } => {
                     has_opaque_or_byte_field = true;
-                    visible.push(leaf);
                 }
                 StorageLeafKind::ByteArray { .. } => {
                     byte_arrays.push(leaf);
@@ -257,15 +277,13 @@ impl TerminalExecution<'_> {
                 "scalar/case contents cannot establish opaque or reference backing",
             ));
         }
-        if visible.len() != values.len() {
+        let visible_count = leaves.len() - deferred_arrays.len();
+        if visible_count != values.len() {
             return Err(invalid(
                 "contents must supply every active scalar and case exactly once",
             ));
         }
-        if !visible.is_sorted_by(|left, right| left.path <= right.path) {
-            visible.sort_unstable_by(|left, right| left.path.cmp(&right.path));
-        }
-        for (leaf, value) in visible.into_iter().zip(values) {
+        for (leaf, value) in ordered_contents_leaves(&leaves, visible_count).zip(values) {
             let plain_root;
             let root = if matches!(
                 value.contents,
@@ -591,6 +609,52 @@ mod tests {
         StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
         TerminalIdentityIndex,
     };
+
+    #[test]
+    fn ordered_contents_leaves_skip_array_descriptors_and_sort_only_visible_paths() {
+        let ty = StructuralTypeId::new(1).unwrap();
+        let home = || StructuralRuntimePlace {
+            opaque_identity: 1,
+            path: Vec::new(),
+        };
+        let opaque = |index| StorageLeaf {
+            path: vec![Path::FixedIndex(index)],
+            kind: StorageLeafKind::Opaque {
+                destination: home(),
+                declaration: ty,
+            },
+        };
+        let mut leaves = [
+            opaque(1),
+            StorageLeaf {
+                path: vec![Path::FixedIndex(9)],
+                kind: StorageLeafKind::ByteArray {
+                    destination: home(),
+                    structural_type: ty,
+                    length: 1,
+                },
+            },
+            StorageLeaf {
+                path: vec![Path::FixedIndex(0)],
+                kind: StorageLeafKind::EmptyScalarArray {
+                    destination: home(),
+                    structural_type: ty,
+                },
+            },
+            opaque(2),
+        ];
+        assert!(ordered_contents_leaves(&leaves[1..3], 0).next().is_none());
+        let check = |leaves: &[StorageLeaf]| {
+            assert!(
+                ordered_contents_leaves(leaves, 2)
+                    .map(|leaf| leaf.path[0])
+                    .eq([Path::FixedIndex(1), Path::FixedIndex(2)])
+            );
+        };
+        check(&leaves);
+        leaves.swap(0, 3);
+        check(&leaves);
+    }
 
     #[test]
     fn immutable_contents_keep_qualified_siblings_and_refuse_overlapping_memberships() {
