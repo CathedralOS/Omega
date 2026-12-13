@@ -195,15 +195,92 @@ public machine observation_profile(
         output: @mutable [u8]
     ) -> u64 {
         transition {
-            id == 0 || id > program.count || id > program.machines.length -> 0,
+            id == 0 || id > program.count || program.count > program.machines.length -> 0,
             _ -> {
                 let entry: MachineSummary = program.machines[id - 1];
                 let first: u64 = entry.first_parameter;
                 let count: u64 = entry.body.parameter_count;
-                transition entry.body.ok && entry.id == id && first <= parameters.length && count <= parameters.length - first {
-                    true -> |profile|::encode_scalar_profile(program.identity, id, @parameters[first..first + count], entry.body.result.scalar_type, output),
+                mutable sites: [|profile|::ObservationCrashSite; 512];
+                let site_count: u64 = collect_crash_sites(program, @mutable sites, 0, 0);
+                transition entry.body.ok && entry.id == id && first <= parameters.length && count <= parameters.length - first && site_count <= 512 {
+                    true ->
+                        |profile|::encode_scalar_profile_with_crashes(
+                            program.identity,
+                            id,
+                            @parameters[first..first + count],
+                            entry.body.result.scalar_type,
+                            @sites[0..site_count],
+                            output
+                        ),
                     _ -> 0
                 }
+            }
+        }
+    }
+
+    machine collect_crash_sites(
+        program: @ScalarProgram,
+        sites: @mutable [|profile|::ObservationCrashSite; 512],
+        machine_index: u64,
+        written: u64
+    ) -> u64
+        requires machine_index <= program.count, program.count <= 128
+        terminates by program.count - machine_index
+    {
+        transition {
+            machine_index == program.count -> written,
+            machine_index >= program.machines.length || written > 512 -> 513,
+            _ -> {
+                let machine_row: MachineSummary = program.machines[machine_index];
+                let next_written: u64 = collect_machine_crashes(
+                    @program.blocks,
+                    machine_row.id,
+                    machine_row.body.first_block,
+                    machine_row.body.block_count,
+                    sites,
+                    0,
+                    written
+                );
+                transition next_written <= 512 {
+                    true -> collect_crash_sites(program, sites, machine_index + 1, next_written),
+                    _ -> 513
+                }
+            }
+        }
+    }
+
+    machine collect_machine_crashes(
+        blocks: @|scalar|::ScalarBlocks,
+        machine_id: u64,
+        first_block: u64,
+        block_count: u64,
+        sites: @mutable [|profile|::ObservationCrashSite; 512],
+        offset: u64,
+        written: u64
+    ) -> u64
+        requires offset <= block_count
+        terminates by block_count - offset
+    {
+        transition {
+            offset == block_count -> written,
+            first_block >= |scalar|::MAX_BLOCKS || offset >= |scalar|::MAX_BLOCKS - first_block || written > 512 -> 513,
+            _ -> {
+                let row: |scalar|::ScalarBlock = blocks.rows[first_block + offset];
+                let next_written: u64 = match row.exit {
+                    |scalar|::ScalarExit::Crash { edge, cause } ->
+                        match written < 512 {
+                            true -> {
+                                sites[written] = |profile|::ObservationCrashSite {
+                                    site: |profile|::ObservationEdgeSite { machine_id: machine_id, block_id: row.id, edge_id: edge },
+                                    cause: cause
+                                };
+                                written + 1
+                            },
+                            _ -> 513
+                        },
+                    _ -> written
+                };
+                collect_machine_crashes(blocks, machine_id, first_block, block_count, sites, offset + 1, next_written)
             }
         }
     }
@@ -488,7 +565,8 @@ machine check_calls(
                 target >= graph.count || target >= summary.machines.length -> false,
                 _ -> {
                     let callee: MachineSummary = summary.machines[target];
-                    transition callee.first_parameter <= params.length && |scalar|::call_at(
+                    let crashes_covered: bool = (callee.body.crash_mask & caller.body.crash_mask) == callee.body.crash_mask;
+                    transition crashes_covered && callee.first_parameter <= params.length && |scalar|::call_at(
                             caller.body,
                             callee.body,
                             @summary.blocks,

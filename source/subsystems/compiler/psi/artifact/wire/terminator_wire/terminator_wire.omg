@@ -400,6 +400,7 @@ public machine encode_terminator_head(
 ) -> WireCursor {
     transition {
         head.tag == TAG_RETURN -> encode_return(buf, offset, head.primary_id, head.secondary_id, head.list_count_a),
+        head.tag == TAG_CRASH -> encode_crash(buf, offset, head.primary_id, head.aux_tag, head.list_count_a, head.list_count_b),
         head.tag == TAG_RETURN_UNIT -> encode_return_unit(buf, offset, head.primary_id, head.list_count_a),
         head.tag == TAG_JUMP -> write_u8(buf, offset, TAG_JUMP),
         head.tag == TAG_CONDITIONAL -> {
@@ -419,6 +420,39 @@ public machine encode_terminator_head(
         head.tag == TAG_PRIVILEGE_EXIT -> encode_privilege_exit_head(buf, offset, head.primary_id, head.secondary_id, head.tertiary_id, head.aux_tag),
         head.tag == TAG_INVOKE_NO_NORMAL -> encode_invoke_no_normal_head(buf, offset, head),
         _ -> WireCursor { code: ERR_INVALID_TAG, offset: offset }
+    }
+}
+
+machine encode_crash(
+    buf: @mutable [u8],
+    offset: u64,
+    edge_id: u64,
+    cause: u8,
+    guard_count: u32,
+    witness_count: u32
+) -> WireCursor {
+    transition {
+        edge_id == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        cause != 1u8 && cause != 2u8 -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
+        _ -> {
+            let c0: WireCursor = write_u8(buf, offset, TAG_CRASH);
+            let c1: WireCursor = match c0.code == OK {
+                true -> write_id(buf, c0.offset, edge_id),
+                _ -> c0
+            };
+            let c2: WireCursor = match c1.code == OK {
+                true -> write_u8(buf, c1.offset, cause),
+                _ -> c1
+            };
+            let c3: WireCursor = match c2.code == OK {
+                true -> write_u32_le(buf, c2.offset, guard_count),
+                _ -> c2
+            };
+            match c3.code == OK {
+                true -> write_u32_le(buf, c3.offset, witness_count),
+                _ -> c3
+            }
+        }
     }
 }
 
@@ -654,6 +688,7 @@ public machine decode_terminator_head(
                 head: empty_terminator_head()
             },
         tag.value == TAG_RETURN -> decode_return(buf, tag.offset, offset),
+        tag.value == TAG_CRASH -> decode_crash(buf, tag.offset, offset),
         tag.value == TAG_RETURN_UNIT -> decode_return_unit(buf, tag.offset, offset),
         tag.value == TAG_JUMP -> {
             mutable head: TerminatorHead = empty_terminator_head();
@@ -683,6 +718,58 @@ public machine decode_terminator_head(
                 offset: offset,
                 head: empty_terminator_head()
             }
+    }
+}
+
+machine decode_crash(
+    buf: @[u8],
+    offset: u64,
+    start: u64
+) -> DecodedTerminatorHead {
+    let r0: ReadId = read_id(buf, offset);
+    transition r0.code != OK {
+        true -> DecodedTerminatorHead { code: r0.code, offset: start, head: empty_terminator_head() },
+        _ -> {
+            let r1: ReadU8 = read_u8(buf, r0.offset);
+            transition {
+                r1.code != OK -> DecodedTerminatorHead { code: r1.code, offset: start, head: empty_terminator_head() },
+                r1.value != 1u8 && r1.value != 2u8 -> DecodedTerminatorHead {
+                        code: ERR_INVALID_TAG,
+                        offset: start,
+                        head: empty_terminator_head()
+                    },
+                _ -> {
+                    let r2: ReadU32 = read_bounded_count(buf, r1.offset, 1u64);
+                    transition r2.code != OK {
+                        true -> DecodedTerminatorHead { code: r2.code, offset: start, head: empty_terminator_head() },
+                        _ -> {
+                            let r3: ReadU32 = read_bounded_count(buf, r2.offset, 8u64);
+                            transition r3.code != OK {
+                                true -> DecodedTerminatorHead { code: r3.code, offset: start, head: empty_terminator_head() },
+                                _ ->
+                                    DecodedTerminatorHead {
+                                        code: OK,
+                                        offset: r3.offset,
+                                        head: TerminatorHead {
+                                            tag: TAG_CRASH,
+                                            primary_id: r0.value,
+                                            secondary_id: 0u64,
+                                            tertiary_id: 0u64,
+                                            aux_tag: r1.value,
+                                            has_optional_u32: false,
+                                            optional_u32: 0u32,
+                                            has_optional_id: false,
+                                            optional_id: 0u64,
+                                            list_count_a: r2.value,
+                                            list_count_b: r3.value
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

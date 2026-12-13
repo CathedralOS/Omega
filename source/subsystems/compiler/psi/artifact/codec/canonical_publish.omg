@@ -44,6 +44,7 @@ public data ScalarPromises [copy] {
     termination: bool;
     authored_reaches: bool;
     authored_invokes: bool;
+    crash_mask: u8;
 }
 
 public data PublishedMachineSpec [copy] {
@@ -94,6 +95,7 @@ public data CanonicalPublishScratch {
     result_type_idx: [u32; 128];
     param_type_idx: [u32; 1024];
     call_count: [u64; 128];
+    crash_count: [u64; 128];
     decl_start: [u64; 128];
     decl_end: [u64; 128];
     semantic_bytes: [u8; 65536];
@@ -132,8 +134,7 @@ machine clear_digest(
             target [byte_index] = 0u8;
             clear_digest(target, byte_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -166,8 +167,7 @@ machine copy_bytes(
             dest[dest_offset + byte_index] = src[byte_index];
             copy_bytes(dest, dest_offset, src, byte_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -299,8 +299,7 @@ machine parameter_coordinates(
             let parameter: PublishedParameter = input.params[first + offset];
             match offset != 0 {
                 true -> |identity|::append(output, writer, ","),
-                _ -> {
-                }
+                _ -> {}
             };
             |identity|::append(output, writer, "parameter(mutable(");
             match parameter.is_mutable {
@@ -312,8 +311,7 @@ machine parameter_coordinates(
             |identity|::append(output, writer, ")))");
             parameter_coordinates(input, first, count, offset + 1, output, writer)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -425,7 +423,14 @@ machine build_identities(
                         let res_idx: u32 = intern_scalar_type(scratch, spec.result.scalar_type);
                         scratch.result_type_idx[machine_index] = res_idx;
                         scratch.call_count[machine_index] = count_calls_in_machine(input, spec, 0, 0);
-                        transition identified && res_idx != 0u32 && intern_params(input, scratch, spec.first_param, spec.param_count, 0u64) {
+                        scratch.crash_count[machine_index] = count_crashes_in_machine(input, spec, 0, 0);
+                        transition identified && res_idx != 0u32 && (spec.promises.crash_mask & 252u8) == 0u8 && intern_params(
+                                input,
+                                scratch,
+                                spec.first_param,
+                                spec.param_count,
+                                0u64
+                            ) {
                             true -> walk_machines(input, scratch, machine_index + 1u64),
                             _ -> false
                         }
@@ -456,6 +461,33 @@ machine build_identities(
                     _ -> false
                 }
             }
+        }
+    }
+}
+
+machine count_crashes_in_machine(
+    input: @CanonicalPublishInput,
+    spec: PublishedMachineSpec,
+    index: u64,
+    acc: u64
+) -> u64
+    requires index <= spec.block_count
+    terminates by spec.block_count - index
+{
+    transition {
+        index == spec.block_count -> acc,
+        spec.first_block >= |scalar|::MAX_BLOCKS || index >= |scalar|::MAX_BLOCKS - spec.first_block -> (CANONICAL_MAX_OPS + 1),
+        _ -> {
+            let row: |scalar|::ScalarBlock = input.blocks.rows[spec.first_block + index];
+            let next_acc: u64 = match row.exit {
+                |scalar|::ScalarExit::Crash { edge as _, cause as _ } ->
+                    match acc < CANONICAL_MAX_OPS {
+                        true -> acc + 1u64,
+                        _ -> (CANONICAL_MAX_OPS + 1)
+                    },
+                _ -> acc
+            };
+            count_crashes_in_machine(input, spec, index + 1, next_acc)
         }
     }
 }
@@ -532,9 +564,9 @@ machine write_zero_u32s(
 }
 
 // Match declaration_contract_commitment in the Rust declaration producer.
-// The scalar profile has relevant runtime formals and an empty proposition,
-// crash-route and service envelope. Commit the same interned identities used
-// in the declaration. Local machine and identity numbers are not portable.
+// The scalar profile has relevant runtime formals, optional unconditional
+// Trap/Abort crash routes, and an empty proposition and service envelope.
+// Commit the same interned identities used in the declaration.
 machine compute_contract_digest(
     input: @CanonicalPublishInput,
     scratch: @CanonicalPublishScratch,
@@ -555,7 +587,36 @@ machine compute_contract_digest(
     transition typed {
         true -> {
             |digest|::dde_len(@mutable enc, 0); // requires
-            |digest|::dde_len(@mutable enc, 0); // crash routes
+            let has_trap: bool = (promises.crash_mask & |scalar|::CRASH_MASK_TRAP) != 0u8;
+            let has_abort: bool = (promises.crash_mask & |scalar|::CRASH_MASK_ABORT) != 0u8;
+            let crash_bucket_count: u64 = (
+                match has_trap {
+                    true -> 1u64,
+                    _ -> 0u64
+                }
+            ) + (
+                match has_abort {
+                    true -> 1u64,
+                    _ -> 0u64
+                }
+            );
+            |digest|::dde_len(@mutable enc, crash_bucket_count); // crash routes
+            match has_trap {
+                true -> {
+                    |digest|::dde_u64(@mutable enc, 0u64); // CrashCause::Trap
+                    |digest|::dde_len(@mutable enc, 1u64); // [CrashRouteGuard::Truth]
+                    |digest|::dde_u64(@mutable enc, 0u64);
+                },
+                _ -> {}
+            };
+            match has_abort {
+                true -> {
+                    |digest|::dde_u64(@mutable enc, 1u64); // CrashCause::Abort
+                    |digest|::dde_len(@mutable enc, 1u64); // [CrashRouteGuard::Truth]
+                    |digest|::dde_u64(@mutable enc, 0u64);
+                },
+                _ -> {}
+            };
             |digest|::dde_u64(
                 @mutable enc,
                 match promises.termination {
@@ -565,7 +626,7 @@ machine compute_contract_digest(
             );
             |digest|::dde_bool(@mutable enc, promises.authored_reaches);
             |digest|::dde_bool(@mutable enc, promises.authored_invokes);
-            |digest|::dde_bool(@mutable enc, true); // absence of crashes means crashes none
+            |digest|::dde_bool(@mutable enc, true); // declared_crash_routes is always present
             |digest|::dde_len(@mutable enc, 2); // published operational bounds
             |digest|::dde_bool(@mutable enc, false);
             |digest|::dde_bool(@mutable enc, false);
@@ -1131,12 +1192,13 @@ machine encode_semantic_module(
             _ -> {
                 let spec: PublishedMachineSpec = input.machines[machine_index];
                 let calls: u64 = scratch.call_count[machine_index];
-                transition calls > CANONICAL_MAX_OPS {
+                let crashes: u64 = scratch.crash_count[machine_index];
+                transition calls > CANONICAL_MAX_OPS || crashes > CANONICAL_MAX_OPS || calls > CANONICAL_MAX_OPS - crashes {
                     true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     _ -> {
                         let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(@mutable scratch.semantic_bytes[..], offset, spec.id);
                         let w1: |codec_bytes|::WriteResult = match w0.ok {
-                            true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w0.next_pos, calls as u32),
+                            true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w0.next_pos, (calls + crashes) as u32),
                             _ -> w0
                         };
                         let w2: |codec_bytes|::WriteResult = match w1.ok {
@@ -1372,7 +1434,31 @@ machine encode_semantic_module(
                     _ -> {
                         let next: |codec_bytes|::WriteResult = match section {
                             BlockSection::Summary -> write_summary_calls(input, out, offset, first, n, 0),
-                            BlockSection::Behavior -> write_behavior_rows(input, out, offset, row.id, first, n, 0),
+                            BlockSection::Behavior -> {
+                                let after_calls: |codec_bytes|::WriteResult = write_behavior_rows(input, out, offset, row.id, first, n, 0);
+                                match !after_calls.ok {
+                                    true -> after_calls,
+                                    _ ->
+                                        match row.exit {
+                                            |scalar|::ScalarExit::Crash { edge as _, cause } ->
+                                                match cause != 1u8 && cause != 2u8 {
+                                                    true -> fail,
+                                                    _ -> {
+                                                        let b0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, after_calls.next_pos, 3u8);
+                                                        let b1: |codec_bytes|::WriteResult = match b0.ok {
+                                                            true -> |codec_bytes|::write_u64(out, b0.next_pos, row.id),
+                                                            _ -> b0
+                                                        };
+                                                        match b1.ok {
+                                                            true -> |codec_bytes|::write_byte(out, b1.next_pos, cause - 1u8),
+                                                            _ -> b1
+                                                        }
+                                                    }
+                                                },
+                                            _ -> after_calls
+                                        }
+                                }
+                            },
                             BlockSection::Formations -> write_call_formations(input, out, offset, first, n, 0),
                             BlockSection::Body ->
                                 |scalar|::write_block(
@@ -1473,8 +1559,7 @@ machine encode_semantic_module(
                 buf[dest_offset + byte_index] = buf[src_offset + byte_index];
                 copy_self_bytes(buf, dest_offset, src_offset, count, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1548,7 +1633,11 @@ machine encode_semantic_module(
         let start: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, offset, @header[..]);
         let reach: |codec_bytes|::WriteResult = empty_ceiling(out, start, promises.authored_reaches);
         let entries: |codec_bytes|::WriteResult = empty_ceiling(out, reach, promises.authored_invokes);
-        let crashes: |codec_bytes|::WriteResult = empty_ceiling(out, entries, true);
+        let crashes_present: |codec_bytes|::WriteResult = match entries.ok {
+            true -> |codec_bytes|::write_byte(out, entries.next_pos, 1u8),
+            _ -> entries
+        };
+        let crashes: |codec_bytes|::WriteResult = write_crash_routes(out, crashes_present, promises.crash_mask);
         // No suspension or blocking, no must effects or published may
         // effects, an empty closed application and empty service lists.
         let effects: [u8; 18] = [1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -1565,9 +1654,52 @@ machine encode_semantic_module(
             true -> |codec_bytes|::write_byte(out, writes.next_pos, term),
             _ -> writes
         };
-        match end.ok {
-            true -> write_zero_u32s(out, end.next_pos, 11),
+        // Content claims (empty), published crash_routes, and 9 trailing empty lists.
+        let content_claims: |codec_bytes|::WriteResult = match end.ok {
+            true -> write_zero_u32s(out, end.next_pos, 1),
             _ -> end
+        };
+        let pub_crashes: |codec_bytes|::WriteResult = write_crash_routes(out, content_claims, promises.crash_mask);
+        match pub_crashes.ok {
+            true -> write_zero_u32s(out, pub_crashes.next_pos, 9),
+            _ -> pub_crashes
+        }
+    }
+
+    machine write_crash_routes(
+        out: @mutable [u8],
+        start: |codec_bytes|::WriteResult,
+        crash_mask: u8
+    ) -> |codec_bytes|::WriteResult {
+        transition {
+            !start.ok -> start,
+            (crash_mask & 252u8) != 0u8 -> |codec_bytes|::WriteResult { ok: false, next_pos: start.next_pos },
+            _ -> {
+                let has_trap: bool = (crash_mask & |scalar|::CRASH_MASK_TRAP) != 0u8;
+                let has_abort: bool = (crash_mask & |scalar|::CRASH_MASK_ABORT) != 0u8;
+                let count: u32 = (
+                    match has_trap {
+                        true -> 1u32,
+                        _ -> 0u32
+                    }
+                ) + (
+                    match has_abort {
+                        true -> 1u32,
+                        _ -> 0u32
+                    }
+                );
+                let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, start.next_pos, count);
+                let trap_bucket: [u8; 6] = [1u8, 1u8, 0u8, 0u8, 0u8, 0u8];
+                let w1: |codec_bytes|::WriteResult = match w0.ok && has_trap {
+                    true -> |codec_bytes|::write_bytes(out, w0.next_pos, @trap_bucket[..]),
+                    _ -> w0
+                };
+                let abort_bucket: [u8; 6] = [2u8, 1u8, 0u8, 0u8, 0u8, 0u8];
+                match w1.ok && has_abort {
+                    true -> |codec_bytes|::write_bytes(out, w1.next_pos, @abort_bucket[..]),
+                    _ -> w1
+                }
+            }
         }
     }
 

@@ -185,8 +185,7 @@ machine copy_domain(
             dst[byte_index] = src[byte_index];
             copy_domain(dst, src, byte_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -203,8 +202,7 @@ machine copy_fp_out(
             dst[byte_index] = src[byte_index];
             copy_fp_out(dst, src, byte_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -221,8 +219,7 @@ machine copy_fp_in(
             dst[byte_index] = src[byte_index];
             copy_fp_in(dst, src, byte_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -262,6 +259,18 @@ public machine encode_scalar_profile(
     result: |scalar|::ScalarType,
     output: @mutable [u8]
 ) -> u64 {
+    let empty_crashes: [ObservationCrashSite; 0] = [];
+    encode_scalar_profile_with_crashes(identity, entry, parameters, result, @empty_crashes[..], output)
+}
+
+public machine encode_scalar_profile_with_crashes(
+    identity: |wire|::TerminalPsiIdentity,
+    entry: u64,
+    parameters: @[|scalar|::ScalarValue],
+    result: |scalar|::ScalarType,
+    crash_sites: @[ObservationCrashSite],
+    output: @mutable [u8]
+) -> u64 {
     mutable writer: |record|::WireWriter = |record|::writer_new();
     writer.offset = OBS_HEADER_LEN;
     transition {
@@ -272,9 +281,37 @@ public machine encode_scalar_profile(
         |record|::write_len(@mutable writer, output, parameters.length) != |err|::CODEC_OK -> 0,
         !inputs(@mutable writer, output, parameters, 0) -> 0,
         !write_result(@mutable writer, output, result) -> 0,
-        // Empty crash edges, boundary crashes, traps, events and external exits.
-        !empty_groups(@mutable writer, output, 5) -> 0,
+        // Crash edges (group 2), followed by empty boundary crashes, traps, events and external exits.
+        |record|::write_len(@mutable writer, output, crash_sites.length) != |err|::CODEC_OK -> 0,
+        !write_crashes(@mutable writer, output, crash_sites, 0) -> 0,
+        !empty_groups(@mutable writer, output, 4) -> 0,
         _ -> writer.offset
+    }
+
+    machine write_crashes(
+        writer: @mutable |record|::WireWriter,
+        output: @mutable [u8],
+        sites: @[ObservationCrashSite],
+        index: u64
+    ) -> bool
+        requires index <= sites.length
+        terminates by sites.length - index
+    {
+        transition {
+            index == sites.length -> true,
+            _ -> {
+                let crash: ObservationCrashSite = sites[index];
+                transition {
+                    (crash.cause != OBS_CAUSE_TRAP && crash.cause != OBS_CAUSE_ABORT) -> false,
+                    |record|::write_u8(writer, output, OBS_GROUP_CRASH_EDGE) != |err|::CODEC_OK -> false,
+                    |record|::write_id(writer, output, crash.site.machine_id) != |err|::CODEC_OK -> false,
+                    |record|::write_id(writer, output, crash.site.block_id) != |err|::CODEC_OK -> false,
+                    |record|::write_id(writer, output, crash.site.edge_id) != |err|::CODEC_OK -> false,
+                    |record|::write_u8(writer, output, crash.cause) != |err|::CODEC_OK -> false,
+                    _ -> write_crashes(writer, output, sites, index + 1)
+                }
+            }
+        }
     }
 
     machine inputs(

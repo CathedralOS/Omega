@@ -327,11 +327,13 @@ public machine canonical_stage03_append_checked(
             ..
         };
         let flags: u8 = prog.effects.decl_op_flags[decl_id];
+        let crash_mask: u8 = cs.ceil_crashes | cs.derived_crashes;
         spec.promises = |canon|::ScalarPromises {
             // A machine promises termination unless its header opts out.
             termination: (prog.term.has_terminates[decl_id] & |arena|::TERM_OPT_OUT) == 0,
             authored_reaches: (flags & |arena|::EFF_HAS_REACHES) != 0,
-            authored_invokes: (flags & |arena|::EFF_HAS_INVOKES) != 0
+            authored_invokes: (flags & |arena|::EFF_HAS_INVOKES) != 0,
+            crash_mask: crash_mask
         };
         spec.first_param = module.input.param_count;
         spec.first_block = module.input.blocks.count;
@@ -342,11 +344,11 @@ public machine canonical_stage03_append_checked(
         let next: u64 = collect_params(module, ir, @mutable frame.places, 1, 1);
         transition {
             package >= prog.mods.package_key_count || package >= prog.mods.package_keys.length -> false,
-            // This profile encodes empty proposition and effect lists. Never
+            // This profile encodes empty proposition and service lists. Never
             // sign those lists for a richer checked contract.
             decl.req_count != 0 || decl.contract_count != 0 -> false,
-            cs.ceil_reaches != 0 || cs.ceil_invokes != 0 || cs.ceil_crashes != 0 -> false,
-            cs.derived_reaches != 0 || cs.derived_invokes != 0 || cs.derived_crashes != 0 -> false,
+            cs.ceil_reaches != 0 || cs.ceil_invokes != 0 || (crash_mask & 252u8) != 0u8 -> false,
+            cs.derived_reaches != 0 || cs.derived_invokes != 0 -> false,
             ((flags | cs.derived_op_flags) & (|arena|::EFF_SUSPENDS | |arena|::EFF_BLOCKS)) != 0 -> false,
             next == 0 || next >= |psi|::MAX_VALS || module.input.param_count < spec.first_param -> false,
             spec.result.scalar_type.tag == 0 || spec.name_len == 0 || !plan(ir, cs, @mutable flow, spec.promises.termination) -> false,
@@ -456,6 +458,7 @@ public machine canonical_stage03_append_checked(
                         flow.terminators[id] = term;
                         let supported: bool = match {
                             term.op == |psi|::OP_RETURN -> true,
+                            term.op == |psi|::OP_CRASH && (term.arg0 == 1 || term.arg0 == 2) && term.arg1 == 0 -> true,
                             term.op == |psi|::OP_JUMP && term.imm == |psi|::JUMP_NORMAL -> mark(flow, term.arg0, ir.block_count),
                             term.op == |psi|::OP_BRANCH -> {
                                 let dead: u8 = cs.cfg.foldable_branch_edges[id];
@@ -671,7 +674,7 @@ public machine canonical_stage03_append_checked(
                 };
                 mutable next_inputs: BlockInputs;
                 inherit_into(@mutable next_inputs, flow, first, second, 0);
-                let ok: bool = match term.op == |psi|::OP_JUMP || term.arg0 == 0 {
+                let ok: bool = match term.op == |psi|::OP_JUMP || term.op == |psi|::OP_CRASH || term.arg0 == 0 {
                     true -> true,
                     _ -> need_value(@mutable next_inputs, term.arg0)
                 };
@@ -1053,6 +1056,11 @@ public machine canonical_stage03_append_checked(
                 row.exit = |scalar|::ScalarExit::Conditional { condition: condition, when_true: yes, when_false: no };
                 frame.next_edge = edge + 2;
                 condition != 0 && yes.edge != 0 && no.edge != 0
+            },
+            term.op == |psi|::OP_CRASH && (term.arg0 == 1 || term.arg0 == 2) && term.arg1 == 0 -> {
+                frame.next_edge = edge + 1;
+                row.exit = |scalar|::ScalarExit::Crash { edge: edge, cause: term.arg0 as u8 };
+                true
             },
             _ -> false
         }

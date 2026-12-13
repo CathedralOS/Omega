@@ -176,11 +176,15 @@ public data ScalarOperation [copy] {
     right: u64;
 }
 
+public const CRASH_MASK_TRAP: u8 = 1u8;
+public const CRASH_MASK_ABORT: u8 = 2u8;
+
 public data ScalarBodyResult [copy] {
     ok: bool;
     tail_count: u64;
     cyclic: bool;
     termination_guaranteed: bool;
+    crash_mask: u8;
     next_offset: u64;
     parameter_count: u64;
     operation_count: u64;
@@ -255,6 +259,7 @@ public data ScalarExit [copy] {
     case ReturnUnit(edge: u64);
     case Jump(successor: ScalarSuccessor);
     case Conditional(condition: u64, when_true: ScalarSuccessor, when_false: ScalarSuccessor);
+    case Crash(edge: u64, cause: u8);
 }
 
 public data ScalarBlock [copy] {
@@ -577,6 +582,13 @@ machine write_terminator(
         ScalarExit::Conditional { condition, when_true as _, when_false as _ } -> {
             head.tag = |terminator|::TAG_CONDITIONAL;
             head.primary_id = condition;
+        },
+        ScalarExit::Crash { edge, cause } -> {
+            head.tag = |terminator|::TAG_CRASH;
+            head.primary_id = edge;
+            head.aux_tag = cause;
+            head.list_count_a = 0u32;
+            head.list_count_b = 0u32;
         }
     };
     let prefix: |terminator|::WireCursor = |terminator|::encode_terminator_head(out, offset, head);
@@ -938,10 +950,14 @@ machine read_exit(
     let head: |terminator|::TerminatorHead = decoded.head;
     pos.offset = decoded.offset;
     transition {
-        decoded.code != |terminator|::OK || head.list_count_a != 0 -> false,
+        decoded.code != |terminator|::OK || head.list_count_a != 0 || head.list_count_b != 0 -> false,
         head.tag == |terminator|::TAG_RETURN -> {
             row.exit = ScalarExit::Return { edge: head.primary_id, value: head.secondary_id };
             byte_is(bytes, pos, 0)
+        },
+        head.tag == |terminator|::TAG_CRASH -> {
+            row.exit = ScalarExit::Crash { edge: head.primary_id, cause: head.aux_tag };
+            (head.aux_tag == 1u8 || head.aux_tag == 2u8) && byte_is(bytes, pos, 0)
         },
         head.tag == |terminator|::TAG_RETURN_UNIT -> {
             row.exit = ScalarExit::ReturnUnit { edge: head.primary_id };
@@ -1029,6 +1045,49 @@ machine empty_service_ceiling(
     tag.ok && (tag.value == 0 || (tag.value == 1 && count_is(bytes, pos, 0)))
 }
 
+// Decodes canonical unconditional CrashRoutes (0..=2 buckets in strict cause
+// order: 1=Trap, 2=Abort, each with a single Truth guard 0u8). Returns a
+// crash_mask (bit 0 = Trap, bit 1 = Abort) or 255u8 on refusal.
+machine read_crash_routes_mask(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor
+) -> u8 {
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    transition {
+        !count.ok || count.value > 2u32 -> 255u8,
+        count.value == 0u32 -> 0u8,
+        _ -> read_buckets(bytes, pos, count.value as u64, 0u8, 0u8)
+    }
+
+    machine read_buckets(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        remaining: u64,
+        prev_cause: u8,
+        mask: u8
+    ) -> u8
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> mask,
+            _ -> {
+                let cause: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+                transition {
+                    !cause.ok || (cause.value != 1u8 && cause.value != 2u8) || cause.value <= prev_cause -> 255u8,
+                    !count_is(bytes, pos, 1) || !byte_is(bytes, pos, 0u8) -> 255u8,
+                    _ -> {
+                        let bit: u8 = match cause.value == 1u8 {
+                            true -> CRASH_MASK_TRAP,
+                            _ -> CRASH_MASK_ABORT
+                        };
+                        read_buckets(bytes, pos, remaining - 1, cause.value, mask | bit)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine termination_promise(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -1045,21 +1104,32 @@ machine contract_tail(
     body: @mutable ScalarBodyResult
 ) -> bool {
     // No result lifetimes, entry claims, service reach or synchronous entries.
-    // Explicit empty crash routes and explicit non-suspending/non-blocking promises.
+    // Explicit crash routes (empty or unconditional Trap/Abort) and explicit
+    // non-suspending/non-blocking promises.
     transition {
         !byte_is(bytes, pos, 0) || !count_is(bytes, pos, 0) -> false,
         !empty_service_ceiling(bytes, pos) || !empty_service_ceiling(bytes, pos) -> false,
-        !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> false,
-        !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 0) -> false,
-        // Three must flags, two published flags, absent closed reach application.
-        !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) -> false,
-        !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) -> false,
-        // Empty service ceiling, synchronous entries and explicit writes.
-        !empty_lists(bytes, pos, 2) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> false,
-        !termination_promise(bytes, pos, body) -> false,
-        // Content claims, crash routes, erased formals, memberships, premises
-        // and each checked requirement, ensure and outcome-specific clause list.
-        _ -> empty_lists(bytes, pos, 11)
+        !byte_is(bytes, pos, 1) -> false,
+        _ -> {
+            let declared_mask: u8 = read_crash_routes_mask(bytes, pos);
+            transition {
+                declared_mask == 255u8 -> false,
+                !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 0) -> false,
+                // Three must flags, two published flags, absent closed reach application.
+                !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) -> false,
+                !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) -> false,
+                // Empty service ceiling, synchronous entries and explicit writes.
+                !empty_lists(bytes, pos, 2) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> false,
+                !termination_promise(bytes, pos, body) -> false,
+                // Content claims (empty), then published crash_routes, then 9 empty lists.
+                !empty_lists(bytes, pos, 1) -> false,
+                _ -> {
+                    let published_mask: u8 = read_crash_routes_mask(bytes, pos);
+                    body.crash_mask = published_mask;
+                    published_mask != 255u8 && published_mask == declared_mask && empty_lists(bytes, pos, 9)
+                }
+            }
+        }
     }
 }
 
@@ -1518,7 +1588,9 @@ machine check_values(
                                 arguments,
                                 at,
                                 when_true
-                            ) && check_transfer(table, body, row, params, ops, arguments, at, when_false)
+                            ) && check_transfer(table, body, row, params, ops, arguments, at, when_false),
+                        ScalarExit::Crash { edge as _, cause } ->
+                            (cause == 1u8 && (body.crash_mask & CRASH_MASK_TRAP) != 0u8) || (cause == 2u8 && (body.crash_mask & CRASH_MASK_ABORT) != 0u8)
                     };
                     transition unique && valid_rows && valid && index < body.block_count {
                         true -> check_values(table, body, params, ops, arguments, index + 1),
@@ -1638,6 +1710,7 @@ public machine read(
         tail_count: 0,
         cyclic: false,
         termination_guaranteed: false,
+        crash_mask: 0u8,
         next_offset: start,
         parameter_count: 0,
         operation_count: 0,
@@ -1782,7 +1855,8 @@ machine validate_tails(
                     ScalarExit::Jump { successor } -> successor.edge == edge,
                     ScalarExit::Return { edge as id, value as _ } -> id == edge,
                     ScalarExit::ReturnUnit { edge as id } -> id == edge,
-                    ScalarExit::Conditional { condition as _, when_true, when_false } -> when_true.edge == edge || when_false.edge == edge
+                    ScalarExit::Conditional { condition as _, when_true, when_false } -> when_true.edge == edge || when_false.edge == edge,
+                    ScalarExit::Crash { edge as id, cause as _ } -> id == edge
                 };
                 transition {
                     !matches -> jump(table, body, edge, i + 1, found),
