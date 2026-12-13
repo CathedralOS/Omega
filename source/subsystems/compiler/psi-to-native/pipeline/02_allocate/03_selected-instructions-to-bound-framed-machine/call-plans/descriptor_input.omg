@@ -20,38 +20,38 @@ public const DI_VREG_VALUE_PRODUCER: u8 = 1u8;
 public const DI_VREG_INST_SCRATCH: u8 = 2u8;
 
 public data DescriptorGuardSpec [copy] {
-    has_guard: bool;
-    has_operation: bool;
     operation: u64;
     count_arg_index: u64;
     count_type_tag: u64;
     max_bytes: u64;
     call_instruction_id: u32;
+    has_guard: bool;
+    has_operation: bool;
 }
 
 public data DescriptorBlockInst [copy] {
-    instruction_id: u32;
-    kind: u8;
     carrier_type_tag: u64;
     materialize_value: u64;
-    single_op: bool;
     op_id: u64;
-    single_value: bool;
     value_id: u64;
-    has_work: bool;
-    operand_count: u8;
+    instruction_id: u32;
     op0_vreg: u32;
     op1_vreg: u32;
     op2_vreg: u32;
     op3_vreg: u32;
+    kind: u8;
+    single_op: bool;
+    single_value: bool;
+    has_work: bool;
+    operand_count: u8;
 }
 
 public data DescriptorVreg [copy] {
     scalar_type_tag: u64;
-    origin_kind: u8;
     source_value: u64;
     scratch_instruction_id: u32;
     scratch_operand: u16;
+    origin_kind: u8;
 }
 
 data GuardScanHit [copy] {

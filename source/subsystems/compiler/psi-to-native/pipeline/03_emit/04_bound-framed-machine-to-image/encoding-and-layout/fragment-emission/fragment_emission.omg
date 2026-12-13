@@ -44,15 +44,15 @@ public data InternalFixupRow [copy] {
 }
 
 public data InternalFixupPlaced [copy] {
-    present: bool;
-    kind: u8;
-    state: u8;
     callee: u64;
     opcode_function_offset: u64;
     patch_function_offset: u64;
     reference_function_offset: u64;
-    patch_byte_width: u8;
     addend: i64;
+    present: bool;
+    kind: u8;
+    state: u8;
+    patch_byte_width: u8;
 }
 
 public data InternalFixupResult [copy] {
@@ -79,31 +79,31 @@ public data CallbackPlaced [copy] {
 }
 
 public data ForeignFixupRow [copy] {
-    present: bool;
-    kind: u8;
-    state: u8;
     boundary_id: u64;
+    addend: i64;
+    callback_count: u64;
     ordinal: u32;
     opcode_row_offset: u16;
     patch_row_offset: u16;
     reference_row_offset: u16;
-    patch_byte_width: u8;
-    addend: i64;
-    callback_count: u64;
-}
-
-public data ForeignFixupPlaced [copy] {
     present: bool;
     kind: u8;
     state: u8;
+    patch_byte_width: u8;
+}
+
+public data ForeignFixupPlaced [copy] {
     boundary_id: u64;
-    ordinal: u32;
     opcode_function_offset: u64;
     patch_function_offset: u64;
     reference_function_offset: u64;
-    patch_byte_width: u8;
     addend: i64;
     callback_count: u64;
+    ordinal: u32;
+    present: bool;
+    kind: u8;
+    state: u8;
+    patch_byte_width: u8;
 }
 
 public data ForeignFixupResult [copy] {
@@ -112,10 +112,10 @@ public data ForeignFixupResult [copy] {
 }
 
 public data ImageFixupRow [copy] {
-    fields_kind: u8;
     reference_id: u64;
     patch_row_offset: u16;
     page_offset_patch_row_offset: u16;
+    fields_kind: u8;
 }
 
 public data ImageFixupPlaced [copy] {
@@ -131,17 +131,17 @@ public data ImageFixupResult [copy] {
 }
 
 public data InstructionOriginRow [copy] {
-    instruction_id: u32;
-    control_tag: u8;
     provenance_tag: u64;
+    callee: u64;
+    foreign_boundary: u64;
+    image_ref_id: u64;
+    instruction_id: u32;
+    foreign_ordinal: u32;
+    control_tag: u8;
     import_free: bool;
     has_callee: bool;
-    callee: u64;
     has_foreign: bool;
-    foreign_boundary: u64;
-    foreign_ordinal: u32;
     has_image_ref: bool;
-    image_ref_id: u64;
 }
 
 public data ResolvedFormRow [copy] {

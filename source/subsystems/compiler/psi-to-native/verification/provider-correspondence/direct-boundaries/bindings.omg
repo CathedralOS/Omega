@@ -85,13 +85,13 @@ public data CallingAppEntry [copy] {
 
 public data EvaluatedReceiptSpec [copy] {
     target_id: u64;
+    origin_requirement_id: u64;
+    provider_binding_digest: u64;
+    mechanism_value: u64;
     has_producer_package: bool;
     producer_valid: bool;
     has_build_origin: bool;
-    origin_requirement_id: u64;
-    provider_binding_digest: u64;
     mechanism_kind: u8;
-    mechanism_value: u64;
 }
 
 public data FloatTargetEntry [copy] {
@@ -111,22 +111,18 @@ public data DirectBoundaryLeafSpec [copy] {
     callable_identity: u64;
     satisfied_requirement_identity: u64;
     satisfied_schema_digest: u64;
-    satisfied_schema_valid: bool;
     satisfied_methods_start: u64;
     satisfied_methods_len: u64;
     satisfied_calling_start: u64;
     satisfied_calling_len: u64;
     target_id: u64;
-    has_provider_declaration: bool;
     provider_declaration_id: u64;
     provider_type_id: u64;
     origin_package_key: u64;
     row_count: u64;
     row_requirement_identity: u64;
     row_declared_requirement_identity: u64;
-    has_row_calling_signature: bool;
     row_calling_signature: u64;
-    row_binding_kind: u8;
     row_binding_digest: u64;
     row_machine_identity: u64;
     row_machine_package_key: u64;
@@ -134,24 +130,28 @@ public data DirectBoundaryLeafSpec [copy] {
     plan_method_req_id: u64;
     plan_method_contract_digest: u64;
     plan_trait_name_id: u64;
+    foreign_target_id: u64;
+    foreign_provider_type_id: u64;
+    foreign_trait_name_id: u64;
+    foreign_requirement_id: u64;
+    foreign_mechanism_value: u64;
+    foreign_calling_start: u64;
+    foreign_calling_len: u64;
+    intrinsic_id: u64;
+    checked_provider_decl_id: u64;
+    checked_provider_id: u64;
+    checked_machine_id: u64;
+    satisfied_schema_valid: bool;
+    has_provider_declaration: bool;
+    has_row_calling_signature: bool;
+    row_binding_kind: u8;
     plan_has_receivers: bool;
     plan_has_calling_apps: bool;
     plan_has_original_coord: bool;
     float_realization_kind: u8;
     execution_kind: u8;
-    foreign_target_id: u64;
-    foreign_provider_type_id: u64;
-    foreign_trait_name_id: u64;
-    foreign_requirement_id: u64;
     foreign_mechanism_kind: u8;
-    foreign_mechanism_value: u64;
-    foreign_calling_start: u64;
-    foreign_calling_len: u64;
     has_intrinsic_id: bool;
-    intrinsic_id: u64;
-    checked_provider_decl_id: u64;
-    checked_provider_id: u64;
-    checked_machine_id: u64;
 }
 
 public data LookupResult [copy] {

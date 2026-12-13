@@ -16,10 +16,10 @@ const MAX_U32_U64: u64 = 4294967295u64;
 const MAX_U64_VAL: u64 = 18446744073709551615u64;
 
 public data ReturningValueSpec [copy] {
-    present: bool;
     value_class: u64;
     byte_size: u32;
     alignment: u16;
+    present: bool;
 }
 
 public data ReturningJobHomes [copy] {

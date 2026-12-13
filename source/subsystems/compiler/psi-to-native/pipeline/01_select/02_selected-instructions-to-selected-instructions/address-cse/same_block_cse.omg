@@ -23,10 +23,10 @@ public data VregMeta [copy] {
 }
 
 public data PureKey [copy] {
-    kind: u8;
     base: u64;
-    byte_offset: u32;
     imm_val: u64;
+    byte_offset: u32;
+    kind: u8;
     reg_class: u8;
     scalar_type: u8;
 }
@@ -379,8 +379,7 @@ machine shift_seen_right(
             seen[cursor_index] = seen[cursor_index - 1u64];
             shift_seen_right(seen, insert_pos, cursor_index - 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 

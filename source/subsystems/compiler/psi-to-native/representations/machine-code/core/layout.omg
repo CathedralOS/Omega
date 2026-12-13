@@ -62,28 +62,28 @@ public data ResolvedJumpEvidence [copy] {
 }
 
 public data ResolvedConditionalBranchEvidence [copy] {
-    predicate: u8;
-    source_block: u32;
-    has_when_taken_edge: bool;
     when_taken_edge: u64;
-    when_taken_block: u32;
     when_taken_offset: u64;
-    has_when_fallthrough_edge: bool;
     when_fallthrough_edge: u64;
-    when_fallthrough_block: u32;
     when_fallthrough_offset: u64;
     byte_displacement: i64;
     decoded_register_reads: SliceRange;
+    source_block: u32;
+    when_taken_block: u32;
+    when_fallthrough_block: u32;
+    predicate: u8;
+    has_when_taken_edge: bool;
+    has_when_fallthrough_edge: bool;
 }
 
 public data ResolvedSelectedFormRow [copy] {
-    instruction: u32;
-    alternative_family: u16;
-    alternative_variant: u32;
     offset: u64;
     bytes: SliceRange;
-    branch_kind: u8;
     branch_index: u64;
+    instruction: u32;
+    alternative_variant: u32;
+    alternative_family: u16;
+    branch_kind: u8;
     has_internal_fixup: bool;
     has_foreign_fixup: bool;
     has_image_address_fixup: bool;

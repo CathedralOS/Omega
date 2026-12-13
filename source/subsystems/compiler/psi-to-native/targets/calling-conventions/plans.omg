@@ -49,21 +49,21 @@ public data StateEffectsSummary [copy] {
 }
 
 public data GeneratedEntryInstruction [copy] {
+    effects: StateEffectsSummary;
+    target_byte_offset: i64;
     byte_offset: u32;
     byte_count: u32;
-    effects: StateEffectsSummary;
-    control_kind: u8;
-    target_byte_offset: i64;
-    conditional: bool;
     field_byte_offset: u32;
+    control_kind: u8;
+    conditional: bool;
 }
 
 public data GeneratedEntryResult [copy] {
-    error: u8;
     reads_count: u64;
     writes_count: u64;
     machine_state: |voc|::MachineStateSet;
     clobbered_state: |voc|::MachineStateSet;
+    error: u8;
 }
 
 public data BoundaryEntryResult [copy] {
@@ -129,14 +129,14 @@ public machine validate_state_effects(
 }
 
 data GenWalkState [copy] {
-    error: u8;
     cursor: u64;
     call_count: u64;
-    first_call: u32;
     reads_len: u64;
     writes_len: u64;
+    first_call: u32;
     use_state: |voc|::MachineStateSet;
     clob_state: |voc|::MachineStateSet;
+    error: u8;
 }
 
 data CopyRegsRes [copy] {

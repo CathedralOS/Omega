@@ -282,3 +282,199 @@ public machine test_architectural_unit_bitmask_dedup_and_membership(
     require_true(!|ca|::unit_in_mask_or_slice(71u16, @unique_units[..], unique_count, use_mask));
     require_true(!|ca|::unit_in_mask_or_slice(141u16, @unique_units[..], unique_count, use_mask));
 }
+
+machine push_reverse_run(
+    lower_ids: @mutable [u32],
+    run_ends: @mutable [u64],
+    higher_ids: @mutable [u32],
+    header: |vi|::VirtualInterferencesHeader,
+    lower_id: u32,
+    remaining_steps: u32
+) -> |vi|::VirtualInterferencesHeader
+    requires remaining_steps <= 100u32
+    terminates by remaining_steps
+{
+    transition remaining_steps > 0u32 {
+        true -> {
+            let higher_value: u32 = remaining_steps + 10u32;
+            let step_result: |vi|::PushResult = |vi|::vi_push(
+                lower_ids,
+                run_ends,
+                higher_ids,
+                header,
+                |intf|::InterferencePair { lower: lower_id, higher: higher_value }
+            );
+            push_reverse_run(lower_ids, run_ends, higher_ids, step_result.header, lower_id, remaining_steps - 1u32)
+        },
+        _ -> header
+    }
+}
+
+machine push_interleaved_run(
+    lower_ids: @mutable [u32],
+    run_ends: @mutable [u64],
+    higher_ids: @mutable [u32],
+    header: |vi|::VirtualInterferencesHeader,
+    lower_id: u32,
+    step_index: u32,
+    step_limit: u32
+) -> |vi|::VirtualInterferencesHeader
+    requires step_index <= step_limit && step_limit <= 40u32
+    terminates by step_limit - step_index
+{
+    transition step_index < step_limit {
+        true -> {
+            // Sawtooth pattern with duplicates: even indices descend from 80, odd indices ascend from 20.
+            let half_step: u32 = step_index / 2u32;
+            let delta: u32 = half_step + half_step;
+            let raw_value: u32 = match (step_index & 1u32) == 0u32 {
+                true -> 80u32 - delta,
+                _ -> 20u32 + delta
+            };
+            let first_push: |vi|::PushResult = |vi|::vi_push(
+                lower_ids,
+                run_ends,
+                higher_ids,
+                header,
+                |intf|::InterferencePair { lower: lower_id, higher: raw_value }
+            );
+            let second_push: |vi|::PushResult = |vi|::vi_push(
+                lower_ids,
+                run_ends,
+                higher_ids,
+                first_push.header,
+                |intf|::InterferencePair { lower: lower_id, higher: raw_value }
+            );
+            push_interleaved_run(lower_ids, run_ends, higher_ids, second_push.header, lower_id, step_index + 1u32, step_limit)
+        },
+        _ -> header
+    }
+}
+
+machine push_non_decreasing_dups_run(
+    lower_ids: @mutable [u32],
+    run_ends: @mutable [u64],
+    higher_ids: @mutable [u32],
+    header: |vi|::VirtualInterferencesHeader,
+    lower_id: u32,
+    step_index: u32,
+    step_limit: u32
+) -> |vi|::VirtualInterferencesHeader
+    requires step_index <= step_limit && step_limit <= 100u32
+    terminates by step_limit - step_index
+{
+    transition step_index < step_limit {
+        true -> {
+            let higher_value: u32 = 100u32 + (step_index / 2u32);
+            let step_result: |vi|::PushResult = |vi|::vi_push(
+                lower_ids,
+                run_ends,
+                higher_ids,
+                header,
+                |intf|::InterferencePair { lower: lower_id, higher: higher_value }
+            );
+            push_non_decreasing_dups_run(lower_ids, run_ends, higher_ids, step_result.header, lower_id, step_index + 1u32, step_limit)
+        },
+        _ -> header
+    }
+}
+
+public machine test_virtual_interferences_large_reverse_and_interleaved_heapsort(
+    bufs: @mutable LiveRangesTestBufs
+)
+    satisfies LiveRangesTests::run
+    crashes? Trap
+{
+    bufs.carried[0u64] = true;
+    mutable lower_ids: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable run_ends: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable higher_ids: [u32; 128];
+
+    // Run 0 (lower=1): 40 elements in strictly reverse order (50 down to 11), plus duplicate 25 -> exercises heapsort (K=41 > 16).
+    let empty_header: |vi|::VirtualInterferencesHeader = |vi|::VirtualInterferencesHeader { run_count: 0u64, edge_count: 0u64 };
+    let after_rev: |vi|::VirtualInterferencesHeader = push_reverse_run(
+        @mutable lower_ids[..],
+        @mutable run_ends[..],
+        @mutable higher_ids[..],
+        empty_header,
+        1u32,
+        40u32
+    );
+    let dup_push: |vi|::PushResult = |vi|::vi_push(
+        @mutable lower_ids[..],
+        @mutable run_ends[..],
+        @mutable higher_ids[..],
+        after_rev,
+        |intf|::InterferencePair { lower: 1u32, higher: 25u32 }
+    );
+    require_true(dup_push.ok);
+
+    // Run 1 (lower=4): 24 interleaved steps pushed twice each -> 48 elements (24 unique even values in [20..80]) -> exercises heapsort + dedup.
+    let after_interleaved: |vi|::VirtualInterferencesHeader = push_interleaved_run(
+        @mutable lower_ids[..],
+        @mutable run_ends[..],
+        @mutable higher_ids[..],
+        dup_push.header,
+        4u32,
+        0u32,
+        24u32
+    );
+
+    // Run 2 (lower=9): 20 non-decreasing elements with consecutive duplicates (100..109 twice each) -> exercises O(K) already-non-decreasing fast path.
+    let after_non_dec: |vi|::VirtualInterferencesHeader = push_non_decreasing_dups_run(
+        @mutable lower_ids[..],
+        @mutable run_ends[..],
+        @mutable higher_ids[..],
+        after_interleaved,
+        9u32,
+        0u32,
+        20u32
+    );
+
+    require_true(after_non_dec.run_count == 3u64 && after_non_dec.edge_count == 109u64);
+    require_true(!|vi|::vi_is_strictly_sorted(@lower_ids[..], @run_ends[..], @higher_ids[..], after_non_dec));
+
+    // After in-place sort + dedup:
+    //   Run 0: 40 unique edges (11..=50)
+    //   Run 1: 24 unique edges (even values 20..=42 and 58..=80)
+    //   Run 2: 10 unique edges (100..=109)
+    //   Total: 74 unique edges.
+    let dedup_header: |vi|::VirtualInterferencesHeader = |vi|::vi_sort_and_dedup_strict_lowers_in_place(
+        @lower_ids[..],
+        @mutable run_ends[..],
+        @mutable higher_ids[..],
+        after_non_dec
+    );
+    require_true(dedup_header.run_count == 3u64 && dedup_header.edge_count == 74u64);
+    require_true(|vi|::vi_is_strictly_sorted(@lower_ids[..], @run_ends[..], @higher_ids[..], dedup_header));
+
+    // Verify boundary elements and sorted membership across all three runs.
+    let first_edge: |vi|::PairLookupResult = |vi|::vi_get(@lower_ids[..], @run_ends[..], @higher_ids[..], dedup_header, 0u64);
+    let last_rev_edge: |vi|::PairLookupResult = |vi|::vi_get(@lower_ids[..], @run_ends[..], @higher_ids[..], dedup_header, 39u64);
+    let first_inter_edge: |vi|::PairLookupResult = |vi|::vi_get(@lower_ids[..], @run_ends[..], @higher_ids[..], dedup_header, 40u64);
+    let last_inter_edge: |vi|::PairLookupResult = |vi|::vi_get(@lower_ids[..], @run_ends[..], @higher_ids[..], dedup_header, 63u64);
+    let last_edge: |vi|::PairLookupResult = |vi|::vi_get(@lower_ids[..], @run_ends[..], @higher_ids[..], dedup_header, 73u64);
+    require_true(first_edge.found && first_edge.pair.lower == 1u32 && first_edge.pair.higher == 11u32);
+    require_true(last_rev_edge.found && last_rev_edge.pair.lower == 1u32 && last_rev_edge.pair.higher == 50u32);
+    require_true(first_inter_edge.found && first_inter_edge.pair.lower == 4u32 && first_inter_edge.pair.higher == 20u32);
+    require_true(last_inter_edge.found && last_inter_edge.pair.lower == 4u32 && last_inter_edge.pair.higher == 80u32);
+    require_true(last_edge.found && last_edge.pair.lower == 9u32 && last_edge.pair.higher == 109u32);
+
+    require_true(|vi|::vi_contains_sorted(@lower_ids[..], @run_ends[..], @higher_ids[..], dedup_header, |intf|::InterferencePair { lower: 1u32, higher: 25u32 }));
+    require_true(|vi|::vi_contains_sorted(@lower_ids[..], @run_ends[..], @higher_ids[..], dedup_header, |intf|::InterferencePair { lower: 4u32, higher: 42u32 }));
+    require_true(|vi|::vi_contains_sorted(@lower_ids[..], @run_ends[..], @higher_ids[..], dedup_header, |intf|::InterferencePair { lower: 4u32, higher: 58u32 }));
+    require_true(!|vi|::vi_contains_sorted(
+        @lower_ids[..],
+        @run_ends[..],
+        @higher_ids[..],
+        dedup_header,
+        |intf|::InterferencePair { lower: 4u32, higher: 50u32 }
+    ));
+    require_true(|vi|::vi_contains_sorted(
+        @lower_ids[..],
+        @run_ends[..],
+        @higher_ids[..],
+        dedup_header,
+        |intf|::InterferencePair { lower: 9u32, higher: 105u32 }
+    ));
+}

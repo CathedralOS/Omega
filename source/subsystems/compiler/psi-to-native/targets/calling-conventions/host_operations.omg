@@ -326,10 +326,10 @@ public machine host_operation_from_name(
 }
 
 data BitLoopState [copy] {
-    error: u8;
     covered: u64;
-    has_gate: bool;
     gate: u64;
+    error: u8;
+    has_gate: bool;
 }
 
 // Mirrors `interrupt_gate_address`: validates scattered 64-bit x86-64 IDT gate

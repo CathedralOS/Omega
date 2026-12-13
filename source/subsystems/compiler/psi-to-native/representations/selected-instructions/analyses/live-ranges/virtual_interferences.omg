@@ -306,57 +306,223 @@ public machine vi_is_strictly_sorted(
     }
 }
 
+const SMALL_RUN_INSERTION_SORT_LIMIT: u64 = 16u64;
+
+machine is_non_decreasing_u32(
+    slice: @[u32],
+    element_index: u64
+) -> bool
+    requires element_index <= slice.length
+    terminates by slice.length - element_index
+{
+    transition element_index < slice.length {
+        true -> {
+            transition element_index > 0u64 {
+                true ->
+                    match slice[element_index - 1u64] > slice[element_index] {
+                        true -> false,
+                        _ -> is_non_decreasing_u32(slice, element_index + 1u64)
+                    },
+                _ -> is_non_decreasing_u32(slice, element_index + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
 machine insert_u32_asc(
-    arr: @mutable [u32],
-    pos: u64,
+    slice: @mutable [u32],
+    position: u64,
     key: u32
 )
-    requires pos < arr.length
-    terminates by pos
+    requires position < slice.length && slice.length <= SMALL_RUN_INSERTION_SORT_LIMIT
+    terminates by position
 {
-    transition pos > 0u64 {
+    transition position > 0u64 {
         true -> {
-            let prev: u32 = arr[pos - 1u64];
-            match prev > key {
+            let previous_value: u32 = slice[position - 1u64];
+            match previous_value > key {
                 true -> {
-                    arr[pos] = prev;
-                    insert_u32_asc(arr, pos - 1u64, key)
+                    slice[position] = previous_value;
+                    insert_u32_asc(slice, position - 1u64, key)
                 },
                 _ -> {
-                    arr[pos] = key;
+                    slice[position] = key;
                 }
             }
         },
         _ -> {
-            arr[0u64] = key;
+            slice[0u64] = key;
         }
     }
 }
 
-machine sort_u32_slice(
-    arr: @mutable [u32],
+machine insertion_sort_u32_slice(
+    slice: @mutable [u32],
     element_index: u64
 )
-    requires element_index <= arr.length
-    terminates by arr.length - element_index
+    requires element_index <= slice.length && slice.length <= SMALL_RUN_INSERTION_SORT_LIMIT
+    terminates by slice.length - element_index
 {
-    transition element_index < arr.length {
+    transition element_index < slice.length {
         true -> {
             transition element_index > 0u64 {
                 true -> {
-                    let prev_index: u64 = element_index - 1u64;
-                    let prev: u32 = arr[prev_index];
-                    let key: u32 = arr[element_index];
-                    match key < prev {
+                    let previous_index: u64 = element_index - 1u64;
+                    let previous_value: u32 = slice[previous_index];
+                    let key: u32 = slice[element_index];
+                    match key < previous_value {
                         true -> {
-                            arr[element_index] = prev;
-                            insert_u32_asc(arr, prev_index, key);
-                            sort_u32_slice(arr, element_index + 1u64)
+                            slice[element_index] = previous_value;
+                            insert_u32_asc(slice, previous_index, key);
+                            insertion_sort_u32_slice(slice, element_index + 1u64)
                         },
-                        _ -> sort_u32_slice(arr, element_index + 1u64)
+                        _ -> insertion_sort_u32_slice(slice, element_index + 1u64)
                     }
                 },
-                _ -> sort_u32_slice(arr, element_index + 1u64)
+                _ -> insertion_sort_u32_slice(slice, element_index + 1u64)
+            }
+        },
+        _ -> {}
+    }
+}
+
+const MAX_HEAP_DEPTH: u64 = 64u64;
+
+machine heap_sift_down_u32(
+    slice: @mutable [u32],
+    root_index: u64,
+    heap_length: u64,
+    remaining_levels: u64
+)
+    requires heap_length <= slice.length && root_index <= heap_length
+    terminates by remaining_levels
+{
+    transition remaining_levels > 0u64 {
+        true -> {
+            let next_levels: u64 = remaining_levels - 1u64;
+            transition heap_length > 1u64 && heap_length <= slice.length && root_index < heap_length && root_index < slice.length {
+                true -> {
+                    let max_doubled: u64 = heap_length - 1u64;
+                    transition root_index < 9223372036854775807u64 && root_index < max_doubled - root_index {
+                        true -> {
+                            let left_child: u64 = root_index + root_index + 1u64;
+                            transition left_child < heap_length && left_child < slice.length {
+                                true -> {
+                                    let root_value: u32 = slice[root_index];
+                                    let left_value: u32 = slice[left_child];
+                                    let best_after_left: u64 = match left_value > root_value {
+                                        true -> left_child,
+                                        _ -> root_index
+                                    };
+                                    let best_value_after_left: u32 = match left_value > root_value {
+                                        true -> left_value,
+                                        _ -> root_value
+                                    };
+                                    transition left_child < max_doubled {
+                                        true -> {
+                                            let right_child: u64 = left_child + 1u64;
+                                            transition right_child < heap_length && right_child < slice.length {
+                                                true -> {
+                                                    let largest_index: u64 = match slice[right_child] > best_value_after_left {
+                                                        true -> right_child,
+                                                        _ -> best_after_left
+                                                    };
+                                                    transition largest_index != root_index && largest_index < heap_length && largest_index < slice.length {
+                                                        true -> {
+                                                            let largest_value: u32 = slice[largest_index];
+                                                            slice[root_index] = largest_value;
+                                                            slice[largest_index] = root_value;
+                                                            heap_sift_down_u32(slice, largest_index, heap_length, next_levels)
+                                                        },
+                                                        _ -> {}
+                                                    }
+                                                },
+                                                _ -> {}
+                                            }
+                                        },
+                                        _ -> {
+                                            transition best_after_left != root_index && best_after_left < heap_length && best_after_left < slice.length {
+                                                true -> {
+                                                    let largest_value: u32 = slice[best_after_left];
+                                                    slice[root_index] = largest_value;
+                                                    slice[best_after_left] = root_value;
+                                                    heap_sift_down_u32(slice, best_after_left, heap_length, next_levels)
+                                                },
+                                                _ -> {}
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> {}
+                            }
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine heapify_u32_loop(
+    slice: @mutable [u32],
+    remaining_parents: u64
+)
+    requires remaining_parents <= slice.length
+    terminates by remaining_parents
+{
+    transition remaining_parents > 0u64 {
+        true -> {
+            let parent_index: u64 = remaining_parents - 1u64;
+            let total_length: u64 = slice.length;
+            heap_sift_down_u32(slice, parent_index, total_length, MAX_HEAP_DEPTH);
+            heapify_u32_loop(slice, parent_index)
+        },
+        _ -> {}
+    }
+}
+
+machine heap_extract_u32_loop(
+    slice: @mutable [u32],
+    heap_length: u64
+)
+    requires heap_length <= slice.length
+    terminates by heap_length
+{
+    transition heap_length > 1u64 {
+        true -> {
+            let last_index: u64 = heap_length - 1u64;
+            let max_value: u32 = slice[0u64];
+            let tail_value: u32 = slice[last_index];
+            slice[0u64] = tail_value;
+            slice[last_index] = max_value;
+            heap_sift_down_u32(slice, 0u64, last_index, MAX_HEAP_DEPTH);
+            heap_extract_u32_loop(slice, last_index)
+        },
+        _ -> {}
+    }
+}
+
+machine sort_u32_slice(
+    slice: @mutable [u32]
+) {
+    let total_length: u64 = slice.length;
+    transition total_length > 1u64 {
+        true -> {
+            transition total_length <= SMALL_RUN_INSERTION_SORT_LIMIT {
+                true -> insertion_sort_u32_slice(slice, 1u64),
+                _ -> {
+                    match is_non_decreasing_u32(@slice[..], 0u64) {
+                        true -> {},
+                        _ -> {
+                            heapify_u32_loop(slice, total_length / 2u64);
+                            heap_extract_u32_loop(slice, total_length)
+                        }
+                    }
+                }
             }
         },
         _ -> {}
@@ -423,7 +589,7 @@ machine dedup_runs_in_place_loop(
                                 _ -> {
                                     let sub: @mutable [u32] = @mutable higher_ids[prev_end..end];
                                     match sub.length > 1u64 {
-                                        true -> sort_u32_slice(sub, 1u64),
+                                        true -> sort_u32_slice(sub),
                                         _ -> {}
                                     };
                                 }

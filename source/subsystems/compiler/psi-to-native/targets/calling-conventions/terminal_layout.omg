@@ -119,18 +119,18 @@ public data OptU64Result [copy] {
 }
 
 public data ShapeResult [copy] {
-    error: u8;
     error_type_id: u64;
     shape: |voc|::ValueShape;
+    error: u8;
 }
 
 public data OwnedSequenceLayoutResult [copy] {
-    error: u8;
     error_type_id: u64;
     capacity: u64;
     elements_offset: u32;
     stride: u32;
     shape: |voc|::ValueShape;
+    error: u8;
 }
 
 public data NativeFieldPlacementResult [copy] {
@@ -142,37 +142,37 @@ public data NativeFieldPlacementResult [copy] {
 }
 
 public data ScalarArrayStorage [copy] {
-    valid: bool;
     structural_type_id: u64;
-    element: ScalarSpec;
+    count: u64;
     element_bytes: u32;
     stride: u32;
-    count: u64;
     shape: |voc|::ValueShape;
+    element: ScalarSpec;
+    valid: bool;
 }
 
 public data BorrowedElementResult [copy] {
-    some: bool;
-    fixed_offset: u32;
-    has_selector: bool;
     selector_value_id: u64;
     selector_obligation_id: u64;
+    fixed_offset: u32;
     selector_stride: u32;
+    some: bool;
+    has_selector: bool;
 }
 
 public data StructuralFieldDecl [copy] {
     field_id: u64;
-    erased: bool;
-    kind: u8;
-    scalar: ScalarSpec;
-    atomic_valid: bool;
-    byte_seq_kind: u8;
     byte_seq_cap: u64;
     nested_type_idx: u64;
-    storage_kind: u8;
     byte_offset: u64;
-    stored_scalar: ScalarSpec;
     element_stride: u64;
+    scalar: ScalarSpec;
+    stored_scalar: ScalarSpec;
+    erased: bool;
+    kind: u8;
+    atomic_valid: bool;
+    byte_seq_kind: u8;
+    storage_kind: u8;
 }
 
 public data StructuralCaseDecl [copy] {
@@ -183,34 +183,34 @@ public data StructuralCaseDecl [copy] {
 
 public data StructuralDecl [copy] {
     type_id: u64;
-    shape_kind: u8;
-    owns_linear_claim: bool;
-    has_nominal_cleanup: bool;
-    multiplicity: u8;
-    lifetime_count: u32;
     referent_idx: u64;
-    ref_access: u8;
-    scalar: ScalarSpec;
-    atomic_cmpxchg_only: bool;
-    byte_seq_kind: u8;
     byte_seq_cap: u64;
-    view_has_access: bool;
-    record_storage: u8;
     authored_byte_size: u64;
     authored_alignment: u64;
     field_start: u64;
     field_len: u64;
-    array_extent_kind: u8;
     array_len: u64;
     case_start: u64;
     case_len: u64;
-    zero_sentinel_eligible: bool;
-    target_sum_resolved: bool;
+    lifetime_count: u32;
     target_tag_offset: u32;
     target_tag_size: u32;
     target_payload_offset: u32;
     target_byte_size: u32;
+    scalar: ScalarSpec;
     target_alignment: u16;
+    shape_kind: u8;
+    owns_linear_claim: bool;
+    has_nominal_cleanup: bool;
+    multiplicity: u8;
+    ref_access: u8;
+    atomic_cmpxchg_only: bool;
+    byte_seq_kind: u8;
+    view_has_access: bool;
+    record_storage: u8;
+    array_extent_kind: u8;
+    zero_sentinel_eligible: bool;
+    target_sum_resolved: bool;
 }
 
 public data OwnedSeqBound [copy] {

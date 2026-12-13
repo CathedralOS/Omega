@@ -90,11 +90,11 @@ public data PhysicalBoundarySettlementFunction [copy] {
 
 public data ImageAddressOrigin [copy] {
     machine: u64;
+    operation: u64;
+    ref_id: u64;
     block: u32;
     instruction: u32;
-    operation: u64;
     ref_kind: u8;
-    ref_id: u64;
     result_scalar_type: u8;
 }
 

@@ -32,27 +32,27 @@ public data HostedEntryRequestSpec [copy] {
     program_entry_machine: u64;
     program_profile_schema: u64;
     program_profile_id: u64;
-    supports_unit_entry: bool;
-    entry_is_free_unit: bool;
-    has_entry_override: bool;
     override_machine: u64;
     demand_psi_hash: u64;
     demand_target_key: u64;
     demand_entry_machine: u64;
-    demand_requires_host_stack: bool;
     demand_known_stack_bytes: u64;
-    demand_has_finite_ceiling: bool;
     demand_ceiling_bytes: u64;
-    has_receiver: bool;
     receiver_psi_hash: u64;
     receiver_entry_machine: u64;
-    receiver_slot_matches: bool;
     receiver_profile_id: u64;
     receiver_schema: u64;
     call_overhead_bytes: u64;
-    has_loader_supply: bool;
     loader_supply_bytes: u64;
     loader_headroom_bytes: u64;
+    supports_unit_entry: bool;
+    entry_is_free_unit: bool;
+    has_entry_override: bool;
+    demand_requires_host_stack: bool;
+    demand_has_finite_ceiling: bool;
+    has_receiver: bool;
+    receiver_slot_matches: bool;
+    has_loader_supply: bool;
 }
 
 public data HostedStorageResult [copy] {

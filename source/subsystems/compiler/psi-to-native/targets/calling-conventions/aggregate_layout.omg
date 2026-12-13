@@ -26,14 +26,14 @@ public data OptU64 [copy] {
 }
 
 public data ConventionalSumLayoutHeader [copy] {
-    error: u8;
+    common_count: u64;
+    case_count: u64;
+    total_case_fields: u64;
     shape: |voc|::ValueShape;
     tag_byte_offset: u32;
     tag_shape: |voc|::ValueShape;
     payload_byte_offset: u32;
-    common_count: u64;
-    case_count: u64;
-    total_case_fields: u64;
+    error: u8;
     discriminant: u8;
     has_case_tag_values: bool;
 }
