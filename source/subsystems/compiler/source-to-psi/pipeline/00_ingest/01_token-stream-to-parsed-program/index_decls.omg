@@ -175,7 +175,7 @@ public machine scan_data(
             a_res.next_tok > 0 && a_res.next_tok < 4093 && |icor|::tok_kind(ts, a_res.next_tok) == |lex|::TOK_EQ && |icor|::tok_kind(ts, a_res.next_tok + 1) == |lex|::TOK_MACHINE ->
                 scan_callable_alias(src, ts, a_res.next_tok + 2, name_idx, a_res.flags, flt, ltc, fgp, gpc, prog),
             a_res.next_tok > 0 && a_res.next_tok < |lex|::TOK_LAST && |icor|::tok_kind(ts, a_res.next_tok) == |lex|::TOK_EQ ->
-                scan_alias_rhs(ts, a_res.next_tok + 1, a_res.next_tok + 1, 0, 0, name_idx, a_res.flags, flt, ltc, fgp, gpc, prog),
+                scan_alias_rhs(ts, a_res.next_tok + 1, a_res.next_tok + 1, 0, name_idx, a_res.flags, flt, ltc, fgp, gpc, prog),
             a_res.next_tok > 0 -> check_dropped_by(src, ts, a_res.next_tok, name_idx, a_res.flags, flt, ltc, fgp, gpc, prog),
             _ -> 0
         }
@@ -658,7 +658,6 @@ public machine scan_data(
         start_i: u64,
         cur: u64,
         depth: u64,
-        carrier_end: u64,
         name_idx: u64,
         flags: u8,
         flt: u64,
@@ -670,23 +669,98 @@ public machine scan_data(
         terminates?
     {
         let k: u16 = |icor|::tok_kind(ts, cur);
-        let ce_next: u64 = match depth == 0 && k == |lex|::TOK_PERCENT && carrier_end == 0 && cur > start_i {
-            true -> cur,
-            _ -> carrier_end
-        };
         transition {
+            depth == 0 && k == |lex|::TOK_PERCENT && cur < |lex|::TOK_LAST -> {
+                let semi: u64 = quotient_selection_end(ts, cur + 1, |lex|::TOK_REQUIRES);
+                transition cur > start_i && semi > start_i && semi < |lex|::TOK_LAST {
+                    true -> finish_alias(ts, start_i, semi, cur, name_idx, flags, flt, ltc, fgp, gpc, prog),
+                    _ -> |icor|::fail_zero_kind(prog, |arena|::CHK_QUOTIENT_INVALID, |icor|::tok_start(ts, cur))
+                }
+            },
             k == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cur)),
             depth == 0 && k == |lex|::TOK_SEMI && cur > start_i && cur < |lex|::TOK_LAST ->
-                finish_alias(ts, start_i, cur, carrier_end, name_idx, flags, flt, ltc, fgp, gpc, prog),
+                finish_alias(ts, start_i, cur, 0, name_idx, flags, flt, ltc, fgp, gpc, prog),
             (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LPAREN) && depth < 16 && cur < |lex|::TOK_LAST ->
-                scan_alias_rhs(ts, start_i, cur + 1, depth + 1, ce_next, name_idx, flags, flt, ltc, fgp, gpc, prog),
+                scan_alias_rhs(ts, start_i, cur + 1, depth + 1, name_idx, flags, flt, ltc, fgp, gpc, prog),
             (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET || k == |lex|::TOK_RPAREN) && depth > 0 && cur < |lex|::TOK_LAST ->
-                scan_alias_rhs(ts, start_i, cur + 1, depth - 1, ce_next, name_idx, flags, flt, ltc, fgp, gpc, prog),
+                scan_alias_rhs(ts, start_i, cur + 1, depth - 1, name_idx, flags, flt, ltc, fgp, gpc, prog),
             k == |lex|::TOK_SHR && depth >= 2 && cur < |lex|::TOK_LAST ->
-                scan_alias_rhs(ts, start_i, cur + 1, depth - 2, ce_next, name_idx, flags, flt, ltc, fgp, gpc, prog),
+                scan_alias_rhs(ts, start_i, cur + 1, depth - 2, name_idx, flags, flt, ltc, fgp, gpc, prog),
             k != |lex|::TOK_EOF && cur <= ts.count && cur < |lex|::TOK_LAST ->
-                scan_alias_rhs(ts, start_i, cur + 1, depth, ce_next, name_idx, flags, flt, ltc, fgp, gpc, prog),
+                scan_alias_rhs(ts, start_i, cur + 1, depth, name_idx, flags, flt, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, start_i))
+        }
+    }
+
+    // Each part of % relation requires relation satisfies trait as evidence
+    // names a path or an application. Keep the complete selection span for
+    // resolution. Its presence alone does not establish any of the laws.
+    machine quotient_selection_end(
+        tokens: @|lex|::TokenStream,
+        start: u64,
+        separator: u16
+    ) -> u64
+        terminates?
+    {
+        let first: u16 = |icor|::tok_kind(tokens, start);
+        transition {
+            start >= |lex|::TOK_LAST || start > tokens.count -> 0,
+            first == |lex|::TOK_PIPE && separator != |lex|::TOK_SEMI && start < |lex|::TOK_LAST - 3 && |icor|::is_name_tok(|icor|::tok_kind(tokens, start + 1)) && |icor|::tok_kind(tokens, start + 2) == |lex|::TOK_PIPE && |icor|::tok_kind(tokens, start + 3) == |lex|::TOK_COLON2 ->
+                quotient_selection_end(tokens, start + 4, separator),
+            |icor|::is_name_tok(first) -> after_name(tokens, start + 1, separator),
+            _ -> 0
+        }
+
+        machine after_name(
+            tokens: @|lex|::TokenStream,
+            cursor: u64,
+            separator: u16
+        ) -> u64
+            terminates?
+        {
+            let kind: u16 = |icor|::tok_kind(tokens, cursor);
+            transition {
+                cursor >= |lex|::TOK_LAST || cursor > tokens.count -> 0,
+                kind == |lex|::TOK_COLON2 && separator != |lex|::TOK_SEMI -> quotient_selection_end(tokens, cursor + 1, separator),
+                kind == |lex|::TOK_LT -> arguments(tokens, cursor + 1, 1, separator),
+                _ -> finish_part(tokens, cursor, separator)
+            }
+        }
+
+        machine arguments(
+            tokens: @|lex|::TokenStream,
+            cursor: u64,
+            depth: u64,
+            separator: u16
+        ) -> u64
+            terminates?
+        {
+            let kind: u16 = |icor|::tok_kind(tokens, cursor);
+            transition {
+                cursor >= |lex|::TOK_LAST || cursor > tokens.count || kind == |lex|::TOK_EOF || kind == |lex|::TOK_SEMI -> 0,
+                (kind == |lex|::TOK_GT && depth == 1) || (kind == |lex|::TOK_SHR && depth == 2) -> finish_part(tokens, cursor + 1, separator),
+                kind == |lex|::TOK_LT && depth < |lex|::TOK_LAST -> arguments(tokens, cursor + 1, depth + 1, separator),
+                kind == |lex|::TOK_GT && depth > 1 -> arguments(tokens, cursor + 1, depth - 1, separator),
+                kind == |lex|::TOK_SHR && depth > 2 -> arguments(tokens, cursor + 1, depth - 2, separator),
+                kind == |lex|::TOK_SHR || kind == |lex|::TOK_MACHINE -> 0,
+                _ -> arguments(tokens, cursor + 1, depth, separator)
+            }
+        }
+
+        machine finish_part(
+            tokens: @|lex|::TokenStream,
+            cursor: u64,
+            separator: u16
+        ) -> u64
+            terminates?
+        {
+            transition {
+                cursor >= |lex|::TOK_LAST || |icor|::tok_kind(tokens, cursor) != separator -> 0,
+                separator == |lex|::TOK_REQUIRES -> quotient_selection_end(tokens, cursor + 1, |lex|::TOK_SATISFIES),
+                separator == |lex|::TOK_SATISFIES -> quotient_selection_end(tokens, cursor + 1, |lex|::TOK_AS),
+                separator == |lex|::TOK_AS -> quotient_selection_end(tokens, cursor + 1, |lex|::TOK_SEMI),
+                _ -> cursor
+            }
         }
     }
 
