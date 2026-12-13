@@ -50,24 +50,24 @@
             "v" "p" "s" "o" "x"
             "u" "w" "(if " "(eq " "0")
             (let steps EpsilonPoolSteps (EpsilonPoolStepsAt
-              "(match (step_value "
-              "(match (check_store "
-              ")\n((NextV "
-              ")\n((StopV z) z)\n)"
-              "(match (step_int "
-              ")\n((NextI x"
-              ")\n((StopI z) z)\n)"
-              "(match (step_effect "
-              ")\n((NextE u"
-              ")\n((StopE z) z)\n)"
-              "(match (step_place "
-              ")\n((StopP z) z)\n)")
+              "(match(stepV "
+              "(match(checkV "
+              ")((NextV "
+              ")((StopV z)z))"
+              "(match(stepI "
+              ")((NextI x"
+              ")((StopI z)z))"
+              "(match(stepE "
+              ")((NextE u"
+              ")((StopE z)z))"
+              "(match(stepP "
+              ")((StopP z)z))")
               (let steps2 EpsilonPoolSteps2 (EpsilonPoolSteps2At
                 "v" " p" " s" " o" " w"
                 ") " "(let s" " EpsilonRuntimeStore " " (let o" " Bytes "
                 "(epsilon_evaluator_integer " "(EpsilonEvaluatorInternal ")
                 (let bind EpsilonPoolBind (EpsilonPoolBindAt
-                  "(match (step_binding "
+                  "(match(stepB "
                   "(let u" " (let w"
                   "(def " ") EpsilonEvaluatorOutcome\n  "
                   "1" "(EpsilonEvaluatorResultless ")

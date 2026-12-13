@@ -50,11 +50,14 @@ uses `bs_`, an arm's store and payloads use `as_` and `ap_`, and each
 payload's value, rest and updated store use `pv_`, `pr_` and `ps_`.
 
 The storage runtime also appears in every generated expression that can
-continue or stop. Its private `step_value`, `step_int`, `step_effect` and
-`step_place` helpers return `NextV`, `NextI`, `NextE` or `NextP` when execution
+continue or stop. Its private `stepV`, `stepI`, `stepE` and
+`stepP` helpers return `NextV`, `NextI`, `NextE` or `NextP` when execution
 can continue. The matching `Stop` variant carries the entire terminal outcome.
-These short names keep repeated calls and patterns within the Delta source
-budget. The compiler and its linked storage runtime must agree on them.
+The checked store uses `checkV` and a bound integer uses `stepB`. Delta
+parentheses delimit tokens, so the emitter omits whitespace beside them
+in these repeated patterns. This saves space in the construction profile
+without changing the operands or the order of the arms. The compiler and
+its linked storage runtime must agree on these names.
 [Step types](runtime/storage_values.delta) · [Step functions](runtime/storage_effects.delta)
 
 ## Assemble and run a program
@@ -157,9 +160,9 @@ integers and aggregate parameters keep their own storage. A call or state
 transfer can forward an immutable integer value directly.
 [Forwarding and trap controls](../../../tests/bootstrap/independent/epsilon/forwarded_arguments.epsilon)
 When a binary operator or a scalar transition reads an immutable scalar binding,
-`step_binding` checks its integer tag and passes the current store and output
+`stepB` checks its integer tag and passes the current store and output
 to `NextI`. Other shapes stop at the read coordinate. Reassigned integers
-read their storage home through `step_int`, which uses the same tag check.
+read their storage home through `stepI`, which uses the same tag check.
 The six integer comparisons lower directly to Delta equality and signed
 ordering. Both operands run in source order, including when the comparison
 uses reversed values to express `>` or `<=`. A trapping operand preserves
