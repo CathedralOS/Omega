@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -328,4 +327,58 @@ public machine test_flat_requested_machine_frame_stack()
     assert_true(requests[0u64] == 9u64 && requests[1u64] == 10u64);
     let drained: |edisp|::RequestedFrameStackMeta = |edisp|::pop_requested_frame(@starts[..], outer);
     assert_true(drained.frame_depth == 0u64 && drained.machine_count == 0u64);
+}
+
+machine fill_pruned_edge_table_loop(
+    table: @mutable |edisp|::PrunedEdgeTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 64u64
+    terminates by limit - step
+    crashes? Trap
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let key: |edisp|::PrunedEdgeKey = |edisp|::PrunedEdgeKey {
+                block_id: step + 1u64,
+                operation_index: step,
+                successor_ordinal: step % 3u64
+            };
+            assert_true(|edisp|::pruned_edge_table_insert_or_replace(table, key, step * 10u64));
+            fill_pruned_edge_table_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_pruned_edge_table_promotes_past_inline_threshold()
+    satisfies DescriptorDataflowEngineTests::run
+    crashes? Trap
+{
+    mutable table: |edisp|::PrunedEdgeTable = |edisp|::pruned_edge_table_new();
+    fill_pruned_edge_table_loop(@mutable table, 0u64, 16u64);
+    assert_true(!table.promoted && table.entry_count == 16u64);
+    fill_pruned_edge_table_loop(@mutable table, 16u64, 32u64);
+    assert_true(table.promoted && table.entry_count == 32u64);
+    let target: |edisp|::PrunedEdgeKey = |edisp|::PrunedEdgeKey {
+        block_id: 6u64,
+        operation_index: 5u64,
+        successor_ordinal: 2u64
+    };
+    let before: |edisp|::LookupResult = |edisp|::pruned_edge_table_get(@table, target);
+    assert_true(before.found && before.value == 50u64);
+    assert_true(|edisp|::pruned_edge_table_insert_or_replace(@mutable table, target, 777u64));
+    assert_true(table.entry_count == 32u64);
+    let after: |edisp|::LookupResult = |edisp|::pruned_edge_table_get(@table, target);
+    assert_true(after.found && after.value == 777u64);
+    let absent: |edisp|::LookupResult = |edisp|::pruned_edge_table_get(
+        @table,
+        |edisp|::PrunedEdgeKey {
+            block_id: 999u64,
+            operation_index: 0u64,
+            successor_ordinal: 0u64
+        }
+    );
+    assert_true(!absent.found);
 }
