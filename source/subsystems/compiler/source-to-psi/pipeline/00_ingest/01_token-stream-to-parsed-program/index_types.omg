@@ -1624,6 +1624,8 @@ public machine scan_one_param(
         let kind: u16 = |icor|::tok_kind(ts, cursor);
         transition {
             kind == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cursor)),
+            depth == 0 && parentheses == 0 && kind == |lex|::TOK_COLON && cursor > type_start && |icor|::is_name_tok(|icor|::tok_kind(ts, cursor - 1)) ->
+                |icor|::fail_zero(prog, |icor|::tok_start(ts, cursor - 1)),
             depth == 0 && parentheses == 0 && (kind == |lex|::TOK_COMMA || kind == |lex|::TOK_RPAREN) -> {
                 transition cursor > type_start {
                     true -> push_p(ts, name_index, type_start, cursor, flags, prog),
@@ -1631,10 +1633,8 @@ public machine scan_one_param(
                 }
             },
             cursor >= ts.count || cursor >= |lex|::TOK_LAST -> |icor|::fail_zero(prog, |icor|::tok_start(ts, name_index)),
-            kind == |lex|::TOK_LPAREN && parentheses < |lex|::TOK_CAP ->
-                scan_ty(ts, name_index, type_start, cursor + 1, depth, parentheses + 1, flags, prog),
-            kind == |lex|::TOK_RPAREN && parentheses > 0 ->
-                scan_ty(ts, name_index, type_start, cursor + 1, depth, parentheses - 1, flags, prog),
+            kind == |lex|::TOK_LPAREN && parentheses < |lex|::TOK_CAP -> scan_ty(ts, name_index, type_start, cursor + 1, depth, parentheses + 1, flags, prog),
+            kind == |lex|::TOK_RPAREN && parentheses > 0 -> scan_ty(ts, name_index, type_start, cursor + 1, depth, parentheses - 1, flags, prog),
             parentheses == 0 && (kind == |lex|::TOK_LT || kind == |lex|::TOK_LBRACKET) && depth < |lex|::TOK_CAP ->
                 scan_ty(ts, name_index, type_start, cursor + 1, depth + 1, 0, flags, prog),
             parentheses == 0 && (kind == |lex|::TOK_GT || kind == |lex|::TOK_RBRACKET) && depth > 0 ->

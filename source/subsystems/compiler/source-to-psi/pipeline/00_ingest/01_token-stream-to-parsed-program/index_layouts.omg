@@ -446,8 +446,7 @@ public machine scan_terminates_clause(
             true -> {
                 prog.term.has_named_rank = true;
             },
-            false -> {
-            }
+            false -> {}
         };
         let has_in: bool = vr.next_tok > 0 && |icor|::tok_kind(ts, vr.next_tok) == |lex|::TOK_IN;
         let ir: |icor|::RankInRes = match has_in {
@@ -548,7 +547,11 @@ public machine scan_param_list(
             delimiter > cursor && delimiter < |lex|::TOK_LAST - 1 && |icor|::tok_kind(ts, delimiter) == |lex|::TOK_COMMA ->
                 walk(src, ts, delimiter + 1, base, prog),
             delimiter < |lex|::TOK_LAST && |icor|::tok_kind(ts, delimiter) == |lex|::TOK_RPAREN && prog.param_count > base ->
-                |icor|::ParamListRes { next_tok: delimiter + 1, first_p: base + 1, p_cnt: prog.param_count - base },
+                |icor|::ParamListRes {
+                    next_tok: delimiter + 1,
+                    first_p: base + 1,
+                    p_cnt: prog.param_count - base
+                },
             _ -> fail_pl(prog, |icor|::tok_start(ts, delimiter))
         }
     }
@@ -678,8 +681,7 @@ public machine resolve_indexed_field(
                 st.arg[d] = (dom_s << 32) | dom_l;
                 st.depth = d + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         dispatch(src, prog, start, eff, max_did, st)
     }
@@ -984,8 +986,7 @@ public machine resolve_indexed_field(
         let start_i: u64 = (before.layout_plans as u64) + 1;
         match start_i <= 64 {
             true -> clear_policy_arguments(@mutable prog.layout_plans, start_i),
-            _ -> {
-            }
+            _ -> {}
         };
         prog.layout_plans.plan_count = before.layout_plans;
         prog.layout_plans.entry_count = before.layout_entries;
@@ -1015,8 +1016,7 @@ public machine resolve_indexed_field(
                 plans.plan_policy_hash[i] = 0;
                 clear_policy_arguments(plans, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine unwrap_loop(
@@ -1101,8 +1101,7 @@ public machine resolve_indexed_field(
     {
         match prog.domain_count < 3 {
             true -> |arena|::seed_builtin_domains(prog),
-            _ -> {
-            }
+            _ -> {}
         };
         let dom_s: u64 = warg >> 32;
         let dom_l: u64 = warg & 4294967295u64;
@@ -4281,8 +4280,7 @@ public machine tarjan_advance_one(
         let r: u64 = sc.cur_root;
         transition r > 0 && r < |arena|::MAX_DECLS {
             true -> try_root(prog, sc, r),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -4299,8 +4297,7 @@ public machine tarjan_advance_one(
         let tsp: u64 = sc.t_sp;
         transition is_m && sc.disc[r] == 0 && tmr < |arena|::MAX_DECLS - 1 && tsp < |arena|::MAX_DECLS {
             true -> |ityp|::tarjan_push_node(prog, sc, r, tmr, tsp, 0),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -4350,8 +4347,7 @@ public machine tarjan_advance_one(
         let v: u64 = prog.term.edge_to[e] as u64;
         transition v > 0 && v < |arena|::MAX_DECLS {
             true -> check_v(prog, sc, u, v),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -4371,8 +4367,7 @@ public machine tarjan_advance_one(
             dv == 0 && tmr < |arena|::MAX_DECLS - 1 && tsp < |arena|::MAX_DECLS && dsp < |arena|::MAX_DECLS ->
                 |ityp|::tarjan_push_node(prog, sc, v, tmr, tsp, dsp),
             dv != 0 && sc.on_stack[v] != 0 && dv < sc.low[u] -> set_low(sc, u, dv),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -4397,14 +4392,12 @@ public machine tarjan_advance_one(
         sc.d_sp = top;
         match top > 0 && u > 0 && u < |arena|::MAX_DECLS {
             true -> prop_parent(sc, top, u),
-            _ -> {
-            }
+            _ -> {}
         };
         let sc_cnt: u64 = prog.term.scc_count as u64;
         transition u > 0 && u < |arena|::MAX_DECLS && sc.low[u] == sc.disc[u] && sc_cnt < |arena|::MAX_DECLS - 1 {
             true -> emit_scc(prog, sc, u, sc_cnt),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -4418,11 +4411,9 @@ public machine tarjan_advance_one(
         let p: u64 = sc.dfs_node[top - 1] as u64;
         let lu: u16 = sc.low[u];
         transition {
-            p == 0 -> {
-            },
+            p == 0 -> {},
             p < |arena|::MAX_DECLS -> check_parent_low(sc, p, lu),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -4435,8 +4426,7 @@ public machine tarjan_advance_one(
     {
         transition lu < sc.low[p] {
             true -> set_low(sc, p, lu),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -4472,8 +4462,7 @@ public machine resolve_proof_decls(
                 let d: |ptab|::Decl = prog.decls[did];
                 match d.kind == |arena|::DECL_MACHINE {
                     true -> classify_machine(src, prog, did, d),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk(src, prog, did + 1)
             },
@@ -4506,8 +4495,7 @@ public machine resolve_proof_decls(
             true -> {
                 prog.decl_proof_flags[did] = prog.decl_proof_flags[did] | |arena|::FLAG_IS_THEOREM;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     // Returns bit0 = has @mutable param, bit1 = has PARAM_ERASED or TYF_ERASED param.
@@ -5095,16 +5083,14 @@ public machine resolve_m16_decls_in_scope(
                 };
                 prog.decls[did].align = 8;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match lin_fl && !is_copy_decl {
             true -> {
                 prog.decls[did].copy_kind = |arena|::COPY_LINEAR;
                 prog.decls[did].flags = prog.decls[did].flags | |arena|::FLAG_LINEAR;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let err_pos: u64 = prog.decls[did].name_start;
         transition bad_copy {
@@ -5434,8 +5420,7 @@ public machine resolve_m16_decls_in_scope(
         let cc_pos: u64 = find_colon2_in(src, d.name_start, d.name_len);
         match cc_pos > d.name_start {
             true -> bind_const_owner(src, prog, did, d.name_start, cc_pos - d.name_start),
-            _ -> {
-            }
+            _ -> {}
         };
         let ty_did: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_DATA, false, d.ret_type_start, d.ret_type_len);
         let non_copy: bool = ty_did > 0 && ty_did < |arena|::MAX_DECLS && is_noncopy_data(prog, ty_did);
@@ -5617,8 +5602,7 @@ public machine resolve_m16_decls_in_scope(
                 prog.const_eval.dirty = 1;
                 prog.const_eval.owner_decl[did] = odid as u16;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine find_colon2_in(

@@ -487,8 +487,7 @@ public machine scan_data(
         let did: u64 = prog.decl_count;
         match did > 0 && did < |arena|::MAX_DECLS {
             true -> write_ca_meta(prog, did, eff, term),
-            _ -> {
-            }
+            _ -> {}
         };
         next_i
     }
@@ -1493,8 +1492,7 @@ public machine scan_data(
             true -> {
                 prog.member_flags[mc_now] = mfl;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match ok && has_sid != 0 && mc_now > 0 && mc_now < |arena|::MAX_MEMBERS {
             true -> {
@@ -1502,8 +1500,7 @@ public machine scan_data(
                 prog.layout_plans.member_has_stable_id[mc_now] = 1;
                 prog.layout_plans.member_stable_id[mc_now] = sid_val;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition ok {
             true -> fields(src, ts, next_i, name_idx, flags, first_m, m_cnt + 1, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
@@ -1662,20 +1659,17 @@ public machine scan_domain(
                     prog.decls[did].first_lifetime = gp_res.first_lt;
                     prog.decls[did].lifetime_count = gp_res.lt_count;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match gp_res.gp_count > 0 {
                 true -> {
                     prog.decls[did].first_gparam = gp_res.first_gp;
                     prog.decls[did].gparam_count = gp_res.gp_count;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     next_i
 
@@ -2346,15 +2340,13 @@ public machine scan_domain(
                 prog.access_policies.policy_start[bi] = ac_s;
                 prog.access_policies.policy_len[bi] = ac_l;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match is_eg {
             true -> {
                 prog.extent_granted_bit = bit;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         push_dom_decl(next_i, bit, n_s, n_l, flags, prog)
     }
@@ -3510,20 +3502,21 @@ public machine scan_machine(
             gp_res.next_tok > 0 && gp_res.next_tok < 4094 && |icor|::tok_kind(ts, gp_res.next_tok) == |lex|::TOK_LPAREN -> {
                 let parameters: |icor|::ParamListRes = |ilay|::scan_param_list(src, ts, gp_res.next_tok + 1, prog);
                 transition parameters.next_tok > 0 {
-                    true -> after_params(
-                        src,
-                        ts,
-                        parameters.next_tok,
-                        name_idx,
-                        next_fl,
-                        parameters.first_p,
-                        parameters.p_cnt,
-                        gp_res.first_lt,
-                        gp_res.lt_count,
-                        gp_res.first_gp,
-                        gp_res.gp_count,
-                        prog
-                    ),
+                    true ->
+                        after_params(
+                            src,
+                            ts,
+                            parameters.next_tok,
+                            name_idx,
+                            next_fl,
+                            parameters.first_p,
+                            parameters.p_cnt,
+                            gp_res.first_lt,
+                            gp_res.lt_count,
+                            gp_res.first_gp,
+                            gp_res.gp_count,
+                            prog
+                        ),
                     _ -> 0
                 }
             },
@@ -3998,8 +3991,7 @@ public machine scan_machine(
                 |icor|::record_decl_effects(prog, did, eff);
                 |icor|::record_decl_term(prog, did, term);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition pushed {
             true -> next_i,
@@ -4527,8 +4519,7 @@ public machine scan_trait_op(
                 |icor|::record_decl_effects(prog, sig_did, eff);
                 |icor|::record_decl_term(prog, sig_did, eff_term);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let op: |ptab|::TraitOp = |ptab|::TraitOp {
             owner_trait: trait_did,
@@ -4570,8 +4561,7 @@ machine layout_one_field(
                 true -> {
                     field.layout_flags = field.layout_flags | FIELD_LAYOUT_FIXED;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             field
         },
@@ -6079,8 +6069,7 @@ machine resolve_one_data_cleanup(
                 true -> {
                     prog.decls[i].const_val = cl_did;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             cl_did > 0
         },
@@ -6684,8 +6673,7 @@ machine compute_sccs(
         let has_work: bool = sc.d_sp > 0 || (sc.cur_root <= prog.decl_count && sc.cur_root < |arena|::MAX_DECLS);
         transition has_work && budget < 32768 {
             true -> tarjan_step(prog, sc, budget),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -6818,8 +6806,7 @@ public machine resolve_termination(
     {
         transition d <= prog.decl_count && d < |arena|::MAX_DECLS {
             true -> step_mark(prog, meta, d),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -6841,8 +6828,7 @@ public machine resolve_termination(
                     true -> {
                         prog.term.in_cycle[d] = 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match sid > 0 && sid < |arena|::MAX_DECLS && !is_opt_out {
                     true -> {
@@ -6852,16 +6838,13 @@ public machine resolve_termination(
                             true -> {
                                 meta.arity[sid] = prog.term.rank_arity[d];
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> walk_mark(prog, meta, d + 1)
@@ -6896,8 +6879,7 @@ public machine resolve_termination(
             true -> {
                 prog.term.has_terminates[d] = prog.term.has_terminates[d] | |arena|::TERM_PROMISED;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let has_m: bool = (prog.term.has_terminates[d] & |arena|::TERM_HAS_MEASURE) != 0 && prog.term.rank_arity[d] > 0;
         let arity_ok: bool = has_m && sid < |arena|::MAX_DECLS && prog.term.rank_arity[d] == meta.arity[sid];
@@ -7259,8 +7241,7 @@ public machine scan_math_def(
             true -> {
                 prog.decl_proof_flags[did] = |arena|::FLAG_IS_AXIOM;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition ok {
             true -> next_i,
