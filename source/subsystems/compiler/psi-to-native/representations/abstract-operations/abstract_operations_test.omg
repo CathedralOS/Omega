@@ -834,12 +834,11 @@ public machine test_quotients_and_replay_requirements(
 }
 
 public machine test_publication_synchronizes_with_rmw_chain_fences_and_cycles(
-    bufs: @mutable AoTestBufs
+    buffers: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
     crashes? Trap
 {
-    bufs.ws.visited_block[0u64] = false;
     // Sorted trace:
     //   op 10: NoOrdering store preceded by publish fence (heads publication sequence)
     //   op 20: NoOrdering RMW reading from 10 (extends sequence)
@@ -853,7 +852,6 @@ public machine test_publication_synchronizes_with_rmw_chain_fences_and_cycles(
             event_kind: |ac|::PUB_EVENT_STORE,
             ordering: |ac|::ORDER_NO_ORDERING,
             location_id: 1u32,
-            has_reads_from: false,
             reads_from: 0u32,
             preceded_by_publish_fence: true,
             followed_by_receive_fence: false
@@ -863,7 +861,6 @@ public machine test_publication_synchronizes_with_rmw_chain_fences_and_cycles(
             event_kind: |ac|::PUB_EVENT_RMW,
             ordering: |ac|::ORDER_NO_ORDERING,
             location_id: 1u32,
-            has_reads_from: true,
             reads_from: 10u32,
             preceded_by_publish_fence: false,
             followed_by_receive_fence: false
@@ -873,7 +870,6 @@ public machine test_publication_synchronizes_with_rmw_chain_fences_and_cycles(
             event_kind: |ac|::PUB_EVENT_LOAD,
             ordering: |ac|::ORDER_RECEIVE,
             location_id: 1u32,
-            has_reads_from: true,
             reads_from: 20u32,
             preceded_by_publish_fence: false,
             followed_by_receive_fence: false
@@ -883,7 +879,6 @@ public machine test_publication_synchronizes_with_rmw_chain_fences_and_cycles(
             event_kind: |ac|::PUB_EVENT_STORE,
             ordering: |ac|::ORDER_NO_ORDERING,
             location_id: 1u32,
-            has_reads_from: true,
             reads_from: 20u32,
             preceded_by_publish_fence: false,
             followed_by_receive_fence: false
@@ -893,7 +888,6 @@ public machine test_publication_synchronizes_with_rmw_chain_fences_and_cycles(
             event_kind: |ac|::PUB_EVENT_LOAD,
             ordering: |ac|::ORDER_NO_ORDERING,
             location_id: 1u32,
-            has_reads_from: true,
             reads_from: 40u32,
             preceded_by_publish_fence: false,
             followed_by_receive_fence: true
@@ -903,7 +897,6 @@ public machine test_publication_synchronizes_with_rmw_chain_fences_and_cycles(
             event_kind: |ac|::PUB_EVENT_RMW,
             ordering: |ac|::ORDER_NO_ORDERING,
             location_id: 1u32,
-            has_reads_from: true,
             reads_from: 61u32,
             preceded_by_publish_fence: false,
             followed_by_receive_fence: false
@@ -913,7 +906,6 @@ public machine test_publication_synchronizes_with_rmw_chain_fences_and_cycles(
             event_kind: |ac|::PUB_EVENT_RMW,
             ordering: |ac|::ORDER_RECEIVE,
             location_id: 1u32,
-            has_reads_from: true,
             reads_from: 60u32,
             preceded_by_publish_fence: false,
             followed_by_receive_fence: false
@@ -923,6 +915,89 @@ public machine test_publication_synchronizes_with_rmw_chain_fences_and_cycles(
     require_ok(!|ac|::publication_synchronizes_with(@trace[..], 7u64, 10u32, 50u32));
     require_ok(!|ac|::publication_synchronizes_with(@trace[..], 7u64, 40u32, 50u32));
     require_ok(!|ac|::publication_synchronizes_with(@trace[..], 7u64, 10u32, 61u32));
+}
+
+public machine test_publication_synchronizes_with_long_traces(
+    buffers: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+{
+    mutable trace: [|ac|::PublicationTraceRow; 140];
+    fill_trace(@mutable trace, 0u64);
+    require_ok(|ac|::publication_synchronizes_with(@trace[..], 140u64, 130u32, 140u32));
+    require_ok(!|ac|::publication_synchronizes_with(@trace[..], 140u64, 1u32, 140u32));
+    trace[129].event_kind = |ac|::PUB_EVENT_RMW;
+    trace[129].ordering = |ac|::ORDER_NO_ORDERING;
+    trace[129].reads_from = 129u32;
+    require_ok(|ac|::publication_synchronizes_with(@trace[..], 140u64, 1u32, 140u32));
+    require_ok(!|ac|::publication_synchronizes_with(@trace[..], 139u64, 1u32, 140u32));
+    trace[134].reads_from = 136u32;
+    require_ok(!|ac|::publication_synchronizes_with(@trace[..], 140u64, 1u32, 140u32));
+    trace[134].reads_from = 134u32;
+    let first: |ac|::PublicationTraceRow = trace[0];
+    trace[0] = trace[139];
+    trace[139] = first;
+    require_ok(|ac|::publication_synchronizes_with(@trace[..], 140u64, 1u32, 140u32));
+    trace[138].reads_from = 139u32;
+    require_ok(!|ac|::publication_synchronizes_with(@trace[..], 140u64, 1u32, 140u32));
+
+    let duplicate: |ac|::PublicationTraceRow = |ac|::PublicationTraceRow {
+        operation_id: 1u32,
+        location_id: 1u32,
+        event_kind: |ac|::PUB_EVENT_RMW,
+        ..
+    };
+    trace[0].reads_from = 1u32;
+    let sorted: [|ac|::PublicationTraceRow; 3] = [first, duplicate, trace[0]];
+    let unordered: [|ac|::PublicationTraceRow; 3] = [trace[0], first, duplicate];
+    let reversed: [|ac|::PublicationTraceRow; 3] = [trace[0], duplicate, first];
+    require_ok(|ac|::publication_synchronizes_with(@sorted[..], 3u64, 1u32, 140u32));
+    require_ok(|ac|::publication_synchronizes_with(@unordered[..], 3u64, 1u32, 140u32));
+    require_ok(!|ac|::publication_synchronizes_with(@reversed[..], 3u64, 1u32, 140u32));
+    require_ok(!|ac|::publication_synchronizes_with(@sorted[..], 3u64, 0u32, 140u32));
+    require_ok(!|ac|::publication_synchronizes_with(@sorted[..], 3u64, 1u32, 0u32));
+
+    machine fill_trace(
+        trace: @mutable [|ac|::PublicationTraceRow; 140],
+        index: u64
+    )
+        requires index <= 140u64
+        terminates by 140u64 - index
+    {
+        transition index < 140u64 {
+            true -> {
+                let operation: u32 = (index + 1u64) as u32;
+                trace[index] = match index == 0u64 || index == 129u64 {
+                    true ->
+                        |ac|::PublicationTraceRow {
+                            operation_id: operation,
+                            event_kind: |ac|::PUB_EVENT_STORE,
+                            ordering: |ac|::ORDER_PUBLISH,
+                            location_id: 1u32,
+                            ..
+                        },
+                    _ ->
+                        |ac|::PublicationTraceRow {
+                            operation_id: operation,
+                            event_kind: match index == 139u64 {
+                                true -> |ac|::PUB_EVENT_LOAD,
+                                _ -> |ac|::PUB_EVENT_RMW
+                            },
+                            ordering: match index == 139u64 {
+                                true -> |ac|::ORDER_RECEIVE,
+                                _ -> |ac|::ORDER_NO_ORDERING
+                            },
+                            location_id: 1u32,
+                            reads_from: index as u32,
+                            ..
+                        }
+                };
+                fill_trace(trace, index + 1u64)
+            },
+            _ -> {}
+        }
+    }
 }
 
 public machine test_sort_dedup_reaching_writes_heapsort(

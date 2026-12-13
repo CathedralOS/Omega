@@ -501,62 +501,53 @@ pub fn publication_synchronizes_with(
         entries.sort_unstable();
         entries
     };
-    let find_index = |id: OperationId| -> Option<usize> {
+    let find_entry = |id: OperationId| {
         if trace_sorted {
-            let pos = trace.partition_point(|entry| entry.id < id);
-            trace.get(pos).filter(|entry| entry.id == id).map(|_| pos)
+            let index = trace.partition_point(|entry| entry.id < id);
+            trace.get(index).filter(|entry| entry.id == id)
         } else {
-            let pos = sorted_index.partition_point(|&(entry_id, _)| entry_id < id);
+            let index = sorted_index.partition_point(|&(entry_id, _)| entry_id < id);
             sorted_index
-                .get(pos)
+                .get(index)
                 .filter(|&&(entry_id, _)| entry_id == id)
-                .map(|&(_, trace_index)| trace_index)
+                .map(|&(_, trace_index)| &trace[trace_index])
         }
     };
-    let Some(observer_index) = find_index(observer) else {
+    let Some(observer_entry) = find_entry(observer) else {
         return false;
     };
-    let obs = &trace[observer_index];
-    let observer_receives = obs.event.receives_publication()
+    let observer_receives = observer_entry.event.receives_publication()
         || (matches!(
-            obs.event,
+            observer_entry.event,
             AbstractAtomicEvent::Load {
                 ordering: MemoryOrdering::NoOrdering,
                 ..
             }
-        ) && obs.followed_by_receive_fence);
+        ) && observer_entry.followed_by_receive_fence);
     if !observer_receives {
         return false;
     }
-    let Some(location) = obs.event.location() else {
+    let Some(location) = observer_entry.event.location() else {
         return false;
     };
-    let mut visited_low = 0u128;
-    let mut visited_high: Vec<u64> = Vec::new();
-    let mut current = obs.reads_from;
-    while let Some(write_id) = current {
-        let Some(entry_index) = find_index(write_id) else {
+    // Each write has at most one predecessor. A walk longer than the trace
+    // repeats a row. Brent's power-of-two checkpoints catch
+    // short cycles early without allocating a visited set.
+    let mut checkpoint = None;
+    let mut current = observer_entry.reads_from;
+    for step in 1..=trace.len() {
+        let Some(write_id) = current else {
             return false;
         };
-        if entry_index < 128 {
-            let bit = 1u128 << entry_index;
-            if (visited_low & bit) != 0 {
-                return false;
-            }
-            visited_low |= bit;
-        } else {
-            let high_offset = entry_index - 128;
-            let word_index = high_offset >> 6;
-            let bit_mask = 1u64 << (high_offset & 63);
-            if visited_high.is_empty() {
-                visited_high.resize((trace.len() - 128).div_ceil(64), 0);
-            }
-            if (visited_high[word_index] & bit_mask) != 0 {
-                return false;
-            }
-            visited_high[word_index] |= bit_mask;
+        if checkpoint == current {
+            return false;
         }
-        let entry = &trace[entry_index];
+        if step.is_power_of_two() {
+            checkpoint = current;
+        }
+        let Some(entry) = find_entry(write_id) else {
+            return false;
+        };
         if entry.event.location() != Some(location) || !entry.event.joins_modification_order() {
             return false;
         }
@@ -1199,65 +1190,83 @@ mod high_index_trace_tests {
 
     #[test]
     fn publication_synchronizes_with_tracks_high_trace_indices_and_rejects_cycles() {
-        let loc = AbstractAtomicLocation {
+        let location = AbstractAtomicLocation {
             root: PlaceId::new(1).unwrap(),
             path: Vec::new(),
         };
-        let op = |raw| OperationId::new(raw).unwrap();
-        let val = ValueId::new(1).unwrap();
-        let res = AbstractResult {
+        let operation = |raw| OperationId::new(raw).unwrap();
+        let value = ValueId::new(1).unwrap();
+        let result = AbstractResult {
             value: ValueId::new(2).unwrap(),
             scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap()),
         };
         let publish_store = AbstractAtomicEvent::Store {
-            location: loc.clone(),
+            location: location.clone(),
             ordering: MemoryOrdering::Publish,
-            value: val,
-        };
-        let plain_store = AbstractAtomicEvent::Store {
-            location: loc.clone(),
-            ordering: MemoryOrdering::NoOrdering,
-            value: val,
+            value,
         };
         let relaxed_rmw = AbstractAtomicEvent::ReadModifyWrite {
-            location: loc.clone(),
+            location: location.clone(),
             operation: AbstractAtomicReadModifyWrite::FetchAdd,
             ordering: MemoryOrdering::NoOrdering,
-            operand: val,
-            prior: res,
+            operand: value,
+            prior: result,
         };
         let receive_load = AbstractAtomicEvent::Load {
-            location: loc,
+            location,
             ordering: MemoryOrdering::Receive,
-            result: res,
+            result,
         };
 
-        let mut trace = Vec::with_capacity(140);
-        for raw in 1..=140u64 {
-            let (event, reads_from) = if raw == 130 {
-                (&publish_store, None)
-            } else if raw == 135 {
-                (&relaxed_rmw, Some(op(130)))
-            } else if raw == 140 {
-                (&receive_load, Some(op(135)))
-            } else {
-                (&plain_store, None)
+        let mut trace: [_; 140] = std::array::from_fn(|index| {
+            let (event, reads_from) = match index {
+                0 | 129 => (&publish_store, None),
+                139 => (&receive_load, Some(operation(139))),
+                _ => (&relaxed_rmw, Some(operation(index as u64))),
             };
-            trace.push(PublicationTraceEvent {
-                id: op(raw),
+            PublicationTraceEvent {
+                id: operation(index as u64 + 1),
                 event,
                 reads_from,
                 preceded_by_publish_fence: false,
                 followed_by_receive_fence: false,
-            });
-        }
-        assert!(publication_synchronizes_with(&trace, op(130), op(140)));
+            }
+        });
+        let synchronizes = |trace: &[PublicationTraceEvent<'_>], publisher| {
+            publication_synchronizes_with(trace, operation(publisher), operation(140))
+        };
+        assert!(synchronizes(&trace, 130));
+        assert!(!synchronizes(&trace, 1));
+        trace[129].event = &relaxed_rmw;
+        trace[129].reads_from = Some(operation(129));
+        assert!(synchronizes(&trace, 1));
+        assert!(!synchronizes(&trace[..139], 1));
+        trace[134].reads_from = Some(operation(136));
+        assert!(!synchronizes(&trace, 1));
+        trace[134].reads_from = Some(operation(134));
+        trace.swap(0, 139);
+        assert!(synchronizes(&trace, 1));
+        trace[138].reads_from = Some(operation(139));
+        assert!(!synchronizes(&trace, 1));
 
-        // Introduce a cycle among high-index entries (135 -> 136 -> 135).
-        trace[135].event = &relaxed_rmw;
-        trace[134].reads_from = Some(op(136));
-        trace[135].reads_from = Some(op(135));
-        assert!(!publication_synchronizes_with(&trace, op(130), op(140)));
+        // The first row with a given ID wins, including on unordered input.
+        let row = |number, event, reads_from| PublicationTraceEvent {
+            id: operation(number),
+            event,
+            reads_from,
+            preceded_by_publish_fence: false,
+            followed_by_receive_fence: false,
+        };
+        let mut duplicates = [
+            row(1, &publish_store, None),
+            row(1, &relaxed_rmw, None),
+            row(140, &receive_load, Some(operation(1))),
+        ];
+        assert!(synchronizes(&duplicates, 1));
+        duplicates.rotate_right(1);
+        assert!(synchronizes(&duplicates, 1));
+        duplicates.swap(1, 2);
+        assert!(!synchronizes(&duplicates, 1));
     }
 
     #[test]
