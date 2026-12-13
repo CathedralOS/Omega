@@ -4,6 +4,7 @@ use crate::proposition::{IntegerType, IntegerValue};
 const INLINE_QUERY_DEPTH: u8 = 32;
 
 impl ScalarTerm {
+    #[inline]
     pub fn scalar_type(&self) -> ScalarType {
         match self {
             Self::Application { scalar_type, .. }

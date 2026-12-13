@@ -10,7 +10,33 @@ const INLINE_VALIDATE_DEPTH: u8 = 32;
 impl ScalarTerm {
     #[inline]
     pub fn validate(&self) -> Result<(), PropositionError> {
-        self.validate_bounded(INLINE_VALIDATE_DEPTH)
+        match self {
+            Self::Value { scalar_type, .. } | Self::Application { scalar_type, .. } => {
+                if matches!(scalar_type, ScalarType::Callable(_)) {
+                    Err(PropositionError::OpaqueCallableInProof)
+                } else {
+                    Ok(())
+                }
+            }
+            Self::Integer { scalar_type, value } => {
+                if scalar_type.admits(*value) {
+                    Ok(())
+                } else {
+                    Err(PropositionError::IntegerLiteralOutsideType {
+                        scalar_type: *scalar_type,
+                        value: *value,
+                    })
+                }
+            }
+            Self::Boolean(_)
+            | Self::IeeeFloatLiteral(_)
+            | Self::BooleanField { .. }
+            | Self::IntegerField { .. }
+            | Self::IeeeFloatField { .. }
+            | Self::ViewExtent { .. }
+            | Self::ByteSequencePredicate { .. } => Ok(()),
+            _ => self.validate_bounded(INLINE_VALIDATE_DEPTH),
+        }
     }
 
     fn validate_bounded(&self, depth: u8) -> Result<(), PropositionError> {
@@ -18,17 +44,39 @@ impl ScalarTerm {
             return self.validate_iterative();
         }
         match self {
-            Self::Application { .. }
+            Self::Value { scalar_type, .. } | Self::Application { scalar_type, .. } => {
+                return if matches!(scalar_type, ScalarType::Callable(_)) {
+                    Err(PropositionError::OpaqueCallableInProof)
+                } else {
+                    Ok(())
+                };
+            }
+            Self::Integer { scalar_type, value } => {
+                return if scalar_type.admits(*value) {
+                    Ok(())
+                } else {
+                    Err(PropositionError::IntegerLiteralOutsideType {
+                        scalar_type: *scalar_type,
+                        value: *value,
+                    })
+                };
+            }
+            Self::Boolean(_)
             | Self::IeeeFloatLiteral(_)
-            | Self::Value { .. }
             | Self::BooleanField { .. }
             | Self::IntegerField { .. }
             | Self::IeeeFloatField { .. }
             | Self::ViewExtent { .. }
-            | Self::Boolean(_)
-            | Self::Integer { .. }
-            | Self::ByteSequencePredicate { .. }
-            | Self::WideInteger { .. } => {}
+            | Self::ByteSequencePredicate { .. } => return Ok(()),
+            Self::WideInteger { scalar_type, value } => {
+                return if !scalar_type.admits_big(value)
+                    || scalar_type.compact_literal(value).is_some()
+                {
+                    Err(PropositionError::InvalidWideIntegerLiteral)
+                } else {
+                    Ok(())
+                };
+            }
             Self::DeclarationApplication { arguments, .. } => {
                 for argument in arguments {
                     argument.validate_bounded(depth - 1)?;

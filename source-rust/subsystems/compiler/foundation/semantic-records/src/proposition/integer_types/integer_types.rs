@@ -471,6 +471,7 @@ impl IntegerType {
         }
     }
 
+    #[inline]
     pub const fn carrier(self) -> IntegerCarrier {
         match self.kind {
             IntegerKind::Fixed(_) => IntegerCarrier::Fixed,
@@ -479,24 +480,29 @@ impl IntegerType {
         }
     }
 
+    #[inline]
     pub const fn is_address(self) -> bool {
         matches!(self.kind, IntegerKind::Address(_))
     }
 
+    #[inline]
     pub const fn is_unbounded(self) -> bool {
         matches!(self.kind, IntegerKind::Unbounded)
     }
 
     /// Fixed-width or unbounded computational integer (excludes address).
+    #[inline]
     pub const fn is_computational(self) -> bool {
         matches!(self.kind, IntegerKind::Fixed(_) | IntegerKind::Unbounded)
     }
 
+    #[inline]
     pub const fn sign(self) -> IntegerSign {
         self.sign
     }
 
     /// An unbounded integer has no width, including before specialization.
+    #[inline]
     pub const fn width(self) -> Option<IntegerWidth> {
         match self.kind {
             IntegerKind::Fixed(width) => Some(width),
@@ -512,6 +518,7 @@ impl IntegerType {
     }
 
     /// The number of bits of a closed width; `None` at a parameter width.
+    #[inline]
     pub const fn bits(self) -> Option<u16> {
         match self.width() {
             Some(IntegerWidth::Bits(bits)) => Some(bits),
@@ -530,6 +537,7 @@ impl IntegerType {
         self.admits(compact).then_some(compact)
     }
 
+    #[inline]
     pub fn admits(self, value: IntegerValue) -> bool {
         if self.kind == IntegerKind::Unbounded {
             return matches!(

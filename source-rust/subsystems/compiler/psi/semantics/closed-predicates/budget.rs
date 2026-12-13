@@ -28,6 +28,7 @@ impl Default for PredicateBudget {
 }
 
 impl PredicateBudget {
+    #[inline]
     pub fn step(&mut self, depth: usize) -> Result<(), PredicateSizeLimit> {
         if depth >= 64 {
             return Err(PredicateSizeLimit);
@@ -36,16 +37,34 @@ impl PredicateBudget {
     }
 
     /// Charge the same work as a previously checked group of predicates.
+    #[inline]
     pub fn include(&mut self, checked: &Self) -> Result<(), PredicateSizeLimit> {
         self.count(NODE_LIMIT - checked.remaining)
     }
 
+    #[inline]
     fn count(&mut self, count: usize) -> Result<(), PredicateSizeLimit> {
         self.remaining = self
             .remaining
             .checked_sub(count)
             .ok_or(PredicateSizeLimit)?;
         Ok(())
+    }
+
+    #[inline]
+    fn charge_scalar_leaf_or_walk(
+        &mut self,
+        value: &ScalarTerm,
+        depth: usize,
+    ) -> Result<(), PredicateSizeLimit> {
+        match value {
+            ScalarTerm::Application { .. }
+            | ScalarTerm::Value { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::Integer { .. }
+            | ScalarTerm::IeeeFloatLiteral(_) => self.step(depth),
+            _ => self.scalar(value, depth),
+        }
     }
 
     pub fn proposition(
@@ -56,8 +75,8 @@ impl PredicateBudget {
         self.step(depth)?;
         match value {
             semantic_vocabulary::scalar_comparison_operands!(left, right) => {
-                self.scalar(left, depth + 1)?;
-                self.scalar(right, depth + 1)?;
+                self.charge_scalar_leaf_or_walk(left, depth + 1)?;
+                self.charge_scalar_leaf_or_walk(right, depth + 1)?;
             }
             semantic_vocabulary::integer_math_comparison_operands!(left, right) => {
                 self.mathematical(left, depth + 1)?;
@@ -226,11 +245,11 @@ impl PredicateBudget {
             }
             scalar_term_predicate_quint_pattern!(path, ..) => self.count(path.len())?,
             semantic_vocabulary::scalar_term_unary_operand!(operand) => {
-                self.scalar(operand, depth + 1)?
+                self.charge_scalar_leaf_or_walk(operand, depth + 1)?
             }
             semantic_vocabulary::scalar_term_binary_operands!(left, right) => {
-                self.scalar(left, depth + 1)?;
-                self.scalar(right, depth + 1)?;
+                self.charge_scalar_leaf_or_walk(left, depth + 1)?;
+                self.charge_scalar_leaf_or_walk(right, depth + 1)?;
             }
         }
         Ok(())
