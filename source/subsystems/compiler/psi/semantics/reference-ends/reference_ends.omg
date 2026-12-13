@@ -1702,3 +1702,259 @@ public machine build_scc_caller_dag_csr(
         }
     }
 }
+
+// 1:1 mirror of Rust `ResolvedSegmentTable` in `reference_ends.rs`:
+// inline-8 linear scan promoting to an open-addressed 32-slot table keyed by
+// fixed segment sequence `(seg_len, seg0, seg1)`.
+public const RESOLVED_SEGMENT_INLINE_LIMIT: u64 = 8u64;
+public const RESOLVED_SEGMENT_MAX_ENTRIES: u64 = 24u64;
+public const RESOLVED_SEGMENT_SLOT_COUNT: u64 = 32u64;
+
+public data SegmentKey [copy] {
+    seg_len: u64;
+    seg0: u64;
+    seg1: u64;
+}
+
+public data ResolvedSegmentHit [copy] {
+    found: bool;
+    has_resolved: bool;
+    resolved_tag: u64;
+}
+
+public data ResolvedSegmentTable {
+    keys: [SegmentKey; 24];
+    has_resolved: [bool; 24];
+    resolved_tags: [u64; 24];
+    entry_count: u64;
+    using_open_slots: bool;
+    slots: [u64; 32];
+}
+
+machine segment_key_eq(
+    left: SegmentKey,
+    right: SegmentKey
+) -> bool {
+    left.seg_len == right.seg_len && left.seg0 == right.seg0 && left.seg1 == right.seg1
+}
+
+machine hash_segment_key(
+    key: SegmentKey
+) -> u64
+    ensures result < RESOLVED_SEGMENT_SLOT_COUNT
+{
+    let mixed: u64 = (key.seg_len ^ key.seg0 ^ (key.seg1 >> 5u64) ^ ((key.seg1 & 31u64) << 7u64));
+    let folded: u64 = mixed ^ (mixed >> 11u64) ^ (mixed >> 23u64) ^ (mixed >> 37u64);
+    folded & 31u64
+}
+
+machine resolved_segment_clear_slots(
+    slots: @mutable [u64],
+    slot_index: u64
+)
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index
+{
+    match slot_index < slots.length {
+        false -> {},
+        true -> {
+            slots[slot_index] = 0u64;
+            resolved_segment_clear_slots(slots, slot_index + 1u64)
+        }
+    }
+}
+
+machine resolved_segment_place_slot(
+    slots: @mutable [u64],
+    entry_index: u64,
+    slot_index: u64,
+    steps_remaining: u64
+)
+    requires slots.length == RESOLVED_SEGMENT_SLOT_COUNT && slot_index < RESOLVED_SEGMENT_SLOT_COUNT && entry_index < RESOLVED_SEGMENT_MAX_ENTRIES
+    terminates by steps_remaining
+{
+    match steps_remaining == 0u64 {
+        true -> {},
+        false ->
+            match slots[slot_index] == 0u64 {
+                true -> {
+                    slots[slot_index] = entry_index + 1u64;
+                },
+                false -> resolved_segment_place_slot(slots, entry_index, (slot_index + 1u64) & 31u64, steps_remaining - 1u64)
+            }
+    }
+}
+
+machine resolved_segment_promote_loop(
+    table: @mutable ResolvedSegmentTable,
+    entry_index: u64
+)
+    requires entry_index <= table.entry_count && table.entry_count <= RESOLVED_SEGMENT_MAX_ENTRIES
+    terminates by table.entry_count - entry_index
+{
+    match entry_index < table.entry_count {
+        false -> {},
+        true -> {
+            let start_slot: u64 = hash_segment_key(table.keys[entry_index]);
+            resolved_segment_place_slot(@mutable table.slots[..], entry_index, start_slot, RESOLVED_SEGMENT_SLOT_COUNT);
+            resolved_segment_promote_loop(table, entry_index + 1u64)
+        }
+    }
+}
+
+machine resolved_segment_find_inline(
+    table: @ResolvedSegmentTable,
+    count: u64,
+    key: SegmentKey,
+    entry_index: u64
+) -> u64
+    requires count <= RESOLVED_SEGMENT_MAX_ENTRIES && entry_index <= count
+    ensures result <= count
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        false -> count,
+        true ->
+            match segment_key_eq(table.keys[entry_index], key) {
+                true -> entry_index,
+                false -> resolved_segment_find_inline(table, count, key, entry_index + 1u64)
+            }
+    }
+}
+
+machine resolved_segment_probe_slot(
+    table: @ResolvedSegmentTable,
+    key: SegmentKey,
+    slot_index: u64,
+    steps_remaining: u64
+) -> u64
+    requires slot_index < RESOLVED_SEGMENT_SLOT_COUNT
+    ensures result <= RESOLVED_SEGMENT_SLOT_COUNT
+    terminates by steps_remaining
+{
+    match steps_remaining == 0u64 {
+        true -> RESOLVED_SEGMENT_SLOT_COUNT,
+        false -> {
+            let encoded: u64 = table.slots[slot_index];
+            match encoded > 0u64 {
+                false -> slot_index,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < RESOLVED_SEGMENT_MAX_ENTRIES && segment_key_eq(table.keys[entry_index], key) {
+                        true -> slot_index,
+                        false -> resolved_segment_probe_slot(table, key, (slot_index + 1u64) & 31u64, steps_remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolved_segment_lookup(
+    table: @ResolvedSegmentTable,
+    key: SegmentKey
+) -> ResolvedSegmentHit {
+    match table.entry_count <= RESOLVED_SEGMENT_MAX_ENTRIES {
+        false -> ResolvedSegmentHit { found: false, has_resolved: false, resolved_tag: 0u64 },
+        true ->
+            match !table.using_open_slots {
+                true -> {
+                    let found_index: u64 = resolved_segment_find_inline(table, table.entry_count, key, 0u64);
+                    match found_index < table.entry_count {
+                        true ->
+                            ResolvedSegmentHit {
+                                found: true,
+                                has_resolved: table.has_resolved[found_index],
+                                resolved_tag: table.resolved_tags[found_index]
+                            },
+                        false -> ResolvedSegmentHit { found: false, has_resolved: false, resolved_tag: 0u64 }
+                    }
+                },
+                false -> {
+                    let start_slot: u64 = hash_segment_key(key);
+                    let slot_index: u64 = resolved_segment_probe_slot(table, key, start_slot, RESOLVED_SEGMENT_SLOT_COUNT);
+                    match slot_index < RESOLVED_SEGMENT_SLOT_COUNT {
+                        false -> ResolvedSegmentHit { found: false, has_resolved: false, resolved_tag: 0u64 },
+                        true -> {
+                            let encoded: u64 = table.slots[slot_index];
+                            match encoded > 0u64 && encoded - 1u64 < RESOLVED_SEGMENT_MAX_ENTRIES {
+                                true -> {
+                                    let entry_index: u64 = encoded - 1u64;
+                                    ResolvedSegmentHit {
+                                        found: true,
+                                        has_resolved: table.has_resolved[entry_index],
+                                        resolved_tag: table.resolved_tags[entry_index]
+                                    }
+                                },
+                                false -> ResolvedSegmentHit { found: false, has_resolved: false, resolved_tag: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine resolved_segment_insert(
+    table: @mutable ResolvedSegmentTable,
+    key: SegmentKey,
+    has_resolved: bool,
+    resolved_tag: u64
+) -> bool {
+    match table.entry_count <= RESOLVED_SEGMENT_MAX_ENTRIES {
+        false -> false,
+        true ->
+            match !table.using_open_slots {
+                true -> {
+                    let found_index: u64 = resolved_segment_find_inline(table, table.entry_count, key, 0u64);
+                    match found_index < table.entry_count {
+                        true -> false,
+                        false ->
+                            match table.entry_count < RESOLVED_SEGMENT_MAX_ENTRIES {
+                                false -> false,
+                                true -> {
+                                    let entry_index: u64 = table.entry_count;
+                                    table.keys[entry_index] = key;
+                                    table.has_resolved[entry_index] = has_resolved;
+                                    table.resolved_tags[entry_index] = resolved_tag;
+                                    table.entry_count = entry_index + 1u64;
+                                    match table.entry_count > RESOLVED_SEGMENT_INLINE_LIMIT {
+                                        true -> {
+                                            resolved_segment_clear_slots(@mutable table.slots[..], 0u64);
+                                            table.using_open_slots = true;
+                                            resolved_segment_promote_loop(table, 0u64);
+                                        },
+                                        false -> {}
+                                    };
+                                    true
+                                }
+                            }
+                    }
+                },
+                false -> {
+                    let start_slot: u64 = hash_segment_key(key);
+                    let slot_index: u64 = resolved_segment_probe_slot(table, key, start_slot, RESOLVED_SEGMENT_SLOT_COUNT);
+                    match slot_index < RESOLVED_SEGMENT_SLOT_COUNT {
+                        false -> false,
+                        true ->
+                            match table.slots[slot_index] > 0u64 {
+                                true -> false,
+                                false ->
+                                    match table.entry_count < RESOLVED_SEGMENT_MAX_ENTRIES {
+                                        false -> false,
+                                        true -> {
+                                            let entry_index: u64 = table.entry_count;
+                                            table.keys[entry_index] = key;
+                                            table.has_resolved[entry_index] = has_resolved;
+                                            table.resolved_tags[entry_index] = resolved_tag;
+                                            table.entry_count = entry_index + 1u64;
+                                            table.slots[slot_index] = entry_index + 1u64;
+                                            true
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
