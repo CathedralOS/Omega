@@ -2324,6 +2324,30 @@ machine lower_embedded_match_expressions(
     require_true(!accepts_last_machine(wrong_type, ts, prog, mono, ir));
 }
 
+machine lower_embedded_match_blocks(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let local: @[u8] = "machine id(x:bool) -> bool { x } machine f(b:bool) -> bool { let r:bool = id(true) && match b { true -> { let v:bool = id(b); v }, _ -> false }; r }";
+    let chain: @[u8] = "machine f(b:bool) -> bool { let r:bool = b && match b { true -> { b }, _ -> { false } } && match b { true -> { b }, _ -> { false } }; r }";
+    let outer: @[u8] = "machine f(b:bool) -> u64 { 2u64 +% (match b { true -> { let v:u64 = 3; v }, _ -> 7u64 }) }";
+    let leak: @[u8] = "machine f(b:bool) -> bool { let r:bool = b && match b { true -> { let v:bool = b; v }, _ -> { v } }; r }";
+    let wrong: @[u8] = "machine f(b:bool) -> bool { let r:bool = b && match b { true -> { let v:u64 = 3; v }, _ -> false }; r }";
+    let bare: @[u8] = "machine f(b:bool) -> bool { let r:bool = b && { b }; r }";
+    require_true(accepts_last_machine(local, ts, prog, mono, ir));
+    require_true(accepts_last_machine(chain, ts, prog, mono, ir));
+    require_true(accepts_last_machine(outer, ts, prog, mono, ir));
+    require_true(!accepts_last_machine(leak, ts, prog, mono, ir));
+    require_true(!accepts_last_machine(wrong, ts, prog, mono, ir));
+    require_true(!accepts_last_machine(bare, ts, prog, mono, ir));
+}
+
 machine lower_matches_in_call_arguments(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

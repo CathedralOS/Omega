@@ -979,7 +979,43 @@ public machine lower_expr(
 {
     transition |lcor|::tok_kind(ts, i) == |lex|::TOK_MATCH && i < 4088 {
         true -> lower_match_expr(src, prog, mono, prov, ts, i, base, expected_ty, ir),
-        _ -> |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, i, base, expected_ty, ir)
+        _ -> {
+            mutable expr: |lprt|::Expression;
+            let first: |lcor|::ExprResult = |lprt|::start_expression(src, prog, mono, prov, ts, i, base, expected_ty, @mutable expr, ir);
+            finish_blocks(src, prog, mono, prov, ts, base, first, @mutable expr, ir)
+        }
+    }
+
+    // Block statements may themselves use the ordinary Pratt lowerer. Drive
+    // the enclosing expression here to avoid a recursive call through it.
+    machine finish_blocks(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        base: u64,
+        result: |lcor|::ExprResult,
+        expr: @mutable |lprt|::Expression,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let token: u64 = expr.block_token;
+        transition {
+            token == 0 -> result,
+            token < 4094 -> {
+                let block: |lcor|::ExprResult = |lmat|::lower_block_expr(src, prog, mono, prov, ts, token, base, expr.block_type, ir);
+                transition block.val_id > 0 && block.next_tok > token {
+                    true -> {
+                        let next: |lcor|::ExprResult = |lprt|::resume_expression(src, prog, mono, prov, ts, block, base, expr, ir);
+                        finish_blocks(src, prog, mono, prov, ts, base, next, expr, ir)
+                    },
+                    _ -> |lcor|::err_expr_d(ir, 177, |lcor|::tok_abs_start(ts, token, base))
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 177, base)
+        }
     }
 }
 
