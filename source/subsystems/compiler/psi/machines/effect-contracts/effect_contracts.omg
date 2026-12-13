@@ -28,50 +28,91 @@ public data SetDepResult [copy] {
     overflow: bool;
 }
 
-machine insert_sorted_u32_step(
+machine sift_down_u32(
     buf: @mutable [u32],
-    j: u64,
-    key: u32
-) -> u64
-    requires j < buf.length
-    terminates by j
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= buf.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition j == 0u64 {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            buf[0u64] = key;
-            0u64
-        },
-        false -> {
-            let prev: u32 = buf[j - 1u64];
-            transition prev > key {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < buf.length {
                 true -> {
-                    buf[j] = prev;
-                    insert_sorted_u32_step(buf, j - 1u64, key)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < buf.length && buf[right_child] > buf[left_child] {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < buf.length && buf[largest_child] > buf[root_index] {
+                        true -> {
+                            let tmp: u32 = buf[root_index];
+                            buf[root_index] = buf[largest_child];
+                            buf[largest_child] = tmp;
+                            sift_down_u32(buf, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                    buf[j] = key;
-                    j
-                }
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine sort_u32_loop(
+machine build_u32_heap(
     buf: @mutable [u32],
-    i: u64,
-    len: u64
-) -> u64
-    requires len <= buf.length
-    requires i <= len
-    terminates by len - i
+    count: u64,
+    remaining: u64
+)
+    requires count <= buf.length && remaining <= count
+    terminates by remaining
 {
-    transition i >= len {
-        true -> 0u64,
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_u32(buf, count, node_index, count);
+            build_u32_heap(buf, count, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_u32_heap(
+    buf: @mutable [u32],
+    heap_len: u64
+)
+    requires heap_len <= buf.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_value: u32 = buf[0u64];
+            buf[0u64] = buf[last_index];
+            buf[last_index] = top_value;
+            sift_down_u32(buf, last_index, 0u64, last_index);
+            extract_u32_heap(buf, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_u32_heapsort(
+    buf: @mutable [u32],
+    len: u64
+)
+    requires len <= buf.length
+{
+    match len <= 1u64 {
+        true -> {},
         false -> {
-            let key: u32 = buf[i];
-            _ = insert_sorted_u32_step(buf, i, key);
-            sort_u32_loop(buf, i + 1u64, len)
+            build_u32_heap(buf, len, len / 2u64);
+            extract_u32_heap(buf, len)
         }
     }
 }
@@ -118,7 +159,7 @@ public machine sort_and_dedup_u32(
             transition is_strictly_increasing_u32(@buf[..], len) {
                 true -> len,
                 false -> {
-                    _ = sort_u32_loop(buf, 1u64, len);
+                    sort_u32_heapsort(buf, len);
                     dedup_sorted_u32_loop(buf, 1u64, 1u64, len)
                 }
             }
@@ -260,8 +301,42 @@ machine insert_unique_sorted_u32(
     }
 }
 
-// A noncanonical input can repeat the same contribution. Insert each
-// new item into the sorted prefix so duplicates never occupy spare slots.
+// Append in O(1) while spare capacity remains; compact via heapsort+dedup
+// only when full so duplicates never cause false capacity overflow.
+machine append_u32_compacting(
+    entries: @mutable [u32],
+    count: u64,
+    item: u32
+) -> UnionSize
+    requires count <= entries.length
+    ensures result.count <= entries.length
+{
+    transition count < entries.length {
+        true -> {
+            entries[count] = item;
+            UnionSize { count: count + 1u64, .. }
+        },
+        false -> {
+            let compacted: u64 = sort_and_dedup_u32(entries, count);
+            transition compacted < entries.length {
+                true -> {
+                    entries[compacted] = item;
+                    UnionSize { count: compacted + 1u64, .. }
+                },
+                false -> {
+                    let slot: u64 = sorted_lower_bound_u32(@entries[..], item, compacted, 0u64, compacted);
+                    transition slot < compacted && entries[slot] == item {
+                        true -> UnionSize { count: compacted, .. },
+                        false -> UnionSize { count: compacted, overflow: true }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A noncanonical input can repeat the same contribution. Append with
+// compact-on-full and normalize once at the end in O((N + M) log(N + M)).
 machine insert_source_u32(
     destination: @mutable [u32],
     count: u64,
@@ -275,9 +350,9 @@ machine insert_source_u32(
     terminates by source_count - position
 {
     transition position == source_count {
-        true -> UnionSize { count: count, .. },
+        true -> UnionSize { count: sort_and_dedup_u32(destination, count), .. },
         false -> {
-            let inserted: UnionSize = insert_unique_sorted_u32(destination, count, source[position]);
+            let inserted: UnionSize = append_u32_compacting(destination, count, source[position]);
             transition inserted.overflow {
                 true -> inserted,
                 false -> insert_source_u32(destination, inserted.count, source, position + 1u64, source_count)
@@ -667,7 +742,7 @@ machine join_forwarded_parameters(
     transition position >= parameters.length {
         true -> ForwardedSetResult {
                 concrete_count: concrete_count,
-                parameter_count: binder_count,
+                parameter_count: sort_and_dedup_u32(binders, binder_count),
                 status: EC_OK
             },
         false -> {
@@ -675,7 +750,7 @@ machine join_forwarded_parameters(
             let slot: u64 = sorted_lower_bound_u32(sources, binder, sources.length, 0u64, sources.length);
             transition slot < sources.length && sources[slot] == binder {
                 true -> {
-                    let inserted: UnionSize = insert_unique_sorted_u32(binders, binder_count, targets[slot]);
+                    let inserted: UnionSize = append_u32_compacting(binders, binder_count, targets[slot]);
                     transition inserted.overflow {
                         true -> ForwardedSetResult { status: EC_ERR_CAPACITY, .. },
                         false ->

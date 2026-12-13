@@ -179,21 +179,91 @@ machine insert_sorted_path_step(
     }
 }
 
-machine sort_paths_loop(
+machine sift_down_paths(
     paths: @mutable [WritePath],
-    i: u64,
-    len: u64
-) -> u64
-    requires len <= paths.length
-    requires i <= len
-    terminates by len - i
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= paths.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition i >= len {
-        true -> 0u64,
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < paths.length {
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < paths.length && path_less(paths[left_child], paths[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < paths.length && path_less(paths[root_index], paths[largest_child]) {
+                        true -> {
+                            let tmp: WritePath = paths[root_index];
+                            paths[root_index] = paths[largest_child];
+                            paths[largest_child] = tmp;
+                            sift_down_paths(paths, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine build_paths_heap(
+    paths: @mutable [WritePath],
+    count: u64,
+    remaining: u64
+)
+    requires count <= paths.length && remaining <= count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_paths(paths, count, node_index, count);
+            build_paths_heap(paths, count, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_paths_heap(
+    paths: @mutable [WritePath],
+    heap_len: u64
+)
+    requires heap_len <= paths.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_path: WritePath = paths[0u64];
+            paths[0u64] = paths[last_index];
+            paths[last_index] = top_path;
+            sift_down_paths(paths, last_index, 0u64, last_index);
+            extract_paths_heap(paths, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_paths_heapsort(
+    paths: @mutable [WritePath],
+    len: u64
+)
+    requires len <= paths.length
+{
+    match len <= 1u64 {
+        true -> {},
         false -> {
-            let key: WritePath = paths[i];
-            _ = insert_sorted_path_step(paths, i, key);
-            sort_paths_loop(paths, i + 1u64, len)
+            build_paths_heap(paths, len, len / 2u64);
+            extract_paths_heap(paths, len)
         }
     }
 }
@@ -238,7 +308,7 @@ public machine normalize_write_frame_paths(
     transition len <= 1u64 || is_normalized_write_frame_paths(@paths[..], len) {
         true -> len,
         false -> {
-            _ = sort_paths_loop(paths, 1u64, len);
+            sort_paths_heapsort(paths, len);
             minimize_sorted_paths_loop(paths, 1u64, 1u64, len)
         }
     }
@@ -706,21 +776,94 @@ machine insert_sorted_mapping_step(
     }
 }
 
-machine sort_mappings_loop(
+machine sift_down_mappings(
     mappings: @mutable [WriteFrameBinderMapping],
-    i: u64,
-    len: u64
-) -> u64
-    requires len <= mappings.length
-    requires i <= len
-    terminates by len - i
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= mappings.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition i >= len {
-        true -> 0u64,
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < mappings.length {
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < mappings.length && mapping_less(
+                            mappings[left_child],
+                            mappings[right_child]
+                        ) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < mappings.length && mapping_less(mappings[root_index], mappings[largest_child]) {
+                        true -> {
+                            let tmp: WriteFrameBinderMapping = mappings[root_index];
+                            mappings[root_index] = mappings[largest_child];
+                            mappings[largest_child] = tmp;
+                            sift_down_mappings(mappings, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine build_mappings_heap(
+    mappings: @mutable [WriteFrameBinderMapping],
+    count: u64,
+    remaining: u64
+)
+    requires count <= mappings.length && remaining <= count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_mappings(mappings, count, node_index, count);
+            build_mappings_heap(mappings, count, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_mappings_heap(
+    mappings: @mutable [WriteFrameBinderMapping],
+    heap_len: u64
+)
+    requires heap_len <= mappings.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_mapping: WriteFrameBinderMapping = mappings[0u64];
+            mappings[0u64] = mappings[last_index];
+            mappings[last_index] = top_mapping;
+            sift_down_mappings(mappings, last_index, 0u64, last_index);
+            extract_mappings_heap(mappings, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_mappings_heapsort(
+    mappings: @mutable [WriteFrameBinderMapping],
+    len: u64
+)
+    requires len <= mappings.length
+{
+    match len <= 1u64 {
+        true -> {},
         false -> {
-            let key: WriteFrameBinderMapping = mappings[i];
-            _ = insert_sorted_mapping_step(mappings, i, key);
-            sort_mappings_loop(mappings, i + 1u64, len)
+            build_mappings_heap(mappings, len, len / 2u64);
+            extract_mappings_heap(mappings, len)
         }
     }
 }
@@ -795,7 +938,7 @@ public machine normalize_write_frame_mappings(
     transition len <= 1u64 || is_strictly_increasing_mappings(@mappings[..], len) {
         true -> len,
         false -> {
-            _ = sort_mappings_loop(mappings, 1u64, len);
+            sort_mappings_heapsort(mappings, len);
             dedup_mappings_loop(mappings, 1u64, 1u64, len)
         }
     }
