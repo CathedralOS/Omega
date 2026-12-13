@@ -1,0 +1,459 @@
+// Baseline ISA alternative applicability resolver, synthetic operand-slot
+// view binder, and baseline immediate encoding byte pricing.
+// Mirrors `aegraph/byte_cost.rs` and `aegraph/byte_cost/catalog.rs` 1:1.
+
+public const BYTE_COST_ARCH_X86_64: u8 = 0u8;
+public const BYTE_COST_ARCH_AARCH64: u8 = 1u8;
+public const BYTE_COST_ARCH_WASM32: u8 = 2u8;
+public const BYTE_COST_ARCH_WASM64: u8 = 3u8;
+
+public const APP_ALWAYS: u8 = 0u8;
+public const APP_RESULT_ALIASES_OPERAND: u8 = 1u8;
+public const APP_RESULT_ALIASES_OPERAND_AND_DISTINCT: u8 = 2u8;
+public const APP_RESULT_ALIASES_OPERANDS: u8 = 3u8;
+public const APP_RESULT_DISTINCT_FROM_OPERANDS: u8 = 4u8;
+public const APP_AT_LEAST_ONE_OPERAND_NOT_ALIAS_VIEW: u8 = 5u8;
+public const APP_OPTIMIZATION_SELECTED: u8 = 6u8;
+
+public data AlternativeKey [copy] {
+    family: u16;
+    variant: u16;
+}
+
+public data AlternativeSpec [copy] {
+    key: AlternativeKey;
+    applicability: u8;
+    result_operand: u16;
+    operand0: u16;
+    operand1: u16;
+    excluded_view: u16;
+}
+
+public data BaselineKeyResult [copy] {
+    found: bool;
+    key: AlternativeKey;
+}
+
+public data OperandBindingSpec [copy] {
+    operand_position: u16;
+    virtual_register: u32;
+    is_def: bool;
+    has_fixed_view: bool;
+    has_tied_to: bool;
+    is_vector_class: bool;
+}
+
+public data BaselineViewsResult [copy] {
+    valid: bool;
+    view_count: u64;
+    views: [u16; 4];
+}
+
+public data SequenceBytesResult [copy] {
+    valid: bool;
+    total_bytes: u64;
+}
+
+// 0 = false, 1 = true, 2 = invalid operand or view index
+machine operand_pair_aliases(
+    view_count: u64,
+    unit_masks: @[u64],
+    operand_views: @[u16],
+    left_operand: u16,
+    right_operand: u16
+) -> u8 {
+    let left_pos: u64 = left_operand as u64;
+    let right_pos: u64 = right_operand as u64;
+    match left_pos < operand_views.length && right_pos < operand_views.length {
+        false -> 2u8,
+        true -> {
+            let left_view: u64 = operand_views[left_pos] as u64;
+            let right_view: u64 = operand_views[right_pos] as u64;
+            match left_view < view_count && right_view < view_count && left_view < unit_masks.length && right_view < unit_masks.length {
+                false -> 2u8,
+                true ->
+                    match (unit_masks[left_view] & unit_masks[right_view]) != 0u64 {
+                        true -> 1u8,
+                        _ -> 0u8
+                    }
+            }
+        }
+    }
+}
+
+// 0 = false, 1 = true, 2 = invalid operand or view index
+machine operand_aliases_view(
+    view_count: u64,
+    unit_masks: @[u64],
+    operand_views: @[u16],
+    operand_slot: u16,
+    target_view: u16
+) -> u8 {
+    let op_pos: u64 = operand_slot as u64;
+    let tv: u64 = target_view as u64;
+    match op_pos < operand_views.length && tv < view_count && tv < unit_masks.length {
+        false -> 2u8,
+        true -> {
+            let op_view: u64 = operand_views[op_pos] as u64;
+            match op_view < view_count && op_view < unit_masks.length {
+                false -> 2u8,
+                true ->
+                    match (unit_masks[op_view] & unit_masks[tv]) != 0u64 {
+                        true -> 1u8,
+                        _ -> 0u8
+                    }
+            }
+        }
+    }
+}
+
+// 0 = not applicable, 1 = applicable, 2 = invalid predicate
+machine eval_alternative_applicability(
+    spec: AlternativeSpec,
+    view_count: u64,
+    unit_masks: @[u64],
+    operand_views: @[u16]
+) -> u8 {
+    match spec.applicability == APP_ALWAYS {
+        true -> 1u8,
+        _ ->
+            match spec.applicability == APP_OPTIMIZATION_SELECTED {
+                true -> 0u8,
+                _ ->
+                    match spec.applicability == APP_RESULT_ALIASES_OPERAND {
+                        true -> operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand0),
+                        _ ->
+                            match spec.applicability == APP_RESULT_ALIASES_OPERAND_AND_DISTINCT {
+                                true -> {
+                                    let a0: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand0);
+                                    let a1: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand1);
+                                    match a0 == 2u8 || a1 == 2u8 {
+                                        true -> 2u8,
+                                        _ ->
+                                            match a0 == 1u8 && a1 == 0u8 {
+                                                true -> 1u8,
+                                                _ -> 0u8
+                                            }
+                                    }
+                                },
+                                _ ->
+                                    match spec.applicability == APP_RESULT_ALIASES_OPERANDS {
+                                        true -> {
+                                            let a0: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand0);
+                                            let a1: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand1);
+                                            match a0 == 2u8 || a1 == 2u8 {
+                                                true -> 2u8,
+                                                _ ->
+                                                    match a0 == 1u8 && a1 == 1u8 {
+                                                        true -> 1u8,
+                                                        _ -> 0u8
+                                                    }
+                                            }
+                                        },
+                                        _ ->
+                                            match spec.applicability == APP_RESULT_DISTINCT_FROM_OPERANDS {
+                                                true -> {
+                                                    let a0: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand0);
+                                                    let a1: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand1);
+                                                    match a0 == 2u8 || a1 == 2u8 {
+                                                        true -> 2u8,
+                                                        _ ->
+                                                            match a0 == 0u8 && a1 == 0u8 {
+                                                                true -> 1u8,
+                                                                _ -> 0u8
+                                                            }
+                                                    }
+                                                },
+                                                _ ->
+                                                    match spec.applicability == APP_AT_LEAST_ONE_OPERAND_NOT_ALIAS_VIEW {
+                                                        true -> {
+                                                            let a0: u8 = operand_aliases_view(
+                                                                view_count,
+                                                                unit_masks,
+                                                                operand_views,
+                                                                spec.operand0,
+                                                                spec.excluded_view
+                                                            );
+                                                            let a1: u8 = operand_aliases_view(
+                                                                view_count,
+                                                                unit_masks,
+                                                                operand_views,
+                                                                spec.operand1,
+                                                                spec.excluded_view
+                                                            );
+                                                            match a0 == 2u8 || a1 == 2u8 {
+                                                                true -> 2u8,
+                                                                _ ->
+                                                                    match a0 == 0u8 || a1 == 0u8 {
+                                                                        true -> 1u8,
+                                                                        _ -> 0u8
+                                                                    }
+                                                            }
+                                                        },
+                                                        _ -> 2u8
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine resolve_baseline_key_loop(
+    alternatives: @[AlternativeSpec],
+    view_count: u64,
+    unit_masks: @[u64],
+    operand_views: @[u16],
+    alternative_index: u64,
+    has_chosen: bool,
+    chosen_key: AlternativeKey
+) -> BaselineKeyResult
+    requires alternative_index <= alternatives.length
+    terminates by alternatives.length - alternative_index
+{
+    let none_res: BaselineKeyResult = BaselineKeyResult {
+        found: false,
+        key: AlternativeKey { family: 0u16, variant: 0u16 }
+    };
+    transition alternative_index < alternatives.length {
+        true -> {
+            let alt: AlternativeSpec = alternatives[alternative_index];
+            let eval_res: u8 = eval_alternative_applicability(alt, view_count, unit_masks, operand_views);
+            match eval_res == 2u8 {
+                true -> none_res,
+                _ ->
+                    match eval_res == 1u8 {
+                        true ->
+                            match has_chosen {
+                                true -> none_res,
+                                _ -> resolve_baseline_key_loop(alternatives, view_count, unit_masks, operand_views, alternative_index + 1u64, true, alt.key)
+                            },
+                        _ -> resolve_baseline_key_loop(alternatives, view_count, unit_masks, operand_views, alternative_index + 1u64, has_chosen, chosen_key)
+                    }
+            }
+        },
+        _ -> BaselineKeyResult { found: has_chosen, key: chosen_key }
+    }
+}
+
+// Mirrors `aegraph/byte_cost.rs::baseline_key` 1:1.
+// Returns `found: false` on any invalid operand/view predicate, ambiguity (>1 match), or 0 matches.
+public machine resolve_baseline_key(
+    alternatives: @[AlternativeSpec],
+    view_count: u64,
+    unit_masks: @[u64],
+    operand_views: @[u16]
+) -> BaselineKeyResult {
+    resolve_baseline_key_loop(alternatives, view_count, unit_masks, operand_views, 0u64, false, AlternativeKey { family: 0u16, variant: 0u16 })
+}
+
+machine check_inputs_loop(
+    operands: @[OperandBindingSpec],
+    result_vreg: u32,
+    input_count: u64,
+    input_index: u64
+) -> bool
+    requires input_count <= operands.length && input_index <= input_count
+    terminates by input_count - input_index
+{
+    transition input_index < input_count {
+        true -> {
+            let inp: OperandBindingSpec = operands[input_index];
+            match inp.is_def || inp.virtual_register == result_vreg {
+                true -> false,
+                _ -> check_inputs_loop(operands, result_vreg, input_count, input_index + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine find_earlier_vreg_slot_loop(
+    operands: @[OperandBindingSpec],
+    limit: u64,
+    target_vreg: u32,
+    earlier_index: u64
+) -> u64
+    requires limit <= operands.length && earlier_index <= limit
+    ensures result <= limit
+    terminates by limit - earlier_index
+{
+    transition earlier_index < limit {
+        true ->
+            match operands[earlier_index].virtual_register == target_vreg {
+                true -> earlier_index,
+                _ -> find_earlier_vreg_slot_loop(operands, limit, target_vreg, earlier_index + 1u64)
+            },
+        _ -> limit
+    }
+}
+
+machine bind_operands_loop(
+    operands: @[OperandBindingSpec],
+    scalar_views: @[u16],
+    vector_views: @[u16],
+    out_views: @mutable [u16],
+    operand_index: u64
+) -> bool
+    requires operands.length <= 4u64 && out_views.length == 4u64 && scalar_views.length >= 4u64 && vector_views.length >= 4u64
+    requires operand_index <= operands.length
+    terminates by operands.length - operand_index
+{
+    transition operand_index < operands.length {
+        true -> {
+            let op: OperandBindingSpec = operands[operand_index];
+            match (op.operand_position as u64) != operand_index || op.has_fixed_view || op.has_tied_to {
+                true -> false,
+                _ -> {
+                    let slot: u64 = find_earlier_vreg_slot_loop(operands, operand_index, op.virtual_register, 0u64);
+                    let picked: u16 = match op.is_vector_class {
+                        true -> vector_views[slot],
+                        _ -> scalar_views[slot]
+                    };
+                    out_views[operand_index] = picked;
+                    bind_operands_loop(operands, scalar_views, vector_views, out_views, operand_index + 1u64)
+                }
+            }
+        },
+        _ -> true
+    }
+}
+
+// Mirrors `aegraph/byte_cost.rs::encoded_bytes` operand validation & canonical low-register slot binding 1:1.
+public machine bind_baseline_operand_views(
+    arch: u8,
+    operands: @[OperandBindingSpec],
+    scalar_views: @[u16],
+    vector_views: @[u16]
+) -> BaselineViewsResult {
+    let invalid: BaselineViewsResult = BaselineViewsResult {
+        valid: false,
+        view_count: 0u64,
+        views: [0u16, 0u16, 0u16, 0u16]
+    };
+    let arch_ok: bool = arch == BYTE_COST_ARCH_X86_64 || arch == BYTE_COST_ARCH_AARCH64;
+    match !arch_ok || operands.length == 0u64 || operands.length > 4u64 || scalar_views.length < 4u64 || vector_views.length < 4u64 {
+        true -> invalid,
+        _ -> {
+            let input_count: u64 = operands.length - 1u64;
+            let result_op: OperandBindingSpec = operands[input_count];
+            match !result_op.is_def || !check_inputs_loop(operands, result_op.virtual_register, input_count, 0u64) {
+                true -> invalid,
+                _ -> {
+                    mutable bound: [u16; 4] = [0u16, 0u16, 0u16, 0u16];
+                    match bind_operands_loop(operands, scalar_views, vector_views, @mutable bound[..], 0u64) {
+                        false -> invalid,
+                        true -> BaselineViewsResult { valid: true, view_count: operands.length, views: bound }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Exact baseline low-register immediate materialization length on x86_64
+// (5B mov r32 imm32, 7B mov r64 sign-extended imm32, 10B movabs r64 imm64).
+// Mirrors `byte_cost.rs::tests::x86_move_price_is_the_shortest_lossless_immediate`.
+public machine x86_mov_imm64_bytes(
+    bits: u64
+) -> u32 {
+    let low: u64 = bits & 4294967295u64;
+    match low == bits {
+        true -> 5u32,
+        _ -> {
+            let sign_bit: u64 = low & 2147483648u64;
+            let extended: u64 = match sign_bit == 0u64 {
+                true -> low,
+                _ -> low | 18446744069414584320u64
+            };
+            match extended == bits {
+                true -> 7u32,
+                _ -> 10u32
+            }
+        }
+    }
+}
+
+machine arm64_nonzero_chunks(
+    bits: u64
+) -> u32
+    ensures result <= 4u32
+{
+    let c0: u32 = match (bits & 65535u64) != 0u64 {
+        true -> 1u32,
+        _ -> 0u32
+    };
+    let c1: u32 = match ((bits >> 16u64) & 65535u64) != 0u64 {
+        true -> 1u32,
+        _ -> 0u32
+    };
+    let c2: u32 = match ((bits >> 32u64) & 65535u64) != 0u64 {
+        true -> 1u32,
+        _ -> 0u32
+    };
+    let c3: u32 = match ((bits >> 48u64) & 65535u64) != 0u64 {
+        true -> 1u32,
+        _ -> 0u32
+    };
+    c0 + c1 + c2 + c3
+}
+
+// Exact baseline immediate materialization length on AArch64 (4 bytes per MOVZ/MOVN/MOVK word).
+public machine arm64_mov_imm64_bytes(
+    bits: u64
+) -> u32 {
+    let pos_chunks: u32 = arm64_nonzero_chunks(bits);
+    let inv_chunks: u32 = arm64_nonzero_chunks(bits ^ 18446744073709551615u64);
+    let best: u32 = match pos_chunks <= inv_chunks {
+        true -> pos_chunks,
+        _ -> inv_chunks
+    };
+    let words: u32 = match best == 0u32 {
+        true -> 1u32,
+        _ -> best
+    };
+    words * 4u32
+}
+
+machine sum_sequence_bytes_loop(
+    row_bytes: @[u32],
+    row_valid: @[bool],
+    row_index: u64,
+    acc: u64
+) -> SequenceBytesResult
+    requires row_bytes.length == row_valid.length && row_index <= row_bytes.length
+    terminates by row_bytes.length - row_index
+{
+    transition row_index < row_bytes.length {
+        true ->
+            match !row_valid[row_index] {
+                true -> SequenceBytesResult { valid: false, total_bytes: 0u64 },
+                _ -> {
+                    let add: u64 = row_bytes[row_index] as u64;
+                    match acc <= 18446744069414584320u64 {
+                        true -> sum_sequence_bytes_loop(row_bytes, row_valid, row_index + 1u64, acc + add),
+                        _ -> {
+                            let rem: u64 = 18446744073709551615u64 - acc;
+                            match add <= rem {
+                                true -> sum_sequence_bytes_loop(row_bytes, row_valid, row_index + 1u64, 18446744073709551615u64 - (rem - add)),
+                                _ -> SequenceBytesResult { valid: false, total_bytes: 0u64 }
+                            }
+                        }
+                    }
+                }
+            },
+        _ -> SequenceBytesResult { valid: true, total_bytes: acc }
+    }
+}
+
+// Mirrors `aegraph/byte_cost.rs::sequence_bytes` 1:1.
+public machine sum_sequence_bytes(
+    row_bytes: @[u32],
+    row_valid: @[bool]
+) -> SequenceBytesResult {
+    match row_bytes.length != row_valid.length {
+        true -> SequenceBytesResult { valid: false, total_bytes: 0u64 },
+        _ -> sum_sequence_bytes_loop(row_bytes, row_valid, 0u64, 0u64)
+    }
+}

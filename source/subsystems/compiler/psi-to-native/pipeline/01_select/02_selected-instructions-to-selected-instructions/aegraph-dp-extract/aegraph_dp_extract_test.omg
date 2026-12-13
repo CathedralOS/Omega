@@ -4,6 +4,7 @@ use bounded.omg as bd;
 use byte_oracle.omg as bo;
 use noltis_cover.omg as nc;
 use byte_placement.omg as bp;
+use byte_cost.omg as bc;
 
 public data TestBufs {
     topo: [u32; 8];
@@ -1809,4 +1810,226 @@ public machine test_cover_forest_koenig_matching_and_certificate(
         @mutable bufs.oracle_ws
     );
     require_true(cert_inter.valid && cert_inter.kind == |nc|::COVER_KIND_INTERACTING && cert_inter.exact_bytes == 14u64);
+}
+
+public machine test_byte_cost_baseline_key_and_operand_binding(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    // Views: 0=rax(bit0), 1=rcx(bit1), 2=rdx(bit2), 3=rbx(bit3), 4=eax(bit0, aliases rax), 5=r8(bit4)
+    let unit_masks: [u64; 6] = [1u64, 2u64, 4u64, 8u64, 1u64, 16u64];
+
+    // 1. x86_64 subtract/multiply 4-way alias partition (mirrors `byte_cost/catalog.rs`):
+    //    variant 0: result aliases both left(0) and right(1)
+    //    variant 1: result aliases left(0) and distinct from right(1)
+    //    variant 2: result aliases right(1) and distinct from left(0)
+    //    variant 3: result distinct from both left(0) and right(1)
+    let x86_sub_alts: [|bc|::AlternativeSpec; 4] = [
+        |bc|::AlternativeSpec {
+            key: |bc|::AlternativeKey { family: 10u16, variant: 0u16 },
+            applicability: |bc|::APP_RESULT_ALIASES_OPERANDS,
+            result_operand: 2u16,
+            operand0: 0u16,
+            operand1: 1u16,
+            excluded_view: 0u16
+        },
+        |bc|::AlternativeSpec {
+            key: |bc|::AlternativeKey { family: 10u16, variant: 1u16 },
+            applicability: |bc|::APP_RESULT_ALIASES_OPERAND_AND_DISTINCT,
+            result_operand: 2u16,
+            operand0: 0u16,
+            operand1: 1u16,
+            excluded_view: 0u16
+        },
+        |bc|::AlternativeSpec {
+            key: |bc|::AlternativeKey { family: 10u16, variant: 2u16 },
+            applicability: |bc|::APP_RESULT_ALIASES_OPERAND_AND_DISTINCT,
+            result_operand: 2u16,
+            operand0: 1u16,
+            operand1: 0u16,
+            excluded_view: 0u16
+        },
+        |bc|::AlternativeSpec {
+            key: |bc|::AlternativeKey { family: 10u16, variant: 3u16 },
+            applicability: |bc|::APP_RESULT_DISTINCT_FROM_OPERANDS,
+            result_operand: 2u16,
+            operand0: 0u16,
+            operand1: 1u16,
+            excluded_view: 0u16
+        }
+    ];
+
+    let v_aaa: [u16; 3] = [0u16, 0u16, 0u16];
+    let r_aaa: |bc|::BaselineKeyResult = |bc|::resolve_baseline_key(@x86_sub_alts[..], 6u64, @unit_masks[..], @v_aaa[..]);
+    require_true(r_aaa.found && r_aaa.key.variant == 0u16);
+
+    // Sub-register alias (eax=4 aliases rax=0) still selects variant 0.
+    let v_aa_eax: [u16; 3] = [0u16, 0u16, 4u16];
+    let r_aa_eax: |bc|::BaselineKeyResult = |bc|::resolve_baseline_key(@x86_sub_alts[..], 6u64, @unit_masks[..], @v_aa_eax[..]);
+    require_true(r_aa_eax.found && r_aa_eax.key.variant == 0u16);
+
+    let v_aca: [u16; 3] = [0u16, 1u16, 0u16];
+    let r_aca: |bc|::BaselineKeyResult = |bc|::resolve_baseline_key(@x86_sub_alts[..], 6u64, @unit_masks[..], @v_aca[..]);
+    require_true(r_aca.found && r_aca.key.variant == 1u16);
+
+    let v_acc: [u16; 3] = [0u16, 1u16, 1u16];
+    let r_acc: |bc|::BaselineKeyResult = |bc|::resolve_baseline_key(@x86_sub_alts[..], 6u64, @unit_masks[..], @v_acc[..]);
+    require_true(r_acc.found && r_acc.key.variant == 2u16);
+
+    let v_acd: [u16; 3] = [0u16, 1u16, 2u16];
+    let r_acd: |bc|::BaselineKeyResult = |bc|::resolve_baseline_key(@x86_sub_alts[..], 6u64, @unit_masks[..], @v_acd[..]);
+    require_true(r_acd.found && r_acd.key.variant == 3u16);
+
+    // Truncated operand slice -> invalid predicate -> found == false.
+    let v_short: [u16; 1] = [0u16];
+    let r_short: |bc|::BaselineKeyResult = |bc|::resolve_baseline_key(@x86_sub_alts[..], 6u64, @unit_masks[..], @v_short[..]);
+    require_true(!r_short.found);
+
+    // 2. Opt-in alternative (e.g. xor zero) is ignored by baseline resolver; ambiguity rejected.
+    let zero_alts: [|bc|::AlternativeSpec; 2] = [
+        |bc|::AlternativeSpec {
+            key: |bc|::AlternativeKey { family: 20u16, variant: 0u16 },
+            applicability: |bc|::APP_ALWAYS,
+            result_operand: 0u16,
+            operand0: 0u16,
+            operand1: 0u16,
+            excluded_view: 0u16
+        },
+        |bc|::AlternativeSpec {
+            key: |bc|::AlternativeKey { family: 20u16, variant: 1u16 },
+            applicability: |bc|::APP_OPTIMIZATION_SELECTED,
+            result_operand: 0u16,
+            operand0: 0u16,
+            operand1: 0u16,
+            excluded_view: 0u16
+        }
+    ];
+    let r_zero: |bc|::BaselineKeyResult = |bc|::resolve_baseline_key(@zero_alts[..], 6u64, @unit_masks[..], @v_short[..]);
+    require_true(r_zero.found && r_zero.key.variant == 0u16);
+
+    let ambig_alts: [|bc|::AlternativeSpec; 2] = [
+        |bc|::AlternativeSpec {
+            key: |bc|::AlternativeKey { family: 21u16, variant: 0u16 },
+            applicability: |bc|::APP_ALWAYS,
+            result_operand: 0u16,
+            operand0: 0u16,
+            operand1: 0u16,
+            excluded_view: 0u16
+        },
+        |bc|::AlternativeSpec {
+            key: |bc|::AlternativeKey { family: 21u16, variant: 1u16 },
+            applicability: |bc|::APP_RESULT_ALIASES_OPERAND,
+            result_operand: 0u16,
+            operand0: 0u16,
+            operand1: 0u16,
+            excluded_view: 0u16
+        }
+    ];
+    let r_ambig: |bc|::BaselineKeyResult = |bc|::resolve_baseline_key(@ambig_alts[..], 6u64, @unit_masks[..], @v_short[..]);
+    require_true(!r_ambig.found);
+
+    // 3. APP_AT_LEAST_ONE_OPERAND_NOT_ALIAS_VIEW (excluded_view = 0/rax).
+    let excl_alts: [|bc|::AlternativeSpec; 1] = [|bc|::AlternativeSpec { key: |bc|::AlternativeKey { family: 30u16, variant: 7u16 }, applicability: |bc|::APP_AT_LEAST_ONE_OPERAND_NOT_ALIAS_VIEW, result_operand: 2u16, operand0: 0u16, operand1: 1u16, excluded_view: 0u16 }];
+    // Both operands alias rax (0 and 4) -> false.
+    let v_both_rax: [u16; 3] = [0u16, 4u16, 2u16];
+    let r_both_rax: |bc|::BaselineKeyResult = |bc|::resolve_baseline_key(@excl_alts[..], 6u64, @unit_masks[..], @v_both_rax[..]);
+    require_true(!r_both_rax.found);
+    // Second operand is rcx (1) -> true.
+    let r_one_non_rax: |bc|::BaselineKeyResult = |bc|::resolve_baseline_key(@excl_alts[..], 6u64, @unit_masks[..], @v_acd[..]);
+    require_true(r_one_non_rax.found && r_one_non_rax.key.variant == 7u16);
+
+    // 4. Baseline operand-slot binding: repeated input vreg shares slot 0; tied_to & wasm rejected.
+    let scalar_views: [u16; 4] = [0u16, 1u16, 2u16, 3u16];
+    let vector_views: [u16; 4] = [10u16, 11u16, 12u16, 13u16];
+    let ops_repeat: [|bc|::OperandBindingSpec; 3] = [
+        |bc|::OperandBindingSpec {
+            operand_position: 0u16,
+            virtual_register: 5u32,
+            is_def: false,
+            has_fixed_view: false,
+            has_tied_to: false,
+            is_vector_class: false
+        },
+        |bc|::OperandBindingSpec {
+            operand_position: 1u16,
+            virtual_register: 5u32,
+            is_def: false,
+            has_fixed_view: false,
+            has_tied_to: false,
+            is_vector_class: false
+        },
+        |bc|::OperandBindingSpec {
+            operand_position: 2u16,
+            virtual_register: 9u32,
+            is_def: true,
+            has_fixed_view: false,
+            has_tied_to: false,
+            is_vector_class: true
+        }
+    ];
+    let bound_ok: |bc|::BaselineViewsResult = |bc|::bind_baseline_operand_views(
+        |bc|::BYTE_COST_ARCH_X86_64,
+        @ops_repeat[..],
+        @scalar_views[..],
+        @vector_views[..]
+    );
+    require_true(bound_ok.valid && bound_ok.view_count == 3u64 && bound_ok.views[0u64] == 0u16 && bound_ok.views[1u64] == 0u16 && bound_ok.views[2u64] == 12u16);
+
+    let bound_wasm: |bc|::BaselineViewsResult = |bc|::bind_baseline_operand_views(
+        |bc|::BYTE_COST_ARCH_WASM32,
+        @ops_repeat[..],
+        @scalar_views[..],
+        @vector_views[..]
+    );
+    require_true(!bound_wasm.valid);
+
+    let ops_tied: [|bc|::OperandBindingSpec; 2] = [
+        |bc|::OperandBindingSpec {
+            operand_position: 0u16,
+            virtual_register: 1u32,
+            is_def: false,
+            has_fixed_view: false,
+            has_tied_to: false,
+            is_vector_class: false
+        },
+        |bc|::OperandBindingSpec {
+            operand_position: 1u16,
+            virtual_register: 2u32,
+            is_def: true,
+            has_fixed_view: false,
+            has_tied_to: true,
+            is_vector_class: false
+        }
+    ];
+    let bound_tied: |bc|::BaselineViewsResult = |bc|::bind_baseline_operand_views(
+        |bc|::BYTE_COST_ARCH_AARCH64,
+        @ops_tied[..],
+        @scalar_views[..],
+        @vector_views[..]
+    );
+    require_true(!bound_tied.valid);
+
+    // 5. x86_64 & arm64 immediate byte lengths and sequence summation.
+    require_true(|bc|::x86_mov_imm64_bytes(0u64) == 5u32);
+    require_true(|bc|::x86_mov_imm64_bytes(4294967295u64) == 5u32);
+    require_true(|bc|::x86_mov_imm64_bytes(18446744071562067968u64) == 7u32);
+    require_true(|bc|::x86_mov_imm64_bytes(18446744073709551615u64) == 7u32);
+    require_true(|bc|::x86_mov_imm64_bytes(4294967296u64) == 10u32);
+    require_true(|bc|::x86_mov_imm64_bytes(1311673392922401468u64) == 10u32);
+
+    require_true(|bc|::arm64_mov_imm64_bytes(0u64) == 4u32);
+    require_true(|bc|::arm64_mov_imm64_bytes(18446744073709551614u64) == 4u32);
+    require_true(|bc|::arm64_mov_imm64_bytes(1311673392922401468u64) == 12u32);
+
+    let rows_b: [u32; 3] = [3u32, 7u32, 5u32];
+    let rows_v: [bool; 3] = [true, true, true];
+    let sum_ok: |bc|::SequenceBytesResult = |bc|::sum_sequence_bytes(@rows_b[..], @rows_v[..]);
+    require_true(sum_ok.valid && sum_ok.total_bytes == 15u64);
+    let rows_bad: [bool; 3] = [true, false, true];
+    let sum_bad: |bc|::SequenceBytesResult = |bc|::sum_sequence_bytes(@rows_b[..], @rows_bad[..]);
+    require_true(!sum_bad.valid);
+
+    bufs.topo[0u64] = 0u32;
 }
