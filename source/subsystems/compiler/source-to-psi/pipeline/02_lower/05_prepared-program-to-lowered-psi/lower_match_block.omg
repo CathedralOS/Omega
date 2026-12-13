@@ -500,6 +500,7 @@ machine lower_local(
     let ty: u16 = local.type_info.type_id;
     let init: u64 = local.initializer;
     transition {
+        local.length == 0 -> 0,
         ty == |psi|::TY_NONE -> |lcor|::fail_zero_d(ir, 193, local.name),
         init == 0 -> {
             let zero: u64 = |lcor|::emit_val_inst(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0, local.name, ir);

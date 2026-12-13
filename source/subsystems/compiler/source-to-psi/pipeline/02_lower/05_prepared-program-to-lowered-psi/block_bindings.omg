@@ -9,7 +9,9 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as 
 
 // A block may have to lower a nested match before the name is in scope.
 // Resolve its declaration once and leave the expression to the enclosing
-// cursor. An empty initializer denotes a zero-initialized local.
+// cursor. A zero length means the header did not parse. A parsed header
+// keeps its name even when its type fails to resolve. An empty initializer
+// denotes a zero-initialized local.
 public data Local [copy] {
     name: u64;
     length: u64;
@@ -75,7 +77,7 @@ public machine prepare(
                                     local.extent = array.array_len;
                                     local
                                 },
-                                _ -> Local { name: name, .. }
+                                _ -> local
                             }
                         },
                         _ -> {
