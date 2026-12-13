@@ -1569,9 +1569,38 @@ public machine run_os_argv(
             _ -> "omega-out"
         };
         let olen: u64 = |lr_hlp|::join_dir_file(build_dir, fname, @mutable out_buf[..]);
-        transition olen > 0 && olen <= 512 {
-            true -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, @out_buf[0..olen])),
-            _ -> fail_usage(64, "error: --build-dir path too long")
+        transition {
+            olen == 0 || olen > 512 -> fail_usage(64, "error: --build-dir path too long"),
+            plan.cmd == |cli_spec|::SCMD_BUILD && !blocks? prepare_build_directory(build_dir) -> {
+                |lr_hlp|::report_err_simple("build", build_dir, "cannot create build directory");
+                finish(1)
+            },
+            _ -> blocks? finish(blocks? os_exec_with_file(av, plan, in_path, @out_buf[0..olen]))
+        }
+    }
+
+    machine prepare_build_directory(
+        path: @[u8]
+    ) -> bool
+        blocks?
+        reaches |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
+    {
+        transition path.length > 0 && |bytes|::no_nul(path) {
+            true -> blocks? create(path),
+            _ -> false
+        }
+        machine create(
+            path: @[u8]
+        ) -> bool
+            requires |bytes|::no_nul(path)
+            blocks?
+            reaches |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::FilesystemMetadataQuery
+        {
+            let result: |fs|::UnitResult = blocks? |fs|::Filesystem::create_dir_all(path as + |fshost|::Path);
+            match result {
+                |fs|::UnitResult::Ok -> true,
+                _ -> false
+            }
         }
     }
 
