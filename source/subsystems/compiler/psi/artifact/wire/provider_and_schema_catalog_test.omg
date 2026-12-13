@@ -1,0 +1,1337 @@
+// Unit and wire-parity tests for `provider_and_schema_catalog.omg` across all
+// 9 sections of `module_wire.rs` lines 208-216.
+
+use provider_and_schema_catalog.omg as catalog;
+use service_schema_wire/service_schema_wire.omg as schema_wire;
+use external_provider_wire/external_provider_wire.omg as external_wire;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/invocations.omg;
+
+public data ProviderAndSchemaCatalogTestBuffers {
+    encoded: [u8; 2048];
+    service_schemas: [|catalog|::ServiceSchemaRow; 4];
+    identity_scratch: [|schema_wire|::ByteSpan; 8];
+    program_entry_contracts: [|catalog|::ProgramEntryContractRow; 4];
+    provider_selections: [|catalog|::ProviderSelectionRow; 4];
+    provider_exports: [|catalog|::ProviderExportRow; 4];
+    opaque_representations: [|catalog|::OpaqueRepresentationRow; 4];
+    unoptimized_behavior: [|catalog|::UnoptimizedBehaviorRow; 4];
+    external_providers: [|catalog|::ExternalProviderRow; 4];
+    provider_candidates: [|catalog|::ProviderCandidateRow; 4];
+    provider_instance_requirements: [|catalog|::ProviderInstanceRequirementsRow; 4];
+}
+
+public trait ProviderAndSchemaCatalogTests {
+    machine run(
+        buffers: @mutable ProviderAndSchemaCatalogTestBuffers
+    )
+        crashes? Trap;
+}
+
+public data ProviderAndSchemaCatalogTestFn = machine(buffers: @mutable ProviderAndSchemaCatalogTestBuffers) crashes? Trap;
+
+public machine with_provider_and_schema_catalog_bufs<const Test: ProviderAndSchemaCatalogTestFn>()
+    crashes? Trap
+{
+    mutable buffers: ProviderAndSchemaCatalogTestBuffers;
+    Test(@mutable buffers);
+}
+
+data MachineDeclOffsets [copy] {
+    contract_offset: u64;
+    extensions_offset: u64;
+    crypto_round_offset: u64;
+}
+
+machine require_true(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine put_u8(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    value: u8
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_u8(writer, target, value) == |codec|::CODEC_OK);
+}
+
+machine put_bool(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    value: bool
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_bool(writer, target, value) == |codec|::CODEC_OK);
+}
+
+machine put_u16(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    value: u16
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_u16(writer, target, value) == |codec|::CODEC_OK);
+}
+
+machine put_u32(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    value: u32
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_u32(writer, target, value) == |codec|::CODEC_OK);
+}
+
+machine put_u64(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    value: u64
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_u64(writer, target, value) == |codec|::CODEC_OK);
+}
+
+machine put_id(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    identity: u64
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_id(writer, target, identity) == |codec|::CODEC_OK);
+}
+
+machine put_string(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    text: @[u8]
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_string(writer, target, text) == |codec|::CODEC_OK);
+}
+
+machine put_bytes_prefixed(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    payload: @[u8]
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_len(writer, target, payload.length) == |codec|::CODEC_OK);
+    require_true(|wire|::write_bytes(writer, target, payload) == |codec|::CODEC_OK);
+}
+
+machine put_raw_bytes(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    payload: @[u8]
+)
+    crashes? Trap
+{
+    require_true(|wire|::write_bytes(writer, target, payload) == |codec|::CODEC_OK);
+}
+
+machine put_repeated_byte(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    value: u8,
+    remaining_bytes: u64
+)
+    terminates by remaining_bytes
+    crashes? Trap
+{
+    transition remaining_bytes == 0u64 {
+        true -> {},
+        false -> {
+            put_u8(writer, target, value);
+            put_repeated_byte(writer, target, value, remaining_bytes - 1u64)
+        }
+    }
+}
+
+machine fill_range_byte(
+    target: @mutable [u8],
+    start_offset: u64,
+    value: u8,
+    remaining_bytes: u64
+)
+    requires start_offset <= target.length
+    requires remaining_bytes <= target.length - start_offset
+    terminates by remaining_bytes
+{
+    transition remaining_bytes > 0u64 && start_offset < target.length && remaining_bytes <= target.length - start_offset {
+        true -> {
+            target [start_offset] = value;
+            fill_range_byte(target, start_offset + 1u64, value, remaining_bytes - 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine put_optional_package(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    present: bool,
+    fill_byte: u8
+)
+    crashes? Trap
+{
+    put_bool(writer, target, present);
+    match present {
+        false -> {},
+        true -> {
+            put_repeated_byte(writer, target, fill_byte, 32u64);
+        }
+    };
+}
+
+machine put_strict_carry(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8]
+)
+    crashes? Trap
+{
+    put_u8(writer, target, |schema_wire|::TAG_CARRY_SUSPENSION_FORBIDDEN);
+    put_u8(writer, target, |schema_wire|::TAG_CARRY_CPU_ORIGIN);
+    put_u8(writer, target, |schema_wire|::TAG_CARRY_HOST_THREAD_ORIGIN);
+    put_u8(writer, target, |schema_wire|::TAG_CARRY_ADDRESS_STABLE);
+}
+
+// Writes one complete `ServiceSchema` row mirroring Rust's
+// `complete_service_contract_and_source_choices_survive_transport`.
+machine write_sample_service_schema_row(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8]
+)
+    crashes? Trap
+{
+    put_u32(writer, target, 10u32); // declaration
+    put_u32(writer, target, 11u32); // application
+    put_u32(writer, target, 1u32); // trait_name
+
+    // identities (4 distinct UTF-8 strings)
+    put_u32(writer, target, 4u32);
+    put_string(writer, target, "Service");
+    put_string(writer, target, "applied(Service)");
+    put_string(writer, target, "Service::exchange");
+    put_string(writer, target, "named(u32)");
+
+    // trait_package_identity: Some([0x11; 32])
+    put_optional_package(writer, target, true, 17u8);
+
+    // receiver_applications: 1 row
+    put_u32(writer, target, 1u32);
+    put_u32(writer, target, 2u32); // application
+    put_u32(writer, target, 1u32); // trait_name
+    put_optional_package(writer, target, false, 0u8);
+    put_u32(writer, target, 1u32); // argument_identities
+    put_u32(writer, target, 4u32);
+    put_u32(writer, target, 0u32); // lifetime_argument_identities
+    put_u32(writer, target, 1u32); // requirement_identities
+    put_u32(writer, target, 3u32);
+
+    // methods: 1 row
+    put_u32(writer, target, 1u32);
+    put_u8(writer, target, 0u8); // Completion::NormalReturn
+    put_string(writer, target, "exchange");
+    put_string(writer, target, "Service");
+    put_optional_package(writer, target, false, 0u8);
+    put_u32(writer, target, 3u32); // requirement_identity
+    put_u32(writer, target, 1u32); // parameter_count
+    put_u32(writer, target, 1u32); // parameter_type_identities
+    put_u32(writer, target, 4u32);
+    put_repeated_byte(writer, target, 42u8, 32u64); // declared_type_signature
+
+    // entry_claims: 1 row
+    put_u32(writer, target, 1u32);
+    put_u32(writer, target, 0u32);
+    put_u32(writer, target, 4u32);
+    put_string(writer, target, "InputDomain");
+    put_u8(writer, target, |schema_wire|::TAG_PREDICATE_PRESENT);
+    put_strict_carry(writer, target);
+    put_u8(writer, target, |schema_wire|::TAG_AUTHORITY_FLOW_ACCEPTS);
+
+    // has_result + result_type_identity
+    put_bool(writer, target, true);
+    put_u32(writer, target, 4u32);
+
+    // result_claims: 1 row
+    put_u32(writer, target, 1u32);
+    put_string(writer, target, "ResultDomain");
+    put_strict_carry(writer, target);
+
+    // domain_memberships: 3 rows (Input with 3-step projection, NormalResult, NormalInput)
+    put_u32(writer, target, 3u32);
+    put_u8(writer, target, |schema_wire|::TAG_MEMBERSHIP_SUBJECT_INPUT);
+    put_u32(writer, target, 0u32);
+    put_u32(writer, target, 3u32);
+    put_u8(writer, target, |schema_wire|::TAG_MEMBERSHIP_STEP_FIELD);
+    put_string(writer, target, "payload");
+    put_u8(writer, target, |schema_wire|::TAG_MEMBERSHIP_STEP_CASE);
+    put_string(writer, target, "Some");
+    put_u8(writer, target, |schema_wire|::TAG_MEMBERSHIP_STEP_FIXED_INDEX);
+    put_u64(writer, target, 2u64);
+    put_string(writer, target, "InputDomain");
+
+    put_u8(writer, target, |schema_wire|::TAG_MEMBERSHIP_SUBJECT_NORMAL_RESULT);
+    put_u32(writer, target, 0u32);
+    put_string(writer, target, "ResultDomain");
+
+    put_u8(writer, target, |schema_wire|::TAG_MEMBERSHIP_SUBJECT_NORMAL_INPUT);
+    put_u32(writer, target, 0u32);
+    put_u32(writer, target, 0u32);
+    put_string(writer, target, "Stamped");
+
+    // service_reach: 1 text
+    put_u32(writer, target, 1u32);
+    put_string(writer, target, "Console");
+
+    // synchronous_invocations: 3 rows (Parameter, Service, ProjectedParameter with all 5 path tags)
+    put_u32(writer, target, 3u32);
+    put_u8(writer, target, |schema_wire|::TAG_SYNC_INVOCATION_PARAMETER);
+    put_u32(writer, target, 0u32);
+    put_u8(writer, target, |schema_wire|::TAG_SYNC_INVOCATION_SERVICE);
+    put_string(writer, target, "Other::call");
+    put_u8(writer, target, |schema_wire|::TAG_SYNC_INVOCATION_PROJECTED_PARAMETER);
+    put_u32(writer, target, 0u32);
+    put_u32(writer, target, 5u32);
+    put_u8(writer, target, |tags|::INVOCATION_SEG_FIELD);
+    put_string(writer, target, "callback");
+    put_u8(writer, target, |tags|::INVOCATION_SEG_FIXED_INDEX);
+    put_u64(writer, target, 0u64);
+    put_u8(writer, target, |tags|::INVOCATION_SEG_CASE);
+    put_string(writer, target, "Ready");
+    put_u8(writer, target, |tags|::INVOCATION_SEG_REFERENT);
+    put_u8(writer, target, |tags|::INVOCATION_SEG_ELEMENT);
+
+    // may_suspend, may_block, admitted_same_stack_bytes, terminates_guarantee
+    put_bool(writer, target, true);
+    put_bool(writer, target, false);
+    put_u64(writer, target, 128u64);
+    put_bool(writer, target, true);
+
+    // termination_premises: 1 row with 2 routes
+    put_u32(writer, target, 1u32);
+    put_string(writer, target, "Finite");
+    put_u8(writer, target, |schema_wire|::TAG_PROGRESS_SUBJECT_PARAMETER);
+    put_u32(writer, target, 0u32);
+    put_u32(writer, target, 1u32);
+    put_string(writer, target, "remaining");
+    put_u32(writer, target, 2u32);
+    put_u8(writer, target, |schema_wire|::TAG_PROGRESS_KIND_CHECKED_REQUIREMENT);
+    put_u32(writer, target, 3u32);
+    put_u8(writer, target, |schema_wire|::TAG_PROGRESS_KIND_BOUNDARY_REQUIREMENT);
+    put_u32(writer, target, 4u32);
+}
+
+// Writes one `OpaqueRepresentation` row and returns the byte offset of its `copy_disposition` tag.
+machine write_sample_opaque_row(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    opaque_id: u64,
+    carrier_id: u64,
+    copy_disposition: u8
+) -> u64
+    crashes? Trap
+{
+    put_id(writer, target, opaque_id);
+    put_id(writer, target, carrier_id);
+    put_u32(writer, target, 5u32);
+    put_u32(writer, target, 6u32);
+    put_string(writer, target, "opaque::Handle");
+    put_string(writer, target, "carrier::Word");
+    put_string(writer, target, "conformance::Opaque");
+    put_u64(writer, target, 9001u64);
+    put_repeated_byte(writer, target, 33u8, 32u64);
+    put_bytes_prefixed(writer, target, "idv1");
+    put_u16(writer, target, 1u16);
+    put_u8(writer, target, 1u8); // NamedConformance
+    put_u8(writer, target, 1u8); // Inert
+    let copy_disposition_offset: u64 = writer.offset;
+    put_u8(writer, target, copy_disposition);
+    put_repeated_byte(writer, target, 44u8, 32u64);
+    copy_disposition_offset
+}
+
+machine write_sample_machine_declaration(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    machine_identity: u32,
+    with_extensions: bool
+) -> MachineDeclOffsets
+    crashes? Trap
+{
+    put_u32(writer, target, machine_identity);
+    put_u32(writer, target, 11u32); // state
+    put_u32(writer, target, 12u32); // semantic_declaration
+    match with_extensions {
+        false -> {
+            put_u32(writer, target, 0u32); // parameter_types
+        },
+        true -> {
+            put_u32(writer, target, 2u32);
+            put_u32(writer, target, 100u32);
+            put_u32(writer, target, 200u32);
+        }
+    };
+    put_u32(writer, target, 13u32); // callable
+    put_u32(writer, target, 14u32); // result_type
+    let contract_offset: u64 = writer.offset;
+    put_repeated_byte(writer, target, 170u8, 32u64); // contract
+    put_bool(writer, target, false); // may_suspend
+    put_bool(writer, target, false); // may_block
+    let extensions_offset: u64 = writer.offset;
+    match with_extensions {
+        false -> {
+            put_u8(writer, target, 0u8); // extensions
+            MachineDeclOffsets {
+                contract_offset: contract_offset,
+                extensions_offset: extensions_offset,
+                crypto_round_offset: extensions_offset
+            }
+        },
+        true -> {
+            put_u8(writer, target, 3u8); // specialization + crypto_round
+            put_u32(writer, target, 20u32); // template
+            put_u32(writer, target, 21u32); // template_entry
+            put_u32(writer, target, 22u32); // template_callable
+            put_u32(writer, target, 23u32); // template_semantic_declaration
+            put_repeated_byte(writer, target, 187u8, 32u64); // commitment
+            put_bool(writer, target, true); // has_capture
+            put_u32(writer, target, 30u32); // capture.template_identity
+            put_repeated_byte(writer, target, 204u8, 32u64); // capture.template_commitment
+            put_repeated_byte(writer, target, 221u8, 32u64); // capture.specialization_commitment
+            let crypto_round_offset: u64 = writer.offset;
+            put_u8(writer, target, 5u8); // Sha256Rounds2
+            MachineDeclOffsets {
+                contract_offset: contract_offset,
+                extensions_offset: extensions_offset,
+                crypto_round_offset: crypto_round_offset
+            }
+        }
+    }
+}
+
+// Writes a canonical 24-byte `NumericIntrinsic::Conversion { F32 -> u32, Exact }`
+// and returns the byte offset of the domain tag byte.
+machine write_sample_numeric_intrinsic(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8]
+) -> u64
+    crashes? Trap
+{
+    put_u8(writer, target, 4u8); // Conversion
+    let domain_offset: u64 = writer.offset;
+    put_u8(writer, target, 0u8); // Exact
+    put_u8(writer, target, 0u8); // second_tag
+    put_u8(writer, target, 0u8); // reserved
+    // source: NumericType::F32 ([1, 0..0])
+    put_u8(writer, target, 1u8);
+    put_repeated_byte(writer, target, 0u8, 9u64);
+    // target: NumericType::Integer(Unsigned, 32)
+    put_u8(writer, target, 0u8);
+    put_u8(writer, target, 0u8);
+    put_u64(writer, target, 32u64);
+    domain_offset
+}
+
+// Writes one `ProviderCandidate` row and returns the byte offset of its parameter multiplicity tag.
+machine write_sample_provider_candidate_row(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    boundary_id: u64,
+    candidate_id: u64
+) -> u64
+    crashes? Trap
+{
+    put_id(writer, target, boundary_id);
+    put_u32(writer, target, 2u32); // requirement_identity
+    put_u32(writer, target, 3u32); // source_requirement_identity
+    put_u32(writer, target, 4u32); // declaration_application
+    put_u32(writer, target, 5u32); // receiving_application
+    put_u32(writer, target, 1u32); // receiving_region_arguments
+    put_u32(writer, target, 6u32);
+    put_u32(writer, target, 7u32); // provider_identity
+    put_u32(writer, target, 8u32); // provider_declaration
+    put_u32(writer, target, 9u32); // candidate_identity
+    put_u32(writer, target, 10u32); // source_candidate_identity
+    put_optional_package(writer, target, true, 55u8);
+    put_id(writer, target, candidate_id);
+
+    // signature.parameters: 1 parameter
+    put_u32(writer, target, 1u32);
+    put_u32(writer, target, 0u32); // position
+    put_id(writer, target, 12u64); // structural_type
+    let multiplicity_offset: u64 = writer.offset;
+    put_u8(writer, target, |tags|::MULTIPLICITY_AFFINE);
+    put_u8(writer, target, |tags|::ACCESS_MUTABLE_BORROW);
+    put_u32(writer, target, 1u32); // qualifications
+    put_id(writer, target, 15u64);
+    // projected_qualifications: 1 row with 3 path segments
+    put_u32(writer, target, 1u32);
+    put_u32(writer, target, 3u32);
+    put_u8(writer, target, |places|::SEG_FIELD);
+    put_u32(writer, target, 4u32);
+    put_u8(writer, target, |places|::SEG_REFERENT);
+    put_u8(writer, target, |places|::SEG_REPRESENTATION_VIEW);
+    put_id(writer, target, 19u64);
+    put_bool(writer, target, true);
+    put_u8(writer, target, |places|::SCALAR_BOOLEAN);
+    put_id(writer, target, 21u64); // domain
+
+    // refinement.positional_parameters: 1 pair
+    put_u32(writer, target, 1u32);
+    put_u32(writer, target, 0u32);
+    put_u32(writer, target, 0u32);
+    // refinement.required_domains: 1 row with AllElements path
+    put_u32(writer, target, 1u32);
+    put_u32(writer, target, 0u32);
+    put_u32(writer, target, 1u32);
+    put_u8(writer, target, |places|::SEG_ALL_ELEMENTS);
+    put_id(writer, target, 22u64);
+    // refinement.realized_service_ceiling: 2 IDs
+    put_u32(writer, target, 2u32);
+    put_id(writer, target, 30u64);
+    put_id(writer, target, 31u64);
+    multiplicity_offset
+}
+
+// ============================================================================
+// Test 1: Program entry contracts (including exact 68-byte Rust fixture)
+// ============================================================================
+
+public machine test_program_entry_contract_rust_fixture_and_refusals(
+    buffers: @mutable ProviderAndSchemaCatalogTestBuffers
+)
+    satisfies ProviderAndSchemaCatalogTests::run
+    crashes? Trap
+{
+    // Exact 68-byte section captured from Rust `--emit-psi` (1 row including list count).
+    let rust_fixture: [u8; 68] = "\x01\0\0\0\x0C\0\0\0linux_x86_64\x01\0\0\0\0\0\0\0\x1F\x02\0\0\x8A\x01\0\0\x43\x06\x3F\x34\xCE\x8C\x87\xCA\x08\x6A\x4F\xE9\xE8\x2E\x3B\xE3\x2E\x99\x06\xF8\xC0\x22\xA7\xC4\x75\xCA\x7F\x54\x8E\xCB\xD6\xAD";
+
+    let decoded: |catalog|::CatalogResult = |catalog|::decode_program_entry_contract_catalog(
+        @rust_fixture[..],
+        0u64,
+        @mutable buffers.program_entry_contracts[..]
+    );
+    require_true(decoded.status == |codec|::CODEC_OK && decoded.count == 1u64 && decoded.next == 68u64);
+    let row: |catalog|::ProgramEntryContractRow = buffers.program_entry_contracts[0];
+    require_true(row.start == 4u64 && row.end == 68u64 && row.target_start == 8u64 && row.target_length == 12u64);
+    require_true(row.entry == 1u64 && row.schema_declaration == 543u32 && row.schema_application == 394u32);
+    require_true(row.physical_source_digest[0] == 67u8 && row.physical_source_digest[31] == 173u8);
+
+    // Empty catalog with zero-capacity output slice succeeds.
+    let empty: |catalog|::CatalogResult = |catalog|::decode_program_entry_contract_catalog("\0\0\0\0", 0u64, @mutable buffers.program_entry_contracts[0..0]);
+    require_true(empty.status == |codec|::CODEC_OK && empty.count == 0u64 && empty.next == 4u64);
+
+    // Shifted offset verifies non-zero start boundaries and rollback on error.
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u8(@mutable writer, @mutable buffers.encoded[..], 255u8);
+    put_raw_bytes(@mutable writer, @mutable buffers.encoded[..], @rust_fixture[..]);
+    let total_length: u64 = writer.offset;
+    require_true(total_length == 69u64 && total_length <= buffers.encoded.length);
+
+    let shifted: |catalog|::CatalogResult = |catalog|::decode_program_entry_contract_catalog(
+        @buffers.encoded[0..total_length],
+        1u64,
+        @mutable buffers.program_entry_contracts[..]
+    );
+    require_true(shifted.status == |codec|::CODEC_OK && shifted.count == 1u64 && shifted.next == 69u64);
+    require_true(buffers.program_entry_contracts[0].start == 5u64 && buffers.program_entry_contracts[0].end == 69u64);
+
+    let small: |catalog|::CatalogResult = |catalog|::decode_program_entry_contract_catalog(
+        @buffers.encoded[0..total_length],
+        1u64,
+        @mutable buffers.program_entry_contracts[0..0]
+    );
+    require_true(small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small.count == 0u64 && small.next == 1u64);
+
+    let truncated: |catalog|::CatalogResult = |catalog|::decode_program_entry_contract_catalog(
+        @buffers.encoded[0..68],
+        1u64,
+        @mutable buffers.program_entry_contracts[..]
+    );
+    require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.count == 0u64 && truncated.next == 1u64);
+
+    // Zero entry ID at byte offset 21 (1 prefix + 4 count + 4 len + 12 text).
+    buffers.encoded[21] = 0u8;
+    let zero_entry: |catalog|::CatalogResult = |catalog|::decode_program_entry_contract_catalog(
+        @buffers.encoded[0..total_length],
+        1u64,
+        @mutable buffers.program_entry_contracts[..]
+    );
+    require_true(zero_entry.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_entry.count == 0u64 && zero_entry.next == 1u64);
+
+    // Invalid UTF-8 in target string at byte offset 9.
+    buffers.encoded[21] = 1u8;
+    buffers.encoded[9] = 255u8;
+    let bad_utf8: |catalog|::CatalogResult = |catalog|::decode_program_entry_contract_catalog(
+        @buffers.encoded[0..total_length],
+        1u64,
+        @mutable buffers.program_entry_contracts[..]
+    );
+    require_true(bad_utf8.status == |codec|::CODEC_ERR_INVALID_UTF8 && bad_utf8.count == 0u64 && bad_utf8.next == 1u64);
+}
+
+// ============================================================================
+// Test 2: Service schemas positive and negative
+// ============================================================================
+
+public machine test_service_schema_catalog_positive_and_negative(
+    buffers: @mutable ProviderAndSchemaCatalogTestBuffers
+)
+    satisfies ProviderAndSchemaCatalogTests::run
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 1u32);
+    write_sample_service_schema_row(@mutable writer, @mutable buffers.encoded[..]);
+    let total_length: u64 = writer.offset;
+    require_true(total_length >= 1u64 && total_length <= buffers.encoded.length);
+
+    let decoded: |catalog|::CatalogResult = |catalog|::decode_service_schema_catalog(
+        @buffers.encoded[0..total_length],
+        0u64,
+        @mutable buffers.service_schemas[..],
+        @mutable buffers.identity_scratch[..]
+    );
+    require_true(decoded.status == |codec|::CODEC_OK && decoded.count == 1u64 && decoded.next == total_length);
+    let row: |catalog|::ServiceSchemaRow = buffers.service_schemas[0];
+    require_true(row.start == 4u64 && row.end == total_length && row.declaration == 10u32 && row.application == 11u32);
+    require_true(row.trait_name == 1u32 && row.identity_count == 4u64 && row.has_trait_package && row.receiver_count == 1u64 && row.method_count == 1u64);
+
+    // Small row buffer and small identity scratch both refuse with CODEC_ERR_COLLECTION_TOO_LONG.
+    let small_rows: |catalog|::CatalogResult = |catalog|::decode_service_schema_catalog(
+        @buffers.encoded[0..total_length],
+        0u64,
+        @mutable buffers.service_schemas[0..0],
+        @mutable buffers.identity_scratch[..]
+    );
+    require_true(small_rows.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_rows.count == 0u64 && small_rows.next == 0u64);
+
+    let small_scratch: |catalog|::CatalogResult = |catalog|::decode_service_schema_catalog(
+        @buffers.encoded[0..total_length],
+        0u64,
+        @mutable buffers.service_schemas[..],
+        @mutable buffers.identity_scratch[0..3]
+    );
+    require_true(small_scratch.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_scratch.count == 0u64 && small_scratch.next == 0u64);
+
+    // Truncation fails cleanly.
+    let truncated: |catalog|::CatalogResult = |catalog|::decode_service_schema_catalog(
+        @buffers.encoded[0..total_length - 1u64],
+        0u64,
+        @mutable buffers.service_schemas[..],
+        @mutable buffers.identity_scratch[..]
+    );
+    require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.count == 0u64 && truncated.next == 0u64);
+
+    // Repeated service identity fails with CODEC_ERR_NON_CANONICAL_ORDER.
+    mutable duplicate_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable duplicate_writer, @mutable buffers.encoded[..], 1u32);
+    put_u32(@mutable duplicate_writer, @mutable buffers.encoded[..], 1u32);
+    put_u32(@mutable duplicate_writer, @mutable buffers.encoded[..], 2u32);
+    put_u32(@mutable duplicate_writer, @mutable buffers.encoded[..], 1u32);
+    put_u32(@mutable duplicate_writer, @mutable buffers.encoded[..], 2u32);
+    put_string(@mutable duplicate_writer, @mutable buffers.encoded[..], "Dup");
+    put_string(@mutable duplicate_writer, @mutable buffers.encoded[..], "Dup");
+    put_optional_package(@mutable duplicate_writer, @mutable buffers.encoded[..], false, 0u8);
+    put_u32(@mutable duplicate_writer, @mutable buffers.encoded[..], 0u32);
+    put_u32(@mutable duplicate_writer, @mutable buffers.encoded[..], 0u32);
+    let duplicate_length: u64 = duplicate_writer.offset;
+    match duplicate_length <= buffers.encoded.length {
+        true -> {
+            let duplicate_result: |catalog|::CatalogResult = |catalog|::decode_service_schema_catalog(
+                @buffers.encoded[0..duplicate_length],
+                0u64,
+                @mutable buffers.service_schemas[..],
+                @mutable buffers.identity_scratch[..]
+            );
+            require_true(duplicate_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && duplicate_result.count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Zero trait package digest is rejected as malformed structural data.
+    mutable zero_pkg_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable zero_pkg_writer, @mutable buffers.encoded[..], 1u32);
+    put_u32(@mutable zero_pkg_writer, @mutable buffers.encoded[..], 1u32);
+    put_u32(@mutable zero_pkg_writer, @mutable buffers.encoded[..], 2u32);
+    put_u32(@mutable zero_pkg_writer, @mutable buffers.encoded[..], 0u32);
+    put_u32(@mutable zero_pkg_writer, @mutable buffers.encoded[..], 0u32);
+    put_optional_package(@mutable zero_pkg_writer, @mutable buffers.encoded[..], true, 0u8);
+    put_u32(@mutable zero_pkg_writer, @mutable buffers.encoded[..], 0u32);
+    put_u32(@mutable zero_pkg_writer, @mutable buffers.encoded[..], 0u32);
+    let zero_pkg_length: u64 = zero_pkg_writer.offset;
+    match zero_pkg_length <= buffers.encoded.length {
+        true -> {
+            let zero_pkg_result: |catalog|::CatalogResult = |catalog|::decode_service_schema_catalog(
+                @buffers.encoded[0..zero_pkg_length],
+                0u64,
+                @mutable buffers.service_schemas[..],
+                @mutable buffers.identity_scratch[..]
+            );
+            require_true(zero_pkg_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && zero_pkg_result.count == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+// ============================================================================
+// Test 3: Provider selections & provider exports
+// ============================================================================
+
+public machine test_provider_selections_and_exports(
+    buffers: @mutable ProviderAndSchemaCatalogTestBuffers
+)
+    satisfies ProviderAndSchemaCatalogTests::run
+    crashes? Trap
+{
+    // Two valid ProviderSelection rows.
+    mutable selection_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable selection_writer, @mutable buffers.encoded[..], 2u32);
+
+    put_string(@mutable selection_writer, @mutable buffers.encoded[..], "linux_x86_64");
+    let mode_offset: u64 = selection_writer.offset;
+    put_u8(@mutable selection_writer, @mutable buffers.encoded[..], |schema_wire|::TAG_COMPOSITION_FUSED);
+    put_u32(@mutable selection_writer, @mutable buffers.encoded[..], 1u32);
+    put_u32(@mutable selection_writer, @mutable buffers.encoded[..], 2u32);
+    put_u32(@mutable selection_writer, @mutable buffers.encoded[..], 3u32);
+    put_u32(@mutable selection_writer, @mutable buffers.encoded[..], 4u32);
+    let opt_app_offset: u64 = selection_writer.offset;
+    put_bool(@mutable selection_writer, @mutable buffers.encoded[..], true);
+    put_u32(@mutable selection_writer, @mutable buffers.encoded[..], 9u32);
+    put_optional_package(@mutable selection_writer, @mutable buffers.encoded[..], false, 0u8);
+    put_u8(@mutable selection_writer, @mutable buffers.encoded[..], 2u8); // Toolchain
+
+    put_string(@mutable selection_writer, @mutable buffers.encoded[..], "macos_arm64");
+    put_u8(@mutable selection_writer, @mutable buffers.encoded[..], |schema_wire|::TAG_COMPOSITION_INDEPENDENT);
+    put_u32(@mutable selection_writer, @mutable buffers.encoded[..], 5u32);
+    put_u32(@mutable selection_writer, @mutable buffers.encoded[..], 6u32);
+    put_u32(@mutable selection_writer, @mutable buffers.encoded[..], 7u32);
+    put_u32(@mutable selection_writer, @mutable buffers.encoded[..], 8u32);
+    put_bool(@mutable selection_writer, @mutable buffers.encoded[..], false);
+    put_optional_package(@mutable selection_writer, @mutable buffers.encoded[..], true, 21u8);
+    let custody_tag_offset: u64 = selection_writer.offset;
+    put_u8(@mutable selection_writer, @mutable buffers.encoded[..], 1u8); // Package
+    let custody_present_offset: u64 = selection_writer.offset;
+    put_optional_package(@mutable selection_writer, @mutable buffers.encoded[..], true, 22u8);
+    let selection_length: u64 = selection_writer.offset;
+    require_true(selection_length <= buffers.encoded.length && mode_offset < buffers.encoded.length && opt_app_offset < buffers.encoded.length
+        && custody_tag_offset < buffers.encoded.length && custody_present_offset < buffers.encoded.length);
+
+    let sel_ok: |catalog|::CatalogResult = |catalog|::decode_provider_selection_catalog(
+        @buffers.encoded[0..selection_length],
+        0u64,
+        @mutable buffers.provider_selections[..]
+    );
+    require_true(sel_ok.status == |codec|::CODEC_OK && sel_ok.count == 2u64 && sel_ok.next == selection_length);
+    require_true(buffers.provider_selections[0].has_provider_application && buffers.provider_selections[0].provider_application == 9u32);
+    require_true(!buffers.provider_selections[1].has_provider_application && buffers.provider_selections[1].has_provider_package);
+    require_true(buffers.provider_selections[1].provider_custody_tag == 1u8);
+
+    // Negative selection checks: small buffer, invalid mode tag, invalid bool, absent Package custody, unknown custody tag.
+    require_true(|catalog|::decode_provider_selection_catalog(@buffers.encoded[0..selection_length], 0u64, @mutable buffers.provider_selections[0..1]).status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
+    buffers.encoded[mode_offset] = 3u8;
+    require_true(|catalog|::decode_provider_selection_catalog(@buffers.encoded[0..selection_length], 0u64, @mutable buffers.provider_selections[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    buffers.encoded[mode_offset] = |schema_wire|::TAG_COMPOSITION_FUSED;
+
+    buffers.encoded[opt_app_offset] = 2u8;
+    require_true(|catalog|::decode_provider_selection_catalog(@buffers.encoded[0..selection_length], 0u64, @mutable buffers.provider_selections[..]).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
+    buffers.encoded[opt_app_offset] = 1u8;
+
+    buffers.encoded[custody_present_offset] = 0u8;
+    require_true(|catalog|::decode_provider_selection_catalog(@buffers.encoded[0..selection_length], 0u64, @mutable buffers.provider_selections[..]).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    buffers.encoded[custody_present_offset] = 1u8;
+
+    buffers.encoded[custody_tag_offset] = 6u8;
+    require_true(|catalog|::decode_provider_selection_catalog(@buffers.encoded[0..selection_length], 0u64, @mutable buffers.provider_selections[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+
+    // ProviderExports: 2 strictly ordered rows, first with 2 strictly ordered members.
+    mutable export_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable export_writer, @mutable buffers.encoded[..], 2u32);
+    put_u32(@mutable export_writer, @mutable buffers.encoded[..], 1u32);
+    put_u32(@mutable export_writer, @mutable buffers.encoded[..], 2u32);
+    put_u32(@mutable export_writer, @mutable buffers.encoded[..], 3u32);
+    put_u32(@mutable export_writer, @mutable buffers.encoded[..], 4u32);
+    put_u32(@mutable export_writer, @mutable buffers.encoded[..], 2u32);
+    let first_boundary_offset: u64 = export_writer.offset;
+    put_id(@mutable export_writer, @mutable buffers.encoded[..], 5u64);
+    put_id(@mutable export_writer, @mutable buffers.encoded[..], 7u64);
+    put_id(@mutable export_writer, @mutable buffers.encoded[..], 9u64);
+    put_id(@mutable export_writer, @mutable buffers.encoded[..], 11u64);
+
+    let second_decl_offset: u64 = export_writer.offset;
+    put_u32(@mutable export_writer, @mutable buffers.encoded[..], 1u32);
+    let second_app_offset: u64 = export_writer.offset;
+    put_u32(@mutable export_writer, @mutable buffers.encoded[..], 3u32);
+    put_u32(@mutable export_writer, @mutable buffers.encoded[..], 3u32);
+    put_u32(@mutable export_writer, @mutable buffers.encoded[..], 4u32);
+    put_u32(@mutable export_writer, @mutable buffers.encoded[..], 0u32);
+    let export_length: u64 = export_writer.offset;
+    require_true(export_length <= buffers.encoded.length && first_boundary_offset < buffers.encoded.length && second_decl_offset < buffers.encoded.length
+        && second_app_offset < buffers.encoded.length);
+
+    let exp_ok: |catalog|::CatalogResult = |catalog|::decode_provider_export_catalog(
+        @buffers.encoded[0..export_length],
+        0u64,
+        @mutable buffers.provider_exports[..]
+    );
+    require_true(exp_ok.status == |codec|::CODEC_OK && exp_ok.count == 2u64 && exp_ok.next == export_length);
+    require_true(buffers.provider_exports[0].member_count == 2u64 && buffers.provider_exports[1].member_count == 0u64);
+
+    // Out-of-order export rows (`(1, 2)` followed by `(1, 2)`).
+    buffers.encoded[second_app_offset] = 2u8;
+    require_true(|catalog|::decode_provider_export_catalog(@buffers.encoded[0..export_length], 0u64, @mutable buffers.provider_exports[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    buffers.encoded[second_app_offset] = 3u8;
+    buffers.encoded[second_decl_offset] = 0u8;
+    require_true(|catalog|::decode_provider_export_catalog(@buffers.encoded[0..export_length], 0u64, @mutable buffers.provider_exports[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    buffers.encoded[second_decl_offset] = 1u8;
+
+    // Out-of-order export member boundaries (`9` then `9`).
+    buffers.encoded[first_boundary_offset] = 9u8;
+    require_true(|catalog|::decode_provider_export_catalog(@buffers.encoded[0..export_length], 0u64, @mutable buffers.provider_exports[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+
+    // Zero boundary ID.
+    buffers.encoded[first_boundary_offset] = 0u8;
+    require_true(|catalog|::decode_provider_export_catalog(@buffers.encoded[0..export_length], 0u64, @mutable buffers.provider_exports[..]).status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+}
+
+// ============================================================================
+// Test 4: Opaque representations & unoptimized behavior
+// ============================================================================
+
+public machine test_opaque_representations_and_unoptimized_behavior(
+    buffers: @mutable ProviderAndSchemaCatalogTestBuffers
+)
+    satisfies ProviderAndSchemaCatalogTests::run
+    crashes? Trap
+{
+    mutable opaque_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable opaque_writer, @mutable buffers.encoded[..], 2u32);
+    let first_opaque_offset: u64 = opaque_writer.offset;
+    let first_copy_tag_offset: u64 = write_sample_opaque_row(@mutable opaque_writer, @mutable buffers.encoded[..], 10u64, 11u64, 1u8);
+    _ = write_sample_opaque_row(@mutable opaque_writer, @mutable buffers.encoded[..], 20u64, 21u64, 2u8);
+    let opaque_length: u64 = opaque_writer.offset;
+    require_true(opaque_length >= 1u64 && opaque_length <= buffers.encoded.length && first_opaque_offset < buffers.encoded.length && first_copy_tag_offset < buffers.encoded.length);
+
+    let opaque_ok: |catalog|::CatalogResult = |catalog|::decode_opaque_representation_catalog(
+        @buffers.encoded[0..opaque_length],
+        0u64,
+        @mutable buffers.opaque_representations[..]
+    );
+    require_true(opaque_ok.status == |codec|::CODEC_OK && opaque_ok.count == 2u64 && opaque_ok.next == opaque_length);
+    require_true(buffers.opaque_representations[0].opaque == 10u64 && buffers.opaque_representations[0].copy_disposition == 1u8);
+    require_true(buffers.opaque_representations[1].opaque == 20u64 && buffers.opaque_representations[1].copy_disposition == 2u8);
+    require_true(buffers.opaque_representations[0].identity_encoding_length == 4u64 && buffers.opaque_representations[0].schema_version == 1u16);
+
+    // Non-increasing opaque IDs (`20`, `20`).
+    buffers.encoded[first_opaque_offset] = 20u8;
+    require_true(|catalog|::decode_opaque_representation_catalog(@buffers.encoded[0..opaque_length], 0u64, @mutable buffers.opaque_representations[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    // Zero opaque ID.
+    buffers.encoded[first_opaque_offset] = 0u8;
+    require_true(|catalog|::decode_opaque_representation_catalog(@buffers.encoded[0..opaque_length], 0u64, @mutable buffers.opaque_representations[..]).status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    buffers.encoded[first_opaque_offset] = 10u8;
+
+    // Invalid copy_disposition tag.
+    buffers.encoded[first_copy_tag_offset] = 3u8;
+    require_true(|catalog|::decode_opaque_representation_catalog(@buffers.encoded[0..opaque_length], 0u64, @mutable buffers.opaque_representations[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    buffers.encoded[first_copy_tag_offset] = 1u8;
+
+    // Small output buffer and truncation.
+    require_true(|catalog|::decode_opaque_representation_catalog(@buffers.encoded[0..opaque_length], 0u64, @mutable buffers.opaque_representations[0..1]).status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
+    require_true(|catalog|::decode_opaque_representation_catalog(@buffers.encoded[0..opaque_length - 1u64], 0u64, @mutable buffers.opaque_representations[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+
+    // Unoptimized behavior: 2 rows covering all 5 operation tags and both crash causes.
+    mutable behavior_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable behavior_writer, @mutable buffers.encoded[..], 2u32);
+
+    let first_machine_offset: u64 = behavior_writer.offset;
+    put_id(@mutable behavior_writer, @mutable buffers.encoded[..], 3u64);
+    put_u32(@mutable behavior_writer, @mutable buffers.encoded[..], 5u32);
+    // 0: Invocation (Operation site)
+    put_u8(@mutable behavior_writer, @mutable buffers.encoded[..], 0u8);
+    put_id(@mutable behavior_writer, @mutable buffers.encoded[..], 1u64);
+    let site_tag_offset: u64 = behavior_writer.offset;
+    put_u8(@mutable behavior_writer, @mutable buffers.encoded[..], |invocations|::ISITE_OPERATION);
+    put_id(@mutable behavior_writer, @mutable buffers.encoded[..], 10u64);
+    put_id(@mutable behavior_writer, @mutable buffers.encoded[..], 4u64);
+    // 1: BoundaryInvocation (Cleanup site with action_ordinal)
+    put_u8(@mutable behavior_writer, @mutable buffers.encoded[..], 1u8);
+    put_id(@mutable behavior_writer, @mutable buffers.encoded[..], 1u64);
+    put_u8(@mutable behavior_writer, @mutable buffers.encoded[..], |invocations|::ISITE_CLEANUP);
+    put_id(@mutable behavior_writer, @mutable buffers.encoded[..], 12u64);
+    put_u32(@mutable behavior_writer, @mutable buffers.encoded[..], 2u32);
+    put_id(@mutable behavior_writer, @mutable buffers.encoded[..], 9u64);
+    // 2: InstructionService
+    put_u8(@mutable behavior_writer, @mutable buffers.encoded[..], 2u8);
+    put_id(@mutable behavior_writer, @mutable buffers.encoded[..], 2u64);
+    put_id(@mutable behavior_writer, @mutable buffers.encoded[..], 15u64);
+    put_id(@mutable behavior_writer, @mutable buffers.encoded[..], 20u64);
+    // 3: Crash (Abort = 1)
+    put_u8(@mutable behavior_writer, @mutable buffers.encoded[..], 3u8);
+    put_id(@mutable behavior_writer, @mutable buffers.encoded[..], 2u64);
+    let crash_cause_offset: u64 = behavior_writer.offset;
+    put_u8(@mutable behavior_writer, @mutable buffers.encoded[..], 1u8);
+    // 4: NominalCleanup
+    let op_tag_offset: u64 = behavior_writer.offset;
+    put_u8(@mutable behavior_writer, @mutable buffers.encoded[..], 4u8);
+    put_id(@mutable behavior_writer, @mutable buffers.encoded[..], 2u64);
+    put_id(@mutable behavior_writer, @mutable buffers.encoded[..], 6u64);
+
+    // Second machine row: machine_id = 8, 1 Crash(Trap = 0)
+    put_id(@mutable behavior_writer, @mutable buffers.encoded[..], 8u64);
+    put_u32(@mutable behavior_writer, @mutable buffers.encoded[..], 1u32);
+    put_u8(@mutable behavior_writer, @mutable buffers.encoded[..], 3u8);
+    put_id(@mutable behavior_writer, @mutable buffers.encoded[..], 1u64);
+    put_u8(@mutable behavior_writer, @mutable buffers.encoded[..], 0u8);
+    let behavior_length: u64 = behavior_writer.offset;
+    require_true(behavior_length >= 1u64 && behavior_length <= buffers.encoded.length && first_machine_offset < buffers.encoded.length && site_tag_offset < buffers.encoded.length
+        && crash_cause_offset < buffers.encoded.length && op_tag_offset < buffers.encoded.length);
+
+    let beh_ok: |catalog|::CatalogResult = |catalog|::decode_unoptimized_behavior_catalog(
+        @buffers.encoded[0..behavior_length],
+        0u64,
+        @mutable buffers.unoptimized_behavior[..]
+    );
+    require_true(beh_ok.status == |codec|::CODEC_OK && beh_ok.count == 2u64 && beh_ok.next == behavior_length);
+    require_true(buffers.unoptimized_behavior[0].machine_id == 3u64 && buffers.unoptimized_behavior[0].operation_count == 5u64);
+    require_true(buffers.unoptimized_behavior[1].machine_id == 8u64 && buffers.unoptimized_behavior[1].operation_count == 1u64);
+
+    // Negative behavior checks: out-of-order machine IDs, invalid crash cause, invalid op tag, invalid invocation site.
+    buffers.encoded[first_machine_offset] = 8u8;
+    require_true(|catalog|::decode_unoptimized_behavior_catalog(@buffers.encoded[0..behavior_length], 0u64, @mutable buffers.unoptimized_behavior[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    buffers.encoded[first_machine_offset] = 3u8;
+
+    buffers.encoded[crash_cause_offset] = 2u8;
+    require_true(|catalog|::decode_unoptimized_behavior_catalog(@buffers.encoded[0..behavior_length], 0u64, @mutable buffers.unoptimized_behavior[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    buffers.encoded[crash_cause_offset] = 1u8;
+
+    buffers.encoded[op_tag_offset] = 5u8;
+    require_true(|catalog|::decode_unoptimized_behavior_catalog(@buffers.encoded[0..behavior_length], 0u64, @mutable buffers.unoptimized_behavior[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    buffers.encoded[op_tag_offset] = 4u8;
+
+    buffers.encoded[site_tag_offset] = 4u8;
+    require_true(|catalog|::decode_unoptimized_behavior_catalog(@buffers.encoded[0..behavior_length], 0u64, @mutable buffers.unoptimized_behavior[..]).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+}
+
+// ============================================================================
+// Test 5: External providers positive and negative
+// ============================================================================
+
+public machine test_external_providers_positive_and_negative(
+    buffers: @mutable ProviderAndSchemaCatalogTestBuffers
+)
+    satisfies ProviderAndSchemaCatalogTests::run
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 2u32);
+
+    // Row 0: full optional payloads including NumericIntrinsic and specialized MachineDeclaration.
+    let first_req_offset: u64 = writer.offset;
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 1u32); // requirement
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 2u32); // requirement_identity
+    put_optional_package(@mutable writer, @mutable buffers.encoded[..], true, 19u8);
+    put_bool(@mutable writer, @mutable buffers.encoded[..], true); // requirement_schema
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 3u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 4u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 5u32);
+    put_bool(@mutable writer, @mutable buffers.encoded[..], true); // numeric_intrinsic
+    let numeric_domain_offset: u64 = write_sample_numeric_intrinsic(@mutable writer, @mutable buffers.encoded[..]);
+    put_bool(@mutable writer, @mutable buffers.encoded[..], false); // sealed_intrinsic
+    put_bool(@mutable writer, @mutable buffers.encoded[..], true); // target
+    put_string(@mutable writer, @mutable buffers.encoded[..], "linux_x86_64");
+    let decl_offsets: MachineDeclOffsets = write_sample_machine_declaration(@mutable writer, @mutable buffers.encoded[..], 10u32, true);
+    put_optional_package(@mutable writer, @mutable buffers.encoded[..], true, 29u8);
+    put_bool(@mutable writer, @mutable buffers.encoded[..], true); // provider owner
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 40u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 41u32);
+    put_optional_package(@mutable writer, @mutable buffers.encoded[..], false, 0u8);
+    put_u8(@mutable writer, @mutable buffers.encoded[..], |external_wire|::TAG_BINDING_COMPILER_INTRINSIC);
+
+    // Row 1: sealed intrinsic + TableFunction binding.
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 2u32); // requirement
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 4u32); // requirement_identity
+    put_optional_package(@mutable writer, @mutable buffers.encoded[..], false, 0u8);
+    put_bool(@mutable writer, @mutable buffers.encoded[..], false); // requirement_schema
+    put_bool(@mutable writer, @mutable buffers.encoded[..], false); // numeric_intrinsic
+    put_bool(@mutable writer, @mutable buffers.encoded[..], true); // sealed_intrinsic
+    put_u8(@mutable writer, @mutable buffers.encoded[..], |schema_wire|::TAG_SEALED_HOSTED);
+    let sealed_op_offset: u64 = writer.offset;
+    put_u8(@mutable writer, @mutable buffers.encoded[..], |schema_wire|::TAG_HOSTED_PROCESS_EXIT);
+    put_bool(@mutable writer, @mutable buffers.encoded[..], false); // target
+    _ = write_sample_machine_declaration(@mutable writer, @mutable buffers.encoded[..], 50u32, false);
+    put_optional_package(@mutable writer, @mutable buffers.encoded[..], false, 0u8);
+    put_bool(@mutable writer, @mutable buffers.encoded[..], false); // provider owner
+    let binding_tag_offset: u64 = writer.offset;
+    put_u8(@mutable writer, @mutable buffers.encoded[..], |external_wire|::TAG_BINDING_TABLE_FUNCTION);
+    put_string(@mutable writer, @mutable buffers.encoded[..], "write");
+    let total_length: u64 = writer.offset;
+    require_true(total_length >= 1u64 && total_length <= buffers.encoded.length && first_req_offset < buffers.encoded.length && numeric_domain_offset < buffers.encoded.length
+        && decl_offsets.contract_offset <= buffers.encoded.length && 32u64 <= buffers.encoded.length - decl_offsets.contract_offset && decl_offsets.extensions_offset < buffers.encoded.length
+        && decl_offsets.crypto_round_offset < buffers.encoded.length && sealed_op_offset < buffers.encoded.length && binding_tag_offset < buffers.encoded.length);
+
+    let decoded: |catalog|::CatalogResult = |catalog|::decode_external_provider_catalog(
+        @buffers.encoded[0..total_length],
+        0u64,
+        @mutable buffers.external_providers[..]
+    );
+    require_true(decoded.status == |codec|::CODEC_OK && decoded.count == 2u64 && decoded.next == total_length);
+    require_true(buffers.external_providers[0].has_numeric_intrinsic && buffers.external_providers[0].realization_parameter_count == 2u64);
+    require_true(buffers.external_providers[1].has_sealed_intrinsic && buffers.external_providers[1].binding_tag == |external_wire|::TAG_BINDING_TABLE_FUNCTION);
+
+    // Retired hosted ConsoleReadByte tag (3) rejected on decode.
+    buffers.encoded[sealed_op_offset] = |schema_wire|::TAG_HOSTED_RETIRED_CONSOLE_READ_BYTE;
+    require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length], 0u64, @mutable buffers.external_providers[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    buffers.encoded[sealed_op_offset] = |schema_wire|::TAG_HOSTED_PROCESS_EXIT;
+
+    // Wrapping conversion domain (1) rejected on NumericIntrinsic.
+    buffers.encoded[numeric_domain_offset] = 1u8;
+    require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length], 0u64, @mutable buffers.external_providers[..]).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    buffers.encoded[numeric_domain_offset] = 0u8;
+
+    // Invalid MachineDeclaration extensions bitmask (4) and crypto round tag (8).
+    buffers.encoded[decl_offsets.extensions_offset] = 4u8;
+    require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length], 0u64, @mutable buffers.external_providers[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    buffers.encoded[decl_offsets.extensions_offset] = 3u8;
+
+    buffers.encoded[decl_offsets.crypto_round_offset] = 8u8;
+    require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length], 0u64, @mutable buffers.external_providers[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    buffers.encoded[decl_offsets.crypto_round_offset] = 5u8;
+
+    // All-zero realization contract commitment rejected as malformed structural data.
+    fill_range_byte(@mutable buffers.encoded[..], decl_offsets.contract_offset, 0u8, 32u64);
+    require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length], 0u64, @mutable buffers.external_providers[..]).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    fill_range_byte(@mutable buffers.encoded[..], decl_offsets.contract_offset, 170u8, 32u64);
+
+    // Retired binding tag (1) rejected.
+    buffers.encoded[binding_tag_offset] = 1u8;
+    require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length], 0u64, @mutable buffers.external_providers[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    buffers.encoded[binding_tag_offset] = |external_wire|::TAG_BINDING_TABLE_FUNCTION;
+
+    // Reversed requirement order (`3` then `2`) rejected.
+    buffers.encoded[first_req_offset] = 3u8;
+    require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length], 0u64, @mutable buffers.external_providers[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    buffers.encoded[first_req_offset] = 1u8;
+
+    // Small output buffer and truncation.
+    require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length], 0u64, @mutable buffers.external_providers[0..1]).status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
+    require_true(|catalog|::decode_external_provider_catalog(@buffers.encoded[0..total_length - 1u64], 0u64, @mutable buffers.external_providers[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+}
+
+// ============================================================================
+// Test 6: Provider candidates & provider instance requirements
+// ============================================================================
+
+public machine test_provider_candidates_and_instance_requirements(
+    buffers: @mutable ProviderAndSchemaCatalogTestBuffers
+)
+    satisfies ProviderAndSchemaCatalogTests::run
+    crashes? Trap
+{
+    // Provider candidates: 2 rows with equal boundary/identities and increasing candidate IDs.
+    mutable candidate_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable candidate_writer, @mutable buffers.encoded[..], 2u32);
+    let first_boundary_offset: u64 = candidate_writer.offset;
+    let multiplicity_offset: u64 = write_sample_provider_candidate_row(@mutable candidate_writer, @mutable buffers.encoded[..], 1u64, 10u64);
+    _ = write_sample_provider_candidate_row(@mutable candidate_writer, @mutable buffers.encoded[..], 1u64, 11u64);
+    let candidate_length: u64 = candidate_writer.offset;
+    require_true(candidate_length >= 1u64 && candidate_length <= buffers.encoded.length && first_boundary_offset < buffers.encoded.length && multiplicity_offset < buffers.encoded.length);
+
+    let cand_ok: |catalog|::CatalogResult = |catalog|::decode_provider_candidate_catalog(
+        @buffers.encoded[0..candidate_length],
+        0u64,
+        @mutable buffers.provider_candidates[..]
+    );
+    require_true(cand_ok.status == |codec|::CODEC_OK && cand_ok.count == 2u64 && cand_ok.next == candidate_length);
+    require_true(buffers.provider_candidates[0].boundary == 1u64 && buffers.provider_candidates[0].candidate == 10u64);
+    require_true(buffers.provider_candidates[0].signature_parameter_count == 1u64 && buffers.provider_candidates[0].realized_service_ceiling_count == 2u64);
+    require_true(buffers.provider_candidates[1].candidate == 11u64);
+
+    // Decreasing boundary ID fails with CODEC_ERR_NON_CANONICAL_ORDER.
+    buffers.encoded[first_boundary_offset] = 2u8;
+    require_true(|catalog|::decode_provider_candidate_catalog(@buffers.encoded[0..candidate_length], 0u64, @mutable buffers.provider_candidates[..]).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    // Zero boundary ID fails with CODEC_ERR_ZERO_IDENTITY.
+    buffers.encoded[first_boundary_offset] = 0u8;
+    require_true(|catalog|::decode_provider_candidate_catalog(@buffers.encoded[0..candidate_length], 0u64, @mutable buffers.provider_candidates[..]).status == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    buffers.encoded[first_boundary_offset] = 1u8;
+
+    // Invalid multiplicity tag in row 0.
+    buffers.encoded[multiplicity_offset] = 0u8;
+    require_true(|catalog|::decode_provider_candidate_catalog(@buffers.encoded[0..candidate_length], 0u64, @mutable buffers.provider_candidates[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
+    buffers.encoded[multiplicity_offset] = |tags|::MULTIPLICITY_AFFINE;
+
+    // Small output buffer and truncation.
+    require_true(|catalog|::decode_provider_candidate_catalog(@buffers.encoded[0..candidate_length], 0u64, @mutable buffers.provider_candidates[0..1]).status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
+    require_true(|catalog|::decode_provider_candidate_catalog(@buffers.encoded[0..candidate_length - 1u64], 0u64, @mutable buffers.provider_candidates[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+
+    // Provider instance requirements: 2 outer rows (None < Some on package) and 2 inner instances ordered by region list.
+    mutable requirements_writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 2u32);
+
+    // Row 0: template=5, package=None, selecting=Some(10), source=20
+    let first_template_offset: u64 = requirements_writer.offset;
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 5u32);
+    put_optional_package(@mutable requirements_writer, @mutable buffers.encoded[..], false, 0u8);
+    let first_selecting_flag_offset: u64 = requirements_writer.offset;
+    put_bool(@mutable requirements_writer, @mutable buffers.encoded[..], true);
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 10u32);
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 20u32);
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 2u32); // required_instances
+    // Instance 0: regions = [1]
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 1u32);
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 2u32);
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 3u32);
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 4u32);
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 1u32);
+    let first_region_offset: u64 = requirements_writer.offset;
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 1u32);
+    // Instance 1: regions = [1, 2] (strictly greater than [1])
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 1u32);
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 2u32);
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 3u32);
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 4u32);
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 2u32);
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 1u32);
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 2u32);
+
+    // Row 1: template=5, package=Some([0x07; 32]), selecting=None, source=1, 0 instances
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 5u32);
+    put_optional_package(@mutable requirements_writer, @mutable buffers.encoded[..], true, 7u8);
+    put_bool(@mutable requirements_writer, @mutable buffers.encoded[..], false);
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 1u32);
+    put_u32(@mutable requirements_writer, @mutable buffers.encoded[..], 0u32);
+    let requirements_length: u64 = requirements_writer.offset;
+    require_true(requirements_length >= 1u64 && requirements_length <= buffers.encoded.length && first_template_offset < buffers.encoded.length
+        && first_selecting_flag_offset < buffers.encoded.length && first_region_offset < buffers.encoded.length);
+
+    let req_ok: |catalog|::CatalogResult = |catalog|::decode_provider_instance_requirements_catalog(
+        @buffers.encoded[0..requirements_length],
+        0u64,
+        @mutable buffers.provider_instance_requirements[..]
+    );
+    require_true(req_ok.status == |codec|::CODEC_OK && req_ok.count == 2u64 && req_ok.next == requirements_length);
+    require_true(buffers.provider_instance_requirements[0].required_instance_count == 2u64);
+    require_true(buffers.provider_instance_requirements[1].has_package && !buffers.provider_instance_requirements[1].has_selecting_declaration);
+
+    // Out-of-order inner required_instances ([2] > [1, 2]).
+    buffers.encoded[first_region_offset] = 2u8;
+    require_true(|catalog|::decode_provider_instance_requirements_catalog(
+        @buffers.encoded[0..requirements_length],
+        0u64,
+        @mutable buffers.provider_instance_requirements[..]
+    ).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    buffers.encoded[first_region_offset] = 1u8;
+
+    // Out-of-order outer template (`6` then `5`).
+    buffers.encoded[first_template_offset] = 6u8;
+    require_true(|catalog|::decode_provider_instance_requirements_catalog(
+        @buffers.encoded[0..requirements_length],
+        0u64,
+        @mutable buffers.provider_instance_requirements[..]
+    ).status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    buffers.encoded[first_template_offset] = 5u8;
+
+    // Invalid boolean on selecting_declaration.
+    buffers.encoded[first_selecting_flag_offset] = 2u8;
+    require_true(|catalog|::decode_provider_instance_requirements_catalog(
+        @buffers.encoded[0..requirements_length],
+        0u64,
+        @mutable buffers.provider_instance_requirements[..]
+    ).status == |codec|::CODEC_ERR_INVALID_BOOLEAN);
+}
+
+// ============================================================================
+// Test 7: Combined sequential reader across all 9 sections
+// ============================================================================
+
+public machine test_combined_provider_and_schema_catalogs_sequence(
+    buffers: @mutable ProviderAndSchemaCatalogTestBuffers
+)
+    satisfies ProviderAndSchemaCatalogTests::run
+    crashes? Trap
+{
+    // All 9 sections empty (9 * 4 = 36 zero bytes) with zero-length slices.
+    mutable empty_bytes: [u8; 36];
+    let empty_combined: |catalog|::ProviderAndSchemaCatalogResult = |catalog|::decode_provider_and_schema_catalogs(
+        @empty_bytes[..],
+        0u64,
+        @mutable buffers.service_schemas[0..0],
+        @mutable buffers.identity_scratch[0..0],
+        @mutable buffers.program_entry_contracts[0..0],
+        @mutable buffers.provider_selections[0..0],
+        @mutable buffers.provider_exports[0..0],
+        @mutable buffers.opaque_representations[0..0],
+        @mutable buffers.unoptimized_behavior[0..0],
+        @mutable buffers.external_providers[0..0],
+        @mutable buffers.provider_candidates[0..0],
+        @mutable buffers.provider_instance_requirements[0..0]
+    );
+    require_true(empty_combined.status == |codec|::CODEC_OK && empty_combined.next == 36u64);
+    require_true(empty_combined.counts.service_schema_count == 0u64 && empty_combined.counts.provider_instance_requirements_count == 0u64);
+
+    // Non-empty sequence starting at offset 2 with 1 row in each of the 9 sections.
+    let rust_entry_fixture: [u8; 68] = "\x01\0\0\0\x0C\0\0\0linux_x86_64\x01\0\0\0\0\0\0\0\x1F\x02\0\0\x8A\x01\0\0\x43\x06\x3F\x34\xCE\x8C\x87\xCA\x08\x6A\x4F\xE9\xE8\x2E\x3B\xE3\x2E\x99\x06\xF8\xC0\x22\xA7\xC4\x75\xCA\x7F\x54\x8E\xCB\xD6\xAD";
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    put_u8(@mutable writer, @mutable buffers.encoded[..], 170u8);
+    put_u8(@mutable writer, @mutable buffers.encoded[..], 187u8);
+
+    // 1. service_schemas (1 row)
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 1u32);
+    write_sample_service_schema_row(@mutable writer, @mutable buffers.encoded[..]);
+
+    // 2. program_entry_contracts (1 row from Rust fixture)
+    put_raw_bytes(@mutable writer, @mutable buffers.encoded[..], @rust_entry_fixture[..]);
+
+    // 3. provider_selections (1 row)
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 1u32);
+    put_string(@mutable writer, @mutable buffers.encoded[..], "linux_x86_64");
+    put_u8(@mutable writer, @mutable buffers.encoded[..], |schema_wire|::TAG_COMPOSITION_FUSED);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 543u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 394u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 100u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 101u32);
+    put_bool(@mutable writer, @mutable buffers.encoded[..], false);
+    put_optional_package(@mutable writer, @mutable buffers.encoded[..], false, 0u8);
+    put_u8(@mutable writer, @mutable buffers.encoded[..], 5u8); // ToolchainContract
+
+    // 4. provider_exports (1 row with 1 member)
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 1u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 543u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 394u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 100u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 101u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 1u32);
+    put_id(@mutable writer, @mutable buffers.encoded[..], 1u64);
+    put_id(@mutable writer, @mutable buffers.encoded[..], 2u64);
+
+    // 5. opaque_representations (1 row)
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 1u32);
+    _ = write_sample_opaque_row(@mutable writer, @mutable buffers.encoded[..], 7u64, 8u64, 1u8);
+
+    // 6. unoptimized_behavior (1 row with 1 Crash op)
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 1u32);
+    put_id(@mutable writer, @mutable buffers.encoded[..], 2u64);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 1u32);
+    put_u8(@mutable writer, @mutable buffers.encoded[..], 3u8);
+    put_id(@mutable writer, @mutable buffers.encoded[..], 1u64);
+    put_u8(@mutable writer, @mutable buffers.encoded[..], 0u8);
+
+    // 7. external_providers (1 row)
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 1u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 10u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 11u32);
+    put_optional_package(@mutable writer, @mutable buffers.encoded[..], false, 0u8);
+    put_bool(@mutable writer, @mutable buffers.encoded[..], false);
+    put_bool(@mutable writer, @mutable buffers.encoded[..], false);
+    put_bool(@mutable writer, @mutable buffers.encoded[..], false);
+    put_bool(@mutable writer, @mutable buffers.encoded[..], false);
+    _ = write_sample_machine_declaration(@mutable writer, @mutable buffers.encoded[..], 10u32, false);
+    put_optional_package(@mutable writer, @mutable buffers.encoded[..], false, 0u8);
+    put_bool(@mutable writer, @mutable buffers.encoded[..], false);
+    put_u8(@mutable writer, @mutable buffers.encoded[..], |external_wire|::TAG_BINDING_SYSCALL);
+    put_u64(@mutable writer, @mutable buffers.encoded[..], 60u64);
+
+    // 8. provider_candidates (1 row)
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 1u32);
+    _ = write_sample_provider_candidate_row(@mutable writer, @mutable buffers.encoded[..], 1u64, 2u64);
+
+    // 9. provider_instance_requirements (1 row with 1 required instance)
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 1u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 9u32);
+    put_optional_package(@mutable writer, @mutable buffers.encoded[..], false, 0u8);
+    put_bool(@mutable writer, @mutable buffers.encoded[..], false);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 10u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 1u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 1u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 2u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 3u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 4u32);
+    put_u32(@mutable writer, @mutable buffers.encoded[..], 0u32);
+
+    let total_length: u64 = writer.offset;
+    require_true(total_length >= 3u64 && total_length <= buffers.encoded.length);
+
+    let combined: |catalog|::ProviderAndSchemaCatalogResult = |catalog|::decode_provider_and_schema_catalogs(
+        @buffers.encoded[0..total_length],
+        2u64,
+        @mutable buffers.service_schemas[..],
+        @mutable buffers.identity_scratch[..],
+        @mutable buffers.program_entry_contracts[..],
+        @mutable buffers.provider_selections[..],
+        @mutable buffers.provider_exports[..],
+        @mutable buffers.opaque_representations[..],
+        @mutable buffers.unoptimized_behavior[..],
+        @mutable buffers.external_providers[..],
+        @mutable buffers.provider_candidates[..],
+        @mutable buffers.provider_instance_requirements[..]
+    );
+    require_true(combined.status == |codec|::CODEC_OK && combined.next == total_length);
+    require_true(combined.counts.service_schema_count == 1u64 && combined.counts.program_entry_contract_count == 1u64);
+    require_true(combined.counts.provider_selection_count == 1u64 && combined.counts.provider_export_count == 1u64);
+    require_true(combined.counts.opaque_representation_count == 1u64 && combined.counts.unoptimized_behavior_count == 1u64);
+    require_true(combined.counts.external_provider_count == 1u64 && combined.counts.provider_candidate_count == 1u64);
+    require_true(combined.counts.provider_instance_requirements_count == 1u64);
+    require_true(buffers.program_entry_contracts[0].schema_declaration == 543u32 && buffers.program_entry_contracts[0].schema_application == 394u32);
+
+    // Truncating the final byte rolls back offset to 2 and zeroes all 9 counts.
+    let truncated_combined: |catalog|::ProviderAndSchemaCatalogResult = |catalog|::decode_provider_and_schema_catalogs(
+        @buffers.encoded[0..total_length - 1u64],
+        2u64,
+        @mutable buffers.service_schemas[..],
+        @mutable buffers.identity_scratch[..],
+        @mutable buffers.program_entry_contracts[..],
+        @mutable buffers.provider_selections[..],
+        @mutable buffers.provider_exports[..],
+        @mutable buffers.opaque_representations[..],
+        @mutable buffers.unoptimized_behavior[..],
+        @mutable buffers.external_providers[..],
+        @mutable buffers.provider_candidates[..],
+        @mutable buffers.provider_instance_requirements[..]
+    );
+    require_true(truncated_combined.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated_combined.next == 2u64);
+    require_true(truncated_combined.counts.service_schema_count == 0u64 && truncated_combined.counts.provider_candidate_count == 0u64);
+
+    // Small output buffer in section 4 rolls back offset to 2 and zeroes all 9 counts.
+    let small_export_combined: |catalog|::ProviderAndSchemaCatalogResult = |catalog|::decode_provider_and_schema_catalogs(
+        @buffers.encoded[0..total_length],
+        2u64,
+        @mutable buffers.service_schemas[..],
+        @mutable buffers.identity_scratch[..],
+        @mutable buffers.program_entry_contracts[..],
+        @mutable buffers.provider_selections[..],
+        @mutable buffers.provider_exports[0..0],
+        @mutable buffers.opaque_representations[..],
+        @mutable buffers.unoptimized_behavior[..],
+        @mutable buffers.external_providers[..],
+        @mutable buffers.provider_candidates[..],
+        @mutable buffers.provider_instance_requirements[..]
+    );
+    require_true(small_export_combined.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_export_combined.next == 2u64);
+    require_true(small_export_combined.counts.service_schema_count == 0u64 && small_export_combined.counts.provider_export_count == 0u64);
+}
