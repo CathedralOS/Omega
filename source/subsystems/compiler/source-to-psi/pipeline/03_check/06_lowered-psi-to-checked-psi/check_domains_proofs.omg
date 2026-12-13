@@ -3848,6 +3848,11 @@ machine proves_live_integer_order(
         transition {
             hi.ok && lo.ok && (|cint|::sm_lt(hi.val, lo.val) || (inclusive && |cint|::sm_eq(hi.val, lo.val))) -> true,
             inclusive && same_entry_slice_length(ir, cs, cmp.arg0, cmp.arg1, before) -> true,
+            cmp.arg0 == 0 || cmp.arg0 >= |psi|::MAX_VALS || cmp.arg1 == 0 || cmp.arg1 >= |psi|::MAX_VALS -> false,
+            !|cpoly|::exact_unsigned_carrier(ir.vals[cmp.arg0].type_id) || ir.vals[cmp.arg0].type_id != ir.vals[cmp.arg1].type_id -> false,
+            // Relational facts can survive a join even when a value no
+            // longer has a single polynomial definition.
+            prove_val_lt(cs, ir, cmp.arg0, cmp.arg1) -> true,
             _ -> {
                 let order: u8 = polynomial_order(prog, ir, cs, cmp.arg1, cmp.arg0, before);
                 order == |arena|::EDGE_STRICT || (inclusive && order == |arena|::EDGE_PRESERVE)
