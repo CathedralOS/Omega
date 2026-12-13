@@ -2,6 +2,7 @@
 // catalogs. The scalar reader requires an obligation-free graph and empty
 // structural catalogs before it can locate machine bodies.
 use {wire}/cursor.omg;
+use semantic_prefix.omg as prefix;
 use scalar_machine_body.omg as body;
 use {psi_declaration_encoding}/wire.omg as record;
 use {psi_declaration_encoding}/error.omg;
@@ -23,7 +24,7 @@ public data ScalarDeclarationResult {
 public machine read(
     bytes: @[u8],
     first_table: u64,
-    identities: u64,
+    identities: @[|prefix|::IdentitySlot],
     machine: u64,
     parameters: @mutable [u32]
 ) -> ScalarDeclarationResult {
@@ -175,7 +176,7 @@ public machine callable_header(
     pos: @mutable |cursor|::Cursor,
     index: u32,
     callable: u32,
-    name_start: u64
+    expected: |prefix|::IdentitySlot
 ) -> CallableHeader {
     transition {
         // The proof declaration and its checked callable must agree.
@@ -193,7 +194,7 @@ public machine callable_header(
                 // Product eligible, carries checked body, no type parameters.
                 !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> CallableHeader::OtherShape,
                 !byte_is(bytes, pos, 1) -> CallableHeader::OtherShape,
-                _ -> evaluation(bytes, pos, name_start, package)
+                _ -> evaluation(bytes, pos, expected, package)
             }
         }
     }
@@ -219,16 +220,14 @@ machine matching_custody(
 machine evaluation(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
-    name_start: u64,
+    expected: |prefix|::IdentitySlot,
     package: |cursor|::TakeRangeResult
 ) -> CallableHeader {
     mutable rr: |record|::WireReader = |record|::WireReader { offset: pos.offset };
     let name: |record|::ReadSpanResult = |record|::read_string_span(@mutable rr, bytes);
     pos.offset = rr.offset;
-    mutable identity: |record|::WireReader = |record|::WireReader { offset: name_start };
-    let expected: |record|::ReadSpanResult = |record|::read_string_span(@mutable identity, bytes);
     transition {
-        name.status != |error|::CODEC_OK || expected.status != |error|::CODEC_OK || name.len == 0 || expected.len != name.len || !same(bytes, expected.start, name.start, name.len) ->
+        name.status != |error|::CODEC_OK || name.len == 0 || expected.start > expected.end || expected.end > bytes.length || expected.end - expected.start != name.len || !same(bytes, expected.start, name.start, name.len) ->
             CallableHeader::OtherShape,
         !matching_custody(bytes, pos, package) -> CallableHeader::OtherShape,
         // No services, suspension or blocking. Local termination is required.
@@ -313,12 +312,10 @@ public machine fixed_unsigned_widths_at(
 // Resolve saved declaration identities without conflating a boolean with a one-bit integer.
 public machine scalar_types(
     bytes: @[u8],
-    identity_start: u64,
-    count: u64,
+    identities: @[|prefix|::IdentitySlot],
     out: @mutable [|body|::ScalarType]
 ) -> bool {
-    mutable rr: |record|::WireReader = |record|::WireReader { offset: identity_start };
-    count <= out.length && resolved_types(bytes, @mutable rr, count, out, 0)
+    identities.length <= out.length && resolved_types(bytes, identities, out, 0)
 }
 
 machine scalar_identity(
@@ -356,25 +353,23 @@ machine read_scalar_identity(
 
 machine resolved_types(
     bytes: @[u8],
-    rr: @mutable |record|::WireReader,
-    count: u64,
+    identities: @[|prefix|::IdentitySlot],
     out: @mutable [|body|::ScalarType],
-    identity_index: u64
+    index: u64
 ) -> bool
-    requires identity_index <= count
-    terminates by count - identity_index
+    requires index <= identities.length && identities.length <= out.length
+    terminates by identities.length - index
 {
-    transition {
-        identity_index == count -> true,
-        identity_index >= out.length -> false,
-        _ -> {
-            let row: ReadScalarIdentity = read_scalar_identity(bytes, rr);
-            transition row.ok {
-                true -> {
-                    out[identity_index] = row.scalar_type;
-                    resolved_types(bytes, rr, count, out, identity_index + 1)
-                },
-                _ -> false
+    match index == identities.length {
+        true -> true,
+        false -> {
+            let span: |prefix|::IdentitySlot = identities[index];
+            transition {
+                span.start > span.end || span.end > bytes.length -> false,
+                _ -> {
+                    out[index] = scalar_identity(@bytes[span.start..span.end]);
+                    resolved_types(bytes, identities, out, index + 1)
+                }
             }
         }
     }
@@ -478,54 +473,29 @@ public data ScalarGraph {
     sites: [|body|::DirectCallSite; 1024];
 }
 
-// Build one index of interned text positions. Each evaluation header can then
-// resolve its declared callable without rescanning names belonging to other machines.
-machine name_positions(
-    bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
-    count: u64,
-    offsets: @mutable [u64],
-    identity_index: u64
-) -> bool
-    requires identity_index <= count
-    terminates by count - identity_index
-{
-    transition {
-        identity_index == count -> true,
-        identity_index >= offsets.length -> false,
-        _ -> {
-            offsets[identity_index] = pos.offset;
-            let len: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
-            transition len.ok && |cursor|::cursor_take(bytes, pos, len.value as u64).ok {
-                true -> name_positions(bytes, pos, count, offsets, identity_index + 1),
-                _ -> false
-            }
-        }
-    }
-}
-
+// The prefix reader has already checked UTF-8, uniqueness and the end of
+// the identity table. Pass only the live spans, in their original ID order.
 public machine read_graph(
     bytes: @[u8],
     first_table: u64,
-    identities: u64,
+    identities: @[|prefix|::IdentitySlot],
     entry: u64,
     parameters: @mutable [u32],
     graph: @mutable ScalarGraph
 ) -> bool {
-    entry != 0 && decode_graph(bytes, 26, first_table, identities, parameters, graph) && machine_index(graph, entry) != graph.count
+    entry != 0 && decode_graph(bytes, first_table, identities, parameters, graph) && machine_index(graph, entry) != graph.count
 }
 
 public machine decode_graph(
     bytes: @[u8],
-    identity_start: u64,
     first_table: u64,
-    identities: u64,
+    identities: @[|prefix|::IdentitySlot],
     parameters: @mutable [u32],
     graph: @mutable ScalarGraph
 ) -> bool {
     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: first_table };
     transition {
-        !decode_declaration_graph(bytes, identity_start, @mutable p, identities, parameters, graph) -> false,
+        !decode_declaration_graph(bytes, @mutable p, identities, parameters, graph) -> false,
         graph.has_entry_requirements || graph.obligation_owner_count != 0 || graph.count > 128 -> false,
         _ -> {
             let count: u32 = graph.count as u32;
@@ -553,30 +523,25 @@ public machine decode_graph(
 // of obligations, but does not establish that any obligation was discharged.
 public machine decode_declaration_graph(
     bytes: @[u8],
-    identity_start: u64,
     p: @mutable |cursor|::Cursor,
-    identities: u64,
+    identities: @[|prefix|::IdentitySlot],
     parameters: @mutable [u32],
     graph: @mutable ScalarGraph
 ) -> bool {
-    let first_table: u64 = p.offset;
-    mutable strings: |cursor|::Cursor = |cursor|::Cursor { offset: identity_start };
-    mutable offsets: [u64; 4096];
     mutable declared: [bool; 4096];
     graph.call_count = 0;
     graph.body_start = 0;
     graph.has_entry_requirements = false;
     graph.obligation_owner_count = 0;
     transition {
-        identity_start > first_table || identities > offsets.length || first_table > bytes.length || !prelude(bytes, p) -> false,
+        identities.length > declared.length || p.offset > bytes.length || !prelude(bytes, p) -> false,
         _ -> {
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
             graph.count = count.value as u64;
             transition {
                 !count.ok || graph.count > graph.rows.length -> false,
-                !name_positions(bytes, @mutable strings, identities, @mutable offsets[..], 0) || strings.offset != first_table -> false,
-                !declarations(bytes, p, identities, parameters, graph, @mutable declared[..], 0) || !count_is(bytes, p, count.value) -> false,
-                !headers(bytes, p, graph, @offsets[..], 0) || !count_is(bytes, p, count.value) -> false,
+                !declarations(bytes, p, identities.length, parameters, graph, @mutable declared[..], 0) || !count_is(bytes, p, count.value) -> false,
+                !headers(bytes, p, graph, identities, 0) || !count_is(bytes, p, count.value) -> false,
                 !associations(bytes, p, graph, 0) || !proof_plan(bytes, p, count.value, graph) -> false,
                 _ -> (count_is(bytes, p, count.value) && summaries(bytes, p, graph, 0) && empty_lists(bytes, p, 2))
             }
@@ -619,7 +584,7 @@ machine headers(
     bytes: @[u8],
     p: @mutable |cursor|::Cursor,
     graph: @mutable ScalarGraph,
-    offsets: @[u64],
+    names: @[|prefix|::IdentitySlot],
     row_index: u64
 ) -> bool
     requires row_index <= graph.count
@@ -631,13 +596,13 @@ machine headers(
         _ -> {
             let c: u32 = graph.rows[row_index].callable;
             transition {
-                (c as u64) >= offsets.length -> false,
+                (c as u64) >= names.length -> false,
                 _ ->
-                    match callable_header(bytes, p, (row_index + 1) as u32, c, offsets[c as u64]) {
+                    match callable_header(bytes, p, (row_index + 1) as u32, c, names[c as u64]) {
                         CallableHeader::Checked { entry_requires } -> {
                             graph.rows[row_index].entry_requires = entry_requires;
                             graph.has_entry_requirements = graph.has_entry_requirements || entry_requires;
-                            headers(bytes, p, graph, offsets, row_index + 1)
+                            headers(bytes, p, graph, names, row_index + 1)
                         },
                         _ -> false
                     }

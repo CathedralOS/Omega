@@ -55,11 +55,12 @@ public machine read_with_arguments(
             let len: u64 = layout.sections.semantic_len;
             transition {
                 start > bytes.length || len > bytes.length - start -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEnvelope },
+                layout.identity_count > ids.length -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                 layout.sections.has_debug || layout.seal_count != 0 -> Inspection::UnsupportedShape,
                 _ ->
                     match layout.entry {
                         |prefix|::CallableEntry::Boundary { id } -> Inspection::UnsupportedShape,
-                        _ -> close_scalar(@bytes[start..start + len], layout, @metadata, parameters, operations, arguments)
+                        _ -> close_scalar(@bytes[start..start + len], layout, @ids[0..layout.identity_count], @metadata, parameters, operations, arguments)
                     }
             }
         },
@@ -70,6 +71,7 @@ public machine read_with_arguments(
 machine close_scalar(
     bytes: @[u8],
     layout: |records|::RecordLayout,
+    identities: @[|prefix|::IdentitySlot],
     metadata: @|publication|::PublishedEntryMetadata,
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
@@ -83,11 +85,10 @@ machine close_scalar(
     mutable known: [u64; 128];
     transition {
         bytes.length == 0 -> Inspection::UnsupportedShape,
-        !within_work(layout.work, bytes.length, parameters.length, operations.length) || layout.identity_count > scalar_types.length ->
+        !within_work(layout.work, bytes.length, parameters.length, operations.length) || identities.length > scalar_types.length ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-        !|scope|::scalar_types(bytes, layout.identity_start, layout.identity_count, @mutable scalar_types[..]) -> Inspection::UnsupportedShape,
-        !|scope|::decode_graph(bytes, layout.identity_start, layout.next_semantic_table, layout.identity_count, @mutable types[..], @mutable graph) ->
-            Inspection::UnsupportedShape,
+        !|scope|::scalar_types(bytes, identities, @mutable scalar_types[..]) -> Inspection::UnsupportedShape,
+        !|scope|::decode_graph(bytes, layout.next_semantic_table, identities, @mutable types[..], @mutable graph) -> Inspection::UnsupportedShape,
         graph.count > summary.machines.length || graph.count > known.length -> Inspection::UnsupportedShape,
         _ -> {
             summary.identity = layout.semantic_identity;
