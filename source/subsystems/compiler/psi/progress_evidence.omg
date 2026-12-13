@@ -688,10 +688,114 @@ public machine extend_assembly(
     match accepted {
         true -> {
             bind_order(@prog.deadlock, @mutable saved.order);
+            record_descriptors(ir, first, @mutable saved.descriptors);
         },
         _ -> {}
     };
     accepted
+}
+
+// A checked signature is local to the caller. Whether its possible
+// descriptors name executable bodies is a property of the entire image.
+// Accumulate both sets from the same bodies admitted to the assembly.
+machine record_descriptors(
+    ir: @|psi|::TerminalMachine,
+    first: bool,
+    catalog: @mutable |chk|::DescriptorCatalog
+) {
+    match first {
+        true -> {
+            clear(catalog, 64);
+            catalog.indirect = false;
+            catalog.invalid = false;
+        },
+        _ -> {}
+    };
+    let id: u64 = ir.decl_id;
+    let word: u64 = id >> 6;
+    match id > 0 && id < |ptab|::MAX_DECLS && word < 64 && ir.block_count > 0 {
+        true -> {
+            catalog.bodies[word] = catalog.bodies[word] | (1u64 << (id & 63));
+        },
+        _ -> {}
+    };
+    scan(ir, catalog, ir.inst_count)
+
+    machine clear(
+        catalog: @mutable |chk|::DescriptorCatalog,
+        words: u64
+    )
+        requires words <= 64
+        terminates by words
+    {
+        transition words > 0 {
+            true -> {
+                catalog.bodies[words - 1] = 0;
+                catalog.selected[words - 1] = 0;
+                clear(catalog, words - 1)
+            },
+            _ -> {}
+        }
+    }
+
+    machine scan(
+        ir: @|psi|::TerminalMachine,
+        catalog: @mutable |chk|::DescriptorCatalog,
+        remaining: u64
+    )
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> {},
+            remaining >= |psi|::MAX_INSTS -> {
+                catalog.invalid = true;
+            },
+            _ -> {
+                let op: |psi|::Inst = ir.insts[remaining];
+                let word: u64 = op.arg0 >> 6;
+                match {
+                    op.op == |psi|::OP_CALL_INDIRECT -> {
+                        catalog.indirect = true;
+                    },
+                    op.op == |psi|::OP_SELECT_MACHINE && op.arg0 > 0 && op.arg0 < |ptab|::MAX_DECLS && word < 64 -> {
+                        catalog.selected[word] = catalog.selected[word] | (1u64 << (op.arg0 & 63));
+                    },
+                    op.op == |psi|::OP_SELECT_MACHINE -> {
+                        catalog.invalid = true;
+                    },
+                    _ -> {}
+                };
+                scan(ir, catalog, remaining - 1)
+            }
+        }
+    }
+}
+
+// Like Terminal Psi synchronization admission, require a nonempty local
+// catalog for indirect dispatch, including calls in dormant bodies.
+public machine descriptors_closed(
+    catalog: @|chk|::DescriptorCatalog
+) -> bool {
+    !catalog.indirect || (!catalog.invalid && subset(catalog, 64, false))
+    machine subset(
+        catalog: @|chk|::DescriptorCatalog,
+        words: u64,
+        found: bool
+    ) -> bool
+        requires words <= 64
+        terminates by words
+    {
+        transition words > 0 {
+            true -> {
+                let selected: u64 = catalog.selected[words - 1];
+                transition (selected & (~catalog.bodies[words - 1])) == 0 {
+                    true -> subset(catalog, words - 1, found || selected != 0),
+                    _ -> false
+                }
+            },
+            _ -> found
+        }
+    }
 }
 
 // A closed progress verdict can authorize publication of a saved Psi

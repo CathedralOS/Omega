@@ -7,6 +7,7 @@ while preserving 1:1 parity with `source-rust/.../wasm/src/lower/`.
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/progress_evidence.omg as evidence;
 use representations/target_program.omg as tp;
 use pipeline/03_emit/04_bound-framed-machine-to-image/wasm/codec.omg;
 
@@ -2100,6 +2101,7 @@ machine progress_entry_matches(
     index: u32
 ) -> bool {
     transition {
+        wprog.func_count > 0 && !|evidence|::descriptors_closed(@wprog.progress.descriptors) -> false,
         wprog.progress_root == 0 -> true,
         index < wprog.import_count -> false,
         _ -> {

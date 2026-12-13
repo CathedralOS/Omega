@@ -244,6 +244,53 @@ machine target_separation()
     require_true(!|evidence|::target_rows(@prog, @body));
 }
 
+machine assembly_call_catalog()
+    satisfies ProducerTests::run
+    crashes? Trap
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable body: |psi|::TerminalMachine;
+    mutable state: |chk|::CheckState;
+    mutable saved: |chk|::AssemblyProgress;
+    start_worker(@mutable body);
+    body.decl_id = 5;
+    _ = |psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_CALL_INDIRECT, arg0: 1, arg1: 1, imm: 256,.. }, 0);
+    end_worker(@mutable body);
+    require_true(|evidence|::extend_assembly(@prog, @body, @state, true, @mutable saved));
+    require_true(!|evidence|::descriptors_closed(@saved.descriptors));
+
+    // Forward selection. One target alone cannot satisfy two distinct rows.
+    start_worker(@mutable body);
+    body.decl_id = 7;
+    _ = |psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_SELECT_MACHINE, arg0: 5,.. }, 0);
+    _ = |psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_SELECT_MACHINE, arg0: 4095,.. }, 0);
+    end_worker(@mutable body);
+    require_true(|evidence|::extend_assembly(@prog, @body, @state, false, @mutable saved));
+    require_true(!|evidence|::descriptors_closed(@saved.descriptors));
+    start_worker(@mutable body);
+    body.decl_id = 4095;
+    end_worker(@mutable body);
+    require_true(|evidence|::extend_assembly(@prog, @body, @state, false, @mutable saved));
+    require_true(|evidence|::descriptors_closed(@saved.descriptors));
+
+    // Reset must forget the previous selections, including the high bit.
+    start_worker(@mutable body);
+    body.decl_id = 5;
+    _ = |psi|::push_inst(@mutable body, |psi|::Inst { op: |psi|::OP_CALL_INDIRECT,.. }, 0);
+    end_worker(@mutable body);
+    require_true(|evidence|::extend_assembly(@prog, @body, @state, true, @mutable saved));
+    require_true(!|evidence|::descriptors_closed(@saved.descriptors));
+    body.insts[1].op = |psi|::OP_SELECT_MACHINE;
+    body.insts[1].arg0 = 5;
+    require_true(|evidence|::extend_assembly(@prog, @body, @state, false, @mutable saved));
+    require_true(|evidence|::descriptors_closed(@saved.descriptors));
+    body.insts[1].arg0 = 4096;
+    require_true(|evidence|::extend_assembly(@prog, @body, @state, false, @mutable saved));
+    require_true(!|evidence|::descriptors_closed(@saved.descriptors));
+    require_true(|evidence|::extend_assembly(@prog, @body, @state, true, @mutable saved));
+    require_true(|evidence|::descriptors_closed(@saved.descriptors));
+}
+
 machine local_call_evidence()
     satisfies ProducerTests::run
     crashes? Trap

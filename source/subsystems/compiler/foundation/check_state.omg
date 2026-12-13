@@ -20,9 +20,18 @@ public data OrderEvidence {
     handlers: u16;
 }
 
+// Per-declaration membership for the whole output, in either emission order.
+public data DescriptorCatalog {
+    bodies: [u64; 64];
+    selected: [u64; 64];
+    indirect: bool;
+    invalid: bool;
+}
+
 // The output owns the first replay independently of the checker's reusable
 // arena. Its order witness can grow as further bodies are checked.
 public data AssemblyProgress {
+    descriptors: DescriptorCatalog;
     image: |pops|::ProgressImage;
     scope: |pops|::ProgressScope;
     order: OrderEvidence;
