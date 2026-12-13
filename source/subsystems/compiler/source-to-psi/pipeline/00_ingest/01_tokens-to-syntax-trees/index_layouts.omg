@@ -3011,8 +3011,10 @@ public machine resolve_one_decl_ref(
         transition count > 0 && first > 0 && first <= prog.sat_row_count && first < |arena|::MAX_SAT_ROWS {
             true -> {
                 let row: |ptab|::SatisfiesRow = prog.sat_rows[first];
-                (row.row_kind == |arena|::SAT_ROW_SELECT && |arena|::split_file_qual_span(src, row.sel_name_start, row.sel_name_len).is_qual)
-                    || needs_import(src, prog, first + 1, count - 1)
+                transition row.row_kind == |arena|::SAT_ROW_SELECT && |arena|::split_file_qual_span(src, row.sel_name_start, row.sel_name_len).is_qual {
+                    true -> true,
+                    _ -> needs_import(src, prog, first + 1, count - 1)
+                }
             },
             _ -> false
         }
