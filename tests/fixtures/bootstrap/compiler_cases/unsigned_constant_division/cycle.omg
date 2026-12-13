@@ -1,0 +1,3 @@
+const X: u64 = 42 / Y;
+const Y: u64 = X % 42;
+machine main() -> u8 { 42 }

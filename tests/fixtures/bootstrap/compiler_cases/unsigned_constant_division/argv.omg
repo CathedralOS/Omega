@@ -1,0 +1,12 @@
+public const ARG_CAP: u64 = 512;
+public const ARG_BYTES: u64 = 16384;
+const MAX_BUILD_INPUTS: u64 = ARG_CAP / 2;
+
+public data CliArgv {
+    buf: [u8; ARG_BYTES];
+    buf_len: u64;
+    arg_start: [u16; ARG_CAP];
+    arg_len: [u16; ARG_CAP];
+    argc: u64;
+}
+machine main() -> u8 { transition MAX_BUILD_INPUTS == 256 { true -> 42, _ -> 7 } }

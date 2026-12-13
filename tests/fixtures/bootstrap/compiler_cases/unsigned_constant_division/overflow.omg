@@ -1,0 +1,2 @@
+const V: u8 = 256 / 8;
+machine main() -> u8 { 42 }

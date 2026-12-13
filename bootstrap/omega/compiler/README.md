@@ -2361,7 +2361,8 @@ single-unit and per-file multi-unit builds (`construction.active == 1`). It
 supports scalar carriers (`bool`, `u8`, `u32`, `i32` including `-2147483648`
 and `-0`, and full 64-bit `u64` literals), constant-to-constant references
 across module and package boundaries, checked arithmetic (`+`, `-`, `*` with
-overflow/underflow rejection) and boolean operators (`!`, `&&`, `||`), and
+overflow/underflow rejection), unsigned division and remainder, and
+boolean operators (`!`, `&&`, `||`). It
 uses evaluated constants in expressions, fixed-array lengths (`[Element; CAPACITY]` and
 `[Element; |alias|::CAPACITY]`), data field bounds, machine `requires` bounds, and
 `transition` guards while respecting local/parameter shadowing, visibility,
@@ -2371,6 +2372,12 @@ identities. `|sizes|::Size::VALUE` checks the visibility of both the carrier
 and the constant. A sum case and a constant cannot share a member name on
 the same carrier. Aggregate-valued initializers still report `Incomplete`.
 [Scoped constant coverage](../../../tests/fixtures/bootstrap/compiler_cases/attached_constants)
+
+[Unsigned constant division](../../../tests/fixtures/bootstrap/compiler_cases/unsigned_constant_division/cases.tsv)
+checks both operands at the declared width and rejects a zero divisor.
+The quotient and remainder use both 32-bit halves through all 64 steps,
+including when the divisor exceeds the signed range. The same evaluator
+handles array capacities and imported constants.
 
 For standalone process entry lowering (`source/application/construction/main.omg::entry_start`),
 `resolution/services.epsilon`, `resolution/providers.epsilon`, `construction/build.epsilon`,

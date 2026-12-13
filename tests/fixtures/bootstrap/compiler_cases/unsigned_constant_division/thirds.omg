@@ -1,0 +1,4 @@
+const LEFT: u64 = 18446744073709551615;
+const RIGHT: u64 = 3;
+const VALUE: u64 = LEFT / RIGHT;
+machine main() -> u8 { transition VALUE == 6148914691236517205 { true -> 42, _ -> 7 } }
