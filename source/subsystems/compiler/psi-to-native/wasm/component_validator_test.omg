@@ -1,0 +1,939 @@
+use component_model.omg as cm;
+use component_validator.omg as cv;
+use leb128.omg as leb;
+use module_codec.omg as mc;
+
+public data ComponentValidatorTestBufs {
+    component_bytes: [u8; 4096];
+    core_module_bytes: [u8; 1024];
+    section_payload: [u8; 1024];
+    scratch_bytes: [u8; 1024];
+}
+
+public data ComponentValidatorTestFn = machine(bufs: @mutable ComponentValidatorTestBufs) crashes? Trap;
+
+public machine with_component_validator_bufs<const Test: ComponentValidatorTestFn>()
+    crashes? Trap
+{
+    mutable bufs: ComponentValidatorTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait WasmComponentValidatorTests {
+    machine run(
+        bufs: @mutable ComponentValidatorTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine append_byte(
+    out_bytes: @mutable [u8],
+    cursor: u64,
+    byte_value: u8
+) -> u64
+    crashes? Trap
+{
+    match cursor < out_bytes.length {
+        true -> {
+            out_bytes[cursor] = byte_value;
+            cursor + 1u64
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine append_slice_loop(
+    out_bytes: @mutable [u8],
+    out_cursor: u64,
+    source_bytes: @[u8],
+    source_index: u64
+) -> u64
+    requires source_index <= source_bytes.length
+    terminates by source_bytes.length - source_index
+    crashes? Trap
+{
+    transition source_index >= source_bytes.length {
+        true -> out_cursor,
+        _ ->
+            match out_cursor < out_bytes.length {
+                true -> {
+                    out_bytes[out_cursor] = source_bytes[source_index];
+                    append_slice_loop(out_bytes, out_cursor + 1u64, source_bytes, source_index + 1u64)
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+    }
+}
+
+machine append_section(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    section_id: u8,
+    payload: @[u8],
+    payload_len: u64
+) -> u64
+    crashes? Trap
+{
+    match payload_len <= payload.length {
+        true ->
+            match payload_len <= 0xFFFFFFFFu64 {
+                true -> {
+                    let after_id: u64 = append_byte(out_bytes, start_cursor, section_id);
+                    let len_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, after_id, payload_len as u32);
+                    require_true(len_res.status == |leb|::CODEC_OK);
+                    append_slice_loop(out_bytes, len_res.next_cursor, @payload[0..payload_len], 0u64)
+                },
+                _ -> {
+                    crash Trap;
+                }
+            },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine encode_minimal_core_module(
+    out_bytes: @mutable [u8]
+) -> u64
+    crashes? Trap
+{
+    let header_res: |leb|::EncodeResult = |mc|::encode_wasm_header(out_bytes, 0u64);
+    require_true(header_res.status == |leb|::CODEC_OK);
+    header_res.next_cursor
+}
+
+machine encode_component_with_minimal_core_module(
+    bufs: @mutable ComponentValidatorTestBufs
+) -> u64
+    crashes? Trap
+{
+    let core_len: u64 = encode_minimal_core_module(@mutable bufs.core_module_bytes[..]);
+    let header_res: |leb|::EncodeResult = |cm|::encode_component_header(@mutable bufs.component_bytes[..], 0u64);
+    require_true(header_res.status == |leb|::CODEC_OK);
+    let mod_res: |leb|::EncodeResult = |cm|::encode_core_module_section(
+        @mutable bufs.component_bytes[..],
+        header_res.next_cursor,
+        @bufs.core_module_bytes[..],
+        core_len
+    );
+    require_true(mod_res.status == |leb|::CODEC_OK);
+    mod_res.next_cursor
+}
+
+public machine test_preamble_and_section_framing(
+    bufs: @mutable ComponentValidatorTestBufs
+)
+    satisfies WasmComponentValidatorTests::run
+    crashes? Trap
+{
+    // Short header (< 8 bytes) fails closed.
+    let short_bytes: [u8; 4] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8];
+    require_true(|cv|::validate_component_header(@short_bytes[..], 4u64) == |cv|::COMP_VAL_ERR_SHORT_HEADER);
+
+    // Core Wasm v1 header is rejected as a component header.
+    let core_header: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8];
+    require_true(|cv|::validate_component_header(@core_header[..], 8u64) == |cv|::COMP_VAL_ERR_BAD_HEADER);
+
+    // Component without any CoreModule section fails closed.
+    let empty_component: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x0Du8, 0x00u8, 0x01u8, 0x00u8];
+    let empty_res: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(@empty_component[..], 8u64);
+    require_true(empty_res.status == |cv|::COMP_VAL_ERR_NO_CORE_MODULE);
+
+    // Unknown section ID 12 fails closed.
+    let unknown_section: [u8; 10] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x0Du8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        12u8,
+        0u8
+    ];
+    let unknown_res: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(@unknown_section[..], 10u64);
+    require_true(unknown_res.status == |cv|::COMP_VAL_ERR_BAD_SECTION_ID);
+    require_true(unknown_res.error_offset == 8u64);
+
+    // Section whose length extends past EOF fails closed.
+    let truncated_section: [u8; 11] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x0Du8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        3u8,
+        10u8,
+        0u8
+    ];
+    let trunc_res: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(@truncated_section[..], 11u64);
+    require_true(trunc_res.status == |cv|::COMP_VAL_ERR_SECTION_TRUNCATED);
+
+    // Overlong LEB128 section length fails closed.
+    let bad_leb_section: [u8; 14] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x0Du8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        3u8,
+        0x80u8,
+        0x80u8,
+        0x80u8,
+        0x80u8,
+        0x80u8
+    ];
+    let leb_res: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(@bad_leb_section[..], 14u64);
+    require_true(leb_res.status == |cv|::COMP_VAL_ERR_BAD_LEB128);
+
+    // Section size mismatch (CoreType count=0 followed by stray trailing byte) fails closed.
+    let base_end: u64 = encode_component_with_minimal_core_module(bufs);
+    let stray_payload: [u8; 2] = [0x00u8, 0xFFu8];
+    let mismatch_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_CORE_TYPE, @stray_payload[..], 2u64);
+    let mismatch_res: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(@bufs.component_bytes[..], mismatch_end);
+    require_true(mismatch_res.status == |cv|::COMP_VAL_ERR_SECTION_SIZE_MISMATCH);
+
+    // Custom section with valid UTF-8 name passes, invalid UTF-8 name fails closed.
+    let valid_custom_name: [u8; 4] = [0x6Du8, 0x65u8, 0x74u8, 0x61u8]; // "meta"
+    let custom_data: [u8; 2] = [0xCAu8, 0xFEu8];
+    let valid_custom_end: |leb|::EncodeResult = |cm|::encode_component_custom_section_direct(
+        @mutable bufs.component_bytes[..],
+        base_end,
+        @valid_custom_name[..],
+        @custom_data[..]
+    );
+    require_true(valid_custom_end.status == |leb|::CODEC_OK);
+    let custom_ok: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(@bufs.component_bytes[..], valid_custom_end.next_cursor);
+    require_true(custom_ok.status == |cv|::COMP_VAL_OK);
+    require_true(custom_ok.section_count == 2u64);
+    require_true(custom_ok.core_module_count == 1u32);
+    require_true(custom_ok.custom_section_count == 1u32);
+
+    let bad_utf8_payload: [u8; 3] = [0x02u8, 0xFFu8, 0xFEu8];
+    let bad_custom_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_CUSTOM, @bad_utf8_payload[..], 3u64);
+    let bad_custom_res: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_custom_end);
+    require_true(bad_custom_res.status == |cv|::COMP_VAL_ERR_BAD_UTF8_NAME);
+}
+
+public machine test_kebab_name_and_extern_name_validation(
+    bufs: @mutable ComponentValidatorTestBufs
+)
+    satisfies WasmComponentValidatorTests::run
+    crashes? Trap
+{
+    require_true(bufs.component_bytes.length == 4096u64);
+
+    // Valid Component Model kebab names.
+    let kebab_log: [u8; 3] = [0x6Cu8, 0x6Fu8, 0x67u8]; // "log"
+    let kebab_wasi_cli: [u8; 8] = [0x77u8, 0x61u8, 0x73u8, 0x69u8, 0x2Du8, 0x63u8, 0x6Cu8, 0x69u8]; // "wasi-cli"
+    let kebab_v2: [u8; 5] = [0x69u8, 0x6Fu8, 0x2Du8, 0x76u8, 0x32u8]; // "io-v2"
+    let kebab_upper: [u8; 7] = [0x46u8, 0x4Fu8, 0x4Fu8, 0x2Du8, 0x42u8, 0x41u8, 0x52u8]; // "FOO-BAR"
+    require_true(|cv|::validate_kebab_name_bytes(@kebab_log[..]));
+    require_true(|cv|::validate_kebab_name_bytes(@kebab_wasi_cli[..]));
+    require_true(|cv|::validate_kebab_name_bytes(@kebab_v2[..]));
+    require_true(|cv|::validate_kebab_name_bytes(@kebab_upper[..]));
+
+    // Invalid kebab names: empty, leading hyphen, trailing hyphen, double hyphen, underscore, leading digit, mixed-case word.
+    let leading_dash: [u8; 4] = [0x2Du8, 0x66u8, 0x6Fu8, 0x6Fu8]; // "-foo"
+    let trailing_dash: [u8; 4] = [0x66u8, 0x6Fu8, 0x6Fu8, 0x2Du8]; // "foo-"
+    let double_dash: [u8; 8] = [0x66u8, 0x6Fu8, 0x6Fu8, 0x2Du8, 0x2Du8, 0x62u8, 0x61u8, 0x72u8]; // "foo--bar"
+    let underscore: [u8; 7] = [0x66u8, 0x6Fu8, 0x6Fu8, 0x5Fu8, 0x62u8, 0x61u8, 0x72u8]; // "foo_bar"
+    let leading_digit: [u8; 4] = [0x31u8, 0x61u8, 0x62u8, 0x63u8]; // "1abc"
+    let mixed_word: [u8; 3] = [0x46u8, 0x6Fu8, 0x6Fu8]; // "Foo"
+    require_true(!|cv|::validate_kebab_name_bytes(@kebab_log[0..0]));
+    require_true(!|cv|::validate_kebab_name_bytes(@leading_dash[..]));
+    require_true(!|cv|::validate_kebab_name_bytes(@trailing_dash[..]));
+    require_true(!|cv|::validate_kebab_name_bytes(@double_dash[..]));
+    require_true(!|cv|::validate_kebab_name_bytes(@underscore[..]));
+    require_true(!|cv|::validate_kebab_name_bytes(@leading_digit[..]));
+    require_true(!|cv|::validate_kebab_name_bytes(@mixed_word[..]));
+
+    // Extern name decoding: valid kebab (0x00), valid interface (0x01), invalid tag (0x02), invalid UTF-8.
+    let ext_kebab: [u8; 5] = [0x00u8, 0x03u8, 0x6Cu8, 0x6Fu8, 0x67u8];
+    let kebab_res: |cv|::ComponentExternNameResult = |cv|::read_component_extern_name_span(@ext_kebab[..], 0u64, 5u64);
+    require_true(kebab_res.status == |cv|::COMP_VAL_OK);
+    require_true(kebab_res.name_kind == |cm|::EXTERN_NAME_KEBAB);
+    require_true(kebab_res.start_offset == 2u64 && kebab_res.byte_length == 3u64 && kebab_res.next_cursor == 5u64);
+
+    let ext_iface: [u8; 6] = [0x01u8, 0x04u8, 0x61u8, 0x3Au8, 0x62u8, 0x2Fu8];
+    let iface_res: |cv|::ComponentExternNameResult = |cv|::read_component_extern_name_span(@ext_iface[..], 0u64, 6u64);
+    require_true(iface_res.status == |cv|::COMP_VAL_OK);
+    require_true(iface_res.name_kind == |cm|::EXTERN_NAME_INTERFACE);
+
+    let ext_bad_tag: [u8; 5] = [0x02u8, 0x03u8, 0x6Cu8, 0x6Fu8, 0x67u8];
+    require_true(|cv|::read_component_extern_name_span(@ext_bad_tag[..], 0u64, 5u64).status == |cv|::COMP_VAL_ERR_BAD_EXTERN_NAME_TAG);
+
+    let ext_bad_utf8: [u8; 4] = [0x00u8, 0x02u8, 0xFFu8, 0xFEu8];
+    require_true(|cv|::read_component_extern_name_span(@ext_bad_utf8[..], 0u64, 4u64).status == |cv|::COMP_VAL_ERR_BAD_UTF8_NAME);
+}
+
+public machine test_zero_ambient_imports_and_exact_contract(
+    bufs: @mutable ComponentValidatorTestBufs
+)
+    satisfies WasmComponentValidatorTests::run
+    crashes? Trap
+{
+    // Mirror the Rust unit test: ComponentType func(code: u32) -> none,
+    // ComponentImport "log" of func type 0, plus embedded minimal CoreModule.
+    let core_len: u64 = encode_minimal_core_module(@mutable bufs.core_module_bytes[..]);
+    let hdr_res: |leb|::EncodeResult = |cm|::encode_component_header(@mutable bufs.component_bytes[..], 0u64);
+    require_true(hdr_res.status == |leb|::CODEC_OK);
+
+    // Section 7 (ComponentType): 1 func type (0x40), 1 param "code" : u32 (0x79), result list empty (0x01 0x00).
+    let comp_type_payload: [u8; 11] = [
+        0x01u8, // count = 1
+        0x40u8, // func type
+        0x01u8, // 1 param
+        0x04u8, // "code"
+        0x63u8,
+        0x6Fu8,
+        0x64u8,
+        0x65u8,
+        0x79u8, // u32
+        0x01u8, // named results list
+        0x00u8 // 0 results
+    ];
+    let after_ty: u64 = append_section(@mutable bufs.component_bytes[..], hdr_res.next_cursor, |cm|::COMP_SECTION_COMPONENT_TYPE, @comp_type_payload[..], 11u64);
+
+    // Section 10 (Import): 1 import, kebab "log", extern desc func (0x01) type 0.
+    let import_payload: [u8; 8] = [
+        0x01u8, // count = 1
+        0x00u8, // EXTERN_NAME_KEBAB
+        0x03u8,
+        0x6Cu8, // 'l'
+        0x6Fu8, // 'o'
+        0x67u8, // 'g'
+        0x01u8, // EXTERN_DESC_FUNC
+        0x00u8 // type index 0
+    ];
+    let after_imp: u64 = append_section(@mutable bufs.component_bytes[..], after_ty, |cm|::COMP_SECTION_IMPORT, @import_payload[..], 8u64);
+
+    // Section 1 (CoreModule): minimal valid core module.
+    let mod_res: |leb|::EncodeResult = |cm|::encode_core_module_section(@mutable bufs.component_bytes[..], after_imp, @bufs.core_module_bytes[..], core_len);
+    require_true(mod_res.status == |leb|::CODEC_OK);
+    let total_len: u64 = mod_res.next_cursor;
+
+    // Allowed names pool: "logclock" -> span[0] = "log" (0..3), span[1] = "clock" (3..8).
+    let names_pool: [u8; 8] = [0x6Cu8, 0x6Fu8, 0x67u8, 0x63u8, 0x6Cu8, 0x6Fu8, 0x63u8, 0x6Bu8];
+    let exact_one: [|cv|::ComponentNameSpan; 1] = [|cv|::ComponentNameSpan { start_offset: 0u64, byte_length: 3u64 }];
+    let exact_two: [|cv|::ComponentNameSpan; 2] = [
+        |cv|::ComponentNameSpan { start_offset: 0u64, byte_length: 3u64 },
+        |cv|::ComponentNameSpan { start_offset: 3u64, byte_length: 5u64 }
+    ];
+
+    // 1. Exact admitted import ["log"] must pass.
+    let ok_res: |cv|::ComponentValidationFullResult = |cv|::validate_component_binary(
+        @bufs.component_bytes[..],
+        total_len,
+        @names_pool[..],
+        @exact_one[..],
+        true
+    );
+    require_true(ok_res.status == |cv|::COMP_VAL_OK);
+    require_true(ok_res.seen_import_count == 1u32);
+    require_true(ok_res.spaces.comp_types == 1u32);
+    require_true(ok_res.spaces.comp_funcs == 1u32);
+    require_true(ok_res.spaces.core_modules == 1u32);
+
+    // 2. Empty allowed list with require_exact=true must reject ambient import "log".
+    let ambient_res: |cv|::ComponentValidationFullResult = |cv|::validate_component_binary(
+        @bufs.component_bytes[..],
+        total_len,
+        @names_pool[..],
+        @exact_one[0..0],
+        true
+    );
+    require_true(ambient_res.status == |cv|::COMP_VAL_ERR_AMBIENT_IMPORT);
+
+    // 3. Required ["log", "clock"] with only "log" present must fail with missing import.
+    let missing_res: |cv|::ComponentValidationFullResult = |cv|::validate_component_binary(
+        @bufs.component_bytes[..],
+        total_len,
+        @names_pool[..],
+        @exact_two[..],
+        true
+    );
+    require_true(missing_res.status == |cv|::COMP_VAL_ERR_MISSING_IMPORT);
+
+    // 4. Non-exact mode passes regardless of allowed list.
+    let relaxed_res: |cv|::ComponentValidationFullResult = |cv|::validate_component_binary(
+        @bufs.component_bytes[..],
+        total_len,
+        @names_pool[..],
+        @exact_one[0..0],
+        false
+    );
+    require_true(relaxed_res.status == |cv|::COMP_VAL_OK);
+}
+
+public machine test_core_types_core_instances_and_aliases(
+    bufs: @mutable ComponentValidatorTestBufs
+)
+    satisfies WasmComponentValidatorTests::run
+    crashes? Trap
+{
+    let base_end: u64 = encode_component_with_minimal_core_module(bufs);
+
+    // Section 3 (CoreType): 2 entries:
+    //   [0] 0x60 func (i32) -> (i32)
+    //   [1] 0x50 module type with 4 decls:
+    //       - 0x00 import "m"."f" func type 0
+    //       - 0x01 nested core type 0x60 () -> ()
+    //       - 0x02 outer alias sort=0x10 count=0 idx=0
+    //       - 0x03 export "e" memory limits (min=1, max=4)
+    let core_types_payload: [u8; 30] = [
+        0x02u8, // 2 core types
+        0x60u8,
+        0x01u8,
+        0x7Fu8,
+        0x01u8,
+        0x7Fu8,
+        0x50u8,
+        0x04u8, // 4 decls
+        0x00u8, // import decl
+        0x01u8,
+        0x6Du8, // "m"
+        0x01u8,
+        0x66u8, // "f"
+        0x00u8, // func import desc
+        0x00u8, // type 0
+        0x01u8, // nested core type decl
+        0x60u8,
+        0x00u8,
+        0x00u8,
+        0x02u8, // alias decl
+        0x10u8,
+        0x00u8,
+        0x00u8,
+        0x03u8, // export decl
+        0x01u8,
+        0x65u8, // "e"
+        0x02u8, // memory desc
+        0x01u8, // flags = has_max
+        0x01u8, // min = 1
+        0x04u8 // max = 4
+    ];
+    let after_ct: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_CORE_TYPE, @core_types_payload[..], 30u64);
+
+    // Section 2 (CoreInstance): instantiate core module 0 with 0 args -> core_instance 0.
+    let core_inst0: [u8; 4] = [0x01u8, 0x00u8, 0x00u8, 0x00u8];
+    let after_ci0: u64 = append_section(@mutable bufs.component_bytes[..], after_ct, |cm|::COMP_SECTION_CORE_INSTANCE, @core_inst0[..], 4u64);
+
+    // Section 6 (Alias): 2 core export aliases from core_instance 0:
+    //   - core func "f" -> core_func 0
+    //   - core memory "mem" -> core_memory 0
+    let core_aliases: [u8; 15] = [
+        0x02u8, // 2 aliases
+        0x00u8, // core sort
+        0x00u8, // func
+        0x01u8, // core export target
+        0x00u8, // core_instance 0
+        0x01u8,
+        0x66u8, // "f"
+        0x00u8, // core sort
+        0x02u8, // memory
+        0x01u8, // core export target
+        0x00u8, // core_instance 0
+        0x03u8,
+        0x6Du8,
+        0x65u8,
+        0x6Du8 // "mem"
+    ];
+    let after_alias: u64 = append_section(@mutable bufs.component_bytes[..], after_ci0, |cm|::COMP_SECTION_ALIAS, @core_aliases[..], 15u64);
+
+    // Section 2 (CoreInstance): from_exports (0x01) re-exporting core_func 0 and core_memory 0 -> core_instance 1.
+    let core_inst1: [u8; 13] = [
+        0x01u8, // 1 core instance
+        0x01u8, // from_exports
+        0x02u8, // 2 exports
+        0x01u8,
+        0x66u8, // "f"
+        0x00u8, // func
+        0x00u8, // index 0
+        0x03u8,
+        0x6Du8,
+        0x65u8,
+        0x6Du8, // "mem"
+        0x02u8, // memory
+        0x00u8 // index 0
+    ];
+    let after_ci1: u64 = append_section(@mutable bufs.component_bytes[..], after_alias, |cm|::COMP_SECTION_CORE_INSTANCE, @core_inst1[..], 13u64);
+
+    let dummy_buf: [u8; 1] = [0u8];
+    let dummy_spans: [|cv|::ComponentNameSpan; 1] = [|cv|::ComponentNameSpan { start_offset: 0u64, byte_length: 0u64 }];
+    let ok_res: |cv|::ComponentValidationFullResult = |cv|::validate_component_binary(
+        @bufs.component_bytes[..],
+        after_ci1,
+        @dummy_buf[0..0],
+        @dummy_spans[0..0],
+        false
+    );
+    require_true(ok_res.status == |cv|::COMP_VAL_OK);
+    require_true(ok_res.spaces.core_types == 2u32);
+    require_true(ok_res.spaces.core_instances == 2u32);
+    require_true(ok_res.spaces.core_funcs == 1u32);
+    require_true(ok_res.spaces.core_memories == 1u32);
+
+    // Order negative twins from highest to lowest splice offset so earlier-offset
+    // writes do not clobber the valid prefix needed by later-offset twins.
+
+    // Negative twin 1: Core alias with bad target 0x00 instead of 0x01 (spliced at after_ci0).
+    let bad_alias: [u8; 7] = [0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x66u8];
+    let bad_alias_end: u64 = append_section(@mutable bufs.component_bytes[..], after_ci0, |cm|::COMP_SECTION_ALIAS, @bad_alias[..], 7u64);
+    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_alias_end).status == |cv|::COMP_VAL_ERR_BAD_ALIAS_TARGET);
+
+    // Negative twin 2: CoreInstance referencing out-of-bounds core_module 1 (spliced at base_end).
+    let bad_mod_inst: [u8; 4] = [0x01u8, 0x00u8, 0x01u8, 0x00u8];
+    let bad_mod_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_CORE_INSTANCE, @bad_mod_inst[..], 4u64);
+    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_mod_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
+
+    // Negative twin 3: CoreInstance arg kind 0x11 instead of 0x12 (spliced at base_end).
+    let bad_arg_kind: [u8; 8] = [0x01u8, 0x00u8, 0x00u8, 0x01u8, 0x01u8, 0x61u8, 0x11u8, 0x00u8];
+    let bad_arg_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_CORE_INSTANCE, @bad_arg_kind[..], 8u64);
+    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_arg_end).status == |cv|::COMP_VAL_ERR_BAD_CORE_INSTANCE_TAG);
+
+    // Negative twin 4: Invalid CoreType tag 0x51 (spliced at base_end).
+    let bad_core_type: [u8; 2] = [0x01u8, 0x51u8];
+    let bad_ct_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_CORE_TYPE, @bad_core_type[..], 2u64);
+    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_ct_end).status == |cv|::COMP_VAL_ERR_BAD_CORE_TYPE_TAG);
+}
+
+public machine test_component_types_and_nested_instance_types(
+    bufs: @mutable ComponentValidatorTestBufs
+)
+    satisfies WasmComponentValidatorTests::run
+    crashes? Trap
+{
+    let base_end: u64 = encode_component_with_minimal_core_module(bufs);
+
+    // Build Section 7 (ComponentType) exercising all Component Model type forms:
+    //   type 0: resource (0x3F 0x7F 0x00)
+    //   type 1: own<0> (0x69 0x00)
+    //   type 2: borrow<0> (0x68 0x00)
+    //   type 3: record { x: u32, h: type 1 } (0x72)
+    //   type 4: variant { a: u8, b } (0x71)
+    //   type 5: list<string> (0x70 0x73)
+    //   type 6: tuple<u32, f64> (0x6F 0x02 0x79 0x75)
+    //   type 7: flags { r, w } (0x6E)
+    //   type 8: enum { ok, err } (0x6D)
+    //   type 9: option<type 3> (0x6B 0x03)
+    //   type 10: result<u32, string> (0x6A 0x01 0x79 0x01 0x73)
+    //   type 11: func (v: type 9) -> type 10 (0x40)
+    //   type 12: instance type (0x42) with isolated local_types:
+    //            - decl 0x00: core func type () -> ()
+    //            - decl 0x01: local type 0 = func () -> u32
+    //            - decl 0x02: outer alias sort=type(0x03) target=outer(0x02) count=0 idx=3 -> local type 1
+    //            - decl 0x04: export "go" func(local type 0)
+    let types_payload: [u8; 84] = [
+        13u8, // count = 13
+        // type 0: resource
+        0x3Fu8,
+        0x7Fu8,
+        0x00u8,
+        // type 1: own<0>
+        0x69u8,
+        0x00u8,
+        // type 2: borrow<0>
+        0x68u8,
+        0x00u8,
+        // type 3: record { x: u32, h: 1 }
+        0x72u8,
+        0x02u8,
+        0x01u8,
+        0x78u8,
+        0x79u8,
+        0x01u8,
+        0x68u8,
+        0x01u8,
+        // type 4: variant { a(u8), b }
+        0x71u8,
+        0x02u8,
+        0x01u8,
+        0x61u8,
+        0x01u8,
+        0x7Du8,
+        0x00u8,
+        0x01u8,
+        0x62u8,
+        0x00u8,
+        0x00u8,
+        // type 5: list<string>
+        0x70u8,
+        0x73u8,
+        // type 6: tuple<u32, f64>
+        0x6Fu8,
+        0x02u8,
+        0x79u8,
+        0x75u8,
+        // type 7: flags { r, w }
+        0x6Eu8,
+        0x02u8,
+        0x01u8,
+        0x72u8,
+        0x01u8,
+        0x77u8,
+        // type 8: enum { ok, err }
+        0x6Du8,
+        0x02u8,
+        0x02u8,
+        0x6Fu8,
+        0x6Bu8,
+        0x03u8,
+        0x65u8,
+        0x72u8,
+        0x72u8,
+        // type 9: option<type 3>
+        0x6Bu8,
+        0x03u8,
+        // type 10: result<u32, string>
+        0x6Au8,
+        0x01u8,
+        0x79u8,
+        0x01u8,
+        0x73u8,
+        // type 11: func(v: 9) -> 10
+        0x40u8,
+        0x01u8,
+        0x01u8,
+        0x76u8,
+        0x09u8,
+        0x00u8,
+        0x0Au8,
+        // type 12: instance type (4 decls)
+        0x42u8,
+        0x04u8,
+        0x00u8, // core type decl
+        0x60u8,
+        0x00u8,
+        0x00u8,
+        0x01u8, // local comp type 0 = func() -> u32
+        0x40u8,
+        0x00u8,
+        0x00u8,
+        0x79u8,
+        0x02u8, // outer alias type 3 -> local type 1
+        0x03u8,
+        0x02u8,
+        0x00u8,
+        0x03u8,
+        0x04u8, // export "g" func local_type 0
+        0x00u8,
+        0x01u8,
+        0x67u8,
+        0x01u8,
+        0x00u8
+    ];
+    let after_types: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_COMPONENT_TYPE, @types_payload[..], 84u64);
+
+    let dummy_buf: [u8; 1] = [0u8];
+    let dummy_spans: [|cv|::ComponentNameSpan; 1] = [|cv|::ComponentNameSpan { start_offset: 0u64, byte_length: 0u64 }];
+    let full_res: |cv|::ComponentValidationFullResult = |cv|::validate_component_binary(
+        @bufs.component_bytes[..],
+        after_types,
+        @dummy_buf[0..0],
+        @dummy_spans[0..0],
+        false
+    );
+    require_true(full_res.status == |cv|::COMP_VAL_OK);
+    require_true(full_res.spaces.comp_types == 13u32);
+
+    // Negative twin 1: list<type 0> when comp_types == 0 -> out of bounds.
+    let oob_valtype: [u8; 3] = [0x01u8, 0x70u8, 0x00u8];
+    let oob_val_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_COMPONENT_TYPE, @oob_valtype[..], 3u64);
+    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], oob_val_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
+
+    // Negative twin 2: negative SLEB128 valtype index (0x72 = -14) -> out of bounds.
+    let neg_valtype: [u8; 3] = [0x01u8, 0x70u8, 0x72u8];
+    let neg_val_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_COMPONENT_TYPE, @neg_valtype[..], 3u64);
+    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], neg_val_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
+
+    // Negative twin 3: invalid resource rep 0x7E (must be 0x7F).
+    let bad_resource: [u8; 4] = [0x01u8, 0x3Fu8, 0x7Eu8, 0x00u8];
+    let bad_res_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_COMPONENT_TYPE, @bad_resource[..], 4u64);
+    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_res_end).status == |cv|::COMP_VAL_ERR_BAD_COMP_TYPE_TAG);
+
+    // Negative twin 4: outer type alias out of bounds inside instance type (0x42).
+    let bad_outer_alias: [u8; 8] = [0x01u8, 0x42u8, 0x01u8, 0x02u8, 0x03u8, 0x02u8, 0x00u8, 0x00u8];
+    let bad_outer_end: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_COMPONENT_TYPE, @bad_outer_alias[..], 8u64);
+    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_outer_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
+}
+
+public machine test_canon_start_nested_component_and_exports(
+    bufs: @mutable ComponentValidatorTestBufs
+)
+    satisfies WasmComponentValidatorTests::run
+    crashes? Trap
+{
+    let base_end: u64 = encode_component_with_minimal_core_module(bufs);
+
+    // Instantiate core module 0 -> core_instance 0.
+    let core_inst0: [u8; 4] = [0x01u8, 0x00u8, 0x00u8, 0x00u8];
+    let cursor_ci: u64 = append_section(@mutable bufs.component_bytes[..], base_end, |cm|::COMP_SECTION_CORE_INSTANCE, @core_inst0[..], 4u64);
+
+    // Alias core_func 0 ("run"), core_func 1 ("r"), core_memory 0 ("mem").
+    let aliases_payload: [u8; 23] = [
+        0x03u8, // 3 core aliases
+        0x00u8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        0x03u8,
+        0x72u8,
+        0x75u8,
+        0x6Eu8, // "run"
+        0x00u8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        0x01u8,
+        0x72u8, // "r"
+        0x00u8,
+        0x02u8,
+        0x01u8,
+        0x00u8,
+        0x03u8,
+        0x6Du8,
+        0x65u8,
+        0x6Du8 // "mem"
+    ];
+    let cursor_al: u64 = append_section(@mutable bufs.component_bytes[..], cursor_ci, |cm|::COMP_SECTION_ALIAS, @aliases_payload[..], 23u64);
+
+    // ComponentType section: type 0 = resource, type 1 = func() -> u32.
+    let comp_types: [u8; 8] = [0x02u8, 0x3Fu8, 0x7Fu8, 0x00u8, 0x40u8, 0x00u8, 0x00u8, 0x79u8];
+    let cursor_ty: u64 = append_section(@mutable bufs.component_bytes[..], cursor_al, |cm|::COMP_SECTION_COMPONENT_TYPE, @comp_types[..], 8u64);
+
+    // Canonical section (sec 8): 5 ops:
+    //   1. canon lift core_func 0 opts=[utf8, memory 0, realloc 1] type 1 -> comp_func 0
+    //   2. canon lower comp_func 0 opts=[utf8, memory 0] -> core_func 2
+    //   3. canon resource.new type 0 -> core_func 3
+    //   4. canon resource.drop type 0 -> core_func 4
+    //   5. canon resource.rep type 0 -> core_func 5
+    let canon_payload: [u8; 24] = [
+        0x05u8, // count = 5
+        // lift
+        0x00u8,
+        0x00u8,
+        0x00u8, // core_func 0
+        0x03u8, // 3 opts
+        0x00u8, // utf8
+        0x03u8,
+        0x00u8, // memory 0
+        0x04u8,
+        0x01u8, // realloc core_func 1
+        0x01u8, // comp_type 1
+        // lower
+        0x01u8,
+        0x00u8,
+        0x00u8, // comp_func 0
+        0x02u8, // 2 opts
+        0x00u8, // utf8
+        0x03u8,
+        0x00u8, // memory 0
+        // resource.new 0
+        0x02u8,
+        0x00u8,
+        // resource.drop 0
+        0x03u8,
+        0x00u8,
+        // resource.rep 0
+        0x04u8,
+        0x00u8
+    ];
+    let cursor_cn: u64 = append_section(@mutable bufs.component_bytes[..], cursor_ty, |cm|::COMP_SECTION_CANONICAL, @canon_payload[..], 24u64);
+
+    // Start section (sec 9): func 0, 0 args, 1 result -> comp_values = 1.
+    let start_payload: [u8; 3] = [0x00u8, 0x00u8, 0x01u8];
+    let cursor_st: u64 = append_section(@mutable bufs.component_bytes[..], cursor_cn, |cm|::COMP_SECTION_START, @start_payload[..], 3u64);
+
+    // Nested Component section (sec 4): valid 8-byte component header -> components = 1.
+    let nested_comp: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x0Du8, 0x00u8, 0x01u8, 0x00u8];
+    let cursor_nc: u64 = append_section(@mutable bufs.component_bytes[..], cursor_st, |cm|::COMP_SECTION_COMPONENT, @nested_comp[..], 8u64);
+
+    // ComponentInstance section (sec 5): 2 instances:
+    //   - instantiate component 0 with 1 arg ("v", value 0) -> comp_instance 0
+    //   - from_exports exporting kebab "run" = func 0 -> comp_instance 1
+    let comp_inst_payload: [u8; 17] = [
+        0x02u8, // 2 comp instances
+        0x00u8, // instantiate
+        0x00u8, // component 0
+        0x01u8, // 1 arg
+        0x01u8,
+        0x76u8, // "v"
+        0x02u8, // COMP_SORT_VALUE
+        0x00u8, // value 0
+        0x01u8, // from_exports
+        0x01u8, // 1 export
+        0x00u8, // kebab
+        0x03u8,
+        0x72u8,
+        0x75u8,
+        0x6Eu8, // "run"
+        0x01u8, // COMP_SORT_FUNC
+        0x00u8 // func 0
+    ];
+    let cursor_comp_i: u64 = append_section(@mutable bufs.component_bytes[..], cursor_nc, |cm|::COMP_SECTION_COMPONENT_INSTANCE, @comp_inst_payload[..], 17u64);
+
+    // Component export alias (sec 6): alias func from comp_instance 1 export "run" -> comp_func 1.
+    let comp_alias_payload: [u8; 8] = [0x01u8, 0x01u8, 0x00u8, 0x01u8, 0x03u8, 0x72u8, 0x75u8, 0x6Eu8];
+    let cursor_comp_a: u64 = append_section(@mutable bufs.component_bytes[..], cursor_comp_i, |cm|::COMP_SECTION_ALIAS, @comp_alias_payload[..], 8u64);
+
+    // Export section (sec 11): export kebab "run" = func 1 with optional type ascription func(type 1) -> comp_func 2.
+    let export_payload: [u8; 11] = [
+        0x01u8, // 1 export
+        0x00u8, // kebab
+        0x03u8,
+        0x72u8,
+        0x75u8,
+        0x6Eu8, // "run"
+        0x01u8, // COMP_SORT_FUNC
+        0x01u8, // func 1
+        0x01u8, // has optional type ascription
+        0x01u8, // EXTERN_DESC_FUNC
+        0x01u8 // comp_type 1
+    ];
+    let final_end: u64 = append_section(@mutable bufs.component_bytes[..], cursor_comp_a, |cm|::COMP_SECTION_EXPORT, @export_payload[..], 11u64);
+
+    let dummy_buf: [u8; 1] = [0u8];
+    let dummy_spans: [|cv|::ComponentNameSpan; 1] = [|cv|::ComponentNameSpan { start_offset: 0u64, byte_length: 0u64 }];
+    let full_res: |cv|::ComponentValidationFullResult = |cv|::validate_component_binary(
+        @bufs.component_bytes[..],
+        final_end,
+        @dummy_buf[0..0],
+        @dummy_spans[0..0],
+        false
+    );
+    require_true(full_res.status == |cv|::COMP_VAL_OK);
+    require_true(full_res.seen_export_count == 1u32);
+    require_true(full_res.spaces.core_funcs == 6u32);
+    require_true(full_res.spaces.core_memories == 1u32);
+    require_true(full_res.spaces.comp_types == 2u32);
+    require_true(full_res.spaces.comp_funcs == 3u32);
+    require_true(full_res.spaces.comp_values == 1u32);
+    require_true(full_res.spaces.components == 1u32);
+    require_true(full_res.spaces.comp_instances == 2u32);
+
+    // Order negative twins from highest to lowest splice offset (cursor_st -> cursor_cn -> cursor_ty)
+    // so earlier-offset writes do not clobber valid prefix sections needed by later-offset twins.
+
+    // Negative twin 1: Nested component with bad header (spliced at cursor_st).
+    let bad_nested: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8];
+    let bad_nested_end: u64 = append_section(@mutable bufs.component_bytes[..], cursor_st, |cm|::COMP_SECTION_COMPONENT, @bad_nested[..], 8u64);
+    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_nested_end).status == |cv|::COMP_VAL_ERR_BAD_NESTED_COMPONENT);
+
+    // Negative twin 2: Start section referencing out-of-bounds comp_func 9 (spliced at cursor_cn).
+    let bad_start: [u8; 3] = [0x09u8, 0x00u8, 0x00u8];
+    let bad_start_end: u64 = append_section(@mutable bufs.component_bytes[..], cursor_cn, |cm|::COMP_SECTION_START, @bad_start[..], 3u64);
+    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_start_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
+
+    // Negative twin 3: Export with invalid optional type flag 0x02 (spliced at cursor_cn).
+    let bad_export_flag: [u8; 9] = [
+        0x01u8,
+        0x00u8,
+        0x03u8,
+        0x72u8,
+        0x75u8,
+        0x6Eu8,
+        0x01u8,
+        0x00u8,
+        0x02u8
+    ];
+    let bad_exp_end: u64 = append_section(@mutable bufs.component_bytes[..], cursor_cn, |cm|::COMP_SECTION_EXPORT, @bad_export_flag[..], 9u64);
+    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_exp_end).status == |cv|::COMP_VAL_ERR_BAD_EXPORT_TYPE_FLAG);
+
+    // Negative twin 4: canon lift with bad subtag 0x01 (spliced at cursor_ty).
+    let bad_lift_sub: [u8; 6] = [0x01u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x01u8];
+    let bad_lift_end: u64 = append_section(@mutable bufs.component_bytes[..], cursor_ty, |cm|::COMP_SECTION_CANONICAL, @bad_lift_sub[..], 6u64);
+    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_lift_end).status == |cv|::COMP_VAL_ERR_BAD_CANON_OP);
+
+    // Negative twin 5: canon lift with out-of-bounds memory option (memory 1 when core_memories == 1, spliced at cursor_ty).
+    let bad_canon_mem: [u8; 8] = [0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x03u8, 0x01u8, 0x01u8];
+    let bad_mem_end: u64 = append_section(@mutable bufs.component_bytes[..], cursor_ty, |cm|::COMP_SECTION_CANONICAL, @bad_canon_mem[..], 8u64);
+    require_true(|cv|::validate_component_binary_structure(@bufs.component_bytes[..], bad_mem_end).status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
+}
+
+public machine test_helper_core_module_detection(
+    bufs: @mutable ComponentValidatorTestBufs
+)
+    satisfies WasmComponentValidatorTests::run
+    crashes? Trap
+{
+    // 1. Minimal empty core module is NOT a helper module.
+    let min_len: u64 = encode_minimal_core_module(@mutable bufs.core_module_bytes[..]);
+    require_true(!|cv|::is_component_helper_core_module(@bufs.core_module_bytes[..], min_len));
+
+    // 2. Shim core module exporting "$imports" table (kind 0x01) IS a helper module.
+    let shim_export_payload: [u8; 12] = [
+        0x01u8, // 1 export
+        0x08u8, // "$imports"
+        0x24u8,
+        0x69u8,
+        0x6Du8,
+        0x70u8,
+        0x6Fu8,
+        0x72u8,
+        0x74u8,
+        0x73u8,
+        0x01u8, // table kind
+        0x00u8 // index 0
+    ];
+    let shim_end: u64 = append_section(@mutable bufs.core_module_bytes[..], min_len, 7u8, @shim_export_payload[..], 12u64);
+    require_true(|cv|::is_component_helper_core_module(@bufs.core_module_bytes[..], shim_end));
+
+    // 3. Fixup core module importing strictly from "mod" (func type 0) IS a helper module.
+    let type_sec_payload: [u8; 4] = [0x01u8, 0x60u8, 0x00u8, 0x00u8];
+    let fixup_after_type: u64 = append_section(@mutable bufs.core_module_bytes[..], min_len, 1u8, @type_sec_payload[..], 4u64);
+    let mod_import_payload: [u8; 9] = [
+        0x01u8, // 1 import
+        0x03u8,
+        0x6Du8,
+        0x6Fu8,
+        0x64u8, // "mod"
+        0x01u8,
+        0x66u8, // "f"
+        0x00u8, // func
+        0x00u8 // type 0
+    ];
+    let fixup_end: u64 = append_section(@mutable bufs.core_module_bytes[..], fixup_after_type, 2u8, @mod_import_payload[..], 9u64);
+    require_true(|cv|::is_component_helper_core_module(@bufs.core_module_bytes[..], fixup_end));
+
+    // 4. Ordinary core module importing from "env" is NOT a helper module.
+    let env_import_payload: [u8; 9] = [
+        0x01u8,
+        0x03u8,
+        0x65u8,
+        0x6Eu8,
+        0x76u8, // "env"
+        0x01u8,
+        0x66u8,
+        0x00u8,
+        0x00u8
+    ];
+    let ordinary_end: u64 = append_section(@mutable bufs.core_module_bytes[..], fixup_after_type, 2u8, @env_import_payload[..], 9u64);
+    require_true(!|cv|::is_component_helper_core_module(@bufs.core_module_bytes[..], ordinary_end));
+}
