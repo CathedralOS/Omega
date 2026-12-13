@@ -578,11 +578,13 @@ machine same_prefix(
 
 machine header_matches(
     record: @[u8],
-    requires_entry: bool
+    requires_entry: bool,
+    terminates_locally: bool
 ) -> bool {
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 5 };
     match |scalar_scope|::callable_header(record, @mutable pos, 1, 2, |prefix|::IdentitySlot { start: 4, end: 5 }) {
-        |scalar_scope|::CallableHeader::Checked { entry_requires } -> pos.offset == record.length && entry_requires == requires_entry,
+        |scalar_scope|::CallableHeader::Checked { entry_requires, local_terminates } ->
+            pos.offset == record.length && entry_requires == requires_entry && local_terminates == terminates_locally,
         _ -> false
     }
 }
@@ -607,23 +609,28 @@ public machine test_toolchain_callable_header()
     row[34] = 1;
     row[38] = 1;
     row[43] = 1;
-    require_true(header_matches(@row[..], false));
-    require_true(!header_matches(@row[0..47], false));
+    require_true(header_matches(@row[..], false, true));
+    require_true(!header_matches(@row[0..47], false, true));
+    row[34] = 0;
+    require_true(header_matches(@row[..], false, false));
+    row[34] = 2;
+    require_true(!header_matches(@row[..], false, true));
+    row[34] = 1;
     row[35] = 1;
-    require_true(header_matches(@row[..], true));
+    require_true(header_matches(@row[..], true, true));
     row[35] = 2;
-    require_true(!header_matches(@row[..], false));
+    require_true(!header_matches(@row[..], false, true));
     row[35] = 0;
     row[27] = 4; // Missing custody cannot stand in for a toolchain contract.
-    require_true(!header_matches(@row[..], false));
+    require_true(!header_matches(@row[..], false, true));
     row[27] = 1;
-    require_true(!header_matches(@row[..], false));
+    require_true(!header_matches(@row[..], false, true));
     row[27] = 5;
     row[14] = 2;
-    require_true(!header_matches(@row[..], false));
+    require_true(!header_matches(@row[..], false, true));
     row[14] = 0;
     row[26] = 121;
-    require_true(!header_matches(@row[..], false));
+    require_true(!header_matches(@row[..], false, true));
 }
 
 public machine test_package_callable_header()
@@ -650,11 +657,11 @@ public machine test_package_callable_header()
     row[99] = 1;
     row[103] = 1;
     row[108] = 1;
-    require_true(header_matches(@row[..], false));
+    require_true(header_matches(@row[..], false, true));
     row[92] = 0;
-    require_true(!header_matches(@row[..], false));
+    require_true(!header_matches(@row[..], false, true));
     row[46] = 0;
-    require_true(!header_matches(@row[..], false));
+    require_true(!header_matches(@row[..], false, true));
 }
 
 public machine test_declaration_graph_obligation_owners()
