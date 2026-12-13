@@ -102,7 +102,7 @@ public machine empty_byte_owner_row(
 }
 
 machine byte_owner_path_matches(
-    row: CapturedByteOwnerRow,
+    row: @CapturedByteOwnerRow,
     target_path_length: u64,
     target_segment_0: u64,
     target_segment_1: u64,
@@ -122,7 +122,7 @@ machine byte_owner_path_matches(
 }
 
 machine lookup_byte_owner_loop(
-    rows: [CapturedByteOwnerRow; 8],
+    rows: @[CapturedByteOwnerRow; 8],
     row_count: u64,
     row_index: u64,
     target_identity: u64,
@@ -139,7 +139,7 @@ machine lookup_byte_owner_loop(
     transition (row_index == row_count) {
         true -> ByteOwnerLookupResult { found: false, byte_owner_binding_id: 0u64 },
         false -> {
-            let candidate: CapturedByteOwnerRow = rows[row_index];
+            let candidate: @CapturedByteOwnerRow = @rows[row_index];
             let matched: bool = candidate.has_byte_owner && candidate.opaque_identity == target_identity && candidate.structural_type == target_structural_type
                 && byte_owner_path_matches(candidate, target_path_length, target_segment_0, target_segment_1, target_segment_2, target_segment_3);
             transition (matched) {
@@ -167,7 +167,7 @@ machine lookup_byte_owner_loop(
 
 // Mirrors `captured_byte_owner_binding_at`.
 public machine captured_byte_owner_binding_at(
-    rows: [CapturedByteOwnerRow; 8],
+    rows: @[CapturedByteOwnerRow; 8],
     row_count: u64,
     target_identity: u64,
     target_structural_type: u64,
@@ -194,7 +194,7 @@ public machine captured_byte_owner_binding_at(
 }
 
 machine owned_prefix_length_loop(
-    path: [|capture|::PathSegmentEntry; 4],
+    path: @[|capture|::PathSegmentEntry; 4],
     path_length: u64,
     segment_index: u64
 ) -> u64
@@ -217,7 +217,7 @@ machine owned_prefix_length_loop(
 // Mirrors `present_structural_argument` ownership preflight, aggregate/byte/placed backing
 // validation, and ElementView referent presentation.
 public machine present_structural_argument(
-    path: [|capture|::PathSegmentEntry; 4],
+    path: @[|capture|::PathSegmentEntry; 4],
     path_length: u64,
     argument_access: u8,
     arrival_param_is_borrow: bool,
@@ -355,7 +355,7 @@ public machine select_storage_projection_leaf_mode(
 }
 
 machine path_contains_referent_loop(
-    path: [|capture|::PathSegmentEntry; 4],
+    path: @[|capture|::PathSegmentEntry; 4],
     path_length: u64,
     segment_index: u64
 ) -> bool
@@ -375,7 +375,7 @@ machine path_contains_referent_loop(
 
 // Mirrors the carrier authority gate in `resolve_storage_projection_with_leaf_type`.
 public machine check_storage_projection_authority(
-    path: [|capture|::PathSegmentEntry; 4],
+    path: @[|capture|::PathSegmentEntry; 4],
     path_length: u64,
     carrier_authority: u8,
     requested_access: u8
@@ -408,8 +408,8 @@ public machine should_reroute_aggregate_array_loan(
 }
 
 machine find_projection_boundary_loop(
-    path: [|capture|::PathSegmentEntry; 4],
-    prefix_is_element_view: [bool; 4],
+    path: @[|capture|::PathSegmentEntry; 4],
+    prefix_is_element_view: @[bool; 4],
     path_length: u64,
     segment_index: u64
 ) -> BoundaryScanResult
@@ -442,8 +442,8 @@ machine find_projection_boundary_loop(
 // Mirrors the boundary scan for `Referent` or `ElementView` `FixedIndex` in
 // `resolve_reference_view_path_with_leaf_type`.
 public machine find_projection_boundary(
-    path: [|capture|::PathSegmentEntry; 4],
-    prefix_is_element_view: [bool; 4],
+    path: @[|capture|::PathSegmentEntry; 4],
+    prefix_is_element_view: @[bool; 4],
     path_length: u64
 ) -> BoundaryScanResult
     requires path_length <= PROJECTION_MAX_PATH_SEGMENTS
@@ -452,7 +452,7 @@ public machine find_projection_boundary(
 }
 
 machine prefix_has_representation_view_loop(
-    path: [|capture|::PathSegmentEntry; 4],
+    path: @[|capture|::PathSegmentEntry; 4],
     prefix_length: u64,
     segment_index: u64
 ) -> bool
@@ -473,7 +473,7 @@ machine prefix_has_representation_view_loop(
 // Mirrors `active_view` activation when encountering a `RepresentationView` segment.
 public machine activates_representation_aggregate_view(
     has_existing_aggregate_view: bool,
-    path: [|capture|::PathSegmentEntry; 4],
+    path: @[|capture|::PathSegmentEntry; 4],
     prefix_length: u64
 ) -> bool
     requires prefix_length <= PROJECTION_MAX_PATH_SEGMENTS
