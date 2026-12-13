@@ -1890,6 +1890,35 @@ machine lower_linear_argument_postcondition(
     require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
 }
 
+machine lower_qualified_slice_fields(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let plain: @[u8] = "domain[u8]::Utf8 requires true; data Item<'a> { reason: @'a[u8] in Utf8; } data Wrap<'a> { item: Item<'a>; } machine reject() -> Item { Item { reason: \"one scalar result\" as + Utf8 } }";
+    require_true(|index|::scan_file(plain, ts, prog));
+    let plain_id: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(plain, prog, mono, plain_id, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    let record: @[u8] = "domain[u8]::Utf8 requires true; data Item<'a> { reason: @'a[u8] in Utf8; } data Wrap<'a> { item: Item<'a>; } machine reject() -> Wrap { Wrap { item: Item { reason: \"one scalar result\" as + Utf8 } } }";
+    require_true(|index|::scan_file(record, ts, prog));
+    let record_id: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(record, prog, mono, record_id, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    let invalid: @[u8] = "domain[u8]::Utf8 requires true; data Item<'a> { reason: @'a[u8] in Utf8; } data Wrap<'a> { item: Item<'a>; } machine reject() -> Wrap { Wrap { item: Item { reason: \"one scalar result\" } } }";
+    require_true(|index|::scan_file(invalid, ts, prog));
+    let invalid_id: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(invalid, prog, mono, invalid_id, ts, ir) && !ir.ok);
+    let as_domain: @[u8] = "domain[u8]::Utf8 requires true; data Item<'a> { reason: @'a[u8]; } data Wrap<'a> { item: Item<'a>; } machine reject() -> Item { Item { reason: \"one scalar result\" as + Utf8 } }";
+    require_true(|index|::scan_file(as_domain, ts, prog));
+    let as_domain_id: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(as_domain, prog, mono, as_domain_id, ts, ir) && !ir.ok);
+}
+
 machine lower_record_field_operands(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
