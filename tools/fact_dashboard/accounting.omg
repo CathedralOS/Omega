@@ -1,0 +1,2433 @@
+// Pure `# omega-fact-accounting/1` stage-boundary accounting parser, validator,
+// aggregator, strict-gate evaluator, and deterministic Markdown renderer.
+
+use text_buffer.omg;
+
+public const MAX_ACCOUNTING_ROWS: u64 = 64;
+public const MAX_BOUNDARY_ROLLUPS: u64 = 32;
+public const MAX_IDENTIFIER_LENGTH: u64 = 48;
+public const MAX_METADATA_LENGTH: u64 = 256;
+public const EXPECTED_COLUMN_COUNT: u64 = 28;
+
+public const COMPILER_RUST: u8 = 1;
+public const COMPILER_OMEGA: u8 = 2;
+
+public const SCOPE_CORPUS: u8 = 1;
+public const SCOPE_ARCHITECTURAL: u8 = 2;
+
+public const GATE_PASS: u8 = 1;
+public const GATE_OPEN: u8 = 2;
+public const GATE_FAIL: u8 = 3;
+
+public const ERROR_NONE: u32 = 0;
+public const ERROR_MISSING_MAGIC: u32 = 1;
+public const ERROR_MISSING_COLUMN_HEADER: u32 = 2;
+public const ERROR_INVALID_COLUMN_HEADER: u32 = 3;
+public const ERROR_EMPTY_DATA: u32 = 4;
+public const ERROR_TOO_MANY_ROWS: u32 = 5;
+public const ERROR_WRONG_COLUMN_COUNT: u32 = 6;
+public const ERROR_INVALID_COMPILER: u32 = 7;
+public const ERROR_INVALID_IDENTIFIER: u32 = 8;
+public const ERROR_INVALID_SCOPE: u32 = 9;
+public const ERROR_INVALID_UNSIGNED: u32 = 10;
+public const ERROR_DISPOSITION_IMBALANCE: u32 = 11;
+public const ERROR_FAMILY_BOUND: u32 = 12;
+public const ERROR_PARITY_BOUND: u32 = 13;
+public const ERROR_TOO_MANY_ROLLUPS: u32 = 14;
+public const ERROR_AGGREGATION_OVERFLOW: u32 = 15;
+public const ERROR_REPORT_OVERFLOW: u32 = 16;
+
+public data AccountingRow {
+    compiler_impl: u8;
+    coverage_scope: u8;
+    stage_boundary: [u8; 48];
+    stage_boundary_length: u64;
+    machine_id: [u8; 48];
+    machine_id_length: u64;
+    inventoried_families_total: u64;
+    inventoried_families_accounted: u64;
+    facts_in: u64;
+    preserved: u64;
+    translated: u64;
+    legitimately_invalidated: u64;
+    discharged: u64;
+    retained_as_provenance: u64;
+    unexplained_loss: u64;
+    avoidable_rediscovery_count: u64;
+    invalidated_reused_count: u64;
+    silent_substitution_count: u64;
+    undetected_mutations_count: u64;
+    rust_omega_qualified_total: u64;
+    rust_omega_qualified_agreed: u64;
+    supported_cases: u64;
+    unsupported_cases: u64;
+    unresolved_cases: u64;
+    inapplicable_cases: u64;
+    wall_ms: u64;
+    peak_rss_kib: u64;
+    artifact_bytes: u64;
+    proof_searches: u64;
+    proof_verifications: u64;
+}
+
+public data AccountingTable {
+    baseline_revision: [u8; 256];
+    baseline_revision_length: u64;
+    generated_date: [u8; 256];
+    generated_date_length: u64;
+    notes: [u8; 256];
+    notes_length: u64;
+    rows: [AccountingRow; 64];
+    row_count: u64;
+    corpus_row_count: u64;
+    architectural_row_count: u64;
+}
+
+public data BoundaryRollup {
+    compiler_impl: u8;
+    has_corpus_rows: bool;
+    has_architectural_rows: bool;
+    stage_boundary: [u8; 48];
+    stage_boundary_length: u64;
+    row_count: u64;
+    inventoried_families_total: u64;
+    inventoried_families_accounted: u64;
+    facts_in: u64;
+    preserved: u64;
+    translated: u64;
+    legitimately_invalidated: u64;
+    discharged: u64;
+    retained_as_provenance: u64;
+    unexplained_loss: u64;
+    avoidable_rediscovery_count: u64;
+    invalidated_reused_count: u64;
+    silent_substitution_count: u64;
+    undetected_mutations_count: u64;
+    rust_omega_qualified_total: u64;
+    rust_omega_qualified_agreed: u64;
+    supported_cases: u64;
+    unsupported_cases: u64;
+    unresolved_cases: u64;
+    inapplicable_cases: u64;
+    wall_ms: u64;
+    peak_rss_kib: u64;
+    artifact_bytes: u64;
+    proof_searches: u64;
+    proof_verifications: u64;
+}
+
+public data RollupTable {
+    rollups: [BoundaryRollup; 32];
+    rollup_count: u64;
+}
+
+public data ScopeTotals {
+    row_count: u64;
+    inventoried_families_total: u64;
+    inventoried_families_accounted: u64;
+    facts_in: u64;
+    unexplained_loss: u64;
+    avoidable_rediscovery_count: u64;
+    invalidated_reused_count: u64;
+    silent_substitution_count: u64;
+    undetected_mutations_count: u64;
+    rust_omega_qualified_total: u64;
+    rust_omega_qualified_agreed: u64;
+    supported_cases: u64;
+    unsupported_cases: u64;
+    unresolved_cases: u64;
+    inapplicable_cases: u64;
+}
+
+public data EvaluationOutcome [copy] {
+    error_code: u32;
+    error_line: u64;
+    strict_passed: bool;
+    strict_failed_boundaries: u64;
+    total_unexplained_loss: u64;
+    total_invalidated_reused: u64;
+    total_silent_substitution: u64;
+    total_undetected_mutations: u64;
+}
+
+public data ColumnSpan [copy] {
+    start_offset: u64;
+    end_offset: u64;
+}
+
+public data SplitLine {
+    spans: [ColumnSpan; 28];
+    column_count: u64;
+    overflowed: bool;
+}
+
+public data DashboardState {
+    table: AccountingTable;
+    rollups: RollupTable;
+    report: |text_buffer|::ReportBuffer;
+    outcome: EvaluationOutcome;
+}
+
+public machine reset_table(
+    table: @mutable AccountingTable
+)
+    reaches none
+    terminates?
+{
+    table.baseline_revision_length = 0;
+    table.generated_date_length = 0;
+    table.notes_length = 0;
+    table.row_count = 0;
+    table.corpus_row_count = 0;
+    table.architectural_row_count = 0;
+}
+
+public machine reset_rollups(
+    rollups: @mutable RollupTable
+)
+    reaches none
+    terminates?
+{
+    rollups.rollup_count = 0;
+}
+
+machine reset_scope_totals(
+    totals: @mutable ScopeTotals
+)
+    reaches none
+    terminates?
+{
+    totals.row_count = 0;
+    totals.inventoried_families_total = 0;
+    totals.inventoried_families_accounted = 0;
+    totals.facts_in = 0;
+    totals.unexplained_loss = 0;
+    totals.avoidable_rediscovery_count = 0;
+    totals.invalidated_reused_count = 0;
+    totals.silent_substitution_count = 0;
+    totals.undetected_mutations_count = 0;
+    totals.rust_omega_qualified_total = 0;
+    totals.rust_omega_qualified_agreed = 0;
+    totals.supported_cases = 0;
+    totals.unsupported_cases = 0;
+    totals.unresolved_cases = 0;
+    totals.inapplicable_cases = 0;
+}
+
+public machine dispositions_balance(
+    facts_in: u64,
+    preserved: u64,
+    translated: u64,
+    legitimately_invalidated: u64,
+    discharged: u64,
+    retained_as_provenance: u64,
+    unexplained_loss: u64
+) -> bool
+    reaches none
+    terminates?
+{
+    transition preserved <= facts_in {
+        true -> subtract_translated(facts_in - preserved, translated, legitimately_invalidated, discharged, retained_as_provenance, unexplained_loss),
+        false -> false
+    }
+
+    machine subtract_translated(
+        remaining: u64,
+        translated: u64,
+        legitimately_invalidated: u64,
+        discharged: u64,
+        retained_as_provenance: u64,
+        unexplained_loss: u64
+    ) -> bool
+        reaches none
+        terminates?
+    {
+        transition translated <= remaining {
+            true -> subtract_invalidated(remaining - translated, legitimately_invalidated, discharged, retained_as_provenance, unexplained_loss),
+            false -> false
+        }
+    }
+
+    machine subtract_invalidated(
+        remaining: u64,
+        legitimately_invalidated: u64,
+        discharged: u64,
+        retained_as_provenance: u64,
+        unexplained_loss: u64
+    ) -> bool
+        reaches none
+        terminates?
+    {
+        transition legitimately_invalidated <= remaining {
+            true -> subtract_discharged(remaining - legitimately_invalidated, discharged, retained_as_provenance, unexplained_loss),
+            false -> false
+        }
+    }
+
+    machine subtract_discharged(
+        remaining: u64,
+        discharged: u64,
+        retained_as_provenance: u64,
+        unexplained_loss: u64
+    ) -> bool
+        reaches none
+        terminates?
+    {
+        transition discharged <= remaining {
+            true -> subtract_provenance(remaining - discharged, retained_as_provenance, unexplained_loss),
+            false -> false
+        }
+    }
+
+    machine subtract_provenance(
+        remaining: u64,
+        retained_as_provenance: u64,
+        unexplained_loss: u64
+    ) -> bool
+        reaches none
+        terminates?
+    {
+        transition retained_as_provenance <= remaining {
+            true -> (remaining - retained_as_provenance) == unexplained_loss,
+            false -> false
+        }
+    }
+}
+
+public machine evaluate_gate_status(
+    facts_in: u64,
+    unexplained_loss: u64,
+    avoidable_rediscovery_count: u64,
+    invalidated_reused_count: u64,
+    silent_substitution_count: u64,
+    undetected_mutations_count: u64,
+    inventoried_families_total: u64,
+    inventoried_families_accounted: u64,
+    rust_omega_qualified_total: u64,
+    rust_omega_qualified_agreed: u64,
+    unsupported_cases: u64,
+    unresolved_cases: u64,
+    inapplicable_cases: u64
+) -> u8
+    reaches none
+    terminates?
+{
+    let has_strict_failure: bool = unexplained_loss > 0 || invalidated_reused_count > 0 || silent_substitution_count > 0 || undetected_mutations_count > 0;
+    transition has_strict_failure {
+        true -> GATE_FAIL,
+        false ->
+            check_open(
+                facts_in,
+                avoidable_rediscovery_count,
+                inventoried_families_total,
+                inventoried_families_accounted,
+                rust_omega_qualified_total,
+                rust_omega_qualified_agreed,
+                unsupported_cases,
+                unresolved_cases,
+                inapplicable_cases
+            )
+    }
+
+    machine check_open(
+        facts_in: u64,
+        avoidable_rediscovery_count: u64,
+        inventoried_families_total: u64,
+        inventoried_families_accounted: u64,
+        rust_omega_qualified_total: u64,
+        rust_omega_qualified_agreed: u64,
+        unsupported_cases: u64,
+        unresolved_cases: u64,
+        inapplicable_cases: u64
+    ) -> u8
+        reaches none
+        terminates?
+    {
+        let has_open_gap: bool = unresolved_cases > 0 || unsupported_cases > 0 || avoidable_rediscovery_count > 0 || inventoried_families_accounted < inventoried_families_total
+            || rust_omega_qualified_agreed < rust_omega_qualified_total || (facts_in == 0 && inapplicable_cases == 0);
+        match has_open_gap {
+            true -> GATE_OPEN,
+            false -> GATE_PASS
+        }
+    }
+}
+
+public machine gate_label(
+    gate_code: u8
+) -> @[u8]
+    reaches none
+    terminates?
+{
+    match gate_code {
+        1 -> "PASS",
+        2 -> "OPEN",
+        _ -> "FAIL"
+    }
+}
+
+public machine error_description(
+    error_code: u32
+) -> @[u8]
+    reaches none
+    terminates?
+{
+    match error_code {
+        0 -> "ok",
+        1 -> "missing required `# omega-fact-accounting/1` magic header on line 1",
+        2 -> "missing required 28-column tab-separated header before data rows",
+        3 -> "column header does not match canonical `# omega-fact-accounting/1` 28-column schema",
+        4 -> "input contains zero data rows",
+        5 -> "input exceeds maximum supported row count (64)",
+        6 -> "data row does not have exactly 28 tab-separated columns",
+        7 -> "invalid compiler_impl (expected `Rust` or `Omega`)",
+        8 -> "invalid stage_boundary or machine_id (must be non-empty ASCII <= 48 bytes without whitespace, pipe, or backtick)",
+        9 -> "invalid coverage_scope (expected `corpus` or `architectural`)",
+        10 -> "invalid unsigned 64-bit integer field",
+        11 -> "disposition conservation failed (`facts_in != sum(dispositions)`)",
+        12 -> "family bound violated (`inventoried_families_accounted > inventoried_families_total`)",
+        13 -> "parity bound violated (`rust_omega_qualified_agreed > rust_omega_qualified_total`)",
+        14 -> "input exceeds maximum distinct `(compiler_impl, stage_boundary)` rollups (32)",
+        15 -> "unsigned 64-bit integer overflow while aggregating boundary rollups",
+        16 -> "rendered Markdown report exceeded 65536-byte output buffer capacity",
+        _ -> "unknown accounting error"
+    }
+}
+
+machine is_valid_identifier(
+    identifier: @[u8]
+) -> bool
+    reaches none
+    terminates?
+{
+    transition identifier.length > 0 && identifier.length <= MAX_IDENTIFIER_LENGTH {
+        true -> check_bytes(identifier, 0),
+        false -> false
+    }
+
+    machine check_bytes(
+        identifier: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= identifier.length
+        reaches none
+        terminates?
+    {
+        transition byte_index < identifier.length {
+            true -> check_step(identifier, byte_index),
+            false -> true
+        }
+    }
+
+    machine check_step(
+        identifier: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires byte_index < identifier.length
+        reaches none
+        terminates?
+    {
+        let character: u8 = identifier[byte_index];
+        let allowed_character: bool = character >= 33 && character <= 126 && character != 124 && character != 96;
+        transition allowed_character {
+            true -> check_bytes(identifier, byte_index + 1),
+            false -> false
+        }
+    }
+}
+
+machine split_tab_columns(
+    line_bytes: @[u8],
+    split_out: @mutable SplitLine
+)
+    reaches none
+    terminates?
+{
+    split_out.column_count = 0;
+    split_out.overflowed = false;
+    walk_columns(line_bytes, 0, split_out);
+
+    machine walk_columns(
+        line_bytes: @[u8],
+        field_start: u64,
+        split_out: @mutable SplitLine
+    )
+        requires field_start <= line_bytes.length
+        reaches none
+        terminates?
+    {
+        let tab_offset: u64 = |text_buffer|::find_byte(line_bytes, field_start, 9);
+        let current_column: u64 = split_out.column_count;
+        transition current_column < EXPECTED_COLUMN_COUNT {
+            true -> store_column(line_bytes, field_start, tab_offset, current_column, split_out),
+            false -> {
+                split_out.overflowed = true;
+            }
+        }
+    }
+
+    machine store_column(
+        line_bytes: @[u8],
+        field_start: u64,
+        tab_offset: u64,
+        current_column: u64,
+        split_out: @mutable SplitLine
+    )
+        requires field_start <= tab_offset && tab_offset <= line_bytes.length && current_column < EXPECTED_COLUMN_COUNT
+        reaches none
+        terminates?
+    {
+        split_out.spans[current_column] = ColumnSpan { start_offset: field_start, end_offset: tab_offset };
+        split_out.column_count = current_column + 1;
+        transition tab_offset < line_bytes.length {
+            true -> walk_columns(line_bytes, tab_offset + 1, split_out),
+            false -> {}
+        }
+    }
+}
+
+machine expected_header_name(
+    column_index: u64
+) -> @[u8]
+    reaches none
+    terminates?
+{
+    match column_index {
+        0 -> "compiler_impl",
+        1 -> "stage_boundary",
+        2 -> "machine_id",
+        3 -> "coverage_scope",
+        4 -> "inventoried_families_total",
+        5 -> "inventoried_families_accounted",
+        6 -> "facts_in",
+        7 -> "preserved",
+        8 -> "translated",
+        9 -> "legitimately_invalidated",
+        10 -> "discharged",
+        11 -> "retained_as_provenance",
+        12 -> "unexplained_loss",
+        13 -> "avoidable_rediscovery_count",
+        14 -> "invalidated_reused_count",
+        15 -> "silent_substitution_count",
+        16 -> "undetected_mutations_count",
+        17 -> "rust_omega_qualified_total",
+        18 -> "rust_omega_qualified_agreed",
+        19 -> "supported_cases",
+        20 -> "unsupported_cases",
+        21 -> "unresolved_cases",
+        22 -> "inapplicable_cases",
+        23 -> "wall_ms",
+        24 -> "peak_rss_kib",
+        25 -> "artifact_bytes",
+        26 -> "proof_searches",
+        _ -> "proof_verifications"
+    }
+}
+
+machine validate_column_header(
+    line_bytes: @[u8]
+) -> bool
+    reaches none
+    terminates?
+{
+    mutable split_line: SplitLine;
+    split_tab_columns(line_bytes, @mutable split_line);
+    transition (!split_line.overflowed) && split_line.column_count == EXPECTED_COLUMN_COUNT {
+        true -> check_header_column(line_bytes, @split_line, 0),
+        false -> false
+    }
+
+    machine check_header_column(
+        line_bytes: @[u8],
+        split_line: @SplitLine,
+        column_index: u64
+    ) -> bool
+        requires column_index <= EXPECTED_COLUMN_COUNT
+        reaches none
+        terminates?
+    {
+        transition column_index < EXPECTED_COLUMN_COUNT {
+            true -> check_header_step(line_bytes, split_line, column_index),
+            false -> true
+        }
+    }
+
+    machine check_header_step(
+        line_bytes: @[u8],
+        split_line: @SplitLine,
+        column_index: u64
+    ) -> bool
+        requires column_index < EXPECTED_COLUMN_COUNT
+        reaches none
+        terminates?
+    {
+        let span: ColumnSpan = split_line.spans[column_index];
+        transition span.start_offset <= span.end_offset && span.end_offset <= line_bytes.length {
+            true -> compare_header_slice(line_bytes, split_line, column_index, span.start_offset, span.end_offset),
+            false -> false
+        }
+    }
+
+    machine compare_header_slice(
+        line_bytes: @[u8],
+        split_line: @SplitLine,
+        column_index: u64,
+        start_offset: u64,
+        end_offset: u64
+    ) -> bool
+        requires column_index < EXPECTED_COLUMN_COUNT && start_offset <= end_offset && end_offset <= line_bytes.length
+        reaches none
+        terminates?
+    {
+        transition |text_buffer|::bytes_equal(@line_bytes[start_offset..end_offset], expected_header_name(column_index)) {
+            true -> check_header_column(line_bytes, split_line, column_index + 1),
+            false -> false
+        }
+    }
+}
+
+machine parse_column_u64(
+    line_bytes: @[u8],
+    split_line: @SplitLine,
+    column_index: u64
+) -> |text_buffer|::ParsedUnsigned
+    requires column_index < EXPECTED_COLUMN_COUNT
+    reaches none
+    terminates?
+{
+    let span: ColumnSpan = split_line.spans[column_index];
+    transition span.start_offset <= span.end_offset && span.end_offset <= line_bytes.length {
+        true -> parse_span(line_bytes, span.start_offset, span.end_offset),
+        false -> |text_buffer|::ParsedUnsigned { valid: false, value: 0 }
+    }
+
+    machine parse_span(
+        line_bytes: @[u8],
+        start_offset: u64,
+        end_offset: u64
+    ) -> |text_buffer|::ParsedUnsigned
+        requires start_offset <= end_offset && end_offset <= line_bytes.length
+        reaches none
+        terminates?
+    {
+        |text_buffer|::parse_u64(@line_bytes[start_offset..end_offset])
+    }
+}
+
+machine parse_data_row(
+    line_bytes: @[u8],
+    row: @mutable AccountingRow
+) -> u32
+    reaches none
+    terminates?
+{
+    mutable split_line: SplitLine;
+    split_tab_columns(line_bytes, @mutable split_line);
+    transition (!split_line.overflowed) && split_line.column_count == EXPECTED_COLUMN_COUNT {
+        true -> parse_compiler_column(line_bytes, @split_line, row),
+        false -> ERROR_WRONG_COLUMN_COUNT
+    }
+
+    machine parse_compiler_column(
+        line_bytes: @[u8],
+        split_line: @SplitLine,
+        row: @mutable AccountingRow
+    ) -> u32
+        reaches none
+        terminates?
+    {
+        let span: ColumnSpan = split_line.spans[0];
+        transition span.start_offset <= span.end_offset && span.end_offset <= line_bytes.length {
+            true -> check_compiler_name(line_bytes, split_line, row, span.start_offset, span.end_offset),
+            false -> ERROR_INVALID_COMPILER
+        }
+    }
+
+    machine check_compiler_name(
+        line_bytes: @[u8],
+        split_line: @SplitLine,
+        row: @mutable AccountingRow,
+        start_offset: u64,
+        end_offset: u64
+    ) -> u32
+        requires start_offset <= end_offset && end_offset <= line_bytes.length
+        reaches none
+        terminates?
+    {
+        let slice: @[u8] = @line_bytes[start_offset..end_offset];
+        transition |text_buffer|::bytes_equal(slice, "Rust") {
+            true -> {
+                row.compiler_impl = COMPILER_RUST;
+                parse_stage_boundary(line_bytes, split_line, row)
+            },
+            false -> check_omega_name(line_bytes, split_line, row, slice)
+        }
+    }
+
+    machine check_omega_name(
+        line_bytes: @[u8],
+        split_line: @SplitLine,
+        row: @mutable AccountingRow,
+        slice: @[u8]
+    ) -> u32
+        reaches none
+        terminates?
+    {
+        transition |text_buffer|::bytes_equal(slice, "Omega") {
+            true -> {
+                row.compiler_impl = COMPILER_OMEGA;
+                parse_stage_boundary(line_bytes, split_line, row)
+            },
+            false -> ERROR_INVALID_COMPILER
+        }
+    }
+
+    machine parse_stage_boundary(
+        line_bytes: @[u8],
+        split_line: @SplitLine,
+        row: @mutable AccountingRow
+    ) -> u32
+        reaches none
+        terminates?
+    {
+        let span: ColumnSpan = split_line.spans[1];
+        transition span.start_offset <= span.end_offset && span.end_offset <= line_bytes.length {
+            true -> store_stage_boundary(line_bytes, split_line, row, span.start_offset, span.end_offset),
+            false -> ERROR_INVALID_IDENTIFIER
+        }
+    }
+
+    machine store_stage_boundary(
+        line_bytes: @[u8],
+        split_line: @SplitLine,
+        row: @mutable AccountingRow,
+        start_offset: u64,
+        end_offset: u64
+    ) -> u32
+        requires start_offset <= end_offset && end_offset <= line_bytes.length
+        reaches none
+        terminates?
+    {
+        let slice: @[u8] = @line_bytes[start_offset..end_offset];
+        transition is_valid_identifier(slice) {
+            true -> {
+                row.stage_boundary_length = |text_buffer|::copy_slice_clamped(slice, @mutable row.stage_boundary[..]);
+                parse_machine_identifier(line_bytes, split_line, row)
+            },
+            false -> ERROR_INVALID_IDENTIFIER
+        }
+    }
+
+    machine parse_machine_identifier(
+        line_bytes: @[u8],
+        split_line: @SplitLine,
+        row: @mutable AccountingRow
+    ) -> u32
+        reaches none
+        terminates?
+    {
+        let span: ColumnSpan = split_line.spans[2];
+        transition span.start_offset <= span.end_offset && span.end_offset <= line_bytes.length {
+            true -> store_machine_identifier(line_bytes, split_line, row, span.start_offset, span.end_offset),
+            false -> ERROR_INVALID_IDENTIFIER
+        }
+    }
+
+    machine store_machine_identifier(
+        line_bytes: @[u8],
+        split_line: @SplitLine,
+        row: @mutable AccountingRow,
+        start_offset: u64,
+        end_offset: u64
+    ) -> u32
+        requires start_offset <= end_offset && end_offset <= line_bytes.length
+        reaches none
+        terminates?
+    {
+        let slice: @[u8] = @line_bytes[start_offset..end_offset];
+        transition is_valid_identifier(slice) {
+            true -> {
+                row.machine_id_length = |text_buffer|::copy_slice_clamped(slice, @mutable row.machine_id[..]);
+                parse_coverage_scope(line_bytes, split_line, row)
+            },
+            false -> ERROR_INVALID_IDENTIFIER
+        }
+    }
+
+    machine parse_coverage_scope(
+        line_bytes: @[u8],
+        split_line: @SplitLine,
+        row: @mutable AccountingRow
+    ) -> u32
+        reaches none
+        terminates?
+    {
+        let span: ColumnSpan = split_line.spans[3];
+        transition span.start_offset <= span.end_offset && span.end_offset <= line_bytes.length {
+            true -> check_scope_name(line_bytes, split_line, row, span.start_offset, span.end_offset),
+            false -> ERROR_INVALID_SCOPE
+        }
+    }
+
+    machine check_scope_name(
+        line_bytes: @[u8],
+        split_line: @SplitLine,
+        row: @mutable AccountingRow,
+        start_offset: u64,
+        end_offset: u64
+    ) -> u32
+        requires start_offset <= end_offset && end_offset <= line_bytes.length
+        reaches none
+        terminates?
+    {
+        let slice: @[u8] = @line_bytes[start_offset..end_offset];
+        transition |text_buffer|::bytes_equal(slice, "corpus") {
+            true -> {
+                row.coverage_scope = SCOPE_CORPUS;
+                parse_numeric_columns(line_bytes, split_line, row)
+            },
+            false -> check_architectural_scope(line_bytes, split_line, row, slice)
+        }
+    }
+
+    machine check_architectural_scope(
+        line_bytes: @[u8],
+        split_line: @SplitLine,
+        row: @mutable AccountingRow,
+        slice: @[u8]
+    ) -> u32
+        reaches none
+        terminates?
+    {
+        transition |text_buffer|::bytes_equal(slice, "architectural") {
+            true -> {
+                row.coverage_scope = SCOPE_ARCHITECTURAL;
+                parse_numeric_columns(line_bytes, split_line, row)
+            },
+            false -> ERROR_INVALID_SCOPE
+        }
+    }
+
+    machine parse_numeric_columns(
+        line_bytes: @[u8],
+        split_line: @SplitLine,
+        row: @mutable AccountingRow
+    ) -> u32
+        reaches none
+        terminates?
+    {
+        let families_total: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 4);
+        let families_accounted: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 5);
+        let facts_in: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 6);
+        let preserved: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 7);
+        let translated: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 8);
+        let legitimately_invalidated: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 9);
+        let discharged: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 10);
+        let retained_as_provenance: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 11);
+        let unexplained_loss: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 12);
+        let avoidable_rediscovery: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 13);
+        let invalidated_reused: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 14);
+        let silent_substitution: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 15);
+        let undetected_mutations: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 16);
+        let qualified_total: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 17);
+        let qualified_agreed: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 18);
+        let supported_cases: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 19);
+        let unsupported_cases: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 20);
+        let unresolved_cases: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 21);
+        let inapplicable_cases: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 22);
+        let wall_ms: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 23);
+        let peak_rss_kib: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 24);
+        let artifact_bytes: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 25);
+        let proof_searches: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 26);
+        let proof_verifications: |text_buffer|::ParsedUnsigned = parse_column_u64(line_bytes, split_line, 27);
+
+        let first_half_valid: bool = families_total.valid && families_accounted.valid && facts_in.valid && preserved.valid && translated.valid
+            && legitimately_invalidated.valid && discharged.valid && retained_as_provenance.valid && unexplained_loss.valid && avoidable_rediscovery.valid
+            && invalidated_reused.valid && silent_substitution.valid;
+        let second_half_valid: bool = undetected_mutations.valid && qualified_total.valid && qualified_agreed.valid && supported_cases.valid && unsupported_cases.valid
+            && unresolved_cases.valid && inapplicable_cases.valid && wall_ms.valid && peak_rss_kib.valid && artifact_bytes.valid && proof_searches.valid
+            && proof_verifications.valid;
+
+        transition first_half_valid && second_half_valid {
+            true -> {
+                row.inventoried_families_total = families_total.value;
+                row.inventoried_families_accounted = families_accounted.value;
+                row.facts_in = facts_in.value;
+                row.preserved = preserved.value;
+                row.translated = translated.value;
+                row.legitimately_invalidated = legitimately_invalidated.value;
+                row.discharged = discharged.value;
+                row.retained_as_provenance = retained_as_provenance.value;
+                row.unexplained_loss = unexplained_loss.value;
+                row.avoidable_rediscovery_count = avoidable_rediscovery.value;
+                row.invalidated_reused_count = invalidated_reused.value;
+                row.silent_substitution_count = silent_substitution.value;
+                row.undetected_mutations_count = undetected_mutations.value;
+                row.rust_omega_qualified_total = qualified_total.value;
+                row.rust_omega_qualified_agreed = qualified_agreed.value;
+                row.supported_cases = supported_cases.value;
+                row.unsupported_cases = unsupported_cases.value;
+                row.unresolved_cases = unresolved_cases.value;
+                row.inapplicable_cases = inapplicable_cases.value;
+                row.wall_ms = wall_ms.value;
+                row.peak_rss_kib = peak_rss_kib.value;
+                row.artifact_bytes = artifact_bytes.value;
+                row.proof_searches = proof_searches.value;
+                row.proof_verifications = proof_verifications.value;
+                validate_row_invariants(row)
+            },
+            false -> ERROR_INVALID_UNSIGNED
+        }
+    }
+
+    machine validate_row_invariants(
+        row: @mutable AccountingRow
+    ) -> u32
+        reaches none
+        terminates?
+    {
+        transition row.inventoried_families_accounted <= row.inventoried_families_total {
+            true -> check_parity_bound(row),
+            false -> ERROR_FAMILY_BOUND
+        }
+    }
+
+    machine check_parity_bound(
+        row: @mutable AccountingRow
+    ) -> u32
+        reaches none
+        terminates?
+    {
+        transition row.rust_omega_qualified_agreed <= row.rust_omega_qualified_total {
+            true -> check_balance(row),
+            false -> ERROR_PARITY_BOUND
+        }
+    }
+
+    machine check_balance(
+        row: @mutable AccountingRow
+    ) -> u32
+        reaches none
+        terminates?
+    {
+        let balanced: bool = dispositions_balance(
+            row.facts_in,
+            row.preserved,
+            row.translated,
+            row.legitimately_invalidated,
+            row.discharged,
+            row.retained_as_provenance,
+            row.unexplained_loss
+        );
+        match balanced {
+            true -> ERROR_NONE,
+            false -> ERROR_DISPOSITION_IMBALANCE
+        }
+    }
+}
+
+machine capture_metadata_comment(
+    line_bytes: @[u8],
+    table: @mutable AccountingTable
+)
+    reaches none
+    terminates?
+{
+    let revision_prefix: @[u8] = "# baseline_revision=";
+    let date_prefix: @[u8] = "# generated_date=";
+    let notes_prefix: @[u8] = "# notes=";
+    transition |text_buffer|::bytes_starts_with(line_bytes, revision_prefix) {
+        true -> store_revision(line_bytes, revision_prefix.length, table),
+        false -> check_date(line_bytes, date_prefix, notes_prefix, table)
+    }
+
+    machine store_revision(
+        line_bytes: @[u8],
+        prefix_length: u64,
+        table: @mutable AccountingTable
+    )
+        reaches none
+        terminates?
+    {
+        transition prefix_length <= line_bytes.length {
+            true -> {
+                table.baseline_revision_length = |text_buffer|::copy_slice_clamped(
+                    @line_bytes[prefix_length..line_bytes.length],
+                    @mutable table.baseline_revision[..]
+                );
+            },
+            false -> {}
+        }
+    }
+
+    machine check_date(
+        line_bytes: @[u8],
+        date_prefix: @[u8],
+        notes_prefix: @[u8],
+        table: @mutable AccountingTable
+    )
+        reaches none
+        terminates?
+    {
+        transition |text_buffer|::bytes_starts_with(line_bytes, date_prefix) {
+            true -> store_date(line_bytes, date_prefix.length, table),
+            false -> check_notes(line_bytes, notes_prefix, table)
+        }
+    }
+
+    machine store_date(
+        line_bytes: @[u8],
+        prefix_length: u64,
+        table: @mutable AccountingTable
+    )
+        reaches none
+        terminates?
+    {
+        transition prefix_length <= line_bytes.length {
+            true -> {
+                table.generated_date_length = |text_buffer|::copy_slice_clamped(
+                    @line_bytes[prefix_length..line_bytes.length],
+                    @mutable table.generated_date[..]
+                );
+            },
+            false -> {}
+        }
+    }
+
+    machine check_notes(
+        line_bytes: @[u8],
+        notes_prefix: @[u8],
+        table: @mutable AccountingTable
+    )
+        reaches none
+        terminates?
+    {
+        transition |text_buffer|::bytes_starts_with(line_bytes, notes_prefix) {
+            true -> store_notes(line_bytes, notes_prefix.length, table),
+            false -> {}
+        }
+    }
+
+    machine store_notes(
+        line_bytes: @[u8],
+        prefix_length: u64,
+        table: @mutable AccountingTable
+    )
+        reaches none
+        terminates?
+    {
+        transition prefix_length <= line_bytes.length {
+            true -> {
+                table.notes_length = |text_buffer|::copy_slice_clamped(@line_bytes[prefix_length..line_bytes.length], @mutable table.notes[..]);
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine parse_accounting_tsv(
+    input_bytes: @[u8],
+    table: @mutable AccountingTable,
+    error_line_out: @mutable u64
+) -> u32
+    reaches none
+    terminates?
+{
+    reset_table(table);
+    $error_line_out = 1;
+    transition input_bytes.length == 0 {
+        true -> ERROR_MISSING_MAGIC,
+        false -> parse_lines(input_bytes, 0, 1, false, false, table, error_line_out)
+    }
+
+    machine strip_trailing_cr(
+        input_bytes: @[u8],
+        line_start: u64,
+        line_end: u64
+    ) -> u64
+        requires line_start <= line_end && line_end <= input_bytes.length
+        ensures result >= line_start && result <= line_end
+        reaches none
+        terminates?
+    {
+        transition line_end > line_start {
+            true -> check_last_byte(input_bytes, line_start, line_end),
+            false -> line_end
+        }
+    }
+
+    machine check_last_byte(
+        input_bytes: @[u8],
+        line_start: u64,
+        line_end: u64
+    ) -> u64
+        requires line_start < line_end && line_end <= input_bytes.length
+        ensures result >= line_start && result <= line_end
+        reaches none
+        terminates?
+    {
+        transition input_bytes[line_end - 1] == 13 {
+            true -> line_end - 1,
+            false -> line_end
+        }
+    }
+
+    machine parse_lines(
+        input_bytes: @[u8],
+        offset: u64,
+        line_number: u64,
+        seen_magic: bool,
+        seen_header: bool,
+        table: @mutable AccountingTable,
+        error_line_out: @mutable u64
+    ) -> u32
+        requires offset <= input_bytes.length
+        reaches none
+        terminates?
+    {
+        transition offset < input_bytes.length {
+            true -> handle_line(input_bytes, offset, line_number, seen_magic, seen_header, table, error_line_out),
+            false -> finalize_parse(seen_magic, seen_header, table, line_number, error_line_out)
+        }
+    }
+
+    machine finalize_parse(
+        seen_magic: bool,
+        seen_header: bool,
+        table: @AccountingTable,
+        line_number: u64,
+        error_line_out: @mutable u64
+    ) -> u32
+        reaches none
+        terminates?
+    {
+        transition !seen_magic {
+            true -> {
+                $error_line_out = 1;
+                ERROR_MISSING_MAGIC
+            },
+            false -> check_seen_header(seen_header, table, line_number, error_line_out)
+        }
+    }
+
+    machine check_seen_header(
+        seen_header: bool,
+        table: @AccountingTable,
+        line_number: u64,
+        error_line_out: @mutable u64
+    ) -> u32
+        reaches none
+        terminates?
+    {
+        transition !seen_header {
+            true -> {
+                $error_line_out = line_number;
+                ERROR_MISSING_COLUMN_HEADER
+            },
+            false -> check_non_empty(table, line_number, error_line_out)
+        }
+    }
+
+    machine check_non_empty(
+        table: @AccountingTable,
+        line_number: u64,
+        error_line_out: @mutable u64
+    ) -> u32
+        reaches none
+        terminates?
+    {
+        transition table.row_count == 0 {
+            true -> {
+                $error_line_out = line_number;
+                ERROR_EMPTY_DATA
+            },
+            false -> ERROR_NONE
+        }
+    }
+
+    machine handle_line(
+        input_bytes: @[u8],
+        offset: u64,
+        line_number: u64,
+        seen_magic: bool,
+        seen_header: bool,
+        table: @mutable AccountingTable,
+        error_line_out: @mutable u64
+    ) -> u32
+        requires offset < input_bytes.length
+        reaches none
+        terminates?
+    {
+        let newline_offset: u64 = |text_buffer|::find_byte(input_bytes, offset, 10);
+        let clean_end: u64 = strip_trailing_cr(input_bytes, offset, newline_offset);
+        let next_offset: u64 = match newline_offset < input_bytes.length {
+            true -> newline_offset + 1,
+            false -> input_bytes.length
+        };
+        let line_slice: @[u8] = @input_bytes[offset..clean_end];
+        transition !seen_magic {
+            true -> check_magic_line(input_bytes, next_offset, line_number, line_slice, table, error_line_out),
+            false -> handle_post_magic(input_bytes, next_offset, line_number, seen_header, line_slice, table, error_line_out)
+        }
+    }
+
+    machine check_magic_line(
+        input_bytes: @[u8],
+        next_offset: u64,
+        line_number: u64,
+        line_slice: @[u8],
+        table: @mutable AccountingTable,
+        error_line_out: @mutable u64
+    ) -> u32
+        requires next_offset <= input_bytes.length
+        reaches none
+        terminates?
+    {
+        transition |text_buffer|::bytes_equal(line_slice, "# omega-fact-accounting/1") {
+            true -> parse_lines(input_bytes, next_offset, |text_buffer|::saturating_inc_u64(line_number), true, false, table, error_line_out),
+            false -> {
+                $error_line_out = line_number;
+                ERROR_MISSING_MAGIC
+            }
+        }
+    }
+
+    machine handle_post_magic(
+        input_bytes: @[u8],
+        next_offset: u64,
+        line_number: u64,
+        seen_header: bool,
+        line_slice: @[u8],
+        table: @mutable AccountingTable,
+        error_line_out: @mutable u64
+    ) -> u32
+        requires next_offset <= input_bytes.length
+        reaches none
+        terminates?
+    {
+        transition line_slice.length == 0 {
+            true -> parse_lines(input_bytes, next_offset, |text_buffer|::saturating_inc_u64(line_number), true, seen_header, table, error_line_out),
+            false -> check_comment_line(input_bytes, next_offset, line_number, seen_header, line_slice, table, error_line_out)
+        }
+    }
+
+    machine check_comment_line(
+        input_bytes: @[u8],
+        next_offset: u64,
+        line_number: u64,
+        seen_header: bool,
+        line_slice: @[u8],
+        table: @mutable AccountingTable,
+        error_line_out: @mutable u64
+    ) -> u32
+        requires next_offset <= input_bytes.length && line_slice.length > 0
+        reaches none
+        terminates?
+    {
+        transition line_slice[0] == 35 {
+            true -> {
+                capture_metadata_comment(line_slice, table);
+                parse_lines(input_bytes, next_offset, |text_buffer|::saturating_inc_u64(line_number), true, seen_header, table, error_line_out)
+            },
+            false -> handle_header_or_row(input_bytes, next_offset, line_number, seen_header, line_slice, table, error_line_out)
+        }
+    }
+
+    machine handle_header_or_row(
+        input_bytes: @[u8],
+        next_offset: u64,
+        line_number: u64,
+        seen_header: bool,
+        line_slice: @[u8],
+        table: @mutable AccountingTable,
+        error_line_out: @mutable u64
+    ) -> u32
+        requires next_offset <= input_bytes.length
+        reaches none
+        terminates?
+    {
+        transition !seen_header {
+            true -> check_header_line(input_bytes, next_offset, line_number, line_slice, table, error_line_out),
+            false -> append_data_row(input_bytes, next_offset, line_number, line_slice, table, error_line_out)
+        }
+    }
+
+    machine check_header_line(
+        input_bytes: @[u8],
+        next_offset: u64,
+        line_number: u64,
+        line_slice: @[u8],
+        table: @mutable AccountingTable,
+        error_line_out: @mutable u64
+    ) -> u32
+        requires next_offset <= input_bytes.length
+        reaches none
+        terminates?
+    {
+        transition validate_column_header(line_slice) {
+            true -> parse_lines(input_bytes, next_offset, |text_buffer|::saturating_inc_u64(line_number), true, true, table, error_line_out),
+            false -> {
+                $error_line_out = line_number;
+                ERROR_INVALID_COLUMN_HEADER
+            }
+        }
+    }
+
+    machine append_data_row(
+        input_bytes: @[u8],
+        next_offset: u64,
+        line_number: u64,
+        line_slice: @[u8],
+        table: @mutable AccountingTable,
+        error_line_out: @mutable u64
+    ) -> u32
+        requires next_offset <= input_bytes.length
+        reaches none
+        terminates?
+    {
+        let row_index: u64 = table.row_count;
+        transition row_index < MAX_ACCOUNTING_ROWS {
+            true -> parse_into_slot(input_bytes, next_offset, line_number, line_slice, row_index, table, error_line_out),
+            false -> {
+                $error_line_out = line_number;
+                ERROR_TOO_MANY_ROWS
+            }
+        }
+    }
+
+    machine parse_into_slot(
+        input_bytes: @[u8],
+        next_offset: u64,
+        line_number: u64,
+        line_slice: @[u8],
+        row_index: u64,
+        table: @mutable AccountingTable,
+        error_line_out: @mutable u64
+    ) -> u32
+        requires next_offset <= input_bytes.length && row_index < MAX_ACCOUNTING_ROWS
+        reaches none
+        terminates?
+    {
+        let row_status: u32 = parse_data_row(line_slice, @mutable table.rows[row_index]);
+        transition row_status == ERROR_NONE {
+            true -> {
+                let row_scope: u8 = table.rows[row_index].coverage_scope;
+                match row_scope == SCOPE_CORPUS {
+                    true -> {
+                        table.corpus_row_count = |text_buffer|::saturating_inc_u64(table.corpus_row_count);
+                    },
+                    false -> {
+                        table.architectural_row_count = |text_buffer|::saturating_inc_u64(table.architectural_row_count);
+                    }
+                };
+                table.row_count = row_index + 1;
+                parse_lines(input_bytes, next_offset, |text_buffer|::saturating_inc_u64(line_number), true, true, table, error_line_out)
+            },
+            false -> {
+                $error_line_out = line_number;
+                row_status
+            }
+        }
+    }
+}
+
+machine checked_accumulate(
+    target: @mutable u64,
+    delta: u64
+) -> bool
+    reaches none
+    terminates?
+{
+    let sum: |text_buffer|::CheckedUnsigned = |text_buffer|::checked_add_u64($target, delta);
+    transition sum.valid {
+        true -> {
+            $target = sum.value;
+            true
+        },
+        false -> false
+    }
+}
+
+machine rollup_matches_row(
+    rollup: @BoundaryRollup,
+    row: @AccountingRow
+) -> bool
+    reaches none
+    terminates?
+{
+    transition rollup.compiler_impl == row.compiler_impl && rollup.stage_boundary_length == row.stage_boundary_length {
+        true -> compare_boundary_bytes(rollup, row, rollup.stage_boundary_length),
+        false -> false
+    }
+
+    machine compare_boundary_bytes(
+        rollup: @BoundaryRollup,
+        row: @AccountingRow,
+        boundary_length: u64
+    ) -> bool
+        reaches none
+        terminates?
+    {
+        transition boundary_length <= MAX_IDENTIFIER_LENGTH {
+            true -> |text_buffer|::bytes_equal(@rollup.stage_boundary[0..boundary_length], @row.stage_boundary[0..boundary_length]),
+            false -> false
+        }
+    }
+}
+
+machine copy_rollup_boundary(
+    rollup: @mutable BoundaryRollup,
+    row: @AccountingRow
+)
+    reaches none
+    terminates?
+{
+    let boundary_length: u64 = row.stage_boundary_length;
+    transition boundary_length <= MAX_IDENTIFIER_LENGTH {
+        true -> {
+            rollup.stage_boundary_length = |text_buffer|::copy_slice_clamped(@row.stage_boundary[0..boundary_length], @mutable rollup.stage_boundary[..]);
+        },
+        false -> {
+            rollup.stage_boundary_length = 0;
+        }
+    }
+}
+
+machine initialize_rollup_from_row(
+    rollup: @mutable BoundaryRollup,
+    row: @AccountingRow
+)
+    reaches none
+    terminates?
+{
+    rollup.compiler_impl = row.compiler_impl;
+    rollup.has_corpus_rows = row.coverage_scope == SCOPE_CORPUS;
+    rollup.has_architectural_rows = row.coverage_scope == SCOPE_ARCHITECTURAL;
+    copy_rollup_boundary(rollup, row);
+    rollup.row_count = 1;
+    rollup.inventoried_families_total = row.inventoried_families_total;
+    rollup.inventoried_families_accounted = row.inventoried_families_accounted;
+    rollup.facts_in = row.facts_in;
+    rollup.preserved = row.preserved;
+    rollup.translated = row.translated;
+    rollup.legitimately_invalidated = row.legitimately_invalidated;
+    rollup.discharged = row.discharged;
+    rollup.retained_as_provenance = row.retained_as_provenance;
+    rollup.unexplained_loss = row.unexplained_loss;
+    rollup.avoidable_rediscovery_count = row.avoidable_rediscovery_count;
+    rollup.invalidated_reused_count = row.invalidated_reused_count;
+    rollup.silent_substitution_count = row.silent_substitution_count;
+    rollup.undetected_mutations_count = row.undetected_mutations_count;
+    rollup.rust_omega_qualified_total = row.rust_omega_qualified_total;
+    rollup.rust_omega_qualified_agreed = row.rust_omega_qualified_agreed;
+    rollup.supported_cases = row.supported_cases;
+    rollup.unsupported_cases = row.unsupported_cases;
+    rollup.unresolved_cases = row.unresolved_cases;
+    rollup.inapplicable_cases = row.inapplicable_cases;
+    rollup.wall_ms = row.wall_ms;
+    rollup.peak_rss_kib = row.peak_rss_kib;
+    rollup.artifact_bytes = row.artifact_bytes;
+    rollup.proof_searches = row.proof_searches;
+    rollup.proof_verifications = row.proof_verifications;
+}
+
+machine merge_row_into_rollup(
+    rollup: @mutable BoundaryRollup,
+    row: @AccountingRow
+) -> bool
+    reaches none
+    terminates?
+{
+    match row.coverage_scope == SCOPE_CORPUS {
+        true -> {
+            rollup.has_corpus_rows = true;
+        },
+        false -> {
+            rollup.has_architectural_rows = true;
+        }
+    };
+    let first_ok: bool = checked_accumulate(@mutable rollup.row_count, 1) && checked_accumulate(
+        @mutable rollup.inventoried_families_total,
+        row.inventoried_families_total
+    ) && checked_accumulate(@mutable rollup.inventoried_families_accounted, row.inventoried_families_accounted) && checked_accumulate(
+        @mutable rollup.facts_in,
+        row.facts_in
+    ) && checked_accumulate(@mutable rollup.preserved, row.preserved) && checked_accumulate(@mutable rollup.translated, row.translated) && checked_accumulate(
+        @mutable rollup.legitimately_invalidated,
+        row.legitimately_invalidated
+    ) && checked_accumulate(@mutable rollup.discharged, row.discharged) && checked_accumulate(
+        @mutable rollup.retained_as_provenance,
+        row.retained_as_provenance
+    ) && checked_accumulate(@mutable rollup.unexplained_loss, row.unexplained_loss) && checked_accumulate(
+        @mutable rollup.avoidable_rediscovery_count,
+        row.avoidable_rediscovery_count
+    ) && checked_accumulate(@mutable rollup.invalidated_reused_count, row.invalidated_reused_count);
+    let second_ok: bool = checked_accumulate(@mutable rollup.silent_substitution_count, row.silent_substitution_count) && checked_accumulate(
+        @mutable rollup.undetected_mutations_count,
+        row.undetected_mutations_count
+    ) && checked_accumulate(@mutable rollup.rust_omega_qualified_total, row.rust_omega_qualified_total) && checked_accumulate(
+        @mutable rollup.rust_omega_qualified_agreed,
+        row.rust_omega_qualified_agreed
+    ) && checked_accumulate(@mutable rollup.supported_cases, row.supported_cases) && checked_accumulate(
+        @mutable rollup.unsupported_cases,
+        row.unsupported_cases
+    ) && checked_accumulate(@mutable rollup.unresolved_cases, row.unresolved_cases) && checked_accumulate(
+        @mutable rollup.inapplicable_cases,
+        row.inapplicable_cases
+    ) && checked_accumulate(@mutable rollup.wall_ms, row.wall_ms) && checked_accumulate(@mutable rollup.artifact_bytes, row.artifact_bytes) && checked_accumulate(
+        @mutable rollup.proof_searches,
+        row.proof_searches
+    ) && checked_accumulate(@mutable rollup.proof_verifications, row.proof_verifications);
+    rollup.peak_rss_kib = |text_buffer|::max_u64(rollup.peak_rss_kib, row.peak_rss_kib);
+    first_ok && second_ok
+}
+
+public machine build_boundary_rollups(
+    table: @AccountingTable,
+    rollups: @mutable RollupTable
+) -> u32
+    reaches none
+    terminates?
+{
+    reset_rollups(rollups);
+    let total_rows: u64 = table.row_count;
+    transition total_rows <= MAX_ACCOUNTING_ROWS {
+        true -> process_rows(table, 0, total_rows, rollups),
+        false -> ERROR_TOO_MANY_ROWS
+    }
+
+    machine process_rows(
+        table: @AccountingTable,
+        row_index: u64,
+        total_rows: u64,
+        rollups: @mutable RollupTable
+    ) -> u32
+        requires total_rows <= MAX_ACCOUNTING_ROWS && row_index <= total_rows
+        reaches none
+        terminates?
+    {
+        transition row_index < total_rows {
+            true -> process_row(table, row_index, total_rows, rollups),
+            false -> ERROR_NONE
+        }
+    }
+
+    machine process_row(
+        table: @AccountingTable,
+        row_index: u64,
+        total_rows: u64,
+        rollups: @mutable RollupTable
+    ) -> u32
+        requires total_rows <= MAX_ACCOUNTING_ROWS && row_index < total_rows
+        reaches none
+        terminates?
+    {
+        let insert_status: u32 = upsert_row(@table.rows[row_index], rollups);
+        transition insert_status == ERROR_NONE {
+            true -> process_rows(table, row_index + 1, total_rows, rollups),
+            false -> insert_status
+        }
+    }
+
+    machine upsert_row(
+        row: @AccountingRow,
+        rollups: @mutable RollupTable
+    ) -> u32
+        reaches none
+        terminates?
+    {
+        let existing_count: u64 = rollups.rollup_count;
+        transition existing_count <= MAX_BOUNDARY_ROLLUPS {
+            true -> scan_rollups(row, 0, existing_count, rollups),
+            false -> ERROR_TOO_MANY_ROLLUPS
+        }
+    }
+
+    machine scan_rollups(
+        row: @AccountingRow,
+        rollup_index: u64,
+        existing_count: u64,
+        rollups: @mutable RollupTable
+    ) -> u32
+        requires existing_count <= MAX_BOUNDARY_ROLLUPS && rollup_index <= existing_count
+        reaches none
+        terminates?
+    {
+        transition rollup_index < existing_count {
+            true -> check_existing(row, rollup_index, existing_count, rollups),
+            false -> append_new_rollup(row, existing_count, rollups)
+        }
+    }
+
+    machine check_existing(
+        row: @AccountingRow,
+        rollup_index: u64,
+        existing_count: u64,
+        rollups: @mutable RollupTable
+    ) -> u32
+        requires existing_count <= MAX_BOUNDARY_ROLLUPS && rollup_index < existing_count
+        reaches none
+        terminates?
+    {
+        transition rollup_matches_row(@rollups.rollups[rollup_index], row) {
+            true -> {
+                match merge_row_into_rollup(@mutable rollups.rollups[rollup_index], row) {
+                    true -> ERROR_NONE,
+                    false -> ERROR_AGGREGATION_OVERFLOW
+                }
+            },
+            false -> scan_rollups(row, rollup_index + 1, existing_count, rollups)
+        }
+    }
+
+    machine append_new_rollup(
+        row: @AccountingRow,
+        existing_count: u64,
+        rollups: @mutable RollupTable
+    ) -> u32
+        requires existing_count <= MAX_BOUNDARY_ROLLUPS
+        reaches none
+        terminates?
+    {
+        transition existing_count < MAX_BOUNDARY_ROLLUPS {
+            true -> {
+                initialize_rollup_from_row(@mutable rollups.rollups[existing_count], row);
+                rollups.rollup_count = existing_count + 1;
+                ERROR_NONE
+            },
+            false -> ERROR_TOO_MANY_ROLLUPS
+        }
+    }
+}
+
+public machine compute_strict_outcome(
+    rollups: @RollupTable
+) -> EvaluationOutcome
+    reaches none
+    terminates?
+{
+    mutable failed_boundaries: u64 = 0;
+    mutable total_unexplained: u64 = 0;
+    mutable total_invalidated_reused: u64 = 0;
+    mutable total_silent_substitution: u64 = 0;
+    mutable total_undetected_mutations: u64 = 0;
+    let total_rollups: u64 = rollups.rollup_count;
+    transition total_rollups <= MAX_BOUNDARY_ROLLUPS {
+        true -> {
+            let overflow_free: bool = sum_rollups(
+                rollups,
+                0,
+                total_rollups,
+                @mutable failed_boundaries,
+                @mutable total_unexplained,
+                @mutable total_invalidated_reused,
+                @mutable total_silent_substitution,
+                @mutable total_undetected_mutations
+            );
+            match overflow_free {
+                true ->
+                    EvaluationOutcome {
+                        error_code: ERROR_NONE,
+                        error_line: 0,
+                        strict_passed: failed_boundaries == 0,
+                        strict_failed_boundaries: failed_boundaries,
+                        total_unexplained_loss: total_unexplained,
+                        total_invalidated_reused: total_invalidated_reused,
+                        total_silent_substitution: total_silent_substitution,
+                        total_undetected_mutations: total_undetected_mutations
+                    },
+                false ->
+                    EvaluationOutcome {
+                        error_code: ERROR_AGGREGATION_OVERFLOW,
+                        error_line: 0,
+                        strict_passed: false,
+                        strict_failed_boundaries: failed_boundaries,
+                        total_unexplained_loss: total_unexplained,
+                        total_invalidated_reused: total_invalidated_reused,
+                        total_silent_substitution: total_silent_substitution,
+                        total_undetected_mutations: total_undetected_mutations
+                    }
+            }
+        },
+        false ->
+            EvaluationOutcome {
+                error_code: ERROR_TOO_MANY_ROLLUPS,
+                error_line: 0,
+                strict_passed: false,
+                strict_failed_boundaries: 0,
+                total_unexplained_loss: 0,
+                total_invalidated_reused: 0,
+                total_silent_substitution: 0,
+                total_undetected_mutations: 0
+            }
+    }
+
+    machine sum_rollups(
+        rollups: @RollupTable,
+        rollup_index: u64,
+        total_rollups: u64,
+        failed_boundaries: @mutable u64,
+        total_unexplained: @mutable u64,
+        total_invalidated_reused: @mutable u64,
+        total_silent_substitution: @mutable u64,
+        total_undetected_mutations: @mutable u64
+    ) -> bool
+        requires total_rollups <= MAX_BOUNDARY_ROLLUPS && rollup_index <= total_rollups
+        reaches none
+        terminates?
+    {
+        transition rollup_index < total_rollups {
+            true ->
+                sum_step(
+                    rollups,
+                    rollup_index,
+                    total_rollups,
+                    failed_boundaries,
+                    total_unexplained,
+                    total_invalidated_reused,
+                    total_silent_substitution,
+                    total_undetected_mutations
+                ),
+            false -> true
+        }
+    }
+
+    machine sum_step(
+        rollups: @RollupTable,
+        rollup_index: u64,
+        total_rollups: u64,
+        failed_boundaries: @mutable u64,
+        total_unexplained: @mutable u64,
+        total_invalidated_reused: @mutable u64,
+        total_silent_substitution: @mutable u64,
+        total_undetected_mutations: @mutable u64
+    ) -> bool
+        requires total_rollups <= MAX_BOUNDARY_ROLLUPS && rollup_index < total_rollups
+        reaches none
+        terminates?
+    {
+        let unexplained: u64 = rollups.rollups[rollup_index].unexplained_loss;
+        let invalidated_reused: u64 = rollups.rollups[rollup_index].invalidated_reused_count;
+        let silent_substitution: u64 = rollups.rollups[rollup_index].silent_substitution_count;
+        let undetected_mutations: u64 = rollups.rollups[rollup_index].undetected_mutations_count;
+        let strict_failed: bool = unexplained > 0 || invalidated_reused > 0 || silent_substitution > 0 || undetected_mutations > 0;
+        match strict_failed {
+            true -> {
+                $failed_boundaries = |text_buffer|::saturating_inc_u64($failed_boundaries);
+            },
+            false -> {}
+        };
+        let added_ok: bool = checked_accumulate(total_unexplained, unexplained) && checked_accumulate(total_invalidated_reused, invalidated_reused)
+            && checked_accumulate(total_silent_substitution, silent_substitution) && checked_accumulate(total_undetected_mutations, undetected_mutations);
+        transition added_ok {
+            true ->
+                sum_rollups(
+                    rollups,
+                    rollup_index + 1,
+                    total_rollups,
+                    failed_boundaries,
+                    total_unexplained,
+                    total_invalidated_reused,
+                    total_silent_substitution,
+                    total_undetected_mutations
+                ),
+            false -> false
+        }
+    }
+}
+
+machine accumulate_scope_totals(
+    table: @AccountingTable,
+    filter_compiler: u8,
+    filter_scope: u8,
+    totals: @mutable ScopeTotals
+) -> bool
+    reaches none
+    terminates?
+{
+    reset_scope_totals(totals);
+    let total_rows: u64 = table.row_count;
+    transition total_rows <= MAX_ACCOUNTING_ROWS {
+        true -> walk_rows(table, 0, total_rows, filter_compiler, filter_scope, totals),
+        false -> false
+    }
+
+    machine walk_rows(
+        table: @AccountingTable,
+        row_index: u64,
+        total_rows: u64,
+        filter_compiler: u8,
+        filter_scope: u8,
+        totals: @mutable ScopeTotals
+    ) -> bool
+        requires total_rows <= MAX_ACCOUNTING_ROWS && row_index <= total_rows
+        reaches none
+        terminates?
+    {
+        transition row_index < total_rows {
+            true -> check_row(table, row_index, total_rows, filter_compiler, filter_scope, totals),
+            false -> true
+        }
+    }
+
+    machine check_row(
+        table: @AccountingTable,
+        row_index: u64,
+        total_rows: u64,
+        filter_compiler: u8,
+        filter_scope: u8,
+        totals: @mutable ScopeTotals
+    ) -> bool
+        requires total_rows <= MAX_ACCOUNTING_ROWS && row_index < total_rows
+        reaches none
+        terminates?
+    {
+        let compiler_matches: bool = filter_compiler == 0 || table.rows[row_index].compiler_impl == filter_compiler;
+        let scope_matches: bool = filter_scope == 0 || table.rows[row_index].coverage_scope == filter_scope;
+        transition compiler_matches && scope_matches {
+            true -> add_row(@table.rows[row_index], table, row_index, total_rows, filter_compiler, filter_scope, totals),
+            false -> walk_rows(table, row_index + 1, total_rows, filter_compiler, filter_scope, totals)
+        }
+    }
+
+    machine add_row(
+        row: @AccountingRow,
+        table: @AccountingTable,
+        row_index: u64,
+        total_rows: u64,
+        filter_compiler: u8,
+        filter_scope: u8,
+        totals: @mutable ScopeTotals
+    ) -> bool
+        requires total_rows <= MAX_ACCOUNTING_ROWS && row_index < total_rows
+        reaches none
+        terminates?
+    {
+        let ok_first: bool = checked_accumulate(@mutable totals.row_count, 1) && checked_accumulate(
+            @mutable totals.inventoried_families_total,
+            row.inventoried_families_total
+        ) && checked_accumulate(@mutable totals.inventoried_families_accounted, row.inventoried_families_accounted) && checked_accumulate(
+            @mutable totals.facts_in,
+            row.facts_in
+        ) && checked_accumulate(@mutable totals.unexplained_loss, row.unexplained_loss) && checked_accumulate(
+            @mutable totals.avoidable_rediscovery_count,
+            row.avoidable_rediscovery_count
+        ) && checked_accumulate(@mutable totals.invalidated_reused_count, row.invalidated_reused_count) && checked_accumulate(
+            @mutable totals.silent_substitution_count,
+            row.silent_substitution_count
+        );
+        let ok_second: bool = checked_accumulate(@mutable totals.undetected_mutations_count, row.undetected_mutations_count) && checked_accumulate(
+            @mutable totals.rust_omega_qualified_total,
+            row.rust_omega_qualified_total
+        ) && checked_accumulate(@mutable totals.rust_omega_qualified_agreed, row.rust_omega_qualified_agreed) && checked_accumulate(
+            @mutable totals.supported_cases,
+            row.supported_cases
+        ) && checked_accumulate(@mutable totals.unsupported_cases, row.unsupported_cases) && checked_accumulate(
+            @mutable totals.unresolved_cases,
+            row.unresolved_cases
+        ) && checked_accumulate(@mutable totals.inapplicable_cases, row.inapplicable_cases);
+        transition ok_first && ok_second {
+            true -> walk_rows(table, row_index + 1, total_rows, filter_compiler, filter_scope, totals),
+            false -> false
+        }
+    }
+}
+
+machine push_compiler_name(
+    report_buffer: @mutable |text_buffer|::ReportBuffer,
+    compiler_impl: u8
+)
+    reaches none
+    terminates?
+{
+    match compiler_impl {
+        1 -> |text_buffer|::buffer_push_bytes(report_buffer, "Rust"),
+        _ -> |text_buffer|::buffer_push_bytes(report_buffer, "Omega")
+    }
+}
+
+machine push_rollup_scope(
+    report_buffer: @mutable |text_buffer|::ReportBuffer,
+    rollup: @BoundaryRollup
+)
+    reaches none
+    terminates?
+{
+    transition rollup.has_corpus_rows && rollup.has_architectural_rows {
+        true -> |text_buffer|::buffer_push_bytes(report_buffer, "corpus+arch"),
+        false -> emit_single_scope(report_buffer, rollup.has_architectural_rows)
+    }
+
+    machine emit_single_scope(
+        report_buffer: @mutable |text_buffer|::ReportBuffer,
+        is_architectural: bool
+    )
+        reaches none
+        terminates?
+    {
+        match is_architectural {
+            true -> |text_buffer|::buffer_push_bytes(report_buffer, "architectural"),
+            false -> |text_buffer|::buffer_push_bytes(report_buffer, "corpus")
+        }
+    }
+}
+
+machine push_boundary_name(
+    report_buffer: @mutable |text_buffer|::ReportBuffer,
+    rollup: @BoundaryRollup
+)
+    reaches none
+    terminates?
+{
+    let boundary_length: u64 = rollup.stage_boundary_length;
+    transition boundary_length <= MAX_IDENTIFIER_LENGTH {
+        true -> |text_buffer|::buffer_push_bytes(report_buffer, @rollup.stage_boundary[0..boundary_length]),
+        false -> |text_buffer|::buffer_push_bytes(report_buffer, "invalid")
+    }
+}
+
+machine push_ratio_cell(
+    report_buffer: @mutable |text_buffer|::ReportBuffer,
+    numerator: u64,
+    denominator: u64
+)
+    reaches none
+    terminates?
+{
+    transition denominator == 0 {
+        true -> |text_buffer|::buffer_push_bytes(report_buffer, "n/a"),
+        false -> {
+            |text_buffer|::buffer_push_u64(report_buffer, numerator);
+            |text_buffer|::buffer_push_byte(report_buffer, 47);
+            |text_buffer|::buffer_push_u64(report_buffer, denominator);
+            |text_buffer|::buffer_push_bytes(report_buffer, " (");
+            |text_buffer|::buffer_push_percent_tenths(report_buffer, numerator, denominator);
+            |text_buffer|::buffer_push_byte(report_buffer, 41);
+        }
+    }
+}
+
+machine push_summary_row(
+    report_buffer: @mutable |text_buffer|::ReportBuffer,
+    label: @[u8],
+    totals: @ScopeTotals
+)
+    reaches none
+    terminates?
+{
+    |text_buffer|::buffer_push_bytes(report_buffer, "| ");
+    |text_buffer|::buffer_push_bytes(report_buffer, label);
+    |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+    |text_buffer|::buffer_push_u64(report_buffer, totals.row_count);
+    |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+    push_ratio_cell(report_buffer, totals.inventoried_families_accounted, totals.inventoried_families_total);
+    |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+    |text_buffer|::buffer_push_u64(report_buffer, totals.facts_in);
+    |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+    |text_buffer|::buffer_push_u64(report_buffer, totals.unexplained_loss);
+    |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+    |text_buffer|::buffer_push_u64(report_buffer, totals.avoidable_rediscovery_count);
+    |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+    |text_buffer|::buffer_push_u64(report_buffer, totals.invalidated_reused_count);
+    |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+    |text_buffer|::buffer_push_u64(report_buffer, totals.silent_substitution_count);
+    |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+    |text_buffer|::buffer_push_u64(report_buffer, totals.undetected_mutations_count);
+    |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+    |text_buffer|::buffer_push_u64(report_buffer, totals.supported_cases);
+    |text_buffer|::buffer_push_byte(report_buffer, 47);
+    |text_buffer|::buffer_push_u64(report_buffer, totals.unsupported_cases);
+    |text_buffer|::buffer_push_byte(report_buffer, 47);
+    |text_buffer|::buffer_push_u64(report_buffer, totals.unresolved_cases);
+    |text_buffer|::buffer_push_byte(report_buffer, 47);
+    |text_buffer|::buffer_push_u64(report_buffer, totals.inapplicable_cases);
+    |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+    match totals.row_count == 0 {
+        true -> |text_buffer|::buffer_push_bytes(report_buffer, "`NONE`"),
+        false -> {
+            let gate_code: u8 = evaluate_gate_status(
+                totals.facts_in,
+                totals.unexplained_loss,
+                totals.avoidable_rediscovery_count,
+                totals.invalidated_reused_count,
+                totals.silent_substitution_count,
+                totals.undetected_mutations_count,
+                totals.inventoried_families_total,
+                totals.inventoried_families_accounted,
+                totals.rust_omega_qualified_total,
+                totals.rust_omega_qualified_agreed,
+                totals.unsupported_cases,
+                totals.unresolved_cases,
+                totals.inapplicable_cases
+            );
+            |text_buffer|::buffer_push_bytes(report_buffer, "`");
+            |text_buffer|::buffer_push_bytes(report_buffer, gate_label(gate_code));
+            |text_buffer|::buffer_push_bytes(report_buffer, "`");
+        }
+    };
+    |text_buffer|::buffer_push_bytes(report_buffer, " |\n");
+}
+
+machine push_metadata_or_default(
+    report_buffer: @mutable |text_buffer|::ReportBuffer,
+    metadata: @[u8; 256],
+    metadata_length: u64
+)
+    reaches none
+    terminates?
+{
+    transition metadata_length > 0 && metadata_length <= MAX_METADATA_LENGTH {
+        true -> |text_buffer|::buffer_push_bytes(report_buffer, @metadata[0..metadata_length]),
+        false -> |text_buffer|::buffer_push_bytes(report_buffer, "unspecified")
+    }
+}
+
+machine push_optional_notes(
+    report_buffer: @mutable |text_buffer|::ReportBuffer,
+    notes: @[u8; 256],
+    notes_length: u64
+)
+    reaches none
+    terminates?
+{
+    transition notes_length > 0 && notes_length <= MAX_METADATA_LENGTH {
+        true -> {
+            |text_buffer|::buffer_push_bytes(report_buffer, "- **Notes:** ");
+            |text_buffer|::buffer_push_bytes(report_buffer, @notes[0..notes_length]);
+            |text_buffer|::buffer_push_bytes(report_buffer, "\n");
+        },
+        false -> {}
+    }
+}
+
+public machine render_markdown_dashboard(
+    table: @AccountingTable,
+    rollups: @RollupTable,
+    outcome: @EvaluationOutcome,
+    report_buffer: @mutable |text_buffer|::ReportBuffer
+) -> u32
+    reaches none
+    terminates?
+{
+    |text_buffer|::buffer_clear(report_buffer);
+    |text_buffer|::buffer_push_bytes(report_buffer, "# Live Semantic Fact Transport Evidence Dashboard\n\n");
+    |text_buffer|::buffer_push_bytes(report_buffer, "- **Schema:** `omega-fact-accounting/1` (generated deterministically by `tools/fact_dashboard/`)\n");
+
+    |text_buffer|::buffer_push_bytes(report_buffer, "- **Baseline Revision:** `");
+    push_metadata_or_default(report_buffer, @table.baseline_revision, table.baseline_revision_length);
+    |text_buffer|::buffer_push_bytes(report_buffer, "`\n");
+
+    |text_buffer|::buffer_push_bytes(report_buffer, "- **Generated Date:** `");
+    push_metadata_or_default(report_buffer, @table.generated_date, table.generated_date_length);
+    |text_buffer|::buffer_push_bytes(report_buffer, "`\n");
+
+    push_optional_notes(report_buffer, @table.notes, table.notes_length);
+
+    |text_buffer|::buffer_push_bytes(report_buffer, "- **Strict Evidence Gate (`--strict`):** `");
+    match outcome.strict_passed {
+        true -> |text_buffer|::buffer_push_bytes(report_buffer, "PASS"),
+        false -> |text_buffer|::buffer_push_bytes(report_buffer, "FAIL")
+    };
+    |text_buffer|::buffer_push_bytes(report_buffer, "` (failing boundaries: ");
+    |text_buffer|::buffer_push_u64(report_buffer, outcome.strict_failed_boundaries);
+    |text_buffer|::buffer_push_bytes(report_buffer, ", unexplained loss: ");
+    |text_buffer|::buffer_push_u64(report_buffer, outcome.total_unexplained_loss);
+    |text_buffer|::buffer_push_bytes(report_buffer, ", invalidated reused: ");
+    |text_buffer|::buffer_push_u64(report_buffer, outcome.total_invalidated_reused);
+    |text_buffer|::buffer_push_bytes(report_buffer, ", silent substitutions: ");
+    |text_buffer|::buffer_push_u64(report_buffer, outcome.total_silent_substitution);
+    |text_buffer|::buffer_push_bytes(report_buffer, ", undetected mutations: ");
+    |text_buffer|::buffer_push_u64(report_buffer, outcome.total_undetected_mutations);
+    |text_buffer|::buffer_push_bytes(report_buffer, ")\n\n");
+
+    |text_buffer|::buffer_push_bytes(report_buffer, "## Scope & Honesty Banner\n\n");
+    |text_buffer|::buffer_push_bytes(report_buffer, "- **Demonstrated Corpus Coverage (`corpus` rows):** ");
+    |text_buffer|::buffer_push_u64(report_buffer, table.corpus_row_count);
+    |text_buffer|::buffer_push_bytes(report_buffer, " row(s) — empirical measurements and audited baselines over bounded corpora.\n");
+    |text_buffer|::buffer_push_bytes(report_buffer, "- **Universal Architectural Guarantees (`architectural` rows):** ");
+    |text_buffer|::buffer_push_u64(report_buffer, table.architectural_row_count);
+    |text_buffer|::buffer_push_bytes(report_buffer, " row(s) — machine-checked guarantees across all valid programs.\n");
+    |text_buffer|::buffer_push_bytes(
+        report_buffer,
+        "- **Honesty Rule:** Uninstrumented boundaries record `facts_in = 0` with `unresolved_cases > 0` and render as `OPEN` (never `PASS`). Corpus measurements do not establish universal completion.\n\n"
+    );
+
+    |text_buffer|::buffer_push_bytes(report_buffer, "## 1. Stage-Boundary Fact Disposition & Safety Gates (`M1`–`M6`)\n\n");
+    |text_buffer|::buffer_push_bytes(
+        report_buffer,
+        "| Compiler | Boundary | Scope | Families (`M1`) | Facts In | Preserved | Translated | Legit Inv | Discharged | Provenance | Unexplained (`M2`) | Redisc (`M3`) | Inv Reused (`M4`) | Silent Subst (`M5`) | Undet Mut (`M6`) | Gate |\n"
+    );
+    |text_buffer|::buffer_push_bytes(report_buffer, "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|\n");
+
+    let total_rollups: u64 = rollups.rollup_count;
+    transition total_rollups <= MAX_BOUNDARY_ROLLUPS {
+        true -> {
+            emit_disposition_rows(rollups, 0, total_rollups, report_buffer);
+            |text_buffer|::buffer_push_bytes(report_buffer, "\n## 2. Explicit Denominators, Rust/Omega Agreement (`M7`), & Resource Telemetry (`M8`)\n\n");
+            |text_buffer|::buffer_push_bytes(
+                report_buffer,
+                "| Compiler | Boundary | Supported | Unsupported | Unresolved | Inapplicable | Rust/Omega (`M7`) | Wall ms | Peak RSS KiB | Artifact B | Proof Searches | Proof Verifications |\n"
+            );
+            |text_buffer|::buffer_push_bytes(report_buffer, "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n");
+            emit_denominator_rows(rollups, 0, total_rollups, report_buffer);
+            emit_summary_section(table, report_buffer)
+        },
+        false -> ERROR_TOO_MANY_ROLLUPS
+    }
+
+    machine emit_disposition_rows(
+        rollups: @RollupTable,
+        rollup_index: u64,
+        total_rollups: u64,
+        report_buffer: @mutable |text_buffer|::ReportBuffer
+    )
+        requires total_rollups <= MAX_BOUNDARY_ROLLUPS && rollup_index <= total_rollups
+        reaches none
+        terminates?
+    {
+        transition rollup_index < total_rollups {
+            true -> emit_disposition_step(rollups, rollup_index, total_rollups, report_buffer),
+            false -> {}
+        }
+    }
+
+    machine emit_disposition_step(
+        rollups: @RollupTable,
+        rollup_index: u64,
+        total_rollups: u64,
+        report_buffer: @mutable |text_buffer|::ReportBuffer
+    )
+        requires total_rollups <= MAX_BOUNDARY_ROLLUPS && rollup_index < total_rollups
+        reaches none
+        terminates?
+    {
+        emit_single_disposition(@rollups.rollups[rollup_index], report_buffer);
+        transition {
+            _ -> emit_disposition_rows(rollups, rollup_index + 1, total_rollups, report_buffer)
+        }
+    }
+
+    machine emit_single_disposition(
+        rollup: @BoundaryRollup,
+        report_buffer: @mutable |text_buffer|::ReportBuffer
+    )
+        reaches none
+        terminates?
+    {
+        let gate_code: u8 = evaluate_gate_status(
+            rollup.facts_in,
+            rollup.unexplained_loss,
+            rollup.avoidable_rediscovery_count,
+            rollup.invalidated_reused_count,
+            rollup.silent_substitution_count,
+            rollup.undetected_mutations_count,
+            rollup.inventoried_families_total,
+            rollup.inventoried_families_accounted,
+            rollup.rust_omega_qualified_total,
+            rollup.rust_omega_qualified_agreed,
+            rollup.unsupported_cases,
+            rollup.unresolved_cases,
+            rollup.inapplicable_cases
+        );
+        |text_buffer|::buffer_push_bytes(report_buffer, "| ");
+        push_compiler_name(report_buffer, rollup.compiler_impl);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | `");
+        push_boundary_name(report_buffer, rollup);
+        |text_buffer|::buffer_push_bytes(report_buffer, "` | ");
+        push_rollup_scope(report_buffer, rollup);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        push_ratio_cell(report_buffer, rollup.inventoried_families_accounted, rollup.inventoried_families_total);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.facts_in);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.preserved);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.translated);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.legitimately_invalidated);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.discharged);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.retained_as_provenance);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.unexplained_loss);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.avoidable_rediscovery_count);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.invalidated_reused_count);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.silent_substitution_count);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.undetected_mutations_count);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | `");
+        |text_buffer|::buffer_push_bytes(report_buffer, gate_label(gate_code));
+        |text_buffer|::buffer_push_bytes(report_buffer, "` |\n");
+    }
+
+    machine emit_denominator_rows(
+        rollups: @RollupTable,
+        rollup_index: u64,
+        total_rollups: u64,
+        report_buffer: @mutable |text_buffer|::ReportBuffer
+    )
+        requires total_rollups <= MAX_BOUNDARY_ROLLUPS && rollup_index <= total_rollups
+        reaches none
+        terminates?
+    {
+        transition rollup_index < total_rollups {
+            true -> emit_denominator_step(rollups, rollup_index, total_rollups, report_buffer),
+            false -> {}
+        }
+    }
+
+    machine emit_denominator_step(
+        rollups: @RollupTable,
+        rollup_index: u64,
+        total_rollups: u64,
+        report_buffer: @mutable |text_buffer|::ReportBuffer
+    )
+        requires total_rollups <= MAX_BOUNDARY_ROLLUPS && rollup_index < total_rollups
+        reaches none
+        terminates?
+    {
+        emit_single_denominator(@rollups.rollups[rollup_index], report_buffer);
+        transition {
+            _ -> emit_denominator_rows(rollups, rollup_index + 1, total_rollups, report_buffer)
+        }
+    }
+
+    machine emit_single_denominator(
+        rollup: @BoundaryRollup,
+        report_buffer: @mutable |text_buffer|::ReportBuffer
+    )
+        reaches none
+        terminates?
+    {
+        |text_buffer|::buffer_push_bytes(report_buffer, "| ");
+        push_compiler_name(report_buffer, rollup.compiler_impl);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | `");
+        push_boundary_name(report_buffer, rollup);
+        |text_buffer|::buffer_push_bytes(report_buffer, "` | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.supported_cases);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.unsupported_cases);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.unresolved_cases);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.inapplicable_cases);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        push_ratio_cell(report_buffer, rollup.rust_omega_qualified_agreed, rollup.rust_omega_qualified_total);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.wall_ms);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.peak_rss_kib);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.artifact_bytes);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.proof_searches);
+        |text_buffer|::buffer_push_bytes(report_buffer, " | ");
+        |text_buffer|::buffer_push_u64(report_buffer, rollup.proof_verifications);
+        |text_buffer|::buffer_push_bytes(report_buffer, " |\n");
+    }
+
+    machine emit_summary_section(
+        table: @AccountingTable,
+        report_buffer: @mutable |text_buffer|::ReportBuffer
+    ) -> u32
+        reaches none
+        terminates?
+    {
+        mutable rust_corpus: ScopeTotals;
+        mutable rust_architectural: ScopeTotals;
+        mutable omega_corpus: ScopeTotals;
+        mutable omega_architectural: ScopeTotals;
+        mutable all_totals: ScopeTotals;
+
+        let sums_valid: bool = accumulate_scope_totals(table, COMPILER_RUST, SCOPE_CORPUS, @mutable rust_corpus) && accumulate_scope_totals(
+            table,
+            COMPILER_RUST,
+            SCOPE_ARCHITECTURAL,
+            @mutable rust_architectural
+        ) && accumulate_scope_totals(table, COMPILER_OMEGA, SCOPE_CORPUS, @mutable omega_corpus) && accumulate_scope_totals(
+            table,
+            COMPILER_OMEGA,
+            SCOPE_ARCHITECTURAL,
+            @mutable omega_architectural
+        ) && accumulate_scope_totals(table, 0, 0, @mutable all_totals);
+        transition sums_valid {
+            true -> {
+                |text_buffer|::buffer_push_bytes(report_buffer, "\n## 3. Summary Rollup by Compiler & Scope\n\n");
+                |text_buffer|::buffer_push_bytes(
+                    report_buffer,
+                    "| Cohort | Rows | Families (`M1`) | Facts In | Unexplained (`M2`) | Redisc (`M3`) | Inv Reused (`M4`) | Silent Subst (`M5`) | Undet Mut (`M6`) | Sup/Unsup/Unres/Inapp | Gate |\n"
+                );
+                |text_buffer|::buffer_push_bytes(report_buffer, "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|\n");
+                push_summary_row(report_buffer, "Rust (`corpus`)", @rust_corpus);
+                push_summary_row(report_buffer, "Rust (`architectural`)", @rust_architectural);
+                push_summary_row(report_buffer, "Omega (`corpus`)", @omega_corpus);
+                push_summary_row(report_buffer, "Omega (`architectural`)", @omega_architectural);
+                push_summary_row(report_buffer, "All Boundaries", @all_totals);
+                |text_buffer|::buffer_push_bytes(report_buffer, "\n## 4. Gate Legend & Reproduction\n\n");
+                |text_buffer|::buffer_push_bytes(
+                    report_buffer,
+                    "- `FAIL`: `unexplained_loss > 0`, `invalidated_reused_count > 0`, `silent_substitution_count > 0`, or `undetected_mutations_count > 0`.\n"
+                );
+                |text_buffer|::buffer_push_bytes(
+                    report_buffer,
+                    "- `OPEN`: no strict failure, but unresolved/unsupported cases, avoidable rediscovery, incomplete family/parity coverage, or uninstrumented zero-fact boundary remains.\n"
+                );
+                |text_buffer|::buffer_push_bytes(
+                    report_buffer,
+                    "- `PASS`: zero strict failures, zero unresolved/unsupported/rediscovery counts, 100% family and parity coverage, and measured facts or inapplicable coverage.\n"
+                );
+                |text_buffer|::buffer_push_bytes(
+                    report_buffer,
+                    "- **Regenerate:** `target/release/omega run --run-directories-readonly tools/fact_dashboard::/in --run-directories-readwrite wiki/drafts/measurements::/out tools/fact_dashboard/build.omg -- /in/baseline_origin_main.tsv --output /out/fact_transport_dashboard.md < /dev/null`\n"
+                );
+                |text_buffer|::buffer_push_bytes(
+                    report_buffer,
+                    "- **Strict Gate Check:** `target/release/omega run --run-directories-readonly tools/fact_dashboard::/in tools/fact_dashboard/build.omg -- /in/baseline_origin_main.tsv --strict --check-only < /dev/null`\n"
+                );
+                |text_buffer|::buffer_push_bytes(
+                    report_buffer,
+                    "- **Inventory Reference:** [`wiki/development/fact_transport_inventory.md`](../../development/fact_transport_inventory.md)\n"
+                );
+                match report_buffer.overflowed {
+                    true -> ERROR_REPORT_OVERFLOW,
+                    false -> ERROR_NONE
+                }
+            },
+            false -> ERROR_AGGREGATION_OVERFLOW
+        }
+    }
+}
+
+public machine process_accounting_input(
+    input_bytes: @[u8],
+    render_report: bool,
+    state: @mutable DashboardState
+)
+    reaches none
+    terminates?
+{
+    mutable error_line: u64 = 1;
+    let parse_status: u32 = parse_accounting_tsv(input_bytes, @mutable state.table, @mutable error_line);
+    transition parse_status == ERROR_NONE {
+        true -> run_rollup_and_render(render_report, state),
+        false -> {
+            state.outcome = EvaluationOutcome {
+                error_code: parse_status,
+                error_line: error_line,
+                strict_passed: false,
+                strict_failed_boundaries: 0,
+                total_unexplained_loss: 0,
+                total_invalidated_reused: 0,
+                total_silent_substitution: 0,
+                total_undetected_mutations: 0
+            };
+        }
+    }
+
+    machine run_rollup_and_render(
+        render_report: bool,
+        state: @mutable DashboardState
+    )
+        reaches none
+        terminates?
+    {
+        let rollup_status: u32 = build_boundary_rollups(@state.table, @mutable state.rollups);
+        transition rollup_status == ERROR_NONE {
+            true -> evaluate_and_maybe_render(render_report, state),
+            false -> {
+                state.outcome = EvaluationOutcome {
+                    error_code: rollup_status,
+                    error_line: 0,
+                    strict_passed: false,
+                    strict_failed_boundaries: 0,
+                    total_unexplained_loss: 0,
+                    total_invalidated_reused: 0,
+                    total_silent_substitution: 0,
+                    total_undetected_mutations: 0
+                };
+            }
+        }
+    }
+
+    machine evaluate_and_maybe_render(
+        render_report: bool,
+        state: @mutable DashboardState
+    )
+        reaches none
+        terminates?
+    {
+        let outcome: EvaluationOutcome = compute_strict_outcome(@state.rollups);
+        state.outcome = outcome;
+        transition outcome.error_code == ERROR_NONE {
+            true -> validate_global_totals_and_render(render_report, state),
+            false -> {}
+        }
+    }
+
+    machine validate_global_totals_and_render(
+        render_report: bool,
+        state: @mutable DashboardState
+    )
+        reaches none
+        terminates?
+    {
+        transition validate_scope_totals(@state.table) {
+            true -> maybe_render_dashboard(render_report, state),
+            false -> {
+                state.outcome.error_code = ERROR_AGGREGATION_OVERFLOW;
+                state.outcome.error_line = 0;
+                state.outcome.strict_passed = false;
+            }
+        }
+    }
+
+    machine validate_scope_totals(
+        table: @AccountingTable
+    ) -> bool
+        reaches none
+        terminates?
+    {
+        mutable rust_corpus: ScopeTotals;
+        mutable rust_architectural: ScopeTotals;
+        mutable omega_corpus: ScopeTotals;
+        mutable omega_architectural: ScopeTotals;
+        mutable all_totals: ScopeTotals;
+
+        accumulate_scope_totals(table, COMPILER_RUST, SCOPE_CORPUS, @mutable rust_corpus) && accumulate_scope_totals(
+            table,
+            COMPILER_RUST,
+            SCOPE_ARCHITECTURAL,
+            @mutable rust_architectural
+        ) && accumulate_scope_totals(table, COMPILER_OMEGA, SCOPE_CORPUS, @mutable omega_corpus) && accumulate_scope_totals(
+            table,
+            COMPILER_OMEGA,
+            SCOPE_ARCHITECTURAL,
+            @mutable omega_architectural
+        ) && accumulate_scope_totals(table, 0, 0, @mutable all_totals)
+    }
+
+    machine maybe_render_dashboard(
+        render_report: bool,
+        state: @mutable DashboardState
+    )
+        reaches none
+        terminates?
+    {
+        transition render_report {
+            true -> {
+                let render_status: u32 = render_markdown_dashboard(@state.table, @state.rollups, @state.outcome, @mutable state.report);
+                transition render_status == ERROR_NONE {
+                    true -> {},
+                    false -> {
+                        state.outcome.error_code = render_status;
+                        state.outcome.strict_passed = false;
+                    }
+                }
+            },
+            false -> {}
+        }
+    }
+}

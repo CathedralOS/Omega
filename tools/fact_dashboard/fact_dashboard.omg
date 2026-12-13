@@ -1,0 +1,769 @@
+// CLI entrypoint for `tools/fact_dashboard/`:
+//   fact_dashboard <input.tsv> [--output <report.md>] [--strict] [--check-only]
+//   fact_dashboard --help
+//
+// Exit codes:
+//   0 - valid input; report rendered (unless --check-only); strict gate clean (if --strict)
+//   1 - parse/schema error, accounting imbalance/bound violation, overflow, or --strict gate failure
+//   2 - invalid or missing CLI arguments
+//   3 - filesystem I/O error or input exceeding buffer capacity
+
+use accounting.omg;
+use text_buffer.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/arguments.omg as arguments_service;
+use {system}/console.omg;
+use {system}/filesystem.omg;
+use {system}/filesystem_host.omg as filesystem_paths;
+use {system}/stderr.omg as stderr_console;
+
+const MAX_INPUT_BYTES: u64 = 65536;
+const MAX_PATH_LENGTH: u64 = 512;
+const MAX_CLI_ARGUMENTS: u64 = 32;
+
+const CLI_STATUS_OK: u8 = 0;
+const CLI_STATUS_HELP: u8 = 1;
+const CLI_STATUS_ERROR: u8 = 2;
+
+data CliOptions {
+    input_path: [u8; 512];
+    input_path_length: u64;
+    output_path: [u8; 512];
+    output_path_length: u64;
+    has_input: bool;
+    has_output: bool;
+    strict_mode: bool;
+    check_only: bool;
+    parse_status: u8;
+}
+
+data RunnerWorkspace {
+    input_bytes: [u8; 65537];
+    state: |accounting|::DashboardState;
+    diagnostic_buffer: |text_buffer|::ReportBuffer;
+}
+
+machine print_usage_stdout()
+    reaches |process_authority|::StandardOutput
+    terminates?
+{
+    |console|::Console::write_line("Usage: fact_dashboard <input.tsv> [--output <report.md>] [--strict] [--check-only]");
+    |console|::Console::write_line("       fact_dashboard --help");
+}
+
+machine print_usage_stderr()
+    reaches |process_authority|::StandardError
+    terminates?
+{
+    |stderr_console|::ErrorConsole::write_line("Usage: fact_dashboard <input.tsv> [--output <report.md>] [--strict] [--check-only]");
+    |stderr_console|::ErrorConsole::write_line("       fact_dashboard --help");
+}
+
+machine parse_cli_arguments(
+    options: @mutable CliOptions
+)
+    reaches |process_authority|::ProcessArguments
+    terminates?
+{
+    options.input_path_length = 0;
+    options.output_path_length = 0;
+    options.has_input = false;
+    options.has_output = false;
+    options.strict_mode = false;
+    options.check_only = false;
+    options.parse_status = CLI_STATUS_OK;
+    mutable argument_bytes: [u8; 512];
+    read_loop(options, @mutable argument_bytes, 1, false);
+
+    machine read_loop(
+        options: @mutable CliOptions,
+        argument_bytes: @mutable [u8; 512],
+        argument_index: u64,
+        expect_output_path: bool
+    )
+        reaches |process_authority|::ProcessArguments
+        terminates?
+    {
+        transition argument_index <= MAX_CLI_ARGUMENTS {
+            true -> read_one(options, argument_bytes, argument_index, expect_output_path),
+            false -> {
+                options.parse_status = CLI_STATUS_ERROR;
+            }
+        }
+    }
+
+    machine read_one(
+        options: @mutable CliOptions,
+        argument_bytes: @mutable [u8; 512],
+        argument_index: u64,
+        expect_output_path: bool
+    )
+        requires argument_index <= MAX_CLI_ARGUMENTS
+        reaches |process_authority|::ProcessArguments
+        terminates?
+    {
+        let read_result: |arguments_service|::ArgumentRead = |arguments_service|::ProcessArgumentReader::read_argument(
+            argument_index,
+            @mutable argument_bytes[..]
+        );
+        transition read_result {
+            |arguments_service|::ArgumentRead::End -> finish_arguments(options, expect_output_path),
+            |arguments_service|::ArgumentRead::Ok { length } -> process_argument(options, argument_bytes, argument_index, expect_output_path, length),
+            _ -> {
+                options.parse_status = CLI_STATUS_ERROR;
+            }
+        }
+    }
+
+    machine finish_arguments(
+        options: @mutable CliOptions,
+        expect_output_path: bool
+    )
+        reaches none
+        terminates?
+    {
+        transition expect_output_path {
+            true -> {
+                options.parse_status = CLI_STATUS_ERROR;
+            },
+            false -> check_required_input(options)
+        }
+    }
+
+    machine check_required_input(
+        options: @mutable CliOptions
+    )
+        reaches none
+        terminates?
+    {
+        transition options.parse_status == CLI_STATUS_OK && (!options.has_input) {
+            true -> {
+                options.parse_status = CLI_STATUS_ERROR;
+            },
+            false -> {}
+        }
+    }
+
+    machine process_argument(
+        options: @mutable CliOptions,
+        argument_bytes: @mutable [u8; 512],
+        argument_index: u64,
+        expect_output_path: bool,
+        argument_length: u64
+    )
+        requires argument_index <= MAX_CLI_ARGUMENTS
+        reaches |process_authority|::ProcessArguments
+        terminates?
+    {
+        transition argument_length > 0 && argument_length <= MAX_PATH_LENGTH {
+            true -> classify_argument(options, argument_bytes, argument_index, expect_output_path, argument_length),
+            false -> {
+                options.parse_status = CLI_STATUS_ERROR;
+            }
+        }
+    }
+
+    machine classify_argument(
+        options: @mutable CliOptions,
+        argument_bytes: @mutable [u8; 512],
+        argument_index: u64,
+        expect_output_path: bool,
+        argument_length: u64
+    )
+        requires argument_index <= MAX_CLI_ARGUMENTS && argument_length > 0 && argument_length <= MAX_PATH_LENGTH
+        reaches |process_authority|::ProcessArguments
+        terminates?
+    {
+        transition expect_output_path {
+            true -> accept_output_path(options, argument_bytes, argument_index, argument_length),
+            false -> handle_flag_or_positional(options, argument_bytes, argument_index, argument_length)
+        }
+    }
+
+    machine accept_output_path(
+        options: @mutable CliOptions,
+        argument_bytes: @mutable [u8; 512],
+        argument_index: u64,
+        argument_length: u64
+    )
+        requires argument_index <= MAX_CLI_ARGUMENTS && argument_length > 0 && argument_length <= MAX_PATH_LENGTH
+        reaches |process_authority|::ProcessArguments
+        terminates?
+    {
+        let token: @[u8] = @argument_bytes[0..argument_length];
+        let starts_with_dash: bool = token[0] == 45;
+        transition !starts_with_dash {
+            true -> {
+                options.output_path_length = |text_buffer|::copy_slice_clamped(token, @mutable options.output_path[..]);
+                options.has_output = true;
+                read_loop(options, argument_bytes, argument_index + 1, false)
+            },
+            false -> {
+                options.parse_status = CLI_STATUS_ERROR;
+            }
+        }
+    }
+
+    machine handle_flag_or_positional(
+        options: @mutable CliOptions,
+        argument_bytes: @mutable [u8; 512],
+        argument_index: u64,
+        argument_length: u64
+    )
+        requires argument_index <= MAX_CLI_ARGUMENTS && argument_length > 0 && argument_length <= MAX_PATH_LENGTH
+        reaches |process_authority|::ProcessArguments
+        terminates?
+    {
+        let token: @[u8] = @argument_bytes[0..argument_length];
+        let is_help: bool = |text_buffer|::bytes_equal(token, "--help") || |text_buffer|::bytes_equal(token, "-h");
+        transition is_help {
+            true -> {
+                options.parse_status = CLI_STATUS_HELP;
+            },
+            false -> check_strict_flag(options, argument_bytes, argument_index, argument_length)
+        }
+    }
+
+    machine check_strict_flag(
+        options: @mutable CliOptions,
+        argument_bytes: @mutable [u8; 512],
+        argument_index: u64,
+        argument_length: u64
+    )
+        requires argument_index <= MAX_CLI_ARGUMENTS && argument_length > 0 && argument_length <= MAX_PATH_LENGTH
+        reaches |process_authority|::ProcessArguments
+        terminates?
+    {
+        let token: @[u8] = @argument_bytes[0..argument_length];
+        transition |text_buffer|::bytes_equal(token, "--strict") {
+            true -> {
+                options.strict_mode = true;
+                read_loop(options, argument_bytes, argument_index + 1, false)
+            },
+            false -> check_only_flag(options, argument_bytes, argument_index, argument_length)
+        }
+    }
+
+    machine check_only_flag(
+        options: @mutable CliOptions,
+        argument_bytes: @mutable [u8; 512],
+        argument_index: u64,
+        argument_length: u64
+    )
+        requires argument_index <= MAX_CLI_ARGUMENTS && argument_length > 0 && argument_length <= MAX_PATH_LENGTH
+        reaches |process_authority|::ProcessArguments
+        terminates?
+    {
+        let token: @[u8] = @argument_bytes[0..argument_length];
+        transition |text_buffer|::bytes_equal(token, "--check-only") {
+            true -> {
+                options.check_only = true;
+                read_loop(options, argument_bytes, argument_index + 1, false)
+            },
+            false -> check_output_flag(options, argument_bytes, argument_index, argument_length)
+        }
+    }
+
+    machine check_output_flag(
+        options: @mutable CliOptions,
+        argument_bytes: @mutable [u8; 512],
+        argument_index: u64,
+        argument_length: u64
+    )
+        requires argument_index <= MAX_CLI_ARGUMENTS && argument_length > 0 && argument_length <= MAX_PATH_LENGTH
+        reaches |process_authority|::ProcessArguments
+        terminates?
+    {
+        let token: @[u8] = @argument_bytes[0..argument_length];
+        transition |text_buffer|::bytes_equal(token, "--output") {
+            true -> {
+                transition options.has_output {
+                    true -> {
+                        options.parse_status = CLI_STATUS_ERROR;
+                    },
+                    false -> read_loop(options, argument_bytes, argument_index + 1, true)
+                }
+            },
+            false -> accept_input_positional(options, argument_bytes, argument_index, argument_length)
+        }
+    }
+
+    machine accept_input_positional(
+        options: @mutable CliOptions,
+        argument_bytes: @mutable [u8; 512],
+        argument_index: u64,
+        argument_length: u64
+    )
+        requires argument_index <= MAX_CLI_ARGUMENTS && argument_length > 0 && argument_length <= MAX_PATH_LENGTH
+        reaches |process_authority|::ProcessArguments
+        terminates?
+    {
+        let token: @[u8] = @argument_bytes[0..argument_length];
+        let starts_with_dash: bool = token[0] == 45;
+        transition (!starts_with_dash) && (!options.has_input) {
+            true -> {
+                options.input_path_length = |text_buffer|::copy_slice_clamped(token, @mutable options.input_path[..]);
+                options.has_input = true;
+                read_loop(options, argument_bytes, argument_index + 1, false)
+            },
+            false -> {
+                options.parse_status = CLI_STATUS_ERROR;
+            }
+        }
+    }
+}
+
+// Fail-closed file reader: caller passes a `MAX_INPUT_BYTES + 1` buffer so any
+// file larger than `MAX_INPUT_BYTES` fills the extra sentinel byte and returns
+// `false` rather than silently truncating.
+machine read_file_strict(
+    path_bytes: @[u8],
+    destination: @mutable [u8],
+    bytes_read_out: @mutable u64
+) -> bool
+    blocks?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    terminates?
+{
+    $bytes_read_out = 0;
+    transition |byte_observation|::no_nul(path_bytes) {
+        true -> blocks? open_and_read(path_bytes, destination, bytes_read_out),
+        false -> false
+    }
+
+    machine open_and_read(
+        path_bytes: @[u8],
+        destination: @mutable [u8],
+        bytes_read_out: @mutable u64
+    ) -> bool
+        requires |byte_observation|::no_nul(path_bytes)
+        blocks?
+        terminates?
+    {
+        let opened: |filesystem|::OpenResult = blocks? |filesystem|::Filesystem::open(path_bytes as + |filesystem_paths|::Path);
+        match opened {
+            |filesystem|::OpenResult::Ok { file } -> {
+                let complete: bool = blocks? read_to_end(file, destination, 0, bytes_read_out);
+                let closed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close(file);
+                match closed {
+                    |filesystem|::UnitResult::Ok -> complete,
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine read_to_end(
+        file: |filesystem|::File,
+        destination: @mutable [u8],
+        bytes_used: u64,
+        bytes_read_out: @mutable u64
+    ) -> bool
+        requires bytes_used <= destination.length
+        blocks?
+        terminates?
+    {
+        transition bytes_used < destination.length {
+            true -> blocks? read_chunk(file, destination, bytes_used, bytes_read_out),
+            false -> false
+        }
+    }
+
+    machine read_chunk(
+        file: |filesystem|::File,
+        destination: @mutable [u8],
+        bytes_used: u64,
+        bytes_read_out: @mutable u64
+    ) -> bool
+        requires bytes_used < destination.length
+        blocks?
+        terminates?
+    {
+        let buffer_end: u64 = destination.length;
+        let remaining_space: u64 = buffer_end - bytes_used;
+        let io_result: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read(file, @mutable destination[bytes_used..buffer_end], remaining_space);
+        match io_result {
+            |filesystem|::IoResult::Ok { count } -> {
+                transition count == 0 {
+                    true -> {
+                        $bytes_read_out = bytes_used;
+                        true
+                    },
+                    false -> {
+                        transition count <= remaining_space {
+                            true -> blocks? read_to_end(file, destination, bytes_used + count, bytes_read_out),
+                            false -> false
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine write_output_file(
+    path_bytes: @[u8],
+    content: @[u8]
+) -> bool
+    blocks?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    terminates?
+{
+    transition |byte_observation|::no_nul(path_bytes) {
+        true -> blocks? write_checked(path_bytes, content),
+        false -> false
+    }
+
+    machine write_checked(
+        path_bytes: @[u8],
+        content: @[u8]
+    ) -> bool
+        requires |byte_observation|::no_nul(path_bytes)
+        blocks?
+        terminates?
+    {
+        let write_result: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::write_all(path_bytes as + |filesystem_paths|::Path, content);
+        match write_result {
+            |filesystem|::UnitResult::Ok -> true,
+            _ -> false
+        }
+    }
+}
+
+machine emit_parse_error(
+    diagnostic_buffer: @mutable |text_buffer|::ReportBuffer,
+    outcome: @|accounting|::EvaluationOutcome
+)
+    reaches |process_authority|::StandardError
+    terminates?
+{
+    |text_buffer|::buffer_clear(diagnostic_buffer);
+    |text_buffer|::buffer_push_bytes(diagnostic_buffer, "fact_dashboard error (line ");
+    |text_buffer|::buffer_push_u64(diagnostic_buffer, outcome.error_line);
+    |text_buffer|::buffer_push_bytes(diagnostic_buffer, "): ");
+    |text_buffer|::buffer_push_bytes(diagnostic_buffer, |accounting|::error_description(outcome.error_code));
+    let message_length: u64 = diagnostic_buffer.length;
+    |stderr_console|::ErrorConsole::write_line(@diagnostic_buffer.bytes[0..message_length]);
+}
+
+machine emit_strict_failure(
+    diagnostic_buffer: @mutable |text_buffer|::ReportBuffer,
+    rollups: @|accounting|::RollupTable,
+    outcome: @|accounting|::EvaluationOutcome
+)
+    reaches |process_authority|::StandardError
+    terminates?
+{
+    |text_buffer|::buffer_clear(diagnostic_buffer);
+    |text_buffer|::buffer_push_bytes(diagnostic_buffer, "fact_dashboard strict gate FAILED: ");
+    |text_buffer|::buffer_push_u64(diagnostic_buffer, outcome.strict_failed_boundaries);
+    |text_buffer|::buffer_push_bytes(diagnostic_buffer, " failing boundary(ies) (unexplained_loss=");
+    |text_buffer|::buffer_push_u64(diagnostic_buffer, outcome.total_unexplained_loss);
+    |text_buffer|::buffer_push_bytes(diagnostic_buffer, ", invalidated_reused=");
+    |text_buffer|::buffer_push_u64(diagnostic_buffer, outcome.total_invalidated_reused);
+    |text_buffer|::buffer_push_bytes(diagnostic_buffer, ", silent_substitution=");
+    |text_buffer|::buffer_push_u64(diagnostic_buffer, outcome.total_silent_substitution);
+    |text_buffer|::buffer_push_bytes(diagnostic_buffer, ", undetected_mutations=");
+    |text_buffer|::buffer_push_u64(diagnostic_buffer, outcome.total_undetected_mutations);
+    |text_buffer|::buffer_push_bytes(diagnostic_buffer, ")");
+    let summary_length: u64 = diagnostic_buffer.length;
+    |stderr_console|::ErrorConsole::write_line(@diagnostic_buffer.bytes[0..summary_length]);
+
+    let total_rollups: u64 = rollups.rollup_count;
+    transition total_rollups <= |accounting|::MAX_BOUNDARY_ROLLUPS {
+        true -> report_failing_boundaries(diagnostic_buffer, rollups, 0, total_rollups),
+        false -> {}
+    }
+
+    machine report_failing_boundaries(
+        diagnostic_buffer: @mutable |text_buffer|::ReportBuffer,
+        rollups: @|accounting|::RollupTable,
+        rollup_index: u64,
+        total_rollups: u64
+    )
+        requires total_rollups <= |accounting|::MAX_BOUNDARY_ROLLUPS && rollup_index <= total_rollups
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        transition rollup_index < total_rollups {
+            true -> report_boundary_step(diagnostic_buffer, rollups, rollup_index, total_rollups),
+            false -> {}
+        }
+    }
+
+    machine report_boundary_step(
+        diagnostic_buffer: @mutable |text_buffer|::ReportBuffer,
+        rollups: @|accounting|::RollupTable,
+        rollup_index: u64,
+        total_rollups: u64
+    )
+        requires total_rollups <= |accounting|::MAX_BOUNDARY_ROLLUPS && rollup_index < total_rollups
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        report_single_boundary(diagnostic_buffer, @rollups.rollups[rollup_index]);
+        transition {
+            _ -> report_failing_boundaries(diagnostic_buffer, rollups, rollup_index + 1, total_rollups)
+        }
+    }
+
+    machine report_single_boundary(
+        diagnostic_buffer: @mutable |text_buffer|::ReportBuffer,
+        rollup: @|accounting|::BoundaryRollup
+    )
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        let failed: bool = rollup.unexplained_loss > 0 || rollup.invalidated_reused_count > 0 || rollup.silent_substitution_count > 0 || rollup.undetected_mutations_count > 0;
+        transition failed {
+            true -> {
+                |text_buffer|::buffer_clear(diagnostic_buffer);
+                |text_buffer|::buffer_push_bytes(diagnostic_buffer, "  - ");
+                match rollup.compiler_impl {
+                    1 -> |text_buffer|::buffer_push_bytes(diagnostic_buffer, "Rust"),
+                    _ -> |text_buffer|::buffer_push_bytes(diagnostic_buffer, "Omega")
+                };
+                |text_buffer|::buffer_push_bytes(diagnostic_buffer, " ");
+                push_boundary_identifier(diagnostic_buffer, rollup);
+                |text_buffer|::buffer_push_bytes(diagnostic_buffer, ": unexplained_loss=");
+                |text_buffer|::buffer_push_u64(diagnostic_buffer, rollup.unexplained_loss);
+                |text_buffer|::buffer_push_bytes(diagnostic_buffer, ", invalidated_reused=");
+                |text_buffer|::buffer_push_u64(diagnostic_buffer, rollup.invalidated_reused_count);
+                |text_buffer|::buffer_push_bytes(diagnostic_buffer, ", silent_substitution=");
+                |text_buffer|::buffer_push_u64(diagnostic_buffer, rollup.silent_substitution_count);
+                |text_buffer|::buffer_push_bytes(diagnostic_buffer, ", undetected_mutations=");
+                |text_buffer|::buffer_push_u64(diagnostic_buffer, rollup.undetected_mutations_count);
+                let line_length: u64 = diagnostic_buffer.length;
+                |stderr_console|::ErrorConsole::write_line(@diagnostic_buffer.bytes[0..line_length]);
+            },
+            false -> {}
+        }
+    }
+
+    machine push_boundary_identifier(
+        diagnostic_buffer: @mutable |text_buffer|::ReportBuffer,
+        rollup: @|accounting|::BoundaryRollup
+    )
+        reaches none
+        terminates?
+    {
+        let boundary_length: u64 = rollup.stage_boundary_length;
+        transition boundary_length <= |accounting|::MAX_IDENTIFIER_LENGTH {
+            true -> |text_buffer|::buffer_push_bytes(diagnostic_buffer, @rollup.stage_boundary[0..boundary_length]),
+            false -> {}
+        }
+    }
+}
+
+machine emit_check_only_summary(
+    diagnostic_buffer: @mutable |text_buffer|::ReportBuffer,
+    table: @|accounting|::AccountingTable,
+    rollups: @|accounting|::RollupTable,
+    outcome: @|accounting|::EvaluationOutcome
+)
+    reaches |process_authority|::StandardOutput
+    terminates?
+{
+    |text_buffer|::buffer_clear(diagnostic_buffer);
+    |text_buffer|::buffer_push_bytes(diagnostic_buffer, "fact_dashboard ok: ");
+    |text_buffer|::buffer_push_u64(diagnostic_buffer, table.row_count);
+    |text_buffer|::buffer_push_bytes(diagnostic_buffer, " row(s), ");
+    |text_buffer|::buffer_push_u64(diagnostic_buffer, rollups.rollup_count);
+    |text_buffer|::buffer_push_bytes(diagnostic_buffer, " boundary(ies), strict=");
+    match outcome.strict_passed {
+        true -> |text_buffer|::buffer_push_bytes(diagnostic_buffer, "PASS"),
+        false -> |text_buffer|::buffer_push_bytes(diagnostic_buffer, "FAIL")
+    };
+    let summary_length: u64 = diagnostic_buffer.length;
+    |console|::Console::write_line(@diagnostic_buffer.bytes[0..summary_length]);
+}
+
+machine run_dashboard(
+    options: @CliOptions
+) -> i32
+    blocks?
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    terminates?
+{
+    let input_length: u64 = options.input_path_length;
+    transition input_length > 0 && input_length <= MAX_PATH_LENGTH {
+        true -> blocks? load_and_process(options, @options.input_path[0..input_length]),
+        false -> {
+            |stderr_console|::ErrorConsole::write_line("fact_dashboard error: missing input path");
+            print_usage_stderr();
+            2
+        }
+    }
+
+    machine load_and_process(
+        options: @CliOptions,
+        input_path: @[u8]
+    ) -> i32
+        blocks?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+        terminates?
+    {
+        mutable workspace: RunnerWorkspace;
+        mutable bytes_read: u64 = 0;
+        let read_ok: bool = blocks? read_file_strict(input_path, @mutable workspace.input_bytes[..], @mutable bytes_read);
+        transition read_ok && bytes_read <= MAX_INPUT_BYTES {
+            true -> blocks? process_loaded_bytes(options, @mutable workspace, bytes_read),
+            false -> {
+                |stderr_console|::ErrorConsole::write_line("fact_dashboard error: unable to read complete input file (missing, unreadable, or exceeds 65536 bytes)");
+                3
+            }
+        }
+    }
+
+    machine process_loaded_bytes(
+        options: @CliOptions,
+        workspace: @mutable RunnerWorkspace,
+        bytes_read: u64
+    ) -> i32
+        requires bytes_read <= MAX_INPUT_BYTES
+        blocks?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let should_render: bool = !options.check_only;
+        |accounting|::process_accounting_input(@workspace.input_bytes[0..bytes_read], should_render, @mutable workspace.state);
+        transition workspace.state.outcome.error_code == |accounting|::ERROR_NONE {
+            true -> blocks? emit_valid_result(options, workspace),
+            false -> {
+                emit_parse_error(@mutable workspace.diagnostic_buffer, @workspace.state.outcome);
+                1
+            }
+        }
+    }
+
+    machine emit_valid_result(
+        options: @CliOptions,
+        workspace: @mutable RunnerWorkspace
+    ) -> i32
+        blocks?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+        terminates?
+    {
+        transition options.check_only {
+            true -> finalize_exit_code(options, workspace, true),
+            false -> blocks? write_rendered_report(options, workspace)
+        }
+    }
+
+    machine write_rendered_report(
+        options: @CliOptions,
+        workspace: @mutable RunnerWorkspace
+    ) -> i32
+        blocks?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let report_length: u64 = workspace.state.report.length;
+        transition options.has_output {
+            true -> blocks? write_to_file_path(options, workspace, report_length),
+            false -> {
+                let write_result: |filesystem|::IoResult = |console|::Console::write_stdout_bytes(@workspace.state.report.bytes[0..report_length]);
+                match write_result {
+                    |filesystem|::IoResult::Ok { count } -> {
+                        transition count == report_length {
+                            true -> finalize_exit_code(options, workspace, false),
+                            false -> {
+                                |stderr_console|::ErrorConsole::write_line("fact_dashboard error: partial stdout write");
+                                3
+                            }
+                        }
+                    },
+                    _ -> {
+                        |stderr_console|::ErrorConsole::write_line("fact_dashboard error: failed writing Markdown report to stdout");
+                        3
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_to_file_path(
+        options: @CliOptions,
+        workspace: @mutable RunnerWorkspace,
+        report_length: u64
+    ) -> i32
+        requires report_length <= |text_buffer|::REPORT_BUFFER_CAPACITY
+        blocks?
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+        terminates?
+    {
+        let output_length: u64 = options.output_path_length;
+        transition output_length > 0 && output_length <= MAX_PATH_LENGTH {
+            true -> {
+                let write_ok: bool = blocks? write_output_file(@options.output_path[0..output_length], @workspace.state.report.bytes[0..report_length]);
+                match write_ok {
+                    true -> finalize_exit_code(options, workspace, false),
+                    false -> {
+                        |stderr_console|::ErrorConsole::write_line("fact_dashboard error: failed writing Markdown report to --output path");
+                        3
+                    }
+                }
+            },
+            false -> {
+                |stderr_console|::ErrorConsole::write_line("fact_dashboard error: invalid --output path");
+                2
+            }
+        }
+    }
+
+    machine finalize_exit_code(
+        options: @CliOptions,
+        workspace: @mutable RunnerWorkspace,
+        print_summary_on_pass: bool
+    ) -> i32
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
+        terminates?
+    {
+        transition options.strict_mode && (!workspace.state.outcome.strict_passed) {
+            true -> {
+                emit_strict_failure(@mutable workspace.diagnostic_buffer, @workspace.state.rollups, @workspace.state.outcome);
+                1
+            },
+            false -> {
+                match print_summary_on_pass {
+                    true ->
+                        emit_check_only_summary(
+                            @mutable workspace.diagnostic_buffer,
+                            @workspace.state.table,
+                            @workspace.state.rollups,
+                            @workspace.state.outcome
+                        ),
+                    false -> {}
+                };
+                0
+            }
+        }
+    }
+}
+
+public machine main()
+    blocks?
+    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    terminates?
+{
+    mutable options: CliOptions;
+    parse_cli_arguments(@mutable options);
+    let exit_code: i32 = match options.parse_status {
+        1 -> {
+            print_usage_stdout();
+            0
+        },
+        0 -> blocks? run_dashboard(@options),
+        _ -> {
+            |stderr_console|::ErrorConsole::write_line("fact_dashboard error: invalid CLI arguments");
+            print_usage_stderr();
+            2
+        }
+    };
+    |process_exit|::ProcessExit::exit_process(exit_code);
+}
