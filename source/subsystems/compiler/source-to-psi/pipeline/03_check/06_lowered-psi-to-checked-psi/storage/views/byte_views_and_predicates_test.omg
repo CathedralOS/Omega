@@ -1,0 +1,1567 @@
+// Positive and negative twin unit tests for Stage 06 storage byte views,
+// element view formation, extent resolution, and byte-sequence predicates.
+
+use view_cells.omg;
+use backing_and_writes.omg;
+use byte_views_and_predicates.omg;
+
+public trait ByteViewsAndPredicatesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_empty_term(
+) -> |byte_views_and_predicates|::BytePredicateTerm {
+    |byte_views_and_predicates|::BytePredicateTerm {
+        term_kind: |byte_views_and_predicates|::TERM_NONE,
+        bool_value: false,
+        predicate_kind: 0u64,
+        root_place: 0u64,
+        has_non_empty_path: false,
+        saved_value_id: 0u64
+    }
+}
+
+machine make_bool_term(
+    value: bool
+) -> |byte_views_and_predicates|::BytePredicateTerm {
+    |byte_views_and_predicates|::BytePredicateTerm {
+        term_kind: |byte_views_and_predicates|::TERM_BOOLEAN_CONST,
+        bool_value: value,
+        predicate_kind: 0u64,
+        root_place: 0u64,
+        has_non_empty_path: false,
+        saved_value_id: 0u64
+    }
+}
+
+machine make_symbolic_term(
+    predicate_kind: u64,
+    root_place: u64,
+    has_non_empty_path: bool
+) -> |byte_views_and_predicates|::BytePredicateTerm {
+    |byte_views_and_predicates|::BytePredicateTerm {
+        term_kind: |byte_views_and_predicates|::TERM_PREDICATE_SYMBOLIC,
+        bool_value: false,
+        predicate_kind: predicate_kind,
+        root_place: root_place,
+        has_non_empty_path: has_non_empty_path,
+        saved_value_id: 0u64
+    }
+}
+
+machine make_clean_backing_source(
+) -> |byte_views_and_predicates|::CollectionBackingSourceInput {
+    |byte_views_and_predicates|::CollectionBackingSourceInput {
+        has_selected_tip: true,
+        has_argument_source: true,
+        has_entry_claim_on_place: false,
+        has_content_entry_claim_on_place: false,
+        has_producing_operation: false,
+        producer_has_structural_result: false,
+        producer_claims_empty: true,
+        producer_qualification_establishments_empty: true,
+        selected_requires_empty: true,
+        has_erased_element: false,
+        erased_element_requires_empty: true,
+        erased_element_has_scalar_restriction: false
+    }
+}
+
+machine make_valid_repr_count_input(
+) -> |byte_views_and_predicates|::RepresentationCountInput {
+    |byte_views_and_predicates|::RepresentationCountInput {
+        op_kind: |byte_views_and_predicates|::BYTE_OP_ESTABLISH_ELEMENT_VIEW,
+        region_kind: |byte_views_and_predicates|::REGION_WHOLE_REPRESENTATION,
+        source_length_value: 77u64,
+        source_access: |view_cells|::ACCESS_SHARED_BORROW,
+        has_selected_tip: true,
+        selected_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_ELEMENT_VIEW,
+        has_structural_result: true,
+        result_collection_backing_valid: true,
+        backing_source: make_clean_backing_source(),
+        target_element_requires_empty: true,
+        target_element_has_scalar_restriction: false,
+        restorable_selection_valid: true,
+        restorable_whole_empty: true,
+        restorable_projected_empty: true,
+        additional_input_qualifications_empty: true,
+        backing_storage_kind: |byte_views_and_predicates|::STORAGE_BORROWED,
+        backing_extent_kind: |byte_views_and_predicates|::EXTENT_STORED_LENGTH,
+        backing_fixed_extent: 0u64,
+        storage_access_shared_ok: true,
+        after_position: 3u64,
+        preceding_op_kind: |byte_views_and_predicates|::BYTE_OP_ELEMENT_VIEW_LENGTH,
+        preceding_same_coordinate: true,
+        preceding_has_scalar_result: true,
+        preceding_result_id: 77u64,
+        preceding_result_is_u64: true,
+        source_layout: |byte_views_and_predicates|::RepresentationLayoutSpec {
+            size_bytes: 8u64,
+            alignment_bytes: 8u64,
+            leaf_offset: 0u64,
+            leaf_count: 2u64
+        },
+        target_layout: |byte_views_and_predicates|::RepresentationLayoutSpec {
+            size_bytes: 2u64,
+            alignment_bytes: 2u64,
+            leaf_offset: 0u64,
+            leaf_count: 1u64
+        }
+    }
+}
+
+machine make_blank_origin(
+    origin_kind: u64
+) -> |byte_views_and_predicates|::BackingOriginEntry {
+    |byte_views_and_predicates|::BackingOriginEntry {
+        origin_kind: origin_kind,
+        root_is_parameter: false,
+        has_direct_param_shape: false,
+        direct_param_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_OTHER,
+        direct_param_element_id: 0u64,
+        direct_param_has_access: false,
+        direct_param_access: |view_cells|::ACCESS_OWNED,
+        direct_param_arrives_with_element: false,
+        direct_param_storage_access_ok: false,
+        has_indexed_inline_window_array: false,
+        window_array_element_id: 0u64,
+        window_array_element_is_plain_byte: false,
+        window_array_arrives_with_element: false,
+        window_array_extent_kind: |byte_views_and_predicates|::ARRAY_EXTENT_LITERAL,
+        window_array_literal_length: 0u64,
+        window_array_param_owner_machine: 0u64,
+        root_storage_access_ok: false,
+        has_descriptor_path: false,
+        incoming_view_backing_ok: false,
+        backing_path_start_hop: 0u64,
+        literal_place_is_byte_literal: false,
+        has_resolved_shape: false,
+        resolved_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_OTHER,
+        resolved_shape_element_id: 0u64,
+        resolved_shape_has_access: false,
+        resolved_shape_access: |view_cells|::ACCESS_OWNED,
+        resolved_shape_arrives_with_element: false,
+        provider_has_boundary: false,
+        provider_output_kind: |byte_views_and_predicates|::PROVIDER_OUTPUT_RESULT,
+        provider_has_stored_output: false,
+        provider_stored_output_access: |view_cells|::ACCESS_OWNED
+    }
+}
+
+machine make_blank_byte_source_node(
+    root_kind: u64
+) -> |byte_views_and_predicates|::ByteSourcePlaceNode {
+    |byte_views_and_predicates|::ByteSourcePlaceNode {
+        root_kind: root_kind,
+        has_exact_literal: false,
+        literal_offset: 0u64,
+        literal_length: 0u64,
+        is_shared_borrow_parameter: false,
+        has_arrival_formal: false,
+        is_shared_readable_byte_view: false,
+        establishes_predicate: false,
+        producer_op_kind: |byte_views_and_predicates|::BYTE_OP_OTHER,
+        forwards_whole_source: false,
+        forward_source_place: 0u64
+    }
+}
+
+// 1. Access capabilities, proof-safe range/offset/extent arithmetic, and
+//    WholeRepresentation layout tiling and overflow bounds.
+public machine test_access_capabilities_range_arithmetic_and_whole_representation_tiling()
+    satisfies ByteViewsAndPredicatesTests::run
+    crashes? Trap
+{
+    // Access attenuation: Shared cannot escalate to Mutable; Owned is never admitted as referent.
+    assert_true(|byte_views_and_predicates|::access_admits_referent(|view_cells|::ACCESS_SHARED_BORROW, |view_cells|::ACCESS_SHARED_BORROW));
+    assert_true(|byte_views_and_predicates|::access_admits_referent(|view_cells|::ACCESS_SHARED_BORROW, |view_cells|::ACCESS_MUTABLE_BORROW));
+    assert_true(|byte_views_and_predicates|::access_admits_referent(|view_cells|::ACCESS_MUTABLE_BORROW, |view_cells|::ACCESS_MUTABLE_BORROW));
+    assert_true(!|byte_views_and_predicates|::access_admits_referent(|view_cells|::ACCESS_MUTABLE_BORROW, |view_cells|::ACCESS_SHARED_BORROW));
+    assert_true(!|byte_views_and_predicates|::access_admits_referent(|view_cells|::ACCESS_SHARED_BORROW, |view_cells|::ACCESS_OWNED));
+    assert_true(!|byte_views_and_predicates|::access_admits_referent(|view_cells|::ACCESS_OWNED, |view_cells|::ACCESS_MUTABLE_BORROW));
+
+    // Checked u64 arithmetic positive & overflow/div-by-zero negative twins.
+    assert_true(|byte_views_and_predicates|::checked_add_u64(10u64, 20u64).ok && |byte_views_and_predicates|::checked_add_u64(10u64, 20u64).value == 30u64);
+    assert_true(!|byte_views_and_predicates|::checked_add_u64(|byte_views_and_predicates|::MAX_U64, 1u64).ok);
+    assert_true(|byte_views_and_predicates|::checked_sub_u64(10u64, 10u64).ok && |byte_views_and_predicates|::checked_sub_u64(10u64, 10u64).value == 0u64);
+    assert_true(!|byte_views_and_predicates|::checked_sub_u64(9u64, 10u64).ok);
+    assert_true(|byte_views_and_predicates|::checked_mul_u64(7u64, 6u64).ok && |byte_views_and_predicates|::checked_mul_u64(7u64, 6u64).value == 42u64);
+    assert_true(!|byte_views_and_predicates|::checked_mul_u64(|byte_views_and_predicates|::MAX_U64, 2u64).ok);
+    assert_true(!|byte_views_and_predicates|::checked_div_u64(10u64, 0u64).ok);
+
+    // Subslice bounds, overlap, containment, and projection spans.
+    let whole_sub: |byte_views_and_predicates|::SubsliceBoundsResult = |byte_views_and_predicates|::check_subslice_bounds(0u64, 16u64, 16u64);
+    assert_true(whole_sub.valid && whole_sub.subslice_length == 16u64 && whole_sub.is_whole_window);
+    let inner_sub: |byte_views_and_predicates|::SubsliceBoundsResult = |byte_views_and_predicates|::check_subslice_bounds(4u64, 12u64, 16u64);
+    assert_true(inner_sub.valid && inner_sub.subslice_length == 8u64 && !inner_sub.is_whole_window);
+    assert_true(!|byte_views_and_predicates|::check_subslice_bounds(13u64, 12u64, 16u64).valid);
+    assert_true(!|byte_views_and_predicates|::check_subslice_bounds(4u64, 17u64, 16u64).valid);
+
+    assert_true(|byte_views_and_predicates|::byte_ranges_overlap(0u64, 8u64, 4u64, 12u64));
+    assert_true(!|byte_views_and_predicates|::byte_ranges_overlap(0u64, 4u64, 4u64, 8u64));
+    assert_true(!|byte_views_and_predicates|::byte_ranges_overlap(2u64, 2u64, 0u64, 8u64));
+    assert_true(|byte_views_and_predicates|::byte_range_contains(0u64, 16u64, 4u64, 12u64));
+    assert_true(!|byte_views_and_predicates|::byte_range_contains(4u64, 12u64, 0u64, 16u64));
+
+    let span_ok: |byte_views_and_predicates|::ByteSpanResult = |byte_views_and_predicates|::projection_byte_span(8u64, 4u64, 2u64, 3u64, 32u64);
+    assert_true(span_ok.valid && span_ok.start_byte == 16u64 && span_ok.end_byte == 28u64);
+    assert_true(!|byte_views_and_predicates|::projection_byte_span(8u64, 4u64, 2u64, 5u64, 32u64).valid);
+    assert_true(!|byte_views_and_predicates|::projection_byte_span(0u64, 8u64, |byte_views_and_predicates|::MAX_U64, 1u64, |byte_views_and_predicates|::MAX_U64).valid);
+
+    // WholeRepresentation tiling: tightly tiled 8B align-8 source by 2B align-2 target => factor 4.
+    let tight_source_leaves: [|byte_views_and_predicates|::ScalarLeafLayout; 2] = [
+        |byte_views_and_predicates|::ScalarLeafLayout {
+            offset_bytes: 0u64,
+            width_bytes: 4u64,
+            has_bounds: false,
+            is_boolean: false
+        },
+        |byte_views_and_predicates|::ScalarLeafLayout {
+            offset_bytes: 4u64,
+            width_bytes: 4u64,
+            has_bounds: false,
+            is_boolean: false
+        }
+    ];
+    let padded_source_leaves: [|byte_views_and_predicates|::ScalarLeafLayout; 2] = [
+        |byte_views_and_predicates|::ScalarLeafLayout {
+            offset_bytes: 0u64,
+            width_bytes: 2u64,
+            has_bounds: false,
+            is_boolean: false
+        },
+        |byte_views_and_predicates|::ScalarLeafLayout {
+            offset_bytes: 4u64,
+            width_bytes: 4u64,
+            has_bounds: false,
+            is_boolean: false
+        }
+    ];
+    let bool_target_leaves: [|byte_views_and_predicates|::ScalarLeafLayout; 1] = [|byte_views_and_predicates|::ScalarLeafLayout { offset_bytes: 0u64, width_bytes: 1u64, has_bounds: false, is_boolean: true }];
+    let tight_target_leaves: [|byte_views_and_predicates|::ScalarLeafLayout; 1] = [|byte_views_and_predicates|::ScalarLeafLayout { offset_bytes: 0u64, width_bytes: 2u64, has_bounds: false, is_boolean: false }];
+
+    let source_spec: |byte_views_and_predicates|::RepresentationLayoutSpec = |byte_views_and_predicates|::RepresentationLayoutSpec {
+        size_bytes: 8u64,
+        alignment_bytes: 8u64,
+        leaf_offset: 0u64,
+        leaf_count: 2u64
+    };
+    let target_spec: |byte_views_and_predicates|::RepresentationLayoutSpec = |byte_views_and_predicates|::RepresentationLayoutSpec {
+        size_bytes: 2u64,
+        alignment_bytes: 2u64,
+        leaf_offset: 0u64,
+        leaf_count: 1u64
+    };
+    let tiling_ok: |byte_views_and_predicates|::RepresentationTilingResult = |byte_views_and_predicates|::check_whole_representation_tiling(
+        source_spec,
+        target_spec,
+        @tight_source_leaves[..],
+        @tight_target_leaves[..]
+    );
+    assert_true(tiling_ok.valid && tiling_ok.factor == 4u64 && tiling_ok.max_source_length == |byte_views_and_predicates|::MAX_U64 / 4u64);
+
+    // Negative twins: padding gap, boolean leaf, stronger target alignment, and count overflow.
+    assert_true(!|byte_views_and_predicates|::check_whole_representation_tiling(source_spec, target_spec, @padded_source_leaves[..], @tight_target_leaves[..]).valid);
+    let bool_spec: |byte_views_and_predicates|::RepresentationLayoutSpec = |byte_views_and_predicates|::RepresentationLayoutSpec {
+        size_bytes: 1u64,
+        alignment_bytes: 1u64,
+        leaf_offset: 0u64,
+        leaf_count: 1u64
+    };
+    assert_true(!|byte_views_and_predicates|::check_whole_representation_tiling(source_spec, bool_spec, @tight_source_leaves[..], @bool_target_leaves[..]).valid);
+    let stricter_align_target: |byte_views_and_predicates|::RepresentationLayoutSpec = |byte_views_and_predicates|::RepresentationLayoutSpec {
+        size_bytes: 2u64,
+        alignment_bytes: 16u64,
+        leaf_offset: 0u64,
+        leaf_count: 1u64
+    };
+    assert_true(!|byte_views_and_predicates|::check_whole_representation_tiling(
+        source_spec,
+        stricter_align_target,
+        @tight_source_leaves[..],
+        @tight_target_leaves[..]
+    ).valid);
+    let scaled_ok: |byte_views_and_predicates|::CheckedU64 = |byte_views_and_predicates|::check_representation_count_overflow(100u64, 4u64);
+    assert_true(scaled_ok.ok && scaled_ok.value == 400u64);
+    assert_true(!|byte_views_and_predicates|::check_representation_count_overflow(4611686018427387904u64, 4u64).ok);
+}
+
+// 2. Byte-sequence predicate algebra and exact RFC 3629 UTF-8 / NoNul / AsciiOnly validation.
+public machine test_byte_predicate_algebra_and_rfc3629_utf8_validation()
+    satisfies ByteViewsAndPredicatesTests::run
+    crashes? Trap
+{
+    // Implication and subslice/concat preservation rules.
+    assert_true(|byte_views_and_predicates|::byte_predicate_implies(
+        |byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY,
+        |byte_views_and_predicates|::BYTE_PRED_VALID_UTF8
+    ));
+    assert_true(!|byte_views_and_predicates|::byte_predicate_implies(
+        |byte_views_and_predicates|::BYTE_PRED_VALID_UTF8,
+        |byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY
+    ));
+    assert_true(|byte_views_and_predicates|::byte_predicate_is_subslice_preserving(|byte_views_and_predicates|::BYTE_PRED_NO_NUL));
+    assert_true(|byte_views_and_predicates|::byte_predicate_is_subslice_preserving(|byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY));
+    assert_true(!|byte_views_and_predicates|::byte_predicate_is_subslice_preserving(|byte_views_and_predicates|::BYTE_PRED_VALID_UTF8));
+    assert_true(!|byte_views_and_predicates|::byte_predicate_is_subslice_preserving(|byte_views_and_predicates|::BYTE_PRED_NON_EMPTY));
+
+    assert_true(|byte_views_and_predicates|::predicate_set_implies(
+        |byte_views_and_predicates|::BYTE_PRED_BIT_ASCII_ONLY,
+        |byte_views_and_predicates|::BYTE_PRED_BIT_VALID_UTF8
+    ));
+    assert_true(|byte_views_and_predicates|::predicate_set_subslice(|byte_views_and_predicates|::BYTE_PRED_ALL_MASK) == (|byte_views_and_predicates|::BYTE_PRED_BIT_NO_NUL | |byte_views_and_predicates|::BYTE_PRED_BIT_ASCII_ONLY));
+    let concat_mask: u64 = |byte_views_and_predicates|::predicate_set_concatenation(
+        |byte_views_and_predicates|::BYTE_PRED_BIT_ASCII_ONLY | |byte_views_and_predicates|::BYTE_PRED_BIT_NON_EMPTY,
+        |byte_views_and_predicates|::BYTE_PRED_BIT_VALID_UTF8 | |byte_views_and_predicates|::BYTE_PRED_BIT_NO_NUL
+    );
+    assert_true(concat_mask == (|byte_views_and_predicates|::BYTE_PRED_BIT_VALID_UTF8 | |byte_views_and_predicates|::BYTE_PRED_BIT_NON_EMPTY));
+
+    // Valid UTF-8 sequences: ASCII, 2-byte U+00E9, 3-byte U+20AC, 4-byte U+1F600.
+    let ascii_bytes: [u8; 2] = [72u8, 105u8];
+    let multibyte_utf8: [u8; 9] = [195u8, 169u8, 226u8, 130u8, 172u8, 240u8, 159u8, 152u8, 128u8];
+    assert_true(|byte_views_and_predicates|::holding_byte_predicates(@ascii_bytes[..]) == |byte_views_and_predicates|::BYTE_PRED_ALL_MASK);
+    assert_true(|byte_views_and_predicates|::holding_byte_predicates(@multibyte_utf8[..]) == (|byte_views_and_predicates|::BYTE_PRED_BIT_VALID_UTF8 | |byte_views_and_predicates|::BYTE_PRED_BIT_NO_NUL | |byte_views_and_predicates|::BYTE_PRED_BIT_NON_EMPTY));
+
+    // Negative twins: overlong 2-byte, UTF-16 surrogate, >U+10FFFF, truncated sequence, NUL byte, empty.
+    let overlong_utf8: [u8; 2] = [192u8, 175u8];
+    let surrogate_utf8: [u8; 3] = [237u8, 160u8, 128u8];
+    let above_max_utf8: [u8; 4] = [244u8, 144u8, 128u8, 128u8];
+    let truncated_utf8: [u8; 2] = [226u8, 130u8];
+    let with_nul: [u8; 3] = [65u8, 0u8, 66u8];
+    let empty_bytes: [u8; 0] = [];
+    assert_true(!|byte_views_and_predicates|::bytes_are_valid_utf8(@overlong_utf8[..]));
+    assert_true(!|byte_views_and_predicates|::bytes_are_valid_utf8(@surrogate_utf8[..]));
+    assert_true(!|byte_views_and_predicates|::bytes_are_valid_utf8(@above_max_utf8[..]));
+    assert_true(!|byte_views_and_predicates|::bytes_are_valid_utf8(@truncated_utf8[..]));
+    assert_true(!|byte_views_and_predicates|::bytes_have_no_nul(@with_nul[..]));
+    assert_true(|byte_views_and_predicates|::bytes_are_ascii_only(@with_nul[..]));
+    assert_true(|byte_views_and_predicates|::holding_byte_predicates(@empty_bytes[..]) == (|byte_views_and_predicates|::BYTE_PRED_BIT_VALID_UTF8 | |byte_views_and_predicates|::BYTE_PRED_BIT_NO_NUL | |byte_views_and_predicates|::BYTE_PRED_BIT_ASCII_ONLY));
+}
+
+// 3. Array view formation, representation count goals, byte read premises,
+//    stable predicate equations, and byte observation length checks.
+public machine test_array_view_formation_representation_count_and_observations()
+    satisfies ByteViewsAndPredicatesTests::run
+    crashes? Trap
+{
+    let tight_source_leaves: [|byte_views_and_predicates|::ScalarLeafLayout; 2] = [
+        |byte_views_and_predicates|::ScalarLeafLayout {
+            offset_bytes: 0u64,
+            width_bytes: 4u64,
+            has_bounds: false,
+            is_boolean: false
+        },
+        |byte_views_and_predicates|::ScalarLeafLayout {
+            offset_bytes: 4u64,
+            width_bytes: 4u64,
+            has_bounds: false,
+            is_boolean: false
+        }
+    ];
+    let tight_target_leaves: [|byte_views_and_predicates|::ScalarLeafLayout; 1] = [|byte_views_and_predicates|::ScalarLeafLayout { offset_bytes: 0u64, width_bytes: 2u64, has_bounds: false, is_boolean: false }];
+
+    // Byte array presentation: clean unclaimed array succeeds; entry-claimed array fails with VIOLATION.
+    let clean_backing: |byte_views_and_predicates|::CollectionBackingSourceInput = make_clean_backing_source();
+    let claimed_backing: |byte_views_and_predicates|::CollectionBackingSourceInput = |byte_views_and_predicates|::CollectionBackingSourceInput {
+        has_selected_tip: true,
+        has_argument_source: true,
+        has_entry_claim_on_place: true,
+        has_content_entry_claim_on_place: false,
+        has_producing_operation: false,
+        producer_has_structural_result: false,
+        producer_claims_empty: true,
+        producer_qualification_establishments_empty: true,
+        selected_requires_empty: true,
+        has_erased_element: false,
+        erased_element_requires_empty: true,
+        erased_element_has_scalar_restriction: false
+    };
+    let present_ok: |byte_views_and_predicates|::ByteArrayPresentationResult = |byte_views_and_predicates|::check_byte_array_presentation(|byte_views_and_predicates|::ByteArrayPresentationInput {
+        has_selected_tip: true,
+        selected_is_fixed_array: true,
+        parameter_is_byte_sequence: true,
+        backing_source: clean_backing,
+        fixed_byte_array_loan_valid: true
+    });
+    assert_true(present_ok.status == |byte_views_and_predicates|::VIEW_STATUS_OK && present_ok.presented);
+    let present_claimed: |byte_views_and_predicates|::ByteArrayPresentationResult = |byte_views_and_predicates|::check_byte_array_presentation(|byte_views_and_predicates|::ByteArrayPresentationInput {
+        has_selected_tip: true,
+        selected_is_fixed_array: true,
+        parameter_is_byte_sequence: true,
+        backing_source: claimed_backing,
+        fixed_byte_array_loan_valid: true
+    });
+    assert_true(present_claimed.status == |byte_views_and_predicates|::VIEW_STATUS_VIOLATION && !present_claimed.presented);
+
+    // WholeRepresentation goal succeeds for shared view and refuses mutable WholeRepresentation.
+    let valid_repr_formation: |byte_views_and_predicates|::ArrayViewFormationInput = |byte_views_and_predicates|::ArrayViewFormationInput {
+        op_kind: |byte_views_and_predicates|::BYTE_OP_ESTABLISH_ELEMENT_VIEW,
+        region_kind: |byte_views_and_predicates|::REGION_WHOLE_REPRESENTATION,
+        destination_place: 10u64,
+        source_access: |view_cells|::ACCESS_SHARED_BORROW,
+        element_type_id: 2u64,
+        has_structural_result: true,
+        result_place: 10u64,
+        result_multiplicity: |byte_views_and_predicates|::MULTIPLICITY_UNRESTRICTED,
+        result_qualifications_empty: true,
+        result_projected_qualifications_empty: true,
+        result_qualification_establishments_empty: true,
+        result_additional_input_qualifications_empty: true,
+        result_claims_empty: true,
+        result_type_requires_empty: true,
+        result_type_has_scalar_restriction: false,
+        root_kind_matches_operation_result: true,
+        result_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_ELEMENT_VIEW,
+        result_shape_element_id: 2u64,
+        result_shape_has_access: true,
+        result_shape_access: |view_cells|::ACCESS_SHARED_BORROW,
+        has_selected_tip: true,
+        selected_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_ELEMENT_VIEW,
+        selected_element_id: 1u64,
+        has_collection_backing: true,
+        backing_storage_kind: |byte_views_and_predicates|::STORAGE_BORROWED,
+        backing_extent_kind: |byte_views_and_predicates|::EXTENT_STORED_LENGTH,
+        backing_source: clean_backing,
+        restorable_selection_valid: true,
+        restorable_whole_empty: true,
+        restorable_projected_empty: true,
+        all_whole_are_pure_predicate_domains_for_selected: false,
+        any_projected_non_element_membership: false,
+        additional_input_qualifications_empty: true,
+        storage_access_ok: true,
+        descriptor_reborrow_shapes_match: true,
+        element_is_plain_byte: false,
+        source_path_has_range_or_all_or_repr: false,
+        selected_has_fixed_byte_extent: false,
+        selected_fixed_byte_extent: 0u64,
+        has_storage_window: false,
+        window_backing_path_matches_source: false,
+        window_offset: 0u64,
+        window_length: 0u64,
+        window_backing_length: 0u64,
+        representation_input: make_valid_repr_count_input()
+    };
+    let repr_goal: |byte_views_and_predicates|::RepresentationCountGoalResult = |byte_views_and_predicates|::check_representation_count_goal(
+        valid_repr_formation,
+        @tight_source_leaves[..],
+        @tight_target_leaves[..]
+    );
+    assert_true(repr_goal.status == |byte_views_and_predicates|::VIEW_STATUS_OK && repr_goal.factor == 4u64 && repr_goal.source_length_value == 77u64);
+
+    let mutable_repr_formation: |byte_views_and_predicates|::ArrayViewFormationInput = |byte_views_and_predicates|::ArrayViewFormationInput {
+        op_kind: |byte_views_and_predicates|::BYTE_OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
+        region_kind: |byte_views_and_predicates|::REGION_WHOLE_REPRESENTATION,
+        destination_place: 10u64,
+        source_access: |view_cells|::ACCESS_MUTABLE_BORROW,
+        element_type_id: 2u64,
+        has_structural_result: true,
+        result_place: 10u64,
+        result_multiplicity: |byte_views_and_predicates|::MULTIPLICITY_AFFINE,
+        result_qualifications_empty: true,
+        result_projected_qualifications_empty: true,
+        result_qualification_establishments_empty: true,
+        result_additional_input_qualifications_empty: true,
+        result_claims_empty: true,
+        result_type_requires_empty: true,
+        result_type_has_scalar_restriction: false,
+        root_kind_matches_operation_result: true,
+        result_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_ELEMENT_VIEW,
+        result_shape_element_id: 2u64,
+        result_shape_has_access: true,
+        result_shape_access: |view_cells|::ACCESS_MUTABLE_BORROW,
+        has_selected_tip: true,
+        selected_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_ELEMENT_VIEW,
+        selected_element_id: 1u64,
+        has_collection_backing: true,
+        backing_storage_kind: |byte_views_and_predicates|::STORAGE_BORROWED,
+        backing_extent_kind: |byte_views_and_predicates|::EXTENT_STORED_LENGTH,
+        backing_source: clean_backing,
+        restorable_selection_valid: true,
+        restorable_whole_empty: true,
+        restorable_projected_empty: true,
+        all_whole_are_pure_predicate_domains_for_selected: false,
+        any_projected_non_element_membership: false,
+        additional_input_qualifications_empty: true,
+        storage_access_ok: true,
+        descriptor_reborrow_shapes_match: true,
+        element_is_plain_byte: false,
+        source_path_has_range_or_all_or_repr: false,
+        selected_has_fixed_byte_extent: false,
+        selected_fixed_byte_extent: 0u64,
+        has_storage_window: false,
+        window_backing_path_matches_source: false,
+        window_offset: 0u64,
+        window_length: 0u64,
+        window_backing_length: 0u64,
+        representation_input: make_valid_repr_count_input()
+    };
+    assert_true(|byte_views_and_predicates|::check_array_view_formation(mutable_repr_formation, @tight_source_leaves[..], @tight_target_leaves[..]).status == |byte_views_and_predicates|::VIEW_STATUS_VIOLATION);
+
+    // Stable byte predicate equation: shared formal accepted, mutable formal rejected.
+    let shared_eq: |byte_views_and_predicates|::StableBytePredicateEquationResult = |byte_views_and_predicates|::evaluate_stable_byte_predicate_equation(|byte_views_and_predicates|::StableBytePredicateEquationInput {
+        is_byte_predicate_op: true,
+        has_leaf_observation: true,
+        has_predicate_equation: true,
+        operand_access: |view_cells|::ACCESS_SHARED_BORROW,
+        after_position: 2u64,
+        source_status: |byte_views_and_predicates|::VIEW_STATUS_OK,
+        source_term: make_symbolic_term(|byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY, 5u64, false),
+        root_is_formal_parameter: true,
+        root_formal_access: |view_cells|::ACCESS_SHARED_BORROW
+    });
+    assert_true(shared_eq.status == |byte_views_and_predicates|::VIEW_STATUS_OK && shared_eq.emit_equation);
+    let mutable_eq: |byte_views_and_predicates|::StableBytePredicateEquationResult = |byte_views_and_predicates|::evaluate_stable_byte_predicate_equation(|byte_views_and_predicates|::StableBytePredicateEquationInput {
+        is_byte_predicate_op: true,
+        has_leaf_observation: true,
+        has_predicate_equation: true,
+        operand_access: |view_cells|::ACCESS_SHARED_BORROW,
+        after_position: 2u64,
+        source_status: |byte_views_and_predicates|::VIEW_STATUS_OK,
+        source_term: make_symbolic_term(|byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY, 5u64, false),
+        root_is_formal_parameter: true,
+        root_formal_access: |view_cells|::ACCESS_MUTABLE_BORROW
+    });
+    assert_true(mutable_eq.status == |byte_views_and_predicates|::VIEW_STATUS_OK && !mutable_eq.emit_equation);
+
+    // Byte read predicate premises: AsciiOnly <= 127 from symbolic source + NoNul >= 1 from fallback mask.
+    let read_premises: |byte_views_and_predicates|::ByteReadPredicatePremiseResult = |byte_views_and_predicates|::evaluate_byte_read_predicate_premises(|byte_views_and_predicates|::ByteReadPredicatePremiseInput {
+        op_kind: |view_cells|::OP_BYTE_SEQ_READ,
+        field_declared: true,
+        result_has_scalar: true,
+        result_is_integer: true,
+        result_is_unsigned: true,
+        result_is_address: false,
+        result_bits: 8u64,
+        ascii_source_status: |byte_views_and_predicates|::VIEW_STATUS_OK,
+        ascii_source_term: make_symbolic_term(|byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY, 1u64, false),
+        no_nul_source_status: |byte_views_and_predicates|::VIEW_STATUS_UNPROVED,
+        no_nul_source_term: make_empty_term(),
+        known_argument_predicate_mask: |byte_views_and_predicates|::BYTE_PRED_BIT_NO_NUL,
+        has_known_argument_predicates: true
+    });
+    assert_true(read_premises.status == |byte_views_and_predicates|::VIEW_STATUS_OK && read_premises.emit_ascii_upper_bound && read_premises.ascii_upper_limit == 127u64
+        && read_premises.emit_no_nul_lower_bound && read_premises.no_nul_lower_limit == 1u64 && read_premises.no_nul_condition.term_kind == |byte_views_and_predicates|::TERM_BOOLEAN_CONST);
+
+    // Observed byte views: 2-operand ByteSequenceEqual succeeds with valid preceding lengths, fails on mismatch.
+    let valid_slot: |byte_views_and_predicates|::ObservedOperandSlot = |byte_views_and_predicates|::ObservedOperandSlot {
+        operand_kind: |byte_views_and_predicates|::OBS_OPERAND_WHOLE,
+        source_access: |view_cells|::ACCESS_SHARED_BORROW,
+        field_carrier_valid: true,
+        field_found: true,
+        field_has_byte_carrier: true,
+        readable_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_BORROWED_BYTE_VIEW,
+        readable_has_declared_access: true,
+        readable_declared_access: |view_cells|::ACCESS_SHARED_BORROW,
+        readable_storage_access_ok: true,
+        measurement_op_kind: |byte_views_and_predicates|::BYTE_OP_BYTE_SEQUENCE_LENGTH,
+        measurement_source_matches: true,
+        measurement_has_scalar_result: true,
+        measurement_result_id: 50u64,
+        operand_length_id: 50u64,
+        measurement_result_is_u64: true
+    };
+    let bad_len_slot: |byte_views_and_predicates|::ObservedOperandSlot = |byte_views_and_predicates|::ObservedOperandSlot {
+        operand_kind: |byte_views_and_predicates|::OBS_OPERAND_WHOLE,
+        source_access: |view_cells|::ACCESS_SHARED_BORROW,
+        field_carrier_valid: true,
+        field_found: true,
+        field_has_byte_carrier: true,
+        readable_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_BORROWED_BYTE_VIEW,
+        readable_has_declared_access: true,
+        readable_declared_access: |view_cells|::ACCESS_SHARED_BORROW,
+        readable_storage_access_ok: true,
+        measurement_op_kind: |byte_views_and_predicates|::BYTE_OP_BYTE_SEQUENCE_LENGTH,
+        measurement_source_matches: true,
+        measurement_has_scalar_result: true,
+        measurement_result_id: 51u64,
+        operand_length_id: 50u64,
+        measurement_result_is_u64: true
+    };
+    assert_true(|byte_views_and_predicates|::check_observed_byte_views(|byte_views_and_predicates|::ObservedByteViewsInput {
+        op_kind: |byte_views_and_predicates|::BYTE_OP_BYTE_SEQUENCE_EQUAL,
+        result_has_scalar: true,
+        result_is_boolean: true,
+        result_qualifications_empty: true,
+        after_position: 3u64,
+        first_operand: valid_slot,
+        second_operand: valid_slot
+    }) == |byte_views_and_predicates|::VIEW_STATUS_OK);
+    assert_true(|byte_views_and_predicates|::check_observed_byte_views(|byte_views_and_predicates|::ObservedByteViewsInput {
+        op_kind: |byte_views_and_predicates|::BYTE_OP_BYTE_SEQUENCE_EQUAL,
+        result_has_scalar: true,
+        result_is_boolean: true,
+        result_qualifications_empty: true,
+        after_position: 3u64,
+        first_operand: valid_slot,
+        second_operand: bad_len_slot
+    }) == |byte_views_and_predicates|::VIEW_STATUS_FOREIGN);
+}
+
+// 4. Readable/writable byte views, indirect reference backing authentication
+//    (mirroring `view_refusal_tests.rs`), subslices, and fixed-array views.
+public machine test_readable_writable_subslice_fixed_array_and_backing_authentication()
+    satisfies ByteViewsAndPredicatesTests::run
+    crashes? Trap
+{
+    // Readable & writable byte view checks.
+    assert_true(|byte_views_and_predicates|::check_readable_byte_view(
+        |byte_views_and_predicates|::VIEW_SHAPE_BORROWED_BYTE_VIEW,
+        true,
+        |view_cells|::ACCESS_MUTABLE_BORROW,
+        true
+    ) == |byte_views_and_predicates|::VIEW_STATUS_OK);
+    assert_true(|byte_views_and_predicates|::check_readable_byte_view(
+        |byte_views_and_predicates|::VIEW_SHAPE_BORROWED_BYTE_VIEW,
+        true,
+        |view_cells|::ACCESS_WRITE_ONLY_BORROW,
+        true
+    ) == |byte_views_and_predicates|::VIEW_STATUS_VIOLATION);
+
+    assert_true(|byte_views_and_predicates|::check_writable_byte_view(|byte_views_and_predicates|::WritableByteViewInput {
+        has_argument_source: true,
+        shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_BORROWED_BYTE_VIEW,
+        has_declared_access: true,
+        declared_access: |view_cells|::ACCESS_MUTABLE_BORROW,
+        path_empty: false,
+        destination_access: |view_cells|::ACCESS_MUTABLE_BORROW,
+        storage_access_mutable_ok: true,
+        source_access: |view_cells|::ACCESS_OWNED,
+        source_multiplicity: |byte_views_and_predicates|::MULTIPLICITY_AFFINE,
+        source_qualifications_empty: true,
+        source_projected_qualifications_empty: true,
+        source_additional_input_qualifications_empty: true,
+        source_type_requires_empty: true
+    }) == |byte_views_and_predicates|::VIEW_STATUS_OK);
+    // Negative: non-affine owned source cannot back a writable byte view.
+    assert_true(|byte_views_and_predicates|::check_writable_byte_view(|byte_views_and_predicates|::WritableByteViewInput {
+        has_argument_source: true,
+        shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_BORROWED_BYTE_VIEW,
+        has_declared_access: true,
+        declared_access: |view_cells|::ACCESS_MUTABLE_BORROW,
+        path_empty: false,
+        destination_access: |view_cells|::ACCESS_MUTABLE_BORROW,
+        storage_access_mutable_ok: true,
+        source_access: |view_cells|::ACCESS_OWNED,
+        source_multiplicity: |byte_views_and_predicates|::MULTIPLICITY_UNRESTRICTED,
+        source_qualifications_empty: true,
+        source_projected_qualifications_empty: true,
+        source_additional_input_qualifications_empty: true,
+        source_type_requires_empty: true
+    }) == |byte_views_and_predicates|::VIEW_STATUS_VIOLATION);
+
+    // Indirect reference backing path: Reference (hop 0) -> FixedArray [u8; 4] (hop 1).
+    let shared_path_nodes: [|byte_views_and_predicates|::BackingPathHopNode; 2] = [
+        |byte_views_and_predicates|::BackingPathHopNode {
+            root_is_parameter: true,
+            has_byte_shape: false,
+            byte_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_OTHER,
+            byte_shape_element_id: 0u64,
+            byte_shape_has_access: false,
+            byte_shape_access: |view_cells|::ACCESS_SHARED_BORROW,
+            byte_shape_arrives_with_element: false,
+            storage_access_ok: true,
+            tip_node_kind: |byte_views_and_predicates|::BACKING_NODE_REFERENCE,
+            next_hop_index: 1u64,
+            array_element_id: 0u64,
+            array_element_is_plain_byte: false,
+            array_element_arrives_with_element: false,
+            array_extent_kind: |byte_views_and_predicates|::ARRAY_EXTENT_LITERAL,
+            array_literal_length: 0u64,
+            array_param_owner_machine: 0u64
+        },
+        |byte_views_and_predicates|::BackingPathHopNode {
+            root_is_parameter: true,
+            has_byte_shape: false,
+            byte_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_OTHER,
+            byte_shape_element_id: 0u64,
+            byte_shape_has_access: false,
+            byte_shape_access: |view_cells|::ACCESS_SHARED_BORROW,
+            byte_shape_arrives_with_element: false,
+            storage_access_ok: true,
+            tip_node_kind: |byte_views_and_predicates|::BACKING_NODE_FIXED_ARRAY,
+            next_hop_index: 0u64,
+            array_element_id: 1u64,
+            array_element_is_plain_byte: true,
+            array_element_arrives_with_element: false,
+            array_extent_kind: |byte_views_and_predicates|::ARRAY_EXTENT_LITERAL,
+            array_literal_length: 4u64,
+            array_param_owner_machine: 1u64
+        }
+    ];
+    let escalated_path_nodes: [|byte_views_and_predicates|::BackingPathHopNode; 2] = [
+        shared_path_nodes[0u64],
+        |byte_views_and_predicates|::BackingPathHopNode {
+            root_is_parameter: true,
+            has_byte_shape: false,
+            byte_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_OTHER,
+            byte_shape_element_id: 0u64,
+            byte_shape_has_access: false,
+            byte_shape_access: |view_cells|::ACCESS_SHARED_BORROW,
+            byte_shape_arrives_with_element: false,
+            storage_access_ok: false,
+            tip_node_kind: |byte_views_and_predicates|::BACKING_NODE_FIXED_ARRAY,
+            next_hop_index: 0u64,
+            array_element_id: 1u64,
+            array_element_is_plain_byte: true,
+            array_element_arrives_with_element: false,
+            array_extent_kind: |byte_views_and_predicates|::ARRAY_EXTENT_LITERAL,
+            array_literal_length: 4u64,
+            array_param_owner_machine: 1u64
+        }
+    ];
+    let arg_origin: |byte_views_and_predicates|::BackingOriginEntry = make_blank_origin(|backing_and_writes|::PAYLOAD_ORIGIN_BACKING_ARGUMENT);
+    let empty_origin: |byte_views_and_predicates|::BackingOriginEntry = make_blank_origin(|backing_and_writes|::PAYLOAD_ORIGIN_BACKING_EMPTY);
+    let lit_origin: |byte_views_and_predicates|::BackingOriginEntry = |byte_views_and_predicates|::BackingOriginEntry {
+        origin_kind: |backing_and_writes|::PAYLOAD_ORIGIN_BACKING_LITERAL,
+        root_is_parameter: false,
+        has_direct_param_shape: false,
+        direct_param_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_OTHER,
+        direct_param_element_id: 0u64,
+        direct_param_has_access: false,
+        direct_param_access: |view_cells|::ACCESS_OWNED,
+        direct_param_arrives_with_element: false,
+        direct_param_storage_access_ok: false,
+        has_indexed_inline_window_array: false,
+        window_array_element_id: 0u64,
+        window_array_element_is_plain_byte: false,
+        window_array_arrives_with_element: false,
+        window_array_extent_kind: |byte_views_and_predicates|::ARRAY_EXTENT_LITERAL,
+        window_array_literal_length: 0u64,
+        window_array_param_owner_machine: 0u64,
+        root_storage_access_ok: false,
+        has_descriptor_path: false,
+        incoming_view_backing_ok: false,
+        backing_path_start_hop: 0u64,
+        literal_place_is_byte_literal: true,
+        has_resolved_shape: false,
+        resolved_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_OTHER,
+        resolved_shape_element_id: 0u64,
+        resolved_shape_has_access: false,
+        resolved_shape_access: |view_cells|::ACCESS_OWNED,
+        resolved_shape_arrives_with_element: false,
+        provider_has_boundary: false,
+        provider_output_kind: |byte_views_and_predicates|::PROVIDER_OUTPUT_RESULT,
+        provider_has_stored_output: false,
+        provider_stored_output_access: |view_cells|::ACCESS_OWNED
+    };
+    let origins: [|byte_views_and_predicates|::BackingOriginEntry; 3] = [arg_origin, empty_origin, lit_origin];
+    let live_locations: [|byte_views_and_predicates|::BackingLocationSummary; 1] = [|byte_views_and_predicates|::BackingLocationSummary { origin_offset: 0u64, origin_count: 3u64 }];
+    let empty_only_locations: [|byte_views_and_predicates|::BackingLocationSummary; 1] = [|byte_views_and_predicates|::BackingLocationSummary { origin_offset: 1u64, origin_count: 1u64 }];
+
+    assert_true(|byte_views_and_predicates|::authenticate_view_backing_locations(
+        @live_locations[..],
+        @origins[..],
+        @shared_path_nodes[..],
+        false,
+        false,
+        0u64,
+        |view_cells|::ACCESS_SHARED_BORROW,
+        1u64,
+        true,
+        2u64
+    ) == |byte_views_and_predicates|::VIEW_STATUS_OK);
+
+    // Negative twins: escalated access through shared reference field -> VIOLATION;
+    // empty-only origin -> UNESTABLISHED; missing locations -> UNSUPPORTED.
+    assert_true(|byte_views_and_predicates|::authenticate_view_backing_locations(
+        @live_locations[..],
+        @origins[..],
+        @escalated_path_nodes[..],
+        false,
+        false,
+        0u64,
+        |view_cells|::ACCESS_MUTABLE_BORROW,
+        1u64,
+        true,
+        2u64
+    ) == |byte_views_and_predicates|::VIEW_STATUS_VIOLATION);
+    assert_true(|byte_views_and_predicates|::authenticate_view_backing_locations(
+        @empty_only_locations[..],
+        @origins[..],
+        @shared_path_nodes[..],
+        false,
+        false,
+        0u64,
+        |view_cells|::ACCESS_SHARED_BORROW,
+        1u64,
+        true,
+        2u64
+    ) == |byte_views_and_predicates|::VIEW_STATUS_UNESTABLISHED);
+    assert_true(|byte_views_and_predicates|::authenticate_view_backing_locations(
+        @live_locations[..],
+        @origins[..],
+        @shared_path_nodes[..],
+        false,
+        false,
+        0u64,
+        |view_cells|::ACCESS_SHARED_BORROW,
+        1u64,
+        false,
+        2u64
+    ) == |byte_views_and_predicates|::VIEW_STATUS_UNSUPPORTED);
+
+    // Subslice & FixedArrayView + Goals positive/negative twins.
+    assert_true(|byte_views_and_predicates|::check_subslice_operation(|byte_views_and_predicates|::SubsliceCheckInput {
+        op_kind: |byte_views_and_predicates|::BYTE_OP_BYTE_SEQUENCE_SUBSLICE,
+        has_structural_result: true,
+        has_descriptor_access: true,
+        descriptor_access: |view_cells|::ACCESS_SHARED_BORROW,
+        result_multiplicity: |byte_views_and_predicates|::MULTIPLICITY_UNRESTRICTED,
+        result_qualifications_empty: true,
+        result_projected_qualifications_empty: true,
+        result_qualification_establishments_empty: true,
+        result_additional_input_qualifications_empty: true,
+        result_claims_empty: true,
+        root_kind_matches_operation_result: true,
+        selected_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_BORROWED_BYTE_VIEW,
+        selected_element_id: 0u64,
+        selected_has_access: true,
+        selected_access: |view_cells|::ACCESS_SHARED_BORROW,
+        destination_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_BORROWED_BYTE_VIEW,
+        destination_element_id: 0u64,
+        destination_has_access: true,
+        destination_access: |view_cells|::ACCESS_SHARED_BORROW,
+        source_access: |view_cells|::ACCESS_SHARED_BORROW,
+        storage_access_ok: true,
+        descriptor_reborrow_shapes_match: true,
+        source_shape_is_typed_or_view: true,
+        backing_authenticated_status: |byte_views_and_predicates|::VIEW_STATUS_OK
+    }) == |byte_views_and_predicates|::VIEW_STATUS_OK);
+    assert_true(|byte_views_and_predicates|::check_fixed_array_view(|byte_views_and_predicates|::FixedArrayViewInput {
+        has_structural_result: true,
+        result_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_REFERENCE,
+        result_ref_access: |view_cells|::ACCESS_WRITE_ONLY_BORROW,
+        referent_is_fixed_array: true,
+        referent_element_id: 1u64,
+        referent_element_is_plain_byte: true,
+        referent_has_literal_length: true,
+        referent_literal_length: 4u64,
+        expected_extent: 4u64,
+        result_multiplicity: |byte_views_and_predicates|::MULTIPLICITY_AFFINE,
+        result_qualifications_empty: true,
+        result_projected_qualifications_empty: true,
+        result_qualification_establishments_empty: true,
+        result_additional_input_qualifications_empty: true,
+        result_claims_empty: true,
+        root_kind_matches_operation_result: true,
+        selected_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_BORROWED_BYTE_VIEW,
+        selected_element_id: 0u64,
+        selected_has_access: true,
+        selected_access: |view_cells|::ACCESS_SHARED_BORROW,
+        source_access: |view_cells|::ACCESS_SHARED_BORROW,
+        storage_access_ok: true,
+        source_shape_is_typed_or_view: true,
+        backing_authenticated_status: |byte_views_and_predicates|::VIEW_STATUS_OK
+    }) == |byte_views_and_predicates|::VIEW_STATUS_VIOLATION);
+    assert_true(|byte_views_and_predicates|::check_subslice_goal(|byte_views_and_predicates|::SubsliceGoalInput {
+        is_typed_element_view: false,
+        after_position: 2u64,
+        preceding_op_kind: |byte_views_and_predicates|::BYTE_OP_BYTE_SEQUENCE_LENGTH,
+        preceding_source_matches: true,
+        preceding_has_scalar_result: true,
+        preceding_result_id: 88u64,
+        expected_length_id: 88u64,
+        start_type_is_u64: true,
+        end_type_is_u64: true,
+        length_type_is_u64: true,
+        has_canonical_bounds_goal: true
+    }) == |byte_views_and_predicates|::VIEW_STATUS_OK);
+    assert_true(|byte_views_and_predicates|::check_fixed_array_goal(|byte_views_and_predicates|::FixedArrayGoalInput {
+        after_position: 1u64,
+        preceding_op_kind: |byte_views_and_predicates|::BYTE_OP_BYTE_SEQUENCE_LENGTH,
+        preceding_source_matches: true,
+        preceding_has_scalar_result: true,
+        preceding_result_id: 88u64,
+        expected_length_id: 88u64,
+        length_type_is_u64: true,
+        has_canonical_safety_goal: true
+    }) == |byte_views_and_predicates|::VIEW_STATUS_FOREIGN);
+}
+
+// 5. Rank storage preservation, repeated-extent CFG cycle detection, and
+//    symbolic extent_contents chain resolution.
+public machine test_rank_storage_kept_repeated_extent_and_extent_contents()
+    satisfies ByteViewsAndPredicatesTests::run
+    crashes? Trap
+{
+    // Payload-only call (call_preserves_extent = true) keeps descriptor extent, invalidates scalar field.
+    let write_rows: [|byte_views_and_predicates|::RankWriteLogRow; 2] = [
+        |byte_views_and_predicates|::RankWriteLogRow {
+            block_id: 1u64,
+            position: 2u64,
+            overlaps_any_pointer_prefix: false,
+            overlaps_observed_storage: true,
+            call_preserves_extent: true
+        },
+        |byte_views_and_predicates|::RankWriteLogRow {
+            block_id: 1u64,
+            position: 5u64,
+            overlaps_any_pointer_prefix: true,
+            overlaps_observed_storage: false,
+            call_preserves_extent: true
+        }
+    ];
+    assert_true(|byte_views_and_predicates|::check_rank_descriptor_kept(@write_rows[..], 1u64, 1u64, 4u64));
+    assert_true(!|byte_views_and_predicates|::check_rank_scalar_field_kept(@write_rows[..], 1u64, 1u64, 4u64));
+    // Extending window to include position 5 hits pointer-prefix overlap -> invalidates descriptor too.
+    assert_true(!|byte_views_and_predicates|::check_rank_descriptor_kept(@write_rows[..], 1u64, 1u64, 5u64));
+
+    // CFG with 4 blocks: 0 -> 1 -> 2 -> 1 (loop) and 2 -> 3 (exit).
+    // Predecessors: 0:[], 1:[0, 2], 2:[1], 3:[2].
+    let pred_offsets: [u64; 5] = [0u64, 0u64, 2u64, 3u64, 4u64];
+    let pred_blocks: [u64; 4] = [0u64, 2u64, 1u64, 2u64];
+    mutable seen: [bool; 4];
+    mutable stack: [u64; 8];
+    assert_true(!|byte_views_and_predicates|::is_repeated_extent_block(0u64, 4u64, @pred_offsets[..], @pred_blocks[..], @mutable seen[..], @mutable stack[..]));
+    assert_true(|byte_views_and_predicates|::is_repeated_extent_block(1u64, 4u64, @pred_offsets[..], @pred_blocks[..], @mutable seen[..], @mutable stack[..]));
+    assert_true(|byte_views_and_predicates|::is_repeated_extent_block(2u64, 4u64, @pred_offsets[..], @pred_blocks[..], @mutable seen[..], @mutable stack[..]));
+    assert_true(!|byte_views_and_predicates|::is_repeated_extent_block(3u64, 4u64, @pred_offsets[..], @pred_blocks[..], @mutable seen[..], @mutable stack[..]));
+
+    // Extent producer chain: node 0 (StoredLength -> Reached::Extent(1)) -> node 1 (ByteLiteral 12).
+    // Node 2: Subslice in non-repeated block (end 9 - start 2).
+    // Node 3: Subslice stale in repeated loop -> TERM_NONE.
+    // Node 4: LiveLength -> VIEW_STATUS_FOREIGN.
+    let node_stored: |byte_views_and_predicates|::ExtentProducerNode = |byte_views_and_predicates|::ExtentProducerNode {
+        op_kind: |byte_views_and_predicates|::BYTE_OP_ESTABLISH_ELEMENT_VIEW,
+        region_kind: |byte_views_and_predicates|::REGION_WHOLE_COLLECTION,
+        literal_byte_length: 0u64,
+        array_element_count: 0u64,
+        subslice_start_value: 0u64,
+        subslice_end_value: 0u64,
+        current_extent_trace_ok: true,
+        current_extent_history_ok: true,
+        is_repeated_extent: false,
+        formation_status: |byte_views_and_predicates|::VIEW_STATUS_OK,
+        formation_extent_kind: |byte_views_and_predicates|::EXTENT_STORED_LENGTH,
+        formation_fixed_extent: 0u64,
+        repr_source_length_value: 0u64,
+        repr_factor: 1u64,
+        reached_kind: |byte_views_and_predicates|::REACHED_EXTENT_PREVIOUS,
+        reached_previous_producer: 1u64,
+        reached_value_id: 0u64,
+        reached_value_is_u64: true,
+        declared_extent_id: 0u64
+    };
+    let node_literal: |byte_views_and_predicates|::ExtentProducerNode = |byte_views_and_predicates|::ExtentProducerNode {
+        op_kind: |byte_views_and_predicates|::BYTE_OP_ESTABLISH_BYTE_LITERAL,
+        region_kind: |byte_views_and_predicates|::REGION_WHOLE_COLLECTION,
+        literal_byte_length: 12u64,
+        array_element_count: 0u64,
+        subslice_start_value: 0u64,
+        subslice_end_value: 0u64,
+        current_extent_trace_ok: true,
+        current_extent_history_ok: true,
+        is_repeated_extent: false,
+        formation_status: |byte_views_and_predicates|::VIEW_STATUS_OK,
+        formation_extent_kind: |byte_views_and_predicates|::EXTENT_FIXED,
+        formation_fixed_extent: 0u64,
+        repr_source_length_value: 0u64,
+        repr_factor: 1u64,
+        reached_kind: |byte_views_and_predicates|::REACHED_EXTENT_OTHER,
+        reached_previous_producer: 0u64,
+        reached_value_id: 0u64,
+        reached_value_is_u64: true,
+        declared_extent_id: 0u64
+    };
+    let node_subslice: |byte_views_and_predicates|::ExtentProducerNode = |byte_views_and_predicates|::ExtentProducerNode {
+        op_kind: |byte_views_and_predicates|::BYTE_OP_BYTE_SEQUENCE_SUBSLICE,
+        region_kind: |byte_views_and_predicates|::REGION_WHOLE_COLLECTION,
+        literal_byte_length: 0u64,
+        array_element_count: 0u64,
+        subslice_start_value: 2u64,
+        subslice_end_value: 9u64,
+        current_extent_trace_ok: true,
+        current_extent_history_ok: true,
+        is_repeated_extent: false,
+        formation_status: |byte_views_and_predicates|::VIEW_STATUS_OK,
+        formation_extent_kind: |byte_views_and_predicates|::EXTENT_FIXED,
+        formation_fixed_extent: 0u64,
+        repr_source_length_value: 0u64,
+        repr_factor: 1u64,
+        reached_kind: |byte_views_and_predicates|::REACHED_EXTENT_OTHER,
+        reached_previous_producer: 0u64,
+        reached_value_id: 0u64,
+        reached_value_is_u64: true,
+        declared_extent_id: 0u64
+    };
+    let node_stale_loop_sub: |byte_views_and_predicates|::ExtentProducerNode = |byte_views_and_predicates|::ExtentProducerNode {
+        op_kind: |byte_views_and_predicates|::BYTE_OP_BYTE_SEQUENCE_SUBSLICE,
+        region_kind: |byte_views_and_predicates|::REGION_WHOLE_COLLECTION,
+        literal_byte_length: 0u64,
+        array_element_count: 0u64,
+        subslice_start_value: 2u64,
+        subslice_end_value: 9u64,
+        current_extent_trace_ok: false,
+        current_extent_history_ok: true,
+        is_repeated_extent: true,
+        formation_status: |byte_views_and_predicates|::VIEW_STATUS_OK,
+        formation_extent_kind: |byte_views_and_predicates|::EXTENT_FIXED,
+        formation_fixed_extent: 0u64,
+        repr_source_length_value: 0u64,
+        repr_factor: 1u64,
+        reached_kind: |byte_views_and_predicates|::REACHED_EXTENT_OTHER,
+        reached_previous_producer: 0u64,
+        reached_value_id: 0u64,
+        reached_value_is_u64: true,
+        declared_extent_id: 0u64
+    };
+    let node_live_len: |byte_views_and_predicates|::ExtentProducerNode = |byte_views_and_predicates|::ExtentProducerNode {
+        op_kind: |byte_views_and_predicates|::BYTE_OP_ESTABLISH_ELEMENT_VIEW,
+        region_kind: |byte_views_and_predicates|::REGION_WHOLE_COLLECTION,
+        literal_byte_length: 0u64,
+        array_element_count: 0u64,
+        subslice_start_value: 0u64,
+        subslice_end_value: 0u64,
+        current_extent_trace_ok: true,
+        current_extent_history_ok: true,
+        is_repeated_extent: false,
+        formation_status: |byte_views_and_predicates|::VIEW_STATUS_OK,
+        formation_extent_kind: |byte_views_and_predicates|::EXTENT_LIVE_LENGTH,
+        formation_fixed_extent: 0u64,
+        repr_source_length_value: 0u64,
+        repr_factor: 1u64,
+        reached_kind: |byte_views_and_predicates|::REACHED_EXTENT_OTHER,
+        reached_previous_producer: 0u64,
+        reached_value_id: 0u64,
+        reached_value_is_u64: true,
+        declared_extent_id: 0u64
+    };
+    let extent_nodes: [|byte_views_and_predicates|::ExtentProducerNode; 5] = [
+        node_stored,
+        node_literal,
+        node_subslice,
+        node_stale_loop_sub,
+        node_live_len
+    ];
+
+    let chained_res: |byte_views_and_predicates|::ExtentContentsResult = |byte_views_and_predicates|::resolve_extent_contents(
+        0u64,
+        @extent_nodes[..],
+        true,
+        true,
+        true,
+        8u64
+    );
+    assert_true(chained_res.status == |byte_views_and_predicates|::VIEW_STATUS_OK && chained_res.term_kind == |byte_views_and_predicates|::EXTENT_TERM_CONST
+        && chained_res.primary_value == 12u64);
+
+    let sub_res: |byte_views_and_predicates|::ExtentContentsResult = |byte_views_and_predicates|::resolve_extent_contents(
+        2u64,
+        @extent_nodes[..],
+        true,
+        true,
+        true,
+        8u64
+    );
+    assert_true(sub_res.status == |byte_views_and_predicates|::VIEW_STATUS_OK && sub_res.term_kind == |byte_views_and_predicates|::EXTENT_TERM_EXACT_SUBTRACT
+        && sub_res.primary_value == 9u64 && sub_res.secondary_value == 2u64);
+
+    let stale_res: |byte_views_and_predicates|::ExtentContentsResult = |byte_views_and_predicates|::resolve_extent_contents(
+        3u64,
+        @extent_nodes[..],
+        true,
+        true,
+        true,
+        8u64
+    );
+    assert_true(stale_res.status == |byte_views_and_predicates|::VIEW_STATUS_OK && stale_res.term_kind == |byte_views_and_predicates|::EXTENT_TERM_NONE);
+
+    let live_res: |byte_views_and_predicates|::ExtentContentsResult = |byte_views_and_predicates|::resolve_extent_contents(
+        4u64,
+        @extent_nodes[..],
+        true,
+        true,
+        true,
+        8u64
+    );
+    assert_true(live_res.status == |byte_views_and_predicates|::VIEW_STATUS_FOREIGN);
+}
+
+// 6. Byte predicate establishments, predicate view source collection,
+//    descriptor position resolution, and subslice predicate premises.
+public machine test_byte_predicate_establishments_view_sources_and_subslice_premises()
+    satisfies ByteViewsAndPredicatesTests::run
+    crashes? Trap
+{
+    // Literal pool: [0..2] = "OK" (ASCII + NoNul), [2..4] = [0xFF, 0x00] (invalid UTF-8 + NUL).
+    let literal_pool: [u8; 4] = [79u8, 75u8, 255u8, 0u8];
+    let changes: [|byte_views_and_predicates|::ByteQualificationChangeEntry; 2] = [
+        |byte_views_and_predicates|::ByteQualificationChangeEntry { edge_id: 10u64, established: true },
+        |byte_views_and_predicates|::ByteQualificationChangeEntry { edge_id: 11u64, established: false }
+    ];
+    let ok_lit: |byte_views_and_predicates|::ByteLiteralEstablishmentInput = |byte_views_and_predicates|::ByteLiteralEstablishmentInput {
+        op_kind: |byte_views_and_predicates|::BYTE_OP_ESTABLISH_BYTE_LITERAL,
+        destination_root_kind: |byte_views_and_predicates|::ROOT_KIND_BYTE_LITERAL,
+        qualifications_are_pure_byte_domains: true,
+        required_predicate_mask: |byte_views_and_predicates|::BYTE_PRED_BIT_ASCII_ONLY | |byte_views_and_predicates|::BYTE_PRED_BIT_NO_NUL,
+        literal_offset: 0u64,
+        literal_length: 2u64
+    };
+    let bad_lit: |byte_views_and_predicates|::ByteLiteralEstablishmentInput = |byte_views_and_predicates|::ByteLiteralEstablishmentInput {
+        op_kind: |byte_views_and_predicates|::BYTE_OP_ESTABLISH_BYTE_LITERAL,
+        destination_root_kind: |byte_views_and_predicates|::ROOT_KIND_BYTE_LITERAL,
+        qualifications_are_pure_byte_domains: true,
+        required_predicate_mask: |byte_views_and_predicates|::BYTE_PRED_BIT_ASCII_ONLY,
+        literal_offset: 2u64,
+        literal_length: 2u64
+    };
+    let view_sources: [|byte_views_and_predicates|::PredicateViewSourceEntry; 1] = [|byte_views_and_predicates|::PredicateViewSourceEntry { required_predicate_mask: |byte_views_and_predicates|::BYTE_PRED_BIT_ASCII_ONLY, has_supplied_predicates: true, supplied_predicate_mask: |byte_views_and_predicates|::BYTE_PRED_BIT_VALID_UTF8 }];
+    let op_checks: [|byte_views_and_predicates|::ByteOperationEstablishmentEntry; 2] = [
+        |byte_views_and_predicates|::ByteOperationEstablishmentEntry {
+            operation_id: 20u64,
+            literal_check: ok_lit,
+            transfer_qualification_state: |byte_views_and_predicates|::TRANSFER_QUAL_HOLDS,
+            view_source_offset: 0u64,
+            view_source_count: 1u64
+        },
+        |byte_views_and_predicates|::ByteOperationEstablishmentEntry {
+            operation_id: 21u64,
+            literal_check: bad_lit,
+            transfer_qualification_state: |byte_views_and_predicates|::TRANSFER_QUAL_NONE,
+            view_source_offset: 0u64,
+            view_source_count: 0u64
+        }
+    ];
+    mutable verdicts: [|byte_views_and_predicates|::BytePredicateVerdict; 4];
+    let summary: |byte_views_and_predicates|::ByteEstablishmentsSummary = |byte_views_and_predicates|::evaluate_byte_predicate_establishments(
+        @changes[..],
+        |byte_views_and_predicates|::CHANGE_ERR_NONE,
+        @op_checks[..],
+        @view_sources[..],
+        @literal_pool[..],
+        @mutable verdicts[..]
+    );
+    // Expect 3 UNESTABLISHED verdicts: edge 11, op 20 (ValidUtf8 doesn't imply AsciiOnly), op 21 (bad literal).
+    assert_true(summary.status == |byte_views_and_predicates|::VIEW_STATUS_OK && summary.verdict_count == 3u64);
+    assert_true(verdicts[0u64].construct_kind == |byte_views_and_predicates|::VERDICT_CONSTRUCT_EDGE && verdicts[0u64].construct_id == 11u64);
+    assert_true(verdicts[1u64].construct_id == 20u64 && verdicts[1u64].status == |byte_views_and_predicates|::VIEW_STATUS_UNESTABLISHED);
+    assert_true(verdicts[2u64].construct_id == 21u64 && verdicts[2u64].status == |byte_views_and_predicates|::VIEW_STATUS_UNESTABLISHED);
+
+    // collect_predicate_view_sources & descriptor_position.
+    let declared: [|byte_views_and_predicates|::DeclaredFieldEntry; 2] = [
+        |byte_views_and_predicates|::DeclaredFieldEntry { field_id: 1u64, byte_predicate_mask: 0u64 },
+        |byte_views_and_predicates|::DeclaredFieldEntry {
+            field_id: 2u64,
+            byte_predicate_mask: |byte_views_and_predicates|::BYTE_PRED_BIT_ASCII_ONLY
+        }
+    ];
+    let inits: [|byte_views_and_predicates|::RecordFieldInitEntry; 2] = [
+        |byte_views_and_predicates|::RecordFieldInitEntry {
+            field_id: 1u64,
+            is_structural_value: false,
+            source_place: 0u64
+        },
+        |byte_views_and_predicates|::RecordFieldInitEntry {
+            field_id: 2u64,
+            is_structural_value: true,
+            source_place: 99u64
+        }
+    ];
+    mutable collected: [|byte_views_and_predicates|::CollectedPredicateViewSource; 4];
+    let collected_res: |byte_views_and_predicates|::PredicateViewSourcesResult = |byte_views_and_predicates|::collect_predicate_view_sources(
+        |byte_views_and_predicates|::BYTE_OP_ESTABLISH_RECORD,
+        true,
+        true,
+        @inits[..],
+        @declared[..],
+        0u64,
+        false,
+        0u64,
+        @mutable collected[..]
+    );
+    assert_true(collected_res.status == |byte_views_and_predicates|::VIEW_STATUS_OK && collected_res.source_count == 1u64 && collected[0u64].source_place == 99u64);
+
+    let term_pos: |byte_views_and_predicates|::DescriptorPositionResult = |byte_views_and_predicates|::resolve_descriptor_position(
+        3u64,
+        |byte_views_and_predicates|::ABSENT_VALUE,
+        7u64
+    );
+    assert_true(term_pos.valid && term_pos.block_id == 3u64 && term_pos.operation_offset == 7u64);
+    assert_true(!|byte_views_and_predicates|::resolve_descriptor_position(3u64, 8u64, 7u64).valid);
+
+    // Subslice predicate premises: non-whole subslice skips ValidUtf8 & NonEmpty,
+    // expands AsciiOnly into BOTH ValidUtf8 and AsciiOnly, plus NoNul -> 3 premises total.
+    mutable out_premises: [|byte_views_and_predicates|::SubslicePredicatePremise; 8];
+    let partial_sub: |byte_views_and_predicates|::SubslicePredicatePremisesResult = |byte_views_and_predicates|::collect_subslice_predicate_premises(
+        |byte_views_and_predicates|::SubslicePredicatePremisesInput {
+            op_kind: |byte_views_and_predicates|::BYTE_OP_BYTE_SEQUENCE_SUBSLICE,
+            has_structural_result: true,
+            result_place: 42u64,
+            result_is_shared_readable_byte_view: true,
+            subslice_is_whole: false,
+            after_position: 2u64,
+            utf8_status: |byte_views_and_predicates|::VIEW_STATUS_OK,
+            utf8_term: make_bool_term(true),
+            no_nul_status: |byte_views_and_predicates|::VIEW_STATUS_OK,
+            no_nul_term: make_bool_term(true),
+            ascii_status: |byte_views_and_predicates|::VIEW_STATUS_OK,
+            ascii_term: make_symbolic_term(|byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY, 5u64, false),
+            non_empty_status: |byte_views_and_predicates|::VIEW_STATUS_OK,
+            non_empty_term: make_bool_term(true)
+        },
+        @mutable out_premises[..]
+    );
+    assert_true(partial_sub.status == |byte_views_and_predicates|::VIEW_STATUS_OK && partial_sub.emitted_count == 3u64);
+    assert_true(out_premises[0u64].inherited_predicate_kind == |byte_views_and_predicates|::BYTE_PRED_NO_NUL);
+    assert_true(out_premises[1u64].inherited_predicate_kind == |byte_views_and_predicates|::BYTE_PRED_VALID_UTF8);
+    assert_true(out_premises[2u64].inherited_predicate_kind == |byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY);
+
+    // Whole subslice preserves ValidUtf8 and NonEmpty too -> 5 premises total.
+    let whole_sub: |byte_views_and_predicates|::SubslicePredicatePremisesResult = |byte_views_and_predicates|::collect_subslice_predicate_premises(
+        |byte_views_and_predicates|::SubslicePredicatePremisesInput {
+            op_kind: |byte_views_and_predicates|::BYTE_OP_BYTE_SEQUENCE_SUBSLICE,
+            has_structural_result: true,
+            result_place: 42u64,
+            result_is_shared_readable_byte_view: true,
+            subslice_is_whole: true,
+            after_position: 2u64,
+            utf8_status: |byte_views_and_predicates|::VIEW_STATUS_OK,
+            utf8_term: make_bool_term(true),
+            no_nul_status: |byte_views_and_predicates|::VIEW_STATUS_OK,
+            no_nul_term: make_bool_term(true),
+            ascii_status: |byte_views_and_predicates|::VIEW_STATUS_OK,
+            ascii_term: make_symbolic_term(|byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY, 5u64, false),
+            non_empty_status: |byte_views_and_predicates|::VIEW_STATUS_OK,
+            non_empty_term: make_bool_term(true)
+        },
+        @mutable out_premises[..]
+    );
+    assert_true(whole_sub.status == |byte_views_and_predicates|::VIEW_STATUS_OK && whole_sub.emitted_count == 5u64);
+}
+
+// 7. Memoized byte_source resolution, saved_byte_predicate (guarded vs retired vs unguarded),
+//    and literal_byte_at across joins and cycles.
+public machine test_byte_source_resolution_saved_predicates_and_literal_byte_at()
+    satisfies ByteViewsAndPredicatesTests::run
+    crashes? Trap
+{
+    // Pool: [0..2] = "AB", [2..4] = "AC".
+    let literal_pool: [u8; 4] = [65u8, 66u8, 65u8, 67u8];
+
+    // Places for byte_source:
+    // 0: ByteSequenceLiteral "AB"
+    // 1: OperationResult(Move -> 0)
+    // 2: Mutable Parameter (not shared borrow -> UNPROVED)
+    // 3: OperationResult(Move -> 4) (cycle!)
+    // 4: OperationResult(LeafCopy -> 3) (cycle!)
+    let lit_source_node: |byte_views_and_predicates|::ByteSourcePlaceNode = |byte_views_and_predicates|::ByteSourcePlaceNode {
+        root_kind: |byte_views_and_predicates|::ROOT_KIND_BYTE_LITERAL,
+        has_exact_literal: true,
+        literal_offset: 0u64,
+        literal_length: 2u64,
+        is_shared_borrow_parameter: false,
+        has_arrival_formal: false,
+        is_shared_readable_byte_view: true,
+        establishes_predicate: false,
+        producer_op_kind: |byte_views_and_predicates|::BYTE_OP_OTHER,
+        forwards_whole_source: false,
+        forward_source_place: 0u64
+    };
+    let move_to_lit: |byte_views_and_predicates|::ByteSourcePlaceNode = |byte_views_and_predicates|::ByteSourcePlaceNode {
+        root_kind: |byte_views_and_predicates|::ROOT_KIND_OPERATION_RESULT,
+        has_exact_literal: false,
+        literal_offset: 0u64,
+        literal_length: 0u64,
+        is_shared_borrow_parameter: false,
+        has_arrival_formal: false,
+        is_shared_readable_byte_view: true,
+        establishes_predicate: false,
+        producer_op_kind: |byte_views_and_predicates|::BYTE_OP_MOVE_STRUCTURAL_VALUE,
+        forwards_whole_source: true,
+        forward_source_place: 0u64
+    };
+    let mut_param: |byte_views_and_predicates|::ByteSourcePlaceNode = make_blank_byte_source_node(|byte_views_and_predicates|::ROOT_KIND_PARAMETER);
+    let cyc_a: |byte_views_and_predicates|::ByteSourcePlaceNode = |byte_views_and_predicates|::ByteSourcePlaceNode {
+        root_kind: |byte_views_and_predicates|::ROOT_KIND_OPERATION_RESULT,
+        has_exact_literal: false,
+        literal_offset: 0u64,
+        literal_length: 0u64,
+        is_shared_borrow_parameter: false,
+        has_arrival_formal: false,
+        is_shared_readable_byte_view: true,
+        establishes_predicate: false,
+        producer_op_kind: |byte_views_and_predicates|::BYTE_OP_MOVE_STRUCTURAL_VALUE,
+        forwards_whole_source: true,
+        forward_source_place: 4u64
+    };
+    let cyc_b: |byte_views_and_predicates|::ByteSourcePlaceNode = |byte_views_and_predicates|::ByteSourcePlaceNode {
+        root_kind: |byte_views_and_predicates|::ROOT_KIND_OPERATION_RESULT,
+        has_exact_literal: false,
+        literal_offset: 0u64,
+        literal_length: 0u64,
+        is_shared_borrow_parameter: false,
+        has_arrival_formal: false,
+        is_shared_readable_byte_view: true,
+        establishes_predicate: false,
+        producer_op_kind: |byte_views_and_predicates|::BYTE_OP_STRUCTURAL_LEAF_COPY,
+        forwards_whole_source: true,
+        forward_source_place: 3u64
+    };
+    let source_places: [|byte_views_and_predicates|::ByteSourcePlaceNode; 5] = [lit_source_node, move_to_lit, mut_param, cyc_a, cyc_b];
+    mutable place_states: [u64; 5];
+    mutable cached_terms: [|byte_views_and_predicates|::BytePredicateTerm; 5];
+    mutable chain_scratch: [u64; 5];
+
+    // Forwarding Move -> Literal resolves Boolean(true) and caches PRED_STATE_RESOLVED.
+    let lit_res: |byte_views_and_predicates|::ByteSourceResult = |byte_views_and_predicates|::resolve_byte_source(
+        |byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY,
+        1u64,
+        @source_places[..],
+        @literal_pool[..],
+        @mutable place_states[..],
+        @mutable cached_terms[..],
+        @mutable chain_scratch[..]
+    );
+    assert_true(lit_res.status == |byte_views_and_predicates|::VIEW_STATUS_OK && lit_res.term.term_kind == |byte_views_and_predicates|::TERM_BOOLEAN_CONST
+        && lit_res.term.bool_value);
+    assert_true(place_states[1u64] == |byte_views_and_predicates|::PRED_STATE_RESOLVED);
+
+    // Cycle rejects with UNPROVED.
+    let cyc_res: |byte_views_and_predicates|::ByteSourceResult = |byte_views_and_predicates|::resolve_byte_source(
+        |byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY,
+        3u64,
+        @source_places[..],
+        @literal_pool[..],
+        @mutable place_states[..],
+        @mutable cached_terms[..],
+        @mutable chain_scratch[..]
+    );
+    assert_true(cyc_res.status == |byte_views_and_predicates|::VIEW_STATUS_UNPROVED);
+
+    // Saved predicate fallback on mutable view (place 2, target_lineage_id = 500):
+    // Alias hop 0 (whole subslice) -> hop 1 (lineage 500).
+    let alias_hops: [|byte_views_and_predicates|::AliasHopNode; 2] = [
+        |byte_views_and_predicates|::AliasHopNode {
+            place_id: 10u64,
+            lineage_id: 501u64,
+            segments_empty: true,
+            root_is_operation_result: true,
+            producer_op_kind: |byte_views_and_predicates|::BYTE_OP_BYTE_SEQUENCE_SUBSLICE,
+            subslice_is_whole: true,
+            next_hop_index: 1u64,
+            has_next_hop: true,
+            producer_after_block: 0u64,
+            producer_after_ordinal: 1u64
+        },
+        |byte_views_and_predicates|::AliasHopNode {
+            place_id: 2u64,
+            lineage_id: 500u64,
+            segments_empty: true,
+            root_is_operation_result: false,
+            producer_op_kind: |byte_views_and_predicates|::BYTE_OP_OTHER,
+            subslice_is_whole: false,
+            next_hop_index: 0u64,
+            has_next_hop: false,
+            producer_after_block: 0u64,
+            producer_after_ordinal: 0u64
+        }
+    ];
+    let guarded_candidates: [|byte_views_and_predicates|::SavedPredicateCandidate; 2] = [
+        |byte_views_and_predicates|::SavedPredicateCandidate {
+            operation_id: 100u64,
+            predicate_kind: |byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY,
+            operand_argument_valid: true,
+            start_alias_hop: 0u64,
+            dominates_use: true,
+            descriptor_position_valid: true,
+            payload_backings_status: |byte_views_and_predicates|::VIEW_STATUS_OK,
+            payload_backings_non_empty: true,
+            payloads_unchanged_since_reborrow: true,
+            payloads_unchanged_since_candidate: true,
+            has_scalar_result: true,
+            result_value_id: 701u64,
+            dominates_rank: 1u64
+        },
+        |byte_views_and_predicates|::SavedPredicateCandidate {
+            operation_id: 105u64,
+            predicate_kind: |byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY,
+            operand_argument_valid: true,
+            start_alias_hop: 1u64,
+            dominates_use: true,
+            descriptor_position_valid: true,
+            payload_backings_status: |byte_views_and_predicates|::VIEW_STATUS_OK,
+            payload_backings_non_empty: true,
+            payloads_unchanged_since_reborrow: true,
+            payloads_unchanged_since_candidate: true,
+            has_scalar_result: true,
+            result_value_id: 702u64,
+            dominates_rank: 2u64
+        }
+    ];
+    let retired_candidates: [|byte_views_and_predicates|::SavedPredicateCandidate; 1] = [|byte_views_and_predicates|::SavedPredicateCandidate { operation_id: 100u64, predicate_kind: |byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY, operand_argument_valid: true, start_alias_hop: 0u64, dominates_use: true, descriptor_position_valid: true, payload_backings_status: |byte_views_and_predicates|::VIEW_STATUS_OK, payload_backings_non_empty: true, payloads_unchanged_since_reborrow: false, payloads_unchanged_since_candidate: true, has_scalar_result: true, result_value_id: 701u64, dominates_rank: 1u64 }];
+    let no_candidates: [|byte_views_and_predicates|::SavedPredicateCandidate; 0] = [];
+    let mut_contents: |byte_views_and_predicates|::ByteSourceFromContentsInput = |byte_views_and_predicates|::ByteSourceFromContentsInput {
+        predicate_kind: |byte_views_and_predicates|::BYTE_PRED_ASCII_ONLY,
+        root_place: 2u64,
+        has_segments: false,
+        reaching_predicate_outcome: |byte_views_and_predicates|::REACHED_PRED_NONE,
+        readable_formal: false,
+        shared_view: false,
+        payloads_unchanged: false,
+        segments_all_canonical: true,
+        reaching_whole_input_found: false,
+        reaching_whole_input_place: 0u64,
+        reaching_whole_input_is_shared_borrow: false,
+        descriptor_position_valid: true,
+        incoming_argument_predicates_imply: false
+    };
+
+    // Guarded mutable view picks later dominating evaluation (702).
+    let guarded_at: |byte_views_and_predicates|::ByteSourceResult = |byte_views_and_predicates|::resolve_byte_source_at(
+        mut_contents,
+        500u64,
+        @source_places[..],
+        @literal_pool[..],
+        @mutable place_states[..],
+        @mutable cached_terms[..],
+        @mutable chain_scratch[..],
+        @guarded_candidates[..],
+        @alias_hops[..]
+    );
+    assert_true(guarded_at.status == |byte_views_and_predicates|::VIEW_STATUS_OK && guarded_at.term.term_kind == |byte_views_and_predicates|::TERM_SAVED_VALUE
+        && guarded_at.term.saved_value_id == 702u64);
+
+    // Retired by overlapping write since reborrow -> VIEW_STATUS_UNPROVED_RETIRED.
+    let retired_at: |byte_views_and_predicates|::ByteSourceResult = |byte_views_and_predicates|::resolve_byte_source_at(
+        mut_contents,
+        500u64,
+        @source_places[..],
+        @literal_pool[..],
+        @mutable place_states[..],
+        @mutable cached_terms[..],
+        @mutable chain_scratch[..],
+        @retired_candidates[..],
+        @alias_hops[..]
+    );
+    assert_true(retired_at.status == |byte_views_and_predicates|::VIEW_STATUS_UNPROVED_RETIRED);
+
+    // Unguarded mutable view -> VIEW_STATUS_UNPROVED (never UNSUPPORTED).
+    let unguarded_at: |byte_views_and_predicates|::ByteSourceResult = |byte_views_and_predicates|::resolve_byte_source_at(
+        mut_contents,
+        500u64,
+        @source_places[..],
+        @literal_pool[..],
+        @mutable place_states[..],
+        @mutable cached_terms[..],
+        @mutable chain_scratch[..],
+        @no_candidates[..],
+        @alias_hops[..]
+    );
+    assert_true(unguarded_at.status == |byte_views_and_predicates|::VIEW_STATUS_UNPROVED);
+
+    // literal_byte_at across joins & cycles:
+    // Place 0: Literal "AB", Place 1: Literal "AC", Place 2: Move -> 0,
+    // Place 3: BlockParam joining [2, 1] (agrees on offset 0 = 'A', disagrees on offset 1 = 'B' vs 'C'),
+    // Place 4: BlockParam self-cycle [4] -> rejected!
+    let lit_defs: [|byte_views_and_predicates|::LiteralDefinitionEntry; 2] = [
+        |byte_views_and_predicates|::LiteralDefinitionEntry {
+            destination_place: 0u64,
+            byte_offset: 0u64,
+            byte_length: 2u64
+        },
+        |byte_views_and_predicates|::LiteralDefinitionEntry {
+            destination_place: 1u64,
+            byte_offset: 2u64,
+            byte_length: 2u64
+        }
+    ];
+    let arrival_edges: [|byte_views_and_predicates|::LiteralArrivalEdge; 3] = [
+        |byte_views_and_predicates|::LiteralArrivalEdge { has_argument: true, path_empty: true, source_place: 2u64 },
+        |byte_views_and_predicates|::LiteralArrivalEdge { has_argument: true, path_empty: true, source_place: 1u64 },
+        |byte_views_and_predicates|::LiteralArrivalEdge { has_argument: true, path_empty: true, source_place: 4u64 }
+    ];
+    let lit_places: [|byte_views_and_predicates|::LiteralBytePlaceNode; 5] = [
+        |byte_views_and_predicates|::LiteralBytePlaceNode {
+            root_kind: |byte_views_and_predicates|::ROOT_KIND_BYTE_LITERAL,
+            forwards_whole_source: false,
+            forward_source_place: 0u64,
+            arrival_offset: 0u64,
+            arrival_count: 0u64
+        },
+        |byte_views_and_predicates|::LiteralBytePlaceNode {
+            root_kind: |byte_views_and_predicates|::ROOT_KIND_BYTE_LITERAL,
+            forwards_whole_source: false,
+            forward_source_place: 0u64,
+            arrival_offset: 0u64,
+            arrival_count: 0u64
+        },
+        |byte_views_and_predicates|::LiteralBytePlaceNode {
+            root_kind: |byte_views_and_predicates|::ROOT_KIND_OPERATION_RESULT,
+            forwards_whole_source: true,
+            forward_source_place: 0u64,
+            arrival_offset: 0u64,
+            arrival_count: 0u64
+        },
+        |byte_views_and_predicates|::LiteralBytePlaceNode {
+            root_kind: |byte_views_and_predicates|::ROOT_KIND_BLOCK_PARAMETER,
+            forwards_whole_source: false,
+            forward_source_place: 0u64,
+            arrival_offset: 0u64,
+            arrival_count: 2u64
+        },
+        |byte_views_and_predicates|::LiteralBytePlaceNode {
+            root_kind: |byte_views_and_predicates|::ROOT_KIND_BLOCK_PARAMETER,
+            forwards_whole_source: false,
+            forward_source_place: 0u64,
+            arrival_offset: 2u64,
+            arrival_count: 1u64
+        }
+    ];
+    mutable node_state: [u64; 5];
+    mutable frame_place: [u64; 5];
+    mutable frame_cursor: [u64; 5];
+
+    let agree_zero: |byte_views_and_predicates|::LiteralByteResult = |byte_views_and_predicates|::resolve_literal_byte_at(
+        3u64,
+        0u64,
+        @lit_places[..],
+        @lit_defs[..],
+        @literal_pool[..],
+        @arrival_edges[..],
+        @mutable node_state[..],
+        @mutable frame_place[..],
+        @mutable frame_cursor[..]
+    );
+    assert_true(agree_zero.found && agree_zero.byte_value == 65u8);
+
+    let disagree_one: |byte_views_and_predicates|::LiteralByteResult = |byte_views_and_predicates|::resolve_literal_byte_at(
+        3u64,
+        1u64,
+        @lit_places[..],
+        @lit_defs[..],
+        @literal_pool[..],
+        @arrival_edges[..],
+        @mutable node_state[..],
+        @mutable frame_place[..],
+        @mutable frame_cursor[..]
+    );
+    assert_true(!disagree_one.found);
+
+    let cycle_param: |byte_views_and_predicates|::LiteralByteResult = |byte_views_and_predicates|::resolve_literal_byte_at(
+        4u64,
+        0u64,
+        @lit_places[..],
+        @lit_defs[..],
+        @literal_pool[..],
+        @arrival_edges[..],
+        @mutable node_state[..],
+        @mutable frame_place[..],
+        @mutable frame_cursor[..]
+    );
+    assert_true(!cycle_param.found);
+}
