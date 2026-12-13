@@ -1,7 +1,5 @@
-use crate::expressions::context::ExpressionContext;
 use crate::expressions::operators::has_unary_expression_prefix;
 use crate::expressions::parse::parse_expression_handle;
-use crate::expressions::postfix::parse_postfix_expression_handle;
 use crate::patterns::bindings::{DestructureBindings, rewrite_row_bindings};
 use crate::token_input::cursor::{Input, ParseResult};
 use syntax_trees::SyntaxTrees;
@@ -21,10 +19,6 @@ pub(crate) fn parse_transition_block_target_with_bindings<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     bindings: &[DestructureBindings],
 ) -> ParseResult<'tokens, 'source, TransitionTargetHandle> {
-    // An acknowledgement changes the call envelope, not
-    // whether a static path is a terminal machine target.
-    // Keep the original parse mode for prefixes and classify
-    // only the complete call afterwards.
     let (acknowledged, acknowledged_path) = match input.current_word_spelling() {
         Some("suspends") => {
             let after = input.take_contextual("suspends")?;
@@ -48,11 +42,9 @@ pub(crate) fn parse_transition_block_target_with_bindings<'tokens, 'source>(
         && !input.at_keyword(KeywordKind::False)
         && !input.at_keyword(KeywordKind::SelfValue)
         && input.at_name_like();
-    let (expression, rest) = if target_shaped {
-        parse_postfix_expression_handle(syntax_trees, input, ExpressionContext::Default)?
-    } else {
-        parse_expression_handle(syntax_trees, input)?
-    };
+    // A name can start a larger value such as next(input) + 1. Only
+    // classify a terminal call once the entire arm has been parsed.
+    let (expression, rest) = parse_expression_handle(syntax_trees, input)?;
 
     let expression = if bindings.is_empty() {
         expression

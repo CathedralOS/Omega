@@ -175,6 +175,24 @@ fn first_machine_statements(parsed: &syntax_trees::SyntaxTrees) -> &[StatementHa
 }
 
 #[test]
+fn transition_arm_values_keep_operators_after_names() {
+    for target in ["input + 1", "next(input) + 1", "record.value * 2"] {
+        let source = format!("machine run(input: u32) -> u32 {{ transition {{ _ -> {target} }} }}");
+        let parsed = crate::tests::parse_source(&source);
+        let arm = &crate::tests::dispatch(&parsed, first_machine_statements(&parsed)[0]).arms[0];
+        let syntax_trees::statement::TransitionTargetNode::Value(expression) =
+            parsed.statements.transition_target(arm.target)
+        else {
+            panic!("expected a value for {target}");
+        };
+        assert!(matches!(
+            parsed.expressions.expression(*expression),
+            ExpressionNode::Binary(_)
+        ));
+    }
+}
+
+#[test]
 fn terminal_acknowledgements_preserve_named_and_parenthesized_call_forms() {
     for (target, named, suspend_marker, block_marker) in [
         ("blocks next(input; proof)", true, false, true),
