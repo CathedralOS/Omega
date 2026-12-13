@@ -3,3 +3,14 @@
 (def $dw ((word Int) (count Int)) Int
   (if (eq count 1) ($dbs word)
     ($dbc ($dw (/ word 256) (- count 1)) ($dbs (% word 256)))))
+
+; Only complete seven-byte words enter these fixed-width groups.
+(def $dw4 ((a Int) (b Int) (c Int) (d Int)) Int
+  ($dbc ($dbc ($dw a 7) ($dw b 7)) ($dbc ($dw c 7) ($dw d 7))))
+
+(def $dw16 ((a Int) (b Int) (c Int) (d Int)
+            (e Int) (f Int) (g Int) (h Int)
+            (i Int) (j Int) (k Int) (l Int)
+            (m Int) (n Int) (o Int) (p Int)) Int
+  ($dbc ($dbc ($dw4 a b c d) ($dw4 e f g h))
+        ($dbc ($dw4 i j k l) ($dw4 m n o p))))

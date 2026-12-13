@@ -35,6 +35,15 @@
 (def emit_literal_word ((value Int) (publish Int) (written Int)) Int
   (emit_literal_word_bytes value publish (emit_character 39 publish written)))
 
+; Complete blocks share one decoder call. Return its arguments in input
+; order together with the unconsumed byte spine, just like the tree below.
+(def lowering_literal_block_words ((remaining Int) (bytes Int)) Int
+  (if remaining
+    (let ((word Int (lowering_literal_word 7 bytes 0))
+          (tail Int (lowering_literal_block_words (- remaining 1) (second word))))
+      (pair (pair (lowering_literal_atom (first word) 7) (first tail)) (second tail)))
+    (pair 0 bytes)))
+
 (def lowering_literal_packed_tree ((count Int) (bytes Int)) Int
   (if (lt count 8)
     (if (eq count 1)
@@ -42,9 +51,13 @@
       (let word Int (lowering_literal_word count bytes 0)
         (pair (gamma_call (gamma_word '$dw' 3) 2
           (pair (lowering_literal_atom (first word) count) (pair (gamma_integer count) 0))) (second word))))
-    ; Split on a word boundary. The two subtrees differ by at most one word.
-    (let ((left_count Int (* 7 (/ (/ (+ count 6) 7) 2)))
-          (left Int (lowering_literal_packed_tree left_count bytes))
-          (right Int (lowering_literal_packed_tree (- count left_count) (second left))))
-      (pair (gamma_call (lowering_bytes_head 5) 2 (pair (first left) (pair (first right) 0)))
-        (second right)))))
+    (if (eq count 112)
+      (let block Int (lowering_literal_block_words 16 bytes)
+        (pair (gamma_call (gamma_word '$dw16' 5) 16 (first block)) (second block)))
+      ; Balance in blocks of sixteen words, then in words for the short tail.
+      (let ((unit Int (if (lt count 112) 7 112))
+            (left_count Int (* unit (/ (/ (+ count (- unit 1)) unit) 2)))
+            (left Int (lowering_literal_packed_tree left_count bytes))
+            (right Int (lowering_literal_packed_tree (- count left_count) (second left))))
+        (pair (gamma_call (lowering_bytes_head 5) 2 (pair (first left) (pair (first right) 0)))
+          (second right))))))

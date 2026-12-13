@@ -736,10 +736,14 @@ in a positive Gamma integer. A private support function reconstructs ordinary
 immutable bytes, including the last short group. The sealed Product and
 constructor source retain their independent identities.
 
-The construction lowerer splits long literals on seven-byte word boundaries.
+The construction lowerer emits a single `$dw16` call for each complete
+112-byte block. Its sixteen arguments each carry seven bytes. A shared
+balanced decoder replaces repeated length arguments and concatenation calls
+in the generated program. The lowerer splits a shorter tail on seven-byte
+word boundaries and passes the actual count for the final partial word.
 It writes printable words of three to seven bytes as Gamma quoted integers.
 Source order in the quote is reversed because Gamma reads the first octet as
-least significant. The decoder still receives the original word length. A
+least significant. A
 newline uses Gamma's newline escape. An apostrophe, backslash, tab or carriage
 return selects decimal spelling for that word. All ordinary Delta source and
 support validation precedes this choice.
