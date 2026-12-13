@@ -1,7 +1,7 @@
 // Requirement-based tests for `source/subsystems/compiler/foundation/language-core/`.
 // Mirrors Rust unit tests in `atomic/tests.rs`, `float_operations/tests.rs`,
 // `callable_contract.rs`, `call_acknowledgement_tests.rs`, and `place_root/tests.rs`,
-// plus exhaustive catalog roundtrips for all 104 float operations and 123 builtin functions.
+// plus exhaustive catalog roundtrips for all 104 float operations and 126 builtin functions.
 
 use language-core/atomic.omg as at;
 use language-core/byte_predicates.omg as bp;
@@ -10,9 +10,11 @@ use language-core/builtin_function.omg as bf;
 use language-core/source_semantics.omg as ss;
 use language-core/build_ops.omg as bo;
 use language-core/bundled_files.omg as bfiles;
+use language-core/cpu_features.omg as cf;
 use language-core/native_arch.omg as na;
 use language-core/scratch_registers.omg as sr;
 use language-core/register_operations.omg as ro;
+use language-core/sealed_intrinsics.omg as si;
 
 public trait LanguageCoreTests {
     machine run()
@@ -26,8 +28,7 @@ machine require_true(
     reaches none
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -178,13 +179,19 @@ machine test_byte_predicates_float_ops_and_builtin_functions()
         "F64::add_toward_zero"
     ) && e_tie_rev.found && bytes_eq(|fo|::float_operation_name(e_tie_rev.index), "F64::add_toward_zero") && !e_missing.found;
 
-    // Exhaustive roundtrip over all 123 builtin functions, counting float-family and asm-intrinsic totals.
+    // Exhaustive roundtrip over all 126 builtin functions, counting float-family and asm-intrinsic totals.
     walk_builtins(0u64, 0u64, 0u64);
 
     let bf_oob: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_ordinal(|bf|::BUILTIN_FUNCTION_COUNT);
     let bf_bad: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_name("not_a_builtin");
-    let bf_ok: bool = !bf_oob.found && !bf_bad.found && |bf|::builtin_fn_is_source_special_form(|bf|::BF_ADDRESS_OF) && !|bf|::builtin_fn_is_source_special_form(|bf|::BF_CONTENT_OLD)
-        && |bf|::builtin_fn_is_value_position_asm_intrinsic(|bf|::BF_ASM_READ_TSC) && !|bf|::builtin_fn_is_value_position_asm_intrinsic(|bf|::BF_ASM_HLT);
+    let bf_cpu_pause: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_name("cpu#pause");
+    let bf_cpu_t0: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_name("cpu#prefetch_read_t0");
+    let bf_cpu_nta: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_name("cpu#prefetch_read_nta");
+    let bf_cpu_bad: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_name("cpu#unknown");
+    let bf_ok: bool = !bf_oob.found && !bf_bad.found && bf_cpu_pause.found && bf_cpu_pause.ordinal == |bf|::BF_CPU_PAUSE && bf_cpu_t0.found && bf_cpu_t0.ordinal == |bf|::BF_PREFETCH_READ_T0
+        && bf_cpu_nta.found && bf_cpu_nta.ordinal == |bf|::BF_PREFETCH_READ_NTA && !bf_cpu_bad.found && |bf|::builtin_fn_is_source_special_form(|bf|::BF_ADDRESS_OF)
+        && !|bf|::builtin_fn_is_source_special_form(|bf|::BF_CONTENT_OLD) && |bf|::builtin_fn_is_value_position_asm_intrinsic(|bf|::BF_ASM_READ_TSC)
+        && !|bf|::builtin_fn_is_value_position_asm_intrinsic(|bf|::BF_ASM_HLT);
 
     require_true(bp_ok && float_ok && bf_ok);
 
@@ -196,8 +203,7 @@ machine test_byte_predicates_float_ops_and_builtin_functions()
         terminates by |fo|::CANONICAL_FLOAT_OPERATION_COUNT - operation_index
     {
         transition operation_index >= |fo|::CANONICAL_FLOAT_OPERATION_COUNT {
-            true -> {
-            },
+            true -> {},
             _ -> {
                 let row: |fo|::FloatOperationEntry = |fo|::float_operation_at(operation_index);
                 let row_name: @[u8] = |fo|::float_operation_name(operation_index);
@@ -343,8 +349,7 @@ machine test_source_semantics_contracts_and_places()
         terminates by |ss|::OP_COUNT - operator_index
     {
         transition operator_index >= |ss|::OP_COUNT {
-            true -> {
-            },
+            true -> {},
             _ -> {
                 let op8: u8 = operator_index as u8;
                 let sym: @[u8] = |ss|::operator_symbol(op8);
@@ -399,8 +404,7 @@ machine test_build_ops_and_bundled_files()
         terminates by |bo|::BUILD_OP_CALL_TARGET_COUNT - operation_index
     {
         transition operation_index >= |bo|::BUILD_OP_CALL_TARGET_COUNT {
-            true -> {
-            },
+            true -> {},
             _ -> {
                 let row: |bo|::BuildOperationResult = |bo|::build_op_all_at(operation_index);
                 let sp: @[u8] = |bo|::build_op_authored_spelling(row.op);
@@ -443,8 +447,7 @@ machine test_build_ops_and_bundled_files()
         terminates by |bfiles|::COMPANION_COUNT - companion_index
     {
         transition companion_index >= |bfiles|::COMPANION_COUNT {
-            true -> {
-            },
+            true -> {},
             _ -> {
                 let c8: u8 = companion_index as u8;
                 let dir: @[u8] = |bfiles|::companion_package_directory(c8);
@@ -510,8 +513,7 @@ machine test_native_arch_and_scratch_registers()
         terminates by |sr|::ASM_SCRATCH_SLOT_COUNT - slot_index
     {
         transition slot_index >= |sr|::ASM_SCRATCH_SLOT_COUNT {
-            true -> {
-            },
+            true -> {},
             _ -> {
                 let nm: @[u8] = |sr|::asm_scratch_name(slot_index);
                 let res: |sr|::ScratchRegisterResult = |sr|::scratch_register(nm);
@@ -587,8 +589,7 @@ machine test_register_operations_and_hardware_contracts()
         terminates by |ro|::SYSREG_COUNT - register_index
     {
         transition register_index >= |ro|::SYSREG_COUNT {
-            true -> {
-            },
+            true -> {},
             _ -> {
                 let id8: u8 = register_index as u8;
                 let rd_op: |ro|::AsmRegisterOperation = |ro|::regop_with_sub(|ro|::REGOP_SYSTEM_READ, id8);
@@ -612,4 +613,66 @@ machine test_register_operations_and_hardware_contracts()
             }
         }
     }
+}
+
+// Tests for `sealed_intrinsics.omg` CPU hints, cpu_supports, slice native borrows, and wasm_is_target.
+machine test_sealed_intrinsics_cpu_hints_supports_and_slice_borrows()
+    satisfies LanguageCoreTests::run
+    crashes? Trap
+{
+    let si_pause: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_CACHE_MEMORY, "cpu_pause");
+    let si_t0: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_CACHE_MEMORY, "prefetch_read_t0");
+    let si_nta: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_CACHE_MEMORY, "prefetch_read_nta");
+    let si_u8x16: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_CACHE_MEMORY, "store_stream_u8x16");
+    let si_f32x8: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_CACHE_MEMORY, "store_stream_f32x8");
+    let si_cache_bad: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_CACHE_MEMORY, "unknown_hint");
+
+    let si_x86: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_X86_64, "cpu_supports");
+    let si_arm: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_AARCH64, "cpu_supports");
+    let si_arch_bad: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_X86_64, "other_fn");
+
+    let si_slice_sh: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_UNSAFE, "borrow_slice_at");
+    let si_slice_mut: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_UNSAFE, "borrow_slice_mut_at");
+    let si_shared: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_UNSAFE, "borrow_at");
+    let si_upgrade: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_UNSAFE, "upgrade_mutability");
+
+    let hints_ok: bool = si_pause.found && |si|::sealed_intrinsic_eq(
+        si_pause.intrinsic,
+        |si|::sealed_intrinsic_new(|si|::SI_COMPILER_PRIMITIVE, |si|::CP_CPU_HINT, |si|::CPU_HINT_CPU_PAUSE)
+    ) && si_t0.found && |si|::sealed_intrinsic_eq(
+        si_t0.intrinsic,
+        |si|::sealed_intrinsic_new(|si|::SI_COMPILER_PRIMITIVE, |si|::CP_CPU_HINT, |si|::CPU_HINT_PREFETCH_READ_T0)
+    ) && si_nta.found && |si|::sealed_intrinsic_eq(
+        si_nta.intrinsic,
+        |si|::sealed_intrinsic_new(|si|::SI_COMPILER_PRIMITIVE, |si|::CP_CPU_HINT, |si|::CPU_HINT_PREFETCH_READ_NTA)
+    ) && si_u8x16.found && |si|::sealed_intrinsic_eq(
+        si_u8x16.intrinsic,
+        |si|::sealed_intrinsic_new(|si|::SI_COMPILER_PRIMITIVE, |si|::CP_CPU_HINT, |si|::CPU_HINT_STORE_STREAM_U8X16)
+    ) && si_f32x8.found && |si|::sealed_intrinsic_eq(
+        si_f32x8.intrinsic,
+        |si|::sealed_intrinsic_new(|si|::SI_COMPILER_PRIMITIVE, |si|::CP_CPU_HINT, |si|::CPU_HINT_STORE_STREAM_F32X8)
+    ) && !si_cache_bad.found;
+
+    let supports_ok: bool = si_x86.found && |si|::sealed_intrinsic_eq(
+        si_x86.intrinsic,
+        |si|::sealed_intrinsic_new(|si|::SI_COMPILER_PRIMITIVE, |si|::CP_CPU_SUPPORTS, |cf|::CPU_ARCH_X86_64)
+    ) && si_arm.found && |si|::sealed_intrinsic_eq(
+        si_arm.intrinsic,
+        |si|::sealed_intrinsic_new(|si|::SI_COMPILER_PRIMITIVE, |si|::CP_CPU_SUPPORTS, |cf|::CPU_ARCH_AARCH64)
+    ) && !si_arch_bad.found;
+
+    let borrow_ok: bool = si_slice_sh.found && |si|::sealed_intrinsic_eq(
+        si_slice_sh.intrinsic,
+        |si|::sealed_intrinsic_new(|si|::SI_COMPILER_PRIMITIVE, |si|::CP_NATIVE_BORROW, |si|::NATIVE_BORROW_SHARED_SLICE_AT)
+    ) && si_slice_mut.found && |si|::sealed_intrinsic_eq(
+        si_slice_mut.intrinsic,
+        |si|::sealed_intrinsic_new(|si|::SI_COMPILER_PRIMITIVE, |si|::CP_NATIVE_BORROW, |si|::NATIVE_BORROW_MUTABLE_SLICE_AT)
+    ) && si_shared.found && si_upgrade.found && |si|::native_borrow_is_slice(|si|::NATIVE_BORROW_SHARED_SLICE_AT) && |si|::native_borrow_is_slice(|si|::NATIVE_BORROW_MUTABLE_SLICE_AT)
+        && !|si|::native_borrow_is_slice(|si|::NATIVE_BORROW_SHARED_AT) && |si|::native_borrow_is_shared(|si|::NATIVE_BORROW_SHARED_AT) && |si|::native_borrow_is_shared(|si|::NATIVE_BORROW_SHARED_SLICE_AT)
+        && !|si|::native_borrow_is_shared(|si|::NATIVE_BORROW_MUTABLE_SLICE_AT);
+
+    let wasm_ok: bool = |si|::wasm_is_target("wasm32_wasi") && |si|::wasm_is_target("wasm32_wasi_p2") && |si|::wasm_is_target("wasm32_freestanding")
+        && |si|::wasm_is_target("wasm64_wasi") && |si|::wasm_is_target("wasm64_freestanding") && !|si|::wasm_is_target("linux_x86_64");
+
+    require_true(hints_ok && supports_ok && borrow_ok && wasm_ok);
 }
