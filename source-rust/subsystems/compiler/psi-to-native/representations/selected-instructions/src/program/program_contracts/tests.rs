@@ -226,3 +226,52 @@ fn default_contracts_share_empty_roster_and_match_new_identity() {
     assert!(!without_vectors.allows_opportunistic_vector_registers());
     assert_ne!(first.identity_bytes(), without_vectors.identity_bytes());
 }
+
+#[test]
+fn external_roots_are_mandatory_and_additional_exclusions_are_canonical() {
+    let first = abi();
+    let mut helper = abi();
+    helper.machine = MachineId::new(2).unwrap();
+    let entry = first.machine;
+    let direct = helper.machine;
+    let functions = [entry, direct].map(|machine| publication(machine).functions()[0].clone());
+    let original = SelectedProgramContracts::new(
+        Default::default(),
+        Some(TargetProfile::WindowsX64),
+        Arc::from([first, helper]),
+        target_vocabulary::NativePublicationFacts::seal(functions.into(), Default::default())
+            .unwrap(),
+        execution(entry),
+    )
+    .unwrap();
+    let summary = terminal_psi::execution::callable_reach::ReachableCallableInvocations {
+        roots: Vec::new(),
+        reached_machines: Vec::new(),
+        invocations: Vec::new(),
+        inputs: Vec::new(),
+    };
+    assert!(
+        SelectedProgramContracts::default()
+            .with_entry_exclusions(vec![], &summary)
+            .requires_entry_integer_normalization(direct)
+    );
+    assert!(original.requires_entry_integer_normalization(direct));
+    let closed = original.clone().with_entry_exclusions(vec![], &summary);
+    assert!(closed.requires_entry_integer_normalization(entry));
+    assert!(!closed.requires_entry_integer_normalization(direct));
+    assert!(closed.requires_entry_integer_normalization(MachineId::new(3).unwrap()));
+    assert_ne!(original.identity_bytes(), closed.identity_bytes());
+    let external = original
+        .clone()
+        .with_entry_exclusions(vec![direct, entry, direct], &summary);
+    assert!(external.requires_entry_integer_normalization(direct));
+    assert_ne!(closed.identity_bytes(), external.identity_bytes());
+    assert_eq!(
+        external,
+        closed.with_entry_exclusions(vec![direct], &summary)
+    );
+    assert_eq!(
+        external,
+        external.clone().with_entry_exclusions(vec![], &summary)
+    );
+}

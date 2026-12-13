@@ -20,7 +20,16 @@ pub struct SelectedProgramContracts {
     execution: Option<target_vocabulary::NativeExecutionFacts>,
     allow_opportunistic_vector_registers: bool,
     proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
+    // Reuse selection's closed-world entry census in later rewrites.
+    // Absent execution facts require normalization on every entry.
+    external_entries: Option<ExternalEntries>,
     metadata_identity: [u8; 32],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ExternalEntries {
+    machines: Arc<[MachineId]>,
+    identity: [u8; 32],
 }
 
 impl SelectedProgramContracts {
@@ -108,6 +117,7 @@ impl SelectedProgramContracts {
             execution,
             allow_opportunistic_vector_registers: true,
             proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges::empty(),
+            external_entries: None,
             metadata_identity: digest.finish(),
         })
     }
@@ -118,6 +128,59 @@ impl SelectedProgramContracts {
     ) -> Self {
         self.proved_value_ranges = proved_value_ranges;
         self
+    }
+
+    /// Add selection-specific exclusions to the mandatory external roots.
+    /// A missing execution contract never grants the direct-call convention.
+    pub fn with_entry_exclusions(
+        mut self,
+        mut entries: Vec<MachineId>,
+        selected: &terminal_psi::execution::callable_reach::ReachableCallableInvocations,
+    ) -> Self {
+        use terminal_psi::execution::callable_reach::ReachedCallableTarget;
+        let Some(execution) = self.execution.as_ref() else {
+            return self;
+        };
+        entries.push(execution.roots().entry);
+        let record_summary =
+            |summary: &terminal_psi::execution::callable_reach::ReachableCallableInvocations,
+             entries: &mut Vec<semantic_vocabulary::MachineId>| {
+                entries.extend(summary.roots.iter().copied());
+                for invocation in &summary.invocations {
+                    if !matches!(invocation.target, ReachedCallableTarget::Declaration(_)) {
+                        entries.extend(invocation.selected_machines.iter().copied());
+                    }
+                }
+            };
+        record_summary(execution.callable_invocations(), &mut entries);
+        for (entry, summary) in execution.entry_callable_invocations() {
+            entries.push(*entry);
+            record_summary(summary, &mut entries);
+        }
+        record_summary(selected, &mut entries);
+        if let Some(previous) = &self.external_entries {
+            entries.extend_from_slice(&previous.machines);
+        }
+        entries.sort_unstable();
+        entries.dedup();
+        let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
+            b"omega.selected-external-entries.v1\0",
+        );
+        digest.raw(&(entries.len() as u64).to_le_bytes());
+        for machine in &entries {
+            digest.raw(&machine.get().to_le_bytes());
+        }
+        self.external_entries = Some(ExternalEntries {
+            machines: entries.into(),
+            identity: digest.finish(),
+        });
+        self
+    }
+
+    pub fn requires_entry_integer_normalization(&self, machine: MachineId) -> bool {
+        self.external_entries.as_ref().is_none_or(|entries| {
+            entries.machines.binary_search(&machine).is_ok() || self.function_abi(machine).is_none()
+        })
     }
 
     pub const fn proved_value_ranges(
@@ -162,10 +225,17 @@ impl SelectedProgramContracts {
     /// replacement remains visible without rehashing either roster's body.
     pub fn identity_bytes(&self) -> [u8; 32] {
         let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
-            b"omega.selected-program-contracts.v3\0",
+            b"omega.selected-program-contracts.v4\0",
         );
         digest.raw(&self.borrowed_storage_layouts.identity_bytes());
         digest.raw(&self.metadata_identity);
+        match &self.external_entries {
+            None => digest.byte(0),
+            Some(entries) => {
+                digest.byte(1);
+                digest.raw(&entries.identity);
+            }
+        }
         digest.raw(&self.publication.identity_bytes());
         match &self.execution {
             None => digest.byte(0),

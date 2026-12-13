@@ -127,7 +127,13 @@ fn check_across_jump(target: NativeTarget, producer: ENode, width: u8) {
     for input in [boundary - 1, boundary] {
         assert_eq!(evaluate(&function, input), expected(input));
     }
-    optimize_function_aegraph(&mut function, &environment, &keys, class, Some(&ranges));
+    optimize_function_aegraph(
+        &mut function,
+        &environment,
+        &keys,
+        class,
+        Some(EntryRanges::external(&ranges)),
+    );
     selected_instructions::verify_selected_function_invariants(&function).unwrap();
     for input in [boundary - 1, boundary] {
         let selected: Vec<_> = function.blocks[1]
