@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -252,4 +251,144 @@ public machine test_storage_origin_inventory_and_resolution()
     ];
     mutable reached2: [bool; 2] = [false, false];
     assert_true(!|soi|::validate_origin_inventory(@bad_nodes[..], @deps[0u64..0u64], @mutable reached2[..]));
+}
+
+public machine test_storage_origin_csr_bfs_and_dfs_parity()
+    satisfies StorageAndArrivalInputsTests::run
+    crashes? Trap
+{
+    // 5-node dependency graph with a cycle (1 <-> 2), a deep chain (0 -> 1 -> 2 -> 4),
+    // and a scalar_width_edge (0 -> 3) pointing to an unknown-storage node.
+    let nodes: [|soi|::OriginNodeFacts; 5] = [
+        |soi|::OriginNodeFacts {
+            is_origin: false,
+            is_storage_origin: false,
+            has_unknown_storage: false,
+            has_scalar_width: true,
+            scalar_width_bytes: 8u64
+        },
+        |soi|::OriginNodeFacts {
+            is_origin: false,
+            is_storage_origin: false,
+            has_unknown_storage: false,
+            has_scalar_width: false,
+            scalar_width_bytes: 0u64
+        },
+        |soi|::OriginNodeFacts {
+            is_origin: false,
+            is_storage_origin: false,
+            has_unknown_storage: false,
+            has_scalar_width: false,
+            scalar_width_bytes: 0u64
+        },
+        |soi|::OriginNodeFacts {
+            is_origin: true,
+            is_storage_origin: false,
+            has_unknown_storage: true,
+            has_scalar_width: false,
+            scalar_width_bytes: 0u64
+        },
+        |soi|::OriginNodeFacts {
+            is_origin: true,
+            is_storage_origin: true,
+            has_unknown_storage: false,
+            has_scalar_width: false,
+            scalar_width_bytes: 0u64
+        }
+    ];
+    let deps: [|soi|::OriginDependency; 5] = [
+        |soi|::OriginDependency {
+            parent_node: 0u64,
+            child_node: 1u64,
+            is_scalar_width_edge: false
+        },
+        |soi|::OriginDependency {
+            parent_node: 1u64,
+            child_node: 2u64,
+            is_scalar_width_edge: false
+        },
+        |soi|::OriginDependency {
+            parent_node: 2u64,
+            child_node: 1u64,
+            is_scalar_width_edge: false
+        },
+        |soi|::OriginDependency {
+            parent_node: 2u64,
+            child_node: 4u64,
+            is_scalar_width_edge: false
+        },
+        |soi|::OriginDependency {
+            parent_node: 0u64,
+            child_node: 3u64,
+            is_scalar_width_edge: true
+        }
+    ];
+    mutable reached_ref: [bool; 5] = [false, false, false, false, false];
+    mutable reached_csr: [bool; 5] = [false, false, false, false, false];
+    mutable offsets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable edges_csr: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable worklist: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let valid_ref: bool = |soi|::validate_origin_inventory(@nodes[..], @deps[..], @mutable reached_ref[..]);
+    let valid_csr: bool = |soi|::validate_origin_inventory_csr_bfs(
+        @nodes[..],
+        @deps[..],
+        @mutable offsets[..],
+        @mutable edges_csr[..],
+        @mutable reached_csr[..],
+        @mutable worklist[..]
+    );
+    assert_true(valid_ref && valid_csr);
+
+    mutable seen_ref: [bool; 5] = [false, false, false, false, false];
+    mutable frontier_ref: [bool; 5] = [false, false, false, false, false];
+    mutable seen_csr: [bool; 5] = [false, false, false, false, false];
+    let res_ref: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins(@nodes[..], @deps[..], @mutable seen_ref[..], @mutable frontier_ref[..]);
+    let res_csr: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins_csr_dfs(
+        @nodes[..],
+        @deps[..],
+        @mutable offsets[..],
+        @mutable edges_csr[..],
+        @mutable seen_csr[..],
+        @mutable worklist[..]
+    );
+    assert_true(res_ref.resolved && res_csr.resolved);
+    assert_true(!res_ref.unknown_storage_hit && !res_csr.unknown_storage_hit);
+    assert_true(res_csr.width_count == res_ref.width_count && res_csr.width_count == 1u64);
+    assert_true(res_csr.source_count == res_ref.source_count && res_csr.source_count == 1u64);
+    assert_true(res_csr.total_width_bytes == res_ref.total_width_bytes && res_csr.total_width_bytes == 8u64);
+
+    // Negative twin: converting 0 -> 3 to a regular dependency hits unknown storage in both.
+    let deps_unknown: [|soi|::OriginDependency; 5] = [
+        deps[0u64],
+        deps[1u64],
+        deps[2u64],
+        deps[3u64],
+        |soi|::OriginDependency {
+            parent_node: 0u64,
+            child_node: 3u64,
+            is_scalar_width_edge: false
+        }
+    ];
+    let bad_csr: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins_csr_dfs(
+        @nodes[..],
+        @deps_unknown[..],
+        @mutable offsets[..],
+        @mutable edges_csr[..],
+        @mutable seen_csr[..],
+        @mutable worklist[..]
+    );
+    assert_true(!bad_csr.resolved && bad_csr.unknown_storage_hit);
+
+    // Negative twin: breaking edge 2 -> 4 leaves nodes 0, 1, 2 trapped in an origin-less cycle.
+    let deps_cycle_only: [|soi|::OriginDependency; 4] = [deps[0u64], deps[1u64], deps[2u64], deps[4u64]];
+    let invalid_csr: bool = |soi|::validate_origin_inventory_csr_bfs(
+        @nodes[..],
+        @deps_cycle_only[..],
+        @mutable offsets[..],
+        @mutable edges_csr[..],
+        @mutable reached_csr[..],
+        @mutable worklist[..]
+    );
+    assert_true(!invalid_csr);
 }

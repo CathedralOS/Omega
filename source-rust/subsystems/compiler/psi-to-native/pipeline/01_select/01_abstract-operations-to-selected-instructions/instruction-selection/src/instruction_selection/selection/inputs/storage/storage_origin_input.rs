@@ -147,20 +147,40 @@ impl OriginInventory {
             };
         }
         let mut reached = vec![false; node_count];
-        for index in &self.origins {
-            reached[*index] = true;
+        let mut worklist = Vec::with_capacity(node_count);
+        for &index in &self.origins {
+            if !reached[index] {
+                reached[index] = true;
+                worklist.push(index);
+            }
         }
-        if !self.dependencies.is_empty() {
-            loop {
-                let mut changed = false;
-                for (parent, child) in &self.dependencies {
-                    if reached[*child] && !reached[*parent] {
-                        reached[*parent] = true;
-                        changed = true;
+        if !self.dependencies.is_empty() && !worklist.is_empty() {
+            // Reverse CSR (`child -> parents`) for O(V + E) backward reachability.
+            let mut rev_counts = vec![0usize; node_count];
+            for &(_, child) in &self.dependencies {
+                rev_counts[child] += 1;
+            }
+            let mut rev_offsets = Vec::with_capacity(node_count + 1);
+            let mut rev_cursors = Vec::with_capacity(node_count);
+            let mut running = 0usize;
+            rev_offsets.push(0);
+            for &count in &rev_counts {
+                rev_cursors.push(running);
+                running += count;
+                rev_offsets.push(running);
+            }
+            let mut rev_parents = vec![0usize; self.dependencies.len()];
+            for &(parent, child) in &self.dependencies {
+                let write_pos = rev_cursors[child];
+                rev_parents[write_pos] = parent;
+                rev_cursors[child] = write_pos + 1;
+            }
+            while let Some(child) = worklist.pop() {
+                for &parent in &rev_parents[rev_offsets[child]..rev_offsets[child + 1]] {
+                    if !reached[parent] {
+                        reached[parent] = true;
+                        worklist.push(parent);
                     }
-                }
-                if !changed {
-                    break;
                 }
             }
         }
@@ -184,39 +204,82 @@ pub(crate) fn scalar_storage_origins(
     let mut inventory = OriginInventory::default();
     collect_calls(&mut geometry, coordinate, &mut inventory, &mut Vec::new())?;
     inventory.validate()?;
-    let mut pending = vec![0];
-    let mut seen = vec![false; inventory.coordinates.len()];
+    let node_count = inventory.coordinates.len();
+    if node_count == 0 {
+        return Ok(None);
+    }
+
+    // O(1) dense per-node tables + forward non-width dependency CSR for O(V + E) DFS.
+    let mut width_by_node = vec![None; node_count];
+    for &(node, width) in &inventory.scalar_widths {
+        if width_by_node[node].is_none() {
+            width_by_node[node] = Some(width);
+        }
+    }
+    let mut unknown_by_node = vec![false; node_count];
+    for &node in &inventory.unknown_storage {
+        unknown_by_node[node] = true;
+    }
+    let mut storage_origin_by_node = vec![false; node_count];
+    for &node in &inventory.storage_origins {
+        storage_origin_by_node[node] = true;
+    }
+
+    let mut fwd_counts = vec![0usize; node_count];
+    let mut width_edge_cursor = 0usize;
+    let width_edges = inventory.scalar_width_edges.as_slice();
+    for (edge_index, &(parent, _)) in inventory.dependencies.iter().enumerate() {
+        while width_edge_cursor < width_edges.len() && width_edges[width_edge_cursor] < edge_index {
+            width_edge_cursor += 1;
+        }
+        if width_edge_cursor < width_edges.len() && width_edges[width_edge_cursor] == edge_index {
+            continue;
+        }
+        fwd_counts[parent] += 1;
+    }
+    let mut fwd_offsets = Vec::with_capacity(node_count + 1);
+    let mut fwd_cursors = Vec::with_capacity(node_count);
+    let mut running = 0usize;
+    fwd_offsets.push(0);
+    for &count in &fwd_counts {
+        fwd_cursors.push(running);
+        running += count;
+        fwd_offsets.push(running);
+    }
+    let mut fwd_children = vec![0usize; running];
+    width_edge_cursor = 0;
+    for (edge_index, &(parent, child)) in inventory.dependencies.iter().enumerate() {
+        while width_edge_cursor < width_edges.len() && width_edges[width_edge_cursor] < edge_index {
+            width_edge_cursor += 1;
+        }
+        if width_edge_cursor < width_edges.len() && width_edges[width_edge_cursor] == edge_index {
+            continue;
+        }
+        let write_pos = fwd_cursors[parent];
+        fwd_children[write_pos] = child;
+        fwd_cursors[parent] = write_pos + 1;
+    }
+
+    let mut pending = vec![0usize];
+    let mut seen = vec![false; node_count];
     let mut origins = Vec::new();
     while let Some(index) = pending.pop() {
         if seen[index] {
             continue;
         }
         seen[index] = true;
-        if let Some((_, width)) = inventory
-            .scalar_widths
-            .iter()
-            .find(|(node, _)| *node == index)
-        {
-            origins.push(ScalarStorageOrigin::Width(*width));
+        if let Some(width) = width_by_node[index] {
+            origins.push(ScalarStorageOrigin::Width(width));
         }
-        if inventory.unknown_storage.contains(&index) {
+        if unknown_by_node[index] {
             return Ok(None);
         }
-        if inventory.storage_origins.contains(&index) {
+        if storage_origin_by_node[index] {
             origins.push(ScalarStorageOrigin::Source(
                 inventory.coordinates[index].clone(),
             ));
         }
-        pending.extend(
-            inventory
-                .dependencies
-                .iter()
-                .enumerate()
-                .filter(|(edge, (parent, _))| {
-                    *parent == index && inventory.scalar_width_edges.binary_search(edge).is_err()
-                })
-                .map(|(_, (_, child))| *child),
-        );
+        pending.extend_from_slice(&fwd_children[fwd_offsets[index]..fwd_offsets[index + 1]]);
     }
     if origins.is_empty() {
         Ok(None)
