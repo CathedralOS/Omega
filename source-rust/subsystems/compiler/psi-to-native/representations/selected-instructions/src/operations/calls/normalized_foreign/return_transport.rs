@@ -512,7 +512,7 @@ fn private_transport(
                 return false;
             };
             let (Some(victim), Some(reloaded)) = (
-                function.virtual_register(register),
+                spill_source(function, block, position, register),
                 function.virtual_register(output.virtual_register),
             ) else {
                 return false;
@@ -537,6 +537,7 @@ fn private_transport(
                 && output.tied_to.is_none()
                 && !output.early_clobber
                 && output.class == reloaded.class
+                && register != reloaded.id
                 && victim.id != reloaded.id
                 && victim.class == reloaded.class
                 && victim.scalar_type == reloaded.scalar_type
@@ -587,6 +588,39 @@ fn private_transport(
         }
         _ => false,
     }
+}
+
+// A spill slot keeps the identity of its first owner even when allocation
+// reuses the storage. Only the last write before the load can supply its
+// value. A different or malformed write must not expose an older store.
+fn spill_source<'function>(
+    function: &'function crate::SelectedFunctionContracts,
+    block: &SelectedBlock,
+    position: usize,
+    register: VirtualRegisterId,
+) -> Option<&'function crate::VirtualRegister> {
+    let original = function.virtual_register(register)?;
+    let slot = Local(LocalStorageSlotId::Spill { register });
+    let Some((index, store)) = block.instructions[..position]
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, instruction)| instruction.kind.writes_frame_slot() == Some(slot))
+    else {
+        return Some(original);
+    };
+    if !matches!(store.kind, SelectedInstructionKind::Store64 { .. })
+        || !private_transport(function, block, index, store, None)
+        || function
+            .memory_accesses
+            .iter()
+            .any(|access| access.instruction == store.id)
+    {
+        return None;
+    }
+    let input = store.operands.first()?;
+    let source = function.virtual_register(input.virtual_register)?;
+    (input.class == source.class).then_some(source)
 }
 
 fn word_spill(function: &crate::SelectedFunctionContracts, slot: LocalStorageSlotId) -> bool {

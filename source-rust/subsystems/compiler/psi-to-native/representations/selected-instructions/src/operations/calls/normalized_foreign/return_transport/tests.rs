@@ -203,18 +203,18 @@ fn hosted_save_checks_the_last_store_before_a_direct_spill_reload() {
         },
         ..registers[0].clone()
     });
-    let output = &block.instructions[1].operands[0];
+    let output = block.instructions[1].operands[0];
     store.operands = vec![
         SelectedOperand {
             virtual_register: value,
             access: RegisterOperandAccess::Use,
-            ..output.clone()
+            ..output
         },
         SelectedOperand {
             operand: 1,
             virtual_register: scratch,
             early_clobber: true,
-            ..output.clone()
+            ..output
         },
     ];
     let mut first = store.clone();
