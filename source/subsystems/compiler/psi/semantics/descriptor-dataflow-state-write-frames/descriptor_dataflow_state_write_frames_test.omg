@@ -13,8 +13,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -484,8 +483,7 @@ public machine test_flow_ranks_beyond_sixteen_rows()
                 positions[index] = |rd|::FlowPosition { block_id: 7u64, op_index: index };
                 fill(positions, index + 1u64)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 }
@@ -597,8 +595,7 @@ public machine test_rejected_strong_destination_leaves_no_conflict()
                 assert_true(record_write(rows, index, path, false, 0u64) == index + 1u64);
                 fill(rows, index + 1u64)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 }
@@ -761,4 +758,46 @@ public machine test_retiring_contents_respects_active_rows_and_extreme_roots()
     assert_true(after_last == 1u64 && entries[0u64].root == 3u64);
     assert_true(|al|::contents_retain_drop_root(@mutable entries[..], after_last, 3u64) == 0u64);
     assert_true(entries[5u64].origin_mask == 32u64);
+}
+
+public machine test_sorted_static_callback_site_lookup()
+    satisfies DescriptorDataflowStateWriteFramesTests::run
+    crashes? Trap
+{
+    // Sorted unique `(site_kind, site_id) -> earliest row_index` mirroring
+    // `sorted_static_callback_site_lookup_matches_linear_position_and_dual_keys`.
+    let entries: [|wf|::SortedSiteEntry; 5] = [
+        |wf|::SortedSiteEntry {
+            site_kind: |wf|::SITE_KIND_OPERATION,
+            site_id: 10u64,
+            row_index: 2u64
+        },
+        |wf|::SortedSiteEntry {
+            site_kind: |wf|::SITE_KIND_OPERATION,
+            site_id: 30u64,
+            row_index: 0u64
+        },
+        |wf|::SortedSiteEntry {
+            site_kind: |wf|::SITE_KIND_INVOKE_NO_NORMAL,
+            site_id: 7u64,
+            row_index: 3u64
+        },
+        |wf|::SortedSiteEntry {
+            site_kind: |wf|::SITE_KIND_EXTERNAL_COMPLETION,
+            site_id: 7u64,
+            row_index: 1u64
+        },
+        |wf|::SortedSiteEntry {
+            site_kind: |wf|::SITE_KIND_EXTERNAL_COMPLETION,
+            site_id: 9u64,
+            row_index: 5u64
+        }
+    ];
+    assert_true(|wf|::lookup_static_callback_site(@entries[..], 5u64, |wf|::SITE_KIND_OPERATION, 30u64) == 0u64);
+    assert_true(|wf|::lookup_static_callback_site(@entries[..], 5u64, |wf|::SITE_KIND_OPERATION, 10u64) == 2u64);
+    // InvokeNoNormal(7) hits row 3 directly and ExternalCompletion(7) at row 1 -> min = 1.
+    assert_true(|wf|::lookup_static_callback_site(@entries[..], 5u64, |wf|::SITE_KIND_INVOKE_NO_NORMAL, 7u64) == 1u64);
+    // InvokeNoNormal(9) hits ExternalCompletion(9) at row 5.
+    assert_true(|wf|::lookup_static_callback_site(@entries[..], 5u64, |wf|::SITE_KIND_INVOKE_NO_NORMAL, 9u64) == 5u64);
+    assert_true(|wf|::lookup_static_callback_site(@entries[..], 5u64, |wf|::SITE_KIND_OPERATION, 99u64) == |wf|::NO_SITE_INDEX);
 }
