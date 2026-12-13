@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -192,4 +191,41 @@ public machine test_licm_dominators_natural_loop_headroom_and_load_hoist_safety(
         is_written: false,
         is_escaped: false
     }));
+}
+
+public machine test_packed_id_bitset_across_word_boundaries()
+    satisfies LicmAndSlotAnalysisTests::run
+    crashes? Trap
+{
+    mutable bitset: |sa|::PackedIdBitset = |sa|::packed_bitset_new();
+    let sample_ids: [u32; 7] = [0u32, 63u32, 64u32, 127u32, 128u32, 300u32, 511u32];
+    verify_samples(@mutable bitset, @sample_ids[..], 0u64);
+
+    require_true(!|sa|::packed_bitset_contains(@bitset, 1u32));
+    require_true(!|sa|::packed_bitset_contains(@bitset, 65u32));
+    require_true(!|sa|::packed_bitset_contains(@bitset, 510u32));
+    require_true(!|sa|::packed_bitset_contains(@bitset, 512u32));
+    require_true(!|sa|::packed_bitset_insert(@mutable bitset, 512u32));
+
+    machine verify_samples(
+        bitset: @mutable |sa|::PackedIdBitset,
+        sample_ids: @[u32],
+        sample_index: u64
+    )
+        requires sample_index <= sample_ids.length
+        terminates by sample_ids.length - sample_index
+        crashes? Trap
+    {
+        transition sample_index < sample_ids.length {
+            false -> {},
+            true -> {
+                let element_id: u32 = sample_ids[sample_index];
+                require_true(!|sa|::packed_bitset_contains(bitset, element_id));
+                require_true(|sa|::packed_bitset_insert(bitset, element_id));
+                require_true(|sa|::packed_bitset_contains(bitset, element_id));
+                require_true(!|sa|::packed_bitset_insert(bitset, element_id));
+                verify_samples(bitset, sample_ids, sample_index + 1u64)
+            }
+        }
+    }
 }

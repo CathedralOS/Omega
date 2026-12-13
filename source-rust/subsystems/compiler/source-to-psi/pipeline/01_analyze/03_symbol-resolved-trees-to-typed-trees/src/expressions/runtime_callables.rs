@@ -1059,10 +1059,6 @@ impl Default for ScopeList {
 }
 
 impl ScopeList {
-    fn is_empty(&self) -> bool {
-        self.first == usize::MAX
-    }
-
     fn push(&mut self, scope: usize) {
         if self.first == usize::MAX {
             self.first = scope;
@@ -1070,36 +1066,6 @@ impl ScopeList {
             self.extra
                 .get_or_insert_with(|| Box::new(Vec::with_capacity(2)))
                 .push(scope);
-        }
-    }
-
-    fn insert_sorted(&mut self, scope: usize) -> bool {
-        if self.first == usize::MAX {
-            self.first = scope;
-            return true;
-        }
-        if self.first == scope {
-            return false;
-        }
-        let extra = self
-            .extra
-            .get_or_insert_with(|| Box::new(Vec::with_capacity(2)));
-        if let Some(&last_scope) = extra.last() {
-            match last_scope.cmp(&scope) {
-                std::cmp::Ordering::Less => {
-                    extra.push(scope);
-                    return true;
-                }
-                std::cmp::Ordering::Equal => return false,
-                std::cmp::Ordering::Greater => {}
-            }
-        }
-        match extra.binary_search(&scope) {
-            Ok(_) => false,
-            Err(position) => {
-                extra.insert(position, scope);
-                true
-            }
         }
     }
 
@@ -1115,18 +1081,128 @@ impl ScopeList {
     }
 }
 
+const VISITED_SCOPE_MAX_DENSE_WORDS: usize = 1024;
+const VISITED_SCOPE_SPARSE_INITIAL_SLOTS: usize = 16;
+
+#[derive(Default)]
+struct VisitedScopeOverflow {
+    dense_words: Vec<u64>,
+    sparse_slots: Vec<usize>,
+    sparse_len: usize,
+}
+
+impl VisitedScopeOverflow {
+    fn scope_hash(scope: usize) -> usize {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one(scope) as usize
+    }
+
+    fn grow_sparse_slots(&mut self, new_capacity: usize) {
+        let mut rebuilt = vec![usize::MAX; new_capacity];
+        let mask = new_capacity - 1;
+        for &existing in &self.sparse_slots {
+            if existing != usize::MAX {
+                let mut slot_index = Self::scope_hash(existing) & mask;
+                while rebuilt[slot_index] != usize::MAX {
+                    slot_index = (slot_index + 1) & mask;
+                }
+                rebuilt[slot_index] = existing;
+            }
+        }
+        self.sparse_slots = rebuilt;
+    }
+
+    fn insert(&mut self, scope: usize) -> bool {
+        let word_index = scope >> 6;
+        if word_index < VISITED_SCOPE_MAX_DENSE_WORDS {
+            if word_index >= self.dense_words.len() {
+                self.dense_words.resize(word_index + 1, 0);
+            }
+            let bit_mask = 1u64 << (scope & 63);
+            if (self.dense_words[word_index] & bit_mask) != 0 {
+                return false;
+            }
+            self.dense_words[word_index] |= bit_mask;
+            return true;
+        }
+        if self.sparse_slots.is_empty() {
+            self.sparse_slots = vec![usize::MAX; VISITED_SCOPE_SPARSE_INITIAL_SLOTS];
+        }
+        let mask = self.sparse_slots.len() - 1;
+        let mut slot_index = Self::scope_hash(scope) & mask;
+        loop {
+            let existing = self.sparse_slots[slot_index];
+            if existing == scope {
+                return false;
+            }
+            if existing == usize::MAX {
+                break;
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+        if self.sparse_len.saturating_add(1).saturating_mul(4)
+            > self.sparse_slots.len().saturating_mul(3)
+        {
+            self.grow_sparse_slots(self.sparse_slots.len().saturating_mul(2));
+            let mask = self.sparse_slots.len() - 1;
+            slot_index = Self::scope_hash(scope) & mask;
+            while self.sparse_slots[slot_index] != usize::MAX {
+                slot_index = (slot_index + 1) & mask;
+            }
+        }
+        self.sparse_slots[slot_index] = scope;
+        self.sparse_len += 1;
+        true
+    }
+}
+
+/// Inline-first visited scope set; keeps 0- or 1-scope nodes heap-free while
+/// using O(1) packed bitset + open-addressed overflow for multi-scope nodes.
+struct VisitedScopes {
+    first: usize,
+    extra: Option<Box<VisitedScopeOverflow>>,
+}
+
+impl Default for VisitedScopes {
+    fn default() -> Self {
+        Self {
+            first: usize::MAX,
+            extra: None,
+        }
+    }
+}
+
+impl VisitedScopes {
+    fn is_empty(&self) -> bool {
+        self.first == usize::MAX
+    }
+
+    fn insert(&mut self, scope: usize) -> bool {
+        if self.first == usize::MAX {
+            self.first = scope;
+            return true;
+        }
+        if self.first == scope {
+            return false;
+        }
+        self.extra
+            .get_or_insert_with(|| Box::new(VisitedScopeOverflow::default()))
+            .insert(scope)
+    }
+}
+
 #[derive(Default)]
 struct ExpressionIndex {
     state_scopes: ScopeList,
     state_visit: Option<usize>,
-    visited_scopes: ScopeList,
+    visited_scopes: VisitedScopes,
     assigned: Option<typed::callable_values::RuntimeCallableContractHandle>,
 }
 #[derive(Default)]
 struct TypeIndex {
     state_scopes: ScopeList,
     state_visit: Option<usize>,
-    visited_scopes: ScopeList,
+    visited_scopes: VisitedScopes,
 }
 #[derive(Default)]
 struct StatementIndex {
@@ -1673,7 +1749,7 @@ impl typed::references::TypedReferences for CallInventory<'_> {
             });
             return false;
         };
-        if !row.visited_scopes.insert_sorted(self.scope) {
+        if !row.visited_scopes.insert(self.scope) {
             return false;
         }
         if reference.arena_index() as usize > self.type_frontier
@@ -1717,7 +1793,7 @@ impl typed::references::TypedReferences for CallInventory<'_> {
             return false;
         };
         if matches!(self.owner, CallOwner::Signature { .. }) {
-            return row.visited_scopes.insert_sorted(self.scope);
+            return row.visited_scopes.insert(self.scope);
         }
         let owner_symbol = self.owner.symbol();
         let (first, rest) = row.state_scopes.parts();
@@ -1727,16 +1803,16 @@ impl typed::references::TypedReferences for CallInventory<'_> {
             && self.indexes.scopes.owner(scope).symbol() == owner_symbol
         {
             any_matching_state = true;
-            entered |= row.visited_scopes.insert_sorted(scope);
+            entered |= row.visited_scopes.insert(scope);
         }
         for &scope in rest {
             if self.indexes.scopes.owner(scope).symbol() == owner_symbol {
                 any_matching_state = true;
-                entered |= row.visited_scopes.insert_sorted(scope);
+                entered |= row.visited_scopes.insert(scope);
             }
         }
         if !any_matching_state {
-            entered = row.visited_scopes.insert_sorted(self.scope);
+            entered = row.visited_scopes.insert(self.scope);
         }
         entered
     }
@@ -2605,5 +2681,37 @@ machine entry(scale: @Scale) -> u64 {
             );
         }
         assert_eq!(bucket.lookup(make_coordinate(999)), None);
+    }
+
+    #[test]
+    fn visited_scopes_handles_inline_dense_and_sparse_overflow() {
+        let mut visited = VisitedScopes::default();
+        assert!(visited.is_empty());
+
+        // Single scope stays inline with zero heap allocation.
+        assert!(visited.insert(17));
+        assert!(!visited.is_empty());
+        assert!(visited.extra.is_none());
+        assert!(!visited.insert(17));
+        assert!(visited.extra.is_none());
+
+        // Additional dense scopes spill into packed u64 words across word boundaries.
+        for scope in [0usize, 63, 64, 127, 128, 500, 65_535] {
+            assert!(visited.insert(scope));
+            assert!(!visited.insert(scope));
+        }
+        assert!(!visited.insert(17));
+
+        // Scopes beyond dense range spill into open-addressed sparse table and grow cleanly.
+        let sparse_base = VISITED_SCOPE_MAX_DENSE_WORDS * 64;
+        for offset in (0usize..40).rev() {
+            let scope = sparse_base + offset * 7;
+            assert!(visited.insert(scope));
+            assert!(!visited.insert(scope));
+        }
+        for offset in 0usize..40 {
+            let scope = sparse_base + offset * 7;
+            assert!(!visited.insert(scope));
+        }
     }
 }

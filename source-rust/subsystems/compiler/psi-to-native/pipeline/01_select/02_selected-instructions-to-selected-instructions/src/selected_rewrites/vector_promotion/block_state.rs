@@ -2,7 +2,7 @@ use super::*;
 
 #[derive(Clone, Default)]
 pub(super) struct VregSet {
-    bits: Vec<bool>,
+    words: Vec<u64>,
     ids: Vec<VirtualRegisterId>,
 }
 
@@ -12,16 +12,23 @@ impl VregSet {
     }
 
     pub(super) fn contains(&self, key: &VirtualRegisterId) -> bool {
-        self.bits.get(key.0 as usize).copied().unwrap_or(false)
+        let vreg_index = key.0 as usize;
+        let word_index = vreg_index >> 6;
+        let bit_mask = 1u64 << (vreg_index & 63);
+        self.words
+            .get(word_index)
+            .is_some_and(|word| (*word & bit_mask) != 0)
     }
 
     pub(super) fn insert(&mut self, key: VirtualRegisterId) -> bool {
-        let idx = key.0 as usize;
-        if idx >= self.bits.len() {
-            self.bits.resize(idx + 1, false);
+        let vreg_index = key.0 as usize;
+        let word_index = vreg_index >> 6;
+        if word_index >= self.words.len() {
+            self.words.resize(word_index + 1, 0);
         }
-        if !self.bits[idx] {
-            self.bits[idx] = true;
+        let bit_mask = 1u64 << (vreg_index & 63);
+        if (self.words[word_index] & bit_mask) == 0 {
+            self.words[word_index] |= bit_mask;
             self.ids.push(key);
             true
         } else {
@@ -125,7 +132,7 @@ impl<T: Copy> VregMap<T> {
 
 #[derive(Clone, Default)]
 pub(super) struct InstSet {
-    bits: Vec<bool>,
+    words: Vec<u64>,
 }
 
 impl InstSet {
@@ -134,16 +141,23 @@ impl InstSet {
     }
 
     pub(super) fn contains(&self, key: &SelectedInstructionId) -> bool {
-        self.bits.get(key.0 as usize).copied().unwrap_or(false)
+        let instruction_index = key.0 as usize;
+        let word_index = instruction_index >> 6;
+        let bit_mask = 1u64 << (instruction_index & 63);
+        self.words
+            .get(word_index)
+            .is_some_and(|word| (*word & bit_mask) != 0)
     }
 
     pub(super) fn insert(&mut self, key: SelectedInstructionId) -> bool {
-        let idx = key.0 as usize;
-        if idx >= self.bits.len() {
-            self.bits.resize(idx + 1, false);
+        let instruction_index = key.0 as usize;
+        let word_index = instruction_index >> 6;
+        if word_index >= self.words.len() {
+            self.words.resize(word_index + 1, 0);
         }
-        let was_present = self.bits[idx];
-        self.bits[idx] = true;
+        let bit_mask = 1u64 << (instruction_index & 63);
+        let was_present = (self.words[word_index] & bit_mask) != 0;
+        self.words[word_index] |= bit_mask;
         !was_present
     }
 
@@ -2255,5 +2269,40 @@ impl BlockCtx<'_> {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod bitset_tests {
+    use super::*;
+
+    #[test]
+    fn vreg_set_and_inst_set_pack_bits_across_word_boundaries() {
+        let sample_ids = [0u32, 63, 64, 127, 128, 300];
+        let mut vreg_set = VregSet::new();
+        for &raw_id in &sample_ids {
+            let vreg = VirtualRegisterId(raw_id);
+            assert!(!vreg_set.contains(&vreg));
+            assert!(vreg_set.insert(vreg));
+            assert!(vreg_set.contains(&vreg));
+            assert!(!vreg_set.insert(vreg));
+        }
+        assert!(!vreg_set.contains(&VirtualRegisterId(1)));
+        assert!(!vreg_set.contains(&VirtualRegisterId(65)));
+        assert!(!vreg_set.contains(&VirtualRegisterId(512)));
+        let collected: Vec<u32> = vreg_set.into_iter().map(|vreg| vreg.0).collect();
+        assert_eq!(collected, sample_ids);
+
+        let mut inst_set = InstSet::new();
+        for &raw_id in &sample_ids {
+            let inst = SelectedInstructionId(raw_id);
+            assert!(!inst_set.contains(&inst));
+            assert!(inst_set.insert(inst));
+            assert!(inst_set.contains(&inst));
+            assert!(!inst_set.insert(inst));
+        }
+        inst_set.extend([SelectedInstructionId(64), SelectedInstructionId(301)]);
+        assert!(inst_set.contains(&SelectedInstructionId(301)));
+        assert!(!inst_set.contains(&SelectedInstructionId(302)));
     }
 }
