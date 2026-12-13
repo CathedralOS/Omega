@@ -1,0 +1,205 @@
+// Storage operations with one place and an executable path. The opcode
+// determines whether the path count is omitted, required, or may be zero.
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/wire.omg;
+use storage_operations.omg as storage;
+
+const READ_ROOT: u8 = 62;
+const READ_PROJECTED: u8 = 89;
+const RELEASE_ROOT: u8 = 70;
+const RELEASE_PROJECTED: u8 = 108;
+const LEAF_COPY: u8 = 84;
+
+public data PlaceAction [copy] {
+    case PrimitiveScalarRead;
+    case ReleaseReference;
+    case StructuralLeafCopy;
+    case WriteOnlyPrimitiveStore(value: u64);
+    case RestrictedPrimitiveStore(value: u64, obligation: u64);
+}
+
+public data PlaceOperation [copy] {
+    action: PlaceAction;
+    place: u64;
+    path: |places|::StructuralPathList;
+}
+
+machine opcode(
+    action: PlaceAction,
+    count: u32
+) -> u8 {
+    match action {
+        PlaceAction::PrimitiveScalarRead -> |storage|::select_optional_step_opcode(READ_ROOT, READ_PROJECTED, count),
+        PlaceAction::ReleaseReference -> |storage|::select_optional_step_opcode(RELEASE_ROOT, RELEASE_PROJECTED, count),
+        PlaceAction::StructuralLeafCopy -> LEAF_COPY,
+        PlaceAction::WriteOnlyPrimitiveStore { value } -> |storage|::select_write_only_primitive_store_opcode(false, count),
+        PlaceAction::RestrictedPrimitiveStore { value, obligation } -> |storage|::select_write_only_primitive_store_opcode(true, count)
+    }
+}
+
+machine omits_path(
+    tag: u8
+) -> bool {
+    tag == READ_ROOT || tag == RELEASE_ROOT || tag == |storage|::OP_WRITE_ONLY_PRIMITIVE_STORE
+}
+
+public machine encode_place_operation(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    operation: @PlaceOperation
+) -> u8 {
+    match operation.path.len <= |places|::PL_MAX_SEGMENTS {
+        false -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+        true -> {
+            let tag: u8 = opcode(operation.action, operation.path.len as u32);
+            let header: u8 = |wire|::write_u8(writer, bytes, tag);
+            match header == |codec|::CODEC_OK {
+                false -> header,
+                true -> {
+                    let place: u8 = |wire|::write_id(writer, bytes, operation.place);
+                    transition {
+                        place != |codec|::CODEC_OK -> place,
+                        omits_path(tag) -> write_tail(writer, bytes, operation.action),
+                        _ -> {
+                            let path: u8 = |places|::encode_structural_path(writer, bytes, @operation.path);
+                            match path == |codec|::CODEC_OK {
+                                false -> path,
+                                true -> write_tail(writer, bytes, operation.action)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_tail(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    action: PlaceAction
+) -> u8 {
+    match action {
+        PlaceAction::WriteOnlyPrimitiveStore { value } -> |wire|::write_id(writer, bytes, value),
+        PlaceAction::RestrictedPrimitiveStore { value, obligation } -> {
+            let stored: u8 = |wire|::write_id(writer, bytes, value);
+            match stored == |codec|::CODEC_OK {
+                false -> stored,
+                true -> |wire|::write_id(writer, bytes, obligation)
+            }
+        },
+        _ -> |codec|::CODEC_OK
+    }
+}
+
+machine needs_projection(
+    tag: u8
+) -> bool {
+    tag == READ_PROJECTED || tag == RELEASE_PROJECTED || tag == |storage|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
+}
+
+// Projected opcodes require at least one step. Leaf copy and restricted
+// store always carry an explicit path, including the empty root path.
+machine read_path(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    tag: u8,
+    path: @mutable |places|::StructuralPathList
+) -> u8 {
+    match omits_path(tag) {
+        true -> {
+            path.len = 0;
+            |codec|::CODEC_OK
+        },
+        false -> {
+            let status: u8 = |places|::decode_structural_path(reader, bytes, path);
+            match status == |codec|::CODEC_OK && needs_projection(tag) && path.len == 0 {
+                true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                false -> status
+            }
+        }
+    }
+}
+
+// Publish the cursor and operation only after the full payload succeeds.
+public machine decode_place_operation(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    operation: @mutable PlaceOperation
+) -> u8 {
+    mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable cursor, bytes);
+    transition {
+        tag.status != |codec|::CODEC_OK -> tag.status,
+        !omits_path(tag.value) && !needs_projection(tag.value) && tag.value != LEAF_COPY && tag.value != |storage|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED ->
+            |codec|::CODEC_ERR_INVALID_TAG,
+        _ -> {
+            let place: |wire|::ReadU64Result = |wire|::read_id(@mutable cursor, bytes);
+            match place.status == |codec|::CODEC_OK {
+                false -> place.status,
+                true -> {
+                    mutable path: |places|::StructuralPathList;
+                    let status: u8 = read_path(@mutable cursor, bytes, tag.value, @mutable path);
+                    match status == |codec|::CODEC_OK {
+                        false -> status,
+                        true -> {
+                            let tail: u8 = read_action(@mutable cursor, bytes, tag.value, operation);
+                            match tail == |codec|::CODEC_OK {
+                                false -> tail,
+                                true -> {
+                                    operation.path = path;
+                                    operation.place = place.value;
+                                    reader.offset = cursor.offset;
+                                    |codec|::CODEC_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_action(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    tag: u8,
+    operation: @mutable PlaceOperation
+) -> u8 {
+    transition {
+        tag == READ_ROOT || tag == READ_PROJECTED -> {
+            operation.action = PlaceAction::PrimitiveScalarRead;
+            |codec|::CODEC_OK
+        },
+        tag == RELEASE_ROOT || tag == RELEASE_PROJECTED -> {
+            operation.action = PlaceAction::ReleaseReference;
+            |codec|::CODEC_OK
+        },
+        tag == LEAF_COPY -> {
+            operation.action = PlaceAction::StructuralLeafCopy;
+            |codec|::CODEC_OK
+        },
+        _ -> {
+            let value: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            transition {
+                value.status != |codec|::CODEC_OK -> value.status,
+                tag == |storage|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED -> {
+                    let proof: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                    match proof.status == |codec|::CODEC_OK {
+                        false -> proof.status,
+                        true -> {
+                            operation.action = PlaceAction::RestrictedPrimitiveStore { value: value.value, obligation: proof.value };
+                            |codec|::CODEC_OK
+                        }
+                    }
+                },
+                _ -> {
+                    operation.action = PlaceAction::WriteOnlyPrimitiveStore { value: value.value };
+                    |codec|::CODEC_OK
+                }
+            }
+        }
+    }
+}
