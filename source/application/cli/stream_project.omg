@@ -1254,8 +1254,9 @@ machine index_item(
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
     terminates?
 {
-    let need_flush: bool = has_items && (prog.decl_count >= 16 || prog.param_count >= 48 || prog.member_count >= 32 || (item_e - item_s) >= 8192
-        || |cli|::cli_stream_prog_near_cap(prog));
+    // Preserve the source declarations in this window until the index
+    // needs space. A batch reset replaces local contracts with stubs.
+    let need_flush: bool = has_items && |index|::prog_near_capacity(prog);
     let fl_ok: bool = match need_flush {
         true ->
             blocks? compile_batch(

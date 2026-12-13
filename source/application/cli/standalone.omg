@@ -4362,14 +4362,6 @@ public machine cli_stream_patch_calls(
     |sa_cor|::cli_stream_patch_calls(target, out)
 }
 
-public machine cli_stream_prog_near_cap(
-    prog: @|pops|::ProgramArena
-) -> bool
-    terminates?
-{
-    |sa_cor|::cli_stream_prog_near_cap(prog)
-}
-
 public machine cli_stream_reset_mono(
     ms: @mutable |sa_cor|::CliMonoState
 )

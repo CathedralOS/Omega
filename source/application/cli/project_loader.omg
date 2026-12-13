@@ -1440,8 +1440,9 @@ machine do_stream_scan(
         reaches |fsauth|::FilesystemContentRead
         terminates?
     {
-        let need_flush: bool = has_items && (prog.decl_count >= 16 || prog.param_count >= 48 || prog.member_count >= 32 || (item_e - item_s) >= 8192
-            || |index|::prog_near_capacity(prog));
+        // Preserve the source declarations in this window until the index
+        // needs space. A batch reset replaces local contracts with stubs.
+        let need_flush: bool = has_items && |index|::prog_near_capacity(prog);
         let fl_ok: bool = match need_flush {
             true -> flush_stream_batch(pool, scan, win_len, fid, ts, prog, sidx),
             _ -> true
@@ -1661,8 +1662,7 @@ public machine load_project_from_disk(
         true -> {
             pool.sibling_build = |capture|::SiblingBuild::Missing;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     |arena|::reset_program(prog);
     |arena|::reset_stream_decl_index(sidx);
