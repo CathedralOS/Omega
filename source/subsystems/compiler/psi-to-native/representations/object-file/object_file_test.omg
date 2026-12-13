@@ -49,10 +49,13 @@ public machine test_target_matrix_and_symbol_names()
     let exp_msect: [u8; 13] = "__TEXT,__text";
     require_true(w_sect.ok && w_sect.len == 13u64 && |tm|::bytes_eq(@buf[0u64..13u64], @exp_msect[..]));
 
-    // Foreign import symbol spelling (`__omega_foreign_import_<16-hex>`).
-    let w_fi: |tm|::WriteNameResult = |nm|::write_foreign_import_symbol_name(258u64, @mutable buf[..]);
-    let exp_fi: [u8; 39] = "__omega_foreign_import_0000000000000102";
-    require_true(w_fi.ok && w_fi.len == 39u64 && |tm|::bytes_eq(@buf[0u64..39u64], @exp_fi[..]));
+    // The symbol retains all 32 digest bytes.
+    let foreign_digest: [u8; 32] = "0123456789abcdef0123456789abcdef";
+    let w_fi: |tm|::WriteNameResult = |nm|::write_foreign_import_symbol_name(foreign_digest, @mutable buf[..]);
+    let exp_fi: [u8; 87] = "__omega_foreign_import_3031323334353637383961626364656630313233343536373839616263646566";
+    require_true(w_fi.ok && w_fi.len == 87u64 && |tm|::bytes_eq(@buf[0u64..87u64], @exp_fi[..]));
+    let too_short: |tm|::WriteNameResult = |nm|::write_foreign_import_symbol_name(foreign_digest, @mutable buf[0u64..86u64]);
+    require_true(!too_short.ok && too_short.len == 0u64);
 
     // Component import symbol spelling (`__omega_component_import_<64-hex>`).
     let digest: [u8; 32] = "00000000000000000000000000000000";

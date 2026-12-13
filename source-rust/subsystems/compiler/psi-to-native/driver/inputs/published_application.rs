@@ -260,9 +260,12 @@ pub fn review_source_providers(
     })?;
     let artifact = selected.published_authorization().shared_artifact();
     let interfaces = &artifact.semantic_module().interfaces;
-    // An explicit export promises a loadable record even when no consumer
-    // selected this package. Only the older candidate-only publication is optional.
-    let description = if !interfaces.provider_exports.is_empty() {
+    let needs_description = !interfaces.provider_exports.is_empty()
+        || interfaces
+            .provider_candidates
+            .iter()
+            .any(|candidate| candidate.source_candidate_package_identity == Some(package));
+    let description = if needs_description {
         Some(
             native_artifact::describe_portable_component(artifact, selected.plans()).map_err(
                 |error| {
@@ -272,12 +275,6 @@ pub fn review_source_providers(
                 },
             )?,
         )
-    } else if interfaces
-        .provider_candidates
-        .iter()
-        .any(|candidate| candidate.source_candidate_package_identity == Some(package))
-    {
-        native_artifact::describe_portable_component(artifact, selected.plans()).ok()
     } else {
         None
     };

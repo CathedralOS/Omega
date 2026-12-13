@@ -122,8 +122,8 @@ pub(crate) fn install_import_thunks(
                     || matches!(subsystem, 10..=12)
                 {
                     return Err(Diagnostic::error(format!(
-                        "normalized foreign locator 0x{:016x} is not applicable to this PE image target",
-                        locator.non_authoritative_compatibility_fingerprint(),
+                        "normalized foreign locator 0x{:x} is not applicable to this PE image target",
+                        locator.identity_digest(),
                     )).with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
                 }
                 match locator.locator() {
@@ -135,20 +135,21 @@ pub(crate) fn install_import_thunks(
                     }
                     ForeignLocatorCandidate::ElfVersioned { .. } => {
                         return Err(Diagnostic::error(format!(
-                            "versioned ELF foreign locator 0x{:016x} cannot be emitted in a PE import table",
-                            locator.non_authoritative_compatibility_fingerprint(),
+                            "versioned ELF foreign locator 0x{:x} cannot be emitted in a PE import table",
+                            locator.identity_digest(),
                         )).with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
                     }
                     ForeignLocatorCandidate::MachODylibSymbol { .. } => {
                         return Err(Diagnostic::error(format!(
-                            "Mach-O foreign locator 0x{:016x} cannot be emitted in a PE import table",
-                            locator.non_authoritative_compatibility_fingerprint(),
-                        )).with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+                            "Mach-O foreign locator 0x{:x} cannot be emitted in a PE import table",
+                            locator.identity_digest(),
+                        ))
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
                     }
                     ForeignLocatorCandidate::WasmImport { .. } => {
                         return Err(Diagnostic::error(format!(
-                            "WebAssembly foreign locator 0x{:016x} cannot be emitted in a PE import table",
-                            locator.non_authoritative_compatibility_fingerprint(),
+                            "WebAssembly foreign locator 0x{:x} cannot be emitted in a PE import table",
+                            locator.identity_digest(),
                         )).with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
                     }
                 }

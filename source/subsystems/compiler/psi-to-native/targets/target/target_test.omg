@@ -277,8 +277,7 @@ machine test_target_profile_and_app_id(
                 require_true(|tp|::hosted_intrinsic_bundle_from_native_target(|tp|::profile_native_target(bundle_profile, |tp|::target_linux_x64())) == bundle);
                 check_all_bundles(bundle_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -297,8 +296,7 @@ machine test_target_profile_and_app_id(
                 require_true(|tp|::call_entry_stack_residue_bytes(target).some);
                 check_hosted_targets(targets, target_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -318,8 +316,7 @@ machine test_target_profile_and_app_id(
                 require_true(|tp|::profile_from_build_case_name(|tp|::profile_build_case_name(p)) == p);
                 check_all_profiles(profile_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -604,7 +601,7 @@ machine test_elf_loader(
 {
     let raw_path: [u8; 6] = [47u8, 108u8, 105u8, 98u8, 255u8, 120u8];
     let plan_raw: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan(@raw_path[..], |tp|::PROFILE_LINUX_X64);
-    require_true(plan_raw.error == |el|::ELF_LOADER_OK && plan_raw.path_len == 6u64 && plan_raw.non_authoritative_compatibility_fingerprint != 0u64);
+    require_true(plan_raw.error == |el|::ELF_LOADER_OK && plan_raw.path_len == 6u64 && plan_raw.target == |tp|::PROFILE_LINUX_X64);
 
     require_true(|el|::normalize_elf_interpreter_plan("/loader", |tp|::PROFILE_MACOS_ARM64).error == |el|::ELF_LOADER_ERR_UNSUPPORTED_TARGET);
     require_true(|el|::normalize_elf_interpreter_plan("/loader", |tp|::PROFILE_WINDOWS_X64).error == |el|::ELF_LOADER_ERR_UNSUPPORTED_TARGET);
@@ -620,10 +617,10 @@ machine test_elf_loader(
     let p_abc_x64: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan("/abc", |tp|::PROFILE_LINUX_X64);
     let p_ac_x64: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan("/ac", |tp|::PROFILE_LINUX_X64);
     let p_ab_arm: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan("/ab", |tp|::PROFILE_LINUX_ARM64);
-    require_true(p_ab_x64.non_authoritative_compatibility_fingerprint != p_a_x64.non_authoritative_compatibility_fingerprint);
-    require_true(p_ab_x64.non_authoritative_compatibility_fingerprint != p_abc_x64.non_authoritative_compatibility_fingerprint);
-    require_true(p_ab_x64.non_authoritative_compatibility_fingerprint != p_ac_x64.non_authoritative_compatibility_fingerprint);
-    require_true(p_ab_x64.non_authoritative_compatibility_fingerprint != p_ab_arm.non_authoritative_compatibility_fingerprint);
+    require_true(p_ab_x64.error == |el|::ELF_LOADER_OK && p_ab_x64.path_len == 3u64 && p_a_x64.path_len == 2u64);
+    require_true(p_abc_x64.error == |el|::ELF_LOADER_OK && p_abc_x64.path_len == 4u64);
+    require_true(p_ac_x64.error == |el|::ELF_LOADER_OK && p_ac_x64.path_len == 3u64);
+    require_true(p_ab_arm.error == |el|::ELF_LOADER_OK && p_ab_arm.target == |tp|::PROFILE_LINUX_ARM64);
 
     let def_x64: |el|::NormalizedElfInterpreterPlan = |el|::declared_elf_interpreter_default(|tp|::PROFILE_LINUX_X64);
     let def_arm: |el|::NormalizedElfInterpreterPlan = |el|::declared_elf_interpreter_default(|tp|::PROFILE_LINUX_ARM64);
@@ -645,7 +642,6 @@ machine test_target_semantics(
     require_true(app.ok);
     require_true(app.projection_semantics_version == 1u32);
     require_true(app.selected_profile == |tp|::PROFILE_UEFI_X64);
-    require_true(app.non_authoritative_compatibility_report_identity != 0u64);
     let zero: [u8; 32] = |af|::digest32_zero();
     require_true(!|af|::digest32_eq(@app.compatibility_commitment, @zero));
     require_true(|ts|::application_matches_exact_uefi_x64(@mutable bufs.enc, @app));
@@ -667,7 +663,7 @@ machine test_target_semantics(
     require_true(g.guaranteed_available_bytes == 131072u64);
     require_true(g.required_alignment == 16u64);
     require_true(g.admission_reserve_bytes == 4096u64);
-    require_true(g.non_authoritative_compatibility_report_identity != g.application.non_authoritative_compatibility_report_identity);
+    require_true(!|af|::digest32_eq(@g.compatibility_commitment, @g.application.compatibility_commitment));
     require_true(!|af|::digest32_eq(@g.compatibility_commitment, @zero));
 
     let avail: u64 = 131072u64 - 4096u64;
@@ -698,8 +694,7 @@ machine test_target_semantics(
                 verify_closed(closed, expected);
                 check_address_models(enc, profile_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -716,8 +711,7 @@ machine test_target_semantics(
                 require_true(closed.semantics_version == 1u32);
                 require_true(!|af|::digest32_eq(@closed.commitment, @zero));
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -728,10 +722,45 @@ machine test_foreign_locator(
     satisfies TargetTests::run
     crashes? Trap
 {
-    // Exact Rust golden FNV-1a vector: PeByName("kernel32.dll", "WriteFile") on WindowsX64.
+    // Windows PE by-name imports bind their physical coordinates.
     let pe: |fl|::NormalizedForeignLocator = |fl|::normalize_pe_by_name(@mutable bufs.enc, |tp|::PROFILE_WINDOWS_X64, "kernel32.dll", "WriteFile");
     require_true(pe.error == |fl|::FOREIGN_LOC_OK);
-    require_true(pe.non_authoritative_compatibility_fingerprint == 0xd6c345dcfd2cfba0u64);
+    let zero_digest: [u8; 32] = |af|::digest32_zero();
+    let expected_pe: [u8; 32] = [
+        49u8,
+        57u8,
+        42u8,
+        95u8,
+        78u8,
+        151u8,
+        27u8,
+        85u8,
+        219u8,
+        61u8,
+        255u8,
+        84u8,
+        28u8,
+        237u8,
+        217u8,
+        99u8,
+        179u8,
+        15u8,
+        77u8,
+        153u8,
+        26u8,
+        67u8,
+        29u8,
+        248u8,
+        105u8,
+        214u8,
+        172u8,
+        207u8,
+        95u8,
+        75u8,
+        83u8,
+        0u8
+    ];
+    require_true(|af|::digest32_eq(@pe.identity_digest, @expected_pe));
 
     // UEFI is COFF but does NOT import through PE.
     let pe_uefi: |fl|::NormalizedForeignLocator = |fl|::normalize_pe_by_name(@mutable bufs.enc, |tp|::PROFILE_UEFI_X64, "kernel32.dll", "WriteFile");
@@ -745,7 +774,7 @@ machine test_foreign_locator(
 
     // ELF versioned works on Linux x64/arm64 and rejects empty/NUL coordinates.
     let elf_ok: |fl|::NormalizedForeignLocator = |fl|::normalize_elf_versioned(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, "libc.so.6", "memcpy", "GLIBC_2.14");
-    require_true(elf_ok.error == |fl|::FOREIGN_LOC_OK && elf_ok.non_authoritative_compatibility_fingerprint != 0u64);
+    require_true(elf_ok.error == |fl|::FOREIGN_LOC_OK && !|af|::digest32_eq(@elf_ok.identity_digest, @zero_digest));
     let elf_empty: |fl|::NormalizedForeignLocator = |fl|::normalize_elf_versioned(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, "libc.so.6", "", "GLIBC_2.14");
     require_true(elf_empty.error == |fl|::FOREIGN_LOC_ERR_EMPTY_COORDINATE && elf_empty.coordinate == |fl|::COORD_SYMBOL);
 
@@ -832,7 +861,6 @@ machine test_component_locator(
     require_true(loc_x64.error == |cl|::COMP_LOC_OK && loc_arm.error == |cl|::COMP_LOC_OK);
     require_true(loc_uefi.error == |cl|::COMP_LOC_ERR_UNSUPPORTED_TARGET);
     require_true(!|af|::digest32_eq(@loc_x64.identity_digest, @loc_arm.identity_digest));
-    require_true(|cl|::component_locator_compatibility_fingerprint(@loc_x64) != 0u64);
 
     // Zero commitment rejects.
     let zero_loc: |cl|::NormalizedComponentLocator = |cl|::component_locator_new(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, |af|::digest32_zero(), slot);
@@ -911,8 +939,7 @@ machine test_float_realization(
                 require_true(r.kind != |fr|::FLOAT_REAL_NONE);
                 check_all_ops(profile, operation_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1020,8 +1047,7 @@ machine test_simd_features(
                 require_true(|af|::aarch64_set_contains(|af|::aarch64_set_with_implied(req.aarch64), |af|::AARCH64_FEAT_NEON));
                 check_all_primitives(primitive_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1346,8 +1372,7 @@ machine test_cpu_feature_policies(
                 require_true(supports_self.some && supports_self.value);
                 check_all_x86_features(feature_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1374,8 +1399,7 @@ machine test_cpu_feature_policies(
                 require_true(supports_self.some && supports_self.value);
                 check_all_aarch64_features(feature_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

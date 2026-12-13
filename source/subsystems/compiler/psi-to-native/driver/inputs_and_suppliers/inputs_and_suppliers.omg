@@ -31,8 +31,7 @@ public const SUPPLIER_VERIFY_ERR_OWNER_MISMATCH: u64 = 2u64;
 public const SUPPLIER_VERIFY_ERR_MISSING_NODE: u64 = 3u64;
 
 public const DESCRIPTION_MODE_NONE: u64 = 0u64;
-public const DESCRIPTION_MODE_OPTIONAL_CANDIDATE: u64 = 1u64;
-public const DESCRIPTION_MODE_REQUIRED_EXPORT: u64 = 2u64;
+public const DESCRIPTION_MODE_REQUIRED: u64 = 2u64;
 
 public const EXPORT_MATCH_UNIQUE_DATA: u64 = 0u64;
 public const EXPORT_MATCH_UNIQUE_MACHINE: u64 = 1u64;
@@ -169,8 +168,7 @@ public machine validate_installation_assumptions(
                         keys[bounded] = candidate;
                         $count_ref = bounded + 1u64;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 };
                 true
             }
@@ -323,8 +321,7 @@ public machine verify_supplier_dag_closure(
                 stack_buf[current] = frame;
                 $count_ref = current + 1u64;
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 
@@ -339,8 +336,7 @@ public machine verify_supplier_dag_closure(
         terminates by root_ids.length - root_index
     {
         match root_index < root_ids.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 push_frame(SupplierVisitFrame { is_finish: false, package_id: root_ids[root_index] }, stack_buf, count_ref);
                 push_root_frames(root_ids, root_index + 1u64, stack_buf, count_ref)
@@ -361,8 +357,7 @@ public machine verify_supplier_dag_closure(
         terminates by dep_count - dep_index
     {
         match dep_index < dep_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 push_frame(SupplierVisitFrame { is_finish: false, package_id: dep_ids[dep_index] }, stack_buf, count_ref);
                 push_dependency_frames(dep_ids, dep_count, dep_index + 1u64, stack_buf, count_ref)
@@ -394,8 +389,7 @@ public machine verify_supplier_dag_closure(
             terminates by limit - cursor
         {
             match cursor + 1u64 < limit {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     buf[cursor] = buf[cursor + 1u64];
                     shift_down(buf, limit, cursor + 1u64)
@@ -416,8 +410,7 @@ public machine verify_supplier_dag_closure(
             terminates by limit - cursor
         {
             match cursor < limit {
-                false -> {
-                },
+                false -> {},
                 true ->
                     match buf[cursor] == id {
                         true -> {
@@ -443,8 +436,7 @@ public machine verify_supplier_dag_closure(
         terminates by remaining_steps
     {
         match remaining_steps == 0u64 || $stack_count_ref == 0u64 {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let top_index: u64 = match $stack_count_ref <= MAX_VISIT_STACK {
                     true -> $stack_count_ref - 1u64,
@@ -464,8 +456,7 @@ public machine verify_supplier_dag_closure(
                                 result.verified_packages[verified_bounded] = frame.package_id;
                                 result.verified_count = verified_bounded + 1u64;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         remove_from_open(open_buf, open_count_ref, frame.package_id);
                         step_dfs(nodes, stack_buf, stack_count_ref, open_buf, open_count_ref, result, remaining_steps - 1u64)
@@ -511,8 +502,7 @@ public machine verify_supplier_dag_closure(
                                                                 open_buf[open_bounded] = frame.package_id;
                                                                 $open_count_ref = open_bounded + 1u64;
                                                             },
-                                                            false -> {
-                                                            }
+                                                            false -> {}
                                                         };
                                                         push_frame(
                                                             SupplierVisitFrame { is_finish: true, package_id: frame.package_id },
@@ -554,13 +544,9 @@ public machine decide_portable_description_mode(
 ) -> u64
     reaches none
 {
-    match provider_export_count > 0u64 {
-        true -> DESCRIPTION_MODE_REQUIRED_EXPORT,
-        false ->
-            match has_package_candidate {
-                true -> DESCRIPTION_MODE_OPTIONAL_CANDIDATE,
-                false -> DESCRIPTION_MODE_NONE
-            }
+    match provider_export_count > 0u64 || has_package_candidate {
+        true -> DESCRIPTION_MODE_REQUIRED,
+        false -> DESCRIPTION_MODE_NONE
     }
 }
 

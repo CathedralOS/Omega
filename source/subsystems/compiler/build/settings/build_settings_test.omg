@@ -108,9 +108,11 @@ machine test_normalized_settings_and_x86_claim(
     let x64_explicit: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_explicit(choices, |tp|::PROFILE_LINUX_X64);
     let arm_explicit: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_explicit(choices, |tp|::PROFILE_LINUX_ARM64);
     let arm_effective: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_effective(choices, |tp|::PROFILE_LINUX_ARM64);
-    assert_true(x64_explicit.some && x64_explicit.plan.path_len == 20u64 && x64_explicit.plan.non_authoritative_compatibility_fingerprint == custom_plan.non_authoritative_compatibility_fingerprint);
+    assert_true(x64_explicit.some && x64_explicit.plan.path_len == 20u64 && x64_explicit.plan.error == |el|::ELF_LOADER_OK && x64_explicit.plan.target == custom_plan.target
+        && x64_explicit.plan.path_len == custom_plan.path_len);
     assert_true(!arm_explicit.some);
-    assert_true(arm_effective.some && arm_effective.plan.non_authoritative_compatibility_fingerprint == arm_default.plan.non_authoritative_compatibility_fingerprint);
+    assert_true(arm_effective.some && arm_effective.plan.error == |el|::ELF_LOADER_OK && arm_effective.plan.target == arm_default.plan.target
+        && arm_effective.plan.path_len == arm_default.plan.path_len);
 
     // Non-ELF target has no effective ELF interpreter.
     let mac_effective: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_effective(choices, |tp|::PROFILE_MACOS_ARM64);

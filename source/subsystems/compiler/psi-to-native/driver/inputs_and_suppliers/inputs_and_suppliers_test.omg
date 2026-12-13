@@ -12,8 +12,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -134,8 +133,9 @@ public machine test_scalars_description_mode_and_shared_library_anchors()
     require_true(|inputs_mod|::should_complete_scalars(1u64, 0u64));
     require_true(|inputs_mod|::should_complete_scalars(0u64, 1u64));
 
-    require_true(|inputs_mod|::decide_portable_description_mode(1u64, false) == |inputs_mod|::DESCRIPTION_MODE_REQUIRED_EXPORT);
-    require_true(|inputs_mod|::decide_portable_description_mode(0u64, true) == |inputs_mod|::DESCRIPTION_MODE_OPTIONAL_CANDIDATE);
+    require_true(|inputs_mod|::decide_portable_description_mode(1u64, false) == |inputs_mod|::DESCRIPTION_MODE_REQUIRED);
+    require_true(|inputs_mod|::decide_portable_description_mode(1u64, true) == |inputs_mod|::DESCRIPTION_MODE_REQUIRED);
+    require_true(|inputs_mod|::decide_portable_description_mode(0u64, true) == |inputs_mod|::DESCRIPTION_MODE_REQUIRED);
     require_true(|inputs_mod|::decide_portable_description_mode(0u64, false) == |inputs_mod|::DESCRIPTION_MODE_NONE);
 
     require_true(|inputs_mod|::classify_shared_library_export_match(1u64, 0u64) == |inputs_mod|::EXPORT_MATCH_UNIQUE_DATA);

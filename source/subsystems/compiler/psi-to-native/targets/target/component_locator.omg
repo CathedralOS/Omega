@@ -90,21 +90,6 @@ public machine component_locator_for_image(
     component_locator_new(enc, target, image_digest, slot)
 }
 
-public machine component_locator_compatibility_fingerprint(
-    loc: @NormalizedComponentLocator
-) -> u64 {
-    |cb|::u64_from_le_bytes(
-        loc.identity_digest[0u64],
-        loc.identity_digest[1u64],
-        loc.identity_digest[2u64],
-        loc.identity_digest[3u64],
-        loc.identity_digest[4u64],
-        loc.identity_digest[5u64],
-        loc.identity_digest[6u64],
-        loc.identity_digest[7u64]
-    )
-}
-
 public machine component_locator_image_suffix(
     target: u8
 ) -> @[u8] {

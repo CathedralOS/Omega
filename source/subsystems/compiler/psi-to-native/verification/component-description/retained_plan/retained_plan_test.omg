@@ -254,6 +254,69 @@ public machine test_refusals_for_tampering_and_schema_violations()
     rows[1].binding_tag = |rp|::BINDING_RETIRED;
     let r3: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(valid_header(), @methods, 2, @ec, 0, @rc, 0, @ms, 0, @iv, 0, @pr, 0, @ca, 0, @rows, 2);
     require_true(r3.status == |rp|::ERR_RETIRED_BINDING_TAG);
+    rows[1].binding_tag = |rp|::BINDING_INDEXED;
+    let retired_indexed: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(
+        valid_header(),
+        @methods,
+        2,
+        @ec,
+        0,
+        @rc,
+        0,
+        @ms,
+        0,
+        @iv,
+        0,
+        @pr,
+        0,
+        @ca,
+        0,
+        @rows,
+        2
+    );
+    require_true(retired_indexed.status == |rp|::ERR_RETIRED_BINDING_TAG);
+    rows[1].binding_tag = |rp|::BINDING_IMPORT_A;
+    let retired_import_a: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(
+        valid_header(),
+        @methods,
+        2,
+        @ec,
+        0,
+        @rc,
+        0,
+        @ms,
+        0,
+        @iv,
+        0,
+        @pr,
+        0,
+        @ca,
+        0,
+        @rows,
+        2
+    );
+    require_true(retired_import_a.status == |rp|::ERR_RETIRED_BINDING_TAG);
+    rows[1].binding_tag = |rp|::BINDING_IMPORT_B;
+    let retired_import_b: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(
+        valid_header(),
+        @methods,
+        2,
+        @ec,
+        0,
+        @rc,
+        0,
+        @ms,
+        0,
+        @iv,
+        0,
+        @pr,
+        0,
+        @ca,
+        0,
+        @rows,
+        2
+    );
+    require_true(retired_import_b.status == |rp|::ERR_RETIRED_BINDING_TAG);
 
     // 4. Closed provider row without calling signature refused.
     rows[1].binding_tag = |rp|::BINDING_CHECKED_ADAPTER;
