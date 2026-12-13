@@ -1382,6 +1382,7 @@ public machine scan_data(
     {
         let k: u16 = |icor|::tok_kind(ts, cur);
         transition {
+            depth >= |icor|::MAX_SYNTAX_DEPTH -> |icor|::fail_depth(ts, cur, prog),
             k == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cur)),
             depth == 0 && cur > ty_start && cur < |lex|::TOK_LAST && field_end(src, ts, cur, k) ->
                 field_push(src, ts, f_idx, ty_start, cur, mfl, has_sid, sid_val, name_idx, flags, first_m, m_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),

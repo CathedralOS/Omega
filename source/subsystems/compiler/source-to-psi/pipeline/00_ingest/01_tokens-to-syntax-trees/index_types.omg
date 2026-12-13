@@ -40,10 +40,11 @@ public machine scan_one_paren_field(
     {
         let k: u16 = |icor|::tok_kind(ts, cur);
         transition {
+            depth >= |icor|::MAX_SYNTAX_DEPTH -> |icor|::fail_depth(ts, cur, prog),
             k == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cur)),
             depth == 0 && (k == |lex|::TOK_COMMA || k == |lex|::TOK_RPAREN) && cur > ty_start && cur < |lex|::TOK_LAST ->
                 push_f(ts, f_idx, ty_start, cur, k == |lex|::TOK_COMMA, mfl, prog),
-            (k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LT || k == |lex|::TOK_LPAREN) && depth < 16 && cur < |lex|::TOK_LAST ->
+            (k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LT || k == |lex|::TOK_LPAREN) && depth < |icor|::MAX_SYNTAX_DEPTH && cur < |lex|::TOK_LAST ->
                 scan_ty(ts, f_idx, ty_start, cur + 1, depth + 1, mfl, prog),
             (k == |lex|::TOK_RBRACKET || k == |lex|::TOK_GT || k == |lex|::TOK_RPAREN) && depth > 0 && cur < |lex|::TOK_LAST ->
                 scan_ty(ts, f_idx, ty_start, cur + 1, depth - 1, mfl, prog),
@@ -1939,6 +1940,7 @@ public machine scan_one_param(
         // Comparisons and shifts inside a parenthesized expression do not close generic arguments.
         let kind: u16 = |icor|::tok_kind(ts, cursor);
         transition {
+            depth >= |icor|::MAX_SYNTAX_DEPTH || parentheses >= |icor|::MAX_SYNTAX_DEPTH - depth -> |icor|::fail_depth(ts, cursor, prog),
             kind == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cursor)),
             depth == 0 && parentheses == 0 && kind == |lex|::TOK_COLON && cursor > type_start && |icor|::is_name_tok(|icor|::tok_kind(ts, cursor - 1)) ->
                 |icor|::fail_zero(prog, |icor|::tok_start(ts, cursor - 1)),
@@ -2030,11 +2032,13 @@ public machine find_ret_end(
                 let is_stop: bool = k == |lex|::TOK_LBRACE || ends_declaration || |icor|::is_header_clause_kw(k) || k == |lex|::TOK_EOF || (depth == 0
                     && |icor|::is_ctx_clause_ident(src, ts, cur) != 0);
                 transition {
+                    depth >= |icor|::MAX_SYNTAX_DEPTH -> |icor|::fail_depth(ts, cur, prog),
                     k == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cur)),
                     depth == 0 && is_stop -> cur,
-                    k == |lex|::TOK_LBRACKET && depth < 16 && bracket_depth < 16 -> walk(src, ts, cur + 1, depth + 1, bracket_depth + 1, prog),
+                    k == |lex|::TOK_LBRACKET && depth < |icor|::MAX_SYNTAX_DEPTH && bracket_depth < |icor|::MAX_SYNTAX_DEPTH ->
+                        walk(src, ts, cur + 1, depth + 1, bracket_depth + 1, prog),
                     k == |lex|::TOK_RBRACKET && depth > 0 && bracket_depth > 0 -> walk(src, ts, cur + 1, depth - 1, bracket_depth - 1, prog),
-                    (k == |lex|::TOK_LT || k == |lex|::TOK_LPAREN) && depth < 16 -> walk(src, ts, cur + 1, depth + 1, bracket_depth, prog),
+                    (k == |lex|::TOK_LT || k == |lex|::TOK_LPAREN) && depth < |icor|::MAX_SYNTAX_DEPTH -> walk(src, ts, cur + 1, depth + 1, bracket_depth, prog),
                     (k == |lex|::TOK_GT || k == |lex|::TOK_RPAREN) && depth > 0 -> walk(src, ts, cur + 1, depth - 1, bracket_depth, prog),
                     k == |lex|::TOK_SHR && depth >= 2 -> walk(src, ts, cur + 1, depth - 2, bracket_depth, prog),
                     !is_stop -> walk(src, ts, cur + 1, depth, bracket_depth, prog),
