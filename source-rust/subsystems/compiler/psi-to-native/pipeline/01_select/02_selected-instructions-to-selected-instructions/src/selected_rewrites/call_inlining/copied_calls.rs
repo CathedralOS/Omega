@@ -1,6 +1,8 @@
 //! Verify the call occurrences in the newly appended blocks before CFG cleanup.
 //! Identify each copy by block and call order, independently of the inliner's
 //! instruction map and the order in which contracts happen to be stored.
+mod parameters;
+
 use selected_instructions::{
     SelectedCallContract, SelectedFunction, SelectedInstruction, SelectedInstructionKind,
     SelectedSuccessorRole, SelectedTerminator, VirtualRegisterId, terminator_instruction,
@@ -15,6 +17,9 @@ use super::CallSitePosition;
 pub(super) struct Source {
     outer: SelectedCallContract,
     instruction: SelectedInstruction,
+    block: usize,
+    position: usize,
+    inputs: Vec<selected_instructions::VirtualRegister>,
     source_block: semantic_vocabulary::BlockId,
     result: Option<selected_instructions::VirtualRegister>,
     first_block: usize,
@@ -46,6 +51,27 @@ impl Source {
         Ok(Self {
             outer: contract(caller, instruction)?.clone(),
             instruction: instruction.clone(),
+            block,
+            position: match site {
+                CallSitePosition::Body(position) => position,
+                CallSitePosition::TailCall => source.instructions.len(),
+            },
+            inputs: instruction
+                .operands
+                .iter()
+                .filter(|operand| operand.access == RegisterOperandAccess::Use)
+                .map(|operand| {
+                    caller
+                        .virtual_registers
+                        .get(operand.virtual_register.0 as usize)
+                        .filter(|register| {
+                            register.id == operand.virtual_register
+                                && register.class == operand.class
+                        })
+                        .cloned()
+                        .ok_or("missing argument register")
+                })
+                .collect::<Result<_, _>>()?,
             source_block: source.source_block(),
             result: instruction
                 .operands
@@ -219,7 +245,7 @@ impl Source {
         if seen.len() != callee.calls.len() {
             return Err("unaccounted callee contract");
         }
-        Ok(())
+        self.check_parameters(caller, callee, enclosing, environment)
     }
 }
 

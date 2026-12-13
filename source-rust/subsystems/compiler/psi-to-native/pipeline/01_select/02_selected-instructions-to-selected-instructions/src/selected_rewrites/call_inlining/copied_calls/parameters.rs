@@ -1,0 +1,253 @@
+//! Audit the prefix left by a consumed call. The selected use at a fixed ABI
+//! view, not the inliner's argument plan, identifies the source register.
+use super::Source;
+use register_environment::ValidatedTargetRegisterEnvironment;
+use register_model::{RegisterConstraintKey, RegisterOperandAccess};
+use selected_instructions::{
+    SelectedFunction, SelectedInstruction, SelectedInstructionKind as Kind, SelectedTerminator,
+    VirtualRegisterId, VirtualRegisterOrigin as Origin,
+};
+use semantic_vocabulary::{IeeeFloatFormat, OperationId, ScalarType};
+
+impl Source {
+    pub(super) fn check_parameters(
+        &self,
+        caller: &SelectedFunction,
+        callee: &SelectedFunction,
+        operation: OperationId,
+        environment: &ValidatedTargetRegisterEnvironment,
+    ) -> Result<(), &'static str> {
+        let prefix = &caller.blocks[self.block];
+        let Some(transfers) = prefix.instructions.get(self.position..) else {
+            return Err("missing argument prefix");
+        };
+        let entry = callee
+            .block_index(callee.entry_block)
+            .ok_or("missing entry")?;
+        let destination = caller
+            .blocks
+            .get(self.first_block + entry)
+            .ok_or("missing cloned entry")?;
+        if !matches!(&prefix.terminator, SelectedTerminator::Jump { successor, .. }
+            if successor.block == destination.id && successor.source_target == self.source_block
+                && successor.role == selected_instructions::SelectedSuccessorRole::OperationContinuation { operation }
+                && successor.psi_edge.is_none() && successor.bindings.is_empty()
+                && successor.structural_bindings.is_empty() && successor.structural_case.is_none()
+                && successor.work.is_empty())
+        {
+            return Err("wrong parameter continuation");
+        }
+        for input in &self.inputs {
+            if caller.virtual_registers.get(input.id.0 as usize) != Some(input) {
+                return Err("changed argument register");
+            }
+        }
+        let keys = environment.selected_keys();
+        let mut copies = transfers.iter();
+        let mut scratch = self.first_register + callee.virtual_registers.len();
+        let mut first = true;
+        for (index, formal) in callee.virtual_registers.iter().enumerate() {
+            let Some(view) = formal.entry_fixed_view else {
+                if matches!(
+                    formal.origin,
+                    Origin::EntryParameter { .. } | Origin::StructuralParameter { .. }
+                ) {
+                    return Err("missing formal view");
+                }
+                continue;
+            };
+            if callee.virtual_registers[..index]
+                .iter()
+                .any(|previous| previous.entry_fixed_view == Some(view))
+            {
+                return Err("repeated formal view");
+            }
+            let mut uses = self.instruction.operands.iter().filter(|operand| {
+                operand.access == RegisterOperandAccess::Use && operand.fixed_view == Some(view)
+            });
+            let actual = uses.next().ok_or("missing argument view")?;
+            if actual.class != formal.class || uses.next().is_some() {
+                return Err("ambiguous argument view");
+            }
+            let mut source = actual.virtual_register;
+            let mut transfer = copies.next().ok_or("missing parameter copy")?;
+            let expected = if first {
+                self.instruction.provenance.obligations.as_slice()
+            } else {
+                &[]
+            };
+            first = false;
+            if transfer.provenance.obligations != expected {
+                return Err("changed parameter obligations");
+            }
+            let (kind, key) = if let ScalarType::IeeeFloat(format) = formal.scalar_type
+                && environment
+                    .constraint(keys.copy_i64)
+                    .is_some_and(|row| row.operands[0].class != formal.class)
+            {
+                let (to_bits, to_key, from_bits, from_key) = match format {
+                    IeeeFloatFormat::Binary32 => (
+                        Kind::Float32ToBits,
+                        keys.float32_to_bits,
+                        Kind::BitsToFloat32,
+                        keys.bits_to_float32,
+                    ),
+                    IeeeFloatFormat::Binary64 => (
+                        Kind::Float64ToBits,
+                        keys.float64_to_bits,
+                        Kind::BitsToFloat64,
+                        keys.bits_to_float64,
+                    ),
+                };
+                let temporary = VirtualRegisterId(scratch as u32);
+                check_step(
+                    transfer,
+                    source,
+                    temporary,
+                    to_bits,
+                    to_key,
+                    operation,
+                    environment,
+                )?;
+                let register = caller
+                    .virtual_registers
+                    .get(scratch)
+                    .ok_or("missing bit transfer")?;
+                if register.id != temporary
+                    || register.class != transfer.operands[1].class
+                    || register.entry_fixed_view.is_some()
+                    || register.definition_site.is_some()
+                    || register.origin
+                        != (Origin::InstructionScratch {
+                            instruction: transfer.id,
+                            operand: 1,
+                        })
+                    || register.scalar_type
+                        != ScalarType::Integer(
+                            semantic_vocabulary::IntegerType::new(
+                                semantic_vocabulary::IntegerSign::Unsigned,
+                                64,
+                            )
+                            .unwrap(),
+                        )
+                {
+                    return Err("changed bit transfer");
+                }
+                source = temporary;
+                scratch += 1;
+                transfer = copies.next().ok_or("missing parameter conversion")?;
+                if transfer.provenance.obligations != expected {
+                    return Err("changed conversion obligations");
+                }
+                (from_bits, from_key)
+            } else {
+                [
+                    (Kind::CopyI64, Some(keys.copy_i64)),
+                    (Kind::PackedCopy128Reg, keys.packed_copy_128_reg),
+                    (Kind::PackedCopy256Reg, keys.packed_copy_256_reg),
+                    (Kind::PackedCopy512Reg, keys.packed_copy_512_reg),
+                ]
+                .into_iter()
+                .find(|(_, key)| {
+                    key.and_then(|key| environment.constraint(key))
+                        .is_some_and(|row| {
+                            row.operands
+                                .first()
+                                .is_some_and(|operand| operand.class == formal.class)
+                        })
+                })
+                .ok_or("missing parameter transfer class")?
+            };
+            let position = self.first_register + index;
+            let target = VirtualRegisterId(position as u32);
+            check_step(transfer, source, target, kind, key, operation, environment)?;
+            let register = caller
+                .virtual_registers
+                .get(position)
+                .ok_or("missing receiver")?;
+            let instruction = transfer.id;
+            let origin = match formal.origin {
+                Origin::EntryParameter { source_value, .. } => Origin::InstructionResult {
+                    instruction,
+                    source_value,
+                },
+                Origin::StructuralParameter { place, .. } => Origin::AbiTransport {
+                    instruction,
+                    place,
+                    byte_offset: 0,
+                },
+                Origin::AbiTransport {
+                    place, byte_offset, ..
+                } => Origin::AbiTransport {
+                    instruction,
+                    place,
+                    byte_offset,
+                },
+                Origin::ActivationOwner
+                | Origin::InstructionScratch { .. }
+                | Origin::StructuralObservation { .. }
+                | Origin::ScalarAbiAddress { .. }
+                | Origin::SpillAddress { .. }
+                | Origin::BlockParameter { .. }
+                | Origin::InstructionResult { .. } => return Err("unknown parameter origin"),
+            };
+            if register.id != target
+                || register.origin != origin
+                || register.class != formal.class
+                || register.definition_site != formal.definition_site
+                || register.scalar_type != formal.scalar_type
+                || register.entry_fixed_view.is_some()
+            {
+                return Err("changed parameter receiver");
+            }
+        }
+        if copies.next().is_some() {
+            return Err("extra parameter transfer");
+        }
+        Ok(())
+    }
+}
+
+fn check_step(
+    transfer: &SelectedInstruction,
+    source: VirtualRegisterId,
+    target: VirtualRegisterId,
+    kind: Kind,
+    key: Option<RegisterConstraintKey>,
+    operation: OperationId,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Result<(), &'static str> {
+    let row = key
+        .and_then(|key| environment.constraint(key))
+        .ok_or("missing parameter constraint")?;
+    if transfer.kind != kind
+        || transfer.constraint != row.key
+        || transfer.provenance.operations.as_slice() != [operation]
+        || transfer.implicit_uses != row.implicit_uses
+        || transfer.implicit_defs != row.implicit_defs
+        || transfer.clobbers != row.clobbers
+        || transfer.operands.len() != 2
+        || row.operands.len() != 2
+        || transfer
+            .operands
+            .iter()
+            .zip(&row.operands)
+            .any(|(operand, expected)| {
+                operand.operand != expected.operand
+                    || operand.class != expected.class
+                    || operand.fixed_view != expected.fixed_view
+                    || operand.access != expected.access
+                    || operand.tied_to != expected.tied_to
+                    || operand.early_clobber != expected.early_clobber
+            })
+    {
+        return Err("changed parameter instruction");
+    }
+    if transfer.operands[0].virtual_register != source {
+        return Err("changed parameter source");
+    }
+    if transfer.operands[1].virtual_register != target {
+        return Err("changed parameter destination");
+    }
+    Ok(())
+}

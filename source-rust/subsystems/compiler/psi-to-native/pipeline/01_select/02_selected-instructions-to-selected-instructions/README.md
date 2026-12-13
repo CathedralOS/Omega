@@ -18,7 +18,13 @@ outer path, the callee occurrence and the inner path in that order.
 Instruction renumbering leaves these identities intact.
 
 Tests and builds with the `dag-bytes` feature and `OMEGA_DAG_CALLS` set
-check surviving call copies immediately after each splice, before CFG cleanup.
+check each splice before CFG cleanup, including calls into leaf functions.
+For register arguments, the audit finds the selected source by matching
+the original use to the formal’s fixed ABI view. It checks the fresh
+receiver and the copy instruction, including both conversions through a
+scratch register for floating-point transfers. It compares carried
+obligation IDs without counting copies as additional proof occurrences.
+Stack argument delivery remains outside this check.
 The check pairs calls by block and order, verifies the copied contracts and
 typed operands, and checks tail continuations and target register effects.
 It assumes the selected inputs and does not prove their Psi origins or

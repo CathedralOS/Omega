@@ -555,9 +555,7 @@ pub(super) fn try_inline_call_site(
     };
 
     #[cfg(any(test, feature = "dag-bytes"))]
-    let witness = if !callee.calls.is_empty()
-        && (cfg!(test) || std::env::var_os("OMEGA_DAG_CALLS").is_some())
-    {
+    let witness = if cfg!(test) || std::env::var_os("OMEGA_DAG_CALLS").is_some() {
         Some(
             copied_calls::Source::capture(caller, caller_block_idx, site)
                 .map_err(StructuralRewriteError::custody_because)?,

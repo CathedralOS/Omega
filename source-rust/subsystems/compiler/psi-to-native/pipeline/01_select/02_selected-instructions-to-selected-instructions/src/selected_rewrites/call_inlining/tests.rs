@@ -420,6 +420,80 @@ fn keeps_the_call_at_which_a_parked_parent_resumes() {
 }
 
 #[test]
+fn rejects_substitution_at_the_parameter_copy_even_when_no_child_call_survives() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let CallerAndCallee {
+        mut caller, callee, ..
+    } = caller_and_callee(&environment);
+    assert!(callee.calls.is_empty());
+    let mut other = caller.virtual_registers[0].clone();
+    other.id = VirtualRegisterId(2);
+    other.origin = VirtualRegisterOrigin::EntryParameter {
+        source_value: ValueId::new(3).unwrap(),
+        parameter_index: 1,
+    };
+    other.entry_fixed_view = None;
+    caller.virtual_registers.push(other);
+    caller.blocks[0].instructions[0].provenance = SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            operations: vec![OperationId::new(10).unwrap()],
+            obligations: vec![semantic_vocabulary::ObligationId::new(7).unwrap()],
+            ..Default::default()
+        },
+    );
+    let site = super::CallSitePosition::Body(0);
+    let witness = super::copied_calls::Source::capture(&caller, 0, site).unwrap();
+    let inline_env = super::baseline_simd::build_inline_env(&environment).unwrap();
+    assert!(
+        super::try_inline_call_site(&mut caller, &callee, 0, site, 1, &mut 0, &inline_env).unwrap()
+    );
+    let verify = |body: &SelectedFunction| witness.check(body, &callee, &environment);
+    assert_eq!(verify(&caller), Ok(()));
+    let mut changed = caller.clone();
+    let transfer = &mut changed.blocks[0].instructions[0];
+    assert_eq!(transfer.kind, SelectedInstructionKind::CopyI64);
+    assert_eq!(transfer.operands[0].virtual_register, VirtualRegisterId(0));
+    transfer.operands[0].virtual_register = VirtualRegisterId(2);
+    assert_eq!(verify(&changed), Err("changed parameter source"));
+    let mut changed = caller.clone();
+    changed.blocks[0].instructions[0].operands[1].virtual_register = VirtualRegisterId(2);
+    assert_eq!(verify(&changed), Err("changed parameter destination"));
+    let mut changed = caller.clone();
+    changed.blocks[0].instructions[0].provenance = SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            operations: vec![OperationId::new(10).unwrap()],
+            ..Default::default()
+        },
+    );
+    assert_eq!(verify(&changed), Err("changed parameter obligations"));
+    let mut changed = caller.clone();
+    changed.blocks[0].instructions[0].kind = SelectedInstructionKind::ZeroExtendU16;
+    assert_eq!(verify(&changed), Err("changed parameter instruction"));
+    let mut changed = caller.clone();
+    changed.blocks[0].instructions.clear();
+    assert_eq!(verify(&changed), Err("missing parameter copy"));
+    let mut changed = caller.clone();
+    changed.virtual_registers[3].origin = changed.virtual_registers[0].origin;
+    assert_eq!(verify(&changed), Err("changed parameter receiver"));
+    let mut changed = callee.clone();
+    changed.virtual_registers[0].entry_fixed_view = None;
+    assert_eq!(
+        witness.check(&caller, &changed, &environment),
+        Err("missing formal view")
+    );
+    let mut changed = callee.clone();
+    let mut duplicate = changed.virtual_registers[0].clone();
+    duplicate.id = VirtualRegisterId(changed.virtual_registers.len() as u32);
+    changed.virtual_registers.push(duplicate);
+    assert_eq!(
+        witness.check(&caller, &changed, &environment),
+        Err("repeated formal view")
+    );
+}
+
+#[test]
 fn inlines_acyclic_callee_and_contracts_single_predecessor_fallthrough_blocks() {
     let environment =
         register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
@@ -1683,6 +1757,28 @@ fn inlines_float32_and_float64_parameter_and_return_via_bit_transfers() {
             instruction.operands[0].class = float_class;
             instruction.operands[0].fixed_view = Some(ret_view);
         }
+
+        let mut expanded = caller.clone();
+        let site = super::CallSitePosition::Body(0);
+        let witness = super::copied_calls::Source::capture(&caller, 0, site).unwrap();
+        let inline_env = super::baseline_simd::build_inline_env(&environment).unwrap();
+        assert!(
+            super::try_inline_call_site(&mut expanded, &callee, 0, site, 1, &mut 0, &inline_env)
+                .unwrap()
+        );
+        assert_eq!(witness.check(&expanded, &callee, &environment), Ok(()));
+        let mut changed = expanded.clone();
+        changed.blocks[0].instructions[1].operands[0].virtual_register = VirtualRegisterId(0);
+        assert_eq!(
+            witness.check(&changed, &callee, &environment),
+            Err("changed parameter source")
+        );
+        let scratch = expanded.blocks[0].instructions[0].operands[1].virtual_register;
+        expanded.virtual_registers[scratch.0 as usize].entry_fixed_view = Some(arg_view);
+        assert_eq!(
+            witness.check(&expanded, &callee, &environment),
+            Err("changed bit transfer")
+        );
 
         let mut functions = vec![caller, callee];
         inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
