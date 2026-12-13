@@ -204,10 +204,50 @@ machine Main::check_qualified_indices(@mutable self) {
     }
 }
 
+machine Main::check_static_domains(@mutable self) {
+    let text: @[u8] = "machine f() { view::<|types|::Byte in |input|::FileBytes, u8>(move buffer, move); move result }";
+    self.parser.parse_view(text);
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> operands(text)
+        _ -> self.console.exit_process(35)
+    }
+    machine operands(source: @[u8]) {
+        assert self.parser.call_argument_count == 2;
+        assert self.parser.unary_expression_count == 2;
+        transition self.parser.unary_expressions[0].operator {
+            OmegaUnaryOperatorKind::Move -> types(source)
+            _ -> self.console.exit_process(39)
+        }
+    }
+    machine types(source: @[u8]) {
+        assert self.parser.static_machine_argument_count == 2;
+        transition self.parser.static_machine_arguments[0].kind {
+            OmegaStaticMachineArgumentKind::Application{root} -> check(source, self.parser.type_references[root])
+            _ -> self.console.exit_process(36)
+        }
+    }
+    machine check(source: @[u8], row: OmegaTypeReferenceSyntax) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Constrained -> names(source, self.parser.type_references[row.payload0], self.parser.type_domains[row.payload1].name)
+            _ -> self.console.exit_process(37)
+        }
+    }
+    machine names(source: @[u8], carrier: OmegaTypeReferenceSyntax, domain: OmegaRelativeSpan) {
+        assert self.parser.scan.span_equals(source, carrier.payload0, carrier.payload1, "|types|::Byte") == 1;
+        assert self.parser.scan.span_equals(source, domain.start, domain.end, "|input|::FileBytes") == 1;
+        self.parser.parse_view("machine f() { view::<u8 in , u8>(); }");
+        transition self.parser.status {
+            OmegaParserStatus::SyntaxFailure -> return
+            _ -> self.console.exit_process(38)
+        }
+    }
+}
+
 machine Main::main(@mutable self) {
     self.check_real_product_units();
     self.check_streaming_ceilings();
     self.check_arm_calls();
     self.check_qualified_indices();
+    self.check_static_domains();
     self.console.write_byte(80);
 }
