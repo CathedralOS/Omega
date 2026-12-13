@@ -1,3 +1,4 @@
+use memory_references_extra_test.omg as extra_test;
 use memory_references_test.omg as mrtest;
 
 machine build(
@@ -5,4 +6,5 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "interpreter_memory_references" };
     _ = builder.tests.group::<|mrtest|::InterpreterMemoryReferencesTests::run>();
+    _ = builder.tests.group::<|extra_test|::InterpreterMemoryReferencesExtraTests::run>();
 }

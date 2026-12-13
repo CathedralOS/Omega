@@ -1,0 +1,1071 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/references/placed/placed.rs.
+// Mirrors AccessReference / AccessStorage / AccessRamHome, RAM transfer
+// authorization, returned access interpretation retention, backing validation,
+// private entry RAM establishment/observation, resident & RAM reference capture,
+// presentation projection, and access boundary dispatch.
+
+use capture.omg;
+use origin_backings.omg;
+
+public const PLACED_MAX_SLOTS: u64 = 8u64;
+public const PLACED_MAX_RAM_FIELDS: u64 = 8u64;
+public const PLACED_MAX_PROJECTION: u64 = 4u64;
+public const PLACED_MAX_PRIVATE_ENTRIES: u64 = 4u64;
+public const PLACED_MAX_OBSERVATION_BYTES: u64 = 32u64;
+public const PLACED_U64_MAX: u64 = 18446744073709551615u64;
+
+public const ACCESS_STORAGE_RAM: u8 = 0u8;
+public const ACCESS_STORAGE_RESIDENT: u8 = 1u8;
+public const ACCESS_STORAGE_EXTERNAL: u8 = 2u8;
+
+public const RAM_HOME_FRAME: u8 = 0u8;
+public const RAM_HOME_PRIVATE_ENTRY: u8 = 1u8;
+
+public const ACCESSOR_READ: u8 = 0u8;
+public const ACCESSOR_TAKE: u8 = 1u8;
+public const ACCESSOR_WRITE: u8 = 2u8;
+public const ACCESSOR_SWAP: u8 = 3u8;
+
+public const OBSERVATION_STABLE: u8 = 0u8;
+public const OBSERVATION_VOLATILE: u8 = 1u8;
+public const OBSERVATION_OPAQUE: u8 = 2u8;
+
+public const POLARITY_SHARED: u8 = 0u8;
+public const POLARITY_EXCLUSIVE: u8 = 1u8;
+
+public const PLACED_ERR_OK: u8 = 0u8;
+public const PLACED_ERR_MALFORMED: u8 = 1u8;
+public const PLACED_ERR_ACCESS_REFERENCE: u8 = 2u8;
+public const PLACED_ERR_CONTENT_TRANSFORMATION_MISMATCH: u8 = 3u8;
+public const PLACED_ERR_UNSUPPORTED_VARIANT: u8 = 4u8;
+
+public const DISPATCH_NOT_ACCESS_BOUNDARY: u8 = 0u8;
+public const DISPATCH_RESIDENT_STRUCTURAL: u8 = 1u8;
+public const DISPATCH_RAM_STRUCTURAL: u8 = 2u8;
+public const DISPATCH_PLACED_SCALAR: u8 = 3u8;
+
+public data AccessReference [copy] {
+    carrier: u64;
+    byte_offset: u64;
+    source_byte_length: u64;
+    required_base_modulus: u64;
+    home_depth: u64;
+    home_machine_id: u64;
+    home_place_id: u64;
+    allocation_identity: u64;
+    recipe_id: u64;
+    owner_identity: u64;
+    binding_handle: u64;
+    presentation_type: u64;
+    presentation_identity: u64;
+    source_type: u64;
+    source_identity: u64;
+    projection_length: u64;
+    projection_0: u64;
+    projection_1: u64;
+    projection_2: u64;
+    projection_3: u64;
+    selected_field: u32;
+    storage_kind: u8;
+    ram_home_kind: u8;
+    access: u8;
+    has_selected_field: bool;
+    source_has_qualifications: bool;
+    source_has_projected_qualifications: bool;
+}
+
+public data AccessViewPlanSlot [copy] {
+    carrier: u64;
+    view_field: u64;
+    schema_field: u64;
+    accessor_type: u64;
+    boundary_id: u64;
+    field_byte_offset: u64;
+    region_byte_offset: u64;
+    region_byte_length: u64;
+    access_slot: u32;
+    expected_width_bits: u16;
+    accessor_kind: u8;
+    observation: u8;
+    has_field_region: bool;
+}
+
+public data AccessRamFieldRow [copy] {
+    source_field: u64;
+    byte_offset: u64;
+    logical_scalar: u64;
+    stored_scalar: u64;
+    structural_value_type: u64;
+    access_slot: u32;
+    transfer_width_bits: u16;
+    codec_is_structural: bool;
+}
+
+public data PrivateEntryRecord [copy] {
+    recipe_id: u64;
+    allocation_identity: u64;
+    input_position: u32;
+    contents_byte_length: u64;
+}
+
+public data PrivateEntryScalarField [copy] {
+    byte_offset: u64;
+    byte_width: u64;
+    raw_bits: u64;
+}
+
+public data PrivateEntryObservationResult [copy] {
+    ok: bool;
+    error_code: u8;
+    byte_length: u64;
+    bytes: [u8; 32];
+}
+
+public data ProjectPresentationResult [copy] {
+    ok: bool;
+    error_code: u8;
+    updated: AccessReference;
+}
+
+public data AccessBoundaryDispatchResult [copy] {
+    ok: bool;
+    error_code: u8;
+    route: u8;
+    matched_slot_index: u64;
+    matched_ram_field_index: u64;
+    accessor_kind: u8;
+    structural_value_type: u64;
+}
+
+public machine empty_access_reference(
+) -> AccessReference {
+    AccessReference {
+        carrier: 0u64,
+        byte_offset: 0u64,
+        source_byte_length: 0u64,
+        required_base_modulus: 1u64,
+        home_depth: 0u64,
+        home_machine_id: 0u64,
+        home_place_id: 0u64,
+        allocation_identity: 0u64,
+        recipe_id: 0u64,
+        owner_identity: 0u64,
+        binding_handle: 0u64,
+        presentation_type: 0u64,
+        presentation_identity: 0u64,
+        source_type: 0u64,
+        source_identity: 0u64,
+        projection_length: 0u64,
+        projection_0: 0u64,
+        projection_1: 0u64,
+        projection_2: 0u64,
+        projection_3: 0u64,
+        selected_field: 0u32,
+        storage_kind: ACCESS_STORAGE_RAM,
+        ram_home_kind: RAM_HOME_FRAME,
+        access: |origin_backings|::ACCESS_SHARED_BORROW,
+        has_selected_field: false,
+        source_has_qualifications: false,
+        source_has_projected_qualifications: false
+    }
+}
+
+public machine empty_plan_slot(
+) -> AccessViewPlanSlot {
+    AccessViewPlanSlot {
+        carrier: 0u64,
+        view_field: 0u64,
+        schema_field: 0u64,
+        accessor_type: 0u64,
+        boundary_id: 0u64,
+        field_byte_offset: 0u64,
+        region_byte_offset: 0u64,
+        region_byte_length: 0u64,
+        access_slot: 0u32,
+        expected_width_bits: 0u16,
+        accessor_kind: ACCESSOR_READ,
+        observation: OBSERVATION_STABLE,
+        has_field_region: false
+    }
+}
+
+public machine empty_ram_field_row(
+) -> AccessRamFieldRow {
+    AccessRamFieldRow {
+        source_field: 0u64,
+        byte_offset: 0u64,
+        logical_scalar: 0u64,
+        stored_scalar: 0u64,
+        structural_value_type: 0u64,
+        access_slot: 0u32,
+        transfer_width_bits: 0u16,
+        codec_is_structural: false
+    }
+}
+
+public machine empty_private_entry_record(
+) -> PrivateEntryRecord {
+    PrivateEntryRecord {
+        recipe_id: 0u64,
+        allocation_identity: 0u64,
+        input_position: 0u32,
+        contents_byte_length: 0u64
+    }
+}
+
+public machine empty_private_entry_scalar_field(
+) -> PrivateEntryScalarField {
+    PrivateEntryScalarField { byte_offset: 0u64, byte_width: 0u64, raw_bits: 0u64 }
+}
+
+// Mirrors `AccessReference::carrier`.
+public machine access_reference_carrier(
+    reference: AccessReference
+) -> u64 {
+    reference.carrier
+}
+
+public machine accessor_receiver_polarity(
+    accessor_kind: u8
+) -> u8 {
+    transition (accessor_kind == ACCESSOR_READ) {
+        true -> POLARITY_SHARED,
+        false -> POLARITY_EXCLUSIVE
+    }
+}
+
+public machine accessor_required_structural_access(
+    accessor_kind: u8
+) -> u8 {
+    transition (accessor_kind == ACCESSOR_READ) {
+        true -> |origin_backings|::ACCESS_SHARED_BORROW,
+        false -> |origin_backings|::ACCESS_MUTABLE_BORROW
+    }
+}
+
+// Mirrors `AccessReference::authorize_ram_transfer`.
+public machine authorize_ram_transfer(
+    reference: AccessReference,
+    slot: AccessViewPlanSlot,
+    accessor_kind: u8,
+    requested_byte_offset: u64,
+    requested_width_bits: u16
+) -> u8 {
+    let valid_borrow: bool = reference.access == |origin_backings|::ACCESS_MUTABLE_BORROW || reference.access == |origin_backings|::ACCESS_SHARED_BORROW;
+    transition (!valid_borrow) {
+        true -> PLACED_ERR_MALFORMED,
+        false -> {
+            let source_polarity: u8 = match reference.access == |origin_backings|::ACCESS_MUTABLE_BORROW {
+                true -> POLARITY_EXCLUSIVE,
+                false -> POLARITY_SHARED
+            };
+            let receiver_polarity: u8 = accessor_receiver_polarity(accessor_kind);
+            transition (receiver_polarity == POLARITY_EXCLUSIVE && source_polarity != POLARITY_EXCLUSIVE) {
+                true -> PLACED_ERR_ACCESS_REFERENCE,
+                false -> {
+                    transition (requested_width_bits == 0u16 || requested_width_bits % 8u16 != 0u16) {
+                        true -> PLACED_ERR_MALFORMED,
+                        false -> {
+                            let width_bytes: u64 = (requested_width_bits / 8u16) as u64;
+                            let footprint_ok: bool = match slot.has_field_region {
+                                true -> {
+                                    requested_byte_offset >= slot.region_byte_offset && requested_byte_offset <= PLACED_U64_MAX - width_bytes
+                                        && slot.region_byte_offset <= PLACED_U64_MAX - slot.region_byte_length && requested_byte_offset + width_bytes <= slot.region_byte_offset + slot.region_byte_length
+                                },
+                                false -> {
+                                    requested_byte_offset == slot.field_byte_offset && requested_width_bits == slot.expected_width_bits
+                                }
+                            };
+                            transition (!footprint_ok) {
+                                true -> PLACED_ERR_ACCESS_REFERENCE,
+                                false -> {
+                                    let needs_stable: bool = accessor_kind == ACCESSOR_TAKE || accessor_kind == ACCESSOR_SWAP;
+                                    transition (needs_stable && slot.observation != OBSERVATION_STABLE) {
+                                        true -> PLACED_ERR_MALFORMED,
+                                        false -> PLACED_ERR_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_private_entry_loop(
+    entries: [PrivateEntryRecord; 4],
+    entry_count: u64,
+    entry_index: u64,
+    recipe_id: u64,
+    allocation_identity: u64
+) -> bool
+    requires entry_count <= PLACED_MAX_PRIVATE_ENTRIES && entry_index <= entry_count
+    terminates by entry_count - entry_index
+{
+    transition (entry_index == entry_count) {
+        true -> false,
+        false -> {
+            let candidate: PrivateEntryRecord = entries[entry_index];
+            transition (candidate.recipe_id == recipe_id && candidate.allocation_identity == allocation_identity) {
+                true -> true,
+                false -> find_private_entry_loop(entries, entry_count, entry_index + 1u64, recipe_id, allocation_identity)
+            }
+        }
+    }
+}
+
+// Mirrors `validate_access_backing`.
+public machine validate_access_backing(
+    captured: AccessReference,
+    provider_descriptor_matches: bool,
+    provider_descriptor_is_live: bool,
+    frame_machine_id: u64,
+    frame_allocation_matches: bool,
+    execution_result_is_none: bool,
+    private_entries: [PrivateEntryRecord; 4],
+    private_entry_count: u64
+) -> u8
+    requires private_entry_count <= PLACED_MAX_PRIVATE_ENTRIES
+{
+    transition (captured.storage_kind == ACCESS_STORAGE_RESIDENT || captured.storage_kind == ACCESS_STORAGE_EXTERNAL) {
+        true -> {
+            transition (provider_descriptor_matches && provider_descriptor_is_live) {
+                true -> PLACED_ERR_OK,
+                false -> PLACED_ERR_CONTENT_TRANSFORMATION_MISMATCH
+            }
+        },
+        false -> {
+            transition (captured.ram_home_kind == RAM_HOME_FRAME) {
+                true -> {
+                    transition (frame_machine_id == captured.home_machine_id && frame_allocation_matches) {
+                        true -> PLACED_ERR_OK,
+                        false -> PLACED_ERR_MALFORMED
+                    }
+                },
+                false -> {
+                    transition (!execution_result_is_none) {
+                        true -> PLACED_ERR_MALFORMED,
+                        false -> {
+                            transition (find_private_entry_loop(private_entries, private_entry_count, 0u64, captured.recipe_id, captured.allocation_identity)) {
+                                true -> PLACED_ERR_OK,
+                                false -> PLACED_ERR_MALFORMED
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `retain_returned_access_interpretation`.
+public machine should_retain_returned_access(
+    captured: AccessReference,
+    projected_already_has_placed: bool,
+    referent_type: u64,
+    actual_view_identity: u64,
+    actual_view_type: u64,
+    projected_value_identity: u64,
+    projected_value_type: u64,
+    projected_has_view_tip: bool,
+    actual_has_aggregate_view: bool,
+    requested_access: u8
+) -> bool {
+    transition (projected_already_has_placed) {
+        true -> false,
+        false -> {
+            !captured.has_selected_field && captured.presentation_type == referent_type && captured.carrier == referent_type && captured.source_identity == actual_view_identity
+                && captured.source_type == actual_view_type && projected_value_identity == captured.source_identity && projected_value_type == captured.source_type
+                && !projected_has_view_tip && !actual_has_aggregate_view && |origin_backings|::access_covers(captured.access, requested_access)
+        }
+    }
+}
+
+machine has_private_entry_identity_loop(
+    entries: [PrivateEntryRecord; 4],
+    entry_count: u64,
+    entry_index: u64,
+    allocation_identity: u64
+) -> bool
+    requires entry_count <= PLACED_MAX_PRIVATE_ENTRIES && entry_index <= entry_count
+    terminates by entry_count - entry_index
+{
+    transition (entry_index == entry_count) {
+        true -> false,
+        false -> {
+            transition (entries[entry_index].allocation_identity == allocation_identity) {
+                true -> true,
+                false -> has_private_entry_identity_loop(entries, entry_count, entry_index + 1u64, allocation_identity)
+            }
+        }
+    }
+}
+
+// Mirrors `establish_private_entry_ram` validation per recipe.
+public machine validate_private_entry_ram_recipe(
+    recipe_terminal_matches: bool,
+    recipe_machine_matches: bool,
+    establishment_found: bool,
+    referent_type: u64,
+    recipe_schema: u64,
+    referent_path_is_empty: bool,
+    referent_qualifications_empty: bool,
+    referent_identity: u64,
+    existing_entries: [PrivateEntryRecord; 4],
+    existing_entry_count: u64,
+    all_fields_scalar_and_unique: bool
+) -> u8
+    requires existing_entry_count <= PLACED_MAX_PRIVATE_ENTRIES
+{
+    let valid_recipe: bool = recipe_terminal_matches && recipe_machine_matches && establishment_found && referent_type == recipe_schema && referent_path_is_empty
+        && referent_qualifications_empty && !has_private_entry_identity_loop(existing_entries, existing_entry_count, 0u64, referent_identity)
+        && all_fields_scalar_and_unique;
+    transition (valid_recipe) {
+        true -> PLACED_ERR_OK,
+        false -> PLACED_ERR_MALFORMED
+    }
+}
+
+machine write_le_field_bytes_loop(
+    buffer: @mutable [u8; 32],
+    byte_offset: u64,
+    byte_width: u64,
+    byte_index: u64,
+    remaining_bits: u64
+) -> bool
+    requires byte_offset <= PLACED_MAX_OBSERVATION_BYTES
+    requires byte_width <= PLACED_MAX_OBSERVATION_BYTES - byte_offset
+    requires byte_index <= byte_width
+    terminates by byte_width - byte_index
+{
+    transition (byte_index == byte_width) {
+        true -> true,
+        false -> {
+            let low_byte: u8 = (remaining_bits & 255u64) as u8;
+            buffer[byte_offset + byte_index] = low_byte;
+            write_le_field_bytes_loop(buffer, byte_offset, byte_width, byte_index + 1u64, remaining_bits >> 8u64)
+        }
+    }
+}
+
+machine observe_private_entry_fields_loop(
+    fields: [PrivateEntryScalarField; 8],
+    field_count: u64,
+    field_index: u64,
+    contents_byte_length: u64,
+    buffer: @mutable [u8; 32]
+) -> bool
+    requires field_count <= PLACED_MAX_RAM_FIELDS && field_index <= field_count
+    requires contents_byte_length <= PLACED_MAX_OBSERVATION_BYTES
+    terminates by field_count - field_index
+{
+    transition (field_index == field_count) {
+        true -> true,
+        false -> {
+            let field: PrivateEntryScalarField = fields[field_index];
+            transition (field.byte_width == 0u64 || field.byte_width > 8u64 || field.byte_offset > contents_byte_length || field.byte_offset > PLACED_MAX_OBSERVATION_BYTES
+                    || field.byte_width > contents_byte_length - field.byte_offset || field.byte_width > PLACED_MAX_OBSERVATION_BYTES - field.byte_offset) {
+                true -> false,
+                false -> {
+                    _ = write_le_field_bytes_loop(buffer, field.byte_offset, field.byte_width, 0u64, field.raw_bits);
+                    observe_private_entry_fields_loop(fields, field_count, field_index + 1u64, contents_byte_length, buffer)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `observe_private_entry_ram` normal-return gate and little-endian byte assembly.
+public machine observe_private_entry_ram_bytes(
+    result_is_unit: bool,
+    call_stack_is_empty: bool,
+    contents_byte_length: u64,
+    fields: [PrivateEntryScalarField; 8],
+    field_count: u64
+) -> PrivateEntryObservationResult
+    requires field_count <= PLACED_MAX_RAM_FIELDS
+{
+    mutable output_buffer: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    transition (!result_is_unit || !call_stack_is_empty) {
+        true -> PrivateEntryObservationResult {
+                ok: false,
+                error_code: PLACED_ERR_UNSUPPORTED_VARIANT,
+                byte_length: 0u64,
+                bytes: output_buffer
+            },
+        false -> {
+            transition (contents_byte_length > PLACED_MAX_OBSERVATION_BYTES) {
+                true -> PrivateEntryObservationResult {
+                        ok: false,
+                        error_code: PLACED_ERR_MALFORMED,
+                        byte_length: 0u64,
+                        bytes: output_buffer
+                    },
+                false -> {
+                    let fields_ok: bool = observe_private_entry_fields_loop(fields, field_count, 0u64, contents_byte_length, @mutable output_buffer);
+                    transition (fields_ok) {
+                        true -> PrivateEntryObservationResult {
+                                ok: true,
+                                error_code: PLACED_ERR_OK,
+                                byte_length: contents_byte_length,
+                                bytes: output_buffer
+                            },
+                        false -> PrivateEntryObservationResult {
+                                ok: false,
+                                error_code: PLACED_ERR_MALFORMED,
+                                byte_length: 0u64,
+                                bytes: output_buffer
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `capture_access_ram_home` allocation geometry and alignment validation.
+public machine validate_capture_ram_home_geometry(
+    allocation_contains_access_carrier: bool,
+    tip_type: u64,
+    correspondence_schema: u64,
+    region_is_scalar: bool,
+    region_byte_offset: u64,
+    region_byte_length: u64,
+    correspondence_byte_length: u64,
+    allocation_size: u64,
+    allocation_alignment: u64,
+    required_base_modulus: u64
+) -> u8 {
+    transition (allocation_contains_access_carrier) {
+        true -> PLACED_ERR_UNSUPPORTED_VARIANT,
+        false -> {
+            transition (required_base_modulus == 0u64) {
+                true -> PLACED_ERR_MALFORMED,
+                false -> {
+                    let geometry_bad: bool = tip_type != correspondence_schema || region_is_scalar || region_byte_length != correspondence_byte_length
+                        || region_byte_offset > PLACED_U64_MAX - region_byte_length || region_byte_offset + region_byte_length > allocation_size
+                        || allocation_alignment % required_base_modulus != 0u64 || region_byte_offset % required_base_modulus != 0u64;
+                    transition (geometry_bad) {
+                        true -> PLACED_ERR_UNSUPPORTED_VARIANT,
+                        false -> PLACED_ERR_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `capture_resident_reference` policy, lifecycle, and geometry checks.
+public machine validate_capture_resident_reference(
+    has_provider_binding: bool,
+    resident_handle_nonzero: bool,
+    provider_descriptor_live: bool,
+    source_type: u64,
+    initialized_carrier: u64,
+    has_granted_qualification: bool,
+    has_resident_qualification: bool,
+    has_vacant_qualification: bool,
+    roles_match_initialized: bool,
+    lifecycle_matches: bool,
+    custody_type: u64,
+    plan_schema: u64,
+    plan_layout_size_matches_compat: bool,
+    provider_geometry_matches: bool
+) -> u8 {
+    let valid_resident: bool = has_provider_binding && resident_handle_nonzero && provider_descriptor_live && source_type == initialized_carrier
+        && has_granted_qualification && has_resident_qualification && !has_vacant_qualification && roles_match_initialized && lifecycle_matches
+        && custody_type == plan_schema && plan_layout_size_matches_compat && provider_geometry_matches;
+    transition (valid_resident) {
+        true -> PLACED_ERR_OK,
+        false -> PLACED_ERR_CONTENT_TRANSFORMATION_MISMATCH
+    }
+}
+
+// Mirrors `establish_access_reference` result-place contract checks.
+public machine validate_establish_access_reference_result(
+    result_multiplicity: u8,
+    result_has_qualifications: bool,
+    result_has_projected_qualifications: bool,
+    result_has_claims: bool,
+    result_place_occupied: bool,
+    result_has_affine_discard: bool
+) -> u8 {
+    let valid_result: bool = result_multiplicity == |capture|::MULTIPLICITY_AFFINE && !result_has_qualifications && !result_has_projected_qualifications
+        && !result_has_claims && !result_place_occupied && !result_has_affine_discard;
+    transition (valid_result) {
+        true -> PLACED_ERR_OK,
+        false -> PLACED_ERR_MALFORMED
+    }
+}
+
+machine find_slot_by_access_slot_loop(
+    slots: [AccessViewPlanSlot; 8],
+    slot_count: u64,
+    slot_index: u64,
+    carrier: u64,
+    access_slot: u32
+) -> u64
+    requires slot_count <= PLACED_MAX_SLOTS && slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition (slot_index == slot_count) {
+        true -> slot_count,
+        false -> {
+            let slot: AccessViewPlanSlot = slots[slot_index];
+            transition (slot.carrier == carrier && slot.access_slot == access_slot) {
+                true -> slot_index,
+                false -> find_slot_by_access_slot_loop(slots, slot_count, slot_index + 1u64, carrier, access_slot)
+            }
+        }
+    }
+}
+
+machine find_slot_by_view_field_loop(
+    slots: [AccessViewPlanSlot; 8],
+    slot_count: u64,
+    slot_index: u64,
+    carrier: u64,
+    view_field: u64
+) -> u64
+    requires slot_count <= PLACED_MAX_SLOTS && slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition (slot_index == slot_count) {
+        true -> slot_count,
+        false -> {
+            let slot: AccessViewPlanSlot = slots[slot_index];
+            transition (slot.carrier == carrier && slot.view_field == view_field) {
+                true -> slot_index,
+                false -> find_slot_by_view_field_loop(slots, slot_count, slot_index + 1u64, carrier, view_field)
+            }
+        }
+    }
+}
+
+machine append_projection_segments_loop(
+    reference: AccessReference,
+    relative_segments: [|capture|::PathSegmentEntry; 4],
+    relative_start: u64,
+    relative_end: u64
+) -> AccessReference
+    requires relative_start <= relative_end && relative_end <= PLACED_MAX_PROJECTION
+    terminates by relative_end - relative_start
+{
+    transition (relative_start == relative_end) {
+        true -> reference,
+        false -> {
+            let next_value: u64 = relative_segments[relative_start].value;
+            mutable next_reference: AccessReference = reference;
+            transition (next_reference.projection_length == 0u64) {
+                true -> {
+                    next_reference.projection_0 = next_value;
+                    next_reference.projection_length = 1u64;
+                    append_projection_segments_loop(next_reference, relative_segments, relative_start + 1u64, relative_end)
+                },
+                false -> {
+                    transition (next_reference.projection_length == 1u64) {
+                        true -> {
+                            next_reference.projection_1 = next_value;
+                            next_reference.projection_length = 2u64;
+                            append_projection_segments_loop(next_reference, relative_segments, relative_start + 1u64, relative_end)
+                        },
+                        false -> {
+                            transition (next_reference.projection_length == 2u64) {
+                                true -> {
+                                    next_reference.projection_2 = next_value;
+                                    next_reference.projection_length = 3u64;
+                                    append_projection_segments_loop(next_reference, relative_segments, relative_start + 1u64, relative_end)
+                                },
+                                false -> {
+                                    next_reference.projection_3 = next_value;
+                                    next_reference.projection_length = 4u64;
+                                    append_projection_segments_loop(next_reference, relative_segments, relative_start + 1u64, relative_end)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `project_access_presentation`.
+public machine project_access_presentation(
+    captured: AccessReference,
+    backing_valid: bool,
+    slots: [AccessViewPlanSlot; 8],
+    slot_count: u64,
+    prefix: [|capture|::PathSegmentEntry; 4],
+    prefix_length: u64,
+    presentation_type: u64,
+    presentation_identity: u64,
+    resolved_tip_matches_presentation: bool
+) -> ProjectPresentationResult
+    requires slot_count <= PLACED_MAX_SLOTS
+    requires prefix_length <= PLACED_MAX_PROJECTION
+{
+    transition (!backing_valid) {
+        true -> ProjectPresentationResult {
+                ok: false,
+                error_code: PLACED_ERR_MALFORMED,
+                updated: captured
+            },
+        false -> {
+            transition (prefix_length == 0u64) {
+                true -> {
+                    mutable updated_empty: AccessReference = captured;
+                    updated_empty.presentation_type = presentation_type;
+                    updated_empty.presentation_identity = presentation_identity;
+                    ProjectPresentationResult { ok: true, error_code: PLACED_ERR_OK, updated: updated_empty }
+                },
+                false -> {
+                    let slot_index: u64 = match captured.has_selected_field {
+                        true -> find_slot_by_access_slot_loop(slots, slot_count, 0u64, captured.carrier, captured.selected_field),
+                        false ->
+                            match prefix[0u64].kind == |capture|::PATH_SEGMENT_FIELD {
+                                true -> find_slot_by_view_field_loop(slots, slot_count, 0u64, captured.carrier, prefix[0u64].value),
+                                false -> slot_count
+                            }
+                    };
+                    let relative_start: u64 = match captured.has_selected_field {
+                        true -> 0u64,
+                        false -> 1u64
+                    };
+                    transition (slot_index >= slot_count || !resolved_tip_matches_presentation) {
+                        true -> ProjectPresentationResult {
+                                ok: false,
+                                error_code: PLACED_ERR_MALFORMED,
+                                updated: captured
+                            },
+                        false -> {
+                            let relative_count: u64 = prefix_length - relative_start;
+                            transition (captured.projection_length > PLACED_MAX_PROJECTION - relative_count) {
+                                true -> ProjectPresentationResult {
+                                        ok: false,
+                                        error_code: PLACED_ERR_MALFORMED,
+                                        updated: captured
+                                    },
+                                false -> {
+                                    let matched_slot: AccessViewPlanSlot = slots[slot_index];
+                                    mutable extended: AccessReference = append_projection_segments_loop(captured, prefix, relative_start, prefix_length);
+                                    extended.has_selected_field = true;
+                                    extended.selected_field = matched_slot.access_slot;
+                                    extended.presentation_type = presentation_type;
+                                    extended.presentation_identity = presentation_identity;
+                                    ProjectPresentationResult { ok: true, error_code: PLACED_ERR_OK, updated: extended }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_boundary_slot_matches_loop(
+    slots: [AccessViewPlanSlot; 8],
+    slot_count: u64,
+    slot_index: u64,
+    boundary_id: u64,
+    match_count: u64
+) -> u64
+    requires slot_count <= PLACED_MAX_SLOTS && slot_index <= slot_count && match_count <= slot_index
+    terminates by slot_count - slot_index
+{
+    transition (slot_index == slot_count) {
+        true -> match_count,
+        false -> {
+            transition (slots[slot_index].boundary_id == boundary_id) {
+                true -> count_boundary_slot_matches_loop(slots, slot_count, slot_index + 1u64, boundary_id, match_count + 1u64),
+                false -> count_boundary_slot_matches_loop(slots, slot_count, slot_index + 1u64, boundary_id, match_count)
+            }
+        }
+    }
+}
+
+machine first_boundary_slot_match_loop(
+    slots: [AccessViewPlanSlot; 8],
+    slot_count: u64,
+    slot_index: u64,
+    boundary_id: u64
+) -> u64
+    requires slot_count <= PLACED_MAX_SLOTS && slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition (slot_index == slot_count) {
+        true -> slot_count,
+        false -> {
+            transition (slots[slot_index].boundary_id == boundary_id) {
+                true -> slot_index,
+                false -> first_boundary_slot_match_loop(slots, slot_count, slot_index + 1u64, boundary_id)
+            }
+        }
+    }
+}
+
+public machine find_ram_field_by_slot(
+    ram_fields: [AccessRamFieldRow; 8],
+    ram_field_count: u64,
+    field_index: u64,
+    access_slot: u32
+) -> u64
+    requires ram_field_count <= PLACED_MAX_RAM_FIELDS && field_index <= ram_field_count
+    terminates by ram_field_count - field_index
+{
+    transition (field_index == ram_field_count) {
+        true -> ram_field_count,
+        false -> {
+            transition (ram_fields[field_index].access_slot == access_slot) {
+                true -> field_index,
+                false -> find_ram_field_by_slot(ram_fields, ram_field_count, field_index + 1u64, access_slot)
+            }
+        }
+    }
+}
+
+// Mirrors `execute_access_boundary` lookup, validation, and dispatch routing.
+public machine dispatch_access_boundary(
+    slots: [AccessViewPlanSlot; 8],
+    slot_count: u64,
+    boundary_id: u64,
+    structural_argument_count: u64,
+    scalar_argument_count: u64,
+    has_structural_result: bool,
+    completion_receipt_count: u64,
+    has_captured_reference: bool,
+    captured: AccessReference,
+    backing_valid: bool,
+    first_argument_access: u8,
+    presentation_type: u64,
+    has_first_parameter: bool,
+    first_parameter_type: u64,
+    ram_fields: [AccessRamFieldRow; 8],
+    ram_field_count: u64
+) -> AccessBoundaryDispatchResult
+    requires slot_count <= PLACED_MAX_SLOTS
+    requires ram_field_count <= PLACED_MAX_RAM_FIELDS
+{
+    let match_count: u64 = count_boundary_slot_matches_loop(slots, slot_count, 0u64, boundary_id, 0u64);
+    transition (match_count == 0u64) {
+        true ->
+            AccessBoundaryDispatchResult {
+                ok: true,
+                error_code: PLACED_ERR_OK,
+                route: DISPATCH_NOT_ACCESS_BOUNDARY,
+                matched_slot_index: 0u64,
+                matched_ram_field_index: 0u64,
+                accessor_kind: ACCESSOR_READ,
+                structural_value_type: 0u64
+            },
+        false -> {
+            transition (match_count > 1u64 || structural_argument_count == 0u64) {
+                true ->
+                    AccessBoundaryDispatchResult {
+                        ok: false,
+                        error_code: PLACED_ERR_MALFORMED,
+                        route: DISPATCH_NOT_ACCESS_BOUNDARY,
+                        matched_slot_index: 0u64,
+                        matched_ram_field_index: 0u64,
+                        accessor_kind: ACCESSOR_READ,
+                        structural_value_type: 0u64
+                    },
+                false -> {
+                    let slot_index: u64 = first_boundary_slot_match_loop(slots, slot_count, 0u64, boundary_id);
+                    transition (slot_index >= slot_count) {
+                        true ->
+                            AccessBoundaryDispatchResult {
+                                ok: false,
+                                error_code: PLACED_ERR_MALFORMED,
+                                route: DISPATCH_NOT_ACCESS_BOUNDARY,
+                                matched_slot_index: 0u64,
+                                matched_ram_field_index: 0u64,
+                                accessor_kind: ACCESSOR_READ,
+                                structural_value_type: 0u64
+                            },
+                        false -> {
+                            let slot: AccessViewPlanSlot = slots[slot_index];
+                            let structural_transfer: bool = has_structural_result || structural_argument_count > 1u64;
+                            let retains_resident_value: bool = has_captured_reference && (captured.storage_kind == ACCESS_STORAGE_RAM || captured.storage_kind == ACCESS_STORAGE_RESIDENT);
+                            transition (structural_transfer && !retains_resident_value) {
+                                true ->
+                                    AccessBoundaryDispatchResult {
+                                        ok: false,
+                                        error_code: PLACED_ERR_UNSUPPORTED_VARIANT,
+                                        route: DISPATCH_NOT_ACCESS_BOUNDARY,
+                                        matched_slot_index: slot_index,
+                                        matched_ram_field_index: 0u64,
+                                        accessor_kind: slot.accessor_kind,
+                                        structural_value_type: 0u64
+                                    },
+                                false -> {
+                                    transition (!has_captured_reference) {
+                                        true ->
+                                            AccessBoundaryDispatchResult {
+                                                ok: true,
+                                                error_code: PLACED_ERR_OK,
+                                                route: DISPATCH_NOT_ACCESS_BOUNDARY,
+                                                matched_slot_index: slot_index,
+                                                matched_ram_field_index: 0u64,
+                                                accessor_kind: slot.accessor_kind,
+                                                structural_value_type: 0u64
+                                            },
+                                        false -> {
+                                            let required_access: u8 = accessor_required_structural_access(slot.accessor_kind);
+                                            let contract_ok: bool = backing_valid && first_argument_access == required_access && |origin_backings|::access_covers(
+                                                captured.access,
+                                                required_access
+                                            ) && captured.carrier == slot.carrier && captured.has_selected_field && captured.selected_field == slot.access_slot
+                                                && has_first_parameter && presentation_type == first_parameter_type;
+                                            transition (!contract_ok) {
+                                                true ->
+                                                    AccessBoundaryDispatchResult {
+                                                        ok: false,
+                                                        error_code: PLACED_ERR_MALFORMED,
+                                                        route: DISPATCH_NOT_ACCESS_BOUNDARY,
+                                                        matched_slot_index: slot_index,
+                                                        matched_ram_field_index: 0u64,
+                                                        accessor_kind: slot.accessor_kind,
+                                                        structural_value_type: 0u64
+                                                    },
+                                                false -> {
+                                                    transition (structural_transfer && captured.storage_kind == ACCESS_STORAGE_RESIDENT) {
+                                                        true -> {
+                                                            transition (scalar_argument_count > 0u64) {
+                                                                true ->
+                                                                    AccessBoundaryDispatchResult {
+                                                                        ok: false,
+                                                                        error_code: PLACED_ERR_MALFORMED,
+                                                                        route: DISPATCH_NOT_ACCESS_BOUNDARY,
+                                                                        matched_slot_index: slot_index,
+                                                                        matched_ram_field_index: 0u64,
+                                                                        accessor_kind: slot.accessor_kind,
+                                                                        structural_value_type: 0u64
+                                                                    },
+                                                                false ->
+                                                                    AccessBoundaryDispatchResult {
+                                                                        ok: true,
+                                                                        error_code: PLACED_ERR_OK,
+                                                                        route: DISPATCH_RESIDENT_STRUCTURAL,
+                                                                        matched_slot_index: slot_index,
+                                                                        matched_ram_field_index: 0u64,
+                                                                        accessor_kind: slot.accessor_kind,
+                                                                        structural_value_type: 0u64
+                                                                    }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            let ram_field_index: u64 = match captured.storage_kind == ACCESS_STORAGE_RAM {
+                                                                true -> find_ram_field_by_slot(ram_fields, ram_field_count, 0u64, slot.access_slot),
+                                                                false -> ram_field_count
+                                                            };
+                                                            let is_structural_ram: bool = match ram_field_index < ram_field_count && ram_field_index < PLACED_MAX_RAM_FIELDS {
+                                                                true -> ram_fields[ram_field_index].codec_is_structural,
+                                                                false -> false
+                                                            };
+                                                            let matched_structural_type: u64 = match ram_field_index < ram_field_count && ram_field_index < PLACED_MAX_RAM_FIELDS {
+                                                                true -> ram_fields[ram_field_index].structural_value_type,
+                                                                false -> 0u64
+                                                            };
+                                                            transition (is_structural_ram) {
+                                                                true -> {
+                                                                    transition (scalar_argument_count > 0u64) {
+                                                                        true ->
+                                                                            AccessBoundaryDispatchResult {
+                                                                                ok: false,
+                                                                                error_code: PLACED_ERR_MALFORMED,
+                                                                                route: DISPATCH_NOT_ACCESS_BOUNDARY,
+                                                                                matched_slot_index: slot_index,
+                                                                                matched_ram_field_index: ram_field_index,
+                                                                                accessor_kind: slot.accessor_kind,
+                                                                                structural_value_type: 0u64
+                                                                            },
+                                                                        false ->
+                                                                            AccessBoundaryDispatchResult {
+                                                                                ok: true,
+                                                                                error_code: PLACED_ERR_OK,
+                                                                                route: DISPATCH_RAM_STRUCTURAL,
+                                                                                matched_slot_index: slot_index,
+                                                                                matched_ram_field_index: ram_field_index,
+                                                                                accessor_kind: slot.accessor_kind,
+                                                                                structural_value_type: matched_structural_type
+                                                                            }
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    transition (structural_transfer || completion_receipt_count > 0u64) {
+                                                                        true ->
+                                                                            AccessBoundaryDispatchResult {
+                                                                                ok: false,
+                                                                                error_code: PLACED_ERR_MALFORMED,
+                                                                                route: DISPATCH_NOT_ACCESS_BOUNDARY,
+                                                                                matched_slot_index: slot_index,
+                                                                                matched_ram_field_index: ram_field_index,
+                                                                                accessor_kind: slot.accessor_kind,
+                                                                                structural_value_type: 0u64
+                                                                            },
+                                                                        false ->
+                                                                            AccessBoundaryDispatchResult {
+                                                                                ok: true,
+                                                                                error_code: PLACED_ERR_OK,
+                                                                                route: DISPATCH_PLACED_SCALAR,
+                                                                                matched_slot_index: slot_index,
+                                                                                matched_ram_field_index: ram_field_index,
+                                                                                accessor_kind: slot.accessor_kind,
+                                                                                structural_value_type: 0u64
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

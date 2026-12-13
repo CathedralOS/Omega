@@ -1,0 +1,680 @@
+// 1:1 Omega port of
+// source-rust/subsystems/interpreter/memory/references/projection.rs.
+// Mirrors captured byte-owner binding lookup, structural argument presentation,
+// owned descriptor presentation, leaf-type selection, boundary-segmented
+// reference/element-view/aggregate-view projection resolution, and observation
+// view root routing.
+
+use aggregate_views.omg;
+use capture.omg;
+use origin_backings.omg;
+
+public const PROJECTION_MAX_REFERENTS: u64 = 8u64;
+public const PROJECTION_MAX_PATH_SEGMENTS: u64 = 4u64;
+
+public const LEAF_MODE_CANONICAL: u8 = 0u8;
+public const LEAF_MODE_SHARED_OBSERVATION: u8 = 1u8;
+public const LEAF_MODE_BORROWED_PRESENTATION: u8 = 2u8;
+public const LEAF_MODE_LEAF_COPY: u8 = 3u8;
+
+public const BOUNDARY_NONE: u8 = 0u8;
+public const BOUNDARY_REFERENT: u8 = 1u8;
+public const BOUNDARY_ELEMENT_VIEW_INDEX: u8 = 2u8;
+
+public const PROJECTION_ERR_OK: u8 = 0u8;
+public const PROJECTION_ERR_MALFORMED: u8 = 1u8;
+public const PROJECTION_ERR_INACTIVE_CASE: u8 = 2u8;
+
+public data CapturedByteOwnerRow [copy] {
+    opaque_identity: u64;
+    structural_type: u64;
+    path_length: u64;
+    segment_0: u64;
+    segment_1: u64;
+    segment_2: u64;
+    segment_3: u64;
+    has_byte_owner: bool;
+    byte_owner_binding_id: u64;
+}
+
+public data ByteOwnerLookupResult [copy] {
+    found: bool;
+    byte_owner_binding_id: u64;
+}
+
+public data StructuralArgumentPresentation [copy] {
+    ok: bool;
+    error_code: u8;
+    validate_owned_claims: bool;
+    owned_prefix_length: u64;
+    has_aggregate_backing: bool;
+    presented_structural_type: u64;
+    updated_placed_access: u8;
+}
+
+public data OwnedDescriptorPresentation [copy] {
+    ok: bool;
+    error_code: u8;
+    presented_structural_type: u64;
+    memberships_rewritten: bool;
+}
+
+public data BoundaryScanResult [copy] {
+    boundary_kind: u8;
+    boundary_index: u64;
+}
+
+public data ProjectionDereferenceStep [copy] {
+    ok: bool;
+    error_code: u8;
+    resolved_referent_type: u64;
+    output_structural_type: u64;
+    activates_aggregate_view: bool;
+    retains_placed: bool;
+    uses_collection_scalar_storage: bool;
+}
+
+public data ElementViewIndexStep [copy] {
+    ok: bool;
+    error_code: u8;
+    activates_element_aggregate_view: bool;
+    uses_shared_observation: bool;
+}
+
+public data ObservationRootPlan [copy] {
+    appends_referent: bool;
+    access: u8;
+}
+
+public machine empty_byte_owner_row(
+) -> CapturedByteOwnerRow {
+    CapturedByteOwnerRow {
+        opaque_identity: 0u64,
+        structural_type: 0u64,
+        path_length: 0u64,
+        segment_0: 0u64,
+        segment_1: 0u64,
+        segment_2: 0u64,
+        segment_3: 0u64,
+        has_byte_owner: false,
+        byte_owner_binding_id: 0u64
+    }
+}
+
+machine byte_owner_path_matches(
+    row: CapturedByteOwnerRow,
+    target_path_length: u64,
+    target_segment_0: u64,
+    target_segment_1: u64,
+    target_segment_2: u64,
+    target_segment_3: u64
+) -> bool {
+    transition (row.path_length != target_path_length) {
+        true -> false,
+        false -> {
+            let match_0: bool = target_path_length < 1u64 || row.segment_0 == target_segment_0;
+            let match_1: bool = target_path_length < 2u64 || row.segment_1 == target_segment_1;
+            let match_2: bool = target_path_length < 3u64 || row.segment_2 == target_segment_2;
+            let match_3: bool = target_path_length < 4u64 || row.segment_3 == target_segment_3;
+            match_0 && match_1 && match_2 && match_3
+        }
+    }
+}
+
+machine lookup_byte_owner_loop(
+    rows: [CapturedByteOwnerRow; 8],
+    row_count: u64,
+    row_index: u64,
+    target_identity: u64,
+    target_structural_type: u64,
+    target_path_length: u64,
+    target_segment_0: u64,
+    target_segment_1: u64,
+    target_segment_2: u64,
+    target_segment_3: u64
+) -> ByteOwnerLookupResult
+    requires row_count <= PROJECTION_MAX_REFERENTS && row_index <= row_count
+    terminates by row_count - row_index
+{
+    transition (row_index == row_count) {
+        true -> ByteOwnerLookupResult { found: false, byte_owner_binding_id: 0u64 },
+        false -> {
+            let candidate: CapturedByteOwnerRow = rows[row_index];
+            let matched: bool = candidate.has_byte_owner && candidate.opaque_identity == target_identity && candidate.structural_type == target_structural_type
+                && byte_owner_path_matches(candidate, target_path_length, target_segment_0, target_segment_1, target_segment_2, target_segment_3);
+            transition (matched) {
+                true -> ByteOwnerLookupResult {
+                        found: true,
+                        byte_owner_binding_id: candidate.byte_owner_binding_id
+                    },
+                false ->
+                    lookup_byte_owner_loop(
+                        rows,
+                        row_count,
+                        row_index + 1u64,
+                        target_identity,
+                        target_structural_type,
+                        target_path_length,
+                        target_segment_0,
+                        target_segment_1,
+                        target_segment_2,
+                        target_segment_3
+                    )
+            }
+        }
+    }
+}
+
+// Mirrors `captured_byte_owner_binding_at`.
+public machine captured_byte_owner_binding_at(
+    rows: [CapturedByteOwnerRow; 8],
+    row_count: u64,
+    target_identity: u64,
+    target_structural_type: u64,
+    target_path_length: u64,
+    target_segment_0: u64,
+    target_segment_1: u64,
+    target_segment_2: u64,
+    target_segment_3: u64
+) -> ByteOwnerLookupResult
+    requires row_count <= PROJECTION_MAX_REFERENTS
+{
+    lookup_byte_owner_loop(
+        rows,
+        row_count,
+        0u64,
+        target_identity,
+        target_structural_type,
+        target_path_length,
+        target_segment_0,
+        target_segment_1,
+        target_segment_2,
+        target_segment_3
+    )
+}
+
+machine owned_prefix_length_loop(
+    path: [|capture|::PathSegmentEntry; 4],
+    path_length: u64,
+    segment_index: u64
+) -> u64
+    requires path_length <= PROJECTION_MAX_PATH_SEGMENTS && segment_index <= path_length
+    terminates by path_length - segment_index
+{
+    transition (segment_index == path_length) {
+        true -> path_length,
+        false -> {
+            let kind: u8 = path[segment_index].kind;
+            let is_owned_step: bool = kind == |capture|::PATH_SEGMENT_FIELD || kind == |capture|::PATH_SEGMENT_FIXED_INDEX || kind == |capture|::PATH_SEGMENT_CASE;
+            transition (!is_owned_step) {
+                true -> segment_index,
+                false -> owned_prefix_length_loop(path, path_length, segment_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `present_structural_argument` ownership preflight, aggregate/byte/placed backing
+// validation, and ElementView referent presentation.
+public machine present_structural_argument(
+    path: [|capture|::PathSegmentEntry; 4],
+    path_length: u64,
+    argument_access: u8,
+    arrival_param_is_borrow: bool,
+    owned_claims_valid: bool,
+    expected_structural_type: u64,
+    projected_structural_type: u64,
+    tip_kind: u8,
+    tip_view_structural_type: u64,
+    tip_backing_structural_type: u64,
+    has_byte_region: bool,
+    has_placed: bool,
+    placed_backing_valid: bool,
+    placed_access: u8,
+    placed_presentation_matches: bool,
+    expected_is_element_view: bool,
+    borrowed_referent_matches: bool
+) -> StructuralArgumentPresentation
+    requires path_length <= PROJECTION_MAX_PATH_SEGMENTS
+{
+    let owned_prefix: u64 = owned_prefix_length_loop(path, path_length, 0u64);
+    let caller_owned_borrow: bool = argument_access != |origin_backings|::ACCESS_OWNED && arrival_param_is_borrow;
+    let must_validate_claims: bool = !caller_owned_borrow;
+    transition (must_validate_claims && !owned_claims_valid) {
+        true ->
+            StructuralArgumentPresentation {
+                ok: false,
+                error_code: PROJECTION_ERR_MALFORMED,
+                validate_owned_claims: must_validate_claims,
+                owned_prefix_length: owned_prefix,
+                has_aggregate_backing: false,
+                presented_structural_type: 0u64,
+                updated_placed_access: 0u8
+            },
+        false -> {
+            let has_region_tip: bool = tip_kind == |aggregate_views|::TIP_AGGREGATE;
+            let bad_region: bool = has_region_tip && (argument_access == |origin_backings|::ACCESS_OWNED || expected_structural_type != tip_view_structural_type
+                || projected_structural_type != tip_backing_structural_type);
+            let bad_byte_region: bool = has_byte_region && argument_access == |origin_backings|::ACCESS_OWNED;
+            let bad_placed: bool = has_placed && (!placed_backing_valid || argument_access == |origin_backings|::ACCESS_OWNED || !|origin_backings|::access_covers(
+                placed_access,
+                argument_access
+            ) || !placed_presentation_matches);
+            transition (bad_region || bad_byte_region || bad_placed) {
+                true ->
+                    StructuralArgumentPresentation {
+                        ok: false,
+                        error_code: PROJECTION_ERR_MALFORMED,
+                        validate_owned_claims: must_validate_claims,
+                        owned_prefix_length: owned_prefix,
+                        has_aggregate_backing: false,
+                        presented_structural_type: 0u64,
+                        updated_placed_access: 0u8
+                    },
+                false -> {
+                    let after_region_type: u64 = match has_region_tip {
+                        true -> tip_view_structural_type,
+                        false -> projected_structural_type
+                    };
+                    let final_type: u64 = match argument_access != |origin_backings|::ACCESS_OWNED && expected_is_element_view && borrowed_referent_matches {
+                        true -> expected_structural_type,
+                        false -> after_region_type
+                    };
+                    let next_placed_access: u8 = match has_placed {
+                        true -> argument_access,
+                        false -> placed_access
+                    };
+                    StructuralArgumentPresentation {
+                        ok: true,
+                        error_code: PROJECTION_ERR_OK,
+                        validate_owned_claims: must_validate_claims,
+                        owned_prefix_length: owned_prefix,
+                        has_aggregate_backing: has_region_tip || has_byte_region || has_placed,
+                        presented_structural_type: final_type,
+                        updated_placed_access: next_placed_access
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `present_owned_descriptor`.
+public machine present_owned_descriptor(
+    value_structural_type: u64,
+    expected_structural_type: u64,
+    descriptor_transfer_matches: bool,
+    memberships_present_ok: bool
+) -> OwnedDescriptorPresentation {
+    transition (value_structural_type == expected_structural_type) {
+        true ->
+            OwnedDescriptorPresentation {
+                ok: true,
+                error_code: PROJECTION_ERR_OK,
+                presented_structural_type: value_structural_type,
+                memberships_rewritten: false
+            },
+        false -> {
+            transition (!descriptor_transfer_matches || !memberships_present_ok) {
+                true ->
+                    OwnedDescriptorPresentation {
+                        ok: false,
+                        error_code: PROJECTION_ERR_MALFORMED,
+                        presented_structural_type: 0u64,
+                        memberships_rewritten: false
+                    },
+                false ->
+                    OwnedDescriptorPresentation {
+                        ok: true,
+                        error_code: PROJECTION_ERR_OK,
+                        presented_structural_type: expected_structural_type,
+                        memberships_rewritten: true
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `borrowed_projection_leaf` and storage projection leaf-mode dispatch.
+public machine select_borrowed_projection_leaf_mode(
+    access: u8
+) -> u8 {
+    transition (access == |origin_backings|::ACCESS_OWNED) {
+        true -> LEAF_MODE_CANONICAL,
+        false -> LEAF_MODE_BORROWED_PRESENTATION
+    }
+}
+
+public machine select_storage_projection_leaf_mode(
+    access: u8
+) -> u8 {
+    transition (access == |origin_backings|::ACCESS_SHARED_BORROW) {
+        true -> LEAF_MODE_SHARED_OBSERVATION,
+        false -> LEAF_MODE_CANONICAL
+    }
+}
+
+machine path_contains_referent_loop(
+    path: [|capture|::PathSegmentEntry; 4],
+    path_length: u64,
+    segment_index: u64
+) -> bool
+    requires path_length <= PROJECTION_MAX_PATH_SEGMENTS && segment_index <= path_length
+    terminates by path_length - segment_index
+{
+    transition (segment_index == path_length) {
+        true -> false,
+        false -> {
+            transition (path[segment_index].kind == |capture|::PATH_SEGMENT_REFERENT) {
+                true -> true,
+                false -> path_contains_referent_loop(path, path_length, segment_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors the carrier authority gate in `resolve_storage_projection_with_leaf_type`.
+public machine check_storage_projection_authority(
+    path: [|capture|::PathSegmentEntry; 4],
+    path_length: u64,
+    carrier_authority: u8,
+    requested_access: u8
+) -> u8
+    requires path_length <= PROJECTION_MAX_PATH_SEGMENTS
+{
+    transition (path_contains_referent_loop(path, path_length, 0u64)) {
+        true -> {
+            transition (|origin_backings|::access_covers(carrier_authority, requested_access)) {
+                true -> PROJECTION_ERR_OK,
+                false -> PROJECTION_ERR_MALFORMED
+            }
+        },
+        false -> PROJECTION_ERR_OK
+    }
+}
+
+// Mirrors the early aggregate FixedArray element reroute in `resolve_reference_view_path_with_leaf_type`.
+public machine should_reroute_aggregate_array_loan(
+    has_aggregate_view: bool,
+    has_placed: bool,
+    has_array_loan: bool,
+    remaining_length: u64,
+    first_segment_kind: u8,
+    value_is_fixed_array: bool,
+    value_is_scalar_array: bool
+) -> bool {
+    !has_aggregate_view && !has_placed && has_array_loan && remaining_length > 0u64 && first_segment_kind == |capture|::PATH_SEGMENT_FIXED_INDEX
+        && value_is_fixed_array && !value_is_scalar_array
+}
+
+machine find_projection_boundary_loop(
+    path: [|capture|::PathSegmentEntry; 4],
+    prefix_is_element_view: [bool; 4],
+    path_length: u64,
+    segment_index: u64
+) -> BoundaryScanResult
+    requires path_length <= PROJECTION_MAX_PATH_SEGMENTS && segment_index <= path_length
+    terminates by path_length - segment_index
+{
+    transition (segment_index == path_length) {
+        true -> BoundaryScanResult { boundary_kind: BOUNDARY_NONE, boundary_index: path_length },
+        false -> {
+            let kind: u8 = path[segment_index].kind;
+            transition (kind == |capture|::PATH_SEGMENT_REFERENT) {
+                true -> BoundaryScanResult {
+                        boundary_kind: BOUNDARY_REFERENT,
+                        boundary_index: segment_index
+                    },
+                false -> {
+                    transition (kind == |capture|::PATH_SEGMENT_FIXED_INDEX && prefix_is_element_view[segment_index]) {
+                        true -> BoundaryScanResult {
+                                boundary_kind: BOUNDARY_ELEMENT_VIEW_INDEX,
+                                boundary_index: segment_index
+                            },
+                        false -> find_projection_boundary_loop(path, prefix_is_element_view, path_length, segment_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the boundary scan for `Referent` or `ElementView` `FixedIndex` in
+// `resolve_reference_view_path_with_leaf_type`.
+public machine find_projection_boundary(
+    path: [|capture|::PathSegmentEntry; 4],
+    prefix_is_element_view: [bool; 4],
+    path_length: u64
+) -> BoundaryScanResult
+    requires path_length <= PROJECTION_MAX_PATH_SEGMENTS
+{
+    find_projection_boundary_loop(path, prefix_is_element_view, path_length, 0u64)
+}
+
+machine prefix_has_representation_view_loop(
+    path: [|capture|::PathSegmentEntry; 4],
+    prefix_length: u64,
+    segment_index: u64
+) -> bool
+    requires prefix_length <= PROJECTION_MAX_PATH_SEGMENTS && segment_index <= prefix_length
+    terminates by prefix_length - segment_index
+{
+    transition (segment_index == prefix_length) {
+        true -> false,
+        false -> {
+            transition (path[segment_index].kind == |capture|::PATH_SEGMENT_REPRESENTATION_VIEW) {
+                true -> true,
+                false -> prefix_has_representation_view_loop(path, prefix_length, segment_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `active_view` activation when encountering a `RepresentationView` segment.
+public machine activates_representation_aggregate_view(
+    has_existing_aggregate_view: bool,
+    path: [|capture|::PathSegmentEntry; 4],
+    prefix_length: u64
+) -> bool
+    requires prefix_length <= PROJECTION_MAX_PATH_SEGMENTS
+{
+    has_existing_aggregate_view || prefix_has_representation_view_loop(path, prefix_length, 0u64)
+}
+
+// Mirrors the `FixedIndex` boundary step over an `ElementView`.
+public machine step_element_view_index_boundary(
+    element_view_access: u8,
+    has_required_access: bool,
+    required_access: u8,
+    tip_kind: u8,
+    tip_view_is_element_view: bool
+) -> ElementViewIndexStep {
+    transition (has_required_access && !|origin_backings|::access_covers(element_view_access, required_access)) {
+        true ->
+            ElementViewIndexStep {
+                ok: false,
+                error_code: PROJECTION_ERR_MALFORMED,
+                activates_element_aggregate_view: false,
+                uses_shared_observation: false
+            },
+        false -> {
+            transition (tip_kind == |aggregate_views|::TIP_SCALAR || tip_kind == |aggregate_views|::TIP_SCALAR_REGION) {
+                true ->
+                    ElementViewIndexStep {
+                        ok: false,
+                        error_code: PROJECTION_ERR_MALFORMED,
+                        activates_element_aggregate_view: false,
+                        uses_shared_observation: false
+                    },
+                false -> {
+                    let has_agg_tip: bool = tip_kind == |aggregate_views|::TIP_AGGREGATE;
+                    transition (has_agg_tip && !tip_view_is_element_view) {
+                        true ->
+                            ElementViewIndexStep {
+                                ok: false,
+                                error_code: PROJECTION_ERR_MALFORMED,
+                                activates_element_aggregate_view: false,
+                                uses_shared_observation: false
+                            },
+                        false ->
+                            ElementViewIndexStep {
+                                ok: true,
+                                error_code: PROJECTION_ERR_OK,
+                                activates_element_aggregate_view: has_agg_tip,
+                                uses_shared_observation: has_required_access && required_access == |origin_backings|::ACCESS_SHARED_BORROW
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the `Referent` boundary dereference step in `resolve_reference_view_path_with_leaf_type`.
+public machine step_referent_dereference_boundary(
+    declared_referent_type: u64,
+    authority_access: u8,
+    has_required_access: bool,
+    required_access: u8,
+    has_package_endpoint: bool,
+    package_endpoint_type: u64,
+    is_final_segment: bool,
+    has_opened_call_reference: bool,
+    opened_call_referent_type: u64,
+    has_placed: bool,
+    placed_backing_valid: bool,
+    placed_presentation_type: u64,
+    placed_access: u8,
+    has_captured_aggregate_view: bool,
+    captured_view_structural_type: u64,
+    captured_view_fits: bool,
+    captured_view_backing_type: u64,
+    referent_compatible: bool,
+    has_collection_loan: bool,
+    has_nonempty_suffix: bool,
+    suffix_is_primitive_projection: bool
+) -> ProjectionDereferenceStep {
+    let package_override: bool = has_package_endpoint && package_endpoint_type == declared_referent_type && is_final_segment;
+    let referent_type: u64 = match package_override {
+        true ->
+            match has_placed {
+                true -> placed_presentation_type,
+                false ->
+                    match has_captured_aggregate_view {
+                        true -> captured_view_structural_type,
+                        false -> captured_view_backing_type
+                    }
+            },
+        false ->
+            match has_opened_call_reference {
+                true -> opened_call_referent_type,
+                false -> declared_referent_type
+            }
+    };
+    transition (has_required_access && !|origin_backings|::access_covers(authority_access, required_access)) {
+        true ->
+            ProjectionDereferenceStep {
+                ok: false,
+                error_code: PROJECTION_ERR_MALFORMED,
+                resolved_referent_type: 0u64,
+                output_structural_type: 0u64,
+                activates_aggregate_view: false,
+                retains_placed: false,
+                uses_collection_scalar_storage: false
+            },
+        false -> {
+            let uses_collection_scalar: bool = has_collection_loan && !has_captured_aggregate_view && has_nonempty_suffix && suffix_is_primitive_projection;
+            transition (has_placed) {
+                true -> {
+                    transition (!placed_backing_valid || placed_presentation_type != referent_type || !|origin_backings|::access_covers(
+                            placed_access,
+                            authority_access
+                        )) {
+                        true ->
+                            ProjectionDereferenceStep {
+                                ok: false,
+                                error_code: PROJECTION_ERR_MALFORMED,
+                                resolved_referent_type: referent_type,
+                                output_structural_type: 0u64,
+                                activates_aggregate_view: false,
+                                retains_placed: false,
+                                uses_collection_scalar_storage: false
+                            },
+                        false ->
+                            ProjectionDereferenceStep {
+                                ok: true,
+                                error_code: PROJECTION_ERR_OK,
+                                resolved_referent_type: referent_type,
+                                output_structural_type: placed_presentation_type,
+                                activates_aggregate_view: false,
+                                retains_placed: true,
+                                uses_collection_scalar_storage: uses_collection_scalar
+                            }
+                    }
+                },
+                false -> {
+                    transition (has_captured_aggregate_view) {
+                        true -> {
+                            transition (captured_view_structural_type != referent_type || !captured_view_fits) {
+                                true ->
+                                    ProjectionDereferenceStep {
+                                        ok: false,
+                                        error_code: PROJECTION_ERR_MALFORMED,
+                                        resolved_referent_type: referent_type,
+                                        output_structural_type: 0u64,
+                                        activates_aggregate_view: false,
+                                        retains_placed: false,
+                                        uses_collection_scalar_storage: false
+                                    },
+                                false ->
+                                    ProjectionDereferenceStep {
+                                        ok: true,
+                                        error_code: PROJECTION_ERR_OK,
+                                        resolved_referent_type: referent_type,
+                                        output_structural_type: captured_view_backing_type,
+                                        activates_aggregate_view: true,
+                                        retains_placed: false,
+                                        uses_collection_scalar_storage: uses_collection_scalar
+                                    }
+                            }
+                        },
+                        false -> {
+                            transition (!referent_compatible) {
+                                true ->
+                                    ProjectionDereferenceStep {
+                                        ok: false,
+                                        error_code: PROJECTION_ERR_MALFORMED,
+                                        resolved_referent_type: referent_type,
+                                        output_structural_type: 0u64,
+                                        activates_aggregate_view: false,
+                                        retains_placed: false,
+                                        uses_collection_scalar_storage: false
+                                    },
+                                false ->
+                                    ProjectionDereferenceStep {
+                                        ok: true,
+                                        error_code: PROJECTION_ERR_OK,
+                                        resolved_referent_type: referent_type,
+                                        output_structural_type: referent_type,
+                                        activates_aggregate_view: false,
+                                        retains_placed: false,
+                                        uses_collection_scalar_storage: uses_collection_scalar
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `observation_view_root`.
+public machine plan_observation_view_root(
+    source_is_reference_shape: bool
+) -> ObservationRootPlan {
+    ObservationRootPlan {
+        appends_referent: source_is_reference_shape,
+        access: |origin_backings|::ACCESS_SHARED_BORROW
+    }
+}
