@@ -1233,8 +1233,10 @@ public machine scan_const(
         true -> idx + 4,
         _ -> idx + 2
     };
-    transition col_i < 4092 && |icor|::tok_kind(ts, idx + 1) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, col_i) == |lex|::TOK_COLON {
-        true -> scan_cty(src, ts, col_i + 1, col_i + 1, 0, flags, n_s, n_l, prog),
+    transition {
+        col_i >= 4092 || |icor|::tok_kind(ts, idx + 1) != |lex|::TOK_IDENT -> |icor|::fail_zero(prog, n_s),
+        |icor|::tok_kind(ts, col_i) == |lex|::TOK_EQ -> scan_const_expr(src, ts, col_i + 1, col_i + 1, 0, flags, n_s, n_l, 0, 0, prog),
+        |icor|::tok_kind(ts, col_i) == |lex|::TOK_COLON -> scan_cty(src, ts, col_i + 1, col_i + 1, 0, flags, n_s, n_l, prog),
         _ -> |icor|::fail_zero(prog, n_s)
     }
     machine scan_cty(
@@ -1292,19 +1294,9 @@ public machine scan_const(
             true -> t_e - t_s,
             _ -> 0
         };
-        let val_i: u64 = eq_i + 1;
-        let v_s: u64 = |icor|::tok_start(ts, val_i);
-        let v_l: u64 = ts.tokens[val_i].len;
-        let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, v_s, v_l);
-        let suf_ok: bool = |icor|::const_suffix_ok(src, t_s, t_l, parsed.suf_kind);
-        let floating: bool = |icor|::span_eq_lit(src, t_s, t_l, "f32") || |icor|::span_eq_lit(src, t_s, t_l, "f64");
-        transition !floating && !|icor|::span_eq_lit(src, t_s, t_l, "bool") && |icor|::tok_kind(ts, val_i) == |lex|::TOK_INT && |icor|::tok_kind(ts, val_i + 1) == |lex|::TOK_SEMI {
-            true ->
-                match parsed.ok && suf_ok {
-                    true -> push_c(val_i + 2, flags, n_s, n_l, t_s, t_l, 0, 0, parsed.val, prog),
-                    _ -> |icor|::fail_zero(prog, n_s)
-                },
-            _ -> scan_const_expr(src, ts, val_i, val_i, 0, flags, n_s, n_l, t_s, t_l, prog)
+        transition t_l > 0 {
+            true -> scan_const_expr(src, ts, eq_i + 1, eq_i + 1, 0, flags, n_s, n_l, t_s, t_l, prog),
+            _ -> |icor|::fail_zero(prog, n_s)
         }
     }
     machine scan_const_expr(
@@ -1361,15 +1353,34 @@ public machine scan_const(
         let f32_type: bool = |icor|::span_eq_lit(src, t_s, t_l, "f32");
         let f64_type: bool = |icor|::span_eq_lit(src, t_s, t_l, "f64");
         let boolean: bool = |icor|::span_eq_lit(src, t_s, t_l, "bool");
-        transition f32_type || f64_type || boolean {
-            true -> scalar_tokens(src, ts, start_i, semi_i, semi_i, flags, n_s, n_l, t_s, t_l, f64_type, boolean, prog),
-            _ -> finish_expression(src, ts, start_i, semi_i, flags, n_s, n_l, t_s, t_l, prog)
+        scalar_tokens(src, ts, start_i, start_i, semi_i, semi_i, flags, n_s, n_l, t_s, t_l, f32_type || f64_type, f64_type, boolean, prog)
+    }
+
+    // Numeric suffixes already name the type in the source buffer. Reuse the
+    // lexer's landing and the annotation matcher, including nonstandard widths.
+    machine integer_suffix_length(
+        source: @[u8],
+        literal: |lex|::Token,
+        suffix: u8
+    ) -> u64 {
+        transition suffix != |lex|::INT_SUF_NONE && literal.start <= source.length && literal.len <= source.length - literal.start {
+            true -> {
+                let end: u64 = literal.start + literal.len;
+                match {
+                    literal.len > 1 && |icor|::const_suffix_ok(source, end - 1, 1, suffix) -> 1,
+                    literal.len > 2 && |icor|::const_suffix_ok(source, end - 2, 2, suffix) -> 2,
+                    literal.len > 3 && |icor|::const_suffix_ok(source, end - 3, 3, suffix) -> 3,
+                    _ -> 0
+                }
+            },
+            _ -> 0
         }
     }
 
     machine scalar_tokens(
         src: @[u8],
         ts: @|lex|::TokenStream,
+        original: u64,
         first: u64,
         end: u64,
         semi_i: u64,
@@ -1378,11 +1389,12 @@ public machine scan_const(
         n_l: u64,
         t_s: u64,
         t_l: u64,
+        floating: bool,
         f64_type: bool,
         boolean: bool,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
-        requires first < end, end <= semi_i, semi_i < |lex|::TOK_LAST
+        requires original <= first, first < end, end <= semi_i, semi_i < |lex|::TOK_LAST
         terminates by end - first
     {
         let diagnostic: u8 = match {
@@ -1396,30 +1408,67 @@ public machine scan_const(
         let signed: bool = last > first && last - first == 1 && |icor|::tok_kind(ts, first) == |lex|::TOK_MINUS;
         transition {
             next < last && last <= semi_i && |icor|::tok_kind(ts, first) == |lex|::TOK_LPAREN && k == |lex|::TOK_RPAREN && (last - next) < (end - first) ->
-                scalar_tokens(src, ts, next, last, semi_i, flags, n_s, n_l, t_s, t_l, f64_type, boolean, prog),
-            boolean && first == last && k == |lex|::TOK_TRUE -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, 0, 0, 1, prog),
-            boolean && first == last && k == |lex|::TOK_FALSE -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, 0, 0, 0, prog),
+                scalar_tokens(src, ts, original, next, last, semi_i, flags, n_s, n_l, t_s, t_l, floating, f64_type, boolean, prog),
+            !floating && !boolean && (first == last || signed) && k == |lex|::TOK_INT -> {
+                let literal: |lex|::Token = ts.tokens[last];
+                let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, literal.start, literal.len);
+                let suffix_length: u64 = match t_l == 0 {
+                    true -> integer_suffix_length(src, literal, parsed.suf_kind),
+                    _ -> 0
+                };
+                let end_byte: u64 = |icor|::tok_end(ts, last);
+                let negative: bool = signed && parsed.val != 0;
+                let value: u64 = match negative {
+                    true -> 0u64 -% parsed.val,
+                    _ -> parsed.val
+                };
+                let declaration_flags: u8 = match negative {
+                    true -> flags | |ptab|::FLAG_CONST_NEGATIVE,
+                    _ -> flags
+                };
+                transition {
+                    !parsed.ok -> |icor|::fail_zero(prog, literal.start),
+                    t_l > 0 && |icor|::const_suffix_ok(src, t_s, t_l, parsed.suf_kind) ->
+                        push_c(semi_i + 1, declaration_flags, n_s, n_l, t_s, t_l, 0, 0, value, prog),
+                    suffix_length > 0 && suffix_length <= end_byte ->
+                        push_c(semi_i + 1, declaration_flags, n_s, n_l, end_byte - suffix_length, suffix_length, 0, 0, value, prog),
+                    _ -> |icor|::fail_zero(prog, literal.start)
+                }
+            },
+            (boolean || t_l == 0) && first == last && k == |lex|::TOK_TRUE -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, 0, 0, 1, prog),
+            (boolean || t_l == 0) && first == last && k == |lex|::TOK_FALSE -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, 0, 0, 0, prog),
+            t_l > 0 && !floating && !boolean -> finish_expression(src, ts, original, semi_i, flags, n_s, n_l, t_s, t_l, prog),
             !boolean && (last == first || signed) && (k == |lex|::TOK_FLOAT || k == |lex|::TOK_INT) -> {
                 let number: |lex|::Token = ts.tokens[last];
                 let parsed: |lex|::ParsedFloat = parse_number(src, number, k, f64_type);
                 // An anonymous integer zero has no sign before landing. A decimal float does.
                 let sign: u64 = match {
                     !signed || (k == |lex|::TOK_INT && parsed.bits == 0) -> 0,
-                    f64_type -> 0x8000000000000000u64,
+                    parsed.is_f64 != 0 -> 0x8000000000000000u64,
                     _ -> 0x80000000u64
                 };
-                match parsed.ok && ((parsed.is_f64 != 0) == f64_type) {
-                    true -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, 0, 0, parsed.bits ^ sign, prog),
+                let end_byte: u64 = |icor|::tok_end(ts, last);
+                match {
+                    t_l == 0 && parsed.ok && parsed.suf_kind != |lex|::FLT_SUF_NONE && end_byte >= 3 ->
+                        push_c(semi_i + 1, flags, n_s, n_l, end_byte - 3, 3, 0, 0, parsed.bits ^ sign, prog),
+                    t_l > 0 && parsed.ok && ((parsed.is_f64 != 0) == f64_type) -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, 0, 0, parsed.bits ^ sign, prog),
                     _ -> |icor|::fail_zero_kind(prog, diagnostic, number.start)
                 }
             },
+            t_l == 0 -> |icor|::fail_zero(prog, |icor|::tok_start(ts, original)),
             first == last && k == |lex|::TOK_IDENT -> {
                 let name: |lex|::Token = ts.tokens[first];
                 let id: u64 = previous_scalar(src, prog, name, prog.decl_count);
                 match id > 0 && id < |arena|::MAX_DECLS {
                     true -> {
                         let prior: |ptab|::Decl = prog.decls[id];
-                        let same_type: bool = |icor|::spans_eq(src, prior.ret_type_start, prior.ret_type_len, t_s, t_l);
+                        let same_type: bool = (boolean && prior.ret_type_len == 0 && prior.byte_size == |psi|::TY_BOOL as u64) || |icor|::spans_eq(
+                            src,
+                            prior.ret_type_start,
+                            prior.ret_type_len,
+                            t_s,
+                            t_l
+                        );
                         match {
                             same_type && prior.alias_type_len == 0 -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, 0, 0, prior.const_val, prog),
                             same_type && boolean && prior.const_val == |ptab|::PENDING_BOOLEAN ->
@@ -1574,7 +1623,12 @@ public machine scan_const(
             alias_type_len: as_l,
             mono_origin_decl: 0,
             mono_id: 0,
-            byte_size: 0,
+            // A Boolean literal has no type spelling. Use the same resolved
+            // scalar ID as a declaration restored from another batch.
+            byte_size: match t_l == 0 {
+                true -> |psi|::TY_BOOL as u64,
+                _ -> 0
+            },
             align: 0,
             const_val: cv
         };

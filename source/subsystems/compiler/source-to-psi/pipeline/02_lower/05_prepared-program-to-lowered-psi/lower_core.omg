@@ -1581,6 +1581,7 @@ public machine emit_declared_constant(
         true -> decl.byte_size as u16,
         _ -> resolve_builtin_type(src, decl.ret_type_start, decl.ret_type_len)
     };
+    let operand: |ptab|::ConstantOperand = |ptab|::constant_operand(decl);
     let floating: bool = |psi|::is_float_type(ty);
     let op: u8 = match floating {
         true -> |psi|::OP_CONST_FLOAT,
@@ -1591,7 +1592,7 @@ public machine emit_declared_constant(
         compatible && ty == |psi|::TY_BOOL && decl.const_val == |ptab|::PENDING_BOOLEAN && decl.alias_type_len > 0 ->
             emit_val_inst_local(PENDING_BOOLEAN_INITIALIZER, ty, decl.alias_type_start, decl.alias_type_len, decl.file_id, pos, ir),
         compatible && (!floating || decl.alias_type_len == 0) && (ty != |psi|::TY_BOOL || decl.const_val <= 1) ->
-            emit_val_inst_local(op, ty, 0, 0, decl.const_val, pos, ir),
+            emit_val_inst_local(op, ty, operand.negative, 0, operand.magnitude, pos, ir),
         _ -> 0
     };
     transition vid > 0 {
