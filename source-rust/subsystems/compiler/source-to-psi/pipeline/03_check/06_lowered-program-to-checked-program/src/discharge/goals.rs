@@ -478,6 +478,66 @@ pub(crate) enum ArrivalOutcome {
     },
 }
 
+const ARRIVAL_HYPOTHESIS_INLINE_THRESHOLD: usize = 16;
+
+fn resolve_hypothesis_rows(
+    needed_propositions: &[Proposition],
+    available_propositions: &[Proposition],
+    available_rows: &[terminal_check_tables::KnowledgeId],
+) -> Option<Vec<terminal_check_tables::KnowledgeId>> {
+    use std::hash::BuildHasher;
+
+    let mut resolved = Vec::with_capacity(needed_propositions.len());
+    if available_propositions.len() <= ARRIVAL_HYPOTHESIS_INLINE_THRESHOLD
+        || needed_propositions.len() <= 2
+    {
+        for needed in needed_propositions {
+            let hypothesis_index = available_propositions.iter().position(|p| p == needed)?;
+            resolved.push(available_rows[hypothesis_index]);
+        }
+        return Some(resolved);
+    }
+    let capacity = available_propositions
+        .len()
+        .saturating_mul(2)
+        .max(ARRIVAL_HYPOTHESIS_INLINE_THRESHOLD * 2)
+        .next_power_of_two();
+    let mask = capacity - 1;
+    let mut slots: Vec<Option<usize>> = vec![None; capacity];
+    let hasher = arena::BuildIndexHasher;
+    for (hypothesis_index, proposition) in available_propositions.iter().enumerate() {
+        let mut slot_position = (hasher.hash_one(proposition) as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                None => {
+                    slots[slot_position] = Some(hypothesis_index);
+                    break;
+                }
+                Some(existing_index) if available_propositions[existing_index] == *proposition => {
+                    break;
+                }
+                Some(_) => {
+                    slot_position = (slot_position + 1) & mask;
+                }
+            }
+        }
+    }
+    for needed in needed_propositions {
+        let mut slot_position = (hasher.hash_one(needed) as usize) & mask;
+        let mut matched_index = None;
+        while let Some(existing_index) = slots[slot_position] {
+            if available_propositions[existing_index] == *needed {
+                matched_index = Some(existing_index);
+                break;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        let hypothesis_index = matched_index?;
+        resolved.push(available_rows[hypothesis_index]);
+    }
+    Some(resolved)
+}
+
 impl VerifiedArrivalEvidence {
     fn resolve_rows(
         &self,
@@ -490,16 +550,16 @@ impl VerifiedArrivalEvidence {
         if self.fact.proposition != *goal {
             return None;
         }
-        let mut assumption_rows = Vec::with_capacity(self.used_assumptions.len());
-        for needed in &self.used_assumptions {
-            let pos = hypotheses.assumptions.iter().position(|p| p == needed)?;
-            assumption_rows.push(hypotheses.assumption_rows[pos]);
-        }
-        let mut axiom_rows = Vec::with_capacity(self.used_axioms.len());
-        for needed in &self.used_axioms {
-            let pos = hypotheses.axioms.iter().position(|p| p == needed)?;
-            axiom_rows.push(hypotheses.axiom_rows[pos]);
-        }
+        let assumption_rows = resolve_hypothesis_rows(
+            &self.used_assumptions,
+            &hypotheses.assumptions,
+            &hypotheses.assumption_rows,
+        )?;
+        let axiom_rows = resolve_hypothesis_rows(
+            &self.used_axioms,
+            &hypotheses.axioms,
+            &hypotheses.axiom_rows,
+        )?;
         Some((assumption_rows, axiom_rows))
     }
 
@@ -1233,4 +1293,56 @@ fn index_relation(
         IndexRelation::LessThan => Proposition::LessThan(a, b),
         IndexRelation::LessOrEqual => Proposition::LessOrEqual(a, b),
     }))
+}
+
+#[cfg(test)]
+mod arrival_resolution_tests {
+    use super::resolve_hypothesis_rows;
+    use arena::NumericId;
+    use semantic_vocabulary::{Proposition, PropositionId};
+    use terminal_check_tables::KnowledgeId;
+
+    fn atom(raw: u64) -> Proposition {
+        Proposition::Atom(PropositionId::new(raw).expect("nonzero proposition id"))
+    }
+
+    fn knowledge(raw: u64) -> KnowledgeId {
+        KnowledgeId::new(raw).expect("nonzero knowledge id")
+    }
+
+    #[test]
+    fn resolve_hypothesis_rows_preserves_first_match_for_inline_and_indexed_paths() {
+        let small_available = vec![atom(1), atom(2), atom(1)];
+        let small_rows = vec![knowledge(10), knowledge(20), knowledge(30)];
+        assert_eq!(
+            resolve_hypothesis_rows(&[atom(2), atom(1)], &small_available, &small_rows),
+            Some(vec![knowledge(20), knowledge(10)])
+        );
+        assert_eq!(
+            resolve_hypothesis_rows(&[atom(99)], &small_available, &small_rows),
+            None
+        );
+
+        let mut large_available: Vec<Proposition> = (1..=32).map(atom).collect();
+        large_available.push(atom(5));
+        let large_rows: Vec<KnowledgeId> = (101..=133).map(knowledge).collect();
+        let needed = vec![atom(30), atom(5), atom(1), atom(17)];
+        assert_eq!(
+            resolve_hypothesis_rows(&needed, &large_available, &large_rows),
+            Some(vec![
+                knowledge(130),
+                knowledge(105),
+                knowledge(101),
+                knowledge(117),
+            ])
+        );
+        assert_eq!(
+            resolve_hypothesis_rows(
+                &[atom(1), atom(2), atom(3), atom(999)],
+                &large_available,
+                &large_rows,
+            ),
+            None
+        );
+    }
 }

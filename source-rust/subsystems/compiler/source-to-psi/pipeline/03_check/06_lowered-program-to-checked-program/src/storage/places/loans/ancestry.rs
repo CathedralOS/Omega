@@ -1258,16 +1258,27 @@ impl<'a> super::super::Storage<'a> {
                 "a loan row that no call or reference formation owns",
             ));
         }
+        let mut duration_loan_by_obligation = vec![None; tables.obligations.len()];
+        for (loan_index, loan) in formed.iter().enumerate() {
+            if loan.invocation.is_some()
+                && loan.lifetime.is_none()
+                && let Some(slot) =
+                    duration_loan_by_obligation.get_mut(index(loan.obligation.get()))
+            {
+                slot.get_or_insert(loan_index);
+            }
+        }
         let mut disposed = vec![false; tables.obligations.len()];
         for (edge, row) in tables.edges.iter() {
             for disposition in &row.dispositions {
-                let Some(loan) = formed.iter().find(|loan| {
-                    loan.obligation == disposition.obligation
-                        && loan.invocation.is_some()
-                        && loan.lifetime.is_none()
-                }) else {
+                let Some(loan_index) = duration_loan_by_obligation
+                    .get(index(disposition.obligation.get()))
+                    .copied()
+                    .flatten()
+                else {
                     continue;
                 };
+                let loan = &formed[loan_index];
                 let invocation = tables
                     .invocations
                     .get(loan.invocation.unwrap())
