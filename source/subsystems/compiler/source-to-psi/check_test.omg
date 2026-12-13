@@ -4472,6 +4472,18 @@ machine check_polynomial_rank_progress(
     require_true(compile_and_check_mono(decreasing, ts, prog, mono, ir, cs));
     let full_index: @[u8] = "machine clear(i:u64) requires i <= 65536 terminates by 2 * (65536 - i) + 1 { transition i < 65536 { true -> step(i), _ -> {} } } machine step(i:u64) requires i < 65536 terminates by 2 * (65536 - i) { clear(i + 1) }";
     require_true(compile_and_check_mono(full_index, ts, prog, mono, ir, cs));
+    let guarded_local: @[u8] = "machine clear(i:u64) requires i <= 64 terminates by 2 * (64 - i) + 1 { transition i < 64 { true -> step(i), _ -> {} } } machine step(i:u64) requires i < 64 terminates by 2 * (64 - i) { let next: u64 = i + 1; transition next < 64 { true -> clear(next), _ -> {} } }";
+    require_true(compile_and_check_mono(guarded_local, ts, prog, mono, ir, cs));
+    let guarded_twice: @[u8] = "machine clear(i:u64) requires i <= 64 terminates by 2 * (64 - i) + 1 { transition i < 64 { true -> step(i), _ -> {} } } machine step(i:u64) requires i < 64 terminates by 2 * (64 - i) { let next: u64 = i + 1; let alias: u64 = next; transition alias < 64 { true -> clear(alias), _ -> {} } }";
+    require_true(compile_and_check_mono(guarded_twice, ts, prog, mono, ir, cs));
+    let guarded_preserve: @[u8] = "machine clear(i:u64) requires i <= 64 terminates by 2 * (64 - i) + 2 { transition i < 64 { true -> step(i), _ -> {} } } machine step(i:u64) requires i < 64 terminates by 2 * (64 - i) { let next: u64 = i + 1; transition next < 64 { true -> clear(next), _ -> {} } }";
+    require_true(compile_and_check_mono(guarded_preserve, ts, prog, mono, ir, cs));
+    let guarded_increase: @[u8] = "machine clear(i:u64) requires i <= 64 terminates by 2 * (64 - i) + 3 { transition i < 64 { true -> step(i), _ -> {} } } machine step(i:u64) requires i < 64 terminates by 2 * (64 - i) { let next: u64 = i + 1; transition next < 64 { true -> clear(next), _ -> {} } }";
+    require_true(!compile_and_check_mono(guarded_increase, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
+    let guarded_mutable: @[u8] = "machine clear(i:u64) requires i <= 64 terminates by 2 * (64 - i) + 1 { transition i < 64 { true -> step(i), _ -> {} } } machine step(i:u64) requires i < 64 terminates by 2 * (64 - i) { mutable next: u64 = i + 1; next = i; transition next < 64 { true -> clear(next), _ -> {} } }";
+    require_true(!compile_and_check_mono(guarded_mutable, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
+    let guarded_join: @[u8] = "machine clear(i:u64) requires i <= 64 terminates by 2 * (64 - i) + 1 { transition i < 64 { true -> step(i), _ -> {} } } machine step(i:u64) requires i < 64 terminates by 2 * (64 - i) { let next: u64 = match i == 0 { true -> i, _ -> i + 1 }; transition next < 64 { true -> clear(next), _ -> {} } }";
+    require_true(!compile_and_check_mono(guarded_join, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
     let preserving: @[u8] = "machine clear(i:u64) requires i <= 64 terminates by 2 * (64 - i) + 2 { transition i < 64 { true -> step(i), _ -> {} } } machine step(i:u64) requires i < 64 terminates by 2 * (64 - i) { clear(i + 1) }";
     require_true(compile_and_check_mono(preserving, ts, prog, mono, ir, cs));
     let increasing: @[u8] = "machine clear(i:u64) requires i <= 64 terminates by 2 * (64 - i) + 3 { transition i < 64 { true -> step(i), _ -> {} } } machine step(i:u64) requires i < 64 terminates by 2 * (64 - i) { clear(i + 1) }";

@@ -31,19 +31,38 @@ machine current_scalar_key(
 ) -> bool
     requires place < |psi|::MAX_PLACES
 {
+    match (key as u64) < VALUE_KEY_BASE {
+        true -> |cint|::place_val_key(body, state, place) == key,
+        _ -> immutable_scalar_source(body, state, place, key, before) != 0
+    }
+}
+
+// A read can cross a branch only while its key and the live binding
+// still identify the same earlier definition.
+public machine immutable_scalar_source(
+    body: @|psi|::TerminalMachine,
+    state: @|cst|::CheckState,
+    place: u64,
+    key: u16,
+    before: u64
+) -> u64
+    requires place < |psi|::MAX_PLACES
+{
     let slot: u64 = |cint|::place_slot(body, place);
     let identity: u64 = key as u64;
     transition {
-        |cint|::place_val_key(body, state, place) != key -> false,
-        identity < VALUE_KEY_BASE -> true,
+        |cint|::place_val_key(body, state, place) != key -> 0,
         identity > VALUE_KEY_BASE && identity < VALUE_KEY_BASE + |psi|::MAX_VALS && slot > 0 && slot < |psi|::MAX_PLACES -> {
             let source: u64 = identity - VALUE_KEY_BASE;
             let binding: |psi|::Place = body.places[place];
-            binding.kind == |psi|::PLACE_LOCAL && binding.mutable_flag == 0 && binding.field_count == 1 && state.place_state[place] == |cst|::PSTATE_INIT
-                && state.place_live[slot] == 1 && state.place_val[slot] == source && source < |psi|::MAX_VALS && state.val_known[source] == 1
-                && state.val_key[source] == 0 && body.vals[source].type_id == binding.type_id && |psi|::defining_inst(body, source, before) != 0
+            match binding.kind == |psi|::PLACE_LOCAL && binding.mutable_flag == 0 && binding.field_count == 1 && state.place_state[place] == |cst|::PSTATE_INIT
+                    && state.place_live[slot] == 1 && state.place_val[slot] == source && source < |psi|::MAX_VALS && state.val_known[source] == 1
+                    && state.val_key[source] == 0 && body.vals[source].type_id == binding.type_id && |psi|::defining_inst(body, source, before) != 0 {
+                true -> source,
+                _ -> 0
+            }
         },
-        _ -> false
+        _ -> 0
     }
 }
 
