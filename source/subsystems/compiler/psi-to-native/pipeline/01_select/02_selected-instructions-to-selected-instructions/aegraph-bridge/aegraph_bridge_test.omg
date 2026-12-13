@@ -12,6 +12,7 @@ use shared_literal_group.omg as slg;
 use copy_transfer_replay.omg as ctr;
 use algebra_values.omg as av;
 use packed_isolated_replay.omg as pir;
+use packed_regions_replay.omg as prr;
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
@@ -22,6 +23,7 @@ public data TestBufs {
     xfer_ws: |ctr|::TransferWorkspace;
     alg_ws: |av|::AlgebraWorkspace;
     mix_ws: |pir|::MixedWorkspace;
+    preg_ws: |prr|::PackedRegionWorkspace;
     insts: [|rp|::BridgeInst; 16];
     live_after: [u64; 16];
     known_consts: [u64; 16];
@@ -2736,4 +2738,308 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         2u16,
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_BAD_PACKED_INPUT_ACTION);
+}
+
+machine mk_preg_row(
+    instruction_id: u32,
+    op_kind: u8,
+    read_count: u8,
+    read0: u32,
+    read1: u32,
+    bank: u16,
+    destination: u32,
+    uses: u32,
+    imm_u16: u16,
+    encoded_bytes: u32
+) -> |prr|::PackedRegionRow {
+    |prr|::PackedRegionRow {
+        instruction_id: instruction_id,
+        op_kind: op_kind,
+        read_count: read_count,
+        read0: read0,
+        read1: read1,
+        read0_bank: bank,
+        read1_bank: bank,
+        destination: destination,
+        destination_bank: bank,
+        uses: uses,
+        imm_u16: imm_u16,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        has_effects: false
+    }
+}
+
+machine mk_preg_form(
+    op_kind: u8,
+    imm_u16: u16,
+    encoded_bytes: u32,
+    latency: u32,
+    child_count: u8,
+    child0: u32,
+    child1: u32
+) -> |prr|::PackedGraphForm {
+    |prr|::PackedGraphForm {
+        op_kind: op_kind,
+        imm_u16: imm_u16,
+        has_bytes: true,
+        encoded_bytes: encoded_bytes,
+        latency: latency,
+        child_count: child_count,
+        child0: child0,
+        child1: child1
+    }
+}
+
+public machine test_packed_regions_and_literal_transfers_replay(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    let no_prems: [|prr|::PackedPremiseLiteral; 0] = [];
+    let no_leaves: [u32; 0] = [];
+    let no_cutoffs: [u64; 0] = [];
+
+    // 1. `scalar_and_vector_zero_have_different_output_banks` (`regions.rs:385`):
+    //    orig: r1 = Mat(0), r2 = VecZero (bank 2), r3 = Mat(0) -> ret: r1 = Mat(0), r2 = VecZero, r3 = Copy(r1).
+    let z_orig: [|prr|::PackedRegionRow; 3] = [
+        mk_preg_row(10u32, |prr|::PROW_MATERIALIZE_U16, 0u8, 0u32, 0u32, 0u16, 1u32, 1u32, 0u16, 4u32),
+        mk_preg_row(11u32, |prr|::PROW_PACKED_ZERO, 0u8, 0u32, 0u32, 2u16, 2u32, 1u32, 0u16, 4u32),
+        mk_preg_row(12u32, |prr|::PROW_MATERIALIZE_U16, 0u8, 0u32, 0u32, 0u16, 3u32, 1u32, 0u16, 4u32)
+    ];
+    let z_ret: [|prr|::PackedRegionRow; 3] = [
+        mk_preg_row(10u32, |prr|::PROW_MATERIALIZE_U16, 0u8, 0u32, 0u32, 0u16, 1u32, 0u32, 0u16, 4u32),
+        mk_preg_row(11u32, |prr|::PROW_PACKED_ZERO, 0u8, 0u32, 0u32, 2u16, 2u32, 0u32, 0u16, 4u32),
+        mk_preg_row(12u32, |prr|::PROW_COPY_I64, 1u8, 1u32, 0u32, 0u16, 3u32, 0u32, 0u16, 4u32)
+    ];
+    let z_classes: [|prr|::PackedGraphClass; 2] = [
+        |prr|::PackedGraphClass { forms_start: 0u32, forms_len: 1u32 },
+        |prr|::PackedGraphClass { forms_start: 1u32, forms_len: 1u32 }
+    ];
+    let z_forms: [|prr|::PackedGraphForm; 2] = [
+        mk_preg_form(|prr|::PROW_MATERIALIZE_U16, 0u16, 4u32, 1u32, 0u8, 0u32, 0u32),
+        mk_preg_form(|prr|::PROW_PACKED_ZERO, 0u16, 4u32, 1u32, 0u8, 0u32, 0u32)
+    ];
+    let z_picks: [u32; 2] = [0u32, 0u32];
+    let z_roots: [u32; 3] = [0u32, 1u32, 0u32];
+    require_true(|prr|::verify_packed_region(
+        2u16,
+        true,
+        12u32,
+        12u32,
+        @z_orig[..],
+        @z_ret[..],
+        @no_prems[..],
+        @z_classes[..],
+        @z_forms[..],
+        @z_picks[..],
+        @z_roots[..],
+        @no_leaves[..],
+        @no_cutoffs[..],
+        @mutable bufs.preg_ws
+    ) == |prr|::PREG_STATUS_OK);
+
+    // Copying vector zero r2 into scalar r3 rejects (`CHANGED_BANK`).
+    mutable z_bad_bank: [|prr|::PackedRegionRow; 3] = z_ret;
+    z_bad_bank[2u64].read0 = 2u32;
+    require_true(|prr|::verify_packed_region(
+        2u16,
+        true,
+        12u32,
+        12u32,
+        @z_orig[..],
+        @z_bad_bank[..],
+        @no_prems[..],
+        @z_classes[..],
+        @z_forms[..],
+        @z_picks[..],
+        @z_roots[..],
+        @no_leaves[..],
+        @no_cutoffs[..],
+        @mutable bufs.preg_ws
+    ) == |prr|::PREG_STATUS_CHANGED_BANK);
+
+    // 2. `a_scratch_definition_cannot_change_the_original_bank` (`regions.rs:417`):
+    //    orig: 0:r1=Copy(r0,uses 1), 1:r2=Copy(r1,uses 1), 2:r3=VecZero(uses 1).
+    //    ret:  1:r2=Copy(r0), 4:r4=VecZero, 2:r3=PackedCopy(r4).
+    let s_orig: [|prr|::PackedRegionRow; 3] = [
+        mk_preg_row(0u32, |prr|::PROW_COPY_I64, 1u8, 0u32, 0u32, 0u16, 1u32, 1u32, 0u16, 4u32),
+        mk_preg_row(1u32, |prr|::PROW_COPY_I64, 1u8, 1u32, 0u32, 0u16, 2u32, 1u32, 0u16, 4u32),
+        mk_preg_row(2u32, |prr|::PROW_PACKED_ZERO, 0u8, 0u32, 0u32, 2u16, 3u32, 1u32, 0u16, 4u32)
+    ];
+    let s_ret: [|prr|::PackedRegionRow; 3] = [
+        mk_preg_row(1u32, |prr|::PROW_COPY_I64, 1u8, 0u32, 0u32, 0u16, 2u32, 0u32, 0u16, 4u32),
+        mk_preg_row(4u32, |prr|::PROW_PACKED_ZERO, 0u8, 0u32, 0u32, 2u16, 4u32, 0u32, 0u16, 4u32),
+        mk_preg_row(2u32, |prr|::PROW_PACKED_COPY, 1u8, 4u32, 0u32, 2u16, 3u32, 0u32, 0u16, 4u32)
+    ];
+    let s_forms: [|prr|::PackedGraphForm; 2] = [
+        mk_preg_form(|prr|::PROW_INPUT_SCALAR, 0u16, 0u32, 0u32, 0u8, 0u32, 0u32),
+        mk_preg_form(|prr|::PROW_PACKED_ZERO, 0u16, 4u32, 1u32, 0u8, 0u32, 0u32)
+    ];
+    let s_roots: [u32; 2] = [0u32, 1u32];
+    let s_leaves: [u32; 1] = [0u32];
+    let s_cutoffs: [u64; 1] = [0u64];
+    require_true(|prr|::verify_packed_region(
+        2u16,
+        true,
+        12u32,
+        12u32,
+        @s_orig[..],
+        @s_ret[..],
+        @no_prems[..],
+        @z_classes[..],
+        @s_forms[..],
+        @z_picks[..],
+        @s_roots[..],
+        @s_leaves[..],
+        @s_cutoffs[..],
+        @mutable bufs.preg_ws
+    ) == |prr|::PREG_STATUS_OK);
+
+    // Scratch reusing original reg r1 (scalar bank) as packed zero rejects (`CHANGED_INST_OR_BANK`).
+    mutable s_bad_scratch: [|prr|::PackedRegionRow; 3] = s_ret;
+    s_bad_scratch[1u64].destination = 1u32;
+    s_bad_scratch[2u64].read0 = 1u32;
+    require_true(|prr|::verify_packed_region(
+        2u16,
+        true,
+        12u32,
+        12u32,
+        @s_orig[..],
+        @s_bad_scratch[..],
+        @no_prems[..],
+        @z_classes[..],
+        @s_forms[..],
+        @z_picks[..],
+        @s_roots[..],
+        @s_leaves[..],
+        @s_cutoffs[..],
+        @mutable bufs.preg_ws
+    ) == |prr|::PREG_STATUS_CHANGED_INST_OR_BANK);
+
+    // 3. `equal_external_bits_still_require_the_latest_input_and_its_primary_copy` (`literal_transfers/tests.rs:106`):
+    //    premises: 0=1, 1=1
+    //    orig: 2:r2=VecZero(uses 1), 3:r4=Copy(r3,uses 0 -> dead!), 4:r5=Copy(r0,uses 1), 5:r6=Copy(r1,uses 1)
+    //    ret:  2:r2=VecZero, 4:r5=Copy(r1) (latest survivor!), 5:r6=Copy(r5) (secondary copies primary r5!)
+    let lt_prems: [|prr|::PackedPremiseLiteral; 2] = [
+        |prr|::PackedPremiseLiteral { source_reg: 0u32, bits: 1u16 },
+        |prr|::PackedPremiseLiteral { source_reg: 1u32, bits: 1u16 }
+    ];
+    let lt_orig: [|prr|::PackedRegionRow; 4] = [
+        mk_preg_row(2u32, |prr|::PROW_PACKED_ZERO, 0u8, 0u32, 0u32, 2u16, 2u32, 1u32, 0u16, 4u32),
+        mk_preg_row(3u32, |prr|::PROW_COPY_I64, 1u8, 3u32, 0u32, 0u16, 4u32, 0u32, 0u16, 4u32),
+        mk_preg_row(4u32, |prr|::PROW_COPY_I64, 1u8, 0u32, 0u32, 0u16, 5u32, 1u32, 0u16, 4u32),
+        mk_preg_row(5u32, |prr|::PROW_COPY_I64, 1u8, 1u32, 0u32, 0u16, 6u32, 1u32, 0u16, 4u32)
+    ];
+    let lt_ret: [|prr|::PackedRegionRow; 3] = [
+        mk_preg_row(2u32, |prr|::PROW_PACKED_ZERO, 0u8, 0u32, 0u32, 2u16, 2u32, 0u32, 0u16, 4u32),
+        mk_preg_row(4u32, |prr|::PROW_COPY_I64, 1u8, 1u32, 0u32, 0u16, 5u32, 0u32, 0u16, 4u32),
+        mk_preg_row(5u32, |prr|::PROW_COPY_I64, 1u8, 5u32, 0u32, 0u16, 6u32, 0u32, 0u16, 4u32)
+    ];
+    let lt_classes: [|prr|::PackedGraphClass; 2] = [
+        |prr|::PackedGraphClass { forms_start: 0u32, forms_len: 1u32 },
+        |prr|::PackedGraphClass { forms_start: 1u32, forms_len: 3u32 }
+    ];
+    let lt_forms: [|prr|::PackedGraphForm; 4] = [
+        mk_preg_form(|prr|::PROW_PACKED_ZERO, 0u16, 4u32, 1u32, 0u8, 0u32, 0u32),
+        mk_preg_form(|prr|::PROW_MATERIALIZE_U16, 1u16, 4u32, 1u32, 0u8, 0u32, 0u32),
+        mk_preg_form(|prr|::PROW_INPUT_SCALAR, 0u16, 0u32, 0u32, 0u8, 0u32, 0u32),
+        mk_preg_form(|prr|::PROW_INPUT_SCALAR, 0u16, 0u32, 0u32, 0u8, 0u32, 0u32)
+    ];
+    let lt_picks: [u32; 2] = [0u32, 1u32];
+    let lt_roots: [u32; 3] = [0u32, 1u32, 1u32];
+    let lt_leaves: [u32; 2] = [0u32, 1u32];
+    let lt_cutoffs: [u64; 2] = [1u64, 2u64];
+    require_true(|prr|::verify_packed_region(
+        2u16,
+        true,
+        16u32,
+        12u32,
+        @lt_orig[..],
+        @lt_ret[..],
+        @lt_prems[..],
+        @lt_classes[..],
+        @lt_forms[..],
+        @lt_picks[..],
+        @lt_roots[..],
+        @lt_leaves[..],
+        @lt_cutoffs[..],
+        @mutable bufs.preg_ws
+    ) == |prr|::PREG_STATUS_OK);
+
+    // Primary copying older r0 instead of latest survivor r1 rejects (`WRONG_OPERAND_TRANSFER`).
+    mutable lt_old_src: [|prr|::PackedRegionRow; 3] = lt_ret;
+    lt_old_src[1u64].read0 = 0u32;
+    require_true(|prr|::verify_packed_region(
+        2u16,
+        true,
+        16u32,
+        12u32,
+        @lt_orig[..],
+        @lt_old_src[..],
+        @lt_prems[..],
+        @lt_classes[..],
+        @lt_forms[..],
+        @lt_picks[..],
+        @lt_roots[..],
+        @lt_leaves[..],
+        @lt_cutoffs[..],
+        @mutable bufs.preg_ws
+    ) == |prr|::PREG_STATUS_WRONG_OPERAND_TRANSFER);
+
+    // Secondary copying r1 directly instead of primary r5 rejects (`WRONG_OPERAND_TRANSFER`).
+    mutable lt_bad_sec: [|prr|::PackedRegionRow; 3] = lt_ret;
+    lt_bad_sec[2u64].read0 = 1u32;
+    require_true(|prr|::verify_packed_region(
+        2u16,
+        true,
+        16u32,
+        12u32,
+        @lt_orig[..],
+        @lt_bad_sec[..],
+        @lt_prems[..],
+        @lt_classes[..],
+        @lt_forms[..],
+        @lt_picks[..],
+        @lt_roots[..],
+        @lt_leaves[..],
+        @lt_cutoffs[..],
+        @mutable bufs.preg_ws
+    ) == |prr|::PREG_STATUS_WRONG_OPERAND_TRANSFER);
+
+    // 4. Commutative U32x4 lane op rewrite on x86_64 (bank 5):
+    //    orig: r2 = AddU32x4(r0, r1) -> ret: r2 = AddU32x4(r1, r0) (same normalized term!).
+    let lane_orig: [|prr|::PackedRegionRow; 1] = [mk_preg_row(1u32, |prr|::PROW_PACKED_ADD_U32X4, 2u8, 0u32, 1u32, 5u16, 2u32, 1u32, 0u16, 4u32)];
+    let lane_ret: [|prr|::PackedRegionRow; 1] = [mk_preg_row(1u32, |prr|::PROW_PACKED_ADD_U32X4, 2u8, 1u32, 0u32, 5u16, 2u32, 0u32, 0u16, 4u32)];
+    let lane_classes: [|prr|::PackedGraphClass; 3] = [
+        |prr|::PackedGraphClass { forms_start: 0u32, forms_len: 1u32 },
+        |prr|::PackedGraphClass { forms_start: 1u32, forms_len: 1u32 },
+        |prr|::PackedGraphClass { forms_start: 2u32, forms_len: 1u32 }
+    ];
+    let lane_forms: [|prr|::PackedGraphForm; 3] = [
+        mk_preg_form(|prr|::PROW_PACKED_ADD_U32X4, 0u16, 4u32, 2u32, 2u8, 1u32, 2u32),
+        mk_preg_form(|prr|::PROW_INPUT_VECTOR, 0u16, 0u32, 0u32, 0u8, 0u32, 0u32),
+        mk_preg_form(|prr|::PROW_INPUT_VECTOR, 0u16, 0u32, 0u32, 0u8, 0u32, 0u32)
+    ];
+    let lane_picks: [u32; 3] = [0u32, 0u32, 0u32];
+    let lane_roots: [u32; 1] = [0u32];
+    let lane_leaves: [u32; 2] = [0u32, 1u32];
+    let lane_cutoffs: [u64; 2] = [0u64, 0u64];
+    require_true(|prr|::verify_packed_region(
+        5u16,
+        true,
+        4u32,
+        4u32,
+        @lane_orig[..],
+        @lane_ret[..],
+        @no_prems[..],
+        @lane_classes[..],
+        @lane_forms[..],
+        @lane_picks[..],
+        @lane_roots[..],
+        @lane_leaves[..],
+        @lane_cutoffs[..],
+        @mutable bufs.preg_ws
+    ) == |prr|::PREG_STATUS_OK);
 }
