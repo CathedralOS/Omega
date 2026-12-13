@@ -2415,6 +2415,14 @@ The quotient and remainder use both 32-bit halves through all 64 steps,
 including when the divisor exceeds the signed range. The same evaluator
 handles array capacities and imported constants.
 
+For runtime unsigned division by a known positive constant, the checker
+can divide the numerator's upper bound by the same constant. This works
+across both 32-bit halves and leaves a variable divisor conservative.
+For example, dividing a u64 by 4294967296 leaves at most 4294967295,
+so adding 4294967296 is safe.
+[Wide divisor checks](../../../tests/fixtures/bootstrap/compiler_cases/wide_divisor_bounds/cases.tsv)
+cover exact ceilings and sums one past the limit.
+
 For standalone process entry lowering (`source/application/construction/main.omg::entry_start`),
 `resolution/services.epsilon`, `resolution/providers.epsilon`, `construction/build.epsilon`,
 `construction/units.epsilon`, and `scalar_compilation.epsilon` now:

@@ -477,6 +477,46 @@ machine OmegaScalarCompiler::exact_shift_bits(
     }
 }
 
+// Shift the dividend out of the high end of q and the quotient into its
+// low end. At each step r is the exact remainder of the prefix read so
+// far. Appending the next bit fits in 64 bits because that prefix does.
+// With exact operands this returns the exact value. For an upper bound
+// on a dividend and a fixed positive divisor, the quotient is monotone.
+machine omega_unsigned_div_rem(
+    modulo: i32, dividend_lo: i32, dividend_hi: i32,
+    divisor_lo: i32, divisor_hi: i32
+) -> OmegaWordUpper {
+    transition (divisor_lo == 0) && (divisor_hi == 0) {
+        true -> return OmegaWordUpper::Unbounded
+        _ -> step(64, dividend_lo, dividend_hi, 0, 0)
+    }
+    machine step(bits: i32, qlo: i32, qhi: i32, rlo: i32, rhi: i32) {
+        transition bits > 0 {
+            true -> bring_down(bits - 1, qlo << 1, (qhi << 1) | (qlo < 0),
+                (rlo << 1) | (qhi < 0), (rhi << 1) | (rlo < 0))
+            _ -> finish(qlo, qhi, rlo, rhi)
+        }
+    }
+    machine bring_down(bits: i32, qlo: i32, qhi: i32, rlo: i32, rhi: i32) {
+        transition omega_word_at_most(divisor_lo, divisor_hi, rlo, rhi) {
+            1 -> subtract(bits, qlo, qhi, omega_u64_sub_wide(OmegaWordUpper::AtMost(rlo, rhi), divisor_lo, divisor_hi))
+            _ -> step(bits, qlo, qhi, rlo, rhi)
+        }
+    }
+    machine subtract(bits: i32, qlo: i32, qhi: i32, difference: OmegaWordUpper) {
+        transition difference {
+            OmegaWordUpper::AtMost{low, high} -> step(bits, qlo | 1, qhi, low, high)
+            _ -> return OmegaWordUpper::Unbounded
+        }
+    }
+    machine finish(qlo: i32, qhi: i32, rlo: i32, rhi: i32) {
+        transition modulo {
+            1 -> return OmegaWordUpper::AtMost(rlo, rhi)
+            _ -> return OmegaWordUpper::AtMost(qlo, qhi)
+        }
+    }
+}
+
 // Divide an unsigned 32-bit ceiling by a nonzero 32-bit factor. Dividing
 // the top 31 bits first keeps the intermediate quotient and remainder signed.
 machine omega_word_quotient(limit: i32, factor: i32) -> i32 {
@@ -1756,13 +1796,29 @@ machine OmegaScalarCompiler::expr_u64_upper(
         let divisor: i32 = self.expr_const_pos_i32(row.right);
         transition divisor > 0 {
             true -> divide_const(carrier, left, divisor)
-            _ -> return omega_word_upper_min(carrier, left)
+            _ -> divide_wide(carrier, left, self.immutable_value_source(row.right))
         }
     }
     machine divide_const(carrier: OmegaWordUpper, left: OmegaWordUpper, divisor: i32) {
         transition left {
             OmegaWordUpper::AtMost{low, high} -> return omega_word_upper_min(carrier,
                 OmegaWordUpper::AtMost(omega_wide_quotient_low(low, high, divisor), omega_word_quotient(high, divisor)))
+            _ -> return carrier
+        }
+    }
+    // Only an exact divisor can tighten the quotient here. Its upper
+    // bound alone would underestimate the quotient for smaller divisors.
+    machine divide_wide(carrier: OmegaWordUpper, left: OmegaWordUpper, rhs: i32) {
+        transition self.value_kinds[rhs] {
+            OmegaCheckedValueKind::WideLiteral -> quotient(carrier, left, self.value_payloads[rhs], self.wide_literal_highs[rhs])
+            OmegaCheckedValueKind::Literal -> quotient(carrier, left, self.value_payloads[rhs], 0)
+            _ -> return omega_word_upper_min(carrier, left)
+        }
+    }
+    machine quotient(carrier: OmegaWordUpper, left: OmegaWordUpper, divisor_lo: i32, divisor_hi: i32) {
+        transition left {
+            OmegaWordUpper::AtMost{low, high} -> return omega_word_upper_min(carrier,
+                omega_unsigned_div_rem(0, low, high, divisor_lo, divisor_hi))
             _ -> return carrier
         }
     }

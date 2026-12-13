@@ -1,0 +1,17 @@
+word-top	exit	42
+word-top-overflow	refuse	2
+word-full	exit	42
+word-full-overflow	refuse	2
+next-limb	exit	42
+next-limb-overflow	refuse	2
+mixed	exit	42
+mixed-overflow	refuse	2
+sign	exit	42
+sign-overflow	refuse	2
+high-mixed	exit	42
+high-mixed-overflow	refuse	2
+full	exit	42
+full-overflow	refuse	2
+alias	exit	42
+dynamic	refuse	2
+zero	refuse	1

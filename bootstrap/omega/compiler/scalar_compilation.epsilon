@@ -12385,39 +12385,20 @@ machine OmegaScalarCompiler::eval_const_decl(
     machine unsupported(offset: i32) { self.record_incomplete(4, offset); return 0; }
 }
 
-// Shift the dividend out of the high end of q and the quotient into its
-// low end. At each step r is the exact remainder of the prefix read so
-// far. Appending the next bit fits in 64 bits because that prefix does.
 machine OmegaScalarCompiler::eval_unsigned_div_rem(
     @mutable self, at: i32, modulo: i32, dividend_lo: i32, dividend_hi: i32,
     divisor_lo: i32, divisor_hi: i32
 ) -> i32 {
     transition (divisor_lo == 0) && (divisor_hi == 0) {
         true -> zero()
-        _ -> step(64, dividend_lo, dividend_hi, 0, 0)
+        _ -> evaluated(omega_unsigned_div_rem(modulo, dividend_lo, dividend_hi, divisor_lo, divisor_hi))
     }
     machine zero() { self.record_reject(12, 4, at); return 0; }
-    machine step(bits: i32, qlo: i32, qhi: i32, rlo: i32, rhi: i32) {
-        transition bits > 0 {
-            true -> bring_down(bits - 1, qlo << 1, (qhi << 1) | (qlo < 0),
-                (rlo << 1) | (qhi < 0), (rhi << 1) | (rlo < 0))
-            _ -> finish(qlo, qhi, rlo, rhi)
-        }
-    }
-    machine bring_down(bits: i32, qlo: i32, qhi: i32, rlo: i32, rhi: i32) {
-        transition omega_word_at_most(divisor_lo, divisor_hi, rlo, rhi) {
-            1 -> subtract(bits, qlo, qhi, omega_u64_sub_wide(OmegaWordUpper::AtMost(rlo, rhi), divisor_lo, divisor_hi))
-            _ -> step(bits, qlo, qhi, rlo, rhi)
-        }
-    }
-    machine subtract(bits: i32, qlo: i32, qhi: i32, difference: OmegaWordUpper) {
-        transition difference {
-            OmegaWordUpper::AtMost{low, high} -> step(bits, qlo | 1, qhi, low, high)
+    machine evaluated(value: OmegaWordUpper) {
+        transition value {
+            OmegaWordUpper::AtMost{low, high} -> done(low, high)
             _ -> unsupported()
         }
-    }
-    machine finish(qlo: i32, qhi: i32, rlo: i32, rhi: i32) {
-        transition modulo { 1 -> done(rlo, rhi) _ -> done(qlo, qhi) }
     }
     machine done(lo: i32, hi: i32) {
         self.const_eval_low = lo;

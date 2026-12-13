@@ -1,0 +1,7 @@
+machine calculate(value: u64) -> u64 {
+    value / 2147483648 + 18446744065119617025
+}
+
+machine main() -> u8 {
+    transition calculate(18446744073709551615) == 18446744073709551615 { true -> 42, _ -> 0 }
+}
