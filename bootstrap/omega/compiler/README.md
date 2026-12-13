@@ -318,6 +318,13 @@ parsing after the last retained semicolon. The ordinary resolver checks the
 whole file, including aliases on either side of that point. The cache holds
 up to 8,192 imports and 32,768 member spans across the request. Once it fills,
 the parser reads the remaining source on each visit.
+Build lookup can keep up to 16,384 machine states across its demanded files
+and the appended Build. A deferred body still owns a state for its signature.
+Each append has the usual 4,096-state limit. Free machine rows and the Build
+call stack use the same indices, so a Build helper can follow a large Product.
+Owned machines retain their separate 4,096-row limit.
+[State storage controls](../../../tests/bootstrap/independent/build_state_rows.epsilon)
+
 Build lookup retains up to 65,536 type references across its demanded Product
 files and the authored Build. Each file can contribute at most 16,384. Type
 rows keep their original spans and indices, including references between

@@ -48,6 +48,7 @@ machine OmegaParser::reset_syntax(@mutable self) {
     self.build_type_pool_active = 0;
     self.unit_first_type_reference = 0;
     self.unit_first_path_member = 0;
+    self.unit_first_machine_state = 0;
     self.root_count = 0;
     self.const_count = 0;
     self.parsing_const = 0;
@@ -487,6 +488,7 @@ machine OmegaParser::path_rows_fit(@mutable self, needed: i32) -> i32 {
 machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) {
     self.unit_first_type_reference = self.build_type_pool_active * self.type_reference_count;
     self.unit_first_path_member = self.build_type_pool_active * self.member_count;
+    self.unit_first_machine_state = self.build_type_pool_active * self.machine_state_count;
     self.cursor = unit_start;
     self.item_start = unit_start;
     self.parsing_const = 0;
@@ -2179,7 +2181,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_machine(is_public: i32) {
-        transition (self.root_count < 4096) && (self.machine_count < 4096) {
+        transition (self.root_count < 4096) && (self.machine_count < 16384) &&
+            (((self.in_implementation == 0) && (self.machine_is_boundary == 0)) ||
+             (self.owned_machine_count < 4096)) {
             true -> begin_machine_bounded(is_public)
             _ -> roots_full()
         }
@@ -12006,13 +12010,28 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_retain_implicit_state(continuation: i32) {
-        transition self.machine_state_count < 4096 {
-            true -> retain_implicit_state_bounded(continuation)
-            _ -> resource_failure(
-                OmegaParserResource::States,
-                4096,
-                self.machine_state_count + 1
-            )
+        transition true { true -> reserve_state(continuation, 0) }
+    }
+
+    // Only Build lookup advances the file base. Ordinary parsing keeps
+    // the original 4096-state limit over the entire parsed set.
+    machine reserve_state(continuation: i32, explicit: i32) {
+        let count: i32 = self.machine_state_count - self.unit_first_machine_state;
+        transition count < 4096 {
+            true -> pooled_state(continuation, explicit)
+            _ -> resource_failure(OmegaParserResource::States, 4096, count + 1)
+        }
+    }
+    machine pooled_state(continuation: i32, explicit: i32) {
+        transition self.machine_state_count < 16384 {
+            true -> state_kind(continuation, explicit)
+            _ -> resource_failure(OmegaParserResource::States, 16384, self.machine_state_count + 1)
+        }
+    }
+    machine state_kind(continuation: i32, explicit: i32) {
+        transition explicit {
+            0 -> retain_implicit_state_bounded(continuation)
+            _ -> retain_explicit_state_bounded(continuation)
         }
     }
 
@@ -12066,14 +12085,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_retain_explicit_state(continuation: i32) {
-        transition self.machine_state_count < 4096 {
-            true -> retain_explicit_state_bounded(continuation)
-            _ -> resource_failure(
-                OmegaParserResource::States,
-                4096,
-                self.machine_state_count + 1
-            )
-        }
+        transition true { true -> reserve_state(continuation, 1) }
     }
 
     machine retain_explicit_state_bounded(continuation: i32) {
@@ -12169,7 +12181,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine retain_implementation_member() {
         self.reclaim_deferred_impl_member();
-        // Every inline member consumes at least one of the 4096 state rows.
+        transition self.implementation_binding_count < 16384 {
+            true -> retain_inline_binding()
+            _ -> resource_failure(OmegaParserResource::Roots, 16384, self.implementation_binding_count + 1)
+        }
+    }
+    machine retain_inline_binding() {
         self.implementation_bindings[self.implementation_binding_count].slot = self.machine_items[self.machine_count].first_path_member;
         self.implementation_bindings[self.implementation_binding_count].realization = OmegaMemberRealization::Inline(self.owned_machine_count);
         self.implementation_binding_count = self.implementation_binding_count + 1;
@@ -12386,6 +12403,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine retain_binding() {
+        transition self.implementation_binding_count < 16384 {
+            true -> retain_selected_binding()
+            _ -> resource_failure(OmegaParserResource::Roots, 16384, self.implementation_binding_count + 1)
+        }
+    }
+    machine retain_selected_binding() {
         self.implementation_bindings[self.implementation_binding_count].slot = self.pending_binding_slot;
         self.implementation_bindings[self.implementation_binding_count].realization =
             OmegaMemberRealization::Selected(self.pending_binding_owner, self.pending_binding_target);
