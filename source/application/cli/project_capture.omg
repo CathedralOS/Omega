@@ -108,6 +108,28 @@ public data Capture {
     files: Selection;
 }
 
+public machine metadata(
+    path: @[u8]
+) -> |fs|::MetadataResult
+    blocks?
+    reaches |auth|::FilesystemMetadataQuery
+{
+    transition |obs|::no_nul(path) {
+        true -> blocks? inspect(path),
+        _ -> |fs|::MetadataResult::Error { kind: |fs|::ErrorKind::InvalidInput }
+    }
+
+    machine inspect(
+        path: @[u8]
+    ) -> |fs|::MetadataResult
+        requires |obs|::no_nul(path)
+        blocks?
+        reaches |auth|::FilesystemMetadataQuery
+    {
+        blocks? |fs|::Filesystem::symlink_metadata(path as + |fshost|::Path)
+    }
+}
+
 // The request entries are canonical, sorted and disjoint. Admit each
 // component without traversing a link. Only an actual absence can satisfy
 // an optional request. Descendants use the same queue as core capture.
@@ -211,12 +233,11 @@ public machine capture_requested(
         reaches |auth|::FilesystemMetadataQuery
         terminates?
     {
-        let prefix: @[u8] = @path[..end];
         transition {
             end < path.length && path[end] != 47 -> blocks? component(path, base, start, end + 1, optional, snapshot),
             end == start || |policy|::excluded_from_capture(|policy|::POLICY_LOCAL_PACKAGE, start - base, @path[start..end]) -> false,
-            |obs|::no_nul(prefix) -> {
-                let info: |fs|::MetadataResult = blocks? |fs|::Filesystem::symlink_metadata(prefix as + |fshost|::Path);
+            _ -> {
+                let info: |fs|::MetadataResult = blocks? metadata(@path[..end]);
                 transition info {
                     |fs|::MetadataResult::Error { kind } ->
                         match kind {
@@ -236,8 +257,7 @@ public machine capture_requested(
                         }
                     }
                 }
-            },
-            _ -> false
+            }
         }
     }
 }
