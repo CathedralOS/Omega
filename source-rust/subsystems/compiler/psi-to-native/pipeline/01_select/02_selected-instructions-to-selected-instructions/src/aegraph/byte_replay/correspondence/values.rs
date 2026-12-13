@@ -317,32 +317,57 @@ impl Algebra {
                 self.unary(operation, amount, value)
             }
             [left, right] => {
-                if let Some(condition) = integer("SelectI64{condition:").or_else(|| {
-                    integer("Select{transform:None,cond:")?.strip_suffix(",true_val:_,false_val:_")
-                }) {
-                    if !matches!(
-                        condition,
-                        "Equal"
-                            | "NotEqual"
-                            | "U64GreaterOrEqual"
-                            | "U64LessThan"
-                            | "I64GreaterOrEqual"
-                            | "I64LessThan"
-                            | "I64LessOrEqual"
-                            | "U64LessOrEqual"
-                            | "I64GreaterThan"
-                            | "U64GreaterThan"
-                    ) {
-                        return Err(Unsupported);
-                    }
-                    if left == right {
+                if name.starts_with("Select") {
+                    let (condition, transform) =
+                        if let Some(condition) = integer("SelectI64{condition:") {
+                            (condition, "None")
+                        } else if let Some(body) = integer("SelectTransformedI64{condition:") {
+                            let (condition, operation) =
+                                body.split_once(",transform:").ok_or(Unsupported)?;
+                            if !matches!(operation, "Increment" | "Negate") {
+                                return Err(Unsupported);
+                            }
+                            (condition, operation)
+                        } else {
+                            let body = integer("Select{transform:")
+                                .and_then(|body| body.strip_suffix(",true_val:_,false_val:_"))
+                                .ok_or(Unsupported)?;
+                            let (operation, condition) =
+                                body.split_once(",cond:").ok_or(Unsupported)?;
+                            let transform = match operation {
+                                "None" => "None",
+                                "Some(Increment)" => "Increment",
+                                "Some(Negate)" => "Negate",
+                                _ => return Err(Unsupported),
+                            };
+                            (condition, transform)
+                        };
+                    // CSINC and CSNEG change only the false arm, modulo 2^64.
+                    // Apply the operation before comparing or swapping arms.
+                    let otherwise = match transform {
+                        "Increment" => right.clone().sum(literal(1))?,
+                        "Negate" => right.clone().product(literal(u64::MAX))?,
+                        _ => right.clone(),
+                    };
+                    let (canonical, invert) = match condition {
+                        "Equal" | "U64LessOrEqual" | "I64LessOrEqual" | "U64LessThan"
+                        | "I64LessThan" => (condition, false),
+                        "NotEqual" => ("Equal", true),
+                        "U64GreaterThan" => ("U64LessOrEqual", true),
+                        "I64GreaterThan" => ("I64LessOrEqual", true),
+                        "U64GreaterOrEqual" => ("U64LessThan", true),
+                        "I64GreaterOrEqual" => ("I64LessThan", true),
+                        _ => return Err(Unsupported),
+                    };
+                    if *left == otherwise {
                         return Ok(left.clone());
                     }
-                    return Ok(self.intern(Symbol::Select(
-                        condition.to_owned(),
-                        left.clone(),
-                        right.clone(),
-                    )));
+                    let (taken, other) = if invert {
+                        (otherwise, left.clone())
+                    } else {
+                        (left.clone(), otherwise)
+                    };
+                    return Ok(self.intern(Symbol::Select(canonical.to_owned(), taken, other)));
                 }
                 let operation = match name {
                     "WrappingAddI64" | "Add(_,_)" => return left.clone().sum(right.clone()),

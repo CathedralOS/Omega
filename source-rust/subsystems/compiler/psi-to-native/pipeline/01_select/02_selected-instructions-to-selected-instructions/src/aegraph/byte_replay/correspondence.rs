@@ -44,6 +44,16 @@ fn check_leaf_actions(region: &Graph, flags: Option<&str>) -> Check<()> {
             .name
             .split_once('~')
             .ok_or(Invalid("malformed action"))?;
+        if name.starts_with("Select{") {
+            let (price, weight) = match flags {
+                Some("RegisterUnitId(97)") => (4, "1"),
+                Some("RegisterUnitId(96)") => (7, "2"),
+                _ => return Err(Unsupported),
+            };
+            if choice.bytes != Some(price) || latency != weight || choice.children.len() != 2 {
+                return Err(Invalid("select action price or arity"));
+            }
+        }
         if name == "input" && latency != "0" {
             return Err(Invalid("input latency"));
         }
@@ -124,6 +134,20 @@ fn check_shared_operands(
     Ok(())
 }
 
+fn units(text: &str) -> Check<Vec<u32>> {
+    text.strip_prefix('[')
+        .and_then(|text| text.strip_suffix(']'))
+        .ok_or(Unsupported)?
+        .split_terminator(',')
+        .map(|unit| {
+            unit.strip_prefix("RegisterUnitId(")
+                .and_then(|unit| unit.strip_suffix(')'))
+                .and_then(|unit| unit.parse().ok())
+                .ok_or(Unsupported)
+        })
+        .collect()
+}
+
 fn rows<'row>(
     text: &'row str,
     class: &str,
@@ -167,9 +191,24 @@ fn rows<'row>(
                 return Err(Invalid("literal instruction cost"));
             }
         }
-        if kind.starts_with("SelectI64{") {
+        let transformed = kind.starts_with("SelectTransformedI64{");
+        if transformed
+            && (flags != Some("RegisterUnitId(97)") || bytes(cost) != Some(4) || class != "0")
+        {
+            return Err(Invalid("transformed select target or price"));
+        }
+        if transformed || kind.starts_with("SelectI64{") {
             let flags = flags.ok_or(Unsupported)?;
-            if *implicit != format!("[{flags}]") || *clobbers != "[]" || !live.contains(flags) {
+            let (flag, price) = match flags {
+                "RegisterUnitId(97)" => (97, 4),
+                "RegisterUnitId(96)" => (96, 7),
+                _ => return Err(Unsupported),
+            };
+            if *implicit != format!("[{flags}]")
+                || *clobbers != "[]"
+                || !units(live)?.contains(&flag)
+                || bytes(cost) != Some(price)
+            {
                 return Err(Invalid("wrong flag input"));
             }
         } else if *implicit != "[]" {
@@ -179,19 +218,6 @@ fn rows<'row>(
             return Err(Unsupported);
         }
         if *clobbers != "[]" {
-            let units = |text: &str| -> Check<Vec<u32>> {
-                text.strip_prefix('[')
-                    .and_then(|text| text.strip_suffix(']'))
-                    .ok_or(Unsupported)?
-                    .split_terminator(',')
-                    .map(|unit| {
-                        unit.strip_prefix("RegisterUnitId(")
-                            .and_then(|unit| unit.strip_suffix(')'))
-                            .and_then(|unit| unit.parse().ok())
-                            .ok_or(Unsupported)
-                    })
-                    .collect()
-            };
             let used = units(live)?;
             if units(clobbers)?.iter().any(|unit| used.contains(unit)) {
                 return Err(Unsupported);
@@ -355,7 +381,7 @@ fn evaluate(
                     .map(|&child| values[child].clone().unwrap())
                     .collect::<Vec<_>>();
                 if ((name.contains("I64") || name.contains("U64"))
-                    && !name.starts_with("Select{transform:None,cond:"))
+                    && !name.starts_with("Select{transform:"))
                     || name.starts_with("ZeroExtend")
                     || name.starts_with("SignExtend")
                 {
@@ -808,6 +834,22 @@ fn verify_with_transfers(
             }
             packed::isolated::verify(&original, &rewritten, &demands, &region, vector)?;
         }
+    }
+    // NZCV is an input to CSINC and CSNEG even when normalization
+    // would erase the select. Never infer it from the chosen graph.
+    if region.classes.iter().flatten().any(|choice| {
+        choice.name.starts_with("Select{transform:Some(")
+            && (premises.flags != Some("RegisterUnitId(97)")
+                || *class != "0"
+                || !original.iter().any(|row| {
+                    row.kind.starts_with("SelectI64{")
+                        || row.kind.starts_with("SelectTransformedI64{")
+                })
+                || choice.bytes != Some(4)
+                || !choice.name.ends_with("~1")
+                || choice.children.len() != 2)
+    }) {
+        return Err(Invalid("unverified transformed select"));
     }
     check_leaf_actions(&region, premises.flags)?;
     check_shared_operands(&original, premises, &region, &leaves)?;
