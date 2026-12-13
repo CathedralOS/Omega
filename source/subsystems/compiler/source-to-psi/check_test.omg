@@ -2573,8 +2573,8 @@ machine test_check_track_a_layouts_access_recasts_floats(
     let ok_fb_n: bool = |index|::scan_file(@fb_n[..], ts, prog) && lower_plain(@fb_n[..], prog, mono, 1, ts, ir) && !|chk|::check_machine(prog, ir, cs)
         && cs.err_kind == |cst|::CHK_POSTCOND;
 
-    // 4. `LayoutStorage<Reg, CAbiPolicy>` field access check.
-    let ls_p: [u8; 72] = "data Reg{a:u8;b:u8;}machine ok(r:LayoutStorage<Reg,CAbiPolicy>)->u8{r.a}";
+    // 4. `LayoutStorage<Reg, CAbiPolicy<Reg>>` field access check.
+    let ls_p: [u8; 77] = "data Reg{a:u8;b:u8;}machine ok(r:LayoutStorage<Reg,CAbiPolicy<Reg>>)->u8{r.a}";
     let ok_ls_p: bool = |index|::scan_file(@ls_p[..], ts, prog) && lower_plain(@ls_p[..], prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs);
 
     transition {
@@ -9221,31 +9221,31 @@ machine check_layout_storage_initial_zero(
     terminates?
 {
     // Verify the checker at the store, even when no field is subsequently read.
-    let scalar: @[u8] = "data Rec [copy] { a: u64; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    let scalar: @[u8] = "data Rec [copy] { a: u64; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy<Rec>>; }";
     require_true(|index|::scan_file(scalar, ts, prog));
     require_true(lower_plain(scalar, prog, mono, 2, ts, ir) && ir.ok);
     require_true(|chk|::check_machine(prog, ir, cs));
-    let direct: @[u8] = "data Rec [copy] { a: @u64; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    let direct: @[u8] = "data Rec [copy] { a: @u64; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy<Rec>>; }";
     require_true(|index|::scan_file(direct, ts, prog));
     require_true(lower_plain(direct, prog, mono, 2, ts, ir) && ir.ok);
     require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UNESTABLISHED);
-    let nested: @[u8] = "data Cell [copy] { x: @u64; } data Rec [copy] { a: Cell; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    let nested: @[u8] = "data Cell [copy] { x: @u64; } data Rec [copy] { a: Cell; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy<Rec>>; }";
     require_true(|index|::scan_file(nested, ts, prog));
     require_true(lower_plain(nested, prog, mono, 3, ts, ir) && ir.ok);
     require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UNESTABLISHED);
-    let scalar_array: @[u8] = "data Rec [copy] { a: [u64; 3]; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    let scalar_array: @[u8] = "data Rec [copy] { a: [u64; 3]; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy<Rec>>; }";
     require_true(|index|::scan_file(scalar_array, ts, prog));
     require_true(lower_plain(scalar_array, prog, mono, 2, ts, ir) && ir.ok);
     require_true(|chk|::check_machine(prog, ir, cs));
-    let nested_array: @[u8] = "data Cell [copy] { x: @u64; } data Rec [copy] { a: [Cell; 2]; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    let nested_array: @[u8] = "data Cell [copy] { x: @u64; } data Rec [copy] { a: [Cell; 2]; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy<Rec>>; }";
     require_true(|index|::scan_file(nested_array, ts, prog));
     require_true(lower_plain(nested_array, prog, mono, 3, ts, ir) && ir.ok);
     require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UNESTABLISHED);
-    let inactive: @[u8] = "data Cell [copy] { case None; case Ref(x: @u64); } data Rec [copy] { a: Cell; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    let inactive: @[u8] = "data Cell [copy] { case None; case Ref(x: @u64); } data Rec [copy] { a: Cell; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy<Rec>>; }";
     require_true(|index|::scan_file(inactive, ts, prog));
     require_true(lower_plain(inactive, prog, mono, 3, ts, ir) && ir.ok);
     require_true(|chk|::check_machine(prog, ir, cs));
-    let selected: @[u8] = "data Cell [copy] { case Ref(x: @u64); case None; } data Rec [copy] { a: Cell; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy>; }";
+    let selected: @[u8] = "data Cell [copy] { case Ref(x: @u64); case None; } data Rec [copy] { a: Cell; } machine main() { mutable z: LayoutStorage<Rec, CAbiPolicy<Rec>>; }";
     require_true(|index|::scan_file(selected, ts, prog));
     require_true(lower_plain(selected, prog, mono, 3, ts, ir) && ir.ok);
     require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UNESTABLISHED);

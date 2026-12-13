@@ -1439,7 +1439,7 @@ public machine resolve_layout_storage_type_phash(
         let pqn: NameArgsSpan = strip_qual_span(src, p_sp.name_s, p_sp.name_l);
         let k_cp: [u8; 10] = "CAbiPolicy";
         let k_pp: [u8; 12] = "PackedPolicy";
-        let p_arg_ok: bool = p_sp.args_l == 0 || (td > 0 && find_target_data(src, prog, p_sp.args_s, p_sp.args_l, max_did) == td);
+        let p_arg_ok: bool = p_sp.args_l > 0 && td > 0 && find_target_data(src, prog, p_sp.args_s, p_sp.args_l, max_did) == td;
         let builtin_pk: u16 = match p_arg_ok && span_eq_lit(src, pqn.name_s, pqn.name_l, @k_cp[..]) {
             true -> 1,
             _ ->

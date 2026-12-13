@@ -309,7 +309,7 @@ machine test_index_track_a_policies_and_qual_traits(
 ) -> bool
     terminates?
 {
-    let pos_ls: [u8; 87] = "data Reg{a:u8;b:u8;}data MyReg=Reg;machine f(r:LayoutStorage<MyReg,CAbiPolicy>)->u64{0}";
+    let pos_ls: [u8; 92] = "data Reg{a:u8;b:u8;}data MyReg=Reg;machine f(r:LayoutStorage<MyReg,CAbiPolicy<Reg>>)->u64{0}";
     let ok_ls: bool = |index|::scan_file(@pos_ls[..], ts, prog) && prog.ok && prog.layout_plans.plan_count >= 1;
 
     let pos_tf: [u8; 170] = "trait TryFrom<Src,Err>{machine try_from(v:Src)->u8 ensures result>=1;}data Bad{}data Good{}Good satisfies TryFrom<u8,Bad>{machine try_from(v:u8)->u8 ensures result>=2{2}}";
