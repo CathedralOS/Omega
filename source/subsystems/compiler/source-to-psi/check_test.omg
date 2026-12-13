@@ -8157,6 +8157,27 @@ machine check_ranked_field_bounds(
     require_true(!compile_and_check_mono(unchanged_rank, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
 }
 
+machine check_wide_field_value_arguments(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let record_bool: @[u8] = "data Value [copy] { a: u8; b: u16; c: u64; } data Row { flags: [u8; 4]; count: u64; extra: u64; f0:u64; f1:u64; f2:u64; f3:u64; f4:u64; f5:u64; f6:u64; f7:u64; f8:u64; f9:u64; f10:u64; f11:u64; f12:u64; f13:u64; } machine flags(v: Value, b: bool) -> u8 {  v.a } machine store(p: @mutable Row, v: Value, x: u64) requires p.count < 127, x <= 127, p.count <= 127 - x { p.flags[1] = flags(v, true); p.count = p.count + x; }";
+    require_true(compile_and_check_mono(record_bool, ts, prog, mono, ir, cs));
+    let float: @[u8] = "data Value [copy] { a: u8; b: u16; c: u64; } data Row { flags: [u8; 4]; count: u64; extra: u64; f0:u64; f1:u64; f2:u64; f3:u64; f4:u64; f5:u64; f6:u64; f7:u64; f8:u64; f9:u64; f10:u64; f11:u64; f12:u64; f13:u64; } machine flags(f: f32) -> u8 {  1 } machine store(p: @mutable Row, v: Value, f: f32, x: u64) requires p.count < 127, x <= 127, p.count <= 127 - x { p.flags[1] = flags(f); p.count = p.count + x; }";
+    require_true(compile_and_check_mono(float, ts, prog, mono, ir, cs));
+    let mutate: @[u8] = "data Value [copy] { a: u8; b: u16; c: u64; } data Row { flags: [u8; 4]; count: u64; extra: u64; f0:u64; f1:u64; f2:u64; f3:u64; f4:u64; f5:u64; f6:u64; f7:u64; f8:u64; f9:u64; f10:u64; f11:u64; f12:u64; f13:u64; } machine flags(v: Value, c: @mutable u64) -> u8 { $c = 18446744073709551615; v.a } machine store(p: @mutable Row, v: Value, x: u64) requires p.count < 127, x <= 127, p.count <= 127 - x { p.flags[1] = flags(v, @mutable p.count); p.count = p.count + x; }";
+    require_true(!compile_and_check_mono(mutate, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+    let mixed: @[u8] = "data Value [copy] { a: u8; b: u16; c: u64; } data Row { flags: [u8; 4]; count: u64; extra: u64; f0:u64; f1:u64; f2:u64; f3:u64; f4:u64; f5:u64; f6:u64; f7:u64; f8:u64; f9:u64; f10:u64; f11:u64; f12:u64; f13:u64; } machine flags(v: Value, t: @mutable Row) -> u8 { t.count = 18446744073709551615; v.a } machine store(p: @mutable Row, v: Value, x: u64) requires p.count < 127, x <= 127, p.count <= 127 - x { p.flags[1] = flags(v, p); p.count = p.count + x; }";
+    require_true(!compile_and_check_mono(mixed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+}
+
 machine check_wide_field_join_calls(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
