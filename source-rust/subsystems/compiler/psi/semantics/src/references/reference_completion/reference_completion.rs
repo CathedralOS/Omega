@@ -277,6 +277,31 @@ impl ReferenceCompletionError {
     }
 }
 
+fn lookup_occurrence<'a, Row, Identity: Ord + 'a>(
+    rows: &[Row],
+    target: &Identity,
+    identity: impl Fn(&Row) -> &'a Identity,
+) -> Option<usize> {
+    match target.cmp(identity(rows.first()?)) {
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => {}
+    }
+    let last = rows.len() - 1;
+    match target.cmp(identity(&rows[last])) {
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Equal => return Some(last),
+        std::cmp::Ordering::Less => {}
+    }
+    if last <= 1 {
+        return None;
+    }
+    rows[1..last]
+        .binary_search_by(|row| identity(row).cmp(target))
+        .ok()
+        .map(|slot| slot + 1)
+}
+
 pub fn validate_reference_result_completion<Identity: Ord>(
     occurrences: &[ReferenceCompletionOccurrence<'_, Identity>],
 ) -> Result<(), ReferenceCompletionError> {
@@ -284,49 +309,29 @@ pub fn validate_reference_result_completion<Identity: Ord>(
         return Ok(());
     }
 
-    // Ordered rows are their own index. Otherwise sort only positions so
-    // traversal and diagnostics still follow the original occurrence order.
-    let mut order = Vec::new();
+    // Ordered rows are their own index. For shuffled input keep each identity
+    // beside its original position so searches avoid chasing row indices.
+    let mut index = Vec::new();
     if !occurrences
         .windows(2)
         .all(|pair| pair[0].identity < pair[1].identity)
     {
-        order.extend(0..occurrences.len());
-        order.sort_unstable_by_key(|&position| occurrences[position].identity);
-        if order
-            .windows(2)
-            .any(|pair| occurrences[pair[0]].identity == occurrences[pair[1]].identity)
-        {
+        index.extend(
+            occurrences
+                .iter()
+                .enumerate()
+                .map(|(position, row)| (row.identity, position)),
+        );
+        index.sort_unstable_by_key(|&(identity, _)| identity);
+        if index.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(ReferenceCompletionError::DuplicateOccurrence);
         }
     }
-    let lookup_occurrence = |target: &Identity| {
-        let first = order.first().copied().unwrap_or(0);
-        let last = order.last().copied().unwrap_or(occurrences.len() - 1);
-        match target.cmp(occurrences[first].identity) {
-            std::cmp::Ordering::Less => return None,
-            std::cmp::Ordering::Equal => return Some(first),
-            std::cmp::Ordering::Greater => {}
-        }
-        match target.cmp(occurrences[last].identity) {
-            std::cmp::Ordering::Greater => return None,
-            std::cmp::Ordering::Equal => return Some(last),
-            std::cmp::Ordering::Less => {}
-        }
-        let end = occurrences.len() - 1;
-        if end <= 1 {
-            return None;
-        }
-        if order.is_empty() {
-            occurrences[1..end]
-                .binary_search_by_key(&target, |row| row.identity)
-                .ok()
-                .map(|slot| slot + 1)
+    let position_of = |target: &Identity| {
+        if index.is_empty() {
+            lookup_occurrence(occurrences, target, |row| row.identity)
         } else {
-            order[1..end]
-                .binary_search_by_key(&target, |&position| occurrences[position].identity)
-                .ok()
-                .map(|slot| order[slot + 1])
+            lookup_occurrence(&index, target, |&(identity, _)| identity).map(|slot| index[slot].1)
         }
     };
 
@@ -358,7 +363,7 @@ pub fn validate_reference_result_completion<Identity: Ord>(
             pending.push((position, true));
             for parent in occurrences[position].parents.iter().rev() {
                 let parent_position =
-                    lookup_occurrence(parent).ok_or(ReferenceCompletionError::MissingParent)?;
+                    position_of(parent).ok_or(ReferenceCompletionError::MissingParent)?;
                 let parent = &occurrences[parent_position];
                 if !parent.in_caller_storage && (!parent.disposed || parent.returned) {
                     return Err(ReferenceCompletionError::UndisposedParent);
@@ -378,7 +383,7 @@ pub fn validate_reference_result_completion<Identity: Ord>(
             if child
                 .parents
                 .iter()
-                .any(|parent| lookup_occurrence(parent).is_some_and(|pos| closing[pos]))
+                .any(|parent| position_of(parent).is_some_and(|pos| closing[pos]))
             {
                 return Err(ReferenceCompletionError::SurvivingChild);
             }
