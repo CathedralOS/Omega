@@ -15,8 +15,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -137,6 +136,27 @@ machine test_scalar_storage_and_loans()
     assert_true(p_miss.status == |ss|::REPLACE_MISSING_ACTIVE_RESIDENT);
     let p_type: |ss|::ReplacementPreflight = |ss|::prepare_resident_replacement(@orig[..], 1u64, @inc_bad_type[..], 1u64, true);
     assert_true(p_type.status == |ss|::REPLACE_TYPE_MISMATCH);
+}
+
+machine test_entry_identities_borrow_arguments_and_referents()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+{
+    let arguments: [u64; 2] = [5u64, 0u64];
+    let referents: [u64; 3] = [1u64, 5u64, 3u64];
+    mutable reserved: [u64; 7] = [3u64, 9u64, 9u64, 9u64, 9u64, 9u64, 9u64];
+    let after_arguments: u64 = |si|::append_entry_identities(@mutable reserved[..], 1u64, @arguments[..]);
+    let count: u64 = |si|::append_entry_identities(@mutable reserved[..], after_arguments, @referents[..]);
+    assert_true(count == 6u64 && reserved[0u64] == 3u64 && reserved[6u64] == 9u64);
+    assert_true(reserved[1u64] == 5u64 && reserved[2u64] == 0u64);
+    assert_true(reserved[3u64] == 1u64 && reserved[4u64] == 5u64 && reserved[5u64] == 3u64);
+    let empty: u64 = |si|::append_entry_identities(@mutable reserved[..], 0u64, @arguments[..0u64]);
+    let zero: |si|::AllocIdentityResult = |si|::allocate_staged_loop(@reserved[..], empty, true, 0u64, 1u64);
+    assert_true(zero.ok && zero.identity == 0u64);
+    let first: u64 = |si|::append_entry_identities(@mutable reserved[..], 0u64, @arguments[1u64..2u64]);
+    let sorted: u64 = |si|::append_entry_identities(@mutable reserved[..], first, @referents[..2u64]);
+    let next: |si|::AllocIdentityResult = |si|::allocate_staged_loop(@reserved[..], sorted, true, 0u64, 4u64);
+    assert_true(next.ok && next.identity == 2u64);
 }
 
 machine test_structural_identities()
