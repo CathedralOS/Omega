@@ -289,3 +289,60 @@ public machine test_open_visited_component_table(
     assert_ok(b1_done.already_present && b1_done.component == |pc|::PC_FIELDS);
     assert_ok(bufs.visited.len == 0u64);
 }
+
+machine fill_canonical_services_loop(
+    table: @mutable |sr|::CanonicalServiceTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let sym_idx: u32 = (48u64 - step) as u32;
+            let ident_id: u32 = (step + 10u64) as u32;
+            let first_id: u32 = (step + 1u64) as u32;
+            let dup_id: u32 = (step + 100u64) as u32;
+            assert_ok(|sr|::canonical_service_get_or_insert(table, sym_idx, 1u32, ident_id, first_id) == first_id);
+            assert_ok(|sr|::canonical_service_get_or_insert(table, sym_idx, 1u32, ident_id, dup_id) == first_id);
+            fill_canonical_services_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_canonical_services_loop(
+    table: @mutable |sr|::CanonicalServiceTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let sym_idx: u32 = (48u64 - step) as u32;
+            let ident_id: u32 = (step + 10u64) as u32;
+            let first_id: u32 = (step + 1u64) as u32;
+            assert_ok(|sr|::canonical_service_get_or_insert(table, sym_idx, 1u32, ident_id, 999u32) == first_id);
+            verify_canonical_services_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_canonical_service_table_rehash(
+    bufs: @mutable PatternServiceTestBufs
+)
+    satisfies PatternServiceTests::run
+    crashes? Trap
+{
+    mutable table: |sr|::CanonicalServiceTable = |sr|::canonical_service_table_empty();
+    fill_canonical_services_loop(@mutable table, 0u64, 30u64);
+    assert_ok(table.use_slots && table.entry_count == 30u64);
+    verify_canonical_services_loop(@mutable table, 0u64, 30u64);
+    assert_ok(bufs.visited.len == 0u64);
+}

@@ -15,11 +15,6 @@ const SMALL_COPY_MAP_INLINE: usize = 16;
 const SMALL_COPY_MAP_SPILL_INITIAL_SLOTS: usize = 64;
 
 #[inline]
-fn handle_key<T>(handle: Handle<T>) -> (u32, u32) {
-    (handle.arena_index(), handle.generation())
-}
-
-#[inline]
 fn handle_slot_hash<T>(handle: Handle<T>) -> u64 {
     let low = handle.arena_index() as u64;
     let generation_part = handle.generation() as u64;
@@ -150,10 +145,7 @@ struct CopyGraph {
     expression_index: SmallHandleMap<ExpressionNode>,
     subjects: Vec<(Handle<CompletedValueCapture>, Handle<CompletedValueCapture>)>,
     subject_index: SmallHandleMap<CompletedValueCapture>,
-    build_calls: Vec<(
-        Handle<super::BuildSelectionCall>,
-        Handle<super::BuildSelectionCall>,
-    )>,
+    build_calls: crate::source_state::callable_copies::HandleCopyMap<super::BuildSelectionCall>,
 }
 
 impl CopyGraph {
@@ -262,23 +254,17 @@ impl ExpressionTable {
         if !request.is_valid() {
             return request;
         }
-        let key = handle_key(request);
-        match copies
-            .build_calls
-            .binary_search_by_key(&key, |&(original, _)| handle_key(original))
-        {
-            Ok(position) => copies.build_calls[position].1,
-            Err(position) => {
-                let original = source
-                    .table(self)
-                    .build_selection_call(request)
-                    .expect("copied Build call keeps its exact operation generation")
-                    .clone();
-                let copied = self.insert_build_selection_call(original);
-                copies.build_calls.insert(position, (request, copied));
-                copied
-            }
+        if let Some(existing) = copies.build_calls.get(request) {
+            return existing;
         }
+        let original = source
+            .table(self)
+            .build_selection_call(request)
+            .expect("copied Build call keeps its exact operation generation")
+            .clone();
+        let copied = self.insert_build_selection_call(original);
+        copies.build_calls.insert(request, copied);
+        copied
     }
 
     pub fn copy_graph(
@@ -527,7 +513,8 @@ impl ExpressionTable {
     ) {
         let symbols = symbols.into();
         let mut visited = Vec::new();
-        let mut visited_index = Vec::new();
+        let mut visited_index =
+            crate::source_state::callable_copies::HandleVisitSet::<ExpressionNode>::default();
         self.remap_symbols_in_inner(root, symbols, &mut visited, &mut visited_index);
     }
 
@@ -537,12 +524,10 @@ impl ExpressionTable {
         symbols: crate::source_state::SymbolRebinding<'_>,
         visited: &mut Vec<ExpressionHandle>,
     ) {
-        let mut visited_index = visited
-            .iter()
-            .map(|&handle| handle_key(handle))
-            .collect::<Vec<_>>();
-        if visited_index.len() > 1 {
-            visited_index.sort_unstable();
+        let mut visited_index =
+            crate::source_state::callable_copies::HandleVisitSet::<ExpressionNode>::default();
+        for &handle in visited.iter() {
+            visited_index.insert(handle);
         }
         self.remap_symbols_in_inner(root, symbols, visited, &mut visited_index);
     }
@@ -552,19 +537,12 @@ impl ExpressionTable {
         root: ExpressionHandle,
         symbols: crate::source_state::SymbolRebinding<'_>,
         visited: &mut Vec<ExpressionHandle>,
-        visited_index: &mut Vec<(u32, u32)>,
+        visited_index: &mut crate::source_state::callable_copies::HandleVisitSet<ExpressionNode>,
     ) {
-        if !root.is_valid() {
+        if !root.is_valid() || !visited_index.insert(root) {
             return;
         }
-        let root_key = handle_key(root);
-        match visited_index.binary_search(&root_key) {
-            Ok(_) => return,
-            Err(position) => {
-                visited_index.insert(position, root_key);
-                visited.push(root);
-            }
-        }
+        visited.push(root);
         self.remap_symbols_in_inner(
             self.materialization_source(root),
             symbols,

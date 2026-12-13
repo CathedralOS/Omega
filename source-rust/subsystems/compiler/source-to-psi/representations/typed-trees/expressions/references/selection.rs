@@ -372,7 +372,7 @@ pub(super) struct ComputationDependencies {
     descriptions_only: Vec<(SymbolHandle, Vec<SymbolHandle>)>,
     owner: SymbolHandle,
     pub(super) current: ReferenceCollector,
-    described_types: Vec<TypeReferenceHandle>,
+    described_types: crate::source_state::callable_copies::HandleVisitSet<TypeReferenceNode>,
 }
 
 impl ComputationDependencies {
@@ -438,29 +438,7 @@ impl TypedReferences for ComputationDependencies {
             _ => None,
         };
         if head == Some(declaration) {
-            let key = (reference.arena_index(), reference.generation());
-            let inserted = match self
-                .described_types
-                .last()
-                .map(|last| (last.arena_index(), last.generation()).cmp(&key))
-            {
-                None | Some(std::cmp::Ordering::Less) => {
-                    self.described_types.push(reference);
-                    true
-                }
-                Some(std::cmp::Ordering::Equal) => false,
-                Some(std::cmp::Ordering::Greater) => match self
-                    .described_types
-                    .binary_search_by_key(&key, |item| (item.arena_index(), item.generation()))
-                {
-                    Ok(_) => false,
-                    Err(index) => {
-                        self.described_types.insert(index, reference);
-                        true
-                    }
-                },
-            };
-            if inserted {
+            if self.described_types.insert(reference) {
                 visit_type_reference_with_described_head(program, self, reference, head);
             }
         } else {

@@ -192,3 +192,52 @@ public machine test_open_addressed_copy_map_lookup_and_upsert()
     let miss: |etc|::CopyLookupResult = |etc|::lookup_open_copy(@occupied[..], @entries[..], 8u64, |etc|::HandleKey { index: 77u64, generation: 1u64 });
     require_true(!miss.found);
 }
+
+machine insert_remap_visited_loop(
+    set: @mutable |etc|::RemapVisitedSet,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let key: |etc|::HandleKey = |etc|::HandleKey { index: 48u64 - step, generation: (step % 2u64) + 1u64 };
+            require_true(|etc|::remap_visited_set_insert(set, key));
+            require_true(!|etc|::remap_visited_set_insert(set, key));
+            insert_remap_visited_loop(set, step + 1u64, limit)
+        }
+    }
+}
+
+machine recheck_remap_visited_loop(
+    set: @mutable |etc|::RemapVisitedSet,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let key: |etc|::HandleKey = |etc|::HandleKey { index: 48u64 - step, generation: (step % 2u64) + 1u64 };
+            require_true(!|etc|::remap_visited_set_insert(set, key));
+            recheck_remap_visited_loop(set, step + 1u64, limit)
+        }
+    }
+}
+
+machine test_remap_visited_set_rehash()
+    satisfies ExpressionTableCopiesTests::run
+    crashes? Trap
+{
+    mutable visited: |etc|::RemapVisitedSet = |etc|::remap_visited_set_empty();
+    insert_remap_visited_loop(@mutable visited, 0u64, 30u64);
+    require_true(visited.use_slots && visited.entry_count == 30u64);
+    recheck_remap_visited_loop(@mutable visited, 0u64, 30u64);
+}

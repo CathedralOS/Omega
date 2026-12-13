@@ -78,8 +78,7 @@ machine sr_clear_completed(
             tbl.completed[i] = false;
             sr_clear_completed(tbl, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -192,8 +191,7 @@ machine sr_known_shift_right(
             tbl.known[cur] = tbl.known[cur - 1u64];
             sr_known_shift_right(tbl, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -318,8 +316,7 @@ machine sr_seed_pending(
                 _ -> sr_seed_pending(tbl, i + 1u64, n)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -447,5 +444,213 @@ public machine sr_settle_applied_lineage(
             }
         },
         _ -> SR_ERR_OVERFLOW
+    }
+}
+
+// Inline-16-to-open-addressed canonical service application table
+// (mirrors `definitions/trait_definition/applications/service_reach.rs::CanonicalServiceTable`).
+public const CANONICAL_SERVICE_INLINE_LIMIT: u64 = 16u64;
+public const CANONICAL_SERVICE_MAX_ENTRIES: u64 = 64u64;
+public const CANONICAL_SERVICE_SLOT_COUNT: u64 = 128u64;
+
+public data CanonicalServiceEntry [copy] {
+    symbol_index: u32;
+    symbol_generation: u32;
+    identity_id: u32;
+    service_id: u32;
+}
+
+public data CanonicalServiceTable [copy] {
+    entry_count: u64;
+    use_slots: bool;
+    entries: [CanonicalServiceEntry; 64];
+    slots: [u16; 128];
+}
+
+public machine canonical_service_table_empty(
+) -> CanonicalServiceTable
+    reaches none
+{
+    zero_value::<CanonicalServiceTable>()
+}
+
+machine canonical_service_hash_slot(
+    symbol_index: u32,
+    symbol_generation: u32,
+    identity_id: u32
+) -> u64
+    ensures result < CANONICAL_SERVICE_SLOT_COUNT
+    reaches none
+{
+    let a: u64 = (symbol_index as u64) * 2654435761u64;
+    let b: u64 = (symbol_generation as u64) * 2246822519u64;
+    let c: u64 = (identity_id as u64) * 3266489917u64;
+    let combined: u64 = a ^ b ^ c;
+    let folded: u64 = combined ^ (combined >> 16u64);
+    folded & (CANONICAL_SERVICE_SLOT_COUNT - 1u64)
+}
+
+machine canonical_service_linear_find(
+    table: @CanonicalServiceTable,
+    symbol_index: u32,
+    symbol_generation: u32,
+    identity_id: u32,
+    entry_index: u64
+) -> u64
+    requires entry_index <= CANONICAL_SERVICE_MAX_ENTRIES
+    ensures result <= CANONICAL_SERVICE_MAX_ENTRIES
+    reaches none
+    terminates by CANONICAL_SERVICE_MAX_ENTRIES - entry_index
+{
+    match entry_index < table.entry_count && entry_index < CANONICAL_SERVICE_MAX_ENTRIES {
+        false -> CANONICAL_SERVICE_MAX_ENTRIES,
+        true ->
+            match table.entries[entry_index].symbol_index == symbol_index && table.entries[entry_index].symbol_generation == symbol_generation
+                    && table.entries[entry_index].identity_id == identity_id {
+                true -> entry_index,
+                false -> canonical_service_linear_find(table, symbol_index, symbol_generation, identity_id, entry_index + 1u64)
+            }
+    }
+}
+
+machine canonical_service_probe_find(
+    table: @CanonicalServiceTable,
+    symbol_index: u32,
+    symbol_generation: u32,
+    identity_id: u32,
+    slot_position: u64,
+    probe_step: u64
+) -> u64
+    requires slot_position < CANONICAL_SERVICE_SLOT_COUNT
+    requires probe_step <= CANONICAL_SERVICE_SLOT_COUNT
+    ensures result <= CANONICAL_SERVICE_MAX_ENTRIES
+    reaches none
+    terminates by CANONICAL_SERVICE_SLOT_COUNT - probe_step
+{
+    match probe_step < CANONICAL_SERVICE_SLOT_COUNT {
+        false -> CANONICAL_SERVICE_MAX_ENTRIES,
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> CANONICAL_SERVICE_MAX_ENTRIES,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < CANONICAL_SERVICE_MAX_ENTRIES && table.entries[entry_index].symbol_index == symbol_index && table.entries[entry_index].symbol_generation == symbol_generation
+                            && table.entries[entry_index].identity_id == identity_id {
+                        true -> entry_index,
+                        false ->
+                            canonical_service_probe_find(
+                                table,
+                                symbol_index,
+                                symbol_generation,
+                                identity_id,
+                                (slot_position + 1u64) & (CANONICAL_SERVICE_SLOT_COUNT - 1u64),
+                                probe_step + 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine canonical_service_place_slot(
+    table: @mutable CanonicalServiceTable,
+    entry_index: u64,
+    slot_position: u64,
+    probe_step: u64
+)
+    requires entry_index < CANONICAL_SERVICE_MAX_ENTRIES
+    requires slot_position < CANONICAL_SERVICE_SLOT_COUNT
+    requires probe_step <= CANONICAL_SERVICE_SLOT_COUNT
+    reaches none
+    terminates by CANONICAL_SERVICE_SLOT_COUNT - probe_step
+{
+    transition probe_step < CANONICAL_SERVICE_SLOT_COUNT {
+        false -> {},
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            transition encoded > 0u64 {
+                false -> {
+                    table.slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                true -> canonical_service_place_slot(table, entry_index, (slot_position + 1u64) & (CANONICAL_SERVICE_SLOT_COUNT - 1u64), probe_step + 1u64)
+            }
+        }
+    }
+}
+
+machine canonical_service_rebuild_slots(
+    table: @mutable CanonicalServiceTable,
+    entry_index: u64
+)
+    requires entry_index <= CANONICAL_SERVICE_MAX_ENTRIES
+    reaches none
+    terminates by CANONICAL_SERVICE_MAX_ENTRIES - entry_index
+{
+    transition entry_index < table.entry_count && entry_index < CANONICAL_SERVICE_MAX_ENTRIES {
+        false -> {},
+        true -> {
+            let row: CanonicalServiceEntry = table.entries[entry_index];
+            let slot_position: u64 = canonical_service_hash_slot(row.symbol_index, row.symbol_generation, row.identity_id);
+            canonical_service_place_slot(table, entry_index, slot_position, 0u64);
+            canonical_service_rebuild_slots(table, entry_index + 1u64)
+        }
+    }
+}
+
+public machine canonical_service_get_or_insert(
+    table: @mutable CanonicalServiceTable,
+    symbol_index: u32,
+    symbol_generation: u32,
+    identity_id: u32,
+    service_id: u32
+) -> u32
+    reaches none
+{
+    let existing: u64 = match table.use_slots {
+        false -> canonical_service_linear_find(table, symbol_index, symbol_generation, identity_id, 0u64),
+        true ->
+            canonical_service_probe_find(
+                table,
+                symbol_index,
+                symbol_generation,
+                identity_id,
+                canonical_service_hash_slot(symbol_index, symbol_generation, identity_id),
+                0u64
+            )
+    };
+    match existing < CANONICAL_SERVICE_MAX_ENTRIES {
+        true -> table.entries[existing].service_id,
+        false ->
+            match table.entry_count < CANONICAL_SERVICE_MAX_ENTRIES {
+                false -> service_id,
+                true -> {
+                    let entry_index: u64 = table.entry_count;
+                    table.entries[entry_index] = CanonicalServiceEntry {
+                        symbol_index: symbol_index,
+                        symbol_generation: symbol_generation,
+                        identity_id: identity_id,
+                        service_id: service_id
+                    };
+                    table.entry_count = entry_index + 1u64;
+                    match table.use_slots {
+                        true -> {
+                            let slot_position: u64 = canonical_service_hash_slot(symbol_index, symbol_generation, identity_id);
+                            canonical_service_place_slot(table, entry_index, slot_position, 0u64);
+                        },
+                        false -> {
+                            match table.entry_count > CANONICAL_SERVICE_INLINE_LIMIT {
+                                false -> {},
+                                true -> {
+                                    table.use_slots = true;
+                                    canonical_service_rebuild_slots(table, 0u64);
+                                }
+                            };
+                        }
+                    };
+                    service_id
+                }
+            }
     }
 }
