@@ -357,73 +357,94 @@ public machine compose_target(
     }
 }
 
-machine copy_paths_loop(
-    src: @[WritePath],
-    idx: u64,
-    src_len: u64,
-    dst: @mutable [WritePath],
-    dst_len: u64
-) -> u64
-    requires src_len <= src.length
-    requires idx <= src_len
-    terminates by src_len - idx
+// Pass zero appends directly. If the raw writes fill the buffer, replay
+// shortest paths first. A descendant can never displace a shorter prefix,
+// so exhausting space during replay means the exact result cannot fit.
+data EvaluationPass [copy] {
+    count: u64;
+    overflow: bool;
+    is_opaque: bool;
+}
+
+machine record_evaluated_write(
+    output: @mutable [WritePath],
+    count: u64,
+    candidate: WritePath,
+    pass: u8
+) -> EvaluationPass
+    requires count <= output.length
+    ensures result.count <= output.length
 {
-    let dcap: u64 = dst.length;
-    transition idx >= src_len || dst_len >= dcap {
-        true -> dst_len,
-        false -> {
-            dst[dst_len] = src[idx];
-            copy_paths_loop(src, idx + 1u64, src_len, dst, dst_len + 1u64)
+    transition {
+        candidate.depth > MAX_PATH_FIELDS -> EvaluationPass { is_opaque: true, .. },
+        pass > 0u8 && candidate.depth != pass - 1u8 -> EvaluationPass { count: count, .. },
+        pass > 0u8 && covered_in_row(@output[..count], candidate, false, 0u64, count) -> EvaluationPass { count: count, .. },
+        count >= output.length -> EvaluationPass { overflow: true, .. },
+        _ -> {
+            match pass == 0u8 {
+                true -> {
+                    output[count] = candidate;
+                },
+                false -> {
+                    _ = insert_sorted_path_step(output, count, candidate);
+                }
+            };
+            EvaluationPass { count: count + 1u64, .. }
+        }
+    }
+}
+
+machine record_concrete_writes(
+    paths: @[WritePath],
+    position: u64,
+    output: @mutable [WritePath],
+    count: u64,
+    pass: u8
+) -> EvaluationPass
+    requires position <= paths.length && count <= output.length
+    ensures result.count <= output.length
+    terminates by paths.length - position
+{
+    transition position < paths.length {
+        false -> EvaluationPass { count: count, .. },
+        true -> {
+            let recorded: EvaluationPass = record_evaluated_write(output, count, paths[position], pass);
+            transition recorded.is_opaque || recorded.overflow {
+                true -> recorded,
+                false -> record_concrete_writes(paths, position + 1u64, output, recorded.count, pass)
+            }
         }
     }
 }
 
 machine apply_callee_paths_loop(
-    callee_paths: @[WritePath],
-    idx: u64,
-    end: u64,
-    callee_formal: u32,
-    target: WriteFrameTarget,
-    out_paths: @mutable [WritePath],
-    out_count: u64
-) -> EvalWriteFrameResult
-    requires end <= callee_paths.length
-    requires idx <= end
-    terminates by end - idx
+    paths: @[WritePath],
+    position: u64,
+    mapping: WriteFrameBinderMapping,
+    output: @mutable [WritePath],
+    count: u64,
+    pass: u8
+) -> EvaluationPass
+    requires position <= paths.length && count <= output.length
+    ensures result.count <= output.length
+    terminates by paths.length - position
 {
-    transition idx >= end {
-        true -> EvalWriteFrameResult { is_opaque: false, out_count: out_count },
-        false -> {
-            let cp: WritePath = callee_paths[idx];
-            transition cp.formal != callee_formal {
-                true -> apply_callee_paths_loop(callee_paths, idx + 1u64, end, callee_formal, target, out_paths, out_count),
-                false -> {
-                    transition target.kind == WF_OPAQUE {
-                        true -> EvalWriteFrameResult { is_opaque: true, out_count: 0u64 },
-                        false -> {
-                            let ocap: u64 = out_paths.length;
-                            transition target.kind == WF_WHOLE {
-                                true -> {
-                                    transition out_count < ocap {
-                                        true -> {
-                                            out_paths[out_count] = target.path;
-                                            apply_callee_paths_loop(callee_paths, idx + 1u64, end, callee_formal, target, out_paths, out_count + 1u64)
-                                        },
-                                        false -> EvalWriteFrameResult { is_opaque: true, out_count: 0u64 }
-                                    }
-                                },
-                                false -> {
-                                    let ext: ExtendPathResult = extend_path(target.path.formal, target.path, cp, MAX_PATH_FIELDS);
-                                    transition !ext.ok || out_count >= ocap {
-                                        true -> EvalWriteFrameResult { is_opaque: true, out_count: 0u64 },
-                                        false -> {
-                                            out_paths[out_count] = ext.path;
-                                            apply_callee_paths_loop(callee_paths, idx + 1u64, end, callee_formal, target, out_paths, out_count + 1u64)
-                                        }
-                                    }
-                                }
-                            }
-                        }
+    let target: WriteFrameTarget = mapping.target;
+    transition {
+        position >= paths.length -> EvaluationPass { count: count, .. },
+        paths[position].formal != mapping.callee_formal -> apply_callee_paths_loop(paths, position + 1u64, mapping, output, count, pass),
+        // All matching suffixes collapse to the same whole target.
+        target.kind == WF_WHOLE -> record_evaluated_write(output, count, target.path, pass),
+        target.kind != WF_EXACT -> EvaluationPass { is_opaque: true, .. },
+        _ -> {
+            let extended: ExtendPathResult = extend_path(target.path.formal, target.path, paths[position], MAX_PATH_FIELDS);
+            transition extended.ok {
+                false -> EvaluationPass { is_opaque: true, .. },
+                true -> {
+                    let recorded: EvaluationPass = record_evaluated_write(output, count, extended.path, pass);
+                    transition recorded.is_opaque || recorded.overflow {
+                        true -> recorded,
+                        false -> apply_callee_paths_loop(paths, position + 1u64, mapping, output, recorded.count, pass)
                     }
                 }
             }
@@ -433,73 +454,90 @@ machine apply_callee_paths_loop(
 
 machine eval_mappings_loop(
     mappings: @[WriteFrameBinderMapping],
-    idx: u64,
-    map_count: u64,
+    position: u64,
     binder_is_opaque: @[u8],
     binder_start: @[u64],
     binder_end: @[u64],
     callee_paths: @[WritePath],
-    out_paths: @mutable [WritePath],
-    out_count: u64
-) -> EvalWriteFrameResult
-    requires map_count <= mappings.length
-    requires idx <= map_count
-    terminates by map_count - idx
+    output: @mutable [WritePath],
+    count: u64,
+    pass: u8
+) -> EvaluationPass
+    requires position <= mappings.length && count <= output.length
+    ensures result.count <= output.length
+    terminates by mappings.length - position
 {
-    transition idx >= map_count {
-        true -> EvalWriteFrameResult { is_opaque: false, out_count: out_count },
-        false -> {
-            let m: WriteFrameBinderMapping = mappings[idx];
-            let b: u64 = m.binder as u64;
-            let b_opaque: bool = b >= binder_is_opaque.length || binder_is_opaque[b] != 0u8;
-            transition b_opaque {
-                true -> EvalWriteFrameResult { is_opaque: true, out_count: 0u64 },
-                false -> {
-                    transition m.kind == MAP_INVOKED {
-                        true ->
-                            eval_mappings_loop(mappings, idx + 1u64, map_count, binder_is_opaque, binder_start, binder_end, callee_paths, out_paths, out_count),
-                        false -> {
-                            transition b < binder_start.length && b < binder_end.length {
-                                true -> {
-                                    let s: u64 = binder_start[b];
-                                    let e: u64 = binder_end[b];
-                                    transition s <= e && e <= callee_paths.length {
-                                        true -> {
-                                            let sub: EvalWriteFrameResult = apply_callee_paths_loop(
-                                                callee_paths,
-                                                s,
-                                                e,
-                                                m.callee_formal,
-                                                m.target,
-                                                out_paths,
-                                                out_count
-                                            );
-                                            transition sub.is_opaque {
-                                                true -> sub,
-                                                false ->
-                                                    eval_mappings_loop(
-                                                        mappings,
-                                                        idx + 1u64,
-                                                        map_count,
-                                                        binder_is_opaque,
-                                                        binder_start,
-                                                        binder_end,
-                                                        callee_paths,
-                                                        out_paths,
-                                                        sub.out_count
-                                                    )
-                                            }
-                                        },
-                                        false -> EvalWriteFrameResult { is_opaque: true, out_count: 0u64 }
-                                    }
-                                },
-                                false -> EvalWriteFrameResult { is_opaque: true, out_count: 0u64 }
+    let opaque: EvaluationPass = EvaluationPass { is_opaque: true, .. };
+    transition position < mappings.length {
+        false -> EvaluationPass { count: count, .. },
+        true -> {
+            let mapping: WriteFrameBinderMapping = mappings[position];
+            let binder: u64 = mapping.binder as u64;
+            transition {
+                binder >= binder_is_opaque.length || binder_is_opaque[binder] != 0u8 -> opaque,
+                mapping.kind == MAP_INVOKED ->
+                    eval_mappings_loop(mappings, position + 1u64, binder_is_opaque, binder_start, binder_end, callee_paths, output, count, pass),
+                mapping.kind != MAP_FORMAL || binder >= binder_start.length || binder >= binder_end.length -> opaque,
+                _ -> {
+                    let start: u64 = binder_start[binder];
+                    let end: u64 = binder_end[binder];
+                    transition start <= end && end <= callee_paths.length {
+                        false -> opaque,
+                        true -> {
+                            let applied: EvaluationPass = apply_callee_paths_loop(@callee_paths[start..end], 0u64, mapping, output, count, pass);
+                            transition applied.is_opaque || applied.overflow {
+                                true -> applied,
+                                false ->
+                                    eval_mappings_loop(
+                                        mappings,
+                                        position + 1u64,
+                                        binder_is_opaque,
+                                        binder_start,
+                                        binder_end,
+                                        callee_paths,
+                                        output,
+                                        applied.count,
+                                        pass
+                                    )
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+machine evaluate_pass(
+    concrete: @[WritePath],
+    mappings: @[WriteFrameBinderMapping],
+    binder_is_opaque: @[u8],
+    binder_start: @[u64],
+    binder_end: @[u64],
+    callee_paths: @[WritePath],
+    output: @mutable [WritePath],
+    count: u64,
+    pass: u8
+) -> EvalWriteFrameResult
+    requires count <= output.length
+    requires pass <= MAX_PATH_FIELDS + 1u8
+    terminates by MAX_PATH_FIELDS + 1u8 - pass
+{
+    let initial: EvaluationPass = record_concrete_writes(concrete, 0u64, output, count, pass);
+    let result: EvaluationPass = match initial.is_opaque || initial.overflow {
+        true -> initial,
+        false -> eval_mappings_loop(mappings, 0u64, binder_is_opaque, binder_start, binder_end, callee_paths, output, initial.count, pass)
+    };
+    transition {
+        result.is_opaque || result.count > output.length -> EvalWriteFrameResult { is_opaque: true, .. },
+        result.overflow && pass == 0u8 -> evaluate_pass(concrete, mappings, binder_is_opaque, binder_start, binder_end, callee_paths, output, 0u64, 1u8),
+        result.overflow -> EvalWriteFrameResult { is_opaque: true, .. },
+        pass == 0u8 -> EvalWriteFrameResult {
+                out_count: normalize_write_frame_paths(output, result.count),
+                ..
+            },
+        pass <= MAX_PATH_FIELDS -> evaluate_pass(concrete, mappings, binder_is_opaque, binder_start, binder_end, callee_paths, output, result.count, pass + 1u8),
+        _ -> EvalWriteFrameResult { out_count: result.count, .. }
     }
 }
 
@@ -519,35 +557,19 @@ public machine evaluate_write_frame_dependency(
     requires map_count <= mappings.length
 {
     transition is_opaque {
-        true -> EvalWriteFrameResult { is_opaque: true, out_count: 0u64 },
-        false -> {
-            let init_count: u64 = copy_paths_loop(concrete_paths, 0u64, concrete_count, out_paths, 0u64);
-            let res: EvalWriteFrameResult = eval_mappings_loop(
-                mappings,
-                0u64,
-                map_count,
+        true -> EvalWriteFrameResult { is_opaque: true, .. },
+        false ->
+            evaluate_pass(
+                @concrete_paths[..concrete_count],
+                @mappings[..map_count],
                 binder_is_opaque,
                 binder_start,
                 binder_end,
                 callee_paths,
                 out_paths,
-                init_count
-            );
-            transition res.is_opaque {
-                true -> res,
-                false -> {
-                    let ocap: u64 = out_paths.length;
-                    let cnt: u64 = res.out_count;
-                    transition cnt <= ocap {
-                        true -> EvalWriteFrameResult {
-                                is_opaque: false,
-                                out_count: normalize_write_frame_paths(out_paths, cnt)
-                            },
-                        false -> EvalWriteFrameResult { is_opaque: true, out_count: 0u64 }
-                    }
-                }
-            }
-        }
+                0u64,
+                0u8
+            )
     }
 }
 
