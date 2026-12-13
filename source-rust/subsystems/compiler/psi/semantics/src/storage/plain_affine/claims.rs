@@ -337,102 +337,214 @@ struct ReturnClaims {
     bindings: Option<Vec<Binding>>,
 }
 
+const SITE_TABLE_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn invocation_site_hash(site: InvocationSite) -> u64 {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(site)
+}
+
+/// Flat inline-16-to-open-addressed table keyed by `InvocationSite`.
+#[derive(Clone, Debug)]
+pub struct SiteTable<V> {
+    rows: Vec<(InvocationSite, V)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl<V> Default for SiteTable<V> {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            slots: None,
+        }
+    }
+}
+
+impl<V> SiteTable<V> {
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    fn find_row_position(&self, site: InvocationSite) -> Option<usize> {
+        if let Some(slots) = &self.slots {
+            let mask = slots.len() - 1;
+            let mut slot_position = (invocation_site_hash(site) as usize) & mask;
+            loop {
+                let row_position = slots[slot_position]?;
+                if self.rows[row_position].0 == site {
+                    return Some(row_position);
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+        } else {
+            self.rows
+                .iter()
+                .position(|(candidate, _)| *candidate == site)
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (row_position, (candidate, _)) in self.rows.iter().enumerate() {
+            let mut slot_position = (invocation_site_hash(*candidate) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn index_new_row(&mut self, row_position: usize) {
+        if let Some(slots) = &mut self.slots {
+            if self.rows.len() * 2 >= slots.len() {
+                let next_slot_count = slots.len() * 2;
+                self.rebuild_slots(next_slot_count);
+                return;
+            }
+            let mask = slots.len() - 1;
+            let mut slot_position =
+                (invocation_site_hash(self.rows[row_position].0) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        } else if self.rows.len() > SITE_TABLE_INLINE_LIMIT {
+            let initial_slot_count = (self.rows.len() * 2).next_power_of_two().max(64);
+            self.rebuild_slots(initial_slot_count);
+        }
+    }
+
+    pub fn get(&self, site: InvocationSite) -> Option<&V> {
+        let row_position = self.find_row_position(site)?;
+        Some(&self.rows[row_position].1)
+    }
+
+    pub fn insert(&mut self, site: InvocationSite, value: V) {
+        if let Some(row_position) = self.find_row_position(site) {
+            self.rows[row_position].1 = value;
+            return;
+        }
+        let row_position = self.rows.len();
+        self.rows.push((site, value));
+        self.index_new_row(row_position);
+    }
+}
+
+/// Flat inline-16-to-open-addressed set keyed by `InvocationSite`.
+#[derive(Clone, Debug, Default)]
+struct SiteSet {
+    rows: Vec<InvocationSite>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl SiteSet {
+    fn contains(&self, site: InvocationSite) -> bool {
+        if let Some(slots) = &self.slots {
+            let mask = slots.len() - 1;
+            let mut slot_position = (invocation_site_hash(site) as usize) & mask;
+            while let Some(row_position) = slots[slot_position] {
+                if self.rows[row_position] == site {
+                    return true;
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+            false
+        } else {
+            self.rows.contains(&site)
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (row_position, candidate) in self.rows.iter().enumerate() {
+            let mut slot_position = (invocation_site_hash(*candidate) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn insert(&mut self, site: InvocationSite) {
+        if self.contains(site) {
+            return;
+        }
+        let row_position = self.rows.len();
+        self.rows.push(site);
+        if let Some(slots) = &mut self.slots {
+            if self.rows.len() * 2 >= slots.len() {
+                let next_slot_count = slots.len() * 2;
+                self.rebuild_slots(next_slot_count);
+                return;
+            }
+            let mask = slots.len() - 1;
+            let mut slot_position = (invocation_site_hash(site) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(row_position);
+        } else if self.rows.len() > SITE_TABLE_INLINE_LIMIT {
+            let initial_slot_count = (self.rows.len() * 2).next_power_of_two().max(64);
+            self.rebuild_slots(initial_slot_count);
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ClaimsPlan {
     pub entry_claims: Vec<EntryClaim>,
     pub block_entry_claims: Vec<EntryClaim>,
     operation_results: Vec<OperationClaims>,
-    /// Sorted by invocation site: claim transfers emitted at each call site.
-    pub call_transfers: Vec<(InvocationSite, Vec<ClaimTransfer>)>,
-    /// Sorted by invocation site: completion receipts emitted at each boundary call site.
-    pub completion_receipts: Vec<(InvocationSite, Vec<CompletionReceipt>)>,
+    /// Invocation-site table: claim transfers emitted at each call site.
+    pub call_transfers: SiteTable<Vec<ClaimTransfer>>,
+    /// Invocation-site table: completion receipts emitted at each boundary call site.
+    pub completion_receipts: SiteTable<Vec<CompletionReceipt>>,
     returned_claims: Vec<ReturnClaims>,
     loan_completions: Vec<terminal_psi::LoanCompletion>,
     /// Sorted by operation: the claim each activation release consumes.
     released_claims: Vec<(semantic_vocabulary::OperationId, ClaimId)>,
-    /// Sorted by invocation site: live claim frontier settled at each call site.
-    frontiers: Vec<(InvocationSite, Vec<ClaimLocation>)>,
-    /// Sorted unique invocation sites in unreachable blocks.
-    unreachable: Vec<InvocationSite>,
+    /// Invocation-site table: live claim frontier settled at each call site.
+    frontiers: SiteTable<Vec<ClaimLocation>>,
+    /// Invocation sites in unreachable blocks.
+    unreachable: SiteSet,
 }
 impl ClaimsPlan {
     pub fn call_transfers_at(&self, site: InvocationSite) -> Option<&[ClaimTransfer]> {
-        self.call_transfers
-            .binary_search_by_key(&site, |(key, _)| *key)
-            .ok()
-            .map(|position| self.call_transfers[position].1.as_slice())
+        self.call_transfers.get(site).map(Vec::as_slice)
     }
     pub fn record_call_transfers(&mut self, site: InvocationSite, transfers: Vec<ClaimTransfer>) {
-        if self
-            .call_transfers
-            .last()
-            .is_some_and(|(last, _)| *last < site)
-        {
-            self.call_transfers.push((site, transfers));
-            return;
-        }
-        match self
-            .call_transfers
-            .binary_search_by_key(&site, |(key, _)| *key)
-        {
-            Ok(position) => self.call_transfers[position].1 = transfers,
-            Err(position) => self.call_transfers.insert(position, (site, transfers)),
-        }
+        self.call_transfers.insert(site, transfers);
     }
     pub fn completion_receipts_at(&self, site: InvocationSite) -> Option<&[CompletionReceipt]> {
-        self.completion_receipts
-            .binary_search_by_key(&site, |(key, _)| *key)
-            .ok()
-            .map(|position| self.completion_receipts[position].1.as_slice())
+        self.completion_receipts.get(site).map(Vec::as_slice)
     }
     pub fn record_completion_receipts(
         &mut self,
         site: InvocationSite,
         receipts: Vec<CompletionReceipt>,
     ) {
-        if self
-            .completion_receipts
-            .last()
-            .is_some_and(|(last, _)| *last < site)
-        {
-            self.completion_receipts.push((site, receipts));
-            return;
-        }
-        match self
-            .completion_receipts
-            .binary_search_by_key(&site, |(key, _)| *key)
-        {
-            Ok(position) => self.completion_receipts[position].1 = receipts,
-            Err(position) => self.completion_receipts.insert(position, (site, receipts)),
-        }
+        self.completion_receipts.insert(site, receipts);
     }
     pub fn call_frontier(&self, site: InvocationSite) -> Option<&[ClaimLocation]> {
-        self.frontiers
-            .binary_search_by_key(&site, |(key, _)| *key)
-            .ok()
-            .map(|position| self.frontiers[position].1.as_slice())
+        self.frontiers.get(site).map(Vec::as_slice)
     }
     pub fn call_is_unreachable(&self, site: InvocationSite) -> bool {
-        self.unreachable.binary_search(&site).is_ok()
+        self.unreachable.contains(site)
     }
     fn record_frontier(&mut self, site: InvocationSite, claims: Vec<ClaimLocation>) {
-        if self.frontiers.last().is_some_and(|(last, _)| *last < site) {
-            self.frontiers.push((site, claims));
-            return;
-        }
-        match self.frontiers.binary_search_by_key(&site, |(key, _)| *key) {
-            Ok(position) => self.frontiers[position].1 = claims,
-            Err(position) => self.frontiers.insert(position, (site, claims)),
-        }
+        self.frontiers.insert(site, claims);
     }
     fn mark_unreachable(&mut self, site: InvocationSite) {
-        if self.unreachable.last().is_some_and(|last| *last < site) {
-            self.unreachable.push(site);
-            return;
-        }
-        if let Err(position) = self.unreachable.binary_search(&site) {
-            self.unreachable.insert(position, site);
-        }
+        self.unreachable.insert(site);
     }
     pub fn install(&self, machine: &mut TerminalMachine) -> Result<(), Error> {
         machine.contract.entry_claims.clone_from(&self.entry_claims);
@@ -2494,5 +2606,39 @@ mod claims_plan_table_tests {
             Some(std::slice::from_ref(&r2))
         );
         assert_eq!(plan.completion_receipts_at(missing), None);
+    }
+
+    #[test]
+    fn claims_plan_site_tables_promote_past_inline_threshold() {
+        let mut plan = ClaimsPlan::default();
+        for raw_id in (1u64..=32u64).rev() {
+            let site = InvocationSite::Operation(OperationId::new(raw_id).expect("nonzero op"));
+            let claim = ClaimId::new(raw_id).expect("nonzero claim");
+            plan.record_call_transfers(
+                site,
+                vec![ClaimTransfer {
+                    claim,
+                    argument_index: u32::try_from(raw_id).unwrap(),
+                    path: Vec::new(),
+                }],
+            );
+            plan.record_frontier(site, Vec::new());
+            plan.mark_unreachable(site);
+        }
+        assert!(plan.call_transfers.slots.is_some());
+        assert!(plan.frontiers.slots.is_some());
+        assert!(plan.unreachable.slots.is_some());
+        for raw_id in 1u64..=32u64 {
+            let site = InvocationSite::Operation(OperationId::new(raw_id).expect("nonzero op"));
+            let rows = plan.call_transfers_at(site).expect("site present");
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].argument_index, u32::try_from(raw_id).unwrap());
+            assert!(plan.call_frontier(site).is_some());
+            assert!(plan.call_is_unreachable(site));
+        }
+        let absent = InvocationSite::Operation(OperationId::new(99).expect("nonzero op"));
+        assert_eq!(plan.call_transfers_at(absent), None);
+        assert_eq!(plan.call_frontier(absent), None);
+        assert!(!plan.call_is_unreachable(absent));
     }
 }

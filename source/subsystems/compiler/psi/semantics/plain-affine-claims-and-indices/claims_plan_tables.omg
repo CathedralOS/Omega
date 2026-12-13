@@ -12,7 +12,10 @@ public const SITE_INVOKE_NO_NORMAL: u8 = 1u8;
 public const SITE_EXTERNAL_COMPLETION: u8 = 2u8;
 public const SITE_CLEANUP: u8 = 3u8;
 
+public const PLAN_INLINE_LIMIT: u64 = 16u64;
 public const PLAN_MAX_SITES: u64 = 32u64;
+public const PLAN_SLOT_COUNT: u64 = 64u64;
+const PLAN_EMPTY_SLOT: u64 = 18446744073709551615u64;
 public const ROSTER_MAX_IDS: u64 = 32u64;
 public const U64_MAX_VAL: u64 = 18446744073709551615u64;
 
@@ -43,8 +46,12 @@ public data FrontierHit [copy] {
 public data ClaimsPlanSiteTables [copy] {
     frontiers: [FrontierRow; 32];
     frontier_len: u64;
+    frontier_using_open_slots: bool;
+    frontier_slots: [u64; 64];
     unreachable: [InvocationSiteKey; 32];
     unreachable_len: u64;
+    unreachable_using_open_slots: bool;
+    unreachable_slots: [u64; 64];
 }
 
 public data AssignedClaimRoster [copy] {
@@ -90,64 +97,167 @@ public machine site_cmp(
     }
 }
 
+machine site_key_hash(
+    site: InvocationSiteKey
+) -> u64
+    reaches none
+{
+    let packed: u64 = site.primary ^ ((site.action_ordinal as u64) << 17u64) ^ ((site.kind as u64) << 56u64);
+    let step_one: u64 = packed ^ (packed >> 30u64);
+    let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
+    step_two ^ (step_two >> 31u64)
+}
+
+machine clear_plan_slots_step(
+    slots: @mutable [u64],
+    slot_index: u64
+)
+    requires PLAN_SLOT_COUNT <= slots.length
+    requires slot_index <= PLAN_SLOT_COUNT
+    reaches none
+    terminates by PLAN_SLOT_COUNT - slot_index
+{
+    transition slot_index == PLAN_SLOT_COUNT {
+        true -> {},
+        false -> {
+            slots[slot_index] = PLAN_EMPTY_SLOT;
+            clear_plan_slots_step(slots, slot_index + 1u64)
+        }
+    }
+}
+
+machine place_plan_slot_step(
+    slots: @mutable [u64],
+    probe_step: u64,
+    slot_index: u64,
+    row_position: u64
+)
+    requires PLAN_SLOT_COUNT <= slots.length
+    requires slot_index < PLAN_SLOT_COUNT
+    requires probe_step <= PLAN_SLOT_COUNT
+    reaches none
+    terminates by PLAN_SLOT_COUNT - probe_step
+{
+    transition probe_step == PLAN_SLOT_COUNT {
+        true -> {},
+        false ->
+            match slots[slot_index] == PLAN_EMPTY_SLOT {
+                true -> {
+                    slots[slot_index] = row_position;
+                },
+                false -> {
+                    let next_slot: u64 = (slot_index + 1u64) & 63u64;
+                    place_plan_slot_step(slots, probe_step + 1u64, next_slot, row_position)
+                }
+            }
+    }
+}
+
 public machine plan_reset(
     plan: @mutable ClaimsPlanSiteTables
 )
     reaches none
 {
     plan.frontier_len = 0u64;
+    plan.frontier_using_open_slots = false;
     plan.unreachable_len = 0u64;
+    plan.unreachable_using_open_slots = false;
 }
 
-machine frontier_lower_bound(
-    entries: @[FrontierRow],
-    lo: u64,
-    span: u64,
-    target: InvocationSiteKey
-) -> u64
-    requires lo <= entries.length && span <= entries.length - lo
+machine frontier_rebuild_slots_step(
+    plan: @mutable ClaimsPlanSiteTables,
+    row_position: u64,
+    row_count: u64
+)
+    requires row_count <= PLAN_MAX_SITES
+    requires row_position <= row_count
     reaches none
-    terminates by span
+    terminates by row_count - row_position
 {
-    match span == 0u64 {
-        true -> lo,
+    transition row_position == row_count {
+        true -> {},
         false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < entries.length - lo {
-                true -> {
-                    let mid: u64 = lo + half;
-                    match site_cmp(entries[mid].site, target) < 0i8 {
-                        true -> frontier_lower_bound(entries, mid + 1u64, span_m1 - half, target),
-                        false -> frontier_lower_bound(entries, lo, half, target)
+            let start_slot: u64 = site_key_hash(plan.frontiers[row_position].site) & 63u64;
+            place_plan_slot_step(@mutable plan.frontier_slots[..], 0u64, start_slot, row_position);
+            frontier_rebuild_slots_step(plan, row_position + 1u64, row_count)
+        }
+    }
+}
+
+machine frontier_find_linear_step(
+    plan: @ClaimsPlanSiteTables,
+    row_position: u64,
+    row_count: u64,
+    site: InvocationSiteKey
+) -> u64
+    requires row_count <= PLAN_MAX_SITES
+    requires row_position <= row_count
+    ensures result <= PLAN_MAX_SITES
+    reaches none
+    terminates by row_count - row_position
+{
+    transition row_position == row_count {
+        true -> PLAN_MAX_SITES,
+        false ->
+            match site_cmp(plan.frontiers[row_position].site, site) == 0i8 {
+                true -> row_position,
+                false -> frontier_find_linear_step(plan, row_position + 1u64, row_count, site)
+            }
+    }
+}
+
+machine frontier_find_open_step(
+    plan: @ClaimsPlanSiteTables,
+    probe_step: u64,
+    slot_index: u64,
+    row_count: u64,
+    site: InvocationSiteKey
+) -> u64
+    requires row_count <= PLAN_MAX_SITES
+    requires slot_index < PLAN_SLOT_COUNT
+    requires probe_step <= PLAN_SLOT_COUNT
+    ensures result <= PLAN_MAX_SITES
+    reaches none
+    terminates by PLAN_SLOT_COUNT - probe_step
+{
+    transition probe_step == PLAN_SLOT_COUNT {
+        true -> PLAN_MAX_SITES,
+        false -> {
+            let candidate_row: u64 = plan.frontier_slots[slot_index];
+            match candidate_row == PLAN_EMPTY_SLOT {
+                true -> PLAN_MAX_SITES,
+                false ->
+                    match candidate_row < row_count && site_cmp(plan.frontiers[candidate_row].site, site) == 0i8 {
+                        true -> candidate_row,
+                        false -> {
+                            let next_slot: u64 = (slot_index + 1u64) & 63u64;
+                            frontier_find_open_step(plan, probe_step + 1u64, next_slot, row_count, site)
+                        }
                     }
-                },
-                false -> lo
             }
         }
     }
 }
 
-machine frontier_shift_right(
-    plan: @mutable ClaimsPlanSiteTables,
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur && cur < PLAN_MAX_SITES
+machine frontier_find_row(
+    plan: @ClaimsPlanSiteTables,
+    row_count: u64,
+    site: InvocationSiteKey
+) -> u64
+    requires row_count <= PLAN_MAX_SITES
+    ensures result <= PLAN_MAX_SITES
     reaches none
-    terminates by cur - pos
 {
-    transition cur > pos {
+    match plan.frontier_using_open_slots {
         true -> {
-            plan.frontiers[cur] = plan.frontiers[cur - 1u64];
-            frontier_shift_right(plan, pos, cur - 1u64)
+            let start_slot: u64 = site_key_hash(site) & 63u64;
+            frontier_find_open_step(plan, 0u64, start_slot, row_count, site)
         },
-        _ -> {
-        }
+        false -> frontier_find_linear_step(plan, 0u64, row_count, site)
     }
 }
 
-// Mirrors Rust `ClaimsPlan::record_frontier`: binary search insert/overwrite.
+// Mirrors Rust `ClaimsPlan::record_frontier`: inline-16-to-open-addressed insert/overwrite.
 public machine plan_record_frontier(
     plan: @mutable ClaimsPlanSiteTables,
     site: InvocationSiteKey,
@@ -156,173 +266,214 @@ public machine plan_record_frontier(
 ) -> bool
     reaches none
 {
-    let len: u64 = plan.frontier_len;
-    transition len <= PLAN_MAX_SITES {
+    let row_count: u64 = plan.frontier_len;
+    match row_count <= PLAN_MAX_SITES {
+        false -> false,
         true -> {
-            let pos: u64 = frontier_lower_bound(@plan.frontiers[0u64..len], 0u64, len, site);
-            let hit: bool = match pos < len {
-                true -> site_cmp(plan.frontiers[pos].site, site) == 0i8,
-                _ -> false
-            };
-            transition hit {
+            let existing_position: u64 = frontier_find_row(plan, row_count, site);
+            match existing_position < row_count {
                 true -> {
-                    plan.frontiers[pos] = FrontierRow {
+                    plan.frontiers[existing_position] = FrontierRow {
                         site: site,
                         claim_count: claim_count,
                         first_claim_id: first_claim_id
                     };
                     true
                 },
-                _ -> {
-                    transition len < PLAN_MAX_SITES && pos <= len {
+                false ->
+                    match row_count < PLAN_MAX_SITES {
+                        false -> false,
                         true -> {
-                            frontier_shift_right(plan, pos, len);
-                            plan.frontiers[pos] = FrontierRow {
+                            plan.frontiers[row_count] = FrontierRow {
                                 site: site,
                                 claim_count: claim_count,
                                 first_claim_id: first_claim_id
                             };
-                            plan.frontier_len = len + 1u64;
+                            let next_count: u64 = row_count + 1u64;
+                            plan.frontier_len = next_count;
+                            match plan.frontier_using_open_slots {
+                                true -> {
+                                    let start_slot: u64 = site_key_hash(site) & 63u64;
+                                    place_plan_slot_step(@mutable plan.frontier_slots[..], 0u64, start_slot, row_count);
+                                },
+                                false ->
+                                    match next_count > PLAN_INLINE_LIMIT {
+                                        true -> {
+                                            clear_plan_slots_step(@mutable plan.frontier_slots[..], 0u64);
+                                            frontier_rebuild_slots_step(plan, 0u64, next_count);
+                                            plan.frontier_using_open_slots = true;
+                                        },
+                                        false -> {}
+                                    }
+                            };
                             true
-                        },
-                        _ -> false
+                        }
                     }
-                }
             }
-        },
-        _ -> false
+        }
     }
 }
 
-// Mirrors Rust `ClaimsPlan::call_frontier`: O(log N) lookup by sorted site.
+// Mirrors Rust `ClaimsPlan::call_frontier`: inline-16-to-open-addressed lookup.
 public machine plan_call_frontier(
     plan: @ClaimsPlanSiteTables,
     site: InvocationSiteKey
 ) -> FrontierHit
     reaches none
 {
-    let len: u64 = plan.frontier_len;
-    transition len > 0u64 && len <= PLAN_MAX_SITES {
+    let row_count: u64 = plan.frontier_len;
+    match row_count > 0u64 && row_count <= PLAN_MAX_SITES {
+        false -> FrontierHit { found: false, claim_count: 0u64, first_claim_id: 0u64 },
         true -> {
-            let pos: u64 = frontier_lower_bound(@plan.frontiers[0u64..len], 0u64, len, site);
-            transition pos < len {
+            let row_position: u64 = frontier_find_row(plan, row_count, site);
+            match row_position < row_count {
                 true -> {
-                    let row: FrontierRow = plan.frontiers[pos];
-                    transition site_cmp(row.site, site) == 0i8 {
-                        true -> FrontierHit {
-                                found: true,
-                                claim_count: row.claim_count,
-                                first_claim_id: row.first_claim_id
-                            },
-                        _ -> FrontierHit { found: false, claim_count: 0u64, first_claim_id: 0u64 }
+                    let row: FrontierRow = plan.frontiers[row_position];
+                    FrontierHit {
+                        found: true,
+                        claim_count: row.claim_count,
+                        first_claim_id: row.first_claim_id
                     }
                 },
-                _ -> FrontierHit { found: false, claim_count: 0u64, first_claim_id: 0u64 }
-            }
-        },
-        _ -> FrontierHit { found: false, claim_count: 0u64, first_claim_id: 0u64 }
-    }
-}
-
-machine unreachable_lower_bound(
-    entries: @[InvocationSiteKey],
-    lo: u64,
-    span: u64,
-    target: InvocationSiteKey
-) -> u64
-    requires lo <= entries.length && span <= entries.length - lo
-    reaches none
-    terminates by span
-{
-    match span == 0u64 {
-        true -> lo,
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < entries.length - lo {
-                true -> {
-                    let mid: u64 = lo + half;
-                    match site_cmp(entries[mid], target) < 0i8 {
-                        true -> unreachable_lower_bound(entries, mid + 1u64, span_m1 - half, target),
-                        false -> unreachable_lower_bound(entries, lo, half, target)
-                    }
-                },
-                false -> lo
+                false -> FrontierHit { found: false, claim_count: 0u64, first_claim_id: 0u64 }
             }
         }
     }
 }
 
-machine unreachable_shift_right(
+machine unreachable_rebuild_slots_step(
     plan: @mutable ClaimsPlanSiteTables,
-    pos: u64,
-    cur: u64
+    row_position: u64,
+    row_count: u64
 )
-    requires pos <= cur && cur < PLAN_MAX_SITES
+    requires row_count <= PLAN_MAX_SITES
+    requires row_position <= row_count
     reaches none
-    terminates by cur - pos
+    terminates by row_count - row_position
 {
-    transition cur > pos {
-        true -> {
-            plan.unreachable[cur] = plan.unreachable[cur - 1u64];
-            unreachable_shift_right(plan, pos, cur - 1u64)
-        },
-        _ -> {
+    transition row_position == row_count {
+        true -> {},
+        false -> {
+            let start_slot: u64 = site_key_hash(plan.unreachable[row_position]) & 63u64;
+            place_plan_slot_step(@mutable plan.unreachable_slots[..], 0u64, start_slot, row_position);
+            unreachable_rebuild_slots_step(plan, row_position + 1u64, row_count)
         }
     }
 }
 
-// Mirrors Rust `ClaimsPlan::mark_unreachable`: sorted unique insertion.
-public machine plan_mark_unreachable(
-    plan: @mutable ClaimsPlanSiteTables,
+machine unreachable_find_linear_step(
+    plan: @ClaimsPlanSiteTables,
+    row_position: u64,
+    row_count: u64,
     site: InvocationSiteKey
 ) -> bool
+    requires row_count <= PLAN_MAX_SITES
+    requires row_position <= row_count
     reaches none
+    terminates by row_count - row_position
 {
-    let len: u64 = plan.unreachable_len;
-    transition len <= PLAN_MAX_SITES {
-        true -> {
-            let pos: u64 = unreachable_lower_bound(@plan.unreachable[0u64..len], 0u64, len, site);
-            let hit: bool = match pos < len {
-                true -> site_cmp(plan.unreachable[pos], site) == 0i8,
-                _ -> false
-            };
-            transition hit {
+    transition row_position == row_count {
+        true -> false,
+        false ->
+            match site_cmp(plan.unreachable[row_position], site) == 0i8 {
                 true -> true,
-                _ -> {
-                    transition len < PLAN_MAX_SITES && pos <= len {
-                        true -> {
-                            unreachable_shift_right(plan, pos, len);
-                            plan.unreachable[pos] = site;
-                            plan.unreachable_len = len + 1u64;
-                            true
-                        },
-                        _ -> false
-                    }
-                }
+                false -> unreachable_find_linear_step(plan, row_position + 1u64, row_count, site)
             }
-        },
-        _ -> false
     }
 }
 
-// Mirrors Rust `ClaimsPlan::call_is_unreachable`: O(log N) membership query.
+machine unreachable_find_open_step(
+    plan: @ClaimsPlanSiteTables,
+    probe_step: u64,
+    slot_index: u64,
+    row_count: u64,
+    site: InvocationSiteKey
+) -> bool
+    requires row_count <= PLAN_MAX_SITES
+    requires slot_index < PLAN_SLOT_COUNT
+    requires probe_step <= PLAN_SLOT_COUNT
+    reaches none
+    terminates by PLAN_SLOT_COUNT - probe_step
+{
+    transition probe_step == PLAN_SLOT_COUNT {
+        true -> false,
+        false -> {
+            let candidate_row: u64 = plan.unreachable_slots[slot_index];
+            match candidate_row == PLAN_EMPTY_SLOT {
+                true -> false,
+                false ->
+                    match candidate_row < row_count && site_cmp(plan.unreachable[candidate_row], site) == 0i8 {
+                        true -> true,
+                        false -> {
+                            let next_slot: u64 = (slot_index + 1u64) & 63u64;
+                            unreachable_find_open_step(plan, probe_step + 1u64, next_slot, row_count, site)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `ClaimsPlan::call_is_unreachable`: inline-16-to-open-addressed membership query.
 public machine plan_call_is_unreachable(
     plan: @ClaimsPlanSiteTables,
     site: InvocationSiteKey
 ) -> bool
     reaches none
 {
-    let len: u64 = plan.unreachable_len;
-    transition len > 0u64 && len <= PLAN_MAX_SITES {
-        true -> {
-            let pos: u64 = unreachable_lower_bound(@plan.unreachable[0u64..len], 0u64, len, site);
-            match pos < len {
-                true -> site_cmp(plan.unreachable[pos], site) == 0i8,
-                _ -> false
+    let row_count: u64 = plan.unreachable_len;
+    match row_count > 0u64 && row_count <= PLAN_MAX_SITES {
+        false -> false,
+        true ->
+            match plan.unreachable_using_open_slots {
+                true -> {
+                    let start_slot: u64 = site_key_hash(site) & 63u64;
+                    unreachable_find_open_step(plan, 0u64, start_slot, row_count, site)
+                },
+                false -> unreachable_find_linear_step(plan, 0u64, row_count, site)
             }
-        },
-        _ -> false
+    }
+}
+
+// Mirrors Rust `ClaimsPlan::mark_unreachable`: inline-16-to-open-addressed unique insertion.
+public machine plan_mark_unreachable(
+    plan: @mutable ClaimsPlanSiteTables,
+    site: InvocationSiteKey
+) -> bool
+    reaches none
+{
+    let row_count: u64 = plan.unreachable_len;
+    match row_count <= PLAN_MAX_SITES {
+        false -> false,
+        true ->
+            match plan_call_is_unreachable(plan, site) {
+                true -> true,
+                false ->
+                    match row_count < PLAN_MAX_SITES {
+                        false -> false,
+                        true -> {
+                            plan.unreachable[row_count] = site;
+                            let next_count: u64 = row_count + 1u64;
+                            plan.unreachable_len = next_count;
+                            match plan.unreachable_using_open_slots {
+                                true -> {
+                                    let start_slot: u64 = site_key_hash(site) & 63u64;
+                                    place_plan_slot_step(@mutable plan.unreachable_slots[..], 0u64, start_slot, row_count);
+                                },
+                                false ->
+                                    match next_count > PLAN_INLINE_LIMIT {
+                                        true -> {
+                                            clear_plan_slots_step(@mutable plan.unreachable_slots[..], 0u64);
+                                            unreachable_rebuild_slots_step(plan, 0u64, next_count);
+                                            plan.unreachable_using_open_slots = true;
+                                        },
+                                        false -> {}
+                                    }
+                            };
+                            true
+                        }
+                    }
+            }
     }
 }
 
@@ -378,8 +529,7 @@ machine roster_shift_right(
             roster.ids[cur] = roster.ids[cur - 1u64];
             roster_shift_right(roster, pos, cur - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -449,11 +599,13 @@ public data SiteRowsHit [copy] {
     first_arg_index: u32;
 }
 
-// Flat sorted invocation-site table mirroring `ClaimsPlan::call_transfers`
-// and `ClaimsPlan::completion_receipts` with O(1) ascending tail-push fast path.
+// Flat inline-16-to-open-addressed invocation-site table mirroring
+// `ClaimsPlan::call_transfers` and `ClaimsPlan::completion_receipts`.
 public data ClaimsPlanSiteRows [copy] {
     rows: [SiteRowsSummary; 32];
     len: u64;
+    using_open_slots: bool;
+    slots: [u64; 64];
 }
 
 public machine site_rows_reset(
@@ -462,53 +614,99 @@ public machine site_rows_reset(
     reaches none
 {
     table.len = 0u64;
+    table.using_open_slots = false;
 }
 
-machine site_rows_lower_bound(
-    entries: @[SiteRowsSummary],
-    lo: u64,
-    span: u64,
-    target: InvocationSiteKey
-) -> u64
-    requires lo <= entries.length && span <= entries.length - lo
+machine site_rows_rebuild_slots_step(
+    table: @mutable ClaimsPlanSiteRows,
+    row_position: u64,
+    row_count: u64
+)
+    requires row_count <= PLAN_MAX_SITES
+    requires row_position <= row_count
     reaches none
-    terminates by span
+    terminates by row_count - row_position
 {
-    match span == 0u64 {
-        true -> lo,
+    transition row_position == row_count {
+        true -> {},
         false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < entries.length - lo {
-                true -> {
-                    let mid: u64 = lo + half;
-                    match site_cmp(entries[mid].site, target) < 0i8 {
-                        true -> site_rows_lower_bound(entries, mid + 1u64, span_m1 - half, target),
-                        false -> site_rows_lower_bound(entries, lo, half, target)
+            let start_slot: u64 = site_key_hash(table.rows[row_position].site) & 63u64;
+            place_plan_slot_step(@mutable table.slots[..], 0u64, start_slot, row_position);
+            site_rows_rebuild_slots_step(table, row_position + 1u64, row_count)
+        }
+    }
+}
+
+machine site_rows_find_linear_step(
+    table: @ClaimsPlanSiteRows,
+    row_position: u64,
+    row_count: u64,
+    site: InvocationSiteKey
+) -> u64
+    requires row_count <= PLAN_MAX_SITES
+    requires row_position <= row_count
+    ensures result <= PLAN_MAX_SITES
+    reaches none
+    terminates by row_count - row_position
+{
+    transition row_position == row_count {
+        true -> PLAN_MAX_SITES,
+        false ->
+            match site_cmp(table.rows[row_position].site, site) == 0i8 {
+                true -> row_position,
+                false -> site_rows_find_linear_step(table, row_position + 1u64, row_count, site)
+            }
+    }
+}
+
+machine site_rows_find_open_step(
+    table: @ClaimsPlanSiteRows,
+    probe_step: u64,
+    slot_index: u64,
+    row_count: u64,
+    site: InvocationSiteKey
+) -> u64
+    requires row_count <= PLAN_MAX_SITES
+    requires slot_index < PLAN_SLOT_COUNT
+    requires probe_step <= PLAN_SLOT_COUNT
+    ensures result <= PLAN_MAX_SITES
+    reaches none
+    terminates by PLAN_SLOT_COUNT - probe_step
+{
+    transition probe_step == PLAN_SLOT_COUNT {
+        true -> PLAN_MAX_SITES,
+        false -> {
+            let candidate_row: u64 = table.slots[slot_index];
+            match candidate_row == PLAN_EMPTY_SLOT {
+                true -> PLAN_MAX_SITES,
+                false ->
+                    match candidate_row < row_count && site_cmp(table.rows[candidate_row].site, site) == 0i8 {
+                        true -> candidate_row,
+                        false -> {
+                            let next_slot: u64 = (slot_index + 1u64) & 63u64;
+                            site_rows_find_open_step(table, probe_step + 1u64, next_slot, row_count, site)
+                        }
                     }
-                },
-                false -> lo
             }
         }
     }
 }
 
-machine site_rows_shift_right(
-    table: @mutable ClaimsPlanSiteRows,
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur && cur < PLAN_MAX_SITES
+machine site_rows_find_row(
+    table: @ClaimsPlanSiteRows,
+    row_count: u64,
+    site: InvocationSiteKey
+) -> u64
+    requires row_count <= PLAN_MAX_SITES
+    ensures result <= PLAN_MAX_SITES
     reaches none
-    terminates by cur - pos
 {
-    transition cur > pos {
+    match table.using_open_slots {
         true -> {
-            table.rows[cur] = table.rows[cur - 1u64];
-            site_rows_shift_right(table, pos, cur - 1u64)
+            let start_slot: u64 = site_key_hash(site) & 63u64;
+            site_rows_find_open_step(table, 0u64, start_slot, row_count, site)
         },
-        _ -> {
-        }
+        false -> site_rows_find_linear_step(table, 0u64, row_count, site)
     }
 }
 
@@ -522,8 +720,9 @@ public machine site_rows_record(
 ) -> bool
     reaches none
 {
-    let len: u64 = table.len;
-    transition len <= PLAN_MAX_SITES {
+    let current_len: u64 = table.len;
+    match current_len <= PLAN_MAX_SITES {
+        false -> false,
         true -> {
             let row: SiteRowsSummary = SiteRowsSummary {
                 site: site,
@@ -531,44 +730,39 @@ public machine site_rows_record(
                 first_claim_id: first_claim_id,
                 first_arg_index: first_arg_index
             };
-            transition len > 0u64 && site_cmp(table.rows[len - 1u64].site, site) < 0i8 {
+            let existing_position: u64 = site_rows_find_row(table, current_len, site);
+            match existing_position < current_len {
                 true -> {
-                    transition len < PLAN_MAX_SITES {
-                        true -> {
-                            table.rows[len] = row;
-                            table.len = len + 1u64;
-                            true
-                        },
-                        _ -> false
-                    }
+                    table.rows[existing_position] = row;
+                    true
                 },
-                _ -> {
-                    let pos: u64 = site_rows_lower_bound(@table.rows[0u64..len], 0u64, len, site);
-                    let hit: bool = match pos < len {
-                        true -> site_cmp(table.rows[pos].site, site) == 0i8,
-                        _ -> false
-                    };
-                    transition hit {
+                false ->
+                    match current_len < PLAN_MAX_SITES {
+                        false -> false,
                         true -> {
-                            table.rows[pos] = row;
-                            true
-                        },
-                        _ -> {
-                            transition len < PLAN_MAX_SITES && pos <= len {
+                            table.rows[current_len] = row;
+                            let next_len: u64 = current_len + 1u64;
+                            table.len = next_len;
+                            match table.using_open_slots {
                                 true -> {
-                                    site_rows_shift_right(table, pos, len);
-                                    table.rows[pos] = row;
-                                    table.len = len + 1u64;
-                                    true
+                                    let start_slot: u64 = site_key_hash(site) & 63u64;
+                                    place_plan_slot_step(@mutable table.slots[..], 0u64, start_slot, current_len);
                                 },
-                                _ -> false
-                            }
+                                false ->
+                                    match next_len > PLAN_INLINE_LIMIT {
+                                        true -> {
+                                            clear_plan_slots_step(@mutable table.slots[..], 0u64);
+                                            site_rows_rebuild_slots_step(table, 0u64, next_len);
+                                            table.using_open_slots = true;
+                                        },
+                                        false -> {}
+                                    }
+                            };
+                            true
                         }
                     }
-                }
             }
-        },
-        _ -> false
+        }
     }
 }
 
@@ -579,41 +773,33 @@ public machine site_rows_at(
 ) -> SiteRowsHit
     reaches none
 {
-    let len: u64 = table.len;
-    transition len > 0u64 && len <= PLAN_MAX_SITES {
+    let current_len: u64 = table.len;
+    match current_len > 0u64 && current_len <= PLAN_MAX_SITES {
+        false -> SiteRowsHit {
+                found: false,
+                row_count: 0u64,
+                first_claim_id: 0u64,
+                first_arg_index: 0u32
+            },
         true -> {
-            let pos: u64 = site_rows_lower_bound(@table.rows[0u64..len], 0u64, len, site);
-            transition pos < len {
+            let row_position: u64 = site_rows_find_row(table, current_len, site);
+            match row_position < current_len {
                 true -> {
-                    let row: SiteRowsSummary = table.rows[pos];
-                    transition site_cmp(row.site, site) == 0i8 {
-                        true -> SiteRowsHit {
-                                found: true,
-                                row_count: row.row_count,
-                                first_claim_id: row.first_claim_id,
-                                first_arg_index: row.first_arg_index
-                            },
-                        _ -> SiteRowsHit {
-                                found: false,
-                                row_count: 0u64,
-                                first_claim_id: 0u64,
-                                first_arg_index: 0u32
-                            }
+                    let row: SiteRowsSummary = table.rows[row_position];
+                    SiteRowsHit {
+                        found: true,
+                        row_count: row.row_count,
+                        first_claim_id: row.first_claim_id,
+                        first_arg_index: row.first_arg_index
                     }
                 },
-                _ -> SiteRowsHit {
+                false -> SiteRowsHit {
                         found: false,
                         row_count: 0u64,
                         first_claim_id: 0u64,
                         first_arg_index: 0u32
                     }
             }
-        },
-        _ -> SiteRowsHit {
-                found: false,
-                row_count: 0u64,
-                first_claim_id: 0u64,
-                first_arg_index: 0u32
-            }
+        }
     }
 }

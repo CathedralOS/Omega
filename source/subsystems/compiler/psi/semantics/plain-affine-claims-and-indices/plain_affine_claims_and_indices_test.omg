@@ -419,3 +419,82 @@ public machine test_close_bounds_csr_multihop_transitivity_and_weak_cycle()
     assert_true(|irt|::compare_atoms(cycle_closed, v10, v12) == 0u64);
     assert_true(|irt|::compare_atoms(cycle_closed, v11, v12) == 0u64);
 }
+
+machine insert_claims_sites_reverse_step(
+    plan: @mutable |cpt|::ClaimsPlanSiteTables,
+    transfers: @mutable |cpt|::ClaimsPlanSiteRows,
+    remaining: u64
+)
+    requires remaining <= 24u64
+    terminates by remaining
+    crashes? Trap
+{
+    transition remaining == 0u64 {
+        true -> {},
+        false -> {
+            let site: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
+                kind: |cpt|::SITE_OPERATION,
+                primary: remaining,
+                action_ordinal: 0u32
+            };
+            assert_true(|cpt|::plan_record_frontier(plan, site, remaining, remaining * 10u64));
+            assert_true(|cpt|::plan_mark_unreachable(plan, site));
+            assert_true(|cpt|::site_rows_record(transfers, site, remaining, remaining * 10u64, remaining as u32));
+            insert_claims_sites_reverse_step(plan, transfers, remaining - 1u64)
+        }
+    }
+}
+
+machine verify_claims_sites_step(
+    plan: @|cpt|::ClaimsPlanSiteTables,
+    transfers: @|cpt|::ClaimsPlanSiteRows,
+    site_id: u64,
+    limit: u64
+)
+    requires limit <= 24u64
+    requires site_id <= limit + 1u64
+    terminates by ((limit + 1u64) - site_id)
+    crashes? Trap
+{
+    transition site_id > limit {
+        true -> {},
+        false -> {
+            let site: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
+                kind: |cpt|::SITE_OPERATION,
+                primary: site_id,
+                action_ordinal: 0u32
+            };
+            let hit: |cpt|::FrontierHit = |cpt|::plan_call_frontier(plan, site);
+            assert_true(hit.found && hit.claim_count == site_id && hit.first_claim_id == site_id * 10u64);
+            assert_true(|cpt|::plan_call_is_unreachable(plan, site));
+            let row_hit: |cpt|::SiteRowsHit = |cpt|::site_rows_at(transfers, site);
+            assert_true(row_hit.found && row_hit.row_count == site_id && row_hit.first_arg_index == site_id as u32);
+            verify_claims_sites_step(plan, transfers, site_id + 1u64, limit)
+        }
+    }
+}
+
+public machine test_claims_plan_site_tables_open_promotion()
+    satisfies PlainAffineClaimsAndIndicesTests::run
+    crashes? Trap
+{
+    mutable plan: |cpt|::ClaimsPlanSiteTables;
+    mutable transfers: |cpt|::ClaimsPlanSiteRows;
+    |cpt|::plan_reset(@mutable plan);
+    |cpt|::site_rows_reset(@mutable transfers);
+
+    insert_claims_sites_reverse_step(@mutable plan, @mutable transfers, 24u64);
+    assert_true(plan.frontier_len == 24u64 && plan.frontier_using_open_slots);
+    assert_true(plan.unreachable_len == 24u64 && plan.unreachable_using_open_slots);
+    assert_true(transfers.len == 24u64 && transfers.using_open_slots);
+    verify_claims_sites_step(@plan, @transfers, 1u64, 24u64);
+
+    let absent: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
+        kind: |cpt|::SITE_OPERATION,
+        primary: 99u64,
+        action_ordinal: 0u32
+    };
+    assert_true(!|cpt|::plan_call_frontier(@plan, absent).found);
+    assert_true(!|cpt|::plan_call_is_unreachable(@plan, absent));
+    assert_true(!|cpt|::site_rows_at(@transfers, absent).found);
+}
