@@ -327,7 +327,18 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
         transition true { true -> scan_attached_const(unit, member, group, self.next_candidate(group, index)) }
     }
     machine expr_call(call: OmegaCallExpressionSyntax) {
-        self.demand_machine(self.resolve_call_machine(source, call));
+        let target: i32 = self.resolve_call_machine(source, call);
+        self.demand_machine(target);
+        transition (target < 0) && (call.has_receiver == 0) && (call.argument_count == 2) {
+            true -> predicate_call(call)
+            _ -> call_arguments(call)
+        }
+    }
+    machine predicate_call(call: OmegaCallExpressionSyntax) {
+        self.demand_const(self.resolve_declaration(source, call.target.start, call.target.end, OmegaDeclarationKind::Const));
+        transition true { true -> call_arguments(call) }
+    }
+    machine call_arguments(call: OmegaCallExpressionSyntax) {
         transition call.has_receiver {
             1 -> expr_call_receiver(call)
             _ -> expr_arg_list(call.first_argument, call.argument_count)
@@ -879,10 +890,16 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         // boundary declaration has no executable initializer at all.
         transition row.is_mathematical_let {
             0 -> executable_const(row)
-            _ -> mathematical(row.name.start)
+            _ -> mathematical(row)
         }
     }
-    machine mathematical(where: i32) { self.record_incomplete(4, where); return 0; }
+    machine mathematical(row: OmegaConstSyntax) {
+        transition self.extent_definition(source, row) {
+            1 -> pop()
+            _ -> unsupported_math(row.name.start)
+        }
+    }
+    machine unsupported_math(where: i32) { self.record_incomplete(4, where); return 0; }
     machine executable_const(row: OmegaConstSyntax) {
         transition row.owner.end > row.owner.start {
             true -> const_owner_data(row)

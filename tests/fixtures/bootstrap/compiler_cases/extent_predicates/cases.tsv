@@ -1,0 +1,45 @@
+direct	exit	42
+forward	exit	42
+copy	exit	42
+missing	refuse	2	0	use_range(b, n)
+changed	refuse	2	0	use_range(b, 5u64)
+overflow	refuse	2	0	use_range(18446744073709551615
+strict	refuse	2	0	fits(
+bare	refuse	1	0	fits }
+binder	refuse	2	0	fits(
+universe	refuse	2	0	fits(
+other	refuse	2	0	fits(
+prop	refuse	2	0	fits(
+embed	refuse	2	0	fits(
+decl	exit	42
+cross	exit	42
+zero	exit	42
+other-alias	exit	42
+changed-base	refuse	2	0	use_range(0u64
+swapped-binders	refuse	2	0	fits(
+swapped-arguments	refuse	2	0	requires fits
+duplicate	refuse	2	0	fits(
+bad-carrier	refuse	2	0	fits(
+wrong-bound	refuse	2	0	fits(
+forged-body	refuse	2	0	fits(
+aliased-binder	refuse	2	0	fits(
+bare-exec	refuse	1	0	fits(base, length) }
+shadow	refuse	2	0	requires fits
+wrong-level	refuse	2	0	fits(
+renamed	exit	42
+static	refuse	2	0	requires fits::<u8>
+shadow-embed	refuse	2	0	fits(
+as-const	refuse	1	0	fits(
+reversed-const	refuse	1	0	fits(
+mixed	exit	42
+forward-decl	exit	42
+conjunction	exit	42
+bad-conjunction	refuse	2	0	use_range(1u64
+private	refuse	2	0	requires |r|::fits
+different	refuse	2	1	fits(
+changed-local	refuse	2	0	use_range(b, m)
+library	exit	42
+library-overflow	refuse	2	0	use_range(18446744073709551615
+forged	refuse	2	0	fits(
+local	refuse	2	0	fits(
+wrong-file	refuse	2	0	fits(

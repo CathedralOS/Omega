@@ -1,0 +1,10 @@
+use {omega}/language/core/proof/foundation.omg as proof;
+
+let fits(embed: address, length: u64): |proof|::Strict<0> = embed(embed) + embed(length) <= address::Bound;
+machine use_range(base: address, length: u64) -> u8
+requires fits(base, length)
+{
+    42
+}
+
+machine main() -> u8 { use_range(1u64 as address, 5u64) }
