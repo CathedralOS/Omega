@@ -1,0 +1,2 @@
+const V: u64 = 85 / 2u64;
+machine main() -> u8 { transition V == 42 { true -> 42, _ -> 1 } }

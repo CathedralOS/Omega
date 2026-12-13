@@ -1,0 +1,2 @@
+const A: u64 = (4097u64 / 3) % (29u64 / 2);
+machine main() -> u8 { transition A == 7 { true -> 42, _ -> 0 } }

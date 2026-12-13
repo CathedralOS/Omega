@@ -1,0 +1,7 @@
+use {scalar}/float_result_policy.omg as fp;
+machine main() -> u8 {
+    transition |fp|::F32_MAX_FINITE == 2139095039 &&
+        |fp|::F64_MAX_FINITE == 9218868437227405311 {
+        true -> 42, _ -> 1
+    }
+}

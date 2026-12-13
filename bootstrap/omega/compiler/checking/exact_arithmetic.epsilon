@@ -512,7 +512,17 @@ machine omega_unsigned_div_rem(
     machine finish(qlo: i32, qhi: i32, rlo: i32, rhi: i32) {
         transition modulo {
             1 -> return OmegaWordUpper::AtMost(rlo, rhi)
-            _ -> return OmegaWordUpper::AtMost(qlo, qhi)
+            0 -> return OmegaWordUpper::AtMost(qlo, qhi)
+            2 -> integral(qlo, qhi, rlo, rhi)
+            _ -> return OmegaWordUpper::Unbounded
+        }
+    }
+    // Anonymous division has rational meaning. Only publish an integer
+    // quotient here when neither word of the remainder carries a fraction.
+    machine integral(qlo: i32, qhi: i32, rlo: i32, rhi: i32) {
+        transition (rlo == 0) && (rhi == 0) {
+            true -> return OmegaWordUpper::AtMost(qlo, qhi)
+            _ -> return OmegaWordUpper::Unbounded
         }
     }
 }

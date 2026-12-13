@@ -1,0 +1,2 @@
+const V: u8 = 128u8 << 1;
+machine main() -> u8 { transition V == 0 { true -> 42, _ -> 1 } }
