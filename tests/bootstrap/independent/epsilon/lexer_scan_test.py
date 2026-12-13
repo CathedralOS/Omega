@@ -41,6 +41,12 @@ def lexical_cases():
     accepted('integer', b'0xFe', 0, token(2, 0, 4))
     accepted('exponent', b'1e+9', 0, token(3, 0, 4))
     accepted('punctuation', b'if -> x', 3, token(6, 3, 5))
+    for separator in b',();{}[]@':
+        prefix = bytes([separator])
+        accepted(f'separator-{separator}', prefix, 0, token(6, 0, 1))
+        refused(f'after-separator-{separator}', prefix + b'/*', 0, token(6, 0, 1), rejection(3, 1, 1, 3))
+    accepted('separators-and-prefixes', b'(@x,.5);{[y::z]/*}*/}', 4, token(3, 4, 6))
+    refused('separator-before-invalid-utf8', b'(@x,/*\xff', 0, rejection(1, 0, 6, 7))
     accepted('whitespace', b' \t\r\nq', 0, token(7, 0, 4))
     accepted('line-comment', b'//x\nz', 0, token(8, 0, 3, cursor=4))
     accepted('nested-comment', b'/*a/*b*/c*/', 0, token(9, 0, 11))
