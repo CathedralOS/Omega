@@ -1,0 +1,14 @@
+use {backend_target}/simd_features.omg as simd;
+machine main() -> u8 {
+    let first: |simd|::SimdTargetFeatureRequirement = |simd|::packed_primitive_features(0);
+    let special: |simd|::SimdTargetFeatureRequirement = |simd|::packed_primitive_features(23);
+    let mid: |simd|::SimdTargetFeatureRequirement = |simd|::packed_primitive_features(156);
+    let last: |simd|::SimdTargetFeatureRequirement = |simd|::packed_primitive_features(311);
+    let outside: |simd|::SimdTargetFeatureRequirement = |simd|::packed_primitive_features(312);
+    transition first.valid && first.x86_64.bits == 4 && first.aarch64.bits == 1 &&
+        special.valid && special.x86_64.bits == 256 && special.aarch64.bits == 4 &&
+        mid.valid && mid.x86_64.bits == 4 && mid.aarch64.bits == 1 &&
+        last.valid && last.x86_64.bits == 4 && last.aarch64.bits == 1 && !outside.valid {
+        true -> 42, _ -> 1
+    }
+}

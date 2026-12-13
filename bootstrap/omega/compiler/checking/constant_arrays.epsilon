@@ -71,11 +71,17 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
     let scalar: i32 = self.primitive_type(source, array.payload0);
     transition omega_plain_zero_scalar(scalar) {
         1 -> count(array, scalar)
-        _ -> unsupported()
+        _ -> nested(self.parser.type_references[array.payload0])
+    }
+    machine nested(inner: OmegaTypeReferenceSyntax) {
+        transition inner.kind {
+            OmegaTypeReferenceKind::FixedArray -> count(inner, 0)
+            _ -> unsupported()
+        }
     }
     machine count(array: OmegaTypeReferenceSyntax, scalar: i32) {
         transition (array.payload1 < array.payload2) && (source[array.payload1] >= '0') && (source[array.payload1] <= '9') {
-            true -> initializer(scalar, self.array_count(source, row.type_reference))
+            true -> resolved(scalar)
             _ -> named(scalar, self.resolve_declaration(source, array.payload1, array.payload2, OmegaDeclarationKind::Const))
         }
     }
@@ -87,8 +93,25 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
     }
     machine evaluate_extent(scalar: i32, extent: i32) {
         transition self.eval_const_decl(source, extent, self.parser.unit_index) {
-            1 -> initializer(scalar, self.array_count(source, row.type_reference))
+            1 -> resolved(scalar)
             _ -> return 0
+        }
+    }
+    // Resolve a named inner extent before interning the row. Retain the
+    // element carrier and logical count even when padded byte sizes agree.
+    machine resolved(scalar: i32) {
+        transition scalar == 0 {
+            true -> row_shape(self.parser.type_references[row.type_reference])
+            _ -> initializer(scalar, self.array_count(source, self.array_handle(row.type_reference)))
+        }
+    }
+    machine row_shape(array: OmegaTypeReferenceSyntax) {
+        transition true { true -> retained(array, self.array_row_type(source, array.payload0)) }
+    }
+    machine retained(array: OmegaTypeReferenceSyntax, shape: i32) {
+        transition omega_row_element(shape) {
+            1 -> count(array, shape)
+            _ -> unsupported()
         }
     }
     machine initializer(scalar: i32, count: i32) {
@@ -177,12 +200,58 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
     machine allocate(scalar: i32, literal: OmegaExpressionSyntax, size: i32, start: i32) {
         self.constant_image.length = start + size;
         self.constant_image.offsets[index] = start;
-        transition true { true -> elements(scalar, literal, start, start + size, 0) }
+        transition omega_row_element(scalar) {
+            1 -> rows(self.fixed_array_row(scalar), self.type_size(source, scalar), literal, start, start + size, 0)
+            _ -> return self.write_constant_row(source, scalar, literal, start, start + size)
+        }
     }
+    machine rows(shape: i32, stride: i32, outer: OmegaExpressionSyntax, at: i32, end: i32, item: i32) {
+        transition item < outer.payload1 {
+            true -> next_row(shape, stride, outer, at, end, item,
+                self.parser.expressions[self.parser.call_arguments[outer.payload0 + item]])
+            _ -> padding(at, end)
+        }
+    }
+    machine next_row(shape: i32, stride: i32, outer: OmegaExpressionSyntax, at: i32, end: i32, item: i32, inner: OmegaExpressionSyntax) {
+        transition inner.kind {
+            OmegaExpressionKind::ArrayLiteral -> row_width(shape, stride, outer, at, end, item, inner)
+            _ -> unsupported()
+        }
+    }
+    machine row_width(shape: i32, stride: i32, outer: OmegaExpressionSyntax, at: i32, end: i32, item: i32, inner: OmegaExpressionSyntax) {
+        transition inner.payload1 == self.array_count(source, shape) {
+            true -> write_row(shape, stride, outer, at, end, item, inner)
+            _ -> rejected(inner.payload2)
+        }
+    }
+    machine write_row(shape: i32, stride: i32, outer: OmegaExpressionSyntax, at: i32, end: i32, item: i32, inner: OmegaExpressionSyntax) {
+        transition self.write_constant_row(source, self.array_element_kind(source, shape), inner, at, at + stride) {
+            1 -> rows(shape, stride, outer, at + stride, end, item + 1)
+            _ -> return 0
+        }
+    }
+    machine padding(at: i32, end: i32) { return self.constant_image.clear_padding(at, end); }
+    machine rejected(at: i32) { self.record_reject(-1, 4, at); return 0; }
+    machine unsupported() { self.record_incomplete(4, row.start); return 0; }
+    machine capacity(size: i32) {
+        self.status = OmegaScalarCompilationStatus::ResourceFailure;
+        self.outcome_tag = 2;
+        self.outcome_space = 2;
+        self.outcome_code = 12;
+        self.outcome_coordinate = self.constant_image.length;
+        self.outcome_limit = 16777212;
+        self.outcome_requested = omega_saturating_i32_sum(self.constant_image.length, size);
+        return 0;
+    }
+}
+
+machine OmegaScalarCompiler::write_constant_row(@mutable self, source: @[u8], element: i32,
+    value: OmegaExpressionSyntax, start: i32, limit: i32) -> i32 {
+    transition true { true -> elements(element, value, start, limit, 0) }
     machine elements(scalar: i32, literal: OmegaExpressionSyntax, at: i32, end: i32, item: i32) {
         transition item < literal.payload1 {
             true -> evaluate(scalar, literal, at, end, item)
-            _ -> padding(at, end)
+            _ -> return self.constant_image.clear_padding(at, end)
         }
     }
     machine evaluate(scalar: i32, literal: OmegaExpressionSyntax, at: i32, end: i32, item: i32) {
@@ -210,24 +279,16 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
         self.constant_image.bytes[at + 7] = (high >> 24) & 255;
         transition true { true -> elements(scalar, literal, at + 8, end, item + 1) }
     }
+}
+
+machine OmegaConstantImage::clear_padding(@mutable self, start: i32, limit: i32) -> i32 {
+    transition true { true -> padding(start, limit) }
     machine padding(at: i32, end: i32) {
         transition at < end { true -> zero(at, end) _ -> return 1 }
     }
     machine zero(at: i32, end: i32) {
-        self.constant_image.bytes[at] = 0;
+        self.bytes[at] = 0;
         transition true { true -> padding(at + 1, end) }
-    }
-    machine rejected(at: i32) { self.record_reject(-1, 4, at); return 0; }
-    machine unsupported() { self.record_incomplete(4, row.start); return 0; }
-    machine capacity(size: i32) {
-        self.status = OmegaScalarCompilationStatus::ResourceFailure;
-        self.outcome_tag = 2;
-        self.outcome_space = 2;
-        self.outcome_code = 12;
-        self.outcome_coordinate = self.constant_image.length;
-        self.outcome_limit = 16777212;
-        self.outcome_requested = omega_saturating_i32_sum(self.constant_image.length, size);
-        return 0;
     }
 }
 
@@ -266,8 +327,8 @@ machine OmegaScalarCompiler::visible_array_constant(@mutable self, source: @[u8]
 machine OmegaScalarCompiler::check_constant_element(@mutable self, source: @[u8], state: i32, before: i32,
     expression: i32, row: OmegaIndexedExpressionSyntax, image: i32, expected: i32) -> i32 {
     let array: i32 = self.fixed_array_row(self.const_types[image]);
-    transition self.array_element_kind(source, array) == expected {
-        true -> check_bound(array)
+    transition self.matches_array_or_value(source, self.array_element_kind(source, array), expected) {
+        1 -> check_bound(array)
         _ -> rejected()
     }
     machine check_bound(array: i32) {

@@ -1,0 +1,2 @@
+const A: [[u8; 2]; 1] = [[1, 42]];
+machine main() -> u8 { let r: [u8; 1] = A[0]; r[0] }

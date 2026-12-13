@@ -1,0 +1,2 @@
+const A: [[u8; 2]; 1] = [[0, 42]];
+machine main() -> u8 { mutable r: [u8; 2] = A[0]; r[1] = 5; let s: [u8; 2] = A[0]; s[1] }
