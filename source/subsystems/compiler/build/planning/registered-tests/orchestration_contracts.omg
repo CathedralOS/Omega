@@ -1,0 +1,693 @@
+// Registered-test native, Psi, and Wasm execution staging, Wasmtime discovery,
+// WASI private-path validation, command flag planning, and observation assembly.
+// Mirrors `source-rust/subsystems/compiler/build/planning/registered_tests/{native,psi,wasm}.rs` 1:1.
+
+use plan_and_wasm.omg as pw;
+use result_assessment.omg as ra;
+use execution_scheduling.omg as es;
+
+// Staged native/Wasm test artifact kinds (`native.rs::StagedNativeTest`).
+public const STAGED_KIND_NONE: u8 = 0u8;
+public const STAGED_KIND_NATIVE: u8 = 1u8;
+public const STAGED_KIND_WASM: u8 = 2u8;
+
+// Psi artifact source kinds (`psi.rs::PsiArtifactSource`).
+public const PSI_SOURCE_NONE: u8 = 0u8;
+public const PSI_SOURCE_OWNED_SPILLED: u8 = 1u8;
+public const PSI_SOURCE_OWNED_LOADED: u8 = 2u8;
+public const PSI_SOURCE_SHARED_SPILLED: u8 = 3u8;
+public const PSI_SOURCE_SHARED_LOADED: u8 = 4u8;
+
+// Wasmtime discovery outcomes (`wasm.rs::discover_wasmtime_with`).
+public const DISCOVERY_NONE: u8 = 0u8;
+public const DISCOVERY_ENV_BIN: u8 = 1u8;
+public const DISCOVERY_PATH_ENTRY: u8 = 2u8;
+public const DISCOVERY_DEFAULT_PATH: u8 = 3u8;
+public const DISCOVERY_ERR_ENV_MISSING: u8 = 4u8;
+public const DISCOVERY_ERR_NOT_FOUND: u8 = 5u8;
+
+// WASI private relative path validation (`wasm.rs::validate_private_relative_path`).
+public const WASI_PATH_OK: u8 = 0u8;
+public const WASI_PATH_ERR_INVALID_UTF8: u8 = 1u8;
+public const WASI_PATH_ERR_EMPTY_OR_ABSOLUTE: u8 = 2u8;
+public const WASI_PATH_ERR_ESCAPES_ROOT: u8 = 3u8;
+
+// Wasmtime invocation flag bitmask (`wasm.rs:122-148`).
+public const WASM_FLAG_BASE_RUN: u32 = 1u32;
+public const WASM_FLAG_NO_CACHE: u32 = 2u32;
+public const WASM_FLAG_ZERO_RESERVATION: u32 = 4u32;
+public const WASM_FLAG_SIMD: u32 = 8u32;
+public const WASM_FLAG_MEMORY64: u32 = 16u32;
+public const WASM_FLAG_SHARED_MEMORY_THREADS: u32 = 32u32;
+public const WASM_FLAG_COMPONENT_MODEL_CLI: u32 = 64u32;
+public const WASM_FLAG_WASI_ARGV0: u32 = 128u32;
+public const WASM_FLAG_WASI_PRIVATE_DIR: u32 = 256u32;
+
+public data StagedTestOutcome [copy] {
+    engine_status: u8;
+    staged_kind: u8;
+    can_exit: bool;
+    has_cohort_entry: bool;
+    cohort_entry_id: u64;
+}
+
+public data NativeCaptureBudgetSpec [copy] {
+    stdout_bytes: u64;
+    stderr_bytes: u64;
+    combined_output_bytes: u64;
+    file_capture_bytes: u64;
+}
+
+public data NativeCaptureAssessment [copy] {
+    engine_status: u8;
+    termination_status_kind: u8;
+    exit_code: i32;
+    can_exit: bool;
+    declared_file_count: u64;
+}
+
+public data PreparedPsiArtifact [copy] {
+    source_kind: u8;
+    artifact_ok: bool;
+    has_artifact: bool;
+    layouts_ok: bool;
+    layouts_error_kind: u8;
+    has_cohort_entry: bool;
+    cohort_entry_id: u64;
+}
+
+public data ResolvedPsiExecution [copy] {
+    engine_status: u8;
+    used_shared_preloaded: bool;
+    reloaded_from_spill: bool;
+    has_cohort_entry: bool;
+    cohort_entry_id: u64;
+}
+
+public data WasmtimeDiscoveryOutcome [copy] {
+    engine_status: u8;
+    source_kind: u8;
+    matched_path_index: u64;
+}
+
+public data WasmObservationStatus [copy] {
+    engine_status: u8;
+    exit_kind: u8;
+    exit_code: i32;
+    trimmed_stderr_length: u64;
+    stripped_trap_trailer: bool;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Native staging & capture budget assessment (`native.rs`)
+// ---------------------------------------------------------------------------
+
+// Mirrors `native.rs::{stage, stage_cohort_entry, stage_with_can_exit}`.
+public machine stage_native_or_wasm_test(
+    has_retained_wasm: bool,
+    has_retained_native: bool,
+    can_exit: bool,
+    has_cohort_entry: bool,
+    cohort_entry_id: u64,
+    temp_dir_ok: bool,
+    publish_ok: bool,
+    has_checked_executable: bool,
+    component_inputs_ok: bool
+) -> StagedTestOutcome {
+    match has_retained_wasm {
+        true ->
+            StagedTestOutcome {
+                engine_status: |ra|::ENGINE_OK,
+                staged_kind: STAGED_KIND_WASM,
+                can_exit: can_exit,
+                has_cohort_entry: has_cohort_entry,
+                cohort_entry_id: cohort_entry_id
+            },
+        false ->
+            match !has_retained_native {
+                true ->
+                    StagedTestOutcome {
+                        engine_status: |ra|::ENGINE_FAILED,
+                        staged_kind: STAGED_KIND_NONE,
+                        can_exit: false,
+                        has_cohort_entry: false,
+                        cohort_entry_id: 0u64
+                    },
+                false ->
+                    match !temp_dir_ok {
+                        true ->
+                            StagedTestOutcome {
+                                engine_status: |ra|::ENGINE_UNAVAILABLE,
+                                staged_kind: STAGED_KIND_NONE,
+                                can_exit: false,
+                                has_cohort_entry: false,
+                                cohort_entry_id: 0u64
+                            },
+                        false ->
+                            match !publish_ok || !has_checked_executable || !component_inputs_ok {
+                                true ->
+                                    StagedTestOutcome {
+                                        engine_status: |ra|::ENGINE_FAILED,
+                                        staged_kind: STAGED_KIND_NONE,
+                                        can_exit: false,
+                                        has_cohort_entry: false,
+                                        cohort_entry_id: 0u64
+                                    },
+                                false ->
+                                    StagedTestOutcome {
+                                        engine_status: |ra|::ENGINE_OK,
+                                        staged_kind: STAGED_KIND_NATIVE,
+                                        can_exit: can_exit,
+                                        has_cohort_entry: has_cohort_entry,
+                                        cohort_entry_id: cohort_entry_id
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `native.rs::capture` budget & stream overflow checks.
+public machine validate_native_capture_budget(
+    budget: NativeCaptureBudgetSpec,
+    observed_stdout_bytes: u64,
+    observed_stderr_bytes: u64
+) -> u8 {
+    match budget.stdout_bytes == 0u64 || budget.stderr_bytes == 0u64 || budget.combined_output_bytes == 0u64 {
+        true -> |es|::CAPTURE_ERR_INVALID_LIMITS,
+        false ->
+            match observed_stdout_bytes > budget.stdout_bytes || observed_stderr_bytes > budget.stderr_bytes {
+                true -> |es|::CAPTURE_ERR_OUTPUT_OVERFLOW,
+                false ->
+                    match observed_stdout_bytes > budget.combined_output_bytes || observed_stderr_bytes > budget.combined_output_bytes - observed_stdout_bytes {
+                        true -> |es|::CAPTURE_ERR_AGGREGATE_OVERFLOW,
+                        false -> |es|::CAPTURE_ERR_NONE
+                    }
+            }
+    }
+}
+
+// Mirrors `native.rs::{execute, capture}` result assessment into a bounded observation.
+public machine assess_native_capture_outcome(
+    staged: StagedTestOutcome,
+    fixture_dir_ok: bool,
+    private_fs_prepare_ok: bool,
+    capture_error_kind: u8,
+    limits_reached: bool,
+    file_collect_ok: bool,
+    exit_kind: u8,
+    exit_code: i32,
+    declared_file_count: u64
+) -> NativeCaptureAssessment {
+    match staged.engine_status != |ra|::ENGINE_OK || staged.staged_kind != STAGED_KIND_NATIVE {
+        true ->
+            NativeCaptureAssessment {
+                engine_status: match staged.engine_status == |ra|::ENGINE_OK {
+                    true -> |ra|::ENGINE_FAILED,
+                    false -> staged.engine_status
+                },
+                termination_status_kind: |ra|::EXIT_OBS_EXITED,
+                exit_code: 0i32,
+                can_exit: false,
+                declared_file_count: 0u64
+            },
+        false ->
+            match !fixture_dir_ok {
+                true ->
+                    NativeCaptureAssessment {
+                        engine_status: |ra|::ENGINE_UNAVAILABLE,
+                        termination_status_kind: |ra|::EXIT_OBS_EXITED,
+                        exit_code: 0i32,
+                        can_exit: false,
+                        declared_file_count: 0u64
+                    },
+                false ->
+                    match !private_fs_prepare_ok {
+                        true ->
+                            NativeCaptureAssessment {
+                                engine_status: |ra|::ENGINE_FAILED,
+                                termination_status_kind: |ra|::EXIT_OBS_EXITED,
+                                exit_code: 0i32,
+                                can_exit: false,
+                                declared_file_count: 0u64
+                            },
+                        false -> {
+                            let run_status: u8 = |es|::classify_native_capture_error(capture_error_kind, limits_reached);
+                            match run_status != |ra|::ENGINE_OK {
+                                true ->
+                                    NativeCaptureAssessment {
+                                        engine_status: run_status,
+                                        termination_status_kind: |ra|::EXIT_OBS_EXITED,
+                                        exit_code: 0i32,
+                                        can_exit: false,
+                                        declared_file_count: 0u64
+                                    },
+                                false ->
+                                    match !file_collect_ok {
+                                        true ->
+                                            NativeCaptureAssessment {
+                                                engine_status: |ra|::ENGINE_INCOMPLETE,
+                                                termination_status_kind: |ra|::EXIT_OBS_EXITED,
+                                                exit_code: 0i32,
+                                                can_exit: false,
+                                                declared_file_count: 0u64
+                                            },
+                                        false ->
+                                            NativeCaptureAssessment {
+                                                engine_status: |ra|::ENGINE_OK,
+                                                termination_status_kind: exit_kind,
+                                                exit_code: exit_code,
+                                                can_exit: staged.can_exit,
+                                                declared_file_count: declared_file_count
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Psi preparation, cohort source resolution, and sorted file lookup (`psi.rs`)
+// ---------------------------------------------------------------------------
+
+// Mirrors `psi.rs::{prepare, prepare_loaded, prepare_cohort_entry, prepare_cohort_loaded_entry}`.
+public machine prepare_psi_artifact(
+    source_kind: u8,
+    artifact_ok: bool,
+    has_artifact: bool,
+    layouts_ok: bool,
+    layouts_error_kind: u8,
+    cohort_entry_id: u64
+) -> PreparedPsiArtifact {
+    let is_cohort: bool = source_kind == PSI_SOURCE_SHARED_SPILLED || source_kind == PSI_SOURCE_SHARED_LOADED;
+    PreparedPsiArtifact {
+        source_kind: source_kind,
+        artifact_ok: artifact_ok,
+        has_artifact: has_artifact,
+        layouts_ok: layouts_ok,
+        layouts_error_kind: layouts_error_kind,
+        has_cohort_entry: is_cohort,
+        cohort_entry_id: match is_cohort {
+            true -> cohort_entry_id,
+            false -> 0u64
+        }
+    }
+}
+
+// Mirrors `psi.rs::execute` lines 210-258: resolves layouts + artifact source
+// (including shared preloaded cohort program vs spill reload).
+public machine resolve_psi_artifact_source(
+    has_prepared: bool,
+    prepared: PreparedPsiArtifact,
+    has_preloaded_shared: bool,
+    preloaded_shared_ok: bool,
+    reload_ok: bool
+) -> ResolvedPsiExecution {
+    match !has_prepared {
+        true ->
+            ResolvedPsiExecution {
+                engine_status: |ra|::ENGINE_FAILED,
+                used_shared_preloaded: false,
+                reloaded_from_spill: false,
+                has_cohort_entry: false,
+                cohort_entry_id: 0u64
+            },
+        false ->
+            match !prepared.layouts_ok {
+                true ->
+                    ResolvedPsiExecution {
+                        engine_status: prepared.layouts_error_kind,
+                        used_shared_preloaded: false,
+                        reloaded_from_spill: false,
+                        has_cohort_entry: prepared.has_cohort_entry,
+                        cohort_entry_id: prepared.cohort_entry_id
+                    },
+                false ->
+                    match prepared.source_kind {
+                        1u8 ->
+                            match !prepared.artifact_ok || !prepared.has_artifact || !reload_ok {
+                                true ->
+                                    ResolvedPsiExecution {
+                                        engine_status: |ra|::ENGINE_FAILED,
+                                        used_shared_preloaded: false,
+                                        reloaded_from_spill: false,
+                                        has_cohort_entry: false,
+                                        cohort_entry_id: 0u64
+                                    },
+                                false ->
+                                    ResolvedPsiExecution {
+                                        engine_status: |ra|::ENGINE_OK,
+                                        used_shared_preloaded: false,
+                                        reloaded_from_spill: true,
+                                        has_cohort_entry: false,
+                                        cohort_entry_id: 0u64
+                                    }
+                            },
+                        2u8 ->
+                            match !prepared.artifact_ok || !prepared.has_artifact {
+                                true ->
+                                    ResolvedPsiExecution {
+                                        engine_status: |ra|::ENGINE_FAILED,
+                                        used_shared_preloaded: false,
+                                        reloaded_from_spill: false,
+                                        has_cohort_entry: false,
+                                        cohort_entry_id: 0u64
+                                    },
+                                false ->
+                                    ResolvedPsiExecution {
+                                        engine_status: |ra|::ENGINE_OK,
+                                        used_shared_preloaded: false,
+                                        reloaded_from_spill: false,
+                                        has_cohort_entry: false,
+                                        cohort_entry_id: 0u64
+                                    }
+                            },
+                        3u8 ->
+                            match has_preloaded_shared {
+                                true ->
+                                    match preloaded_shared_ok {
+                                        true ->
+                                            ResolvedPsiExecution {
+                                                engine_status: |ra|::ENGINE_OK,
+                                                used_shared_preloaded: true,
+                                                reloaded_from_spill: false,
+                                                has_cohort_entry: true,
+                                                cohort_entry_id: prepared.cohort_entry_id
+                                            },
+                                        false ->
+                                            ResolvedPsiExecution {
+                                                engine_status: |ra|::ENGINE_FAILED,
+                                                used_shared_preloaded: true,
+                                                reloaded_from_spill: false,
+                                                has_cohort_entry: true,
+                                                cohort_entry_id: prepared.cohort_entry_id
+                                            }
+                                    },
+                                false ->
+                                    match reload_ok {
+                                        true ->
+                                            ResolvedPsiExecution {
+                                                engine_status: |ra|::ENGINE_OK,
+                                                used_shared_preloaded: false,
+                                                reloaded_from_spill: true,
+                                                has_cohort_entry: true,
+                                                cohort_entry_id: prepared.cohort_entry_id
+                                            },
+                                        false ->
+                                            ResolvedPsiExecution {
+                                                engine_status: |ra|::ENGINE_FAILED,
+                                                used_shared_preloaded: false,
+                                                reloaded_from_spill: false,
+                                                has_cohort_entry: true,
+                                                cohort_entry_id: prepared.cohort_entry_id
+                                            }
+                                    }
+                            },
+                        4u8 ->
+                            match prepared.artifact_ok {
+                                true ->
+                                    ResolvedPsiExecution {
+                                        engine_status: |ra|::ENGINE_OK,
+                                        used_shared_preloaded: true,
+                                        reloaded_from_spill: false,
+                                        has_cohort_entry: true,
+                                        cohort_entry_id: prepared.cohort_entry_id
+                                    },
+                                false ->
+                                    ResolvedPsiExecution {
+                                        engine_status: |ra|::ENGINE_FAILED,
+                                        used_shared_preloaded: false,
+                                        reloaded_from_spill: false,
+                                        has_cohort_entry: true,
+                                        cohort_entry_id: prepared.cohort_entry_id
+                                    }
+                            },
+                        _ ->
+                            ResolvedPsiExecution {
+                                engine_status: |ra|::ENGINE_FAILED,
+                                used_shared_preloaded: false,
+                                reloaded_from_spill: false,
+                                has_cohort_entry: false,
+                                cohort_entry_id: 0u64
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `psi.rs::contains_sorted_file_path` (binary search over sorted keys).
+public machine contains_sorted_path_key(
+    sorted_keys: @[u64],
+    target_key: u64
+) -> bool {
+    binary_search(sorted_keys, target_key, 0u64, sorted_keys.length)
+
+    machine binary_search(
+        keys: @[u64],
+        target: u64,
+        low: u64,
+        high: u64
+    ) -> bool
+        requires low <= high && high <= keys.length
+        terminates by high - low
+    {
+        match low < high {
+            false -> false,
+            true -> {
+                let midpoint: u64 = low + (high - low) / 2u64;
+                let value: u64 = keys[midpoint];
+                match value == target {
+                    true -> true,
+                    false ->
+                        match value < target {
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                match high - next_low < high - low {
+                                    true -> binary_search(keys, target, next_low, high),
+                                    false -> false
+                                }
+                            },
+                            false ->
+                                match midpoint - low < high - low {
+                                    true -> binary_search(keys, target, low, midpoint),
+                                    false -> false
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Wasmtime discovery, WASI path validation, flags, and trap reconciliation (`wasm.rs`)
+// ---------------------------------------------------------------------------
+
+// Mirrors `wasm.rs::discover_wasmtime_with`:
+// 1) Non-empty `OMEGA_WASMTIME_BIN`: if present on disk -> Ok(ENV_BIN), else Unavailable (NO fallthrough!).
+// 2) First existing entry in `PATH` -> Ok(PATH_ENTRY).
+// 3) Default host path if present -> Ok(DEFAULT_PATH), else Unavailable.
+public machine discover_wasmtime_candidate(
+    env_bin_non_empty: bool,
+    env_bin_exists: bool,
+    path_entry_exists: @[bool],
+    default_path_exists: bool
+) -> WasmtimeDiscoveryOutcome {
+    match env_bin_non_empty {
+        true ->
+            match env_bin_exists {
+                true -> WasmtimeDiscoveryOutcome {
+                        engine_status: |ra|::ENGINE_OK,
+                        source_kind: DISCOVERY_ENV_BIN,
+                        matched_path_index: 0u64
+                    },
+                false -> WasmtimeDiscoveryOutcome {
+                        engine_status: |ra|::ENGINE_UNAVAILABLE,
+                        source_kind: DISCOVERY_ERR_ENV_MISSING,
+                        matched_path_index: 0u64
+                    }
+            },
+        false -> scan_path_entries(path_entry_exists, 0u64, default_path_exists)
+    }
+
+    machine scan_path_entries(
+        entries: @[bool],
+        entry_index: u64,
+        has_default: bool
+    ) -> WasmtimeDiscoveryOutcome
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
+    {
+        match entry_index < entries.length {
+            true ->
+                match entries[entry_index] {
+                    true -> WasmtimeDiscoveryOutcome {
+                            engine_status: |ra|::ENGINE_OK,
+                            source_kind: DISCOVERY_PATH_ENTRY,
+                            matched_path_index: entry_index
+                        },
+                    false -> scan_path_entries(entries, entry_index + 1u64, has_default)
+                },
+            false ->
+                match has_default {
+                    true -> WasmtimeDiscoveryOutcome {
+                            engine_status: |ra|::ENGINE_OK,
+                            source_kind: DISCOVERY_DEFAULT_PATH,
+                            matched_path_index: 0u64
+                        },
+                    false ->
+                        WasmtimeDiscoveryOutcome {
+                            engine_status: |ra|::ENGINE_UNAVAILABLE,
+                            source_kind: DISCOVERY_ERR_NOT_FOUND,
+                            matched_path_index: 0u64
+                        }
+                }
+        }
+    }
+}
+
+// Mirrors `wasm.rs::validate_private_relative_path`:
+// rejects invalid UTF-8, empty/absolute paths, NUL/backslash, `.` or `..` segments.
+public machine validate_wasi_private_relative_path(
+    raw_bytes: @[u8]
+) -> u8 {
+    match raw_bytes.length == 0u64 {
+        true -> WASI_PATH_ERR_EMPTY_OR_ABSOLUTE,
+        false ->
+            match raw_bytes[0u64] == 47u8 || raw_bytes[0u64] == 92u8 {
+                true -> WASI_PATH_ERR_EMPTY_OR_ABSOLUTE,
+                false -> scan_segments(raw_bytes, 0u64, 0u64)
+            }
+    }
+
+    machine is_dot_or_dotdot(
+        bytes: @[u8],
+        start_offset: u64,
+        end_offset: u64
+    ) -> bool
+        requires start_offset <= end_offset
+        requires end_offset <= bytes.length
+    {
+        match start_offset < bytes.length && end_offset - start_offset == 1u64 {
+            true -> bytes[start_offset] == 46u8,
+            false ->
+                match start_offset < bytes.length && bytes.length - start_offset >= 2u64 && end_offset - start_offset == 2u64 {
+                    true -> bytes[start_offset] == 46u8 && bytes[start_offset + 1u64] == 46u8,
+                    false -> false
+                }
+        }
+    }
+
+    machine scan_segments(
+        bytes: @[u8],
+        byte_index: u64,
+        segment_start: u64
+    ) -> u8
+        requires segment_start <= byte_index && byte_index <= bytes.length
+        terminates by bytes.length - byte_index
+    {
+        match byte_index >= bytes.length {
+            true ->
+                match byte_index == segment_start || is_dot_or_dotdot(bytes, segment_start, byte_index) {
+                    true -> WASI_PATH_ERR_ESCAPES_ROOT,
+                    false -> WASI_PATH_OK
+                },
+            false -> {
+                let current_byte: u8 = bytes[byte_index];
+                match current_byte >= 128u8 {
+                    true -> WASI_PATH_ERR_INVALID_UTF8,
+                    false ->
+                        match current_byte == 0u8 || current_byte == 92u8 {
+                            true -> WASI_PATH_ERR_ESCAPES_ROOT,
+                            false ->
+                                match current_byte == 47u8 {
+                                    true ->
+                                        match byte_index == segment_start || is_dot_or_dotdot(bytes, segment_start, byte_index) {
+                                            true -> WASI_PATH_ERR_ESCAPES_ROOT,
+                                            false -> scan_segments(bytes, byte_index + 1u64, byte_index + 1u64)
+                                        },
+                                    false -> scan_segments(bytes, byte_index + 1u64, segment_start)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `wasm.rs:110-149` command-line flag planning for `wasmtime run`.
+public machine plan_wasmtime_invocation_flags(
+    target_profile: u8,
+    artifact_is_memory64: bool,
+    wasm_bytes: @[u8],
+    private_filesystem: bool
+) -> u32 {
+    let base_flags: u32 = WASM_FLAG_BASE_RUN | WASM_FLAG_NO_CACHE | WASM_FLAG_ZERO_RESERVATION | WASM_FLAG_SIMD;
+    let is_64bit_target: bool = target_profile == |pw|::TARGET_PROFILE_WASM64_FREESTANDING || target_profile == |pw|::TARGET_PROFILE_WASM64_WASI;
+    let is_memory64: bool = is_64bit_target || artifact_is_memory64;
+    let is_shared_memory: bool = |pw|::wasm_uses_shared_memory(wasm_bytes, wasm_bytes.length);
+    let is_wasi: bool = target_profile == |pw|::TARGET_PROFILE_WASM32_WASI || target_profile == |pw|::TARGET_PROFILE_WASM64_WASI || target_profile == |pw|::TARGET_PROFILE_WASM32_WASI_P2;
+    let is_component_p2: bool = target_profile == |pw|::TARGET_PROFILE_WASM32_WASI_P2;
+
+    let with_mem64: u32 = match is_memory64 {
+        true -> base_flags | WASM_FLAG_MEMORY64,
+        false -> base_flags
+    };
+    let with_shared: u32 = match is_shared_memory {
+        true -> with_mem64 | WASM_FLAG_SHARED_MEMORY_THREADS,
+        false -> with_mem64
+    };
+    let with_component: u32 = match is_component_p2 {
+        true -> with_shared | WASM_FLAG_COMPONENT_MODEL_CLI,
+        false -> with_shared
+    };
+    let with_argv0: u32 = match is_wasi {
+        true -> with_component | WASM_FLAG_WASI_ARGV0,
+        false -> with_component
+    };
+    match is_wasi && private_filesystem {
+        true -> with_argv0 | WASM_FLAG_WASI_PRIVATE_DIR,
+        false -> with_argv0
+    }
+}
+
+// Mirrors `wasm.rs:164-171`: combines raw exit status and Wasmtime trap stderr classification.
+public machine reconcile_wasm_observation_status(
+    raw_exit_kind: u8,
+    raw_exit_code: i32,
+    stderr_bytes: @[u8]
+) -> WasmObservationStatus {
+    let exited_ok: bool = raw_exit_kind == |ra|::EXIT_OBS_EXITED && raw_exit_code == 0i32;
+    let trap_info: |pw|::WasmtimeTrapClassification = |pw|::classify_wasmtime_trap_stderr(stderr_bytes, stderr_bytes.length, exited_ok);
+    match trap_info.status == |pw|::WASMTIME_STDERR_RUNNER_FAILED {
+        true ->
+            WasmObservationStatus {
+                engine_status: |ra|::ENGINE_UNAVAILABLE,
+                exit_kind: raw_exit_kind,
+                exit_code: raw_exit_code,
+                trimmed_stderr_length: stderr_bytes.length,
+                stripped_trap_trailer: false
+            },
+        false ->
+            match trap_info.status == |pw|::WASMTIME_STDERR_TRAP {
+                true ->
+                    WasmObservationStatus {
+                        engine_status: |ra|::ENGINE_OK,
+                        exit_kind: |ra|::EXIT_OBS_WASM_TRAP,
+                        exit_code: 0i32,
+                        trimmed_stderr_length: trap_info.truncate_offset,
+                        stripped_trap_trailer: true
+                    },
+                false ->
+                    WasmObservationStatus {
+                        engine_status: |ra|::ENGINE_OK,
+                        exit_kind: raw_exit_kind,
+                        exit_code: raw_exit_code,
+                        trimmed_stderr_length: stderr_bytes.length,
+                        stripped_trap_trailer: false
+                    }
+            }
+    }
+}

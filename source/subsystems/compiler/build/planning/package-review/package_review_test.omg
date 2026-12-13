@@ -7,6 +7,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as ss;
 use {compiler_build_providers}/acceptance.omg as acc;
 use authority_review.omg as ar;
 use contracts_review.omg as cr;
+use declaration_and_contract_closure.omg as dcc;
 use declaration_review.omg as dr;
 use declarations_and_callables_review.omg as dc;
 use domains_review.omg as dom;
@@ -1706,4 +1707,103 @@ public machine test_instruction_service_reach_closure_and_missing_decl(
         @mutable out_reach[..]
     );
     require_true(err_missing.status == |dc|::DC_ERR_MISSING_SERVICE_DECL && err_missing.reach_count == 0u64);
+}
+
+public machine test_declaration_nominal_body_effects_and_contract_tree(
+    _bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // 1. Sorted toolchain source lookup & nominal identity projection (`declarations.rs`).
+    let sources: [|dcc|::ToolchainSourceCoordinate; 3] = [
+        |dcc|::ToolchainSourceCoordinate { package_id: 1u64, file_id: 10u64, source_digest: 111u64 },
+        |dcc|::ToolchainSourceCoordinate { package_id: 1u64, file_id: 20u64, source_digest: 222u64 },
+        |dcc|::ToolchainSourceCoordinate { package_id: 2u64, file_id: 5u64, source_digest: 333u64 }
+    ];
+    let ok_nom: |dcc|::NominalIdentityProjection = |dcc|::project_nominal_identity(@sources[..], 1u64, 20u64, 7u64);
+    require_true(ok_nom.status == |dcc|::CLOSURE_OK && ok_nom.source_digest == 222u64 && ok_nom.declaration_id == 7u64);
+    let miss_nom: |dcc|::NominalIdentityProjection = |dcc|::project_nominal_identity(@sources[..], 1u64, 99u64, 7u64);
+    require_true(miss_nom.status == |dcc|::CLOSURE_ERR_MISSING_SOURCE);
+
+    // 2. Body effect inventory validation & aggregation (`callables.rs`).
+    let known_services: [u32; 3] = [10u32, 20u32, 30u32];
+    let admitted_reach: [u32; 2] = [10u32, 20u32];
+    let ok_refs: [u32; 2] = [20u32, 10u32];
+    let unexpected_refs: [u32; 1] = [30u32];
+    let unknown_refs: [u32; 1] = [99u32];
+    require_true(|dcc|::validate_body_effect_inventory(@ok_refs[..], @known_services[..], @admitted_reach[..]) == |dcc|::CLOSURE_OK);
+    require_true(|dcc|::validate_body_effect_inventory(@unexpected_refs[..], @known_services[..], @admitted_reach[..]) == |dcc|::CLOSURE_ERR_UNEXPECTED_SERVICE);
+    require_true(|dcc|::validate_body_effect_inventory(@unknown_refs[..], @known_services[..], @admitted_reach[..]) == |dcc|::CLOSURE_ERR_UNKNOWN_SERVICE);
+
+    let contributions: [|dcc|::BodyInstructionContribution; 2] = [
+        |dcc|::BodyInstructionContribution {
+            service_id: 10u32,
+            has_service: true,
+            is_synchronous_invocation: true,
+            may_suspend: true,
+            may_block: false,
+            has_crash: true,
+            crash_cause: |dcc|::SEM_CRASH_TRAP
+        },
+        |dcc|::BodyInstructionContribution {
+            service_id: 20u32,
+            has_service: true,
+            is_synchronous_invocation: false,
+            may_suspend: false,
+            may_block: true,
+            has_crash: false,
+            crash_cause: 0u8
+        }
+    ];
+    let body_summary: |dcc|::BodyEffectSummary = |dcc|::aggregate_callable_body_effects(@contributions[..], @known_services[..], @admitted_reach[..]);
+    require_true(body_summary.status == |dcc|::CLOSURE_OK && body_summary.referenced_service_count == 2u64);
+    require_true(body_summary.synchronous_invocation_count == 1u64 && body_summary.checked_may_suspend && body_summary.checked_may_block);
+    require_true(body_summary.crash_route_count == 1u64 && body_summary.has_trap_crash && !body_summary.has_abort_crash);
+
+    // 3. Iterative contract expression tree validation (`contracts.rs`).
+    let valid_nodes: [|dcc|::ContractAstNode; 3] = [
+        |dcc|::ContractAstNode {
+            node_kind: |dcc|::AST_BINARY_ADD_SUB_MUL,
+            arith_domain_tag: |cr|::ARITH_EXACT,
+            ref_access_tag: 0u8,
+            requires_math_int: true,
+            has_left_child: true,
+            left_child_index: 1u64,
+            has_right_child: true,
+            right_child_index: 2u64
+        },
+        |dcc|::ContractAstNode {
+            node_kind: |dcc|::AST_INTEGER_EMBED,
+            arith_domain_tag: 0u8,
+            ref_access_tag: 0u8,
+            requires_math_int: true,
+            has_left_child: false,
+            left_child_index: 0u64,
+            has_right_child: false,
+            right_child_index: 0u64
+        },
+        |dcc|::ContractAstNode {
+            node_kind: |dcc|::AST_ADDRESS_BOUND_MEMBER,
+            arith_domain_tag: 0u8,
+            ref_access_tag: 0u8,
+            requires_math_int: true,
+            has_left_child: false,
+            left_child_index: 0u64,
+            has_right_child: false,
+            right_child_index: 0u64
+        }
+    ];
+    mutable worklist: [|dcc|::ContractWorkItem; 16];
+    let ok_tree: |dcc|::ContractTreeOutcome = |dcc|::validate_contract_expression_tree(@valid_nodes[..], 0u64, @mutable worklist[..], 32u64);
+    require_true(ok_tree.status == |dcc|::CLOSURE_OK && ok_tree.visited_nodes == 3u64 && ok_tree.max_depth == 1u64 && ok_tree.root_is_math_integer);
+
+    // Negative twins: invalid arithmetic domain and non-math-int node when math-int is required.
+    let bad_arith_nodes: [|dcc|::ContractAstNode; 1] = [|dcc|::ContractAstNode { node_kind: |dcc|::AST_BINARY_OTHER, arith_domain_tag: 99u8, ref_access_tag: 0u8, requires_math_int: false, has_left_child: false, left_child_index: 0u64, has_right_child: false, right_child_index: 0u64 }];
+    let bad_arith: |dcc|::ContractTreeOutcome = |dcc|::validate_contract_expression_tree(@bad_arith_nodes[..], 0u64, @mutable worklist[..], 16u64);
+    require_true(bad_arith.status == |dcc|::CLOSURE_ERR_INVALID_ARITH_DOMAIN);
+
+    let bad_math_nodes: [|dcc|::ContractAstNode; 1] = [|dcc|::ContractAstNode { node_kind: |dcc|::AST_NAME, arith_domain_tag: 0u8, ref_access_tag: 0u8, requires_math_int: true, has_left_child: false, left_child_index: 0u64, has_right_child: false, right_child_index: 0u64 }];
+    let bad_math: |dcc|::ContractTreeOutcome = |dcc|::validate_contract_expression_tree(@bad_math_nodes[..], 0u64, @mutable worklist[..], 16u64);
+    require_true(bad_math.status == |dcc|::CLOSURE_ERR_MATH_INT_REQUIRED);
 }

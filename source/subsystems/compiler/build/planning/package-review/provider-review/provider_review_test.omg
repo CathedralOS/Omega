@@ -3,6 +3,7 @@ use inventory_and_calling.omg;
 use native_bindings_and_projection.omg;
 use physical_calling.omg;
 use preparation_and_structural.omg;
+use provider_closure_and_lifetimes.omg as pcl;
 use reference_outputs_and_requirements.omg;
 
 public trait BuildPlanningProviderReviewTests {
@@ -17,8 +18,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -834,4 +834,137 @@ public machine test_expand_declared_domains_aliases_inheritance_and_visibility()
         @mutable declared[..]
     );
     require_true(!missing_res.ok);
+}
+
+public machine test_provider_closure_lifetimes_and_indexed_reach()
+    satisfies BuildPlanningProviderReviewTests::run
+    crashes? Trap
+{
+    // 1. Boundary callable policy projection (`crash_and_callables.rs::boundary_callable`).
+    let install_proj: |pcl|::BoundaryCallableProjection = |pcl|::project_boundary_callable_policy(true, 4u64, true, false, 2u8);
+    require_true(install_proj.target_context == |pcl|::TARGET_CONTEXT_INDEPENDENT);
+    require_true(install_proj.role == |pcl|::CALLABLE_ROLE_BOUNDARY);
+    require_true(install_proj.unresolved_installation_reach_count == 1u64 && install_proj.concrete_service_reach_count == 0u64);
+    require_true(!install_proj.checked_may_suspend && install_proj.declared_may_suspend);
+
+    let direct_proj: |pcl|::BoundaryCallableProjection = |pcl|::project_boundary_callable_policy(false, 4u64, false, true, 1u8);
+    require_true(direct_proj.unresolved_installation_reach_count == 0u64 && direct_proj.concrete_service_reach_count == 4u64);
+    require_true(!direct_proj.checked_may_block && direct_proj.declared_may_block);
+
+    // 2. Static shared byte-view result lifetime fallback (`crash_and_callables.rs`).
+    let static_groups: [|pcl|::DeclaredResultLifetimeRow; 1] = [|pcl|::DeclaredResultLifetimeRow { input_count: 0u64, result_count: 1u64, group_key: 11u64 }];
+    let owned_params: [|pcl|::StructuralParamSummary; 1] = [|pcl|::StructuralParamSummary { structural_access: |preparation_and_structural|::STRUCTURAL_ACCESS_OWNED, borrowed_leaf_count: 0u64 }];
+    let shared_leaves: [|pcl|::BorrowedResultLeafRow; 1] = [|pcl|::BorrowedResultLeafRow { leaf_kind: |pcl|::LEAF_KIND_VIEW, tip_shape: |pcl|::TIP_SHAPE_BORROWED_BYTE_VIEW_SHARED }];
+    let mutable_leaves: [|pcl|::BorrowedResultLeafRow; 1] = [|pcl|::BorrowedResultLeafRow { leaf_kind: |pcl|::LEAF_KIND_VIEW, tip_shape: |pcl|::TIP_SHAPE_BORROWED_BYTE_VIEW_MUTABLE }];
+    require_true(|pcl|::nominal_static_shared_byte_view_groups_match(true, true, 1u64, 1u64, 1u64, @static_groups[..], @owned_params[..], @shared_leaves[..]));
+    require_true(!|pcl|::nominal_static_shared_byte_view_groups_match(true, true, 1u64, 1u64, 1u64, @static_groups[..], @owned_params[..], @mutable_leaves[..]));
+
+    require_true(|pcl|::check_requirement_result_lifetimes(0u64, false, |pcl|::SIG_LIFETIME_OTHER_ERROR, false, false, false) == |pcl|::RESULT_LIFETIME_OK);
+    require_true(|pcl|::check_requirement_result_lifetimes(1u64, false, |pcl|::SIG_LIFETIME_OK, true, false, false) == |pcl|::RESULT_LIFETIME_ERR_MISSING_RESULT);
+    require_true(|pcl|::check_requirement_result_lifetimes(1u64, true, |pcl|::SIG_LIFETIME_OK, false, false, false) == |pcl|::RESULT_LIFETIME_ERR_MISMATCH);
+    require_true(|pcl|::check_requirement_result_lifetimes(1u64, true, |pcl|::SIG_LIFETIME_UNSERVED_FRONTIER, false, false, true) == |pcl|::RESULT_LIFETIME_OK);
+    require_true(|pcl|::check_requirement_result_lifetimes(1u64, true, |pcl|::SIG_LIFETIME_UNSERVED_EMBEDDED, false, false, false) == |pcl|::RESULT_LIFETIME_ERR_UNSERVED);
+
+    // 3. Service method policy projection.
+    let svc_method: |pcl|::ServiceMethodPolicyProjection = |pcl|::project_service_method_policy(
+        1u8,
+        100u64,
+        200u64,
+        2u64,
+        true,
+        300u64,
+        false,
+        false,
+        64u64,
+        true
+    );
+    require_true(svc_method.has_result && svc_method.result_type_id == 300u64 && svc_method.calling_count == 0u64);
+    let void_method: |pcl|::ServiceMethodPolicyProjection = |pcl|::project_service_method_policy(
+        1u8,
+        100u64,
+        200u64,
+        2u64,
+        false,
+        300u64,
+        false,
+        false,
+        0u64,
+        true
+    );
+    require_true(!void_method.has_result && void_method.result_type_id == 0u64);
+
+    // 4. Boundary output dependencies & structural field domains (`reference_outputs.rs`, `structural_data.rs`).
+    let admitted_regions: [u64; 2] = [10u64, 20u64];
+    let good_deps: [|pcl|::OutputDependencyRow; 2] = [
+        |pcl|::OutputDependencyRow {
+            source_region_id: 10u64,
+            result_path_key: 1u64,
+            reference_access: |reference_outputs_and_requirements|::REFERENCE_ACCESS_SHARED
+        },
+        |pcl|::OutputDependencyRow {
+            source_region_id: 20u64,
+            result_path_key: 2u64,
+            reference_access: |reference_outputs_and_requirements|::REFERENCE_ACCESS_MUTABLE
+        }
+    ];
+    mutable out_accesses: [u8; 2];
+    require_true(|pcl|::verify_boundary_output_dependencies(@admitted_regions[..], @good_deps[..], @mutable out_accesses[..]));
+    require_true(out_accesses[0u64] == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_SHARED_BORROW);
+    require_true(out_accesses[1u64] == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_MUTABLE_BORROW);
+
+    let bad_deps: [|pcl|::OutputDependencyRow; 1] = [|pcl|::OutputDependencyRow { source_region_id: 99u64, result_path_key: 1u64, reference_access: |reference_outputs_and_requirements|::REFERENCE_ACCESS_SHARED }];
+    require_true(!|pcl|::verify_boundary_output_dependencies(@admitted_regions[..], @bad_deps[..], @mutable out_accesses[..]));
+
+    let declared_pool: [u64; 3] = [5u64, 10u64, 20u64];
+    let published_pool: [u64; 3] = [5u64, 10u64, 20u64];
+    let bad_published_pool: [u64; 3] = [5u64, 10u64, 99u64];
+    let fields: [|pcl|::StructuralFieldDomainRow; 2] = [
+        |pcl|::StructuralFieldDomainRow {
+            field_id: 1u64,
+            declared_start: 0u64,
+            declared_count: 1u64,
+            published_start: 0u64,
+            published_count: 1u64
+        },
+        |pcl|::StructuralFieldDomainRow {
+            field_id: 2u64,
+            declared_start: 1u64,
+            declared_count: 2u64,
+            published_start: 1u64,
+            published_count: 2u64
+        }
+    ];
+    require_true(|pcl|::verify_structural_field_domains_retained(@fields[..], @declared_pool[..], @published_pool[..]));
+    require_true(!|pcl|::verify_structural_field_domains_retained(@fields[..], @declared_pool[..], @bad_published_pool[..]));
+
+    // 5. Local argument retention & indexed installation reach fallback (`preparation.rs`, `projection.rs`).
+    let retained_args: [u64; 4] = [2u64, 4u64, 8u64, 16u64];
+    let good_args: [u64; 2] = [16u64, 4u64];
+    let missing_args: [u64; 2] = [4u64, 9u64];
+    require_true(|pcl|::verify_all_local_arguments_retained(@good_args[..], @retained_args[..]));
+    require_true(!|pcl|::verify_all_local_arguments_retained(@missing_args[..], @retained_args[..]));
+
+    let reach_index: [|pcl|::InstallationReachIndexRow; 3] = [
+        |pcl|::InstallationReachIndexRow {
+            requirement_id: 10u64,
+            target_context_id: 0u64,
+            upper_bound_reach_id: 100u64
+        },
+        |pcl|::InstallationReachIndexRow {
+            requirement_id: 10u64,
+            target_context_id: 2u64,
+            upper_bound_reach_id: 102u64
+        },
+        |pcl|::InstallationReachIndexRow {
+            requirement_id: 20u64,
+            target_context_id: 0u64,
+            upper_bound_reach_id: 200u64
+        }
+    ];
+    let exact_hit: |pcl|::IndexedReachLookupResult = |pcl|::resolve_indexed_installation_reach(@reach_index[..], 10u64, 2u64);
+    require_true(exact_hit.found && !exact_hit.used_target_independent_fallback && exact_hit.upper_bound_reach_id == 102u64);
+    let fallback_hit: |pcl|::IndexedReachLookupResult = |pcl|::resolve_indexed_installation_reach(@reach_index[..], 20u64, 3u64);
+    require_true(fallback_hit.found && fallback_hit.used_target_independent_fallback && fallback_hit.upper_bound_reach_id == 200u64);
+    let miss_hit: |pcl|::IndexedReachLookupResult = |pcl|::resolve_indexed_installation_reach(@reach_index[..], 99u64, 3u64);
+    require_true(!miss_hit.found);
 }

@@ -1,0 +1,139 @@
+// Root `compiler_build` package entry facade coordinating project-build
+// orchestration, build-model accounting/contracts, normalized build settings,
+// product publication, build-time scalar evaluation, and build planning
+// (package review, provider review, and registered-test orchestration).
+
+use {compiler_project_build}/project_build.omg;
+use {compiler_build_model}/contracts.omg as model_contracts;
+use {compiler_build_settings}/optimization_requests.omg as settings_opt;
+use {compiler_build_settings}/normalized_settings.omg as settings_norm;
+use {product_publication}/output.omg as pub_output;
+use {build_time_evaluation}/scalars.omg as build_scalars;
+use {build_planning}/observations.omg as plan_obs;
+use {build_planning}/authority_and_demand.omg as plan_auth;
+use {build_package_review}/declaration_and_contract_closure.omg as pkg_closure;
+use {build_planning_package_review_provider_review}/provider_closure_and_lifetimes.omg as prov_closure;
+use {build_registered_tests_observations}/orchestration_contracts.omg as test_orch;
+
+public const ROOT_BUILD_READY: u8 = 0u8;
+public const ROOT_BUILD_ERR_MEASUREMENT: u8 = 1u8;
+public const ROOT_BUILD_ERR_SETTINGS: u8 = 2u8;
+public const ROOT_BUILD_ERR_BUILD_TIME: u8 = 3u8;
+public const ROOT_BUILD_ERR_PLANNING: u8 = 4u8;
+
+public data RootBuildAdmissionSummary [copy] {
+    status: u8;
+    measurement_current: bool;
+    rollback_empty: bool;
+    elf_explicit_count: u64;
+    build_time_status: u8;
+    can_retain_psi: bool;
+}
+
+public machine check_root_build_admission(
+    schema_version: u32,
+    work_schedule: u32,
+    rollback_disable_all_flag: bool,
+    missing_provider_count: u64,
+    unrealized_import_count: u64,
+    external_completion_count: u64,
+    product_state: |pub_output|::CompletedProductState
+) -> RootBuildAdmissionSummary {
+    let current_measurement: |model_contracts|::EvaluationMeasurementIdentity = |model_contracts|::measurement_current();
+    let measurement_ok: bool = |model_contracts|::measurement_is_supported(current_measurement, schema_version, work_schedule);
+    let rollback: |settings_opt|::OptimizationRollback = match rollback_disable_all_flag {
+        true -> |settings_opt|::rollback_disable_all(),
+        false -> |settings_opt|::rollback_empty()
+    };
+    let rollback_is_empty: bool = |settings_opt|::rollback_is_empty(rollback);
+    let elf_selections: |settings_norm|::ElfInterpreterSelections = |settings_norm|::elf_selections_empty();
+    let elf_count: u64 = |settings_norm|::elf_selections_count(elf_selections);
+    let scalar_status: u8 = |build_scalars|::check_entry_supply_requirements(missing_provider_count, unrealized_import_count, external_completion_count);
+    let retain_psi: bool = |pub_output|::can_retain_psi_program(product_state);
+    let overall_status: u8 = match !measurement_ok {
+        true -> ROOT_BUILD_ERR_MEASUREMENT,
+        false ->
+            match scalar_status != |build_scalars|::SCALAR_OK {
+                true -> ROOT_BUILD_ERR_BUILD_TIME,
+                false -> ROOT_BUILD_READY
+            }
+    };
+    RootBuildAdmissionSummary {
+        status: overall_status,
+        measurement_current: measurement_ok,
+        rollback_empty: rollback_is_empty,
+        elf_explicit_count: elf_count,
+        build_time_status: scalar_status,
+        can_retain_psi: retain_psi
+    }
+}
+
+public machine default_project_build_grants(
+) -> |project_build|::PlanningServiceGrants {
+    |project_build|::PlanningServiceGrants {
+        has_query_service: true,
+        has_dependency_service: true,
+        has_validation_service: true,
+        has_declared_source_service: true,
+        has_provider_service: true
+    }
+}
+
+public machine project_build_empty_inputs(
+) -> |project_build|::PackageCompilationInputsSummary {
+    |project_build|::empty_package_inputs()
+}
+
+public machine planning_exit_observation_exited(
+    exit_code: i32
+) -> |plan_obs|::ProcessExitObservation {
+    |plan_obs|::exit_obs_exited(exit_code)
+}
+
+public machine planning_critical_service_class(
+    service_tag: u8
+) -> u8 {
+    |plan_auth|::critical_service_class(service_tag)
+}
+
+public machine package_review_lookup_toolchain_source(
+    sorted_sources: @[|pkg_closure|::ToolchainSourceCoordinate],
+    package_id: u64,
+    file_id: u64
+) -> u64
+    ensures result <= sorted_sources.length
+{
+    |pkg_closure|::lookup_sorted_toolchain_source(sorted_sources, package_id, file_id)
+}
+
+public machine provider_review_boundary_projection(
+    is_installation: bool,
+    declared_reach_count: u64,
+    declared_may_suspend: bool,
+    declared_may_block: bool,
+    termination_kind: u8
+) -> |prov_closure|::BoundaryCallableProjection {
+    |prov_closure|::project_boundary_callable_policy(is_installation, declared_reach_count, declared_may_suspend, declared_may_block, termination_kind)
+}
+
+public machine registered_test_stage_decision(
+    has_retained_wasm: bool,
+    has_retained_native: bool,
+    can_exit: bool,
+    temp_dir_ok: bool,
+    publish_ok: bool,
+    has_checked_executable: bool,
+    component_inputs_ok: bool
+) -> |test_orch|::StagedTestOutcome {
+    |test_orch|::stage_native_or_wasm_test(
+        has_retained_wasm,
+        has_retained_native,
+        can_exit,
+        false,
+        0u64,
+        temp_dir_ok,
+        publish_ok,
+        has_checked_executable,
+        component_inputs_ok
+    )
+}

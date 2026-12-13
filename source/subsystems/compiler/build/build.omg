@@ -1,0 +1,18 @@
+use {omega}/build/dependency.omg;
+use compiler_build_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_build" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project-build" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "model" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "settings" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "publication" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build-time" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "planning" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "planning/package-review" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "planning/package-review/provider-review" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "planning/registered-tests" }));
+    _ = builder.tests.group::<|test|::CompilerBuildRootTests::run>();
+}
