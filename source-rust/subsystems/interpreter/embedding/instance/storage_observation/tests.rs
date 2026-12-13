@@ -215,7 +215,12 @@ fn borrowed_storage_keeps_argument_indices_across_owned_inputs() {
     let module = std::sync::Arc::get_mut(&mut program.program)
         .unwrap()
         .fixture_module_mut();
+    // The owned inputs are unused by this machine and need no affine cleanup.
+    for declaration in &mut module.types.structural_types {
+        declaration.multiplicity = StructuralMultiplicity::Unrestricted;
+    }
     let machine = &mut module.machines[0];
+    machine.structural_parameters[0].multiplicity = StructuralMultiplicity::Unrestricted;
     let first = machine.structural_parameters[0].clone();
     for position in 1..=5 {
         let place = PlaceId::new(u64::from(position) + 1).unwrap();
@@ -243,6 +248,7 @@ fn borrowed_storage_keeps_argument_indices_across_owned_inputs() {
             .push(BoundaryParameterKind::Structural);
     }
     atom.argument_index = 2;
+    let program = publish_fixture(&program.program);
     let mut instance = projected_instance(&program, std::slice::from_ref(&atom)).unwrap();
     let execution = instance.execution.as_ref().unwrap();
     assert_eq!(execution.borrowed_entry_storage.len(), 3);
