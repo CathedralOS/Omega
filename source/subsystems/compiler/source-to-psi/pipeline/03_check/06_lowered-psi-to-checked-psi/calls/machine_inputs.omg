@@ -15,8 +15,8 @@ public data SourceBranchRange [copy] {
 public data MachineInputRow [copy] {
     branches_start: u64;
     branches_count: u64;
-    has_carried: bool;
     carried_index: u64;
+    has_carried: bool;
     is_requirement: bool;
 }
 
@@ -38,8 +38,7 @@ machine init_machine_inputs(
     terminates by count - i
 {
     match i >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let b_start: u64 = match i < source_count {
                 true -> sources[i].branches_start,
@@ -74,8 +73,7 @@ machine apply_requirements(
     terminates by req_count - i
 {
     match i >= req_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let m_id: u32 = requirements[i];
             match m_id > 0u32 {
@@ -92,12 +90,10 @@ machine apply_requirements(
                                 is_requirement: true
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             apply_requirements(i + 1u64, req_count, machine_count, requirements, out_inputs)
         }
@@ -117,8 +113,7 @@ machine apply_carried_offers(
     terminates by carried_count - i
 {
     match i >= carried_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let m_id: u32 = carried_specializations[i];
             match m_id > 0u32 {
@@ -137,16 +132,13 @@ machine apply_carried_offers(
                                         is_requirement: cur.is_requirement
                                     };
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             apply_carried_offers(i + 1u64, carried_count, machine_count, carried_specializations, out_inputs)
         }

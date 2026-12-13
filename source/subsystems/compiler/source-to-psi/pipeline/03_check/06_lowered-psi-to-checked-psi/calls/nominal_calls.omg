@@ -25,17 +25,17 @@ public const POS_RESULT: u8 = 2u8;
 
 // Machine summary row in the module's ordered machine roster.
 public data MachineRosterRow [copy] {
+    structural_params_start: u64;
+    structural_params_count: u64;
+    result_presentation_hash: u64;
+    call_sites_start: u64;
+    call_sites_count: u64;
     machine_id: u32;
     total_parameter_count: u32;
     value_parameter_count: u32;
-    structural_params_start: u64;
-    structural_params_count: u64;
-    has_structural_result: bool;
     result_structural_type: u32;
-    result_presentation_hash: u64;
+    has_structural_result: bool;
     has_record_index_compat_obligation: bool;
-    call_sites_start: u64;
-    call_sites_count: u64;
 }
 
 // Formal structural parameter descriptor for a machine.
@@ -52,14 +52,14 @@ public data NominalTypePair [copy] {
 
 // One emitted call site (operation or tail edge) owned by a caller machine.
 public data EmittedCallSiteRow [copy] {
-    site_kind: u8;
-    site_id: u32;
-    callee_machine: u32;
     actual_args_start: u64;
     actual_args_count: u64;
-    has_actual_result: bool;
-    actual_result_type: u32;
     actual_result_presentation_hash: u64;
+    site_id: u32;
+    callee_machine: u32;
+    actual_result_type: u32;
+    site_kind: u8;
+    has_actual_result: bool;
 }
 
 // Actual structural argument passed at one call site position.
@@ -70,16 +70,16 @@ public data ActualStructuralArgRow [copy] {
 
 // Nominal call correspondence row, strictly sorted by `(caller, site_kind, site_id, pos_kind, pos_ordinal)`.
 public data NominalCallRow [copy] {
+    const_args_start: u64;
+    const_args_count: u64;
     caller: u32;
-    site_kind: u8;
     site_id: u32;
-    pos_kind: u8;
     pos_ordinal: u32;
     callee: u32;
     expected_type: u32;
     actual_type: u32;
-    const_args_start: u64;
-    const_args_count: u64;
+    site_kind: u8;
+    pos_kind: u8;
     actual_app_valid: bool;
     expected_app_valid: bool;
     nominal_type_matches: bool;

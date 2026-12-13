@@ -26,6 +26,10 @@ const VISIT_SETTLED: u8 = 1u8;
 const VISIT_REFUSED: u8 = 2u8;
 
 public data MachineOutcomeSpec [copy] {
+    authored_reach_mask: u64;
+    authored_entries_mask: u64;
+    call_start: u32;
+    call_end: u32;
     suspends_ceiling: u8;
     blocks_ceiling: u8;
     must_crash: bool;
@@ -34,9 +38,7 @@ public data MachineOutcomeSpec [copy] {
     relax_trap: bool;
     relax_abort: bool;
     reach_mode: u8;
-    authored_reach_mask: u64;
     entries_mode: u8;
-    authored_entries_mask: u64;
     is_requirement: bool;
     is_non_returning_requirement: bool;
     is_local_body: bool;
@@ -46,34 +48,32 @@ public data MachineOutcomeSpec [copy] {
     body_blocks: bool;
     body_causes_mask: u8;
     body_falls_through: bool;
-    call_start: u32;
-    call_end: u32;
 }
 
 public data CallSiteSpec [copy] {
-    kind: u8;
+    contract_reach_mask: u64;
+    contract_entries_mask: u64;
     callee_index: u32;
+    kind: u8;
     contract_suspends: bool;
     contract_blocks: bool;
     contract_must_crash: bool;
     contract_crash_mode: u8;
     contract_crash_mask: u8;
     contract_reach_mode: u8;
-    contract_reach_mask: u64;
     contract_entries_mode: u8;
-    contract_entries_mask: u64;
     contract_completes: bool;
     is_branch_call: bool;
 }
 
 public data ReachedRow [copy] {
+    reach_mask: u64;
+    entries_mask: u64;
     suspends: bool;
     blocks: bool;
     completes_normally: bool;
     causes_mask: u8;
-    reach_mask: u64;
     reach_open: bool;
-    entries_mask: u64;
     entries_open: bool;
 }
 
@@ -458,8 +458,7 @@ machine reset_rows(
     terminates by remaining
 {
     transition remaining > 0u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             let member: u64 = remaining - 1u64;
             reached[member] = empty_reached();
@@ -467,8 +466,7 @@ machine reset_rows(
                 true -> {
                     states[member] = VISIT_PENDING;
                 },
-                false -> {
-                }
+                false -> {}
             };
             reset_rows(member, reached, states)
         }

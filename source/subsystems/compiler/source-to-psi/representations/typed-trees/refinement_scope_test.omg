@@ -35,8 +35,7 @@ machine assert_check(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -122,6 +121,68 @@ public machine test_machine_parameter_scope_shadowing_and_cycles(
 
     let cyclic: |mps|::MachineContractLookup = |mps|::mps_lookup_machine_parameter_contract(@bufs.scope_graph, @mutable bufs.scope_scratch, 30u32, 999u32);
     assert_check(!cyclic.found);
+
+    // Dense direct-index fast-path (scope_symbol == index: 0 -> 1 -> 2) with shadowing and outer hit.
+    bufs.scope_graph.scopes[0u64] = |mps|::LexicalScopeRow {
+        scope_symbol: 0u32,
+        parent_symbol: 1u32,
+        params_start: 0u32,
+        params_len: 2u32
+    };
+    bufs.scope_graph.scopes[1u64] = |mps|::LexicalScopeRow {
+        scope_symbol: 1u32,
+        parent_symbol: 2u32,
+        params_start: 2u32,
+        params_len: 1u32
+    };
+    bufs.scope_graph.scopes[2u64] = |mps|::LexicalScopeRow {
+        scope_symbol: 2u32,
+        parent_symbol: |mps|::MPS_INVALID_SYM,
+        params_start: 3u32,
+        params_len: 1u32
+    };
+    bufs.scope_graph.scopes_len = 3u64;
+    let dense_outer: |mps|::MachineContractLookup = |mps|::mps_lookup_machine_parameter_contract(@bufs.scope_graph, @mutable bufs.scope_scratch, 0u32, 201u32);
+    assert_check(dense_outer.found && dense_outer.contract_id == 99u32);
+    let dense_shadowed: |mps|::MachineContractLookup = |mps|::mps_lookup_machine_parameter_contract(
+        @bufs.scope_graph,
+        @mutable bufs.scope_scratch,
+        0u32,
+        200u32
+    );
+    assert_check(!dense_shadowed.found);
+
+    // Unsorted scopes linear fallback (20 before 10) + self-loop cycle (50 -> 50).
+    bufs.scope_graph.scopes[0u64] = |mps|::LexicalScopeRow {
+        scope_symbol: 20u32,
+        parent_symbol: |mps|::MPS_INVALID_SYM,
+        params_start: 2u32,
+        params_len: 2u32
+    };
+    bufs.scope_graph.scopes[1u64] = |mps|::LexicalScopeRow {
+        scope_symbol: 10u32,
+        parent_symbol: 20u32,
+        params_start: 0u32,
+        params_len: 2u32
+    };
+    bufs.scope_graph.scopes[2u64] = |mps|::LexicalScopeRow {
+        scope_symbol: 50u32,
+        parent_symbol: 50u32,
+        params_start: 0u32,
+        params_len: 0u32
+    };
+    bufs.scope_graph.scopes_len = 3u64;
+    let unsorted_hit: |mps|::MachineContractLookup = |mps|::mps_lookup_machine_parameter_contract(@bufs.scope_graph, @mutable bufs.scope_scratch, 10u32, 201u32);
+    assert_check(unsorted_hit.found && unsorted_hit.contract_id == 99u32);
+    let unsorted_shadowed: |mps|::MachineContractLookup = |mps|::mps_lookup_machine_parameter_contract(
+        @bufs.scope_graph,
+        @mutable bufs.scope_scratch,
+        10u32,
+        200u32
+    );
+    assert_check(!unsorted_shadowed.found);
+    let self_loop: |mps|::MachineContractLookup = |mps|::mps_lookup_machine_parameter_contract(@bufs.scope_graph, @mutable bufs.scope_scratch, 50u32, 999u32);
+    assert_check(!self_loop.found);
 }
 
 public machine test_refinement_service_ceilings_subset_and_refusals(

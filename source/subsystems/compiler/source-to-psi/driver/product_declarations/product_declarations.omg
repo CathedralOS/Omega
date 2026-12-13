@@ -39,34 +39,34 @@ public data DeclarationOccurrenceKey [copy] {
 
 public data AuthoredFormationRow [copy] {
     occurrence: DeclarationOccurrenceKey;
-    operation: u8;
     author_symbol_id: u64;
-    author_in_build_scope: bool;
     request_signature_id: u64;
-    shape_valid: bool;
     operand_count: u64;
+    primary_generic_parameter_count: u64;
+    primary_symbol_id: u64;
+    adapter_symbol_id: u64;
+    authored_path_id: u64;
+    operation: u8;
+    author_in_build_scope: bool;
+    shape_valid: bool;
     primary_operand_has_application: bool;
     primary_resolved: bool;
     primary_is_boundary: bool;
-    primary_generic_parameter_count: u64;
-    primary_symbol_id: u64;
     adapter_has_application: bool;
     adapter_resolved: bool;
-    adapter_symbol_id: u64;
-    authored_path_id: u64;
 }
 
 public data ExecutedDeclarationEvent [copy] {
-    operation: u8;
     occurrence: DeclarationOccurrenceKey;
     request_signature_id: u64;
-    has_target_or_composition: bool;
-    has_valid_author: bool;
     author_symbol_id: u64;
-    has_closed_requirement: bool;
-    closed_requirement_valid: bool;
     closed_requirement_template_id: u64;
     closed_requirement_symbol_id: u64;
+    operation: u8;
+    has_target_or_composition: bool;
+    has_valid_author: bool;
+    has_closed_requirement: bool;
+    closed_requirement_valid: bool;
     has_evaluated_configuration: bool;
 }
 
@@ -93,12 +93,12 @@ public data DeferredServiceIdentities [copy] {
 
 public data AdmittedTestGroupRow [copy] {
     requirement_symbol_id: u64;
-    has_closed_requirement: bool;
     closed_requirement_symbol_id: u64;
-    has_adapter: bool;
     adapter_symbol_id: u64;
     selecting_machine_id: u64;
     event_ordinal: u64;
+    has_closed_requirement: bool;
+    has_adapter: bool;
 }
 
 public data AdmittedTestGroupTable [copy] {
@@ -416,8 +416,7 @@ machine insert_sorted_unique_u64(
         terminates by write_index - stop_index
     {
         match write_index == stop_index {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let prev_index: u64 = write_index - 1u64;
                 items[write_index] = items[prev_index];
