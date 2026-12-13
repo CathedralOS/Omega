@@ -1512,12 +1512,15 @@ machine index_stream_formal_shapes(
     require_true(|index|::scan_file(source, ts, prog));
     |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
     require_true(declarations.param_ty_count == 5);
+    let element: |tables|::StreamParameter = declarations.parameters[3];
+    require_true(element.element_name == |arena|::fnv1a_span("Item", 0, 4) && element.record_target == (|arena|::fnv1a_span32("box.omg", 0, 7) as u64)
+        && declarations.parameters[0].element_name == 0);
     |arena|::reset_program(prog);
     require_true(|arena|::restore_stream_parameters(prog, @declarations, 0, 5, 0) == 1);
     require_true(prog.params[1].type_id == |psi|::TY_SLICE && prog.params[1].elem_type == |psi|::TY_U8);
     require_true(prog.params[2].type_id == |tables|::STREAM_MUTABLE_SLICE && prog.params[2].elem_type == |psi|::TY_U16);
     require_true(prog.params[3].type_id == |psi|::TY_BORROW && prog.params[3].type_len == 0);
-    require_true(prog.params[4].type_id == |psi|::TY_SLICE && prog.params[4].elem_type == |psi|::TY_NONE);
+    require_true(prog.params[4].type_id == |psi|::TY_SLICE && prog.params[4].elem_type == |psi|::TY_NONE && prog.params[4].pending_element && prog.params[4].stream_slot == 3);
     require_true(prog.params[5].type_id == |psi|::TY_BORROW && prog.params[5].elem_type == |psi|::TY_NONE);
 }
 

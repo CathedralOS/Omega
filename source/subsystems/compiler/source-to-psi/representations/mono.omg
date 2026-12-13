@@ -4907,6 +4907,8 @@ machine clone_machine_params_and_reqs(
                     true -> {
                         let formal: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(program, template, slot);
                         let parameter: |ptab|::Param = |ptab|::Param {
+                            pending_element: false,
+                            stream_slot: 0,
                             elem_type: 0,
                             name_start: formal.name_start,
                             name_len: formal.name_len,
@@ -4955,6 +4957,8 @@ machine clone_machine_params_and_reqs(
                 };
                 let rt: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, p.type_start, p.type_len, subst, next_d);
                 let np: |ptab|::Param = |ptab|::Param {
+                    pending_element: false,
+                    stream_slot: 0,
                     elem_type: rt.elem_type,
                     type_id: rt.type_id,
                     lifetime_id: p.lifetime_id,
