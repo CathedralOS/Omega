@@ -2,6 +2,7 @@
 // Compiler-supplied sealed intrinsic catalog with O(1) file-indexed dispatch.
 
 use language-core/byte_predicates.omg as bp;
+use language-core/cpu_features.omg as cf;
 use language-core/native_arch.omg as na;
 
 // --- SealedIntrinsic primary tags -------------------------------------------
@@ -49,8 +50,16 @@ public const CP_ZEROED_RUN: u8 = 10u8;
 public const CP_NATIVE_BORROW: u8 = 11u8;
 public const CP_SCALAR_BIT: u8 = 12u8;
 public const CP_BYTE_WORD_ACCESS: u8 = 13u8;
+public const CP_CPU_HINT: u8 = 14u8;
+public const CP_CPU_SUPPORTS: u8 = 15u8;
 
 // --- Detail codes (`aux` for CompilerPrimitive, `sub` for others) -----------
+
+public const CPU_HINT_STORE_STREAM_U8X16: u8 = 0u8;
+public const CPU_HINT_STORE_STREAM_F32X8: u8 = 1u8;
+public const CPU_HINT_PREFETCH_READ_T0: u8 = 2u8;
+public const CPU_HINT_PREFETCH_READ_NTA: u8 = 3u8;
+public const CPU_HINT_CPU_PAUSE: u8 = 4u8;
 
 public const BYTE_WORD_LOAD_U32_LE: u8 = 0u8;
 public const BYTE_WORD_LOAD_U64_LE: u8 = 1u8;
@@ -67,6 +76,8 @@ public const SCALAR_BIT_SWAP_BYTES_U32: u8 = 5u8;
 public const NATIVE_BORROW_SHARED_AT: u8 = 0u8;
 public const NATIVE_BORROW_MUTABLE_AT: u8 = 1u8;
 public const NATIVE_BORROW_UPGRADE: u8 = 2u8;
+public const NATIVE_BORROW_SHARED_SLICE_AT: u8 = 3u8;
+public const NATIVE_BORROW_MUTABLE_SLICE_AT: u8 = 4u8;
 
 public const ACT_PARK: u8 = 0u8;
 public const ACT_PREPARE: u8 = 1u8;
@@ -168,18 +179,34 @@ machine bytes_eq(
     machine cmp(
         a: @[u8],
         b: @[u8],
-        idx: u64
+        byte_index: u64
     ) -> bool
-        requires a.length == b.length, idx <= a.length
+        requires a.length == b.length, byte_index <= a.length
         reaches none
-        terminates by a.length - idx
+        terminates by a.length - byte_index
     {
         transition {
-            idx >= a.length -> true,
-            a[idx] != b[idx] -> false,
-            _ -> cmp(a, b, idx + 1u64)
+            byte_index >= a.length -> true,
+            a[byte_index] != b[byte_index] -> false,
+            _ -> cmp(a, b, byte_index + 1u64)
         }
     }
+}
+
+public machine native_borrow_is_slice(
+    borrow: u8
+) -> bool
+    reaches none
+{
+    borrow == NATIVE_BORROW_SHARED_SLICE_AT || borrow == NATIVE_BORROW_MUTABLE_SLICE_AT
+}
+
+public machine native_borrow_is_shared(
+    borrow: u8
+) -> bool
+    reaches none
+{
+    borrow == NATIVE_BORROW_SHARED_AT || borrow == NATIVE_BORROW_SHARED_SLICE_AT
 }
 
 public machine sealed_intrinsic_new(
@@ -215,8 +242,12 @@ public machine wasm_is_target(
 ) -> bool
     reaches none
 {
-    bytes_eq(target, "wasm32_wasi") || bytes_eq(target, "wasm32_freestanding") || bytes_eq(target, "wasm32_wasi_p2") || bytes_eq(target, "wasm64_wasi")
-        || bytes_eq(target, "wasm64_freestanding")
+    match target.length {
+        11u64 -> bytes_eq(target, "wasm32_wasi") || bytes_eq(target, "wasm64_wasi"),
+        14u64 -> bytes_eq(target, "wasm32_wasi_p2"),
+        19u64 -> bytes_eq(target, "wasm32_freestanding") || bytes_eq(target, "wasm64_freestanding"),
+        _ -> false
+    }
 }
 
 // Mirrors `SealedDeclaration::MemberOf(owner).matches(declaration)`:
@@ -238,16 +269,16 @@ public machine sealed_declaration_member_of(
 
     machine no_double_colon(
         s: @[u8],
-        idx: u64
+        byte_index: u64
     ) -> bool
-        requires idx <= s.length
+        requires byte_index <= s.length
         reaches none
-        terminates by s.length - idx
+        terminates by s.length - byte_index
     {
         transition {
-            idx >= s.length -> true,
-            idx + 1u64 < s.length && s[idx] == 0x3au8 && s[idx + 1u64] == 0x3au8 -> false,
-            _ -> no_double_colon(s, idx + 1u64)
+            byte_index >= s.length -> true,
+            byte_index + 1u64 < s.length && s[byte_index] == 0x3au8 && s[byte_index + 1u64] == 0x3au8 -> false,
+            _ -> no_double_colon(s, byte_index + 1u64)
         }
     }
 }
@@ -283,7 +314,7 @@ public machine sealed_intrinsic_classify_bundled(
 ) -> SealedIntrinsicResult
     reaches none
 {
-    transition bundled_file {
+    match bundled_file {
         // BF_CORE_ACCESS (0)
         0u8 -> {
             transition {
@@ -512,10 +543,32 @@ public machine sealed_intrinsic_classify_bundled(
         },
         // BF_CORE_UNSAFE (44)
         44u8 -> {
-            transition {
-                bytes_eq(declaration, "borrow_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_NATIVE_BORROW, NATIVE_BORROW_SHARED_AT),
-                bytes_eq(declaration, "borrow_mutable_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_NATIVE_BORROW, NATIVE_BORROW_MUTABLE_AT),
-                bytes_eq(declaration, "upgrade_mutability") -> found_si(SI_COMPILER_PRIMITIVE, CP_NATIVE_BORROW, NATIVE_BORROW_UPGRADE),
+            match declaration.length {
+                9u64 ->
+                    match bytes_eq(declaration, "borrow_at") {
+                        true -> found_si(SI_COMPILER_PRIMITIVE, CP_NATIVE_BORROW, NATIVE_BORROW_SHARED_AT),
+                        _ -> none_si()
+                    },
+                15u64 ->
+                    match bytes_eq(declaration, "borrow_slice_at") {
+                        true -> found_si(SI_COMPILER_PRIMITIVE, CP_NATIVE_BORROW, NATIVE_BORROW_SHARED_SLICE_AT),
+                        _ -> none_si()
+                    },
+                17u64 ->
+                    match bytes_eq(declaration, "borrow_mutable_at") {
+                        true -> found_si(SI_COMPILER_PRIMITIVE, CP_NATIVE_BORROW, NATIVE_BORROW_MUTABLE_AT),
+                        _ -> none_si()
+                    },
+                18u64 ->
+                    match bytes_eq(declaration, "upgrade_mutability") {
+                        true -> found_si(SI_COMPILER_PRIMITIVE, CP_NATIVE_BORROW, NATIVE_BORROW_UPGRADE),
+                        _ -> none_si()
+                    },
+                19u64 ->
+                    match bytes_eq(declaration, "borrow_slice_mut_at") {
+                        true -> found_si(SI_COMPILER_PRIMITIVE, CP_NATIVE_BORROW, NATIVE_BORROW_MUTABLE_SLICE_AT),
+                        _ -> none_si()
+                    },
                 _ -> none_si()
             }
         },
@@ -537,6 +590,46 @@ public machine sealed_intrinsic_classify_bundled(
                 _ -> none_si()
             }
         },
+        // BF_CORE_AARCH64 (47)
+        47u8 ->
+            match bytes_eq(declaration, "cpu_supports") {
+                true -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_SUPPORTS, |cf|::CPU_ARCH_AARCH64),
+                _ -> none_si()
+            },
+        // BF_CORE_CACHE_MEMORY (48)
+        48u8 -> {
+            match declaration.length {
+                9u64 ->
+                    match bytes_eq(declaration, "cpu_pause") {
+                        true -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_HINT, CPU_HINT_CPU_PAUSE),
+                        _ -> none_si()
+                    },
+                16u64 ->
+                    match bytes_eq(declaration, "prefetch_read_t0") {
+                        true -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_HINT, CPU_HINT_PREFETCH_READ_T0),
+                        _ -> none_si()
+                    },
+                17u64 ->
+                    match bytes_eq(declaration, "prefetch_read_nta") {
+                        true -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_HINT, CPU_HINT_PREFETCH_READ_NTA),
+                        _ -> none_si()
+                    },
+                18u64 -> {
+                    transition {
+                        bytes_eq(declaration, "store_stream_u8x16") -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_HINT, CPU_HINT_STORE_STREAM_U8X16),
+                        bytes_eq(declaration, "store_stream_f32x8") -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_HINT, CPU_HINT_STORE_STREAM_F32X8),
+                        _ -> none_si()
+                    }
+                },
+                _ -> none_si()
+            }
+        },
+        // BF_CORE_X86_64 (49)
+        49u8 ->
+            match bytes_eq(declaration, "cpu_supports") {
+                true -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_SUPPORTS, |cf|::CPU_ARCH_X86_64),
+                _ -> none_si()
+            },
         _ -> none_si()
     }
 }
