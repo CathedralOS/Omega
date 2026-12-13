@@ -72,7 +72,8 @@ impl AdmittedTerminalIntrinsics {
                 operation.x86_scalar_fma =
                     Some(deployed_fma(profile, operation.format, x86_fma).map_err(fail)?);
             }
-            if let Some((_, selected)) = self.operations.iter_mut().find(|(id, _)| *id == slot) {
+            if let Some(operation_index) = self.find_operation_index(slot) {
+                let selected = &mut self.operations[operation_index].1;
                 if selected.format != operation.format || selected.operation != operation.operation
                 {
                     return Err(fail(
@@ -81,6 +82,12 @@ impl AdmittedTerminalIntrinsics {
                 }
                 *selected = operation;
             } else {
+                if self.operations_sorted
+                    && let Some(&(last_slot, _)) = self.operations.last()
+                    && slot < last_slot
+                {
+                    self.operations_sorted = false;
+                }
                 self.operations.push((slot, operation));
             }
         }
