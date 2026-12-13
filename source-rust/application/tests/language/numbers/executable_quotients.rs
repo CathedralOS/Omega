@@ -121,6 +121,65 @@ fn an_operation_that_returns_a_class_runs_natively_and_in_psi() {
     program::assert_silent_return(&fixture("run", "class_result"));
 }
 
+fn opaque_member_refused(case: &str, original: &str, replacement: &str, field: &str) {
+    let source = fixture("run", case);
+    assert_eq!(source.matches(original).count(), 1);
+    let (output, report) = invoke(&source.replace(original, replacement), &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains(&format!("cannot access field `{field}` of opaque quotient"))
+            && report.contains("`Quotient::lift` or `Quotient::define`"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_quotient_exposes_no_carrier_fields_on_parameters_or_call_results() {
+    opaque_member_refused(
+        "class_result",
+        "Quotient::define::<representative_value, value_respects>(value)",
+        "value.value",
+        "value",
+    );
+    opaque_member_refused(
+        "class_result",
+        "observe(admitted(first))",
+        "admitted(first).value",
+        "value",
+    );
+}
+
+#[test]
+fn a_generic_quotient_hides_even_the_key_used_by_its_relation() {
+    opaque_member_refused(
+        "generic_stored",
+        "Quotient::lift::<key, respects_key>(value)",
+        "value.payload as i32",
+        "payload",
+    );
+    opaque_member_refused(
+        "generic_stored",
+        "machine inspect(value: ByKey<u8>) -> i32 {",
+        "machine inspect(value: ByKey<u8>) -> i32 requires value.key.value == 9 {",
+        "key",
+    );
+}
+
+#[test]
+fn the_ordinary_carrier_still_selects_its_declared_fields() {
+    let source = fixture("run", "generic_stored");
+    let observe = "inspect(classify(a))";
+    assert_eq!(source.matches(observe).count(), 1);
+    let (output, report) = invoke(&source.replace(observe, "a.key.value"), &["--check"]);
+    assert!(output.status.success(), "{report}");
+    let (output, report) = invoke(&source.replace(observe, "a.key.missing"), &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("data `Key` has no field `missing`"),
+        "{report}"
+    );
+}
+
 #[test]
 fn a_class_result_theorem_must_relate_both_representatives() {
     class_result_refused(
