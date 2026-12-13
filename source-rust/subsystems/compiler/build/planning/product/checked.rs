@@ -202,10 +202,10 @@ impl ProductStage<'_> {
             .filter(|&target| needs_target_check(target))
             .map(|target| target.target_name())
             .collect::<Vec<_>>();
-        let mut source = self.source();
-        source.product.realization_targets = &realization_targets;
+        self.product.release_frontend_caches();
         if checked.is_empty() {
-            self.product.release_frontend_caches();
+            let mut source = self.source();
+            source.product.realization_targets = &realization_targets;
             let source_advisories = compiler::check_with_retained_typing_and_declaration_usage(
                 source,
                 retained_typing,

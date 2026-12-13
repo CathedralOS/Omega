@@ -937,6 +937,7 @@ fn open_products_with(
         let resolved =
             open_timings.record_result(OPEN_RESOLVE_JOIN, || host.join(acquired, returned))?;
         host.ensure_live_before_lock(&resolved.root, profiles, preparation.has_accepted_lock())?;
+        host.preparation.frontends.clear();
         let settled = host.settled;
         let project = open_timings.record_result(OPEN_RESOLVE_LOCKFILE, || {
             preparation.complete_source_resolution(resolved.sources)

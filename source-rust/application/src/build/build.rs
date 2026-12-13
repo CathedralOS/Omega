@@ -543,10 +543,10 @@ struct CompilationTargets<'a> {
     batch: bool,
 }
 
-fn execute_targets(
+fn execute_targets<Observer: BuildObserver>(
     request: &ProjectBuildRequest,
     options: &ExecutionOptions,
-    observer: &mut impl BuildObserver,
+    observer: &mut Observer,
     file_imports: &mut FileImportAdvisories,
     declaration_usage: &mut DeclarationUsageAdvisories,
 ) -> Result<Vec<CompilerRequestOutcome>, Vec<Diagnostic>> {
@@ -628,8 +628,43 @@ fn execute_targets(
         ..Default::default()
     };
 
-    let subjects: Vec<(PathBuf, Option<OpenedProduct>)> = if active.is_empty() {
-        vec![(root, None)]
+    let targets_view = CompilationTargets {
+        profiles: &profiles,
+        leases: &leases,
+        batch,
+    };
+    let mut failures = Vec::new();
+    let mut run_subject = |subject_root: PathBuf,
+                           plans: Option<OpenedProduct>,
+                           observer: &mut Observer|
+     -> Result<(), Vec<Diagnostic>> {
+        package_manager::project::clear_in_process_bundled_records();
+        observer.on_subject_start(&subject_root);
+        let subject_request = ProjectBuildRequest {
+            root_path: subject_root,
+            ..request.clone()
+        };
+        if let Some(Ok(plans)) = &plans {
+            for profile in &active {
+                if let Ok(planned) = plans.select(*profile) {
+                    planned.collect_file_imports(file_imports);
+                    planned.collect_declaration_usage(declaration_usage);
+                }
+            }
+        }
+        failures.extend(compile_subject(
+            &subject_request,
+            options,
+            plans,
+            &targets_view,
+            observer,
+            declaration_usage,
+        )?);
+        Ok(())
+    };
+
+    if active.is_empty() {
+        run_subject(root, None, observer)?;
     } else if check_only {
         use std::io::Write as _;
         let log_to_stderr = options.log_check_subjects_to_stderr;
@@ -652,10 +687,12 @@ fn execute_targets(
             )
         });
         match opened {
-            Ok(subjects) => subjects
-                .map(|subject| (subject.entry, Some(subject.products)))
-                .collect(),
-            Err(diagnostics) => vec![(root, Some(Err(diagnostics)))],
+            Ok(subjects) => {
+                for subject in subjects {
+                    run_subject(subject.entry, Some(subject.products), observer)?;
+                }
+            }
+            Err(diagnostics) => run_subject(root, Some(Err(diagnostics)), observer)?,
         }
     } else {
         let products = observer.record_timeline("open_products", || {
@@ -672,38 +709,7 @@ fn execute_targets(
                 root_inputs,
             )
         });
-        vec![(root, Some(products))]
-    };
-    package_manager::project::clear_in_process_bundled_records();
-
-    let targets_view = CompilationTargets {
-        profiles: &profiles,
-        leases: &leases,
-        batch,
-    };
-    let mut failures = Vec::new();
-    for (subject_root, plans) in subjects {
-        observer.on_subject_start(&subject_root);
-        let subject_request = ProjectBuildRequest {
-            root_path: subject_root,
-            ..request.clone()
-        };
-        if let Some(Ok(plans)) = &plans {
-            for profile in &active {
-                if let Ok(planned) = plans.select(*profile) {
-                    planned.collect_file_imports(file_imports);
-                    planned.collect_declaration_usage(declaration_usage);
-                }
-            }
-        }
-        failures.extend(compile_subject(
-            &subject_request,
-            options,
-            plans,
-            &targets_view,
-            observer,
-            declaration_usage,
-        )?);
+        run_subject(root, Some(products), observer)?;
     }
     observer.record_timeline("teardown", || {
         drop(leases);

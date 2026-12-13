@@ -98,6 +98,16 @@ impl SourceHost<'_, '_> {
                     execution.restricted_grants = Some(Box::new(grants));
                 }
             }
+            let mut preparation = self.preparation.clone();
+            if matches!(
+                dependency,
+                Some((
+                    package_compilation::build_declarations::DependencyPurpose::Product,
+                    _
+                ))
+            ) {
+                preparation.frontends = Default::default();
+            }
             let stage = project_build::prepare(
                 PlanningRequest {
                     root: &path,
@@ -105,7 +115,7 @@ impl SourceHost<'_, '_> {
                     execution,
                     artifact_only: false,
                 },
-                self.preparation.clone(),
+                preparation,
                 planning_timings(self.timings),
             )?;
             let mut requests = Default::default();
