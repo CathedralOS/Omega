@@ -149,8 +149,28 @@ machine test_block_entry_claims_and_cleanup_exit_frontier()
     let fz: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 0u64, path_len: 0u64 };
     let ft_ret: |bc|::FrontierTable = |bc|::FrontierTable { len: 1u64, entries: [f_ret, fz, fz, fz, fz, fz, fz, fz] };
 
-    assert_true(|bc|::check_block_entry_claims(arrived, specs_ok, 20u64));
-    assert_true(!|bc|::check_block_entry_claims(arrived, specs_missing, 20u64));
+    assert_true(|bc|::check_block_entry_claims(@arrived, @specs_ok, 20u64));
+    assert_true(!|bc|::check_block_entry_claims(@arrived, @specs_missing, 20u64));
+    let none: |bc|::EntryClaimList = |bc|::EntryClaimList { len: 0u64, specs: [s0, sz, sz, sz, sz, sz, sz, sz] };
+    let inactive: |bc|::EntryClaimList = |bc|::EntryClaimList { len: 1u64, specs: [s1_inactive, s0, sz, sz, sz, sz, sz, sz] };
+    let last: |bc|::EntryClaimList = |bc|::EntryClaimList { len: 8u64, specs: [sz, sz, sz, sz, sz, sz, sz, s0] };
+    let duplicate: |bc|::ClaimTable = |bc|::ClaimTable { len: 2u64, entries: [c0, c0, cz, cz, cz, cz, cz, cz] };
+    assert_true(|bc|::check_block_entry_claims(@arrived, @none, 20u64));
+    assert_true(!|bc|::check_block_entry_claims(@arrived, @inactive, 20u64));
+    assert_true(|bc|::check_block_entry_claims(@arrived, @inactive, 30u64));
+    assert_true(|bc|::check_block_entry_claims(@arrived, @last, 20u64));
+    assert_true(!|bc|::check_block_entry_claims(@duplicate, @last, 20u64));
+
+    let other: |bc|::ClaimEntry = |bc|::ClaimEntry {
+        claim_id: 2u64,
+        place: 20u64,
+        path_tag: 8u64,
+        multiplicity: |am|::MULT_LINEAR,
+        kept: true
+    };
+    let reversed: |bc|::ClaimTable = |bc|::ClaimTable { len: 2u64, entries: [other, c0, cz, cz, cz, cz, cz, cz] };
+    assert_true(|bc|::check_block_entry_claims(@reversed, @specs_missing, 20u64));
+
     assert_true(|bc|::check_cleanup_exit_settled(|bc|::EXIT_RETURN_STRUCTURAL, 20u64, @ft_ret, @arrived));
     assert_true(!|bc|::check_cleanup_exit_settled(|bc|::EXIT_RETURN, 0u64, @ft_ret, @arrived));
     assert_true(|bc|::check_cleanup_exit_settled(|bc|::EXIT_SUCCESSOR, 0u64, @ft_ret, @arrived));

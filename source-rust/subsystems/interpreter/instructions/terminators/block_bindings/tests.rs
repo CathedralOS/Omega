@@ -5,6 +5,79 @@ use crate::storage::byte_sequences::{
 };
 
 #[test]
+fn entry_claims_follow_active_paths_and_preserve_unbound_identities() {
+    use terminal_psi::{EntryClaim, StructuralPathSegment::FixedIndex};
+
+    let parameter = |raw| StructuralParameterDeclaration {
+        place: PlaceId::new(raw).unwrap(),
+        position: 0,
+        structural_type: StructuralTypeId::new(1).unwrap(),
+        multiplicity: StructuralMultiplicity::Affine,
+        access: StructuralAccess::Owned,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    };
+    let parameters = [parameter(1), parameter(2), parameter(3)];
+    let id = |raw| ClaimId::new(raw).unwrap();
+    let binding = |raw, index| EntryClaim {
+        claim: id(raw),
+        input: parameters[0].place,
+        path: vec![FixedIndex(index)],
+    };
+    let first = binding(4, 1);
+    let second = binding(5, 2);
+    let arrived = |owner, index| {
+        LiveClaim::at(
+            PlaceId::new(owner).unwrap(),
+            vec![FixedIndex(index)],
+            StructuralMultiplicity::Affine,
+        )
+    };
+    let claims = crate::SortedIdMap::from([
+        (id(1), arrived(1, 2)),
+        (id(2), arrived(2, 1)),
+        (id(3), arrived(1, 1)),
+    ]);
+    let mut inactive = binding(6, 3);
+    inactive.input = parameters[2].place;
+    let bound = bind_block_entry_claims(
+        claims,
+        &parameters,
+        &[first.clone(), inactive, second.clone()],
+        |row| Ok(row.claim != id(6)),
+    )
+    .unwrap();
+    assert_eq!(bound[&id(4)], arrived(1, 1));
+    assert_eq!(bound[&id(5)], arrived(1, 2));
+    assert_eq!(bound[&id(2)], arrived(2, 1));
+    assert_eq!(
+        bind_block_entry_claims(bound.clone(), &parameters, &[], |_| unreachable!()).unwrap(),
+        bound
+    );
+
+    let reject = |claim, bindings: &[EntryClaim], active| {
+        let claims = crate::SortedIdMap::from([(id(1), claim)]);
+        assert_eq!(
+            bind_block_entry_claims(claims, &parameters, bindings, |_| Ok(active)),
+            Err(TerminalInterpretError::ClaimTransferMismatch)
+        );
+    };
+    reject(arrived(1, 1), std::slice::from_ref(&first), false);
+    reject(arrived(1, 1), &[first.clone(), second.clone()], true);
+    reject(arrived(4, 1), &[], true);
+    let mut wrong = arrived(1, 1);
+    wrong.multiplicity = Some(StructuralMultiplicity::Affine);
+    reject(wrong, std::slice::from_ref(&first), true);
+
+    let duplicates = crate::SortedIdMap::from([(id(1), arrived(1, 1)), (id(2), arrived(1, 1))]);
+    assert_eq!(
+        bind_block_entry_claims(duplicates, &parameters, &[first, second], |_| Ok(true)),
+        Err(TerminalInterpretError::ClaimTransferMismatch)
+    );
+}
+
+#[test]
 fn block_commit_retires_only_owned_sources_before_rebinding() {
     use terminal_psi::StructuralPathSegment::FixedIndex;
 

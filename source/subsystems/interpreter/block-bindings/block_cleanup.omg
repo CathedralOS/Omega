@@ -115,127 +115,79 @@ public machine frontier_has_projected_place(
     start < entries.length && scan_projected_from(entries, place, start)
 }
 
-machine pick_bool(
-    cond: bool,
-    a: bool,
-    b: bool
-) -> bool {
-    transition (cond) {
-        true -> a,
-        false -> b
+// Each set bit names an active declaration that still needs one arrival.
+machine active_claim_mask(
+    specs: @[EntryClaimSpec],
+    index: u64,
+    mask: u64
+) -> u64
+    requires index <= specs.length && specs.length <= 8u64
+    terminates by specs.length - index
+{
+    transition {
+        index == specs.length -> mask,
+        specs[index].active -> active_claim_mask(specs, index + 1u64, mask | (1u64 << index)),
+        _ -> active_claim_mask(specs, index + 1u64, mask)
     }
-}
-
-machine set_bool_8(
-    arr: [bool; 8],
-    slot: u64,
-    val: bool
-) -> [bool; 8] {
-    [
-        pick_bool(slot == 0u64, val, arr[0u64]),
-        pick_bool(slot == 1u64, val, arr[1u64]),
-        pick_bool(slot == 2u64, val, arr[2u64]),
-        pick_bool(slot == 3u64, val, arr[3u64]),
-        pick_bool(slot == 4u64, val, arr[4u64]),
-        pick_bool(slot == 5u64, val, arr[5u64]),
-        pick_bool(slot == 6u64, val, arr[6u64]),
-        pick_bool(slot == 7u64, val, arr[7u64])
-    ]
 }
 
 machine find_matching_spec(
-    specs: EntryClaimList,
-    used: [bool; 8],
+    specs: @[EntryClaimSpec],
+    remaining: u64,
     path_tag: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires specs.len <= 8u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires index <= specs.length && specs.length <= 8u64
+    terminates by specs.length - index
 {
-    transition (idx >= specs.len || idx >= 8u64) {
-        true -> 8u64,
-        false -> {
-            let sp: EntryClaimSpec = specs.specs[idx];
-            transition (sp.active && !used[idx] && sp.path_tag == path_tag) {
-                true -> idx,
-                false -> find_matching_spec(specs, used, path_tag, idx + 1u64)
-            }
-        }
-    }
-}
-
-machine any_unconsumed_active(
-    specs: EntryClaimList,
-    used: [bool; 8],
-    idx: u64
-) -> bool
-    requires specs.len <= 8u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
-{
-    transition (idx >= specs.len || idx >= 8u64) {
-        true -> false,
-        false -> {
-            transition (specs.specs[idx].active && !used[idx]) {
-                true -> true,
-                false -> any_unconsumed_active(specs, used, idx + 1u64)
-            }
-        }
+    transition {
+        index == specs.length -> specs.length,
+        (remaining & (1u64 << index)) != 0u64 && specs[index].path_tag == path_tag -> index,
+        _ -> find_matching_spec(specs, remaining, path_tag, index + 1u64)
     }
 }
 
 machine match_entry_claims_step(
-    arrived: ClaimTable,
-    specs: EntryClaimList,
-    used: [bool; 8],
+    arrived: @[ClaimEntry],
+    specs: @[EntryClaimSpec],
+    remaining: u64,
     param_place: u64,
-    idx: u64
+    index: u64
 ) -> bool
-    requires arrived.len <= 8u64
-    requires specs.len <= 8u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires index <= arrived.length && specs.length <= 8u64
+    terminates by arrived.length - index
 {
-    transition (idx >= arrived.len || idx >= 8u64) {
-        true -> {
-            !any_unconsumed_active(specs, used, 0u64)
-        },
-        false -> {
-            let claim: ClaimEntry = arrived.entries[idx];
-            transition (claim.place != param_place) {
-                true -> match_entry_claims_step(arrived, specs, used, param_place, idx + 1u64),
-                false -> {
-                    let found: u64 = find_matching_spec(specs, used, claim.path_tag, 0u64);
-                    transition (found >= 8u64) {
-                        true -> false,
-                        false -> {
-                            transition (specs.specs[found].expected_multiplicity != claim.multiplicity) {
-                                true -> false,
-                                false -> match_entry_claims_step(arrived, specs, set_bool_8(used, found, true), param_place, idx + 1u64)
-                            }
-                        }
-                    }
-                }
+    transition {
+        index == arrived.length -> remaining == 0u64,
+        arrived[index].place != param_place -> match_entry_claims_step(arrived, specs, remaining, param_place, index + 1u64),
+        remaining == 0u64 -> false,
+        _ -> {
+            let slot: u64 = find_matching_spec(specs, remaining, arrived[index].path_tag, 0u64);
+            transition {
+                slot >= specs.length -> false,
+                specs[slot].expected_multiplicity != arrived[index].multiplicity -> false,
+                _ -> match_entry_claims_step(arrived, specs, remaining ^ (1u64 << slot), param_place, index + 1u64)
             }
         }
     }
 }
 
-// Mirrors `prepare_block_bindings` block_entry_claims matching for one parameter.
+// No declarations preserve incoming identities. Inactive declarations still
+// constrain the parameter and cannot accept an arriving claim.
 public machine check_block_entry_claims(
-    arrived: ClaimTable,
-    specs: EntryClaimList,
+    arrived: @ClaimTable,
+    specs: @EntryClaimList,
     param_place: u64
 ) -> bool
     requires arrived.len <= 8u64
     requires specs.len <= 8u64
 {
-    transition (specs.len == 0u64) {
+    match specs.len == 0u64 {
         true -> true,
         false -> {
-            let empty_used: [bool; 8] = [false, false, false, false, false, false, false, false];
-            match_entry_claims_step(arrived, specs, empty_used, param_place, 0u64)
+            let bindings: @[EntryClaimSpec] = @specs.specs[..specs.len];
+            let remaining: u64 = active_claim_mask(bindings, 0u64, 0u64);
+            match_entry_claims_step(@arrived.entries[..arrived.len], bindings, remaining, param_place, 0u64)
         }
     }
 }

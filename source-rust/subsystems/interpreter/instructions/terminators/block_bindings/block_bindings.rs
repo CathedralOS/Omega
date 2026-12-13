@@ -83,6 +83,73 @@ fn retire_source_ownership(
     });
 }
 
+// Structural binding has already verified that parameter places are unique.
+// Consume arrivals once, keeping claim identity order within each parameter.
+fn bind_block_entry_claims(
+    claims: crate::SortedIdMap<ClaimId, LiveClaim>,
+    parameters: &[StructuralParameterDeclaration],
+    catalogue: &[terminal_psi::EntryClaim],
+    mut is_active: impl FnMut(&terminal_psi::EntryClaim) -> Result<bool, TerminalInterpretError>,
+) -> Result<crate::SortedIdMap<ClaimId, LiveClaim>, TerminalInterpretError> {
+    if catalogue.is_empty() {
+        if claims.values().any(|claim| {
+            !parameters
+                .iter()
+                .any(|parameter| claim.place == Some(parameter.place))
+        }) {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
+        return Ok(claims);
+    }
+
+    let arrival_count = claims.len();
+    let mut arrivals = claims.into_iter().collect::<Vec<_>>();
+    let mut bound = crate::SortedIdMap::new();
+    let mut active = Vec::new();
+    for parameter in parameters {
+        // An absent catalogue preserves identities. An inactive catalogue
+        // instead requires that no claims arrived for this parameter.
+        let mut has_bindings = false;
+        for binding in catalogue
+            .iter()
+            .filter(|binding| binding.input == parameter.place)
+        {
+            has_bindings = true;
+            if is_active(binding)? {
+                active.push(binding);
+            }
+        }
+        for (identity, claim) in
+            arrivals.extract_if(.., |(_, claim)| claim.place == Some(parameter.place))
+        {
+            let destination = if has_bindings {
+                let matching = active
+                    .iter()
+                    .position(|binding| binding.path == claim.path)
+                    .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
+                let binding = active.swap_remove(matching);
+                let expected = LiveClaim::path_multiplicity(&binding.path, parameter.multiplicity);
+                if claim.multiplicity != Some(expected) {
+                    return Err(TerminalInterpretError::ClaimTransferMismatch);
+                }
+                binding.claim
+            } else {
+                identity
+            };
+            if bound.insert(destination, claim).is_some() {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            }
+        }
+        if !active.is_empty() {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
+    }
+    if bound.len() != arrival_count {
+        return Err(TerminalInterpretError::ClaimTransferMismatch);
+    }
+    Ok(bound)
+}
+
 pub(super) enum CleanupExit<'a> {
     Successor,
     Return,
@@ -1094,63 +1161,20 @@ impl TerminalExecution<'_> {
         }
         error.in_argument_preparation("bind captured state arrivals")
     })?;
-        let claims = if claims.is_empty() && machine.block_entry_claims.is_empty() {
-            claims
-        } else {
-            let mut bound_claims = crate::SortedIdMap::new();
-            for parameter in descriptor_parameters {
-                let catalogue = machine
-                    .block_entry_claims
-                    .iter()
-                    .filter(|binding| binding.input == parameter.place)
-                    .collect::<Vec<_>>();
-                let mut active = Vec::new();
-                if !catalogue.is_empty() {
-                    let cases = get_cases();
-                    for binding in &catalogue {
-                        if crate::boundary::structural_inputs::case_membership::case_projection_is_active(
-                            &types,
-                            &structural,
-                            cases,
-                            parameter.place,
-                            &binding.path,
-                        )? {
-                            active.push(*binding);
-                        }
-                    }
-                }
-                for (identity, claim) in claims
-                    .iter()
-                    .filter(|(_, claim)| claim.place == Some(parameter.place))
-                {
-                    let destination = if catalogue.is_empty() {
-                        *identity
-                    } else {
-                        let matching = active
-                            .iter()
-                            .position(|binding| binding.path == claim.path)
-                            .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
-                        let binding = active.swap_remove(matching);
-                        let expected_multiplicity =
-                            LiveClaim::path_multiplicity(&binding.path, parameter.multiplicity);
-                        if claim.multiplicity != Some(expected_multiplicity) {
-                            return Err(TerminalInterpretError::ClaimTransferMismatch);
-                        }
-                        binding.claim
-                    };
-                    if bound_claims.insert(destination, claim.clone()).is_some() {
-                        return Err(TerminalInterpretError::ClaimTransferMismatch);
-                    }
-                }
-                if !active.is_empty() {
-                    return Err(TerminalInterpretError::ClaimTransferMismatch);
-                }
-            }
-            if bound_claims.len() != claims.len() {
-                return Err(TerminalInterpretError::ClaimTransferMismatch);
-            }
-            bound_claims
-        };
+        let claims = bind_block_entry_claims(
+            claims,
+            descriptor_parameters,
+            &machine.block_entry_claims,
+            |binding| {
+                crate::boundary::structural_inputs::case_membership::case_projection_is_active(
+                    &types,
+                    &structural,
+                    get_cases(),
+                    binding.input,
+                    &binding.path,
+                )
+            },
+        )?;
         let mut affine_destinations =
             bind_affine_frontier(descriptor_parameters, &structural, &types)?;
         if !claims.is_empty() && !affine_destinations.is_empty() {
