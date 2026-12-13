@@ -366,3 +366,90 @@ public machine test_interprocedural_codec_fixpoint_and_external_guards()
     );
     require_true(fn3_ext.state == |ess|::LATTICE_TOP);
 }
+
+public machine test_forward_call_graph_const_worklist()
+    satisfies EncodedScalarSpecializationTests::run
+    crashes? Trap
+{
+    // Call graph over 8 functions:
+    //   fn 0 (external) --const 4--> fn 1 --forward--> fn 2 --forward--> fn 3 (leaf)
+    //   fn 0 (external) --const 4--> fn 4, fn 1 --const 8--> fn 4 (conflict => Top)
+    //   fn 0 (external) --const 4--> fn 5 (external => never overwritten)
+    //   fn 6 (external) --const 2--> fn 7 (disconnected leaf)
+    let externally_callable: [bool; 8] = [true, false, false, false, false, true, true, false];
+    let edges: [|ess|::DirectCallParamEdge; 7] = [
+        |ess|::DirectCallParamEdge {
+            caller_function: 2u32,
+            callee_function: 3u32,
+            uses_caller_param: true,
+            literal_lattice: |ess|::const_bottom()
+        },
+        |ess|::DirectCallParamEdge {
+            caller_function: 1u32,
+            callee_function: 2u32,
+            uses_caller_param: true,
+            literal_lattice: |ess|::const_bottom()
+        },
+        |ess|::DirectCallParamEdge {
+            caller_function: 0u32,
+            callee_function: 1u32,
+            uses_caller_param: false,
+            literal_lattice: |ess|::const_known(4u64)
+        },
+        |ess|::DirectCallParamEdge {
+            caller_function: 0u32,
+            callee_function: 4u32,
+            uses_caller_param: false,
+            literal_lattice: |ess|::const_known(4u64)
+        },
+        |ess|::DirectCallParamEdge {
+            caller_function: 1u32,
+            callee_function: 4u32,
+            uses_caller_param: false,
+            literal_lattice: |ess|::const_known(8u64)
+        },
+        |ess|::DirectCallParamEdge {
+            caller_function: 0u32,
+            callee_function: 5u32,
+            uses_caller_param: false,
+            literal_lattice: |ess|::const_known(4u64)
+        },
+        |ess|::DirectCallParamEdge {
+            caller_function: 6u32,
+            callee_function: 7u32,
+            uses_caller_param: false,
+            literal_lattice: |ess|::const_known(2u64)
+        }
+    ];
+    let bottom: |ess|::ConstLattice = |ess|::const_bottom();
+    mutable lattices: [|ess|::ConstLattice; 8] = [bottom, bottom, bottom, bottom, bottom, bottom, bottom, bottom];
+    mutable caller_offsets: [u64; 9] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable caller_edge_indices: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable worklist: [u64; 9] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable in_worklist: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable pop_counts: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable has_internal_call: [bool; 8] = [false, false, false, false, false, false, false, false];
+
+    let total_pops: u32 = |ess|::propagate_direct_call_const_worklist(
+        8u64,
+        @edges[..],
+        @externally_callable[..],
+        @mutable lattices[..],
+        @mutable caller_offsets[..],
+        @mutable caller_edge_indices[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..],
+        @mutable pop_counts[..],
+        @mutable has_internal_call[..]
+    );
+    require_true(lattices[1u64].state == |ess|::LATTICE_KNOWN && lattices[1u64].value == 4u64);
+    require_true(lattices[2u64].state == |ess|::LATTICE_KNOWN && lattices[2u64].value == 4u64);
+    require_true(lattices[3u64].state == |ess|::LATTICE_KNOWN && lattices[3u64].value == 4u64);
+    require_true(lattices[4u64].state == |ess|::LATTICE_TOP);
+    require_true(lattices[5u64].state == |ess|::LATTICE_BOTTOM);
+    require_true(lattices[7u64].state == |ess|::LATTICE_KNOWN && lattices[7u64].value == 2u64);
+    // Leaf functions (3, 4, 5, 7) are never popped; fn 0 & fn 6 pop once each.
+    require_true(pop_counts[0u64] == 1u32 && pop_counts[6u64] == 1u32);
+    require_true(pop_counts[3u64] == 0u32 && pop_counts[4u64] == 0u32 && pop_counts[5u64] == 0u32 && pop_counts[7u64] == 0u32);
+    require_true(total_pops >= 4u32 && total_pops <= 8u32);
+}

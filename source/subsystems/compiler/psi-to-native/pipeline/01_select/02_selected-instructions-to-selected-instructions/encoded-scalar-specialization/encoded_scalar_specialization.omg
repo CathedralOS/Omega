@@ -1286,3 +1286,489 @@ public machine propagate_view_mutated_at_8_sorted_worklist(
         }
     }
 }
+
+public data DirectCallParamEdge [copy] {
+    caller_function: u32;
+    callee_function: u32;
+    uses_caller_param: bool;
+    literal_lattice: ConstLattice;
+}
+
+// Mirrors `encoded_scalar_specialization.rs` forward call-graph worklist:
+// builds a caller-to-edge CSR and propagates constant lattices only along
+// changed callers (capped at `MAX_INTERPROCEDURAL_ROUNDS` pops per function).
+public machine propagate_direct_call_const_worklist(
+    function_count: u64,
+    edges: @[DirectCallParamEdge],
+    externally_callable: @[bool],
+    callee_lattices: @mutable [ConstLattice],
+    caller_offsets: @mutable [u64],
+    caller_edge_indices: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool],
+    pop_counts: @mutable [u32],
+    has_internal_call: @mutable [bool]
+) -> u32
+    requires function_count <= 256u64
+    requires externally_callable.length >= function_count
+    requires callee_lattices.length >= function_count
+    requires caller_offsets.length >= function_count + 1u64
+    requires caller_edge_indices.length >= edges.length
+    requires worklist.length >= function_count + 1u64
+    requires in_worklist.length >= function_count
+    requires pop_counts.length >= function_count
+    requires has_internal_call.length >= function_count
+{
+    zero_u64_slice(caller_offsets, function_count + 1u64, 0u64);
+    zero_bool_slice(in_worklist, function_count, 0u64);
+    zero_u32_slice(pop_counts, function_count, 0u64);
+    zero_bool_slice(has_internal_call, function_count, 0u64);
+    count_caller_edges(edges, function_count, externally_callable, caller_offsets, has_internal_call, 0u64);
+    prefix_sum_offsets(caller_offsets, function_count, 0u64, 0u64);
+    fill_caller_csr(edges, function_count, externally_callable, caller_offsets, caller_edge_indices, 0u64);
+    restore_caller_offsets(caller_offsets, function_count);
+    let initial_tail: u64 = seed_callers(function_count, has_internal_call, worklist, in_worklist, 0u64, 0u64);
+    let step_budget: u64 = function_count * (MAX_INTERPROCEDURAL_ROUNDS as u64) + 1u64;
+    drain_call_worklist(
+        function_count,
+        edges,
+        externally_callable,
+        callee_lattices,
+        caller_offsets,
+        caller_edge_indices,
+        worklist,
+        in_worklist,
+        pop_counts,
+        has_internal_call,
+        0u64,
+        initial_tail,
+        0u32,
+        step_budget
+    )
+
+    machine zero_u64_slice(
+        items: @mutable [u64],
+        limit_count: u64,
+        item_index: u64
+    )
+        requires limit_count <= items.length && item_index <= limit_count
+        terminates by limit_count - item_index
+    {
+        transition item_index < limit_count {
+            false -> {},
+            true -> {
+                items[item_index] = 0u64;
+                zero_u64_slice(items, limit_count, item_index + 1u64)
+            }
+        }
+    }
+
+    machine zero_bool_slice(
+        items: @mutable [bool],
+        limit_count: u64,
+        item_index: u64
+    )
+        requires limit_count <= items.length && item_index <= limit_count
+        terminates by limit_count - item_index
+    {
+        transition item_index < limit_count {
+            false -> {},
+            true -> {
+                items[item_index] = false;
+                zero_bool_slice(items, limit_count, item_index + 1u64)
+            }
+        }
+    }
+
+    machine zero_u32_slice(
+        items: @mutable [u32],
+        limit_count: u64,
+        item_index: u64
+    )
+        requires limit_count <= items.length && item_index <= limit_count
+        terminates by limit_count - item_index
+    {
+        transition item_index < limit_count {
+            false -> {},
+            true -> {
+                items[item_index] = 0u32;
+                zero_u32_slice(items, limit_count, item_index + 1u64)
+            }
+        }
+    }
+
+    machine count_caller_edges(
+        call_edges: @[DirectCallParamEdge],
+        fn_count: u64,
+        ext_flags: @[bool],
+        offsets: @mutable [u64],
+        internal_flags: @mutable [bool],
+        edge_index: u64
+    )
+        requires fn_count <= 256u64 && ext_flags.length >= fn_count
+        requires offsets.length >= fn_count + 1u64 && internal_flags.length >= fn_count
+        requires edge_index <= call_edges.length
+        terminates by call_edges.length - edge_index
+    {
+        transition edge_index < call_edges.length {
+            false -> {},
+            true -> {
+                let edge: DirectCallParamEdge = call_edges[edge_index];
+                let caller_idx: u64 = edge.caller_function as u64;
+                let callee_idx: u64 = edge.callee_function as u64;
+                match caller_idx < fn_count && callee_idx < fn_count {
+                    true -> {
+                        match !ext_flags[callee_idx] {
+                            true -> {
+                                internal_flags[caller_idx] = true;
+                                let count_slot: u64 = caller_idx + 1u64;
+                                offsets[count_slot] = offsets[count_slot] +% 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                count_caller_edges(call_edges, fn_count, ext_flags, offsets, internal_flags, edge_index + 1u64)
+            }
+        }
+    }
+
+    machine prefix_sum_offsets(
+        offsets: @mutable [u64],
+        fn_count: u64,
+        fn_index: u64,
+        running_sum: u64
+    )
+        requires fn_count <= 256u64 && offsets.length >= fn_count + 1u64 && fn_index <= fn_count
+        terminates by fn_count - fn_index
+    {
+        transition fn_index < fn_count {
+            false -> {
+                offsets[fn_count] = running_sum;
+            },
+            true -> {
+                let next_sum: u64 = running_sum +% offsets[fn_index + 1u64];
+                offsets[fn_index] = running_sum;
+                prefix_sum_offsets(offsets, fn_count, fn_index + 1u64, next_sum)
+            }
+        }
+    }
+
+    machine fill_caller_csr(
+        call_edges: @[DirectCallParamEdge],
+        fn_count: u64,
+        ext_flags: @[bool],
+        write_cursors: @mutable [u64],
+        csr_indices: @mutable [u64],
+        edge_index: u64
+    )
+        requires fn_count <= 256u64 && ext_flags.length >= fn_count
+        requires write_cursors.length >= fn_count + 1u64 && csr_indices.length >= call_edges.length
+        requires edge_index <= call_edges.length
+        terminates by call_edges.length - edge_index
+    {
+        transition edge_index < call_edges.length {
+            false -> {},
+            true -> {
+                let edge: DirectCallParamEdge = call_edges[edge_index];
+                let caller_idx: u64 = edge.caller_function as u64;
+                let callee_idx: u64 = edge.callee_function as u64;
+                match caller_idx < fn_count && callee_idx < fn_count {
+                    true -> {
+                        match !ext_flags[callee_idx] {
+                            true -> {
+                                let write_pos: u64 = write_cursors[caller_idx];
+                                match write_pos < csr_indices.length {
+                                    true -> {
+                                        csr_indices[write_pos] = edge_index;
+                                        write_cursors[caller_idx] = write_pos +% 1u64;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                fill_caller_csr(call_edges, fn_count, ext_flags, write_cursors, csr_indices, edge_index + 1u64)
+            }
+        }
+    }
+
+    machine restore_caller_offsets(
+        offsets: @mutable [u64],
+        fn_count: u64
+    )
+        requires fn_count <= 256u64 && offsets.length >= fn_count + 1u64
+    {
+        shift_back(offsets, fn_count)
+
+        machine shift_back(
+            rows: @mutable [u64],
+            cursor: u64
+        )
+            requires cursor < rows.length
+            terminates by cursor
+        {
+            transition cursor > 0u64 {
+                false -> {
+                    rows[0u64] = 0u64;
+                },
+                true -> {
+                    rows[cursor] = rows[cursor - 1u64];
+                    shift_back(rows, cursor - 1u64)
+                }
+            }
+        }
+    }
+
+    machine seed_callers(
+        fn_count: u64,
+        internal_flags: @[bool],
+        wl: @mutable [u64],
+        in_wl: @mutable [bool],
+        fn_index: u64,
+        tail_index: u64
+    ) -> u64
+        requires fn_count <= 256u64 && internal_flags.length >= fn_count
+        requires wl.length >= fn_count + 1u64 && in_wl.length >= fn_count
+        requires fn_index <= fn_count && tail_index <= fn_index
+        ensures result <= fn_count
+        terminates by fn_count - fn_index
+    {
+        transition fn_index < fn_count {
+            false -> tail_index,
+            true -> {
+                match internal_flags[fn_index] {
+                    true -> {
+                        wl[tail_index] = fn_index;
+                        in_wl[fn_index] = true;
+                        seed_callers(fn_count, internal_flags, wl, in_wl, fn_index + 1u64, tail_index + 1u64)
+                    },
+                    false -> seed_callers(fn_count, internal_flags, wl, in_wl, fn_index + 1u64, tail_index)
+                }
+            }
+        }
+    }
+
+    machine advance_ring_index(
+        ring_index: u64,
+        ring_capacity: u64
+    ) -> u64
+        requires ring_capacity > 0u64 && ring_index < ring_capacity
+        ensures result < ring_capacity
+    {
+        let next_index: u64 = ring_index +% 1u64;
+        match next_index < ring_capacity {
+            true -> next_index,
+            false -> 0u64
+        }
+    }
+
+    machine relax_caller_edges(
+        fn_count: u64,
+        caller_idx: u64,
+        call_edges: @[DirectCallParamEdge],
+        ext_flags: @[bool],
+        lattices: @mutable [ConstLattice],
+        csr_indices: @[u64],
+        edge_pos: u64,
+        edge_end: u64,
+        wl: @mutable [u64],
+        in_wl: @mutable [bool],
+        pops: @[u32],
+        internal_flags: @[bool],
+        ring_head: u64,
+        ring_tail: u64
+    ) -> u64
+        requires fn_count <= 256u64 && caller_idx < fn_count
+        requires ext_flags.length >= fn_count && lattices.length >= fn_count
+        requires wl.length >= fn_count + 1u64 && in_wl.length >= fn_count
+        requires pops.length >= fn_count && internal_flags.length >= fn_count
+        requires edge_end <= csr_indices.length && edge_pos <= edge_end
+        requires ring_head < wl.length && ring_tail < wl.length
+        ensures result < wl.length
+        terminates by edge_end - edge_pos
+    {
+        transition edge_pos < edge_end {
+            false -> ring_tail,
+            true -> {
+                let edge_index: u64 = csr_indices[edge_pos];
+                let next_tail: u64 = match edge_index < call_edges.length {
+                    false -> ring_tail,
+                    true -> {
+                        let edge: DirectCallParamEdge = call_edges[edge_index];
+                        let callee_idx: u64 = edge.callee_function as u64;
+                        match callee_idx < fn_count {
+                            false -> ring_tail,
+                            true -> {
+                                match ext_flags[callee_idx] {
+                                    true -> ring_tail,
+                                    false -> {
+                                        let transferred: ConstLattice = match edge.uses_caller_param {
+                                            true -> lattices[caller_idx],
+                                            false -> edge.literal_lattice
+                                        };
+                                        let previous: ConstLattice = lattices[callee_idx];
+                                        let joined: ConstLattice = join_const_lattice(previous, transferred);
+                                        match !const_lattice_equal(previous, joined) {
+                                            false -> ring_tail,
+                                            true -> {
+                                                lattices[callee_idx] = joined;
+                                                match internal_flags[callee_idx] && !in_wl[callee_idx] && pops[callee_idx] < MAX_INTERPROCEDURAL_ROUNDS {
+                                                    false -> ring_tail,
+                                                    true -> {
+                                                        let candidate_tail: u64 = advance_ring_index(ring_tail, wl.length);
+                                                        match candidate_tail != ring_head {
+                                                            true -> {
+                                                                wl[ring_tail] = callee_idx;
+                                                                in_wl[callee_idx] = true;
+                                                                candidate_tail
+                                                            },
+                                                            false -> ring_tail
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                relax_caller_edges(
+                    fn_count,
+                    caller_idx,
+                    call_edges,
+                    ext_flags,
+                    lattices,
+                    csr_indices,
+                    edge_pos + 1u64,
+                    edge_end,
+                    wl,
+                    in_wl,
+                    pops,
+                    internal_flags,
+                    ring_head,
+                    next_tail
+                )
+            }
+        }
+    }
+
+    machine drain_call_worklist(
+        fn_count: u64,
+        call_edges: @[DirectCallParamEdge],
+        ext_flags: @[bool],
+        lattices: @mutable [ConstLattice],
+        offsets: @[u64],
+        csr_indices: @[u64],
+        wl: @mutable [u64],
+        in_wl: @mutable [bool],
+        pops: @mutable [u32],
+        internal_flags: @[bool],
+        ring_head: u64,
+        ring_tail: u64,
+        total_pops: u32,
+        budget: u64
+    ) -> u32
+        requires fn_count <= 256u64 && ext_flags.length >= fn_count && lattices.length >= fn_count
+        requires offsets.length >= fn_count + 1u64 && wl.length >= fn_count + 1u64
+        requires in_wl.length >= fn_count && pops.length >= fn_count && internal_flags.length >= fn_count
+        requires ring_head < wl.length && ring_tail < wl.length
+        terminates by budget
+    {
+        transition ring_head == ring_tail || budget == 0u64 {
+            true -> total_pops,
+            false -> {
+                let caller_idx: u64 = wl[ring_head];
+                let next_head: u64 = advance_ring_index(ring_head, wl.length);
+                match caller_idx < fn_count {
+                    false ->
+                        drain_call_worklist(
+                            fn_count,
+                            call_edges,
+                            ext_flags,
+                            lattices,
+                            offsets,
+                            csr_indices,
+                            wl,
+                            in_wl,
+                            pops,
+                            internal_flags,
+                            next_head,
+                            ring_tail,
+                            total_pops,
+                            budget - 1u64
+                        ),
+                    true -> {
+                        in_wl[caller_idx] = false;
+                        match pops[caller_idx] >= MAX_INTERPROCEDURAL_ROUNDS {
+                            true ->
+                                drain_call_worklist(
+                                    fn_count,
+                                    call_edges,
+                                    ext_flags,
+                                    lattices,
+                                    offsets,
+                                    csr_indices,
+                                    wl,
+                                    in_wl,
+                                    pops,
+                                    internal_flags,
+                                    next_head,
+                                    ring_tail,
+                                    total_pops,
+                                    budget - 1u64
+                                ),
+                            false -> {
+                                pops[caller_idx] = pops[caller_idx] +% 1u32;
+                                let edge_start: u64 = offsets[caller_idx];
+                                let edge_end: u64 = offsets[caller_idx + 1u64];
+                                let next_tail: u64 = match edge_start <= edge_end && edge_end <= csr_indices.length {
+                                    true ->
+                                        relax_caller_edges(
+                                            fn_count,
+                                            caller_idx,
+                                            call_edges,
+                                            ext_flags,
+                                            lattices,
+                                            csr_indices,
+                                            edge_start,
+                                            edge_end,
+                                            wl,
+                                            in_wl,
+                                            pops,
+                                            internal_flags,
+                                            next_head,
+                                            ring_tail
+                                        ),
+                                    false -> ring_tail
+                                };
+                                drain_call_worklist(
+                                    fn_count,
+                                    call_edges,
+                                    ext_flags,
+                                    lattices,
+                                    offsets,
+                                    csr_indices,
+                                    wl,
+                                    in_wl,
+                                    pops,
+                                    internal_flags,
+                                    next_head,
+                                    next_tail,
+                                    total_pops +% 1u32,
+                                    budget - 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
