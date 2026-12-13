@@ -1160,6 +1160,41 @@ fn compute_in_call_cycle_scc(
     in_call_cycle
 }
 
+// Both arms of a conditional transfer need their arguments before the
+// branch. Reserve half of the vector bank per destination. Scalar floats
+// and packed values of all widths compete for the same physical units.
+struct VectorParameterBudget {
+    per_block: u8,
+    block_count: usize,
+    used: Vec<u8>,
+}
+
+impl VectorParameterBudget {
+    fn new(architecture: target::Architecture, block_count: usize) -> Self {
+        let per_block = match architecture {
+            target::Architecture::Aarch64 => 16,
+            target::Architecture::X86_64 => 8,
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 => 0,
+        };
+        Self {
+            per_block,
+            block_count,
+            used: Vec::new(),
+        }
+    }
+
+    fn reserve(&mut self, block: usize) -> bool {
+        if self.used.is_empty() {
+            self.used.resize(self.block_count, 0);
+        }
+        if self.used[block] >= self.per_block {
+            return false;
+        }
+        self.used[block] += 1;
+        true
+    }
+}
+
 struct CfgInfo {
     succ_offsets: Vec<usize>,
     succ_edges: Vec<(usize, usize)>,
@@ -1818,16 +1853,14 @@ fn promote_function(
         compute_chunk_liveness(function, &slot_sizes, &slot_analysis, packed_keys, &cfg)
     };
 
+    let mut parameter_budget =
+        VectorParameterBudget::new(environment.physical().model().architecture, n);
     let mut new_vregs = Vec::new();
     let mut block_vec_param_offsets: Vec<usize> = Vec::new();
     let mut block_vec_params: Vec<VecBlockParam> = Vec::new();
     if !chunks.is_empty() && packed_keys.copy_128_reg.is_some() {
-        let max_vec_params = match environment.physical().model().architecture {
-            target::Architecture::Aarch64 => 16usize,
-            target::Architecture::X86_64 => 8usize,
-            target::Architecture::Wasm32 | target::Architecture::Wasm64 => 0usize,
-        };
-        if max_vec_params > 0 {
+        block_vec_param_offsets.reserve(n + 1);
+        if parameter_budget.per_block > 0 {
             let mut max_existing_param_by_block: Vec<Option<usize>> = vec![None; n];
             for r in &function.virtual_registers {
                 if let VirtualRegisterOrigin::BlockParameter {
@@ -1843,7 +1876,6 @@ fn promote_function(
                 }
             }
 
-            block_vec_param_offsets.reserve(n + 1);
             block_vec_param_offsets.push(0);
             for b in 0..n {
                 if !cfg.reachable[b]
@@ -1905,16 +1937,15 @@ fn promote_function(
                 }
 
                 let written_on_entry = slot_analysis.structural_edge_written_slots.get(&b);
-                let block_param_start = block_vec_params.len();
                 let mut param_idx = base_len;
                 for (ci, &(slot, offset)) in chunks.iter().enumerate() {
-                    if block_vec_params.len() - block_param_start >= max_vec_params {
-                        break;
-                    }
                     if !chunk_live_in.contains(b, ci)
                         || written_on_entry.is_some_and(|set| set.contains(&slot))
                     {
                         continue;
+                    }
+                    if !parameter_budget.reserve(b) {
+                        break;
                     }
                     let param_vreg = VirtualRegisterId(next_vreg_id);
                     next_vreg_id = next_vreg_id.saturating_add(1);
@@ -2479,6 +2510,7 @@ fn promote_function(
         &mut next_inst_id,
         &mut next_vreg_id,
         &mut next_value_id,
+        &mut parameter_budget,
         &mut folded_ext_load_groups,
     );
 
@@ -2491,6 +2523,7 @@ fn promote_function(
         &mut next_inst_id,
         &mut next_vreg_id,
         &mut next_value_id,
+        &mut parameter_budget,
         &mut mem_delete,
     )?;
     let (vec256_non_escaping, vec256_edge_reads) = vec256_promotion::promote_wide_vectors::<4>(
@@ -2502,6 +2535,7 @@ fn promote_function(
         &mut next_inst_id,
         &mut next_vreg_id,
         &mut next_value_id,
+        &mut parameter_budget,
         &mut mem_delete,
     )?;
 

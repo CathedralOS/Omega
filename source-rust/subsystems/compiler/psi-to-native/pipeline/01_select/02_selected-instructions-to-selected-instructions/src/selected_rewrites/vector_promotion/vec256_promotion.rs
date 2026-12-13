@@ -1074,6 +1074,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
     next_inst_id: &mut u32,
     next_vreg_id: &mut u32,
     next_value_id: &mut u64,
+    parameter_budget: &mut VectorParameterBudget,
     mem_delete: &mut InstSet,
 ) -> Result<(Vec<LocalStorageSlotId>, Vec<(usize, LocalStorageSlotId)>), StructuralRewriteError> {
     let use_zmm = WORDS == 8;
@@ -1248,6 +1249,9 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                 }
                 if !chunk_live_in.is_live(b, ci) || analysis.is_edge_written_slot(b, slot) {
                     continue;
+                }
+                if !parameter_budget.reserve(b) {
+                    break;
                 }
                 let param_vreg = VirtualRegisterId(*next_vreg_id);
                 *next_vreg_id = next_vreg_id.saturating_add(1);
