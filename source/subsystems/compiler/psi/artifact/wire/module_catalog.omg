@@ -670,11 +670,11 @@ machine structural_catalog_error(
     tables: @ModuleCatalogTables,
     type_count: u64,
     referent_count: u64,
-    identity_count: u64
+    identity_count: u64,
+    scratch: @mutable [u64]
 ) -> u8 {
     // One index per structural type and referent slot in ModuleCatalogTables.
     mutable names: [u64; 512];
-    mutable scratch: [u64; 512];
     transition {
         type_count > tables.structural_types.length || type_count > names.length -> SECTION_STRUCTURAL_TYPES,
         referent_count > tables.structural_referents.length || referent_count > names.length - type_count -> SECTION_STRUCTURAL_REFERENTS,
@@ -683,10 +683,10 @@ machine structural_catalog_error(
             let section: u8 = collect_names(tables, @mutable names[..count], type_count, identity_count, 0);
             transition {
                 section != SECTION_NONE -> section,
-                |foundation|::require_unique_nonempty_identities(@names[..count], @mutable scratch[..]) == |foundation|::ERR_OK ->
+                |foundation|::require_unique_nonempty_identities(@names[..count], scratch) == |foundation|::ERR_OK ->
                     structural_reference_error(tables, type_count, referent_count),
                 // On failure only, locate whether the conflict precedes the referents.
-                referent_count == 0 || |foundation|::require_unique_nonempty_identities(@names[..type_count], @mutable scratch[..]) != |foundation|::ERR_OK ->
+                referent_count == 0 || |foundation|::require_unique_nonempty_identities(@names[..type_count], scratch) != |foundation|::ERR_OK ->
                     SECTION_STRUCTURAL_TYPES,
                 _ -> SECTION_STRUCTURAL_REFERENTS
             }
@@ -890,12 +890,15 @@ public machine decode_module_catalog(
                     tables.proof_scope_end = prelude_result.next;
                     let structural_offset: u64 = prelude_result.next;
                     // Stage 3: structural_types (line 194)
+                    // Reuse the type ID slots for the following type and referent name check.
+                    mutable structural_scratch: [u64; 512];
                     let structural_result: |structural|::CatalogResult = |structural|::decode_structural_catalog(
                         bytes,
                         structural_offset,
                         @mutable tables.structural_types[..],
                         @mutable tables.path_scratch[..],
-                        identity_scratch
+                        identity_scratch,
+                        @mutable structural_scratch[..]
                     );
                     match structural_result.status != |codec|::CODEC_OK {
                         true -> failed_module_catalog(structural_result.status, SECTION_STRUCTURAL_TYPES, structural_offset, first_table_offset),
@@ -909,7 +912,14 @@ public machine decode_module_catalog(
                                 @mutable tables.structural_referents[..]
                             );
                             let catalog_error: u8 = match referents_result.status == |codec|::CODEC_OK {
-                                true -> structural_catalog_error(tables, structural_result.type_count, referents_result.referent_count, identity_count),
+                                true ->
+                                    structural_catalog_error(
+                                        tables,
+                                        structural_result.type_count,
+                                        referents_result.referent_count,
+                                        identity_count,
+                                        @mutable structural_scratch[..]
+                                    ),
                                 false -> SECTION_NONE
                             };
                             transition {

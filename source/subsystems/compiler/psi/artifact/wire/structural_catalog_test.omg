@@ -8,6 +8,21 @@ public trait StructuralCatalogTests {
         crashes? Trap;
 }
 
+data CatalogScratch {
+    paths: [|paths|::CanonicalStructuralSegment; 1];
+    names: [|prefix|::IdentitySlot; 6];
+    type_ids: [u64; 3];
+}
+
+machine decode_catalog(
+    bytes: @[u8],
+    offset: u64,
+    rows: @mutable [|catalog|::StructuralRow],
+    scratch: @mutable CatalogScratch
+) -> |catalog|::CatalogResult {
+    |catalog|::decode_structural_catalog(bytes, offset, rows, @mutable scratch.paths[..], @mutable scratch.names[..], @mutable scratch.type_ids[..])
+}
+
 machine require_true(
     condition: bool
 )
@@ -28,24 +43,17 @@ public machine test_structural_catalog_boundaries()
     // One wrapped packed record with Truth followed by an address scalar.
     let bytes: @[u8] = "\xff\x02\0\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x11\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0\xaa";
     mutable rows: [|catalog|::StructuralRow; 2];
-    mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
-    mutable names: [|prefix|::IdentitySlot; 6];
-    let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(bytes, 1, @mutable rows[..], @mutable scratch[..], @mutable names[..]);
+    mutable scratch: CatalogScratch;
+    let read: |catalog|::CatalogResult = decode_catalog(bytes, 1, @mutable rows[..], @mutable scratch);
     require_true(read.status == |codec|::CODEC_OK && read.type_count == 2 && read.next == 71);
     require_true(rows[0].start == 5 && rows[0].payload_end == 34 && rows[0].clause_count == 1 && rows[0].end == 43);
     require_true(rows[1].start == rows[0].end && rows[1].header.type_id == 2 && rows[1].end == read.next);
     require_true(rows[1].payload_end == read.next && rows[1].clause_count == 0);
-    let small: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(bytes, 1, @mutable rows[0..1], @mutable scratch[..], @mutable names[..]);
+    let small: |catalog|::CatalogResult = decode_catalog(bytes, 1, @mutable rows[0..1], @mutable scratch);
     require_true(small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small.type_count == 0 && small.next == 1);
-    let truncated: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(
-        @bytes[0..70],
-        1,
-        @mutable rows[..],
-        @mutable scratch[..],
-        @mutable names[..]
-    );
+    let truncated: |catalog|::CatalogResult = decode_catalog(@bytes[0..70], 1, @mutable rows[..], @mutable scratch);
     require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.type_count == 0 && truncated.next == 1);
-    let empty: |catalog|::CatalogResult = |catalog|::decode_structural_catalog("\0\0\0\0", 0, @mutable rows[0..0], @mutable scratch[..], @mutable names[..]);
+    let empty: |catalog|::CatalogResult = decode_catalog("\0\0\0\0", 0, @mutable rows[0..0], @mutable scratch);
     require_true(empty.status == |codec|::CODEC_OK && empty.type_count == 0 && empty.next == 4);
 }
 
@@ -85,9 +93,8 @@ public machine test_structural_type_id_order()
         crashes? Trap
     {
         mutable rows: [|catalog|::StructuralRow; 3];
-        mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
-        mutable names: [|prefix|::IdentitySlot; 6];
-        let result: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(input, 1, @mutable rows[..], @mutable scratch[..], @mutable names[..]);
+        mutable scratch: CatalogScratch;
+        let result: |catalog|::CatalogResult = decode_catalog(input, 1, @mutable rows[..], @mutable scratch);
         require_true(result.status == expected);
         match expected == |codec|::CODEC_OK {
             true -> require_true(result.type_count == 3 && result.next == input.length),
@@ -169,6 +176,44 @@ public machine test_structural_member_id_order()
     }
 }
 
+public machine test_structural_field_targets()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    // Type 1 has a field of type 3. The declarations have sparse IDs.
+    mutable bytes: [u8; 83];
+    single_header(@mutable bytes[..], 1);
+    bytes[0] = 2;
+    bytes[28] = 1; // one field
+    bytes[32] = 1;
+    bytes[40] = 3;
+    bytes[48] = 1;
+    bytes[50] = 2; // structural
+    bytes[51] = 3;
+    bytes[60] = 3; // second type
+    bytes[68] = 4;
+    bytes[77] = 1;
+    bytes[80] = 1;
+    bytes[82] = 19; // opaque
+    mutable rows: [|catalog|::StructuralRow; 2];
+    mutable scratch: CatalogScratch;
+    let small: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(
+        @bytes[..],
+        0,
+        @mutable rows[..],
+        @mutable scratch.paths[..],
+        @mutable scratch.names[..],
+        @mutable scratch.type_ids[..1]
+    );
+    require_true(small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small.type_count == 0 && small.next == 0);
+    scratch.type_ids[0] = 99; // stale slot from an earlier module
+    let forward: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
+    require_true(forward.status == |codec|::CODEC_OK && forward.type_count == 2 && forward.next == 83);
+    bytes[51] = 2; // in range by count, but absent
+    let missing: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
+    require_true(missing.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && missing.type_count == 0 && missing.next == 0);
+}
+
 public machine test_nested_case_fields_and_requirements()
     satisfies StructuralCatalogTests::run
     crashes? Trap
@@ -204,17 +249,19 @@ public machine test_nested_case_fields_and_requirements()
     bytes[111] = 1; // term count
     bytes[115] = 1; // Truth
     mutable rows: [|catalog|::StructuralRow; 1];
-    mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
-    mutable names: [|prefix|::IdentitySlot; 6];
-    names[2].start = 36; // stale field-list stamp from a previous decode
-    names[4].end = 60; // stale case-list stamp
-    let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch[..], @mutable names[..]);
+    mutable scratch: CatalogScratch;
+    scratch.names[2].start = 36; // stale field-list stamp from a previous decode
+    scratch.names[4].end = 60; // stale case-list stamp
+    let read: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
     require_true(read.status == |codec|::CODEC_OK && read.next == 116 && read.type_count == 1);
     require_true(rows[0].case_count == 1 && rows[0].field_count == 2 && rows[0].payload_end == 107 && rows[0].clause_count == 1);
     bytes[93] = 1; // nested source declaration index 259
-    let nested: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch[..], @mutable names[..]);
+    let nested: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
     require_true(nested.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && nested.next == 0 && nested.type_count == 0);
     bytes[93] = 0;
+    bytes[99] = 2; // missing structural type in the case payload
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[99] = 1;
     bytes[44] = 0; // direct field name
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[44] = 2;
@@ -507,13 +554,22 @@ machine check_status(
 )
     crashes? Trap
 {
-    mutable rows: [|catalog|::StructuralRow; 1];
-    mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
-    mutable names: [|prefix|::IdentitySlot; 6];
-    let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(bytes, 0, @mutable rows[..], @mutable scratch[..], @mutable names[..]);
+    check_catalog_status(bytes, expected, 1)
+}
+
+machine check_catalog_status(
+    bytes: @[u8],
+    expected: u8,
+    type_count: u64
+)
+    crashes? Trap
+{
+    mutable rows: [|catalog|::StructuralRow; 2];
+    mutable scratch: CatalogScratch;
+    let read: |catalog|::CatalogResult = decode_catalog(bytes, 0, @mutable rows[..], @mutable scratch);
     require_true(read.status == expected);
     match expected == |codec|::CODEC_OK {
-        true -> require_true(read.type_count == 1 && read.next == bytes.length),
+        true -> require_true(read.type_count == type_count && read.next == bytes.length),
         false -> require_true(read.type_count == 0 && read.next == 0)
     };
 }
@@ -522,7 +578,7 @@ public machine test_authored_record_storage_precedes_requirements()
     satisfies StructuralCatalogTests::run
     crashes? Trap
 {
-    mutable bytes: [u8; 130];
+    mutable bytes: [u8; 158];
     single_header(@mutable bytes[..], 17); // record with requires
     bytes[24] = 1; // wrapped records can carry erased lifetimes
     bytes[28] = 10;
@@ -553,20 +609,30 @@ public machine test_authored_record_storage_precedes_requirements()
     bytes[125] = 1;
     bytes[129] = 1; // Truth
 
-    mutable rows: [|catalog|::StructuralRow; 1];
-    mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
-    mutable names: [|prefix|::IdentitySlot; 6];
-    let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch[..], @mutable names[..]);
-    require_true(read.status == |codec|::CODEC_OK && read.next == 130 && read.type_count == 1);
+    // The unchanged one-row prefix refers to missing type 2.
+    check_status(@bytes[..130], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[0] = 2;
+    bytes[131] = 2; // second type ID
+    bytes[139] = 5; // identity
+    bytes[148] = 1;
+    bytes[151] = 1;
+    bytes[153] = 6; // primitive u64
+    bytes[154] = 2;
+    bytes[155] = 2;
+    bytes[156] = 64;
+    mutable rows: [|catalog|::StructuralRow; 2];
+    mutable scratch: CatalogScratch;
+    let read: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
+    require_true(read.status == |codec|::CODEC_OK && read.next == 158 && read.type_count == 2);
     require_true(rows[0].byte_size == 16 && rows[0].byte_alignment == 8 && rows[0].field_count == 2);
     require_true(rows[0].storage_start == 99 && rows[0].payload_end == 121 && rows[0].clause_count == 1);
     bytes[57] = 6; // field name beyond the identity table
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[57] = 2;
     bytes[28] = 14;
-    check_status(@bytes[..], |codec|::CODEC_OK);
+    check_catalog_status(@bytes[..], |codec|::CODEC_OK, 2);
     bytes[28] = 15;
-    check_status(@bytes[..], |codec|::CODEC_OK);
+    check_catalog_status(@bytes[..], |codec|::CODEC_OK, 2);
     check_status(@bytes[..44], |codec|::CODEC_ERR_UNEXPECTED_END);
     check_status(@bytes[..111], |codec|::CODEC_ERR_UNEXPECTED_END);
     check_status(@bytes[..120], |codec|::CODEC_ERR_UNEXPECTED_END);
@@ -582,10 +648,11 @@ public machine test_authored_record_storage_precedes_requirements()
     check_status(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY);
 
     // Reuse the row for a packed record with no storage entries.
+    bytes[0] = 1;
     bytes[27] = 1;
     bytes[28] = 0;
     bytes[29] = 0;
-    let packed: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[..32], 0, @mutable rows[..], @mutable scratch[..], @mutable names[..]);
+    let packed: |catalog|::CatalogResult = decode_catalog(@bytes[..32], 0, @mutable rows[..], @mutable scratch);
     require_true(packed.status == |codec|::CODEC_OK && packed.next == 32);
     require_true(rows[0].storage_start == 0 && rows[0].byte_size == 0 && rows[0].byte_alignment == 0);
     bytes[17] = 6; // type source declaration beyond the identity table
