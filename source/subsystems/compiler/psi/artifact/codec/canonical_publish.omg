@@ -966,8 +966,10 @@ machine encode_semantic_module(
     ) -> |codec_bytes|::WriteResult
         requires input.machine_count <= CANONICAL_MAX_MACHINES
     {
-        let two_zero_bytes: [u8; 2] = [0u8, 0u8];
-        let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], offset, @two_zero_bytes[..]);
+        let crashes: @[u64] = @scratch.crash_count[..input.machine_count];
+        let owners: u64 = owner_count(crashes, 0, 0);
+        let flags: [u8; 2] = [(owners != 0) as u8, 0u8];
+        let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable scratch.semantic_bytes[..], offset, @flags[..]);
         let w1: |codec_bytes|::WriteResult = match w0.ok {
             true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w0.next_pos, input.machine_count as u32),
             _ -> w0
@@ -985,12 +987,20 @@ machine encode_semantic_module(
             _ -> w3
         };
         let w5: |codec_bytes|::WriteResult = match w4.ok {
-            true -> write_ordinals(@mutable scratch.semantic_bytes[..], w4.next_pos, input.machine_count, 0u64),
+            true -> write_ordinals(@mutable scratch.semantic_bytes[..], w4.next_pos, crashes, false, 0),
             _ -> w4
         };
-        let w6: |codec_bytes|::WriteResult = match w5.ok {
-            true -> write_zero_u32s(@mutable scratch.semantic_bytes[..], w5.next_pos, 2u64),
-            _ -> w5
+        let size: |codec_bytes|::WriteResult = match w5.ok && owners <= CANONICAL_MAX_MACHINES {
+            true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w5.next_pos, owners as u32),
+            _ -> |codec_bytes|::WriteResult { ok: false, next_pos: w5.next_pos }
+        };
+        let roster: |codec_bytes|::WriteResult = match size.ok {
+            true -> write_ordinals(@mutable scratch.semantic_bytes[..], size.next_pos, crashes, true, 0),
+            _ -> size
+        };
+        let w6: |codec_bytes|::WriteResult = match roster.ok {
+            true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], roster.next_pos, 0),
+            _ -> roster
         };
         let w7: |codec_bytes|::WriteResult = match w6.ok {
             true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w6.next_pos, input.machine_count as u32),
@@ -1071,21 +1081,45 @@ machine encode_semantic_module(
         }
     }
 
+    // The proof plan lists each declaration once, even if the machine
+    // has several crash sites. An unused crash allowance contributes none.
+    machine owner_count(
+        crashes: @[u64],
+        i: u64,
+        count: u64
+    ) -> u64
+        requires count <= i && i <=
+        crashes.length
+        terminates by
+        crashes.length - i
+    {
+        transition {
+            i == crashes.length -> count,
+            crashes[i] == 0 -> owner_count(crashes, i + 1, count),
+            _ -> owner_count(crashes, i + 1, count + 1)
+        }
+    }
+
     machine write_ordinals(
         out: @mutable [u8],
         offset: u64,
-        count: u64,
+        crashes: @[u64],
+        owners_only: bool,
         row_index: u64
     ) -> |codec_bytes|::WriteResult
-        requires row_index <= count, count <= CANONICAL_MAX_MACHINES
-        terminates by count - row_index
+        requires row_index <=
+        crashes.length &&
+        crashes.length <= CANONICAL_MAX_MACHINES
+        terminates by
+        crashes.length - row_index
     {
-        transition row_index == count {
-            true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+        transition {
+            row_index == crashes.length -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+            owners_only && crashes[row_index] == 0 -> write_ordinals(out, offset, crashes, owners_only, row_index + 1),
             _ -> {
                 let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, (row_index + 1u64) as u32);
                 transition w0.ok {
-                    true -> write_ordinals(out, w0.next_pos, count, row_index + 1u64),
+                    true -> write_ordinals(out, w0.next_pos, crashes, owners_only, row_index + 1),
                     _ -> w0
                 }
             }
