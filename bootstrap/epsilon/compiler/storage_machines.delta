@@ -151,10 +151,10 @@
                                 (let definition Bytes (epsilon_delta_stored_function pool
                                   (epsilon_compiled_function_name source name) signature
                                   (epsilon_delta_stored_bind_parameters pool source (epsilon_delta_context_writes context) parameters ep_input_store
-                                    (epsilon_pool_call pool "let" (epsilon_pool_spaced pool "ep_floor Int"
-                                      (epsilon_pool_spaced pool "(epsilon_runtime_next_identifier ep_store)"
+                                    (epsilon_pool_call pool "let" (epsilon_pool_spaced pool "e_f Int"
+                                      (epsilon_pool_spaced pool "(epsilon_runtime_next_identifier e_s)"
                                         (epsilon_pool_call pool "epsilon_compiled_finish_call"
-                                          (epsilon_pool_spaced pool "(epsilon_runtime_next_identifier ep_input_store)"
+                                          (epsilon_pool_spaced pool "(epsilon_runtime_next_identifier e_i)"
                                             inlineBody)))))))
                                   (epsilon_delta_append (EpsilonDeltaCompiled definition)
                                     (epsilon_delta_append (EpsilonDeltaCompiled definitions)
