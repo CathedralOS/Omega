@@ -216,18 +216,21 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
     // instead of once per fixpoint iteration.
     let mut succ_offsets: Vec<usize> = Vec::with_capacity(n + 1);
     let mut succ_targets: Vec<usize> = Vec::with_capacity(n.saturating_mul(2));
+    let mut succ_seen_stamp: Vec<u32> = vec![0; n];
+    let mut succ_stamp: u32 = 0;
     let mut exit_live: Vec<u32> = vec![0; n];
     let mut block_transfer: Vec<(u32, u32)> = Vec::with_capacity(n);
     succ_offsets.push(0);
     for (src, block) in fragment.blocks.iter().enumerate() {
-        let edge_start = succ_targets.len();
+        succ_stamp += 1;
         let mut terminated = false;
         for row in &block.instructions {
             if let Some(branch) = row.branch.as_deref() {
                 match branch {
                     FunctionFragmentBranchEvidence::Jump(jump) => {
                         if let Some(dst) = index_of(jump.target_block) {
-                            if !succ_targets[edge_start..].contains(&dst) {
+                            if succ_seen_stamp[dst] != succ_stamp {
+                                succ_seen_stamp[dst] = succ_stamp;
                                 succ_targets.push(dst);
                             }
                         } else {
@@ -237,14 +240,16 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
                     }
                     FunctionFragmentBranchEvidence::Conditional(cond) => {
                         if let Some(t) = index_of(cond.when_taken_block) {
-                            if !succ_targets[edge_start..].contains(&t) {
+                            if succ_seen_stamp[t] != succ_stamp {
+                                succ_seen_stamp[t] = succ_stamp;
                                 succ_targets.push(t);
                             }
                         } else {
                             exit_live[src] = LIVE_ALL_MASK;
                         }
                         if let Some(f) = index_of(cond.when_fallthrough_block) {
-                            if !succ_targets[edge_start..].contains(&f) {
+                            if succ_seen_stamp[f] != succ_stamp {
+                                succ_seen_stamp[f] = succ_stamp;
                                 succ_targets.push(f);
                             }
                         } else {
@@ -275,7 +280,8 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
         }
         if !terminated {
             if src + 1 < n {
-                if !succ_targets[edge_start..].contains(&(src + 1)) {
+                if succ_seen_stamp[src + 1] != succ_stamp {
+                    succ_seen_stamp[src + 1] = succ_stamp;
                     succ_targets.push(src + 1);
                 }
             } else {

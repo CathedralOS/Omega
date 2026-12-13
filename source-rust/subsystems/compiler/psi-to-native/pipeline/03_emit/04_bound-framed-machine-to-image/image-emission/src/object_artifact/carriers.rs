@@ -176,11 +176,7 @@ impl ObjectArtifact {
                 .installed_interrupts()
                 .scopes()
             {
-                for assumption in scope.installation_assumptions() {
-                    if !rows.contains(&assumption) {
-                        rows.push(assumption);
-                    }
-                }
+                rows.extend(scope.installation_assumptions());
             }
             for private in &object.private_functions {
                 collect(&private.body, rows);
@@ -190,6 +186,40 @@ impl ObjectArtifact {
         collect(self, &mut rows);
         if rows.len() > 1 {
             rows.sort_unstable_by_key(|row| (row.entry(), row.installation(), row.condition_tag()));
+            let mut write_index = 0usize;
+            let mut run_start = 0usize;
+            let mut read_index = 0usize;
+            while read_index < rows.len() {
+                let candidate = rows[read_index];
+                let candidate_key = (
+                    candidate.entry(),
+                    candidate.installation(),
+                    candidate.condition_tag(),
+                );
+                if write_index == 0 {
+                    rows[0] = candidate;
+                    write_index = 1;
+                    run_start = 0;
+                    read_index += 1;
+                    continue;
+                }
+                let previous = rows[write_index - 1];
+                let previous_key = (
+                    previous.entry(),
+                    previous.installation(),
+                    previous.condition_tag(),
+                );
+                if candidate_key != previous_key {
+                    run_start = write_index;
+                    rows[write_index] = candidate;
+                    write_index += 1;
+                } else if !rows[run_start..write_index].contains(&candidate) {
+                    rows[write_index] = candidate;
+                    write_index += 1;
+                }
+                read_index += 1;
+            }
+            rows.truncate(write_index);
         }
         rows
     }
