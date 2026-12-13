@@ -1,0 +1,178 @@
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use element_view_reads.omg as views;
+
+public trait ElementViewReadTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine same_bytes(
+    left: @[u8],
+    right: @[u8],
+    remaining: u64
+) -> bool
+    requires remaining <= left.length && remaining <= right.length
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        left[remaining - 1] != right[remaining - 1] -> false,
+        _ -> same_bytes(left, right, remaining - 1)
+    }
+}
+
+public machine test_element_view_read_whole_descriptor()
+    satisfies ElementViewReadTests::run
+    crashes? Trap
+{
+    // Legacy encodings from Rust block_wire/element_view_tests.rs.
+    mutable bytes: [u8; 46];
+    mutable operation: |views|::ElementViewRead;
+    operation.source.place = 1;
+    operation.source.access = |tags|::ACCESS_SHARED_BORROW;
+    operation.index = 2;
+    operation.length = 3;
+    operation.obligation = 4;
+    mutable writer: |wire|::WireWriter;
+    assert_true(|views|::encode_element_view_read(@mutable writer, @mutable bytes[..], @operation) == |codec|::CODEC_OK);
+    assert_true(writer.offset == 33 && bytes[0] == 81 && bytes[1] == 1 && bytes[9] == 2 && bytes[17] == 3 && bytes[25] == 4);
+    mutable decoded: |views|::ElementViewRead;
+    mutable reader: |wire|::WireReader;
+    assert_true(|views|::decode_element_view_read(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK);
+    assert_true(reader.offset == 33 && decoded.source.place == 1 && decoded.source.path.len == 0 && decoded.source.access == |tags|::ACCESS_SHARED_BORROW);
+    assert_true(decoded.path.len == 0 && decoded.index == 2 && decoded.length == 3 && decoded.obligation == 4);
+
+    operation.path.len = 1;
+    operation.path.segments[0].tag = |places|::SEG_FIXED_INDEX;
+    operation.path.segments[0].u64_a = 1;
+    writer.offset = 0;
+    assert_true(|views|::encode_element_view_read(@mutable writer, @mutable bytes[..], @operation) == |codec|::CODEC_OK);
+    assert_true(writer.offset == 46 && bytes[0] == 92 && bytes[33] == 1 && bytes[37] == 2 && bytes[38] == 1);
+    reader.offset = 0;
+    assert_true(|views|::decode_element_view_read(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK);
+    assert_true(reader.offset == 46 && decoded.source.path.len == 0 && decoded.path.len == 1 && decoded.path.segments[0].u64_a == 1);
+    writer.offset = 0;
+    operation.source.access = |tags|::ACCESS_MUTABLE_BORROW;
+    assert_true(|views|::encode_element_view_read(@mutable writer, @mutable bytes[..], @operation) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    assert_true(writer.offset == 0 && bytes[0] == 92);
+}
+
+public machine test_element_view_read_projected_descriptor()
+    satisfies ElementViewReadTests::run
+    crashes? Trap
+{
+    // Rust export of t.items[i].y. The descriptor selects field 6 and
+    // the element selects field 2, on opposite sides of the three IDs.
+    let expected: [u8; 64] = "\x5c\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x01\0\0\0\x01\x06\0\0\0\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0";
+    mutable reader: |wire|::WireReader;
+    mutable decoded: |views|::ElementViewRead;
+    assert_true(|views|::decode_element_view_read(@mutable reader, @expected[..], @mutable decoded) == |codec|::CODEC_OK);
+    assert_true(reader.offset == 64 && decoded.source.place == 1 && decoded.source.access == |tags|::ACCESS_SHARED_BORROW);
+    assert_true(decoded.source.path.len == 1 && decoded.source.path.segments[0].tag == |places|::SEG_FIELD && decoded.source.path.segments[0].field_index == 6);
+    assert_true(decoded.index == 1 && decoded.length == 3 && decoded.obligation == 1);
+    assert_true(decoded.path.len == 1 && decoded.path.segments[0].tag == |places|::SEG_FIELD && decoded.path.segments[0].field_index == 2);
+    mutable bytes: [u8; 64];
+    mutable writer: |wire|::WireWriter;
+    assert_true(|views|::encode_element_view_read(@mutable writer, @mutable bytes[..], @decoded) == |codec|::CODEC_OK);
+    assert_true(writer.offset == 64 && same_bytes(@bytes[..], @expected[..], 64));
+
+    // A projected descriptor can also read an entire element.
+    decoded.path.len = 0;
+    writer.offset = 0;
+    assert_true(|views|::encode_element_view_read(@mutable writer, @mutable bytes[..], @decoded) == |codec|::CODEC_OK);
+    assert_true(writer.offset == 55 && bytes[0] == 81 && same_bytes(@bytes[1..55], @expected[1..55], 54));
+    reader.offset = 0;
+    assert_true(|views|::decode_element_view_read(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK);
+    assert_true(reader.offset == 55 && decoded.path.len == 0 && decoded.source.path.len == 1 && decoded.source.path.segments[0].field_index == 6);
+}
+
+public machine test_element_view_read_rejections()
+    satisfies ElementViewReadTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 71];
+    mutable operation: |views|::ElementViewRead;
+    operation.source.place = 6;
+    operation.source.access = |tags|::ACCESS_SHARED_BORROW;
+    operation.source.path.len = 2;
+    operation.source.path.segments[0].tag = |places|::SEG_FIELD;
+    operation.source.path.segments[0].field_index = 8;
+    operation.source.path.segments[1].tag = |places|::SEG_FIELD;
+    operation.source.path.segments[1].field_index = 9;
+    operation.index = 21;
+    operation.length = 22;
+    operation.obligation = 23;
+    operation.path.len = 1;
+    operation.path.segments[0].tag = |places|::SEG_FIELD;
+    operation.path.segments[0].field_index = 2;
+    mutable writer: |wire|::WireWriter;
+    writer.offset = 1;
+    assert_true(|views|::encode_element_view_read(@mutable writer, @mutable bytes[..], @operation) == |codec|::CODEC_OK && writer.offset == 70);
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 1 };
+    mutable decoded: |views|::ElementViewRead;
+    assert_true(|views|::decode_element_view_read(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK && reader.offset == 70);
+    assert_true(decoded.source.path.len == 2 && decoded.source.path.segments[1].field_index == 9 && decoded.obligation == 23);
+    assert_true(reject_prefixes(@bytes[..], 69));
+
+    bytes[10] = 2;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL));
+    bytes[10] = 1;
+    bytes[22] = |tags|::ACCESS_MUTABLE_BORROW;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL));
+    bytes[22] = |tags|::ACCESS_SHARED_BORROW;
+    bytes[23] = 0;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL));
+    bytes[23] = 2;
+    bytes[53] = 0;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_ZERO_IDENTITY));
+    bytes[53] = 23;
+    bytes[61] = 0;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL));
+    bytes[61] = 1;
+    bytes[65] = 5;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG));
+    bytes[1] = 82;
+    assert_true(reject(@bytes[..], |codec|::CODEC_ERR_INVALID_TAG));
+
+    machine reject(
+        input: @[u8],
+        expected: u8
+    ) -> bool {
+        mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: 1 };
+        mutable output: |views|::ElementViewRead;
+        output.source.place = 77;
+        output.index = 18;
+        let status: u8 = |views|::decode_element_view_read(@mutable cursor, input, @mutable output);
+        status == expected && cursor.offset == 1 && output.source.place == 77 && output.index == 18
+    }
+
+    machine reject_prefixes(
+        input: @[u8],
+        length: u64
+    ) -> bool
+        requires length <= input.length
+        terminates by length
+    {
+        transition {
+            length == 0 -> true,
+            !reject(@input[..length], |codec|::CODEC_ERR_UNEXPECTED_END) -> false,
+            _ -> reject_prefixes(input, length - 1)
+        }
+    }
+}
