@@ -624,3 +624,74 @@ public machine test_build_and_lookup_overflow_value_facts_csr()
     let r_miss: |ft|::RangeU64 = |ft|::lookup_overflow_value_facts_range(@overflow_keys[..], @overflow_offsets[..], summary.key_count, 35u64);
     assert_true(r_miss.start == r_miss.end);
 }
+
+public machine test_collect_all_disjunction_facts_and_multi_candidate_bounds()
+    satisfies SearchTests::run
+    crashes? Trap
+{
+    let zero_leaf: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
+    // Nodes:
+    //   0: v1 <= 5     (upper on v1)
+    //   1: v2 == 5     (lower+upper on v2)
+    //   2: 0 <= v3     (lower on v3)
+    //   3: v1 < 10     (upper on v1)
+    //   4: 0 <= v2     (lower on v2)
+    //   5: v3 <= 10    (upper on v3 -> drops out vs arm 0 lower)
+    //   6: Conjunction(0, 1, 2)
+    //   7: Conjunction(3, 4, 5)
+    //   8: Disjunction(6, 7)
+    let nodes: [|ft|::PropNode; 9] = [
+        mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_val_leaf(1u64), mk_lit_leaf(5u64)),
+        mk_cmp(|ft|::PROP_EQUAL, mk_val_leaf(2u64), mk_lit_leaf(5u64)),
+        mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_lit_leaf(0u64), mk_val_leaf(3u64)),
+        mk_cmp(|ft|::PROP_LESS_THAN, mk_val_leaf(1u64), mk_lit_leaf(10u64)),
+        mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_lit_leaf(0u64), mk_val_leaf(2u64)),
+        mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_val_leaf(3u64), mk_lit_leaf(10u64)),
+        |ft|::PropNode {
+            kind: |ft|::PROP_CONJUNCTION,
+            left: zero_leaf,
+            right: zero_leaf,
+            premise_or_start: 0u64,
+            conclusion_or_len: 3u64,
+            complete_visit: true
+        },
+        |ft|::PropNode {
+            kind: |ft|::PROP_CONJUNCTION,
+            left: zero_leaf,
+            right: zero_leaf,
+            premise_or_start: 3u64,
+            conclusion_or_len: 3u64,
+            complete_visit: true
+        },
+        |ft|::PropNode {
+            kind: |ft|::PROP_DISJUNCTION,
+            left: zero_leaf,
+            right: zero_leaf,
+            premise_or_start: 6u64,
+            conclusion_or_len: 2u64,
+            complete_visit: true
+        }
+    ];
+    let children: [u64; 8] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64];
+    mutable stack: [u64; 16];
+    mutable cands: [u64; 8];
+    mutable out: [u64; 8];
+    let unanimous_count: u64 = |ft|::unanimous_disjunction_bound_values(
+        @nodes[..],
+        @children[..],
+        6u64,
+        8u64,
+        @mutable stack[..],
+        @mutable cands[..],
+        @mutable out[..]
+    );
+    assert_true(unanimous_count == 2u64);
+    assert_true(out[0u64] == 2u64 && out[1u64] == 1u64);
+
+    // Collect all disjunction fact ordinals across mixed facts.
+    let fact_nodes: [u64; 4] = [0u64, 8u64, 3u64, 8u64];
+    mutable disjunctions: [u64; 4];
+    let disj_count: u64 = |ft|::collect_all_disjunction_facts(@nodes[..], @fact_nodes[..], 4u64, @mutable disjunctions[..]);
+    assert_true(disj_count == 2u64);
+    assert_true(disjunctions[0u64] == 1u64 && disjunctions[1u64] == 3u64);
+}

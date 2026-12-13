@@ -243,57 +243,103 @@ machine key_only_le(
     }
 }
 
-// Insertion sort for flat KeyOrdinal tables (deterministic, zero scratch allocation).
-machine insert_key_ord(
+// In-place O(N log N) heapsort for flat KeyOrdinal tables (deterministic strict total order
+// via `(has_key, key, ordinal)`, zero scratch allocation).
+machine sift_down_key_ords(
     buf: @mutable [KeyOrdinal],
-    pos: u64,
-    val: KeyOrdinal
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < buf.length
-    terminates by pos
+    requires heap_count <= buf.length
+    requires root_index < heap_count
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            buf[0u64] = val;
-        },
-        false -> {
-            let prev: KeyOrdinal = buf[pos - 1u64];
-            match key_ord_less(val, prev) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < buf.length {
+                false -> {},
                 true -> {
-                    buf[pos] = prev;
-                    insert_key_ord(buf, pos - 1u64, val)
-                },
-                false -> {
-                    buf[pos] = val;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match key_ord_less(buf[root_index], buf[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_count && right_child < buf.length {
+                        true ->
+                            match key_ord_less(buf[largest_with_left], buf[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: KeyOrdinal = buf[root_index];
+                            buf[root_index] = buf[largest_index];
+                            buf[largest_index] = saved_root;
+                            sift_down_key_ords(buf, heap_count, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_key_ords(
+machine build_key_ords_heap(
     buf: @mutable [KeyOrdinal],
-    pos: u64,
+    heap_count: u64,
+    next_root: u64
+)
+    requires heap_count <= buf.length
+    requires next_root <= heap_count
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_key_ords(buf, heap_count, root_index, 64u64);
+            build_key_ords_heap(buf, heap_count, root_index)
+        }
+    }
+}
+
+machine extract_key_ords_heap(
+    buf: @mutable [KeyOrdinal],
+    heap_count: u64
+)
+    requires heap_count <= buf.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_entry: KeyOrdinal = buf[0u64];
+            buf[0u64] = buf[last_index];
+            buf[last_index] = top_entry;
+            sift_down_key_ords(buf, last_index, 0u64, 64u64);
+            extract_key_ords_heap(buf, last_index)
+        }
+    }
+}
+
+machine sort_key_ords_heapsort(
+    buf: @mutable [KeyOrdinal],
     len: u64
 )
     requires len <= buf.length
-    requires pos <= len
-    terminates by len - pos
 {
-    match pos < len {
-        false -> {},
-        true -> {
-            match pos > 0u64 {
-                true -> {
-                    let val: KeyOrdinal = buf[pos];
-                    match key_ord_less(val, buf[pos - 1u64]) {
-                        true -> insert_key_ord(buf, pos, val),
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-            sort_key_ords(buf, pos + 1u64, len)
+    match len <= 1u64 {
+        true -> {},
+        false -> {
+            build_key_ords_heap(buf, len, len / 2u64);
+            extract_key_ords_heap(buf, len);
         }
     }
 }
@@ -423,7 +469,7 @@ public machine build_implication_conclusions(
 {
     let n: u64 = fill_implications(nodes, fact_nodes, fact_count, 0u64, out, 0u64);
     match n > 1u64 {
-        true -> sort_key_ords(out, 1u64, n),
+        true -> sort_key_ords_heapsort(out, n),
         false -> {}
     };
     n
@@ -502,7 +548,7 @@ public machine build_exact_facts(
 {
     fill_exact_facts(nodes, fact_nodes, fact_count, 0u64, out);
     match fact_count > 1u64 {
-        true -> sort_key_ords(out, 1u64, fact_count),
+        true -> sort_key_ords_heapsort(out, fact_count),
         false -> {}
     };
     fact_count
@@ -798,22 +844,23 @@ public machine arm_direct_bound_directions(
     }
 }
 
-machine slice_contains_u64(
+machine find_candidate_slot_u64(
     buf: @[u64],
     pos: u64,
     len: u64,
     val: u64
-) -> bool
+) -> u64
     requires len <= buf.length
     requires pos <= len
+    ensures result <= len
     terminates by len - pos
 {
     match pos < len {
-        false -> false,
+        false -> len,
         true ->
             match buf[pos] == val {
-                true -> true,
-                false -> slice_contains_u64(buf, pos + 1u64, len, val)
+                true -> pos,
+                false -> find_candidate_slot_u64(buf, pos + 1u64, len, val)
             }
     }
 }
@@ -824,6 +871,8 @@ machine collect_arm0_candidates(
     stack: @mutable [u64],
     sp: u64,
     cands: @mutable [u64],
+    cand_lower: @mutable [bool; 64],
+    cand_upper: @mutable [bool; 64],
     cand_len: u64,
     visited: @mutable [bool; 128],
     rem_unvisited: u64
@@ -831,8 +880,10 @@ machine collect_arm0_candidates(
     requires stack.length <= 1048576u64
     requires sp <= stack.length
     requires cand_len <= cands.length
+    requires cand_len <= 64u64
     requires rem_unvisited <= 128u64
     ensures result <= cands.length
+    ensures result <= 64u64
     terminates by 1048577u64 * rem_unvisited + sp
 {
     match sp == 0u64 {
@@ -841,10 +892,10 @@ machine collect_arm0_candidates(
             let cur_id: u64 = stack[sp - 1u64];
             let next_sp: u64 = sp - 1u64;
             match cur_id < nodes.length && cur_id < 128u64 {
-                false -> collect_arm0_candidates(nodes, children, stack, next_sp, cands, cand_len, visited, rem_unvisited),
+                false -> collect_arm0_candidates(nodes, children, stack, next_sp, cands, cand_lower, cand_upper, cand_len, visited, rem_unvisited),
                 true ->
                     match visited[cur_id] {
-                        true -> collect_arm0_candidates(nodes, children, stack, next_sp, cands, cand_len, visited, rem_unvisited),
+                        true -> collect_arm0_candidates(nodes, children, stack, next_sp, cands, cand_lower, cand_upper, cand_len, visited, rem_unvisited),
                         false ->
                             match rem_unvisited == 0u64 {
                                 true -> cand_len,
@@ -865,28 +916,48 @@ machine collect_arm0_candidates(
                                                 false -> next_sp
                                             };
                                             match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
-                                                true -> collect_arm0_candidates(nodes, children, stack, sp2, cands, cand_len, visited, next_rem),
+                                                true ->
+                                                    collect_arm0_candidates(
+                                                        nodes,
+                                                        children,
+                                                        stack,
+                                                        sp2,
+                                                        cands,
+                                                        cand_lower,
+                                                        cand_upper,
+                                                        cand_len,
+                                                        visited,
+                                                        next_rem
+                                                    ),
                                                 false -> cand_len
                                             }
                                         },
                                         false -> {
                                             let db: DirectBound = direct_scalar_bound_value(cur);
                                             let next_cl: u64 = match db.present {
-                                                true ->
-                                                    match slice_contains_u64(cands, 0u64, cand_len, db.value_id) {
-                                                        true -> cand_len,
+                                                true -> {
+                                                    let slot_index: u64 = find_candidate_slot_u64(cands, 0u64, cand_len, db.value_id);
+                                                    match slot_index < cand_len && slot_index < 64u64 {
+                                                        true -> {
+                                                            cand_lower[slot_index] = cand_lower[slot_index] || db.has_lower;
+                                                            cand_upper[slot_index] = cand_upper[slot_index] || db.has_upper;
+                                                            cand_len
+                                                        },
                                                         false ->
-                                                            match cand_len < cands.length {
+                                                            match cand_len < cands.length && cand_len < 64u64 {
                                                                 true -> {
                                                                     cands[cand_len] = db.value_id;
+                                                                    cand_lower[cand_len] = db.has_lower;
+                                                                    cand_upper[cand_len] = db.has_upper;
                                                                     cand_len + 1u64
                                                                 },
                                                                 false -> cand_len
                                                             }
-                                                    },
+                                                    }
+                                                },
                                                 false -> cand_len
                                             };
-                                            collect_arm0_candidates(nodes, children, stack, next_sp, cands, next_cl, visited, next_rem)
+                                            collect_arm0_candidates(nodes, children, stack, next_sp, cands, cand_lower, cand_upper, next_cl, visited, next_rem)
                                         }
                                     }
                                 }
@@ -897,86 +968,195 @@ machine collect_arm0_candidates(
     }
 }
 
-machine check_candidate_all_arms(
+machine scan_arm_candidates_loop(
     nodes: @[PropNode],
     children: @[u64],
-    arm_start: u64,
-    arm_pos: u64,
-    arm_end: u64,
-    target: u64,
-    all_lower: bool,
-    all_upper: bool,
-    stack: @mutable [u64]
-) -> bool
-    requires arm_end <= children.length
-    requires arm_start <= arm_pos
-    requires arm_pos <= arm_end
-    requires stack.length >= 1u64
-    terminates by arm_end - arm_pos
+    stack: @mutable [u64],
+    sp: u64,
+    cands: @[u64],
+    cand_len: u64,
+    arm_lower: @mutable [bool; 64],
+    arm_upper: @mutable [bool; 64],
+    visited: @mutable [bool; 128],
+    rem_unvisited: u64
+)
+    requires stack.length <= 1048576u64
+    requires sp <= stack.length
+    requires cand_len <= cands.length
+    requires cand_len <= 64u64
+    requires rem_unvisited <= 128u64
+    terminates by 1048577u64 * rem_unvisited + sp
 {
-    match !all_lower && !all_upper {
-        true -> false,
-        false ->
-            match arm_pos < arm_end {
-                false -> true,
-                true -> {
-                    let db: DirectBound = arm_direct_bound_directions(nodes, children, children[arm_pos], target, stack);
-                    check_candidate_all_arms(
-                        nodes,
-                        children,
-                        arm_start,
-                        arm_pos + 1u64,
-                        arm_end,
-                        target,
-                        all_lower && db.has_lower,
-                        all_upper && db.has_upper,
-                        stack
-                    )
-                }
+    match sp == 0u64 {
+        true -> {},
+        false -> {
+            let cur_id: u64 = stack[sp - 1u64];
+            let next_sp: u64 = sp - 1u64;
+            match cur_id < nodes.length && cur_id < 128u64 {
+                false -> scan_arm_candidates_loop(nodes, children, stack, next_sp, cands, cand_len, arm_lower, arm_upper, visited, rem_unvisited),
+                true ->
+                    match visited[cur_id] {
+                        true -> scan_arm_candidates_loop(nodes, children, stack, next_sp, cands, cand_len, arm_lower, arm_upper, visited, rem_unvisited),
+                        false ->
+                            match rem_unvisited == 0u64 {
+                                true -> {},
+                                false -> {
+                                    visited[cur_id] = true;
+                                    let next_rem: u64 = rem_unvisited - 1u64;
+                                    let cur: PropNode = nodes[cur_id];
+                                    match cur.kind == PROP_CONJUNCTION {
+                                        true -> {
+                                            let s: u64 = cur.premise_or_start;
+                                            let l: u64 = cur.conclusion_or_len;
+                                            let sp2: u64 = match s <= children.length {
+                                                true ->
+                                                    match l <= children.length - s {
+                                                        true -> push_children(children, s, s + l, stack, next_sp),
+                                                        false -> next_sp
+                                                    },
+                                                false -> next_sp
+                                            };
+                                            match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
+                                                true ->
+                                                    scan_arm_candidates_loop(
+                                                        nodes,
+                                                        children,
+                                                        stack,
+                                                        sp2,
+                                                        cands,
+                                                        cand_len,
+                                                        arm_lower,
+                                                        arm_upper,
+                                                        visited,
+                                                        next_rem
+                                                    ),
+                                                false -> {}
+                                            }
+                                        },
+                                        false -> {
+                                            let db: DirectBound = direct_scalar_bound_value(cur);
+                                            match db.present {
+                                                true -> {
+                                                    let slot_index: u64 = find_candidate_slot_u64(cands, 0u64, cand_len, db.value_id);
+                                                    match slot_index < cand_len && slot_index < 64u64 {
+                                                        true -> {
+                                                            arm_lower[slot_index] = arm_lower[slot_index] || db.has_lower;
+                                                            arm_upper[slot_index] = arm_upper[slot_index] || db.has_upper;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
+                                            scan_arm_candidates_loop(nodes, children, stack, next_sp, cands, cand_len, arm_lower, arm_upper, visited, next_rem)
+                                        }
+                                    }
+                                }
+                            }
+                    }
             }
+        }
     }
 }
 
-machine filter_unanimous_cands(
+machine intersect_and_compact_candidates(
+    cands: @mutable [u64],
+    cand_lower: @mutable [bool; 64],
+    cand_upper: @mutable [bool; 64],
+    arm_lower: @[bool; 64],
+    arm_upper: @[bool; 64],
+    read_index: u64,
+    write_index: u64,
+    cand_len: u64
+) -> u64
+    requires cand_len <= cands.length
+    requires cand_len <= 64u64
+    requires read_index <= cand_len
+    requires write_index <= read_index
+    ensures result <= cand_len
+    ensures result <= cands.length
+    ensures result <= 64u64
+    terminates by cand_len - read_index
+{
+    match read_index < cand_len {
+        false -> write_index,
+        true -> {
+            let next_lower: bool = cand_lower[read_index] && arm_lower[read_index];
+            let next_upper: bool = cand_upper[read_index] && arm_upper[read_index];
+            match next_lower || next_upper {
+                true -> {
+                    cands[write_index] = cands[read_index];
+                    cand_lower[write_index] = next_lower;
+                    cand_upper[write_index] = next_upper;
+                    intersect_and_compact_candidates(cands, cand_lower, cand_upper, arm_lower, arm_upper, read_index + 1u64, write_index + 1u64, cand_len)
+                },
+                false -> intersect_and_compact_candidates(cands, cand_lower, cand_upper, arm_lower, arm_upper, read_index + 1u64, write_index, cand_len)
+            }
+        }
+    }
+}
+
+machine filter_remaining_arms_loop(
     nodes: @[PropNode],
     children: @[u64],
-    arm_start: u64,
+    arm_pos: u64,
     arm_end: u64,
-    cands: @[u64],
-    cand_pos: u64,
-    cand_len: u64,
     stack: @mutable [u64],
-    out: @mutable [u64],
-    written: u64
+    cands: @mutable [u64],
+    cand_lower: @mutable [bool; 64],
+    cand_upper: @mutable [bool; 64],
+    cand_len: u64
 ) -> u64
     requires arm_end <= children.length
-    requires arm_start <= arm_end
-    requires cand_len <= cands.length
-    requires cand_pos <= cand_len
+    requires arm_pos <= arm_end
     requires stack.length >= 1u64
-    requires written <= out.length
-    ensures result <= out.length
-    terminates by cand_len - cand_pos
+    requires stack.length <= 1048576u64
+    requires cand_len <= cands.length
+    requires cand_len <= 64u64
+    ensures result <= cands.length
+    ensures result <= 64u64
+    terminates by arm_end - arm_pos
 {
-    match cand_pos < cand_len {
-        false -> written,
-        true -> {
-            let vid: u64 = cands[cand_pos];
-            let ok: bool = check_candidate_all_arms(nodes, children, arm_start, arm_start, arm_end, vid, true, true, stack);
-            let next_w: u64 = match ok && written < out.length {
-                true -> {
-                    out[written] = vid;
-                    written + 1u64
-                },
-                false -> written
+    match cand_len == 0u64 || arm_pos >= arm_end {
+        true -> cand_len,
+        false -> {
+            mutable arm_lower: [bool; 64];
+            mutable arm_upper: [bool; 64];
+            mutable arm_visited: [bool; 128];
+            let init_rem: u64 = match nodes.length <= 128u64 {
+                true -> nodes.length,
+                false -> 128u64
             };
-            filter_unanimous_cands(nodes, children, arm_start, arm_end, cands, cand_pos + 1u64, cand_len, stack, out, next_w)
+            stack[0u64] = children[arm_pos];
+            scan_arm_candidates_loop(nodes, children, stack, 1u64, cands, cand_len, @mutable arm_lower, @mutable arm_upper, @mutable arm_visited, init_rem);
+            let surviving: u64 = intersect_and_compact_candidates(cands, cand_lower, cand_upper, @arm_lower, @arm_upper, 0u64, 0u64, cand_len);
+            filter_remaining_arms_loop(nodes, children, arm_pos + 1u64, arm_end, stack, cands, cand_lower, cand_upper, surviving)
+        }
+    }
+}
+
+machine copy_surviving_candidates(
+    cands: @[u64],
+    out: @mutable [u64],
+    pos: u64,
+    limit: u64
+)
+    requires limit <= cands.length
+    requires limit <= out.length
+    requires pos <= limit
+    terminates by limit - pos
+{
+    match pos < limit {
+        false -> {},
+        true -> {
+            out[pos] = cands[pos];
+            copy_surviving_candidates(cands, out, pos + 1u64, limit)
         }
     }
 }
 
 // Find all values that have a unanimous lower or upper direct scalar bound across
-// every arm of disjunction `children[arm_start..arm_end]`.
+// every arm of disjunction `children[arm_start..arm_end]`, walking each arm at most once.
 public machine unanimous_disjunction_bound_values(
     nodes: @[PropNode],
     children: @[u64],
@@ -994,16 +1174,89 @@ public machine unanimous_disjunction_bound_values(
     match arm_start < arm_end && arm_end - arm_start <= 64u64 && stack.length <= 1048576u64 {
         false -> 0u64,
         true -> {
+            mutable cand_lower: [bool; 64];
+            mutable cand_upper: [bool; 64];
             mutable visited: [bool; 128];
             let init_rem: u64 = match nodes.length <= 128u64 {
                 true -> nodes.length,
                 false -> 128u64
             };
             stack[0u64] = children[arm_start];
-            let cl: u64 = collect_arm0_candidates(nodes, children, stack, 1u64, cands, 0u64, @mutable visited, init_rem);
-            filter_unanimous_cands(nodes, children, arm_start, arm_end, cands, 0u64, cl, stack, out, 0u64)
+            let initial_count: u64 = collect_arm0_candidates(
+                nodes,
+                children,
+                stack,
+                1u64,
+                cands,
+                @mutable cand_lower,
+                @mutable cand_upper,
+                0u64,
+                @mutable visited,
+                init_rem
+            );
+            let surviving_count: u64 = filter_remaining_arms_loop(
+                nodes,
+                children,
+                arm_start + 1u64,
+                arm_end,
+                stack,
+                cands,
+                @mutable cand_lower,
+                @mutable cand_upper,
+                initial_count
+            );
+            let written: u64 = match surviving_count <= out.length {
+                true -> surviving_count,
+                false -> out.length
+            };
+            copy_surviving_candidates(cands, out, 0u64, written);
+            written
         }
     }
+}
+
+machine collect_all_disjunction_facts_loop(
+    nodes: @[PropNode],
+    fact_nodes: @[u64],
+    fact_count: u64,
+    fact_index: u64,
+    out_disjunctions: @mutable [u64],
+    written: u64
+) -> u64
+    requires fact_count <= fact_nodes.length
+    requires fact_index <= fact_count
+    requires written <= out_disjunctions.length
+    ensures result <= out_disjunctions.length
+    terminates by fact_count - fact_index
+{
+    match fact_index < fact_count {
+        false -> written,
+        true -> {
+            let node_id: u64 = fact_nodes[fact_index];
+            let next_written: u64 = match node_id < nodes.length && nodes[node_id].kind == PROP_DISJUNCTION && written < out_disjunctions.length {
+                true -> {
+                    out_disjunctions[written] = fact_index;
+                    written + 1u64
+                },
+                false -> written
+            };
+            collect_all_disjunction_facts_loop(nodes, fact_nodes, fact_count, fact_index + 1u64, out_disjunctions, next_written)
+        }
+    }
+}
+
+// 1:1 mirror of `BoundFacts::all_disjunctions()`: collect ordinals of all
+// disjunction facts in `fact_nodes[0..fact_count]` once during indexing.
+public machine collect_all_disjunction_facts(
+    nodes: @[PropNode],
+    fact_nodes: @[u64],
+    fact_count: u64,
+    out_disjunctions: @mutable [u64]
+) -> u64
+    requires fact_count <= fact_nodes.length
+    ensures result <= out_disjunctions.length
+{
+    collect_all_disjunction_facts_loop(nodes, fact_nodes, fact_count, 0u64, out_disjunctions, 0u64)
 }
 
 // Ordinal-preserving merge of local CSR slice `by_value_facts[local_start..local_end]`
