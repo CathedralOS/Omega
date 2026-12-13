@@ -196,8 +196,8 @@ export const chapters: Chapter[] = [
           text: "When the program runs, `bump` compares the count with the limit. At 2 of 3, it calls `advance`, which updates the caller’s counter and returns `true`. At 3 of 3, `bump` returns `false` immediately. Nothing writes to the counter.",
         },
         notes: [
-          { text: "The compiler checks each call to `advance` against its `requires` clause before the program runs. On the true branch, `count < limit` proves there’s room to add one." },
-          { text: "The fields hold the state. A `transition` chooses what happens next. Both machines work on the same counter through a mutable borrow." },
+          { text: "The `requires` clause states what must hold when `advance` starts. The compiler checks that condition at each call. On the true branch, `count < limit` proves there’s room to add one." },
+          { text: "The fields hold the state. A `transition` evaluates its condition once and follows the matching branch, called an arm. Here one arm calls `advance` and the other returns a value directly." },
         ],
       },
     ],
@@ -225,14 +225,14 @@ machine cost() -> u8 {
     let pair: u8 = twice(12u8);
     pair + 1u8
 }`,
-          highlight: [4, 9, 10],
+          highlight: [5, 9, 10],
         },
         notes: [
-          { for: 1, text: "`twice` takes an unsigned byte and returns another byte. The caller supplies `n` each time it calls the machine." },
+          { for: 1, text: "In `n: u8`, `n` names the input and `u8` gives its type, an unsigned byte. The arrow points to the return type." },
           { for: 2, text: "Doubling 127 gives 254. Doubling 128 would exceed the largest byte, 255. The caller has to establish the limit." },
           { for: 3, text: "`ensures` tells callers exactly what comes back. At the call below, that makes `pair` equal to 24, so adding the fee is safe." },
           { for: 8, text: "Read this example starting at `cost`. Declaring `twice` first in the file doesn’t make it run first." },
-          { for: 9, text: "`cost` needs the answer before it can continue. The call to `twice` gets its own parameter `n`. Its result becomes the local value `pair`." },
+          { for: 9, text: "`cost` calls `twice` with 12. The suffix in `12u8` says the number is a byte. `let` gives the answer a local name, `pair`." },
           { for: 10, text: "The final expression returns 25. The caller gets the answer even after the locals of `cost` are gone." },
         ],
       },
@@ -1208,7 +1208,7 @@ reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit
     num: "XXI",
     question: "How can a four-byte buffer handle a long line?",
     title: "Validating a line of digits",
-    standfirst: "Read the first line and report whether it consists entirely of ASCII digits. The line must contain at least one digit. The program can check a long line in four-byte chunks because it only needs to remember whether it has seen a digit.",
+    standfirst: "Check that the first line contains at least one ASCII digit and nothing else. After each four-byte chunk, the reader only needs to remember whether it has seen a digit.",
     staves: [
       {
         title: "The complete reader",

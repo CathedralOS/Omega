@@ -239,7 +239,7 @@ ${rail()}
       <h1>Learn<br><em>Omega</em></h1>
       <p class="thesis">Omega is a systems programming language for writing code that controls how data is stored and changed. Its compiler checks that array indexes stay in bounds, arithmetic follows the rules you choose, and calls meet their contracts.</p>
       <p class="thesis">Suppose a counter must never exceed its limit. Testing a few values can miss a mistake. In Omega you can write that rule once and ask the compiler to prove it holds after every update. You decide what to do when the counter is full. The same distinction matters when a program runs out of space or receives bad input.</p>
-      <p class="coderef">Start with the <a href="#ch-1">greeting</a>, try the <a href="#counter-demo">interactive counter</a> or go straight to <a href="#ch-reader">reading a line of digits</a>. Save the source files from each complete program to try it yourself.</p>
+      <p class="coderef">Start with the <a href="#ch-1">greeting</a>, try the <a href="#counter-demo">interactive counter</a> or go straight to <a href="#ch-reader">reading a line of digits</a>. To run the greeting, save its <code>main.omg</code> and the <a href="#ch-build">build file</a> in the same folder.</p>
       <div class="toc">
         ${chapters
           .map(
@@ -279,7 +279,7 @@ ${c.id === "ch-2" ? '    <div id="counter-demo" data-omega-counter-lesson></div>
         ["ownership", "Responsibility for a value. A move transfers that responsibility to a new owner."],
         ["affine", "The default for owned data. A binding can give up its value once. Unused values must be eligible for cleanup."],
         ["[copy]", "A type whose values can be copied and discarded. Passing one by value leaves the original usable."],
-        ["[linear]", "A type whose values must be transferred or consumed exactly once along every normal path."],
+        ["[linear]", "A type whose values must be transferred or consumed exactly once along every normal path. A declared cleanup routine can do the consuming."],
         ["borrow", "Temporary access to someone else’s storage. `@` allows shared reading, `@mutable` exclusive reading and writing, and `@write` exclusive writing without reading the existing contents."],
         ["slice", "A view of a range of elements with a length. `@bytes[..]` borrows the entire sequence for reading."],
         ["stack", "Storage for active calls and their local work. Returning from a call frees its stack space for reuse."],
