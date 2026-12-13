@@ -172,6 +172,14 @@ machine pow2_log2(
     }
 }
 
+// The entire immediate is a ValId for these operations. Packed operands
+// still require their own decoding.
+machine immediate_is_value(
+    opcode: u8
+) -> bool {
+    opcode == |psi|::OP_SELECT || opcode == |psi|::OP_FFMA
+}
+
 // Conservatively checks that `vid` is referenced at most once across all
 // instructions and call arguments so an in-place OP_CONST_INT rewrite cannot
 // disturb any other consumer or proof obligation.
@@ -207,9 +215,8 @@ machine is_single_use_val(
                     true -> n1 + 1,
                     _ -> n1
                 };
-                let n3: u64 = match !skip && ((op == |psi|::OP_SELECT && ins.imm == vid) || (op == |psi|::OP_FFMA && ins.imm == vid) || (op == |psi|::OP_SIMD_PACKED
-                        && |psi|::simd_pk_shape(ins.imm & 255) == 4 && (ins.imm >> 8) == vid) || (op == |psi|::OP_MAKE_SUBSLICE && (((ins.imm >> 16) & 65535) == vid
-                        || (ins.imm & 65535) == vid))) {
+                let n3: u64 = match !skip && ((immediate_is_value(op) && ins.imm == vid) || (op == |psi|::OP_SIMD_PACKED && |psi|::simd_pk_shape(ins.imm & 255) == 4
+                        && (ins.imm >> 8) == vid) || (op == |psi|::OP_MAKE_SUBSLICE && (((ins.imm >> 16) & 65535) == vid || (ins.imm & 65535) == vid))) {
                     true -> n2 + 1,
                     _ -> n2
                 };
@@ -378,7 +385,7 @@ machine rewrite_inst_uses(
                 ((sub_lo & 65535) << 16) | (sub_hi & 65535)
             },
             _ ->
-                match op == |psi|::OP_SELECT || op == |psi|::OP_FFMA {
+                match immediate_is_value(op) {
                     true -> resolve_alias(alias, ins.imm),
                     _ ->
                         match op == |psi|::OP_SIMD_PACKED && |psi|::simd_pk_shape(ins.imm & 255) == 4 {
@@ -2500,8 +2507,7 @@ public machine opt_pass_dead_pure_buf(
                 let op: u8 = ins.op;
                 match op != |psi|::OP_NOP && op != |psi|::OP_CONST_INT && op != |psi|::OP_JUMP {
                     true -> {
-                        // Conservatively count arg0/arg1 (and imm for OP_SELECT) for all non-NOP ops,
-                        // protecting every proof/assert/assume/call/store/branch/return operand:
+                        // Count value uses conservatively, including operands encoded in imm.
                         match op != |psi|::OP_READ && op != |psi|::OP_BORROW && op != |psi|::OP_CALL {
                             true -> inc_u(uses, ins.arg0),
                             _ -> {}
@@ -2510,7 +2516,7 @@ public machine opt_pass_dead_pure_buf(
                             true -> inc_u(uses, ins.arg1),
                             _ -> {}
                         };
-                        match op == |psi|::OP_SELECT {
+                        match immediate_is_value(op) {
                             true -> inc_u(uses, ins.imm),
                             _ -> {}
                         };
@@ -2593,7 +2599,7 @@ public machine opt_pass_dead_pure_buf(
                     true -> dec_u(uses, ins.arg1),
                     _ -> {}
                 };
-                match ins.op == |psi|::OP_SELECT {
+                match immediate_is_value(ins.op) {
                     true -> dec_u(uses, ins.imm),
                     _ -> {}
                 };
