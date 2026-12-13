@@ -19,6 +19,7 @@ pub mod sync_executable;
 pub mod sync_executable_v2;
 #[path = "sync_model/sync_model.rs"]
 mod sync_model;
+mod type_worklist;
 
 pub use component::{component_lock_order, component_normal_effects, component_spin_wait};
 pub use composition::{

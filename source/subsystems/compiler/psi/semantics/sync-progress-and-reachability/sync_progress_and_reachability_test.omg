@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -219,6 +218,53 @@ public machine test_spin_condition_failure_and_equalities()
         negated: false
     };
     assert_true(|pcc|::spin_condition_failure(spin_eq_0, true, a0, false, l0, upd_obs, @empty_guards[..], @empty_guards[..], @eq_zero[..], false) == |pcc|::FAILURE_DEADLOCK);
+}
+
+public machine test_atomic_type_walk_checks_the_last_child_after_repeated_back_edges()
+    satisfies SyncProgressAndReachabilityTests::run
+    crashes? Trap
+{
+    mutable types: [|srb|::TypeNode; 33];
+    fill_chain(@mutable types[..32], 0u64);
+    // Each row refers back to the root before pointing at the next type.
+    // A missing final declaration cannot establish that the input is inert.
+    assert_true(|srb|::structural_type_may_contain_atomic(@types[..32], 1u64));
+    types[31].child_b = 1u64;
+    assert_true(!|srb|::structural_type_may_contain_atomic(@types[..32], 1u64));
+    types[31].has_atomic_field = true;
+    assert_true(|srb|::structural_type_may_contain_atomic(@types[..32], 1u64));
+    types[31].has_atomic_field = false;
+    types[31].shape = 99u64;
+    assert_true(|srb|::structural_type_may_contain_atomic(@types[..32], 1u64));
+    types[31].shape = |srb|::SHAPE_RECORD;
+    types[31].child_b = 33u64;
+    types[32].type_id = 33u64;
+    types[32].shape = |srb|::SHAPE_SCALAR;
+    // The bounded walk cannot certify a child beyond its 32 catalog rows.
+    assert_true(|srb|::structural_type_may_contain_atomic(@types[..], 1u64));
+
+    machine fill_chain(
+        types: @mutable [|srb|::TypeNode],
+        index: u64
+    )
+        requires types.length == 32u64 && index <= types.length
+        terminates by types.length - index
+    {
+        transition index < types.length {
+            true -> {
+                types[index] = |srb|::TypeNode {
+                    type_id: index + 1u64,
+                    has_erased_lifetimes: false,
+                    shape: |srb|::SHAPE_RECORD,
+                    has_atomic_field: false,
+                    child_a: 1u64,
+                    child_b: index + 2u64
+                };
+                fill_chain(types, index + 1u64)
+            },
+            false -> {}
+        }
+    }
 }
 
 public machine test_boundary_classification()
