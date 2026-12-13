@@ -1,0 +1,472 @@
+/*
+psi-to-native/driver/psi-to-native-facade/psi_to_native.omg:
+1:1 Omega port of the `psi-to-native` top-level `NativeProgram` and `NativeEmission`
+facade from `source-rust/subsystems/compiler/psi-to-native/psi_to_native.rs`:
+- Explicit terminal authority policy and permission policy overrides
+- Target input checking, realization proposal, semantic module, and component description queries
+- Request assembly (`finish`) with fallback to default terminal authority policy,
+  stage-input retention gating (`!validators.is_empty()`), and scalar receipt extension
+- `emit`, `emit_with_timings`, `emit_cohort_with_timings`, and `admit_runtime` orchestration
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const MAX_SUPPLIER_DESCRIPTIONS: u64 = 16u64;
+
+public const POLICY_SOURCE_SOURCE_PRODUCT: u64 = 0u64;
+public const POLICY_SOURCE_SAVED_PSI: u64 = 1u64;
+
+public const DEFAULT_TERMINAL_AUTHORITY_POLICY_ID: u64 = 1u64;
+
+public const FACADE_OK: u64 = 0u64;
+public const FACADE_ERR_TARGET_INPUTS: u64 = 1u64;
+public const FACADE_ERR_IMAGE_REQUEST: u64 = 2u64;
+public const FACADE_ERR_COMPILE: u64 = 3u64;
+public const FACADE_ERR_STAGE_VALIDATION: u64 = 4u64;
+public const FACADE_ERR_COHORT_CALLBACK: u64 = 5u64;
+public const FACADE_ERR_RUNTIME_ADMISSION: u64 = 6u64;
+
+public data ComponentDescriptionEntry [copy] {
+    package_key_id: u64;
+    verified_component_id: u64;
+}
+
+public data StageValidatorSpec [copy] {
+    validator_count: u64;
+    all_validators_pass: bool;
+}
+
+public data NativeEmission [copy] {
+    ok: bool;
+    status: u64;
+    image_id: u64;
+    target_profile_id: u64;
+    validation_row_count: u64;
+    retained_stage_inputs: bool;
+    timings_reported: bool;
+}
+
+public data NativeProgram [copy] {
+    policy_source: u64;
+    terminal_artifact_id: u64;
+    semantic_module_id: u64;
+    realization_proposal_id: u64;
+    target_profile_id: u64;
+    target_inputs_valid: bool;
+    image_request_valid: bool;
+    supplier_count: u64;
+    supplier_package_ids: [u64; 16];
+    supplier_component_ids: [u64; 16];
+    accepted_permissions_policy_id: u64;
+    has_terminal_authority_policy: bool;
+    terminal_authority_policy_id: u64;
+    has_terminal_authority_permission_policy: bool;
+    terminal_authority_permission_policy_id: u64;
+    has_isolated_execution_grant: bool;
+    isolated_execution_grant_id: u64;
+    installation_assumption_count: u64;
+}
+
+public data NativeCompileRequestSummary [copy] {
+    ok: bool;
+    error_code: u64;
+    policy_source: u64;
+    supplier_count: u64;
+    retain_native_stage_inputs: bool;
+    installation_assumption_count: u64;
+    private_entry_ram_count: u64;
+    has_isolated_execution_grant: bool;
+    isolated_execution_grant_id: u64;
+    effective_terminal_authority_policy_id: u64;
+    accepted_package_permission_policy_id: u64;
+    has_terminal_authority_permission_policy: bool;
+    terminal_authority_permission_policy_id: u64;
+    image_request_profile_id: u64;
+}
+
+public data CohortEmissionResult [copy] {
+    ok: bool;
+    status: u64;
+    emitted_image_count: u64;
+    canonical_artifact_id: u64;
+    has_runtime_provisions: bool;
+    retained_stage_inputs: bool;
+    timings_reported: bool;
+}
+
+public data RuntimeAdmissionResult [copy] {
+    ok: bool;
+    status: u64;
+    admitted_program_id: u64;
+    total_accounting_receipts: u64;
+    retained_stage_inputs: bool;
+}
+
+// Supply an explicit receiving mechanism-classification policy for this realization.
+public machine with_terminal_authority_policy(
+    program: NativeProgram,
+    policy_id: u64
+) -> NativeProgram
+    reaches none
+{
+    NativeProgram {
+        policy_source: program.policy_source,
+        terminal_artifact_id: program.terminal_artifact_id,
+        semantic_module_id: program.semantic_module_id,
+        realization_proposal_id: program.realization_proposal_id,
+        target_profile_id: program.target_profile_id,
+        target_inputs_valid: program.target_inputs_valid,
+        image_request_valid: program.image_request_valid,
+        supplier_count: program.supplier_count,
+        supplier_package_ids: program.supplier_package_ids,
+        supplier_component_ids: program.supplier_component_ids,
+        accepted_permissions_policy_id: program.accepted_permissions_policy_id,
+        has_terminal_authority_policy: true,
+        terminal_authority_policy_id: policy_id,
+        has_terminal_authority_permission_policy: program.has_terminal_authority_permission_policy,
+        terminal_authority_permission_policy_id: program.terminal_authority_permission_policy_id,
+        has_isolated_execution_grant: program.has_isolated_execution_grant,
+        isolated_execution_grant_id: program.isolated_execution_grant_id,
+        installation_assumption_count: program.installation_assumption_count
+    }
+}
+
+// Supply an explicit receiving permission policy for deployment admission.
+public machine with_terminal_authority_permission_policy(
+    program: NativeProgram,
+    policy_id: u64
+) -> NativeProgram
+    reaches none
+{
+    NativeProgram {
+        policy_source: program.policy_source,
+        terminal_artifact_id: program.terminal_artifact_id,
+        semantic_module_id: program.semantic_module_id,
+        realization_proposal_id: program.realization_proposal_id,
+        target_profile_id: program.target_profile_id,
+        target_inputs_valid: program.target_inputs_valid,
+        image_request_valid: program.image_request_valid,
+        supplier_count: program.supplier_count,
+        supplier_package_ids: program.supplier_package_ids,
+        supplier_component_ids: program.supplier_component_ids,
+        accepted_permissions_policy_id: program.accepted_permissions_policy_id,
+        has_terminal_authority_policy: program.has_terminal_authority_policy,
+        terminal_authority_policy_id: program.terminal_authority_policy_id,
+        has_terminal_authority_permission_policy: true,
+        terminal_authority_permission_policy_id: policy_id,
+        has_isolated_execution_grant: program.has_isolated_execution_grant,
+        isolated_execution_grant_id: program.isolated_execution_grant_id,
+        installation_assumption_count: program.installation_assumption_count
+    }
+}
+
+public machine check_target(
+    program: NativeProgram
+) -> u64
+    reaches none
+{
+    match program.target_inputs_valid {
+        true -> FACADE_OK,
+        false -> FACADE_ERR_TARGET_INPUTS
+    }
+}
+
+public machine native_realization_proposal_id(
+    program: NativeProgram
+) -> u64
+    reaches none
+{
+    program.realization_proposal_id
+}
+
+public machine semantic_module_id(
+    program: NativeProgram
+) -> u64
+    reaches none
+{
+    program.semantic_module_id
+}
+
+// Portable supplier descriptions proposed to the receiving source Product.
+public machine collect_component_descriptions(
+    program: NativeProgram,
+    output: @mutable [ComponentDescriptionEntry]
+) -> u64
+    reaches none
+    ensures result <= output.length && result <= MAX_SUPPLIER_DESCRIPTIONS
+{
+    let clamped_suppliers: u64 = match program.supplier_count <= MAX_SUPPLIER_DESCRIPTIONS {
+        true -> program.supplier_count,
+        false -> MAX_SUPPLIER_DESCRIPTIONS
+    };
+    let copy_count: u64 = match clamped_suppliers <= output.length {
+        true -> clamped_suppliers,
+        false -> output.length
+    };
+    copy_entries(program, output, copy_count, 0u64);
+    copy_count
+
+    machine copy_entries(
+        program: NativeProgram,
+        output: @mutable [ComponentDescriptionEntry],
+        count: u64,
+        supplier_index: u64
+    )
+        requires count <= output.length && count <= MAX_SUPPLIER_DESCRIPTIONS && supplier_index <= count
+        reaches none
+        terminates by count - supplier_index
+    {
+        transition supplier_index < count {
+            true -> {
+                output[supplier_index] = ComponentDescriptionEntry {
+                    package_key_id: program.supplier_package_ids[supplier_index],
+                    verified_component_id: program.supplier_component_ids[supplier_index]
+                };
+                copy_entries(program, output, count, supplier_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Assemble the `NativeCompileRequest` mirroring `NativeProgram::finish`.
+public machine build_native_compile_request(
+    program: NativeProgram,
+    private_entry_ram_count: u64,
+    retain_native_stage_inputs: bool,
+    default_authority_policy_id: u64
+) -> NativeCompileRequestSummary
+    reaches none
+{
+    match !program.image_request_valid {
+        true ->
+            NativeCompileRequestSummary {
+                ok: false,
+                error_code: FACADE_ERR_IMAGE_REQUEST,
+                policy_source: program.policy_source,
+                supplier_count: program.supplier_count,
+                retain_native_stage_inputs: retain_native_stage_inputs,
+                installation_assumption_count: program.installation_assumption_count,
+                private_entry_ram_count: private_entry_ram_count,
+                has_isolated_execution_grant: program.has_isolated_execution_grant,
+                isolated_execution_grant_id: program.isolated_execution_grant_id,
+                effective_terminal_authority_policy_id: 0u64,
+                accepted_package_permission_policy_id: program.accepted_permissions_policy_id,
+                has_terminal_authority_permission_policy: program.has_terminal_authority_permission_policy,
+                terminal_authority_permission_policy_id: program.terminal_authority_permission_policy_id,
+                image_request_profile_id: 0u64
+            },
+        false -> {
+            let effective_authority_policy: u64 = match program.has_terminal_authority_policy {
+                true -> program.terminal_authority_policy_id,
+                false -> default_authority_policy_id
+            };
+            NativeCompileRequestSummary {
+                ok: true,
+                error_code: FACADE_OK,
+                policy_source: program.policy_source,
+                supplier_count: program.supplier_count,
+                retain_native_stage_inputs: retain_native_stage_inputs,
+                installation_assumption_count: program.installation_assumption_count,
+                private_entry_ram_count: private_entry_ram_count,
+                has_isolated_execution_grant: program.has_isolated_execution_grant,
+                isolated_execution_grant_id: program.isolated_execution_grant_id,
+                effective_terminal_authority_policy_id: effective_authority_policy,
+                accepted_package_permission_policy_id: program.accepted_permissions_policy_id,
+                has_terminal_authority_permission_policy: program.has_terminal_authority_permission_policy,
+                terminal_authority_permission_policy_id: program.terminal_authority_permission_policy_id,
+                image_request_profile_id: program.target_profile_id
+            }
+        }
+    }
+}
+
+public machine emit_native_program_with_timings(
+    program: NativeProgram,
+    private_entry_ram_count: u64,
+    validators: StageValidatorSpec,
+    default_authority_policy_id: u64,
+    compile_succeeds: bool,
+    emitted_image_id: u64
+) -> NativeEmission
+    reaches none
+{
+    let retain_inputs: bool = validators.validator_count > 0u64;
+    let request: NativeCompileRequestSummary = build_native_compile_request(program, private_entry_ram_count, retain_inputs, default_authority_policy_id);
+    // `clock.report(timings)` runs before returning any error from `finish`.
+    match !request.ok {
+        true ->
+            NativeEmission {
+                ok: false,
+                status: request.error_code,
+                image_id: 0u64,
+                target_profile_id: program.target_profile_id,
+                validation_row_count: 0u64,
+                retained_stage_inputs: retain_inputs,
+                timings_reported: true
+            },
+        false ->
+            match !compile_succeeds {
+                true ->
+                    NativeEmission {
+                        ok: false,
+                        status: FACADE_ERR_COMPILE,
+                        image_id: 0u64,
+                        target_profile_id: program.target_profile_id,
+                        validation_row_count: 0u64,
+                        retained_stage_inputs: retain_inputs,
+                        timings_reported: true
+                    },
+                false ->
+                    match retain_inputs && !validators.all_validators_pass {
+                        true ->
+                            NativeEmission {
+                                ok: false,
+                                status: FACADE_ERR_STAGE_VALIDATION,
+                                image_id: 0u64,
+                                target_profile_id: program.target_profile_id,
+                                validation_row_count: 0u64,
+                                retained_stage_inputs: retain_inputs,
+                                timings_reported: true
+                            },
+                        false ->
+                            NativeEmission {
+                                ok: true,
+                                status: FACADE_OK,
+                                image_id: emitted_image_id,
+                                target_profile_id: program.target_profile_id,
+                                validation_row_count: validators.validator_count,
+                                retained_stage_inputs: retain_inputs,
+                                timings_reported: true
+                            }
+                    }
+            }
+    }
+}
+
+public machine emit_native_program(
+    program: NativeProgram,
+    private_entry_ram_count: u64,
+    validators: StageValidatorSpec,
+    compile_succeeds: bool,
+    emitted_image_id: u64
+) -> NativeEmission
+    reaches none
+{
+    emit_native_program_with_timings(program, private_entry_ram_count, validators, DEFAULT_TERMINAL_AUTHORITY_POLICY_ID, compile_succeeds, emitted_image_id)
+}
+
+public machine emit_cohort_with_timings(
+    program: NativeProgram,
+    cohort_entries: @[u64],
+    private_entry_ram_count: u64,
+    default_authority_policy_id: u64,
+    has_callback_failure: bool,
+    failing_entry_index: u64,
+    has_runtime_provisions: bool
+) -> CohortEmissionResult
+    reaches none
+{
+    let request: NativeCompileRequestSummary = build_native_compile_request(program, private_entry_ram_count, false, default_authority_policy_id);
+    match !request.ok {
+        true ->
+            CohortEmissionResult {
+                ok: false,
+                status: request.error_code,
+                emitted_image_count: 0u64,
+                canonical_artifact_id: 0u64,
+                has_runtime_provisions: false,
+                retained_stage_inputs: false,
+                timings_reported: true
+            },
+        false -> emit_entries_loop(program, cohort_entries, has_callback_failure, failing_entry_index, has_runtime_provisions, 0u64)
+    }
+
+    machine emit_entries_loop(
+        program: NativeProgram,
+        entries: @[u64],
+        has_failure: bool,
+        failure_index: u64,
+        runtime_provisions: bool,
+        entry_index: u64
+    ) -> CohortEmissionResult
+        requires entry_index <= entries.length
+        reaches none
+        terminates by entries.length - entry_index
+    {
+        transition entry_index < entries.length {
+            true -> {
+                transition has_failure && entry_index == failure_index {
+                    true ->
+                        CohortEmissionResult {
+                            ok: false,
+                            status: FACADE_ERR_COHORT_CALLBACK,
+                            emitted_image_count: entry_index,
+                            canonical_artifact_id: 0u64,
+                            has_runtime_provisions: false,
+                            retained_stage_inputs: false,
+                            timings_reported: true
+                        },
+                    false -> emit_entries_loop(program, entries, has_failure, failure_index, runtime_provisions, entry_index + 1u64)
+                }
+            },
+            false ->
+                CohortEmissionResult {
+                    ok: true,
+                    status: FACADE_OK,
+                    emitted_image_count: entries.length,
+                    canonical_artifact_id: program.terminal_artifact_id,
+                    has_runtime_provisions: runtime_provisions,
+                    retained_stage_inputs: false,
+                    timings_reported: true
+                }
+        }
+    }
+}
+
+public machine admit_runtime_program(
+    program: NativeProgram,
+    private_entry_ram_count: u64,
+    default_authority_policy_id: u64,
+    initial_accounting_receipts: u64,
+    emitted_scalar_receipts: u64,
+    admission_succeeds: bool
+) -> RuntimeAdmissionResult
+    requires initial_accounting_receipts <= 18446744073709551615u64 - emitted_scalar_receipts
+    reaches none
+{
+    let request: NativeCompileRequestSummary = build_native_compile_request(program, private_entry_ram_count, false, default_authority_policy_id);
+    // If `image_request` fails before `finish` executes, no scalar receipts are produced.
+    match !request.ok {
+        true ->
+            RuntimeAdmissionResult {
+                ok: false,
+                status: request.error_code,
+                admitted_program_id: 0u64,
+                total_accounting_receipts: initial_accounting_receipts,
+                retained_stage_inputs: false
+            },
+        false -> {
+            // `accounting.extend(receipts)` always runs after `finish`, even if admission returns an error.
+            let total_receipts: u64 = initial_accounting_receipts + emitted_scalar_receipts;
+            match admission_succeeds {
+                true ->
+                    RuntimeAdmissionResult {
+                        ok: true,
+                        status: FACADE_OK,
+                        admitted_program_id: program.terminal_artifact_id,
+                        total_accounting_receipts: total_receipts,
+                        retained_stage_inputs: false
+                    },
+                false ->
+                    RuntimeAdmissionResult {
+                        ok: false,
+                        status: FACADE_ERR_RUNTIME_ADMISSION,
+                        admitted_program_id: 0u64,
+                        total_accounting_receipts: total_receipts,
+                        retained_stage_inputs: false
+                    }
+            }
+        }
+    }
+}

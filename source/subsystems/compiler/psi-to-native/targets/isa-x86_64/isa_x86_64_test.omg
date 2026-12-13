@@ -1,8 +1,10 @@
 // Tests for `backend_isa_x86_64` core: ieee_float, hosted_kernel, and frame_protocol.
 
 use {compiler_foundation}/language-core/native_arch.omg as na;
+use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
 use {backend_target}/target_profile.omg as tp;
 use {backend_target}/aarch64_features.omg as af;
+use {backend_target}/x86_features.omg as xf;
 use {backend_calling_conventions}/frame_unwind.omg as fu;
 use {backend_target_x86_64}/frame_protocol.omg as tfp;
 use {backend_target_x86_64}/physical_model.omg as pm;
@@ -23,6 +25,10 @@ use packed_avx2_vector256.omg as pa256;
 use packed_register_ops.omg as pro;
 use packed_memory_ops.omg as pmo;
 use memory_validation_and_effects.omg as mve;
+use cpu_features_encoding.omg as cpu_feat;
+use callback_field_encoding.omg as cb_field;
+use normalized_foreign_call_encoding.omg as norm_call;
+use branch_forms_encoding.omg as branch_forms;
 
 public data IsaX86Bufs {
     prologue: [u8; 256];
@@ -1621,4 +1627,470 @@ machine test_memory_validation_and_effects(
             _ -> false
         }
     );
+}
+
+data PatternSearchResult [copy] {
+    found: bool;
+    position: u64;
+}
+
+machine pattern_matches_at(
+    haystack: @[u8],
+    start: u64,
+    needle: @[u8],
+    offset: u64
+) -> bool
+    requires start <= haystack.length && needle.length <= haystack.length - start && offset <= needle.length
+    terminates by needle.length - offset
+{
+    transition offset < needle.length {
+        true -> {
+            transition haystack[start + offset] == needle[offset] {
+                true -> pattern_matches_at(haystack, start, needle, offset + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine find_pattern(
+    haystack: @[u8],
+    needle: @[u8],
+    cursor: u64
+) -> PatternSearchResult
+    requires cursor <= haystack.length
+    terminates by haystack.length - cursor
+{
+    transition needle.length <= haystack.length - cursor {
+        true -> {
+            transition pattern_matches_at(haystack, cursor, needle, 0u64) {
+                true -> PatternSearchResult { found: true, position: cursor },
+                _ -> {
+                    transition cursor < haystack.length {
+                        true -> find_pattern(haystack, needle, cursor + 1u64),
+                        _ -> PatternSearchResult { found: false, position: 0u64 }
+                    }
+                }
+            }
+        },
+        _ -> PatternSearchResult { found: false, position: 0u64 }
+    }
+}
+
+machine check_x86_cpu_probe_destinations(
+    feature: u8,
+    destination: u8,
+    output: @mutable [u8]
+)
+    requires destination <= 16u8 && output.length >= 128u64
+    crashes? Trap
+    terminates by 16u8 - destination
+{
+    transition destination < 16u8 {
+        true -> {
+            match destination == 4u8 {
+                true -> {
+                    assert_true(!|cpu_feat|::encode_x86_64_cpu_feature_probe(feature, 4u8, output).ok);
+                },
+                _ -> {
+                    let encoded: |sfe|::AppendResult = |cpu_feat|::encode_x86_64_cpu_feature_probe(feature, destination, output);
+                    assert_true(encoded.ok && encoded.next_len <= |cpu_feat|::X86_CPU_PROBE_MAX_BYTES);
+                    let cpuid_pattern: [u8; 2] = [0x0fu8, 0xa2u8];
+                    let xgetbv_pattern: [u8; 3] = [0x0fu8, 0x01u8, 0xd0u8];
+                    let xsave_guard_pattern: [u8; 7] = [0x81u8, 0xf9u8, 0u8, 0u8, 0u8, 0x1cu8, 0x75u8];
+                    let cpuid_hit: PatternSearchResult = find_pattern(@output[0u64..encoded.next_len], @cpuid_pattern[..], 0u64);
+                    let xgetbv_hit: PatternSearchResult = find_pattern(@output[0u64..encoded.next_len], @xgetbv_pattern[..], 0u64);
+                    let implied: |xf|::X86FeatureSet = |xf|::x86_set_with_implied(|xf|::x86_set_from_feature(feature));
+                    let needs_state: bool = |xf|::x86_set_contains(implied, |xf|::X86_FEAT_AVX);
+                    assert_true(cpuid_hit.found);
+                    assert_true(xgetbv_hit.found == needs_state);
+                    match xgetbv_hit.found {
+                        true -> {
+                            let guard_hit: PatternSearchResult = find_pattern(@output[0u64..encoded.next_len], @xsave_guard_pattern[..], 0u64);
+                            assert_true(xgetbv_hit.position > cpuid_hit.position);
+                            assert_true(guard_hit.found && guard_hit.position < xgetbv_hit.position);
+                        },
+                        _ -> {}
+                    };
+                }
+            };
+            check_x86_cpu_probe_destinations(feature, destination + 1u8, output)
+        },
+        _ -> {}
+    }
+}
+
+machine check_x86_cpu_probe_all_features(
+    feature_index: u64,
+    output: @mutable [u8]
+)
+    requires feature_index <= |xf|::X86_FEATURE_COUNT && output.length >= 128u64
+    crashes? Trap
+    terminates by |xf|::X86_FEATURE_COUNT - feature_index
+{
+    transition feature_index < |xf|::X86_FEATURE_COUNT {
+        true -> {
+            let feature: u8 = |xf|::X86_ALL_FEATURES[feature_index];
+            check_x86_cpu_probe_destinations(feature, 0u8, output);
+            check_x86_cpu_probe_all_features(feature_index + 1u64, output)
+        },
+        _ -> {}
+    }
+}
+
+machine test_x86_cpu_feature_probes(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+{
+    check_x86_cpu_probe_all_features(0u64, @mutable bufs.sel_buf[..]);
+    assert_true(!|cpu_feat|::encode_x86_64_cpu_feature_probe(0u8, 0u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|cpu_feat|::encode_x86_64_cpu_feature_probe(|xf|::X86_FEAT_SSE2, 16u8, @mutable bufs.sel_buf[..]).ok);
+}
+
+machine test_x86_callback_field_and_normalized_foreign_call(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+{
+    let reg_r11: |na|::MachineRegister = |na|::reg_x86_gpr(11u8);
+    let reg_r10: |na|::MachineRegister = |na|::reg_x86_gpr(10u8);
+    let reg_rax: |na|::MachineRegister = |na|::reg_x86_gpr(0u8);
+    let reg_rdi: |na|::MachineRegister = |na|::reg_x86_gpr(7u8);
+    let reg_r12: |na|::MachineRegister = |na|::reg_x86_gpr(12u8);
+
+    // Whole 64-bit placement at offset 16: mov r10, r11 (3B) + mov [rdi + 16], r10 (7B) = 10B.
+    let whole_placement: |sf|::LayoutPlacementReport = |sf|::placement_at(16u64);
+    let whole_res: |sfe|::AppendResult = |cb_field|::append_x86_64_callback_field_fragment(
+        @mutable bufs.sel_buf[..],
+        0u64,
+        reg_r11,
+        reg_rdi,
+        reg_r10,
+        reg_rax,
+        whole_placement
+    );
+    assert_true(whole_res.ok && whole_res.next_len == 10u64);
+    assert_true(bufs.sel_buf[0u64] == 0x4du8 && bufs.sel_buf[1u64] == 0x89u8 && bufs.sel_buf[2u64] == 0xdau8);
+    assert_true(bufs.sel_buf[3u64] == 0x4cu8 && bufs.sel_buf[4u64] == 0x89u8 && bufs.sel_buf[5u64] == 0x97u8 && bufs.sel_buf[6u64] == 16u8);
+
+    // Root R12 (low 3 bits == 4) emits SIB byte 0x24 -> 11 bytes.
+    let sib_res: |sfe|::AppendResult = |cb_field|::append_x86_64_callback_field_fragment(
+        @mutable bufs.sel_buf[..],
+        0u64,
+        reg_r11,
+        reg_r12,
+        reg_r10,
+        reg_rax,
+        whole_placement
+    );
+    assert_true(sib_res.ok && sib_res.next_len == 11u64 && bufs.sel_buf[6u64] == 0x24u8);
+
+    // 16-bit partial field emits 0x66 store prefix; 24-bit (3-byte) non-power-of-two emits byte loop.
+    let partial16: |sf|::LayoutPlacementReport = |sf|::placement_bits(4u64, 16u64, 2u64, 0u64, 8u64);
+    let p16_res: |sfe|::AppendResult = |cb_field|::append_x86_64_callback_field_fragment(
+        @mutable bufs.sel_buf[..],
+        0u64,
+        reg_r11,
+        reg_rdi,
+        reg_r10,
+        reg_rax,
+        partial16
+    );
+    assert_true(p16_res.ok && p16_res.next_len > 20u64);
+
+    let odd24: |sf|::LayoutPlacementReport = |sf|::placement_bits(8u64, 24u64, 0u64, 0u64, 16u64);
+    let odd_res: |sfe|::AppendResult = |cb_field|::append_x86_64_callback_field_fragment(
+        @mutable bufs.sel_buf[..],
+        0u64,
+        reg_r11,
+        reg_rdi,
+        reg_r10,
+        reg_rax,
+        odd24
+    );
+    assert_true(odd_res.ok && odd_res.next_len > 40u64);
+
+    // Aliasing and non-GPR rejection.
+    assert_true(!|cb_field|::append_x86_64_callback_field_fragment(@mutable bufs.sel_buf[..], 0u64, reg_r11, reg_r11, reg_r10, reg_rax, whole_placement).ok);
+    assert_true(!|cb_field|::append_x86_64_callback_field_fragment(
+        @mutable bufs.sel_buf[..],
+        0u64,
+        |na|::reg_x86_xmm(0u8),
+        reg_rdi,
+        reg_r10,
+        reg_rax,
+        whole_placement
+    ).ok);
+
+    // Normalized foreign call template: Register + OutgoingStack (short & disp32) + RecordField.
+    let placements: [|sf|::LayoutPlacementReport; 1] = [whole_placement];
+    let destinations: [|norm_call|::X86CallbackDestination; 4] = [
+        |norm_call|::X86CallbackDestination {
+            kind: |norm_call|::CALLBACK_DEST_REGISTER,
+            register: reg_rdi,
+            stack_byte_offset: 0u32,
+            placement_start: 0u64,
+            placement_count: 0u64
+        },
+        |norm_call|::X86CallbackDestination {
+            kind: |norm_call|::CALLBACK_DEST_OUTGOING_STACK,
+            register: reg_rax,
+            stack_byte_offset: 32u32,
+            placement_start: 0u64,
+            placement_count: 0u64
+        },
+        |norm_call|::X86CallbackDestination {
+            kind: |norm_call|::CALLBACK_DEST_OUTGOING_STACK,
+            register: reg_rax,
+            stack_byte_offset: 256u32,
+            placement_start: 0u64,
+            placement_count: 0u64
+        },
+        |norm_call|::X86CallbackDestination {
+            kind: |norm_call|::CALLBACK_DEST_RECORD_FIELD,
+            register: reg_rdi,
+            stack_byte_offset: 0u32,
+            placement_start: 0u64,
+            placement_count: 1u64
+        }
+    ];
+    let contracts: [|norm_call|::X86ExpectedCallbackContract; 4] = [
+        |norm_call|::X86ExpectedCallbackContract {
+            is_field: false,
+            is_register_location: true,
+            register: reg_rdi,
+            stack_byte_offset: 0u32,
+            placement_start: 0u64,
+            placement_count: 0u64
+        },
+        |norm_call|::X86ExpectedCallbackContract {
+            is_field: false,
+            is_register_location: false,
+            register: reg_rax,
+            stack_byte_offset: 32u32,
+            placement_start: 0u64,
+            placement_count: 0u64
+        },
+        |norm_call|::X86ExpectedCallbackContract {
+            is_field: false,
+            is_register_location: false,
+            register: reg_rax,
+            stack_byte_offset: 256u32,
+            placement_start: 0u64,
+            placement_count: 0u64
+        },
+        |norm_call|::X86ExpectedCallbackContract {
+            is_field: true,
+            is_register_location: true,
+            register: reg_rdi,
+            stack_byte_offset: 0u32,
+            placement_start: 0u64,
+            placement_count: 1u64
+        }
+    ];
+    mutable mats: [|norm_call|::X86CallbackMaterialization; 4];
+    mutable scratch_mats: [|norm_call|::X86CallbackMaterialization; 4];
+
+    let encoded_call: |norm_call|::X86NormalizedForeignCallTemplateResult = |norm_call|::encode_x86_64_normalized_foreign_call_template(
+        true,
+        7u32,
+        3u32,
+        false,
+        @contracts[..],
+        @placements[..],
+        @destinations[..],
+        @placements[..],
+        @mutable bufs.sel_buf[..],
+        @mutable mats[..]
+    );
+    // 7 + 12 + 15 + (7 + 10) + 5 = 56 bytes.
+    assert_true(encoded_call.ok && encoded_call.error == |norm_call|::TEMPLATE_OK && encoded_call.byte_length == 56u64);
+    assert_true(encoded_call.fixup.opcode_byte_offset == 51u16 && encoded_call.fixup.patch_byte_offset == 52u16 && encoded_call.fixup.reference_byte_offset == 56u16);
+    assert_true(encoded_call.fixup.state == |norm_call|::FIXUP_STATE_UNRESOLVED_IMPORT_FIELD_V1 && encoded_call.fixup.callback_count == 4u64);
+    assert_true(mats[0u64].materialization_byte_count == 7u16 && mats[1u64].materialization_byte_count == 12u16 && mats[2u64].materialization_byte_count == 15u16
+        && mats[3u64].materialization_byte_count == 17u16);
+
+    // Validate exact match.
+    let validated: |norm_call|::X86NormalizedForeignCallTemplateResult = |norm_call|::validate_x86_64_normalized_foreign_call_template(
+        true,
+        7u32,
+        3u32,
+        false,
+        @contracts[..],
+        @placements[..],
+        @destinations[..],
+        @placements[..],
+        @bufs.sel_buf[0u64..56u64],
+        encoded_call.fixup,
+        @mats[..],
+        @mutable bufs.wl_buf[..],
+        @mutable scratch_mats[..]
+    );
+    assert_true(validated.ok && validated.error == |norm_call|::TEMPLATE_OK);
+
+    // Corrupt fixup ordinal -> TEMPLATE_ERR_FIXUP_MISMATCH.
+    let bad_fixup: |norm_call|::X86NormalizedForeignCallFixup = |norm_call|::X86NormalizedForeignCallFixup {
+        kind: encoded_call.fixup.kind,
+        state: encoded_call.fixup.state,
+        boundary_id: encoded_call.fixup.boundary_id,
+        ordinal: 99u32,
+        opcode_byte_offset: encoded_call.fixup.opcode_byte_offset,
+        patch_byte_offset: encoded_call.fixup.patch_byte_offset,
+        reference_byte_offset: encoded_call.fixup.reference_byte_offset,
+        patch_byte_width: encoded_call.fixup.patch_byte_width,
+        callback_count: encoded_call.fixup.callback_count
+    };
+    let fixup_mismatch: |norm_call|::X86NormalizedForeignCallTemplateResult = |norm_call|::validate_x86_64_normalized_foreign_call_template(
+        true,
+        7u32,
+        3u32,
+        false,
+        @contracts[..],
+        @placements[..],
+        @destinations[..],
+        @placements[..],
+        @bufs.sel_buf[0u64..56u64],
+        bad_fixup,
+        @mats[..],
+        @mutable bufs.wl_buf[..],
+        @mutable scratch_mats[..]
+    );
+    assert_true(!fixup_mismatch.ok && fixup_mismatch.error == |norm_call|::TEMPLATE_ERR_FIXUP_MISMATCH);
+
+    // Fixed activation with callbacks is rejected; fixed activation without callbacks succeeds with FixedActivation state.
+    let fixed_bad: |norm_call|::X86NormalizedForeignCallTemplateResult = |norm_call|::encode_x86_64_normalized_foreign_call_template(
+        true,
+        7u32,
+        3u32,
+        true,
+        @contracts[..],
+        @placements[..],
+        @destinations[..],
+        @placements[..],
+        @mutable bufs.sel_buf[..],
+        @mutable mats[..]
+    );
+    assert_true(!fixed_bad.ok && fixed_bad.error == |norm_call|::TEMPLATE_ERR_MALFORMED_TEMPLATE);
+
+    let empty_dests: [|norm_call|::X86CallbackDestination; 0] = [];
+    let empty_contracts: [|norm_call|::X86ExpectedCallbackContract; 0] = [];
+    let fixed_ok: |norm_call|::X86NormalizedForeignCallTemplateResult = |norm_call|::encode_x86_64_normalized_foreign_call_template(
+        true,
+        7u32,
+        3u32,
+        true,
+        @empty_contracts[..],
+        @placements[..],
+        @empty_dests[..],
+        @placements[..],
+        @mutable bufs.sel_buf[..],
+        @mutable mats[..]
+    );
+    assert_true(fixed_ok.ok && fixed_ok.byte_length == 5u64 && fixed_ok.fixup.state == |norm_call|::FIXUP_STATE_UNRESOLVED_FIXED_ACTIVATION_FIELD_V1);
+}
+
+machine test_x86_branch_forms_encoding(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+{
+    let nz_key: |branch_forms|::BranchAlternativeKey = |branch_forms|::BranchAlternativeKey {
+        family: |branch_forms|::FAMILY_CONDITIONAL_BRANCH_NONZERO,
+        variant: 0u32
+    };
+    let z_key: |branch_forms|::BranchAlternativeKey = |branch_forms|::BranchAlternativeKey {
+        family: |branch_forms|::FAMILY_CONDITIONAL_BRANCH_ZERO,
+        variant: 0u32
+    };
+    let ult_near: |branch_forms|::BranchAlternativeKey = |branch_forms|::BranchAlternativeKey {
+        family: |branch_forms|::FAMILY_CONDITIONAL_BRANCH_U64_LESS_THAN,
+        variant: 0u32
+    };
+    let ult_short: |branch_forms|::BranchAlternativeKey = |branch_forms|::BranchAlternativeKey {
+        family: |branch_forms|::FAMILY_CONDITIONAL_BRANCH_U64_LESS_THAN,
+        variant: 1u32
+    };
+    let ilt_short: |branch_forms|::BranchAlternativeKey = |branch_forms|::BranchAlternativeKey {
+        family: |branch_forms|::FAMILY_CONDITIONAL_BRANCH_I64_LESS_THAN,
+        variant: 1u32
+    };
+    let uge_near: |branch_forms|::BranchAlternativeKey = |branch_forms|::BranchAlternativeKey {
+        family: |branch_forms|::FAMILY_CONDITIONAL_BRANCH_U64_GREATER_OR_EQUAL,
+        variant: 0u32
+    };
+    let ige_short: |branch_forms|::BranchAlternativeKey = |branch_forms|::BranchAlternativeKey {
+        family: |branch_forms|::FAMILY_CONDITIONAL_BRANCH_I64_GREATER_OR_EQUAL,
+        variant: 1u32
+    };
+    let ule_near: |branch_forms|::BranchAlternativeKey = |branch_forms|::BranchAlternativeKey {
+        family: |branch_forms|::FAMILY_CONDITIONAL_BRANCH_U64_LESS_OR_EQUAL,
+        variant: 0u32
+    };
+    let ugt_short: |branch_forms|::BranchAlternativeKey = |branch_forms|::BranchAlternativeKey {
+        family: |branch_forms|::FAMILY_CONDITIONAL_BRANCH_U64_GREATER_THAN,
+        variant: 1u32
+    };
+
+    // Near & short NonZero / Zero forms.
+    let nz_near: |branch_forms|::BranchFormResult = |branch_forms|::encode_x86_64_selected_nonzero_branch_form(true, nz_key, 256i64);
+    assert_true(nz_near.ok && nz_near.byte_length == 6u8 && nz_near.bytes[0u64] == 0x0fu8 && nz_near.bytes[1u64] == 0x85u8 && nz_near.bytes[3u64] == 1u8);
+    assert_true(|branch_forms|::validate_x86_64_selected_nonzero_branch_form(true, nz_key, 256i64, @nz_near.bytes[0u64..6u64]).ok);
+
+    let nz_short: |branch_forms|::BranchFormResult = |branch_forms|::encode_x86_64_selected_short_nonzero_branch_form(true, nz_key, -4i64);
+    assert_true(nz_short.ok && nz_short.byte_length == 2u8 && nz_short.bytes[0u64] == 0x75u8 && nz_short.bytes[1u64] == 0xfcu8);
+    assert_true(|branch_forms|::validate_x86_64_selected_short_nonzero_branch_form(true, nz_key, -4i64, @nz_short.bytes[0u64..2u64]).ok);
+
+    let z_near: |branch_forms|::BranchFormResult = |branch_forms|::encode_x86_64_selected_zero_branch_form(true, z_key, 16i64);
+    assert_true(z_near.ok && z_near.byte_length == 6u8 && z_near.bytes[1u64] == 0x84u8);
+    assert_true(|branch_forms|::validate_x86_64_selected_zero_branch_form(true, z_key, 16i64, @z_near.bytes[0u64..6u64]).ok);
+
+    let z_short: |branch_forms|::BranchFormResult = |branch_forms|::encode_x86_64_selected_short_zero_branch_form(true, z_key, 12i64);
+    assert_true(z_short.ok && z_short.byte_length == 2u8 && z_short.bytes[0u64] == 0x74u8 && z_short.bytes[1u64] == 12u8);
+    assert_true(|branch_forms|::validate_x86_64_selected_short_zero_branch_form(true, z_key, 12i64, @z_short.bytes[0u64..2u64]).ok);
+
+    // Variant-driven comparison branches (variant 0 = near 6B, variant 1 = short 2B).
+    let r_ult0: |branch_forms|::BranchFormResult = |branch_forms|::encode_x86_64_selected_u64_less_than_branch_form(true, ult_near, 1024i64);
+    assert_true(r_ult0.ok && r_ult0.byte_length == 6u8 && r_ult0.bytes[1u64] == 0x82u8);
+    assert_true(|branch_forms|::validate_x86_64_selected_u64_less_than_branch_form(true, ult_near, 1024i64, @r_ult0.bytes[0u64..6u64]).ok);
+
+    let r_ult1: |branch_forms|::BranchFormResult = |branch_forms|::encode_x86_64_selected_u64_less_than_branch_form(true, ult_short, 20i64);
+    assert_true(r_ult1.ok && r_ult1.byte_length == 2u8 && r_ult1.bytes[0u64] == 0x72u8);
+    assert_true(|branch_forms|::validate_x86_64_selected_u64_less_than_branch_form(true, ult_short, 20i64, @r_ult1.bytes[0u64..2u64]).ok);
+
+    let r_ilt1: |branch_forms|::BranchFormResult = |branch_forms|::encode_x86_64_selected_i64_less_than_branch_form(true, ilt_short, -12i64);
+    assert_true(r_ilt1.ok && r_ilt1.byte_length == 2u8 && r_ilt1.bytes[0u64] == 0x7cu8);
+    assert_true(|branch_forms|::validate_x86_64_selected_i64_less_than_branch_form(true, ilt_short, -12i64, @r_ilt1.bytes[0u64..2u64]).ok);
+
+    let r_uge0: |branch_forms|::BranchFormResult = |branch_forms|::encode_x86_64_selected_u64_greater_or_equal_branch_form(true, uge_near, -32i64);
+    assert_true(r_uge0.ok && r_uge0.byte_length == 6u8 && r_uge0.bytes[1u64] == 0x83u8);
+    assert_true(|branch_forms|::validate_x86_64_selected_u64_greater_or_equal_branch_form(true, uge_near, -32i64, @r_uge0.bytes[0u64..6u64]).ok);
+
+    let r_ige1: |branch_forms|::BranchFormResult = |branch_forms|::encode_x86_64_selected_i64_greater_or_equal_branch_form(true, ige_short, 8i64);
+    assert_true(r_ige1.ok && r_ige1.byte_length == 2u8 && r_ige1.bytes[0u64] == 0x7du8);
+    assert_true(|branch_forms|::validate_x86_64_selected_i64_greater_or_equal_branch_form(true, ige_short, 8i64, @r_ige1.bytes[0u64..2u64]).ok);
+
+    let r_ule0: |branch_forms|::BranchFormResult = |branch_forms|::encode_x86_64_selected_u64_less_or_equal_branch_form(true, ule_near, 48i64);
+    assert_true(r_ule0.ok && r_ule0.byte_length == 6u8 && r_ule0.bytes[1u64] == 0x86u8);
+    assert_true(|branch_forms|::validate_x86_64_selected_u64_less_or_equal_branch_form(true, ule_near, 48i64, @r_ule0.bytes[0u64..6u64]).ok);
+
+    let r_ugt1: |branch_forms|::BranchFormResult = |branch_forms|::encode_x86_64_selected_u64_greater_than_branch_form(true, ugt_short, 6i64);
+    assert_true(r_ugt1.ok && r_ugt1.byte_length == 2u8 && r_ugt1.bytes[0u64] == 0x77u8);
+    assert_true(|branch_forms|::validate_x86_64_selected_u64_greater_than_branch_form(true, ugt_short, 6i64, @r_ugt1.bytes[0u64..2u64]).ok);
+
+    // Negative cases: non-canonical model, alternative mismatch, displacement overflow, malformed opcode, displacement mismatch.
+    assert_true(|branch_forms|::encode_x86_64_selected_nonzero_branch_form(false, nz_key, 0i64).error == |branch_forms|::BRANCH_ERR_NON_CANONICAL_MODEL);
+    assert_true(|branch_forms|::encode_x86_64_selected_nonzero_branch_form(true, z_key, 0i64).error == |branch_forms|::BRANCH_ERR_ALTERNATIVE_MISMATCH);
+    assert_true(|branch_forms|::encode_x86_64_selected_short_nonzero_branch_form(true, nz_key, 128i64).error == |branch_forms|::BRANCH_ERR_DISPLACEMENT_OUTSIDE_I8);
+    assert_true(|branch_forms|::encode_x86_64_selected_nonzero_branch_form(true, nz_key, 2147483648i64).error == |branch_forms|::BRANCH_ERR_DISPLACEMENT_OUTSIDE_I32);
+
+    let wrong_opcode: [u8; 2] = [0x74u8, 0xfcu8];
+    assert_true(|branch_forms|::validate_x86_64_selected_short_nonzero_branch_form(true, nz_key, -4i64, @wrong_opcode[..]).error == |branch_forms|::BRANCH_ERR_MALFORMED_ENCODING);
+    let wrong_disp: [u8; 2] = [0x75u8, 0xfdu8];
+    assert_true(|branch_forms|::validate_x86_64_selected_short_nonzero_branch_form(true, nz_key, -4i64, @wrong_disp[..]).error == |branch_forms|::BRANCH_ERR_ENCODED_FORM_MISMATCH);
+    assert_true(bufs.sel_buf.length == 256u64);
 }
