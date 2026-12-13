@@ -232,3 +232,98 @@ fn target_stored_scalar_does_not_demand_the_logical_child_extent() {
     );
     assert!(foreign_storage_extent_dependencies(&module, [identity(3)], "linux_x86_64").is_err());
 }
+
+#[test]
+fn wide_boundary_records_visit_every_child_in_field_order() {
+    use terminal_psi::{NativeLayoutRealization, native_layouts::PrivateCallbackSlotSelection};
+    let mut module = array_module();
+    let absent = TerminalIdentityIndex::ABSENT;
+    let target = "linux_x86_64";
+    let mut callback = NativeLayoutRealization::default();
+    let encoding = b"wide-record-callback";
+    let (application_report_fingerprint, application_commitment) =
+        application_identity::conformance_identity::source_identity_commitments(encoding);
+    callback.report.private_callback_demands.push(
+        layout_plans::PrivateCallbackLayoutDemandReport {
+            slot_identity: "test::Callback".into(),
+            layout_subject_identity: "test::Record".into(),
+            callback_requirement_identity: "test::Callback::call".into(),
+            placements: vec![layout_plans::LayoutPlacementReport::At { offset: 0 }],
+            slot_application: PrivateCallbackSlotSelection {
+                declaration_identity: "test::Callback".into(),
+                trait_identity: "core::layout::PrivateCallbackSlot".into(),
+                semantic_identity: "test::Record".into(),
+                layout_identity: "test::Layout".into(),
+                requirement_identity: "test::Callback::call".into(),
+                application_report_fingerprint,
+                application_commitment,
+                application_encoding: encoding.as_slice().into(),
+            },
+        },
+    );
+    module.layouts.native_layouts.insert(
+        identity(3),
+        absent,
+        TerminalIdentityIndex(1),
+        absent,
+        [],
+        [callback],
+    );
+    module.types.structural_types.push(declaration(
+        3,
+        StructuralTypeShape::Record {
+            fields: Vec::new(),
+            storage: StructuralRecordStorage::Packed,
+        },
+    ));
+    let root = identity(4000);
+    module
+        .layouts
+        .native_layouts
+        .insert(root, absent, absent, absent, [], []);
+    for width in [128, 256] {
+        for position in [0, width - 1] {
+            let mut fields: Vec<_> = (0..width)
+                .map(|index| StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    id: StructuralFieldId::new(index as u64 + 1).unwrap(),
+                    identity: TerminalIdentityIndex::ABSENT,
+                    inline_carrier: None,
+                    relevance: terminal_psi::BindingRelevance::Relevant,
+                    field_type: StructuralFieldType::Structural(identity(1)),
+                    storage: None,
+                })
+                .collect();
+            fields[position].field_type = StructuralFieldType::Structural(identity(2));
+            module.types.structural_types.push(declaration(
+                root.get(),
+                StructuralTypeShape::Record {
+                    fields,
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ));
+            assert_eq!(
+                foreign_storage_extent_dependencies(&module, [root], target).unwrap(),
+                [ScalarApplicationId::new(1).unwrap()]
+            );
+            assert!(!callback_storage_has_slots(&module, target, root).unwrap());
+
+            for child in [identity(3), root, identity(9999)] {
+                let StructuralTypeShape::Record { fields, .. } =
+                    &mut module.types.structural_types.last_mut().unwrap().shape
+                else {
+                    unreachable!()
+                };
+                fields[position].field_type = StructuralFieldType::Structural(child);
+                let result = callback_storage_has_slots(&module, target, root);
+                if child == identity(3) {
+                    assert!(result.unwrap());
+                } else {
+                    assert!(result.is_err());
+                    assert!(foreign_storage_extent_dependencies(&module, [root], target).is_err());
+                }
+            }
+            module.types.structural_types.pop();
+        }
+    }
+}
