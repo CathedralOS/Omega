@@ -2636,7 +2636,7 @@ machine lower_nested_field_init(
     let f_pos: u64 = |lcor|::tok_abs_start(ts, i, base);
     let f_len: u64 = |lcor|::tok_len(ts, i);
     let fi: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, did, f_pos, f_len);
-    transition i < 4093 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_COLON && fi.found && fi.type_id != |psi|::TY_NONE
+    transition i < 4093 && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, i)) && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_COLON && fi.found && fi.type_id != |psi|::TY_NONE
             && !|psi|::is_data_type(fi.type_id) && base_leaf <= 64 && fi.leaf_slot <= 64 && base_off <= 1000000 && fi.byte_off <= 1000000 {
         true ->
             match {
@@ -2819,7 +2819,7 @@ machine lower_nested_record_init(
         };
         let hdr_ok: bool = name_ok && lb_i < 4094 && |lcor|::tok_kind(ts, lb_i) == |lex|::TOK_LBRACE;
         let o_scan: |ro|::RecordOmissionScan = match hdr_ok {
-            true -> |ro|::scan_record_omission(ts, lb_i + 1),
+            true -> |ro|::scan_record_omission(src, base, ts, lb_i + 1),
             _ -> |ro|::RecordOmissionScan {
                     ok: false,
                     has_dot2: false,
@@ -2862,7 +2862,7 @@ machine lower_nested_record_init(
             close > 0 && depth == 0 -> close,
             close > 0 && depth > 0 && depth <= 32 ->
                 walk(src, prog, mono, prov, ts, skip_comma(ts, close), pid, parents[depth - 1], base, depth - 1, parents, ir),
-            cur < 4093 && depth <= 32 && kind == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON ->
+            cur < 4093 && depth <= 32 && |lcor|::is_field_name_tok(kind) && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON ->
                 step(src, prog, mono, prov, ts, cur, pid, frame, base, depth, parents, ir),
             _ -> |lcor|::fail_zero_d(ir, 182, |lcor|::tok_abs_start(ts, cur, base))
         }
@@ -2949,7 +2949,7 @@ machine lower_one_field_init(
     let f_pos: u64 = |lcor|::tok_abs_start(ts, i, base);
     let f_len: u64 = |lcor|::tok_len(ts, i);
     let fi: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, did, f_pos, f_len);
-    transition i < 4093 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_COLON && fi.found && fi.type_id != |psi|::TY_NONE {
+    transition i < 4093 && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, i)) && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_COLON && fi.found && fi.type_id != |psi|::TY_NONE {
         true -> dispatch_f(src, prog, mono, prov, ts, i + 2, pid, fi, f_pos, base, ir),
         _ -> |lcor|::fail_zero_d(ir, 184, f_pos)
     }
@@ -3144,7 +3144,7 @@ machine lower_record_init(
     };
     let hdr_ok: bool = name_ok && lb_i < 4094 && |lcor|::tok_kind(ts, lb_i) == |lex|::TOK_LBRACE;
     let o_scan: |ro|::RecordOmissionScan = match hdr_ok {
-        true -> |ro|::scan_record_omission(ts, lb_i + 1),
+        true -> |ro|::scan_record_omission(src, base, ts, lb_i + 1),
         _ -> |ro|::RecordOmissionScan {
                 ok: false,
                 has_dot2: false,

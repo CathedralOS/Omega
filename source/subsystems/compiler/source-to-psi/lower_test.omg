@@ -1957,6 +1957,61 @@ machine lower_qualified_slice_fields(
     require_true(!lower_plain(as_domain, prog, mono, as_domain_id, ts, ir) && !ir.ok);
 }
 
+machine lower_contextual_record_labels(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let return_ok: @[u8] = "data Opt [copy] { some: bool; value: u32; } machine make() -> Opt { Opt { some: true, value: 42u32 } }";
+    require_true(accepted(return_ok, ts, prog, mono, ir, @mutable cs));
+    let select_ok: @[u8] = "data Opt [copy] { some: bool; value: u32; } machine read(x: Opt) -> bool { x.some }";
+    require_true(accepted(select_ok, ts, prog, mono, ir, @mutable cs));
+    let omit_ok: @[u8] = "data Opt [copy] { some: bool; value: u32; } machine make() -> Opt { Opt { some: true, .. } }";
+    require_true(accepted(omit_ok, ts, prog, mono, ir, @mutable cs));
+    let case_ok: @[u8] = "data Item [copy] { case: u32; } machine read() -> u32 { let x: Item = Item { case: 7u32 }; x.case }";
+    require_true(accepted(case_ok, ts, prog, mono, ir, @mutable cs));
+    let nested_ok: @[u8] = "data Item [copy] { block: u32; } data Box [copy] { block: Item; } machine make() -> Box { Box { block: Item { block: 7u32 } } }";
+    require_true(accepted(nested_ok, ts, prog, mono, ir, @mutable cs));
+    let duplicate: @[u8] = "data Opt [copy] { some: bool; value: u32; } machine make() -> Opt { Opt { some: true, value: 42u32, some: false } }";
+    require_true(!accepted(duplicate, ts, prog, mono, ir, @mutable cs));
+    let dup_plain: @[u8] = "data Opt [copy] { flag: bool; value: u32; } machine make() -> Opt { Opt { flag: true, flag: false, value: 42u32 } }";
+    require_true(!accepted(dup_plain, ts, prog, mono, ir, @mutable cs));
+    let dup_arg: @[u8] = "data Item [copy] { flag: u32; } machine take(x: Item) -> u32 { x.flag } machine make() -> u32 { take(Item { flag: 4u32, flag: 2u32 }) }";
+    require_true(!accepted(dup_arg, ts, prog, mono, ir, @mutable cs));
+    let dup_nested: @[u8] = "data Item [copy] { block: u32; } data Box [copy] { block: Item; } machine make() -> Box { Box { block: Item { block: 7u32, block: 2u32 } } }";
+    require_true(!accepted(dup_nested, ts, prog, mono, ir, @mutable cs));
+    let dup_let: @[u8] = "data Item [copy] { case: u32; } machine read() -> u32 { let x: Item = Item { case: 7u32, case: 9u32 }; x.case }";
+    require_true(!accepted(dup_let, ts, prog, mono, ir, @mutable cs));
+    let wrong: @[u8] = "data Opt [copy] { some: bool; value: u32; } machine make() -> Opt { Opt { some: 1u32, value: 42u32 } }";
+    require_true(!accepted(wrong, ts, prog, mono, ir, @mutable cs));
+    let missing: @[u8] = "data Opt [copy] { some: bool; value: u32; } machine make() -> Opt { Opt { some: true } }";
+    require_true(!accepted(missing, ts, prog, mono, ir, @mutable cs));
+    let unknown: @[u8] = "data Opt [copy] { some: bool; value: u32; } machine make() -> Opt { Opt { domain: true, value: 42u32 } }";
+    require_true(!accepted(unknown, ts, prog, mono, ir, @mutable cs));
+
+    machine accepted(
+        source: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState
+    ) -> bool
+        crashes? Trap
+        terminates?
+    {
+        require_true(|index|::scan_file(source, ts, prog));
+        let did: u64 = find_last_machine_did(prog);
+        lower_plain(source, prog, mono, did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, cs)
+    }
+}
+
 machine lower_record_field_operands(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

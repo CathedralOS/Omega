@@ -6068,7 +6068,7 @@ machine lower_one_sum_brace_field(
     requires k < 16, cur < 4093
     terminates?
 {
-    transition |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON && m_slot > 0 && m_slot < |arena|::MAX_MEMBERS {
+    transition |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, cur)) && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON && m_slot > 0 && m_slot < |arena|::MAX_MEMBERS {
         true -> eval_bf(src, prog, mono, prov, ts, cur + 2, vi, k, m_slot, arg_vals, arg_offs, pos, base, ir),
         _ -> |lcor|::fail_zero_d(ir, 188, pos)
     }
@@ -6286,7 +6286,7 @@ machine lower_sum_brace_fields(
     mutable arg_vals: [u64; 16];
     mutable arg_offs: [u64; 16];
     mutable seen: [u64; 16];
-    let o_scan: |ro|::RecordOmissionScan = |ro|::scan_record_omission(ts, start_i);
+    let o_scan: |ro|::RecordOmissionScan = |ro|::scan_record_omission(src, base, ts, start_i);
     let zii_ok: bool = match o_scan.ok && o_scan.has_dot2 {
         true -> sum_ty != |psi|::TY_NONE && |ro|::emit_record_zero_init(sum_ty, pid, pos, ir),
         _ -> o_scan.ok

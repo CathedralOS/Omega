@@ -3859,7 +3859,7 @@ public machine is_field_name_tok(
 ) -> bool
     terminates?
 {
-    k == |lex|::TOK_IDENT || k == |lex|::TOK_BLOCKS || k == |lex|::TOK_BLOCK || k == |lex|::TOK_WRITE
+    |lex|::is_word_token(k)
 }
 
 public machine resolve_type_entry_to_psi(

@@ -29,13 +29,18 @@ machine tok_kind(
 }
 
 // Scan tokens inside `{ ... }` starting at `first_tok` (the token immediately after `{`).
-// Validates standalone trailing `..` placement at depth 0 and counts explicit `field:` entries.
+// Validates standalone trailing `..` placement at depth 0 and rejects repeated labels at this depth.
 public machine scan_record_omission(
+    src: @[u8],
+    base: u64,
     ts: @|lex|::TokenStream,
     first_tok: u64
 ) -> RecordOmissionScan {
-    transition first_tok <= 4094 {
-        true -> walk(ts, first_tok, 0, true, 0),
+    // Each label consumes at least a word and a colon in the 4096-token stream.
+    // Store token indices, so equality uses the original spelling without copying.
+    mutable labels: [u16; 2048];
+    transition first_tok <= 4094 && base <= src.length {
+        true -> walk(@src[base..], ts, @mutable labels, first_tok, 0, true, 0),
         _ -> RecordOmissionScan {
                 ok: false,
                 has_dot2: false,
@@ -44,8 +49,38 @@ public machine scan_record_omission(
             }
     }
 
-    machine walk(
+    machine repeated(
+        source: @[u8],
         ts: @|lex|::TokenStream,
+        labels: @[u16; 2048],
+        field: |lex|::Token,
+        count: u64
+    ) -> bool
+        requires count <= 2048
+        terminates by count
+    {
+        transition count > 0 {
+            true -> {
+                let prior: u64 = labels[count - 1] as u64;
+                transition prior < |lex|::TOK_CAP {
+                    true -> {
+                        let other: |lex|::Token = ts.tokens[prior];
+                        transition |ptab|::spans_equal_arena(source, field.start, field.len, other.start, other.len) {
+                            true -> true,
+                            _ -> repeated(source, ts, labels, field, count - 1)
+                        }
+                    },
+                    _ -> true
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine walk(
+        source: @[u8],
+        ts: @|lex|::TokenStream,
+        labels: @mutable [u16; 2048],
         cur: u64,
         depth: u64,
         at_item: bool,
@@ -70,12 +105,20 @@ public machine scan_record_omission(
                     explicit_fields: fields
                 },
             depth == 0 && k == |lex|::TOK_DOT2 -> check_dot2(ts, cur, at_item, fields),
-            (k == |lex|::TOK_LBRACE || k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACKET) && depth < 16 -> walk(ts, cur + 1, depth + 1, false, fields),
-            (k == |lex|::TOK_RBRACE || k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACKET) && depth > 0 -> walk(ts, cur + 1, depth - 1, false, fields),
-            depth == 0 && k == |lex|::TOK_COMMA -> walk(ts, cur + 1, 0, true, fields),
-            depth == 0 && at_item && k == |lex|::TOK_IDENT && tok_kind(ts, cur + 1) == |lex|::TOK_COLON && fields < 4096 ->
-                walk(ts, cur + 2, 0, false, fields + 1),
-            _ -> walk(ts, cur + 1, depth, false, fields)
+            (k == |lex|::TOK_LBRACE || k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACKET) && depth < 4096 ->
+                walk(source, ts, labels, cur + 1, depth + 1, false, fields),
+            (k == |lex|::TOK_RBRACE || k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACKET) && depth > 0 ->
+                walk(source, ts, labels, cur + 1, depth - 1, false, fields),
+            depth == 0 && k == |lex|::TOK_COMMA -> walk(source, ts, labels, cur + 1, 0, true, fields),
+            depth == 0 && at_item && |lex|::is_word_token(k) && tok_kind(ts, cur + 1) == |lex|::TOK_COLON ->
+                match fields < 2048 && !repeated(source, ts, labels, ts.tokens[cur], fields) {
+                    true -> {
+                        labels[fields] = cur as u16;
+                        walk(source, ts, labels, cur + 2, 0, false, fields + 1)
+                    },
+                    _ -> RecordOmissionScan { ok: false, explicit_fields: fields, .. }
+                },
+            _ -> walk(source, ts, labels, cur + 1, depth, false, fields)
         }
     }
 
