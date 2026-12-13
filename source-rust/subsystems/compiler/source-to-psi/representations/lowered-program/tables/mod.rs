@@ -417,6 +417,113 @@ pub struct IndexArguments {
 /// Checker tables for one machine. Value, place, claim, and edge IDs are
 /// machine-local in the lowered form (ownership.md: "Claim identities stay
 /// machine-local"), so these tables are machine-local too.
+const CRASH_SUMMARY_INLINE_LIMIT: usize = 16;
+
+fn hash_crash_summary_machine(machine: semantic_vocabulary::MachineId) -> u64 {
+    use std::hash::BuildHasher as _;
+    arena::BuildIndexHasher.hash_one(machine)
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CrashSummaryTable {
+    entries: Vec<(
+        semantic_vocabulary::MachineId,
+        Vec<terminal_psi::CrashRouteBucket>,
+    )>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl CrashSummaryTable {
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn get(
+        &self,
+        machine: semantic_vocabulary::MachineId,
+    ) -> Option<&[terminal_psi::CrashRouteBucket]> {
+        let Some(slots) = &self.slots else {
+            return self
+                .entries
+                .iter()
+                .find(|(entry_machine, _)| *entry_machine == machine)
+                .map(|(_, routes)| routes.as_slice());
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash_crash_summary_machine(machine) as usize) & mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (entry_machine, routes) = &self.entries[entry_index];
+            if *entry_machine == machine {
+                return Some(routes.as_slice());
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    pub fn upsert(
+        &mut self,
+        machine: semantic_vocabulary::MachineId,
+        routes: Vec<terminal_psi::CrashRouteBucket>,
+    ) {
+        if self.slots.is_none() {
+            if let Some((_, existing_routes)) = self
+                .entries
+                .iter_mut()
+                .find(|(entry_machine, _)| *entry_machine == machine)
+            {
+                *existing_routes = routes;
+                return;
+            }
+            self.entries.push((machine, routes));
+            if self.entries.len() > CRASH_SUMMARY_INLINE_LIMIT {
+                self.rebuild_slots((CRASH_SUMMARY_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash_crash_summary_machine(machine) as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) if self.entries[entry_index].0 == machine => {
+                    self.entries[entry_index].1 = routes;
+                    return;
+                }
+                Some(_) => slot_position = (slot_position + 1) & mask,
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((machine, routes));
+                    slots[slot_position] = Some(entry_index);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, &(entry_machine, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (hash_crash_summary_machine(entry_machine) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct MachineTables {
     /// Non-guaranteed ISA requirements carried by each lowered packed instruction.
@@ -476,16 +583,13 @@ pub struct MachineTables {
     pub record_index_equalities: Vec<semantic_vocabulary::Proposition>,
     pub index_arguments: Option<Box<IndexArguments>>,
     /// Crash routes proved from the bodies of machines in this verification
-    /// unit that are narrower than their authored ceilings, sorted by machine:
+    /// unit that are narrower than their authored ceilings:
     /// this machine's own, which its crash sites must stay within, and those
     /// of the machines it calls, which its call sites read in place of the
     /// callee's ceiling. effects.md, "Guarded crashes": "Only a body in the
     /// same fingerprinted verification unit may supply a local summary". The
     /// published contract keeps the authored ceiling.
-    pub crash_summaries: Vec<(
-        semantic_vocabulary::MachineId,
-        Vec<terminal_psi::CrashRouteBucket>,
-    )>,
+    pub crash_summaries: CrashSummaryTable,
     /// Callee record binders a generic call forwards from this machine's own,
     /// by call site: `(site, callee binder, caller binder)`. A call's clauses
     /// read with the callee binder renamed to the caller's.
@@ -500,9 +604,7 @@ impl MachineTables {
         machine: semantic_vocabulary::MachineId,
         published: &'a [terminal_psi::CrashRouteBucket],
     ) -> &'a [terminal_psi::CrashRouteBucket] {
-        self.crash_summaries
-            .binary_search_by_key(&machine, |(id, _)| *id)
-            .map_or(published, |found| &self.crash_summaries[found].1)
+        self.crash_summaries.get(machine).unwrap_or(published)
     }
 
     /// Records `routes` as the local crash summary of `machine`.
@@ -511,26 +613,7 @@ impl MachineTables {
         machine: semantic_vocabulary::MachineId,
         routes: Vec<terminal_psi::CrashRouteBucket>,
     ) {
-        if let Some(last) = self.crash_summaries.last_mut() {
-            if machine > last.0 {
-                self.crash_summaries.push((machine, routes));
-                return;
-            }
-            if machine == last.0 {
-                last.1 = routes;
-                return;
-            }
-        } else {
-            self.crash_summaries.push((machine, routes));
-            return;
-        }
-        match self
-            .crash_summaries
-            .binary_search_by_key(&machine, |(id, _)| *id)
-        {
-            Ok(found) => self.crash_summaries[found].1 = routes,
-            Err(position) => self.crash_summaries.insert(position, (machine, routes)),
-        }
+        self.crash_summaries.upsert(machine, routes);
     }
 
     /// Reclaims excess backing-vector capacity across uniquely owned tables.
@@ -632,10 +715,27 @@ mod tests {
         assert_eq!(tables.crash_routes(m(3), std::slice::from_ref(&abort)), &[]);
         assert_eq!(
             tables.crash_routes(m(5), std::slice::from_ref(&trap)),
-            &[abort]
+            std::slice::from_ref(&abort)
         );
         assert_eq!(
             tables.crash_routes(m(9), std::slice::from_ref(&trap)),
+            std::slice::from_ref(&trap)
+        );
+
+        // Promote past inline threshold with reverse-order inserts and updates.
+        for raw in (10..=36u64).rev() {
+            tables.summarize_crashes(m(raw), vec![trap.clone()]);
+        }
+        assert!(tables.crash_summaries.slots.is_some());
+        assert_eq!(tables.crash_summaries.len(), 30);
+        tables.summarize_crashes(m(20), vec![abort.clone()]);
+        assert_eq!(tables.crash_summaries.len(), 30);
+        assert_eq!(
+            tables.crash_routes(m(20), std::slice::from_ref(&trap)),
+            std::slice::from_ref(&abort)
+        );
+        assert_eq!(
+            tables.crash_routes(m(99), std::slice::from_ref(&trap)),
             std::slice::from_ref(&trap)
         );
     }

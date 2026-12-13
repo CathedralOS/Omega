@@ -1,7 +1,10 @@
-// Checker refusals, unproved causes, and sorted crash summary table for lowered-program,
-// ported 1:1 from `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/mod.rs`.
+// Checker refusals, unproved causes, and inline-16-to-open-addressed crash summary table for
+// lowered-program, ported 1:1 from `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/mod.rs`.
 
+public const CRASH_SUMMARY_INLINE_LIMIT: u64 = 16u64;
 public const CRASH_SUMMARY_MAX_MACHINES: u64 = 64u64;
+public const CRASH_SUMMARY_SLOT_COUNT: u64 = 128u64;
+const CRASH_SUMMARY_SLOT_MASK: u64 = 127u64;
 
 // Construct kinds (0..7).
 public const CONSTRUCT_MACHINE: u8 = 0u8;
@@ -69,6 +72,8 @@ public data CrashSummaryRow [copy] {
 public data CrashSummaryTable {
     len: u64;
     rows: [CrashSummaryRow; 64];
+    slots: [u16; 128];
+    promoted: bool;
 }
 
 // True when the proof outcome is `Incomplete` rather than `Reject`.
@@ -92,38 +97,59 @@ public machine crash_summary_init(
     tbl: @mutable CrashSummaryTable
 ) {
     tbl.len = 0u64;
+    tbl.promoted = false;
+    tbl.slots = zero_value::<[u16; 128]>();
 }
 
-machine crash_summary_lower_bound(
-    tbl: @CrashSummaryTable,
-    lo: u64,
-    span: u64,
+machine hash_crash_summary_machine(
     machine_id: u64
+) -> u64 {
+    let lo: u64 = machine_id & 4294967295u64;
+    let hi: u64 = (machine_id >> 32u64) & 4294967295u64;
+    let combined: u64 = (lo * 2654435761u64) ^ (hi * 2246822519u64);
+    combined ^ (combined >> 16u64) ^ (combined >> 32u64)
+}
+
+machine crash_summary_find_inline(
+    rows: @[CrashSummaryRow],
+    len: u64,
+    machine_id: u64,
+    position: u64
 ) -> u64
-    requires lo <= CRASH_SUMMARY_MAX_MACHINES
-    requires span <= CRASH_SUMMARY_MAX_MACHINES - lo
-    ensures result <= CRASH_SUMMARY_MAX_MACHINES
-    terminates by span
+    requires position <= len && len <= rows.length
+    terminates by len - position
 {
-    match span == 0u64 {
-        true -> lo,
+    transition position == len {
+        true -> CRASH_SUMMARY_MAX_MACHINES,
+        false ->
+            match rows[position].machine_id == machine_id {
+                true -> position,
+                false -> crash_summary_find_inline(rows, len, machine_id, position + 1u64)
+            }
+    }
+}
+
+machine crash_summary_probe_slot(
+    rows: @[CrashSummaryRow],
+    slots: @[u16],
+    machine_id: u64,
+    slot_position: u64,
+    remaining_probes: u64
+) -> u64
+    requires slot_position < CRASH_SUMMARY_SLOT_COUNT && slots.length == CRASH_SUMMARY_SLOT_COUNT
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> CRASH_SUMMARY_SLOT_COUNT,
         false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < CRASH_SUMMARY_MAX_MACHINES - lo {
-                false -> lo,
+            let encoded: u64 = slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> slot_position,
                 true -> {
-                    let mid: u64 = lo + half;
-                    transition tbl.rows[mid].machine_id < machine_id {
-                        true -> {
-                            let next_lo: u64 = mid + 1u64;
-                            let rem: u64 = span_m1 - half;
-                            match next_lo <= CRASH_SUMMARY_MAX_MACHINES && rem <= CRASH_SUMMARY_MAX_MACHINES - next_lo {
-                                true -> crash_summary_lower_bound(tbl, next_lo, rem, machine_id),
-                                false -> lo
-                            }
-                        },
-                        _ -> crash_summary_lower_bound(tbl, lo, half, machine_id)
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < rows.length && rows[entry_index].machine_id == machine_id {
+                        true -> slot_position,
+                        false -> crash_summary_probe_slot(rows, slots, machine_id, (slot_position + 1u64) & CRASH_SUMMARY_SLOT_MASK, remaining_probes - 1u64)
                     }
                 }
             }
@@ -131,95 +157,113 @@ machine crash_summary_lower_bound(
     }
 }
 
-machine crash_summary_shift_right(
-    tbl: @mutable CrashSummaryTable,
-    pos: u64,
-    cur: u64
+machine crash_summary_place_slot(
+    slots: @mutable [u16],
+    entry_index: u64,
+    slot_position: u64,
+    remaining_probes: u64
 )
-    requires pos <= cur && cur < CRASH_SUMMARY_MAX_MACHINES
-    terminates by cur - pos
+    requires entry_index < CRASH_SUMMARY_MAX_MACHINES && slot_position < CRASH_SUMMARY_SLOT_COUNT && slots.length == CRASH_SUMMARY_SLOT_COUNT
+    terminates by remaining_probes
 {
-    transition cur > pos {
-        true -> {
-            tbl.rows[cur] = tbl.rows[cur - 1u64];
-            crash_summary_shift_right(tbl, pos, cur - 1u64)
-        },
-        _ -> {
+    transition remaining_probes == 0u64 {
+        true -> {},
+        false ->
+            match slots[slot_position] == 0u16 {
+                true -> {
+                    slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                false -> crash_summary_place_slot(slots, entry_index, (slot_position + 1u64) & CRASH_SUMMARY_SLOT_MASK, remaining_probes - 1u64)
+            }
+    }
+}
+
+machine crash_summary_promote_loop(
+    tbl: @mutable CrashSummaryTable,
+    entry_index: u64
+)
+    requires entry_index <= tbl.len && tbl.len <= CRASH_SUMMARY_MAX_MACHINES
+    terminates by tbl.len - entry_index
+{
+    transition entry_index == tbl.len {
+        true -> {},
+        false -> {
+            let start_slot: u64 = hash_crash_summary_machine(tbl.rows[entry_index].machine_id) & CRASH_SUMMARY_SLOT_MASK;
+            crash_summary_place_slot(@mutable tbl.slots[..], entry_index, start_slot, CRASH_SUMMARY_SLOT_COUNT);
+            crash_summary_promote_loop(tbl, entry_index + 1u64)
         }
     }
 }
 
-// Records `route_mask` as the local crash summary of `machine_id`, with an O(1) monotonic
-// tail fast path (for ascending MachineId summarization and repeated tail updates).
+// Records `route_mask` as the local crash summary of `machine_id` using an
+// inline-16-to-open-addressed table (1:1 with Rust `CrashSummaryTable::upsert`).
 public machine crash_summary_upsert(
     tbl: @mutable CrashSummaryTable,
     machine_id: u64,
     route_mask: u64
 ) -> bool {
-    let len: u64 = tbl.len;
-    transition len <= CRASH_SUMMARY_MAX_MACHINES {
-        false -> false,
-        true -> {
-            transition len == 0u64 {
+    match tbl.len > CRASH_SUMMARY_MAX_MACHINES {
+        true -> false,
+        false ->
+            match !tbl.promoted {
                 true -> {
-                    tbl.rows[0u64] = CrashSummaryRow { machine_id: machine_id, route_mask: route_mask };
-                    tbl.len = 1u64;
-                    true
-                },
-                _ -> {
-                    let last_id: u64 = tbl.rows[len - 1u64].machine_id;
-                    transition machine_id > last_id {
+                    let existing_index: u64 = crash_summary_find_inline(@tbl.rows[..], tbl.len, machine_id, 0u64);
+                    match existing_index < CRASH_SUMMARY_MAX_MACHINES {
                         true -> {
-                            transition len < CRASH_SUMMARY_MAX_MACHINES {
-                                true -> {
-                                    tbl.rows[len] = CrashSummaryRow { machine_id: machine_id, route_mask: route_mask };
-                                    tbl.len = len + 1u64;
-                                    true
-                                },
-                                _ -> false
-                            }
+                            tbl.rows[existing_index].route_mask = route_mask;
+                            true
                         },
-                        _ -> {
-                            transition machine_id == last_id {
+                        false ->
+                            match tbl.len < CRASH_SUMMARY_MAX_MACHINES {
+                                false -> false,
                                 true -> {
-                                    tbl.rows[len - 1u64].route_mask = route_mask;
-                                    true
-                                },
-                                _ -> {
-                                    let pos: u64 = crash_summary_lower_bound(tbl, 0u64, len, machine_id);
-                                    let exists: bool = match pos < len {
-                                        true -> tbl.rows[pos].machine_id == machine_id,
-                                        _ -> false
-                                    };
-                                    transition exists {
+                                    let entry_index: u64 = tbl.len;
+                                    tbl.rows[entry_index] = CrashSummaryRow { machine_id: machine_id, route_mask: route_mask };
+                                    tbl.len = entry_index + 1u64;
+                                    match tbl.len > CRASH_SUMMARY_INLINE_LIMIT {
                                         true -> {
-                                            transition pos < CRASH_SUMMARY_MAX_MACHINES {
-                                                true -> {
-                                                    tbl.rows[pos].route_mask = route_mask;
-                                                    true
-                                                },
-                                                _ -> false
-                                            }
+                                            tbl.promoted = true;
+                                            crash_summary_promote_loop(tbl, 0u64);
                                         },
-                                        _ -> {
-                                            transition len < CRASH_SUMMARY_MAX_MACHINES && pos <= len {
-                                                true -> {
-                                                    crash_summary_shift_right(tbl, pos, len);
-                                                    tbl.rows[pos] = CrashSummaryRow { machine_id: machine_id, route_mask: route_mask };
-                                                    tbl.len = len + 1u64;
-                                                    true
-                                                },
-                                                _ -> false
-                                            }
+                                        false -> {}
+                                    };
+                                    true
+                                }
+                            }
+                    }
+                },
+                false -> {
+                    let start_slot: u64 = hash_crash_summary_machine(machine_id) & CRASH_SUMMARY_SLOT_MASK;
+                    let slot: u64 = crash_summary_probe_slot(@tbl.rows[..], @tbl.slots[..], machine_id, start_slot, CRASH_SUMMARY_SLOT_COUNT);
+                    match slot < CRASH_SUMMARY_SLOT_COUNT {
+                        false -> false,
+                        true -> {
+                            let encoded: u64 = tbl.slots[slot] as u64;
+                            match encoded > 0u64 {
+                                true ->
+                                    match encoded - 1u64 < CRASH_SUMMARY_MAX_MACHINES {
+                                        true -> {
+                                            tbl.rows[encoded - 1u64].route_mask = route_mask;
+                                            true
+                                        },
+                                        false -> false
+                                    },
+                                false ->
+                                    match tbl.len < CRASH_SUMMARY_MAX_MACHINES {
+                                        false -> false,
+                                        true -> {
+                                            let entry_index: u64 = tbl.len;
+                                            tbl.rows[entry_index] = CrashSummaryRow { machine_id: machine_id, route_mask: route_mask };
+                                            tbl.len = entry_index + 1u64;
+                                            tbl.slots[slot] = (entry_index + 1u64) as u16;
+                                            true
                                         }
                                     }
-                                }
                             }
                         }
                     }
                 }
             }
-        }
     }
 }
 
@@ -229,17 +273,31 @@ public machine crash_summary_routes(
     machine_id: u64,
     published_mask: u64
 ) -> u64 {
-    let len: u64 = match tbl.len <= CRASH_SUMMARY_MAX_MACHINES {
-        true -> tbl.len,
-        _ -> CRASH_SUMMARY_MAX_MACHINES
-    };
-    let pos: u64 = crash_summary_lower_bound(tbl, 0u64, len, machine_id);
-    match pos < len {
-        true ->
-            match tbl.rows[pos].machine_id == machine_id {
-                true -> tbl.rows[pos].route_mask,
-                _ -> published_mask
-            },
-        _ -> published_mask
+    match tbl.len > CRASH_SUMMARY_MAX_MACHINES {
+        true -> published_mask,
+        false ->
+            match !tbl.promoted {
+                true -> {
+                    let found_index: u64 = crash_summary_find_inline(@tbl.rows[..], tbl.len, machine_id, 0u64);
+                    match found_index < CRASH_SUMMARY_MAX_MACHINES {
+                        true -> tbl.rows[found_index].route_mask,
+                        false -> published_mask
+                    }
+                },
+                false -> {
+                    let start_slot: u64 = hash_crash_summary_machine(machine_id) & CRASH_SUMMARY_SLOT_MASK;
+                    let slot: u64 = crash_summary_probe_slot(@tbl.rows[..], @tbl.slots[..], machine_id, start_slot, CRASH_SUMMARY_SLOT_COUNT);
+                    match slot < CRASH_SUMMARY_SLOT_COUNT {
+                        false -> published_mask,
+                        true -> {
+                            let encoded: u64 = tbl.slots[slot] as u64;
+                            match encoded > 0u64 && encoded - 1u64 < CRASH_SUMMARY_MAX_MACHINES {
+                                true -> tbl.rows[encoded - 1u64].route_mask,
+                                false -> published_mask
+                            }
+                        }
+                    }
+                }
+            }
     }
 }
