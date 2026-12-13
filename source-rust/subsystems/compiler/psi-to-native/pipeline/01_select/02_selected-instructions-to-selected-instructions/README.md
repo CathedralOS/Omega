@@ -11,6 +11,19 @@ The driver passes the published body directly to register allocation.
 Only tests capture intermediate plans to check rewrite repeatability and
 postconditions.
 
+A copied call keeps its enclosing operation as the caller's owner.
+Its `inline_path` records the ordered machine and operation pairs below
+that owner. When both calls already have paths, the splice preserves the
+outer path, the callee occurrence and the inner path in that order.
+Instruction renumbering leaves these identities intact.
+
+Tests and builds with the `dag-bytes` feature and `OMEGA_DAG_CALLS` set
+check surviving call copies immediately after each splice, before CFG cleanup.
+The check pairs calls by block and order, verifies the copied contracts and
+typed operands, and checks tail continuations and target register effects.
+It assumes the selected inputs and does not prove their Psi origins or
+the eventual physical argument locations.
+
 Start at [`optimize_selected_instructions.rs`](optimize_selected_instructions.rs).
 The shared [`selected-instructions/analyses`](../../../representations/selected-instructions/analyses)
 crate computes liveness, ranges and legality for rewrites and register-pressure

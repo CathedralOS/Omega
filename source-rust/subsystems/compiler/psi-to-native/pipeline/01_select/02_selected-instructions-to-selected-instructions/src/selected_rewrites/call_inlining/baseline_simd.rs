@@ -188,7 +188,7 @@ pub(super) fn total_instructions(function: &SelectedFunction) -> usize {
         .sum()
 }
 
-fn build_inline_env<'a>(
+pub(super) fn build_inline_env<'a>(
     environment: &'a ValidatedTargetRegisterEnvironment,
 ) -> Result<InlineEnv<'a>, StructuralRewriteError> {
     let keys = environment.selected_keys();

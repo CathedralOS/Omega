@@ -7674,7 +7674,11 @@ fn x86_64_folds_indexed_store_and_other_slots_despite_shared_operation_address_l
                 output: 1,
             },
             ownership: Vec::new(),
-            inlined_from_callee: true,
+            inline_path: selected_instructions::InlineCallPath::default().through(
+                MachineId::new(3).unwrap(),
+                shared_op,
+                &Default::default(),
+            ),
         });
     func.memory_accesses
         .push(selected_instructions::SelectedMemoryAccess {

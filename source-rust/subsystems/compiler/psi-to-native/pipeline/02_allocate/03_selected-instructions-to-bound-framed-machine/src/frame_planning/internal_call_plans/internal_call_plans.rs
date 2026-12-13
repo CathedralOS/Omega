@@ -336,7 +336,7 @@ fn published_call(
     selected: &SelectedFunction,
     contract: &selected_instructions::SelectedCallContract,
 ) -> bool {
-    if contract.inlined_from_callee {
+    if !contract.inline_path.is_empty() {
         return false;
     }
     if contract.call.target.machine().is_none() {

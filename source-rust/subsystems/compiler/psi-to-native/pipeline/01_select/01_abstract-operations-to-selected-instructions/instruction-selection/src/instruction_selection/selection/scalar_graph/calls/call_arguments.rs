@@ -875,7 +875,7 @@ pub(crate) fn emit_call(
         call: call.clone(),
         effect,
         ownership,
-        inlined_from_callee: false,
+        inline_path: Default::default(),
     });
     builder.emit(kind, key, operands, provenance)?;
     builder.live_float_registers.on_barrier();
