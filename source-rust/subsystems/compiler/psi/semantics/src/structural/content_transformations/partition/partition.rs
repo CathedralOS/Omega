@@ -449,28 +449,6 @@ pub(crate) fn checked_casts(
     Ok(casts)
 }
 
-fn insert_sorted_unique<T: Ord>(rows: &mut Vec<T>, item: T) -> bool {
-    if let Some(last) = rows.last() {
-        if item > *last {
-            rows.push(item);
-            return true;
-        }
-        if item == *last {
-            return false;
-        }
-    } else {
-        rows.push(item);
-        return true;
-    }
-    match rows.binary_search(&item) {
-        Ok(_) => false,
-        Err(position) => {
-            rows.insert(position, item);
-            true
-        }
-    }
-}
-
 /// Derive the geometry from the field initializers on each actual return.
 /// The equation identifies which owned inputs and result fields to compare.
 pub(super) fn checked_return(
@@ -571,16 +549,33 @@ pub(super) fn checked_return(
                 by_domain.push((domain.id, Vec::new(), Vec::new()));
                 by_domain.last_mut().expect("just pushed")
             };
-        if !insert_sorted_unique(canonical_for_domain, field) {
-            return Err("partition requires distinct results of each output domain".into());
-        }
-        insert_sorted_unique(paths_for_domain, path.clone());
+        canonical_for_domain.push(field);
+        paths_for_domain.push(path.clone());
         outputs.push(returns::Output {
             path,
             domain: domain.id,
             projection: subject.projection,
             expression: &owner.expression,
         });
+    }
+    for (_, paths_for_domain, canonical_for_domain) in &mut by_domain {
+        if canonical_for_domain.len() > 1 {
+            if !canonical_for_domain.is_sorted() {
+                canonical_for_domain.sort_unstable();
+            }
+            if canonical_for_domain
+                .windows(2)
+                .any(|pair| pair[0] == pair[1])
+            {
+                return Err("partition requires distinct results of each output domain".into());
+            }
+        }
+        if paths_for_domain.len() > 1 {
+            if !paths_for_domain.is_sorted() {
+                paths_for_domain.sort_unstable();
+            }
+            paths_for_domain.dedup();
+        }
     }
     for (domain_id, paths_for_domain, canonical_for_domain) in &by_domain {
         let mut declared = result
