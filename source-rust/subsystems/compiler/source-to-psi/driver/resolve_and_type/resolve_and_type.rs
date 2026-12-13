@@ -209,10 +209,12 @@ impl ResolveAndTypeRequest {
             build_helper_identity: self.build_helper_identity.into(),
             purpose: self.purpose,
         };
-        let should_store_core = retain_frontend
-            && !matches!(body_demand, BodyDemandRequest::DeclarationEntryFiles(_))
-            && core_store::has_toolchain_sources(&self.sources);
-        let core_key_and_digest = should_store_core
+        let is_declaration_handoff =
+            matches!(body_demand, BodyDemandRequest::DeclarationEntryFiles(_));
+        let has_toolchain = core_store::has_toolchain_sources(&self.sources);
+        let should_store_core = retain_frontend && !is_declaration_handoff && has_toolchain;
+        let can_use_core_store = (retain_frontend || is_declaration_handoff) && has_toolchain;
+        let core_key_and_digest = can_use_core_store
             .then(|| {
                 let selection_digest = core_store::source_selection_digest(
                     &self.root_sources,
@@ -228,7 +230,6 @@ impl ResolveAndTypeRequest {
                 )
             })
             .flatten();
-        let core_key = core_key_and_digest.map(|(key, _)| key);
         let will_retain = retain_frontend && self.frontends.is_shared();
         let retain_full_core =
             will_retain && self.purpose == source_provenance::DependencyScope::Product;
@@ -392,10 +393,21 @@ impl ResolveAndTypeRequest {
                     .map_err(|rows| DiagnosticStage::Typing.attribute(rows))?;
                 PreCheckEvaluation::defer_declared_requests(&mut typed)?;
                 retained_requests?;
+                let typed = Arc::new(typed);
+                let pending_pre_checks = vec![pre_check];
+                if let Some((key, sources_digest)) = core_key_and_digest {
+                    core_store::store_finalized_core_with_key(
+                        key,
+                        sources_digest,
+                        &self.sources,
+                        &typed,
+                        &pending_pre_checks,
+                    );
+                }
                 return Ok(SourceTypingCheckpoint {
                     state: CheckpointState::Finalized(Arc::new(FinalizedSource {
-                        typed: Arc::new(typed),
-                        pending_pre_checks: vec![pre_check],
+                        typed,
+                        pending_pre_checks,
                     })),
                     completions: Default::default(),
                 });
@@ -489,15 +501,26 @@ impl ResolveAndTypeRequest {
             context,
             demand_completed,
         });
-        if !used_base && let Some(key) = core_key {
-            core_store::store_prechecked_core_with_key(
-                key,
-                &self.sources,
-                &input,
-                retain_full_core,
-            );
+        if !used_base && let Some((key, sources_digest)) = core_key_and_digest {
+            if is_declaration_handoff {
+                core_store::store_finalized_core_with_key(
+                    key,
+                    sources_digest,
+                    &self.sources,
+                    &input.typing.shared_typed(),
+                    &input.pending_pre_checks,
+                );
+            } else {
+                core_store::store_prechecked_core_with_key(
+                    key,
+                    Some(sources_digest),
+                    &self.sources,
+                    &input,
+                    retain_full_core,
+                );
+            }
         }
-        if !will_retain && has_no_pending {
+        if !will_retain && (has_no_pending || is_declaration_handoff) {
             let (typed, pending_pre_checks) = match Arc::try_unwrap(input) {
                 Ok(owned) => (owned.typing.shared_typed(), owned.pending_pre_checks),
                 Err(shared) => (

@@ -49,13 +49,25 @@ pub(super) enum LoadedPrecheckedCore {
     Full(Arc<SourceCompletionInput>),
 }
 
+struct RetainedFinalizedCore {
+    typed: Arc<typed_trees::TypedTrees>,
+    pending_pre_checks: Vec<PreCheckEvaluation>,
+}
+
 static RETAINED_CORES: OnceLock<Mutex<Vec<([u8; 32], Arc<SourceCompletionInput>)>>> =
+    OnceLock::new();
+
+static RETAINED_FINALIZED_CORES: OnceLock<Mutex<Vec<([u8; 32], Arc<RetainedFinalizedCore>)>>> =
     OnceLock::new();
 
 static RETAINED_BASES: OnceLock<Mutex<Vec<([u8; 32], Arc<PrecheckedBaseEntry>)>>> = OnceLock::new();
 
 fn retained_cores() -> &'static Mutex<Vec<([u8; 32], Arc<SourceCompletionInput>)>> {
     RETAINED_CORES.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn retained_finalized_cores() -> &'static Mutex<Vec<([u8; 32], Arc<RetainedFinalizedCore>)>> {
+    RETAINED_FINALIZED_CORES.get_or_init(|| Mutex::new(Vec::new()))
 }
 
 fn retained_bases() -> &'static Mutex<Vec<([u8; 32], Arc<PrecheckedBaseEntry>)>> {
@@ -65,6 +77,12 @@ fn retained_bases() -> &'static Mutex<Vec<([u8; 32], Arc<PrecheckedBaseEntry>)>>
 pub(crate) fn clear_in_process_cores() {
     flush_pending_core_store_writes();
     if let Some(table) = RETAINED_CORES.get()
+        && let Ok(mut guard) = table.lock()
+    {
+        guard.clear();
+        guard.shrink_to_fit();
+    }
+    if let Some(table) = RETAINED_FINALIZED_CORES.get()
         && let Ok(mut guard) = table.lock()
     {
         guard.clear();
@@ -356,7 +374,11 @@ fn encode_body_demand(body_demand: &BodyDemandRequest, sources: &SourceMap) -> O
     }
     match body_demand {
         BodyDemandRequest::Default => Some(vec![0u8]),
-        BodyDemandRequest::DeclarationEntryFiles(_) => None,
+        BodyDemandRequest::DeclarationEntryFiles(files) => {
+            let entry_files: Vec<u64> = files.iter().map(|id| id.0 as u64).collect();
+            let payload = (3u8, entry_files);
+            record_storage::encode(&payload, core_record_limits()).ok()
+        }
         BodyDemandRequest::BuildDemand {
             entry_machine,
             subject_files,
@@ -764,6 +786,27 @@ pub(super) fn load_prechecked_core_by_key(
         }
         return None;
     }
+    if !need_full
+        && let Ok(guard) = retained_finalized_cores().lock()
+        && let Some((_, entry)) = guard.iter().find(|(entry_key, _)| *entry_key == key)
+        && let Some(stored) = entry.typed.symbols.source_map()
+    {
+        if stored.as_ref() == sources.as_ref() {
+            return Some(LoadedPrecheckedCore::Finalized {
+                typed: Arc::clone(&entry.typed),
+                pending_pre_checks: entry.pending_pre_checks.clone(),
+            });
+        }
+        if stored.equivalent_for_core_reuse(sources.as_ref()) {
+            let mut rebound = (*entry.typed).clone();
+            rebound.replace_sources(Arc::clone(sources));
+            return Some(LoadedPrecheckedCore::Finalized {
+                typed: Arc::new(rebound),
+                pending_pre_checks: entry.pending_pre_checks.clone(),
+            });
+        }
+        return None;
+    }
     let backend = core_store::backend()?;
     wait_for_pending_write("core", key);
     let key_hex = core_store::format_hex_digest(&key);
@@ -783,6 +826,7 @@ pub(super) fn load_prechecked_core_by_key(
 
 pub(super) fn store_prechecked_core_with_key(
     key: [u8; 32],
+    sources_digest: Option<[u8; 32]>,
     sources: &SourceMap,
     input: &Arc<SourceCompletionInput>,
     retain_in_process: bool,
@@ -797,7 +841,7 @@ pub(super) fn store_prechecked_core_with_key(
         return;
     }
     let Some((flags, fast_payload, full_payload)) =
-        encode_core_payloads(sources, input, retain_in_process)
+        encode_core_payloads(sources, input, retain_in_process, sources_digest)
     else {
         return;
     };
@@ -809,6 +853,46 @@ pub(super) fn store_prechecked_core_with_key(
             flags,
             fast_payload,
             full_payload,
+        },
+    });
+}
+
+/// Store a finalized-only `TypedTrees` snapshot (such as a `DeclarationEntryFiles`
+/// dependency handoff) without serializing or retaining `DeferredResolvedFrontier`.
+pub(super) fn store_finalized_core_with_key(
+    key: [u8; 32],
+    sources_digest: [u8; 32],
+    sources: &SourceMap,
+    typed: &Arc<typed_trees::TypedTrees>,
+    pending_pre_checks: &[PreCheckEvaluation],
+) {
+    let Some(backend) = core_store::backend() else {
+        insert_in_process_table(
+            retained_finalized_cores(),
+            key,
+            Arc::new(RetainedFinalizedCore {
+                typed: Arc::clone(typed),
+                pending_pre_checks: pending_pre_checks.to_vec(),
+            }),
+        );
+        return;
+    };
+    if !backend.is_writable() {
+        return;
+    }
+    let Some(fast_payload) =
+        encode_fast_core_payload(sources, typed, pending_pre_checks, Some(sources_digest))
+    else {
+        return;
+    };
+    enqueue_core_store_write(PendingWriteJob {
+        backend,
+        sublane: "core",
+        key,
+        payload: PendingWritePayload::Core {
+            flags: CORE_FLAG_HAS_NO_PENDING,
+            fast_payload,
+            full_payload: None,
         },
     });
 }
@@ -964,14 +1048,38 @@ fn decode_base_entry(
     decoded
 }
 
+fn encode_fast_core_payload(
+    sources: &SourceMap,
+    typed: &typed_trees::TypedTrees,
+    pending_pre_checks: &[PreCheckEvaluation],
+    sources_digest: Option<[u8; 32]>,
+) -> Option<Vec<u8>> {
+    use record_storage::Record;
+    let packages = non_toolchain_packages(sources);
+    let stored_pre_checks = snapshot_pre_checks(pending_pre_checks, &packages);
+    let stored_sources = typed.symbols.source_map()?;
+    let stored_sources_digest = match sources_digest {
+        Some(digest) if std::ptr::eq(stored_sources.as_ref(), sources) => digest,
+        _ => core_sources_digest(stored_sources.as_ref())?,
+    };
+    crate::source_symbols::with_omitted_symbol_table_sources(|| {
+        let mut writer = record_storage::RecordWriter::new(core_record_limits());
+        stored_sources_digest.write(&mut writer)?;
+        typed.write_parallel_sections(core_record_limits(), true, &mut writer)?;
+        stored_pre_checks.write(&mut writer)?;
+        Ok::<_, record_storage::RecordError>(writer.finish())
+    })
+    .ok()
+}
+
 fn encode_core_payloads(
     sources: &SourceMap,
     input: &SourceCompletionInput,
     include_full: bool,
+    sources_digest: Option<[u8; 32]>,
 ) -> Option<(u8, Vec<u8>, Option<Vec<u8>>)> {
     use record_storage::Record;
     let packages = non_toolchain_packages(sources);
-    let stored_pre_checks = snapshot_pre_checks(&input.pending_pre_checks, &packages);
     let stored_sources = input.typing.typed().symbols.source_map()?;
     let has_no_pending = input.pending_bodies.pending_machines().next().is_none();
     let write_full = include_full || !has_no_pending;
@@ -981,18 +1089,12 @@ fn encode_core_payloads(
         0
     } | if write_full { CORE_FLAG_HAS_FULL } else { 0 };
 
-    let stored_sources_digest = core_sources_digest(stored_sources.as_ref())?;
-    let fast_payload = crate::source_symbols::with_omitted_symbol_table_sources(|| {
-        let mut writer = record_storage::RecordWriter::new(core_record_limits());
-        stored_sources_digest.write(&mut writer)?;
-        input
-            .typing
-            .typed()
-            .write_parallel_sections(core_record_limits(), true, &mut writer)?;
-        stored_pre_checks.write(&mut writer)?;
-        Ok::<_, record_storage::RecordError>(writer.finish())
-    })
-    .ok()?;
+    let fast_payload = encode_fast_core_payload(
+        sources,
+        input.typing.typed(),
+        &input.pending_pre_checks,
+        sources_digest,
+    )?;
 
     let full_payload = if write_full {
         let (has_declaration_scope, declaration_scope) =
@@ -1066,7 +1168,8 @@ fn encode_core_entry(
     key: &[u8; 32],
     include_full: bool,
 ) -> Option<Vec<u8>> {
-    let (flags, fast_payload, full_payload) = encode_core_payloads(sources, input, include_full)?;
+    let (flags, fast_payload, full_payload) =
+        encode_core_payloads(sources, input, include_full, None)?;
     finalize_core_entry_bytes(
         key,
         flags,
@@ -1790,5 +1893,71 @@ mod tests {
         assert!(written.iter().any(|(sub, hex, bytes)| sub == "core"
             && hex == &expected_hex
             && bytes.starts_with(CORE_MAGIC)));
+    }
+
+    #[test]
+    fn declaration_entry_files_core_key_separates_demand_kinds_and_entry_lists() {
+        let sources = toolchain_sources();
+        let context = SourceContext {
+            bindings: Vec::new(),
+            declaration_scope: None,
+            build_helper_identity: std::borrow::Cow::Borrowed(""),
+            purpose: DependencyScope::Product,
+        };
+        let scope = PrecheckedCoreScope {
+            optimizations: optimization::PsiOptimizationSelections::default(),
+            target_profiles: vec!["linux_x86_64".to_owned()],
+        };
+        let empty_selection = [0u8; 32];
+
+        let key_default = prechecked_core_key(
+            &sources,
+            &empty_selection,
+            &context,
+            &scope,
+            &BodyDemandRequest::Default,
+        )
+        .unwrap();
+        let key_product = prechecked_core_key(
+            &sources,
+            &empty_selection,
+            &context,
+            &scope,
+            &BodyDemandRequest::ProductDemand {
+                subject_files: vec![SourceId(0)],
+                extra_files: Vec::new(),
+                provider_conformances: Vec::new(),
+            },
+        )
+        .unwrap();
+        let key_empty_decl = prechecked_core_key(
+            &sources,
+            &empty_selection,
+            &context,
+            &scope,
+            &BodyDemandRequest::DeclarationEntryFiles(Vec::new()),
+        )
+        .unwrap();
+        let key_decl_0 = prechecked_core_key(
+            &sources,
+            &empty_selection,
+            &context,
+            &scope,
+            &BodyDemandRequest::DeclarationEntryFiles(vec![SourceId(0)]),
+        )
+        .unwrap();
+        let key_decl_1 = prechecked_core_key(
+            &sources,
+            &empty_selection,
+            &context,
+            &scope,
+            &BodyDemandRequest::DeclarationEntryFiles(vec![SourceId(1)]),
+        )
+        .unwrap();
+
+        assert_ne!(key_empty_decl, key_default);
+        assert_ne!(key_decl_0, key_product);
+        assert_ne!(key_empty_decl, key_decl_0);
+        assert_ne!(key_decl_0, key_decl_1);
     }
 }
