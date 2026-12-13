@@ -581,27 +581,49 @@ public machine is_access_ident_tok(
 }
 
 // The enclosing body is implicit. Only an empty stack can start a nested machine.
+// A closer and an array flag share the two bytes formerly used by the token kind.
+public data BodyDelimiter [copy] {
+    closer: u8;
+    array_literal: bool;
+}
+
 public data BodyDelimiters {
-    expected: [u16; 4096];
+    expected: [BodyDelimiter; 4096];
     count: u64;
     braces: u64;
     previous: u16;
     binding: u8;
-    modifier: |lex|::Token;
+    pending: |lex|::Token;
 }
 
-// Token windows may end between an operator and its operand. Keep only
-// the last significant kind, so comments and window refills are invisible.
 // A closing angle or double angle can complete a generic type. A range
 // can omit an endpoint. Leave those decisions to the expression parser.
+machine needs_operand(
+    previous: u16
+) -> bool {
+    previous == |lex|::TOK_EQ || previous == |lex|::TOK_ARROW || (previous != |lex|::TOK_GT && previous != |lex|::TOK_SHR && |infix|::binding_power(previous) > 0)
+}
+
+// A comma in an array starts another expression. Calls and binding
+// properties allow trailing commas, so remember where the bracket opened.
+machine starts_array(
+    previous: u16
+) -> bool {
+    previous == |lex|::TOK_LBRACE || previous == |lex|::TOK_LPAREN || previous == |lex|::TOK_LBRACKET || previous == |lex|::TOK_COMMA || previous == |lex|::TOK_COLON
+        || previous == |lex|::TOK_SEMI || previous == |lex|::TOK_MATCH || previous == |lex|::TOK_TRANSITION || needs_operand(previous)
+}
+
 machine missing_operand(
-    previous: u16,
+    delimiters: @BodyDelimiters,
     kind: u16
 ) -> bool {
+    let previous: u16 = delimiters.previous;
+    let depth: u64 = delimiters.count;
     transition {
         kind == |lex|::TOK_COMMA && (previous == |lex|::TOK_LPAREN || previous == |lex|::TOK_LBRACKET || previous == |lex|::TOK_COMMA) -> true,
+        kind == |lex|::TOK_RBRACKET && previous == |lex|::TOK_COMMA && depth > 0 && depth <= |lex|::TOK_CAP -> delimiters.expected[depth - 1].array_literal,
         kind == |lex|::TOK_COMMA || kind == |lex|::TOK_SEMI || kind == |lex|::TOK_RPAREN || kind == |lex|::TOK_RBRACKET || kind == |lex|::TOK_RBRACE ->
-            previous == |lex|::TOK_EQ || previous == |lex|::TOK_ARROW || (previous != |lex|::TOK_GT && previous != |lex|::TOK_SHR && |infix|::binding_power(previous) > 0),
+            needs_operand(previous),
         _ -> false
     }
 }
@@ -615,6 +637,8 @@ const LOCAL_MUTABLE: u8 = 2;
 const LOCAL_NAMED: u8 = 3;
 const LOCAL_RELEVANCE: u8 = 4;
 const LOCAL_AMBIGUOUS_MUTABLE: u8 = 5;
+const LOCAL_PATH: u8 = 6;
+const LOCAL_TYPE_ONLY: u8 = 7;
 
 public machine start_body(
     delimiters: @mutable BodyDelimiters
@@ -634,32 +658,43 @@ public machine check_body_syntax(
     let previous: u16 = delimiters.previous;
     let binding: u8 = delimiters.binding;
     let starts_statement: bool = previous == |lex|::TOK_LBRACE || previous == |lex|::TOK_SEMI;
-    let named: bool = binding == LOCAL_NAMED || binding == LOCAL_AMBIGUOUS_MUTABLE;
+    let pattern_name: bool = binding == LOCAL_NAMED || binding == LOCAL_AMBIGUOUS_MUTABLE;
+    let named: bool = pattern_name || binding == LOCAL_TYPE_ONLY;
+    let pattern_start: bool = kind == |lex|::TOK_LBRACE || kind == |lex|::TOK_LT;
+    let path: bool = binding == LOCAL_PATH;
     transition {
-        missing_operand(previous, kind) -> |pops|::fail_program_span(program, |ptab|::CHK_EXPECTED_EXPRESSION, token.start, token.len),
+        missing_operand(delimiters, kind) -> |pops|::fail_program_span(program, |ptab|::CHK_EXPECTED_EXPRESSION, token.start, token.len),
         // "let mutable: T" names a local. A following name instead makes
         // mutable the retired modifier, even across a token window.
         binding == LOCAL_AMBIGUOUS_MUTABLE && (|lex|::is_word_token(kind) || kind == |lex|::TOK_AT) ->
-            |pops|::fail_program_span(program, |ptab|::CHK_LET_MUTABLE, delimiters.modifier.start, delimiters.modifier.len),
-        // A path, type arguments or a field list may continue a pattern.
+            |pops|::fail_program_span(program, |ptab|::CHK_LET_MUTABLE, delimiters.pending.start, delimiters.pending.len),
+        // Only a path ending in a field list or type arguments starts a
+        // pattern. Otherwise Rust reports the first separator after the name.
+        path && ((previous == |lex|::TOK_COLON2 && !|lex|::is_word_token(kind)) || (previous != |lex|::TOK_COLON2 && kind != |lex|::TOK_COLON2 && !pattern_start)) ->
+            |pops|::fail_program_span(program, |ptab|::CHK_MISSING_LOCAL_TYPE, delimiters.pending.start, delimiters.pending.len),
         // Inside a field list, "let as name" renames a field called let.
-        named && kind != |lex|::TOK_COLON && kind != |lex|::TOK_LBRACKET && kind != |lex|::TOK_LBRACE && kind != |lex|::TOK_LT && kind != |lex|::TOK_COLON2 && !(delimiters.braces > 0 && previous == |lex|::TOK_AS && |lex|::is_word_token(kind)) ->
+        named && kind != |lex|::TOK_COLON && kind != |lex|::TOK_LBRACKET && !(pattern_name && (pattern_start || kind == |lex|::TOK_COLON2)) && !(delimiters.braces > 0 && previous == |lex|::TOK_AS && |lex|::is_word_token(kind)) ->
             |pops|::fail_program_span(program, |ptab|::CHK_MISSING_LOCAL_TYPE, token.start, token.len),
         _ -> {
             delimiters.binding = match {
                 binding == LOCAL_LET && kind == |lex|::TOK_MUTABLE -> {
-                    delimiters.modifier = token;
+                    delimiters.pending = token;
                     LOCAL_AMBIGUOUS_MUTABLE
                 },
-                (binding == LOCAL_LET || binding == LOCAL_MUTABLE) && |lex|::is_word_token(kind) -> LOCAL_NAMED,
+                pattern_name && kind == |lex|::TOK_COLON2 -> {
+                    delimiters.pending = token;
+                    LOCAL_PATH
+                },
+                path && !pattern_start -> LOCAL_PATH,
+                binding == LOCAL_LET && |lex|::is_word_token(kind) -> LOCAL_NAMED,
+                binding == LOCAL_MUTABLE && |lex|::is_word_token(kind) -> LOCAL_TYPE_ONLY,
                 named && kind == |lex|::TOK_LBRACKET -> LOCAL_RELEVANCE,
-                binding == LOCAL_RELEVANCE && kind == |lex|::TOK_RBRACKET -> LOCAL_NAMED,
+                binding == LOCAL_RELEVANCE && kind == |lex|::TOK_RBRACKET -> LOCAL_TYPE_ONLY,
                 binding == LOCAL_RELEVANCE -> LOCAL_RELEVANCE,
                 starts_statement && kind == |lex|::TOK_LET -> LOCAL_LET,
                 starts_statement && kind == |lex|::TOK_MUTABLE -> LOCAL_MUTABLE,
                 _ -> 0
             };
-            delimiters.previous = kind;
             true
         }
     }
@@ -670,10 +705,12 @@ public machine accept_body_token(
     kind: u16
 ) -> bool {
     let depth: u64 = delimiters.count;
-    let closer: u16 = match kind {
-        |lex|::TOK_LBRACE -> |lex|::TOK_RBRACE,
-        |lex|::TOK_LPAREN -> |lex|::TOK_RPAREN,
-        |lex|::TOK_LBRACKET -> |lex|::TOK_RBRACKET,
+    let previous: u16 = delimiters.previous;
+    delimiters.previous = kind;
+    let closer: u8 = match kind {
+        |lex|::TOK_LBRACE -> |lex|::TOK_RBRACE as u8,
+        |lex|::TOK_LPAREN -> |lex|::TOK_RPAREN as u8,
+        |lex|::TOK_LBRACKET -> |lex|::TOK_RBRACKET as u8,
         _ -> 0
     };
     transition {
@@ -686,13 +723,16 @@ public machine accept_body_token(
                 },
                 _ -> {}
             };
-            delimiters.expected[depth] = closer;
+            delimiters.expected[depth] = BodyDelimiter {
+                closer: closer,
+                array_literal: kind == |lex|::TOK_LBRACKET && delimiters.binding != LOCAL_RELEVANCE && starts_array(previous)
+            };
             delimiters.count = depth + 1;
             true
         },
         closer != 0 -> false,
         kind == |lex|::TOK_RBRACE || kind == |lex|::TOK_RPAREN || kind == |lex|::TOK_RBRACKET ->
-            match depth > 0 && depth <= |lex|::TOK_CAP && delimiters.expected[depth - 1] == kind {
+            match depth > 0 && depth <= |lex|::TOK_CAP && (delimiters.expected[depth - 1].closer as u16) == kind {
                 true -> {
                     delimiters.count = depth - 1;
                     match kind == |lex|::TOK_RBRACE && delimiters.braces > 0 {
