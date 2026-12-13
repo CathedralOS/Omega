@@ -25,6 +25,7 @@ public const CR_OMITS_TERMINATES: u8 = 8u8;
 public const CR_REACH_EXCEEDS_BOUND: u8 = 9u8;
 public const CR_MISSING_OCCURRENCE: u8 = 10u8;
 public const CR_UNION_MISMATCH: u8 = 11u8;
+public const CR_AMBIGUOUS_SERVICE: u8 = 12u8;
 
 public const TERM_INTERNAL: u8 = 0u8;
 public const TERM_EXTERNAL: u8 = 1u8;
@@ -138,38 +139,28 @@ public machine validate_telescope(
     }
 }
 
-machine bsearch_u64_slice(
-    sorted: @[u64],
-    base: u64,
+machine row_contains_service(
+    row: @[u64],
     target: u64,
-    lo: u64,
+    start: u64,
     span: u64
 ) -> bool
+    requires start <= row.length && span <= row.length - start
     terminates by span
 {
-    match span == 0u64 {
+    transition span == 0u64 {
         true -> false,
         false -> {
-            let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 {
+            let remaining: u64 = span - half;
+            transition half < span && half <= row.length - start && remaining > 0u64 {
                 false -> false,
                 true -> {
-                    let mid: u64 = lo +% half;
-                    let pos: u64 = base +% mid;
-                    match pos < sorted.length {
-                        false -> false,
-                        true -> {
-                            let cur: u64 = sorted[pos];
-                            match cur == target {
-                                true -> true,
-                                false ->
-                                    match cur < target {
-                                        true -> bsearch_u64_slice(sorted, base, target, mid +% 1u64, span_m1 - half),
-                                        false -> bsearch_u64_slice(sorted, base, target, lo, half)
-                                    }
-                            }
-                        }
+                    let middle: u64 = start + half;
+                    transition {
+                        row[middle] == target -> true,
+                        row[middle] < target -> row_contains_service(row, target, middle + 1u64, remaining - 1u64),
+                        _ -> row_contains_service(row, target, start, half)
                     }
                 }
             }
@@ -177,89 +168,121 @@ machine bsearch_u64_slice(
     }
 }
 
-machine find_service_decl(
-    services: @[ServiceDecl],
-    target: u64,
-    idx: u64
-) -> LookupU64
-    requires idx <= services.length
-    terminates by services.length - idx
+machine parents_present(
+    row: @[u64],
+    parents: @[u64],
+    position: u64
+) -> bool
+    requires position <= parents.length
+    terminates by parents.length - position
 {
-    match idx < services.length {
-        false -> LookupU64 { found: false, value: 0u64 },
-        true ->
-            match services[idx].id == target {
-                true -> LookupU64 { found: true, value: idx },
-                false -> find_service_decl(services, target, idx + 1u64)
-            }
+    transition {
+        position == parents.length -> true,
+        !row_contains_service(row, parents[position], 0u64, row.length) -> false,
+        _ -> parents_present(row, parents, position + 1u64)
     }
 }
 
-machine check_parents_in_row_loop(
-    row: @[u64],
-    row_start: u64,
-    row_len: u64,
+machine service_parents_present(
+    service: ServiceDecl,
     parent_ids: @[u64],
-    p_start: u64,
-    p_len: u64,
-    off: u64
-) -> bool
-    requires off <= p_len
-    terminates by p_len - off
-{
-    match off < p_len {
-        false -> true,
+    row: @[u64]
+) -> bool {
+    transition service.parents_start <= parent_ids.length {
+        false -> false,
         true -> {
-            let pi: u64 = p_start +% off;
-            match pi < parent_ids.length {
+            let remaining: @[u64] = @parent_ids[service.parents_start..];
+            transition service.parents_len <= remaining.length {
                 false -> false,
-                true ->
-                    match bsearch_u64_slice(row, row_start, parent_ids[pi], 0u64, row_len) {
-                        false -> false,
-                        true -> check_parents_in_row_loop(row, row_start, row_len, parent_ids, p_start, p_len, off + 1u64)
-                    }
+                true -> parents_present(row, @remaining[..service.parents_len], 0u64)
             }
         }
     }
 }
 
-machine validate_service_row_loop(
+machine row_ordered(
+    row: @[u64],
+    remaining: u64
+) -> bool
+    requires remaining <= row.length
+    terminates by remaining
+{
+    transition {
+        remaining < 2u64 -> true,
+        row[remaining - 2u64] >= row[remaining - 1u64] -> false,
+        _ -> row_ordered(row, remaining - 1u64)
+    }
+}
+
+machine declarations_ordered(
+    services: @[ServiceDecl],
+    remaining: u64
+) -> bool
+    requires remaining <= services.length
+    terminates by remaining
+{
+    transition {
+        remaining < 2u64 -> true,
+        services[remaining - 2u64].id >= services[remaining - 1u64].id -> false,
+        _ -> declarations_ordered(services, remaining - 1u64)
+    }
+}
+
+machine find_service(
+    services: @[ServiceDecl],
+    target: u64,
+    position: u64
+) -> LookupU64
+    requires position <= services.length
+    terminates by services.length - position
+{
+    transition {
+        position == services.length -> LookupU64 { .. },
+        services[position].id == target -> LookupU64 { found: true, value: position },
+        _ -> find_service(services, target, position + 1u64)
+    }
+}
+
+// Only unfinished, unordered tables need the pairwise uniqueness check.
+machine declarations_unique(
+    services: @[ServiceDecl],
+    position: u64
+) -> bool
+    requires position <= services.length
+    terminates by services.length - position
+{
+    transition {
+        position == services.length -> true,
+        find_service(services, services[position].id, position + 1u64).found -> false,
+        _ -> declarations_unique(services, position + 1u64)
+    }
+}
+
+// Each match in an ordered table rules out the entire preceding prefix.
+machine check_service_membership(
     services: @[ServiceDecl],
     parent_ids: @[u64],
     row: @[u64],
-    row_start: u64,
-    row_len: u64,
-    off: u64,
-    has_prev: bool,
-    prev_id: u64
+    ordered: bool,
+    start: u64,
+    position: u64
 ) -> u8
-    requires off <= row_len
-    terminates by row_len - off
+    requires start <= services.length && position <= row.length
+    terminates by row.length - position
 {
-    match off < row_len {
-        false -> CR_OK,
-        true -> {
-            let ri: u64 = row_start +% off;
-            match ri < row.length {
-                false -> CR_UNKNOWN_SERVICE,
-                true -> {
-                    let cur: u64 = row[ri];
-                    match has_prev && prev_id >= cur {
-                        true -> CR_ROW_UNORDERED,
-                        false -> {
-                            let s_hit: LookupU64 = find_service_decl(services, cur, 0u64);
-                            match s_hit.found && s_hit.value < services.length {
-                                false -> CR_UNKNOWN_SERVICE,
-                                true -> {
-                                    let decl: ServiceDecl = services[s_hit.value];
-                                    match check_parents_in_row_loop(row, row_start, row_len, parent_ids, decl.parents_start, decl.parents_len, 0u64) {
-                                        false -> CR_MISSING_PARENT,
-                                        true -> validate_service_row_loop(services, parent_ids, row, row_start, row_len, off + 1u64, true, cur)
-                                    }
-                                }
-                            }
-                        }
-                    }
+    transition position == row.length {
+        true -> CR_OK,
+        false -> {
+            let slot: LookupU64 = find_service(services, row[position], start);
+            transition {
+                !slot.found || slot.value >= services.length -> CR_UNKNOWN_SERVICE,
+                !service_parents_present(services[slot.value], parent_ids, row) -> CR_MISSING_PARENT,
+                _ -> {
+                    let next: u64 = match ordered {
+                        true -> slot.value + 1u64,
+                        false -> 0u64
+                    };
+                    check_service_membership(services, parent_ids, row, ordered, next, position + 1u64)
                 }
             }
         }
@@ -273,7 +296,24 @@ public machine validate_service_row(
     row_start: u64,
     row_len: u64
 ) -> u8 {
-    validate_service_row_loop(services, parent_ids, row, row_start, row_len, 0u64, false, 0u64)
+    transition row_start <= row.length {
+        false -> CR_UNKNOWN_SERVICE,
+        true -> {
+            let remaining: @[u64] = @row[row_start..];
+            transition row_len <= remaining.length {
+                false -> CR_UNKNOWN_SERVICE,
+                true -> {
+                    let selected: @[u64] = @remaining[..row_len];
+                    let ordered: bool = declarations_ordered(services, services.length);
+                    transition {
+                        !ordered && !declarations_unique(services, 0u64) -> CR_AMBIGUOUS_SERVICE,
+                        !row_ordered(selected, selected.length) -> CR_ROW_UNORDERED,
+                        _ -> check_service_membership(services, parent_ids, selected, ordered, 0u64, 0u64)
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine validate_callback_binding(
