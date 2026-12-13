@@ -150,35 +150,99 @@ impl<K: Eq + Hash> FlatKeySet<K> {
     }
 }
 
+const INLINE_SYMBOL_SET_LIMIT: usize = 16;
+
+#[inline]
+fn symbol_slot_hash(symbol: SymbolHandle) -> usize {
+    let mut mixed = (symbol.arena_index() as u64) ^ ((symbol.generation() as u64) << 17);
+    mixed ^= mixed >> 16;
+    let low = mixed & 4_294_967_295u64;
+    mixed ^= low << 11;
+    mixed ^= mixed >> 19;
+    mixed as usize
+}
+
+fn insert_symbol_slot_if_absent(slots: &mut [Option<SymbolHandle>], symbol: SymbolHandle) -> bool {
+    let mask = slots.len() - 1;
+    let mut slot_index = symbol_slot_hash(symbol) & mask;
+    loop {
+        match slots[slot_index] {
+            None => {
+                slots[slot_index] = Some(symbol);
+                return true;
+            }
+            Some(existing) if existing == symbol => return false,
+            Some(_) => slot_index = (slot_index + 1) & mask,
+        }
+    }
+}
+
 #[derive(Default)]
 struct OrderedSymbolSet {
     order: Vec<SymbolHandle>,
-    slots: Vec<SymbolHandle>,
+    slots: Option<Vec<Option<SymbolHandle>>>,
 }
 
 impl OrderedSymbolSet {
     fn contains(&self, symbol: SymbolHandle) -> bool {
-        symbol.is_valid()
-            && self
-                .slots
-                .get(symbol.arena_index() as usize)
-                .is_some_and(|recorded| *recorded == symbol)
+        if !symbol.is_valid() {
+            return false;
+        }
+        if let Some(slots) = self.slots.as_deref() {
+            let mask = slots.len() - 1;
+            let mut slot_index = symbol_slot_hash(symbol) & mask;
+            loop {
+                match slots[slot_index] {
+                    None => return false,
+                    Some(existing) if existing == symbol => return true,
+                    Some(_) => slot_index = (slot_index + 1) & mask,
+                }
+            }
+        }
+        self.order.contains(&symbol)
     }
 
     fn insert(&mut self, symbol: SymbolHandle) -> bool {
         if !symbol.is_valid() {
             return false;
         }
-        let slot = symbol.arena_index() as usize;
-        if self.slots.len() <= slot {
-            self.slots.resize(slot + 1, SymbolHandle::invalid());
+        if self.slots.is_none() {
+            if self.order.contains(&symbol) {
+                return false;
+            }
+            if self.order.len() < INLINE_SYMBOL_SET_LIMIT {
+                self.order.push(symbol);
+                return true;
+            }
+            let mut slots = vec![None; 64];
+            for &existing in &self.order {
+                insert_symbol_slot_if_absent(&mut slots, existing);
+            }
+            insert_symbol_slot_if_absent(&mut slots, symbol);
+            self.slots = Some(slots);
+            self.order.push(symbol);
+            return true;
         }
-        if self.slots[slot] == symbol {
-            return false;
+        let slots = self.slots.as_mut().expect("spilled symbol slots");
+        if (self.order.len() + 1) * 10 >= slots.len() * 7 {
+            let mut grown = vec![None; slots.len() * 2];
+            for &existing in &self.order {
+                insert_symbol_slot_if_absent(&mut grown, existing);
+            }
+            *slots = grown;
         }
-        self.slots[slot] = symbol;
-        self.order.push(symbol);
-        true
+        if insert_symbol_slot_if_absent(slots, symbol) {
+            self.order.push(symbol);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn extend_unique(&mut self, symbols: impl IntoIterator<Item = SymbolHandle>) {
+        for symbol in symbols {
+            self.insert(symbol);
+        }
     }
 
     fn iter(&self) -> std::slice::Iter<'_, SymbolHandle> {
@@ -188,6 +252,52 @@ impl OrderedSymbolSet {
     fn into_vec(self) -> Vec<SymbolHandle> {
         self.order
     }
+}
+
+fn build_sorted_symbol_index(
+    symbols: impl Iterator<Item = SymbolHandle>,
+) -> Vec<((u32, u32), usize)> {
+    let mut entries = symbols
+        .enumerate()
+        .map(|(row_index, symbol)| (sym_key(symbol), row_index))
+        .collect::<Vec<_>>();
+    if entries.len() > 1 && !entries.is_sorted() {
+        entries.sort_unstable();
+    }
+    entries
+}
+
+fn lookup_first_symbol_position(
+    index: &[((u32, u32), usize)],
+    symbol: SymbolHandle,
+) -> Option<usize> {
+    let target_key = sym_key(symbol);
+    let position = index.partition_point(|&(key, _)| key < target_key);
+    index
+        .get(position)
+        .filter(|&&(key, _)| key == target_key)
+        .map(|&(_, row_index)| row_index)
+}
+
+fn lookup_unique_symbol_position(
+    index: &[((u32, u32), usize)],
+    symbol: SymbolHandle,
+) -> Result<Option<usize>, ()> {
+    let target_key = sym_key(symbol);
+    let position = index.partition_point(|&(key, _)| key < target_key);
+    let Some(&(key, row_index)) = index.get(position) else {
+        return Ok(None);
+    };
+    if key != target_key {
+        return Ok(None);
+    }
+    if index
+        .get(position + 1)
+        .is_some_and(|&(next_key, _)| next_key == target_key)
+    {
+        return Err(());
+    }
+    Ok(Some(row_index))
 }
 
 mod traversal;
@@ -298,12 +408,12 @@ pub(crate) fn collect_machine_body_demand(
     // An available implementation is another root of this same readiness walk.
     // Keep its visited declarations and scoped expressions when following the
     // next root, so shared callees are traversed only once.
-    let mut pending = std::mem::take(&mut collector.available_machines);
+    let mut pending = std::mem::take(&mut collector.available_machines).into_vec();
     while let Some(machine) = pending.pop() {
         if !collector.visited_machines.contains(machine) {
             collector.machines.push(machine);
             collector.collect()?;
-            pending.append(&mut collector.available_machines);
+            pending.extend(std::mem::take(&mut collector.available_machines).into_vec());
         }
     }
     Ok(ResolvedMachineBodyDemand {
@@ -343,7 +453,7 @@ pub(crate) fn collect_declaration(
     for symbol in collector
         .visited_machines
         .iter()
-        .chain(&collector.available_machines)
+        .chain(collector.available_machines.iter())
         .chain(collector.visited_type_declarations.iter())
         .chain(collector.expanded_constants.iter())
     {
@@ -550,7 +660,7 @@ struct Collector<'program, 'selection> {
     */
     initializer_expressions: WorkSet<ExpressionNode>,
     machines: Vec<SymbolHandle>,
-    available_machines: Vec<SymbolHandle>,
+    available_machines: OrderedSymbolSet,
     types: Vec<DependencyWork<&'program TypeReference>>,
     visited_type_children: WorkSet<TypeReference>,
     visited_type_declarations: OrderedSymbolSet,
@@ -562,7 +672,13 @@ struct Collector<'program, 'selection> {
     seen_constants: FlatKeySet<((usize, usize, usize), (usize, usize, usize))>,
     seen_calls: FlatKeySet<((usize, usize, usize), (usize, usize, usize))>,
     seen_call_targets: FlatKeySet<((usize, usize, usize), (usize, usize, usize), (u32, u32))>,
+    seen_initializer_operators: FlatKeySet<(usize, usize, usize)>,
+    seen_pending_calls: FlatKeySet<((usize, usize, usize), Vec<(usize, usize, usize)>)>,
     trait_requirements: Option<Vec<((u32, u32), (u32, u32))>>,
+    conformance_index: Option<Vec<((u32, u32), usize)>>,
+    type_alias_index: Option<Vec<((u32, u32), usize)>>,
+    mathematical_definition_index: Option<Vec<((u32, u32), usize)>>,
+    proposition_index: Option<Vec<((u32, u32), usize)>>,
     /*
         Only a retained-body owner can request an incomplete dependency frontier.
         Ordinary initializer collection requires every reached body to exist.
@@ -590,7 +706,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             lexical_owner: SymbolHandle::invalid(),
             initializer_expressions: WorkSet::default(),
             machines: Vec::new(),
-            available_machines: Vec::new(),
+            available_machines: OrderedSymbolSet::default(),
             types: Vec::new(),
             visited_type_children: WorkSet::default(),
             visited_type_declarations: OrderedSymbolSet::default(),
@@ -602,7 +718,13 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             seen_constants: FlatKeySet::default(),
             seen_calls: FlatKeySet::default(),
             seen_call_targets: FlatKeySet::default(),
+            seen_initializer_operators: FlatKeySet::default(),
+            seen_pending_calls: FlatKeySet::default(),
             trait_requirements: None,
+            conformance_index: None,
+            type_alias_index: None,
+            mathematical_definition_index: None,
+            proposition_index: None,
             deferred_machines: None,
             follow_dependencies: true,
             purpose: DependencyPurpose::Authored,
@@ -648,6 +770,111 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             Some((_, true)) => Err(ambiguous_err.to_owned()),
             None => Err(missing_err.to_owned()),
         }
+    }
+
+    fn lookup_first_conformance(
+        &mut self,
+        symbol: SymbolHandle,
+    ) -> Option<&'program crate::source_resolved::trait_definition::Conformance> {
+        let conformances = &self.program.conformances;
+        if conformances.len() <= INLINE_SYMBOL_SET_LIMIT {
+            return conformances
+                .iter()
+                .find(|conformance| conformance.symbol == symbol);
+        }
+        let index = self.conformance_index.get_or_insert_with(|| {
+            build_sorted_symbol_index(conformances.iter().map(|definition| definition.symbol))
+        });
+        lookup_first_symbol_position(index, symbol).map(|row_index| &conformances[row_index])
+    }
+
+    fn lookup_unique_conformance(
+        &mut self,
+        symbol: SymbolHandle,
+    ) -> Result<&'program crate::source_resolved::trait_definition::Conformance, String> {
+        let conformances = &self.program.conformances;
+        if conformances.len() <= INLINE_SYMBOL_SET_LIMIT {
+            let mut definitions = conformances
+                .iter()
+                .filter(|definition| definition.symbol == symbol);
+            let Some(definition) = definitions.next() else {
+                return Err(
+                    "constant dependency lost its exact selected implementation declaration".into(),
+                );
+            };
+            if definitions.next().is_some() {
+                return Err(
+                    "constant dependency lost its exact selected implementation declaration".into(),
+                );
+            }
+            return Ok(definition);
+        }
+        let index = self.conformance_index.get_or_insert_with(|| {
+            build_sorted_symbol_index(conformances.iter().map(|definition| definition.symbol))
+        });
+        match lookup_unique_symbol_position(index, symbol) {
+            Ok(Some(row_index)) => Ok(&conformances[row_index]),
+            Ok(None) | Err(()) => {
+                Err("constant dependency lost its exact selected implementation declaration".into())
+            }
+        }
+    }
+
+    fn lookup_unique_type_alias(
+        &mut self,
+        symbol: SymbolHandle,
+    ) -> Result<&'program crate::source_resolved::type_aliases::TypeAliasDefinition, String> {
+        let type_aliases = &self.program.type_aliases;
+        if type_aliases.len() <= INLINE_SYMBOL_SET_LIMIT {
+            let mut aliases = type_aliases.iter().filter(|alias| alias.symbol == symbol);
+            let alias = aliases
+                .next()
+                .ok_or("constant dependency lost its selected alias declaration")?;
+            if aliases.next().is_some() {
+                return Err("constant dependency has ambiguous alias declaration custody".into());
+            }
+            return Ok(alias);
+        }
+        let index = self.type_alias_index.get_or_insert_with(|| {
+            build_sorted_symbol_index(type_aliases.iter().map(|alias| alias.symbol))
+        });
+        match lookup_unique_symbol_position(index, symbol) {
+            Ok(Some(row_index)) => Ok(&type_aliases[row_index]),
+            Ok(None) => Err("constant dependency lost its selected alias declaration".into()),
+            Err(()) => Err("constant dependency has ambiguous alias declaration custody".into()),
+        }
+    }
+
+    fn lookup_first_mathematical_definition(
+        &mut self,
+        symbol: SymbolHandle,
+    ) -> Option<&'program crate::source_resolved::mathematical::MathematicalDefinition> {
+        let definitions = &self.program.mathematical_definitions;
+        if definitions.len() <= INLINE_SYMBOL_SET_LIMIT {
+            return definitions
+                .iter()
+                .find(|definition| definition.symbol == symbol);
+        }
+        let index = self.mathematical_definition_index.get_or_insert_with(|| {
+            build_sorted_symbol_index(definitions.iter().map(|definition| definition.symbol))
+        });
+        lookup_first_symbol_position(index, symbol).map(|row_index| &definitions[row_index])
+    }
+
+    fn lookup_first_proposition(
+        &mut self,
+        symbol: SymbolHandle,
+    ) -> Option<&'program crate::source_resolved::proposition::PropositionDefinition> {
+        let propositions = &self.program.propositions;
+        if propositions.len() <= INLINE_SYMBOL_SET_LIMIT {
+            return propositions
+                .iter()
+                .find(|declaration| declaration.symbol == symbol);
+        }
+        let index = self.proposition_index.get_or_insert_with(|| {
+            build_sorted_symbol_index(propositions.iter().map(|declaration| declaration.symbol))
+        });
+        lookup_first_symbol_position(index, symbol).map(|row_index| &propositions[row_index])
     }
 
     fn is_trait_requirement(&mut self, parent: SymbolHandle, target: SymbolHandle) -> bool {
@@ -729,5 +956,51 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                 value,
                 lexical_owner,
             }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordered_symbol_set_preserves_order_and_generation_across_spill() {
+        let mut set = OrderedSymbolSet::default();
+        assert!(!set.insert(SymbolHandle::invalid()));
+        assert!(!set.contains(SymbolHandle::invalid()));
+
+        let mut expected = Vec::new();
+        for arena_index in (0u32..80).rev() {
+            let symbol = Handle::from_parts(arena_index + 1, 1);
+            assert!(set.insert(symbol));
+            assert!(!set.insert(symbol));
+            assert!(set.contains(symbol));
+            expected.push(symbol);
+        }
+        let gen2 = Handle::from_parts(5, 2);
+        assert!(!set.contains(gen2));
+        assert!(set.insert(gen2));
+        assert!(set.contains(gen2));
+        expected.push(gen2);
+
+        assert_eq!(set.into_vec(), expected);
+    }
+
+    #[test]
+    fn sorted_symbol_index_finds_first_and_detects_ambiguity() {
+        let sym_a = Handle::from_parts(10, 1);
+        let sym_b = Handle::from_parts(5, 1);
+        let sym_c = Handle::from_parts(20, 1);
+        let missing = Handle::from_parts(99, 1);
+        let rows = [sym_a, sym_b, sym_a, sym_c];
+        let index = build_sorted_symbol_index(rows.iter().copied());
+
+        assert_eq!(lookup_first_symbol_position(&index, sym_a), Some(0));
+        assert_eq!(lookup_unique_symbol_position(&index, sym_a), Err(()));
+        assert_eq!(lookup_first_symbol_position(&index, sym_b), Some(1));
+        assert_eq!(lookup_unique_symbol_position(&index, sym_b), Ok(Some(1)));
+        assert_eq!(lookup_unique_symbol_position(&index, sym_c), Ok(Some(3)));
+        assert_eq!(lookup_first_symbol_position(&index, missing), None);
+        assert_eq!(lookup_unique_symbol_position(&index, missing), Ok(None));
     }
 }

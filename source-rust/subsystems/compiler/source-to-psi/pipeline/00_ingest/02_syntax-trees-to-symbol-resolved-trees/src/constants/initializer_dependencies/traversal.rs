@@ -224,7 +224,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             if !candidates.is_empty() {
                 if self.deferred_machines.is_some() {
                     if self.follow_dependencies {
-                        self.available_machines.extend(candidates);
+                        self.available_machines.extend_unique(candidates);
                     }
                     return Ok(());
                 }
@@ -260,14 +260,15 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                         return self.call(chosen, target_span);
                     }
                 }
-                for candidate in candidates {
-                    if !self.available_machines.contains(&candidate) {
-                        self.available_machines.push(candidate);
-                    }
-                }
-                let pending = (target_span, declarations);
-                if !self.dependencies.pending_calls.contains(&pending) {
-                    self.dependencies.pending_calls.push(pending);
+                self.available_machines.extend_unique(candidates);
+                let pending_key = (
+                    span_key(target_span),
+                    declarations.iter().copied().map(span_key).collect(),
+                );
+                if self.seen_pending_calls.insert(pending_key) {
+                    self.dependencies
+                        .pending_calls
+                        .push((target_span, declarations));
                 }
                 return Ok(());
             }
@@ -303,15 +304,28 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             let lexical_owner = self.lexical_owner;
             let added = &self.expressions[child_frontier..];
             let initializer_expressions = &mut self.initializer_expressions;
-            table.visit_children(table.expression(expression), |child| {
-                let work = super::DependencyWork {
-                    value: child,
-                    lexical_owner,
-                };
-                if added.contains(&work) {
-                    initializer_expressions.insert(work);
-                }
-            });
+            if added.len() <= super::INLINE_SYMBOL_SET_LIMIT {
+                table.visit_children(table.expression(expression), |child| {
+                    let work = super::DependencyWork {
+                        value: child,
+                        lexical_owner,
+                    };
+                    if added.contains(&work) {
+                        initializer_expressions.insert(work);
+                    }
+                });
+            } else {
+                let added_set: super::WorkSet<ExpressionNode> = added.iter().copied().collect();
+                table.visit_children(table.expression(expression), |child| {
+                    let work = super::DependencyWork {
+                        value: child,
+                        lexical_owner,
+                    };
+                    if added_set.contains(&work) {
+                        initializer_expressions.insert(work);
+                    }
+                });
+            }
         }
         Ok(())
     }
@@ -341,7 +355,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             )
         {
             let reference = table.source_span(expression);
-            if !self.dependencies.initializer_operators.contains(&reference) {
+            if self.seen_initializer_operators.insert(span_key(reference)) {
                 self.dependencies.initializer_operators.push(reference);
             }
         }
@@ -539,10 +553,8 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                             };
                             let owner = if let Some(owner) = direct {
                                 Some(owner)
-                            } else if let Some(conformance) = program
-                                .conformances
-                                .iter()
-                                .find(|conformance| conformance.symbol == path.head_symbol)
+                            } else if let Some(conformance) =
+                                self.lookup_first_conformance(path.head_symbol)
                             {
                                 let mut rows = conformance
                                     .rows
@@ -566,9 +578,8 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                             };
                             if let Some(owner) = owner.filter(|owner| owner.is_valid())
                                 && self.follow_dependencies
-                                && !self.available_machines.contains(&owner)
                             {
-                                self.available_machines.push(owner);
+                                self.available_machines.insert(owner);
                             }
                         }
                         _ => {}
