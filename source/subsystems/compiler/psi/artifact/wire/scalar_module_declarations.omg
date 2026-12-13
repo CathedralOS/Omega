@@ -1,6 +1,8 @@
-// Read named declarations and their direct call sites before the structural
-// catalogs. The scalar reader requires an obligation-free graph and empty
-// structural catalogs before it can locate machine bodies.
+// Validate scalar proof declarations, unoptimized calls and callable
+// envelopes against the canonical module catalog.
+use module_catalog.omg as catalog;
+use provider_and_schema_catalog.omg as providers;
+use callable_and_contract_catalog.omg as ccat;
 use {wire}/cursor.omg;
 use semantic_prefix.omg as prefix;
 use scalar_machine_body.omg as body;
@@ -15,24 +17,7 @@ public data ScalarDeclarationLayout [copy] {
     declaration_start: u64;
     declaration_end: u64;
     machine_start: u64;
-}
-public data ScalarDeclarationResult {
-    case Located(layout: ScalarDeclarationLayout);
-    case OtherShape;
-}
-
-public machine read(
-    bytes: @[u8],
-    first_table: u64,
-    identities: @[|prefix|::IdentitySlot],
-    machine: u64,
-    parameters: @mutable [u32]
-) -> ScalarDeclarationResult {
-    mutable graph: ScalarGraph;
-    transition read_graph(bytes, first_table, identities, machine, parameters, @mutable graph) && graph.count == 1 && graph.call_count == 0 {
-        true -> ScalarDeclarationResult::Located { layout: graph.rows[0].decl },
-        _ -> ScalarDeclarationResult::OtherShape
-    }
+    machine_end: u64;
 }
 
 data CheckedScalar [copy] {
@@ -44,17 +29,16 @@ data CheckedScalar [copy] {
 }
 
 machine locate(
-    row: CheckedScalar,
-    machine: u64,
-    start: u64
+    row: CheckedScalar
 ) -> ScalarDeclarationLayout {
     ScalarDeclarationLayout {
-        machine: machine,
+        machine: 0,
         result_type: row.result_type,
         parameter_count: row.parameter_count,
         declaration_start: row.start,
         declaration_end: row.end,
-        machine_start: start
+        machine_start: 0,
+        machine_end: 0
     }
 }
 
@@ -274,18 +258,6 @@ machine nonzero(
     }
 }
 
-public machine complete_tail(
-    bytes: @[u8],
-    first: u64
-) -> bool {
-    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: first };
-    // Target applications and native nominal layouts, boundary demands,
-    // callbacks, interrupts, provider applications, task activations, package
-    // schemas/openings/sites, and assembly linear disposals, in wire order.
-    empty_lists(bytes, @mutable pos, 2) && empty_lists(bytes, @mutable pos, 5) && empty_lists(bytes, @mutable pos, 3) && empty_lists(bytes, @mutable pos, 1)
-        && pos.offset == bytes.length
-}
-
 // Resolve the saved declaration's canonical type identities once. Non-scalar
 // names can occur anywhere in the intern table and receive width zero.
 public machine fixed_unsigned_widths(
@@ -442,18 +414,6 @@ machine piece(
     }
 }
 
-machine pure_envelope(
-    bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
-    machine: u64
-) -> bool {
-    byte_is(bytes, pos, 1) && id_is(bytes, pos, machine) && empty_lists(bytes, pos, 2) && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 0) && byte_is(
-        bytes,
-        pos,
-        1
-    ) && count_is(bytes, pos, 0)
-}
-
 public data GraphMachine [copy] {
     decl: ScalarDeclarationLayout;
     callable: u32;
@@ -468,54 +428,49 @@ public data ScalarGraph {
     call_count: u64;
     has_entry_requirements: bool;
     obligation_owner_count: u32;
-    body_start: u64;
     rows: [GraphMachine; 128];
     sites: [|body|::DirectCallSite; 1024];
 }
 
-// The prefix reader has already checked UTF-8, uniqueness and the end of
-// the identity table. Pass only the live spans, in their original ID order.
-public machine read_graph(
-    bytes: @[u8],
-    first_table: u64,
-    identities: @[|prefix|::IdentitySlot],
-    entry: u64,
-    parameters: @mutable [u32],
-    graph: @mutable ScalarGraph
+// The wire catalog owns framing and exact EOF. Select the subset whose
+// semantics the scalar checker can discharge, including every empty section.
+public machine scalar_shape(
+    c: @|catalog|::ModuleSectionCounts
 ) -> bool {
-    entry != 0 && decode_graph(bytes, first_table, identities, parameters, graph) && machine_index(graph, entry) != graph.count
+    c.structural_type_count == 0 && c.structural_referent_count == 0 && c.structural_domain_count == 0 && c.qualification_change_count == 0 && c.qualification_establishment_count == 0
+        && c.service_count == 0 && c.service_parent_count == 0 && c.concrete_reach_count == 0 && c.reach_dependency_count == 0 && c.reach_upper_bound_count == 0
+        && c.access_view_plan_count == 0 && c.access_lifecycle_plan_count == 0 && c.access_view_input_count == 0 && c.reborrow_restored_call_use_count == 0
+        && c.boundary_machine_count == 0 && c.calling_signature_count == 0 && c.calling_abi_signature_count == 0 && c.calling_policy_request_count == 0
+        && c.service_schema_count == 0 && c.program_entry_contract_count == 0 && c.provider_selection_count == 0 && c.provider_export_count == 0
+        && c.opaque_representation_count == 0 && c.unoptimized_behavior_count == c.machine_count && c.external_provider_count == 0 && c.provider_candidate_count == 0
+        && c.provider_instance_requirements_count == 0 && c.callable_contract_count == 0 && c.callable_descriptor_count == 0 && c.machine_envelope_count == c.machine_count
+        && c.boundary_envelope_count == 0 && c.declaration_envelope_count == 0 && c.float_meaning_projection_count == 0 && c.float_meaning_equality_count == 0
+        && c.proposition_declaration_count == 0 && c.scalar_predicate_count == 0 && c.proposition_application_count == 0 && c.evidence_term_count == 0
+        && c.evidence_contract_lane_count == 0 && c.proof_output_call_count == 0 && c.proof_recursive_component_catalog_count == 0 && c.closed_conformance_count == 0
+        && c.suspension_call_plan_declared_count == 0 && c.suspension_call_site_count == 0 && c.suspension_call_plan_count == 0 && c.scalar_block_invariant_count == 0
+        && c.operation_crash_contract_count == 0 && c.declaration_contract_count == 0 && c.machine_count == 0 && c.target_layout_application_count == 0
+        && c.native_layout_record_count == 0 && c.boundary_demand_count == 0 && c.callback_application_count == 0 && c.installed_interrupt_count == 0
+        && c.boundary_candidate_count == 0 && c.task_activation_demand_count == 0 && c.package_schema_count == 0 && c.package_opening_count == 0
+        && c.package_site_count == 0 && c.assembly_linear_disposal_count == 0
 }
 
-public machine decode_graph(
+// Check the scalar commitments inside the catalog's proof scope. Neither a
+// declaration nor a body may consume any portion of its following section.
+public machine bind_graph(
     bytes: @[u8],
     first_table: u64,
     identities: @[|prefix|::IdentitySlot],
     parameters: @mutable [u32],
+    tables: @|catalog|::ModuleCatalogTables,
+    count: u64,
     graph: @mutable ScalarGraph
 ) -> bool {
     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: first_table };
     transition {
-        !decode_declaration_graph(bytes, @mutable p, identities, parameters, graph) -> false,
-        graph.has_entry_requirements || graph.obligation_owner_count != 0 || graph.count > 128 -> false,
-        _ -> {
-            let count: u32 = graph.count as u32;
-            transition {
-                // Empty structural, interface and boundary catalogs through opaque representations.
-                !empty_lists(bytes, @mutable p, 20) || !count_is(bytes, @mutable p, count) || !behaviors(bytes, @mutable p, graph, 0) -> false,
-                !empty_lists(bytes, @mutable p, 5) || !count_is(bytes, @mutable p, count) || !envelopes(bytes, @mutable p, graph, 0) -> false,
-                !empty_lists(bytes, @mutable p, 18) || !count_is(bytes, @mutable p, count) -> false,
-                _ -> {
-                    graph.body_start = p.offset;
-                    transition graph.count > 0 {
-                        true -> {
-                            graph.rows[0].decl.machine_start = p.offset;
-                            true
-                        },
-                        _ -> true
-                    }
-                }
-            }
-        }
+        count > graph.rows.length || tables.proof_scope_end > bytes.length -> false,
+        !decode_declaration_graph(@bytes[0..tables.proof_scope_end], @mutable p, identities, parameters, graph) -> false,
+        graph.count != count || p.offset != tables.proof_scope_end || graph.has_entry_requirements || graph.obligation_owner_count != 0 -> false,
+        _ -> bind_machines(bytes, tables, graph, 0)
     }
 }
 
@@ -530,7 +485,6 @@ public machine decode_declaration_graph(
 ) -> bool {
     mutable declared: [bool; 4096];
     graph.call_count = 0;
-    graph.body_start = 0;
     graph.has_entry_requirements = false;
     graph.obligation_owner_count = 0;
     transition {
@@ -570,7 +524,7 @@ machine declarations(
                 false -> false,
                 true -> {
                     declared[row.callable as u64] = true;
-                    graph.rows[row_index].decl = locate(row, 0, 0);
+                    graph.rows[row_index].decl = locate(row);
                     graph.rows[row_index].callable = row.callable;
                     graph.rows[row_index].owns_obligations = false;
                     declarations(bytes, p, identities, parameters, graph, declared, row_index + 1)
@@ -802,24 +756,39 @@ machine summary_calls(
     }
 }
 
-machine behaviors(
+machine bind_machines(
     bytes: @[u8],
-    p: @mutable |cursor|::Cursor,
+    tables: @|catalog|::ModuleCatalogTables,
     graph: @mutable ScalarGraph,
-    row_index: u64
+    index: u64
 ) -> bool
-    requires row_index <= graph.count
-    terminates by graph.count - row_index
+    requires index <= graph.count
+    terminates by graph.count - index
 {
     transition {
-        row_index == graph.count -> true,
-        row_index >= graph.rows.length -> false,
+        index == graph.count -> true,
+        index >= graph.rows.length || index >= tables.unoptimized_behavior.length || index >= tables.machine_envelopes.length || index >= tables.machines.length ->
+            false,
         _ -> {
-            let row: GraphMachine = graph.rows[row_index];
-            transition row.first_call <= graph.sites.length && row.call_count <= graph.sites.length - row.first_call && id_is(bytes, p, row.decl.machine)
-                    && count_is(bytes, p, row.call_count as u32) && invocation_rows(bytes, p, graph, row.first_call, row.first_call + row.call_count, 0) {
-                true -> behaviors(bytes, p, graph, row_index + 1),
-                _ -> false
+            let row: GraphMachine = graph.rows[index];
+            let behavior: |providers|::UnoptimizedBehaviorRow = tables.unoptimized_behavior[index];
+            let envelope: |ccat|::OptionalEnvelopeRow = tables.machine_envelopes[index];
+            let start: u64 = tables.machines[index].start;
+            let end: u64 = tables.machines[index].end;
+            mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: behavior.operations_start };
+            transition {
+                row.decl.machine != tables.machines[index].body.machine_id || start >= end || end > bytes.length -> false,
+                !envelope.present || envelope.owner_id != row.decl.machine || envelope.envelope.service_reach_count != 0 || envelope.envelope.invocation_count != 0 || envelope.envelope.suspends || envelope.envelope.blocks || !envelope.envelope.terminates || envelope.envelope.termination_premise_count != 0 ->
+                    false,
+                behavior.machine_id != row.decl.machine || behavior.operation_count != row.call_count || behavior.end > bytes.length -> false,
+                row.first_call > graph.sites.length || row.call_count > graph.sites.length - row.first_call -> false,
+                !invocation_rows(@bytes[0..behavior.end], @mutable p, graph, row.first_call, row.first_call + row.call_count, 0) || p.offset != behavior.end ->
+                    false,
+                _ -> {
+                    graph.rows[index].decl.machine_start = start;
+                    graph.rows[index].decl.machine_end = end;
+                    bind_machines(bytes, tables, graph, index + 1)
+                }
             }
         }
     }
@@ -852,27 +821,6 @@ machine invocation_rows(
                         _ -> false
                     }
                 }
-            }
-        }
-    }
-}
-
-machine envelopes(
-    bytes: @[u8],
-    p: @mutable |cursor|::Cursor,
-    graph: @ScalarGraph,
-    row_index: u64
-) -> bool
-    requires row_index <= graph.count
-    terminates by graph.count - row_index
-{
-    transition {
-        row_index == graph.count -> true,
-        row_index >= graph.rows.length -> false,
-        _ -> {
-            transition pure_envelope(bytes, p, graph.rows[row_index].decl.machine) {
-                true -> envelopes(bytes, p, graph, row_index + 1),
-                _ -> false
             }
         }
     }

@@ -5,6 +5,7 @@ use {wire}/cursor.omg;
 use {psi_optimization_selections}/optimization_selections.omg as optsel;
 use loading_and_sections.omg as wire;
 use semantic_prefix.omg as prefix;
+use module_catalog.omg as catalog;
 use scalar_module_declarations.omg as scalar_scope;
 use scalar_machine_body.omg as scalar_values;
 use observation_profile.omg as obs;
@@ -762,13 +763,17 @@ public machine test_scalar_type_identity_and_trailing_catalogs()
     require_true(!|scalar_scope|::fixed_unsigned_widths(@encoded[0..74], 2, @mutable widths[..]));
     require_true(!|scalar_scope|::fixed_unsigned_widths(@encoded[..], 2, @mutable widths[0..1]));
 
-    mutable trailer: [u8; 45];
-    require_true(|scalar_scope|::complete_tail(@trailer[0..44], 0));
-    require_true(|scalar_scope|::complete_tail(@trailer[..], 1));
-    require_true(!|scalar_scope|::complete_tail(@trailer[..], 0));
-    require_true(!|scalar_scope|::complete_tail(@trailer[0..43], 0));
-    trailer[40] = 1;
-    require_true(!|scalar_scope|::complete_tail(@trailer[0..44], 0));
+    mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
+    counts.machine_count = 2;
+    counts.unoptimized_behavior_count = 2;
+    require_true(!|scalar_scope|::scalar_shape(@counts));
+    counts.machine_envelope_count = 2;
+    require_true(|scalar_scope|::scalar_shape(@counts));
+    counts.service_count = 1;
+    require_true(!|scalar_scope|::scalar_shape(@counts));
+    counts.service_count = 0;
+    counts.assembly_linear_disposal_count = 1;
+    require_true(!|scalar_scope|::scalar_shape(@counts));
 }
 
 public machine test_dense_and_sparse_wire_lookups()

@@ -1,4 +1,6 @@
 // Close the checked declarations, machine bodies, and direct calls of a named scalar program.
+use {psi_artifact_wire}/module_catalog.omg as catalog;
+use {psi_declaration_encoding}/error.omg as codec;
 use {psi_artifact_wire}/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
@@ -55,7 +57,9 @@ public machine read_with_arguments(
             let len: u64 = layout.sections.semantic_len;
             transition {
                 start > bytes.length || len > bytes.length - start -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEnvelope },
-                layout.identity_count > ids.length -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                len == 0 -> Inspection::UnsupportedShape,
+                layout.identity_count > ids.length || layout.identity_count > 4096 || !within_work(layout.work, len, parameters.length, operations.length) ->
+                    Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                 layout.sections.has_debug || layout.seal_count != 0 -> Inspection::UnsupportedShape,
                 _ ->
                     match layout.entry {
@@ -77,6 +81,8 @@ machine close_scalar(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64]
 ) -> Inspection {
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let module: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(bytes, layout.next_semantic_table, identities.length, @mutable tables);
     mutable types: [u32; 1024];
     mutable scalar_types: [|scalar|::ScalarType; 4096];
     mutable graph: |scope|::ScalarGraph;
@@ -84,18 +90,17 @@ machine close_scalar(
     |scalar|::reset_blocks(@mutable summary.blocks);
     mutable known: [u64; 128];
     transition {
-        bytes.length == 0 -> Inspection::UnsupportedShape,
-        !within_work(layout.work, bytes.length, parameters.length, operations.length) || identities.length > scalar_types.length ->
-            Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        module.status != |codec|::CODEC_OK || !|scope|::scalar_shape(@module.counts) -> Inspection::UnsupportedShape,
         !|scope|::scalar_types(bytes, identities, @mutable scalar_types[..]) -> Inspection::UnsupportedShape,
-        !|scope|::decode_graph(bytes, layout.next_semantic_table, identities, @mutable types[..], @mutable graph) -> Inspection::UnsupportedShape,
+        !|scope|::bind_graph(bytes, layout.next_semantic_table, identities, @mutable types[..], @tables, module.counts.machine_count, @mutable graph) ->
+            Inspection::UnsupportedShape,
         graph.count > summary.machines.length || graph.count > known.length -> Inspection::UnsupportedShape,
         _ -> {
             summary.identity = layout.semantic_identity;
             summary.entry = layout.entry;
             summary.count = graph.count;
             transition {
-                !bodies(bytes, @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, @mutable known[..], 0, graph.body_start, 0, 0, 0) ->
+                !bodies(bytes, @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, @mutable known[..], 0, 0, 0, 0) ->
                     Inspection::UnsupportedShape,
                 !linked(@graph, @summary, parameters, operations, arguments, 0) || !valid_call_graph(@graph, layout.entry) -> Inspection::UnsupportedShape,
                 !attached(layout, metadata, @known[0..graph.count]) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
@@ -147,7 +152,6 @@ machine bodies(
     summary: @mutable ScalarProgram,
     known: @mutable [u64],
     machine_index: u64,
-    offset: u64,
     first_parameter: u64,
     first_operation: u64,
     first_argument: u64
@@ -158,7 +162,7 @@ machine bodies(
     let pc: u64 = parameters.length;
     let oc: u64 = operations.length;
     transition {
-        machine_index == graph.count -> |scope|::complete_tail(bytes, offset),
+        machine_index == graph.count -> true,
         machine_index >= graph.rows.length || machine_index >= summary.machines.length || machine_index >= known.length || first_parameter > pc || first_operation > oc ->
             false,
         _ -> {
@@ -171,7 +175,7 @@ machine bodies(
                     let body: |scalar|::ScalarBodyResult = checked_body(
                         bytes,
                         machine_row.decl,
-                        offset,
+                        machine_row.decl.machine_start,
                         @graph.sites[first..first + count],
                         scalar_types,
                         @mutable parameters[first_parameter..pc],
@@ -181,7 +185,7 @@ machine bodies(
                         @mutable summary.blocks
                     );
                     transition {
-                        !body.ok || body.next_offset <= offset || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
+                        !body.ok || body.next_offset != machine_row.decl.machine_end || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
                             false,
                         _ -> {
                             summary.machines[machine_index] = MachineSummary {
@@ -202,7 +206,6 @@ machine bodies(
                                 summary,
                                 known,
                                 machine_index + 1,
-                                body.next_offset,
                                 first_parameter + body.parameter_count,
                                 first_operation + body.operation_count,
                                 body.argument_end
