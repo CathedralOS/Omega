@@ -17,8 +17,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -319,11 +318,21 @@ public machine test_operational_reachable_return_and_must_effect_dataflow()
     ];
     let succs: [u32; 4] = [1u32, 2u32, 3u32, 3u32];
     mutable reachable: [bool; 4] = [false, false, false, false];
+    mutable in_worklist: [bool; 4] = [false, false, false, false];
     mutable stack: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable in_must: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
 
     require_true(|op|::has_reachable_normal_return(4u64, 0u64, @blocks[..], @succs[..], @mutable reachable[..], @mutable stack[..]));
-    let m1: u8 = |op|::compute_machine_must(4u64, 0u64, @blocks[..], @succs[..], @mutable reachable[..], @mutable in_must[..]);
+    let m1: u8 = |op|::compute_machine_must(
+        4u64,
+        0u64,
+        @blocks[..],
+        @succs[..],
+        @mutable reachable[..],
+        @mutable in_must[..],
+        @mutable in_worklist[..],
+        @mutable stack[..]
+    );
     require_true(m1 == 1u8);
 
     // If block 2 also blocks (body_must = 2), then BOTH suspend & block are guaranteed (mask = 3)!
@@ -357,7 +366,16 @@ public machine test_operational_reachable_return_and_must_effect_dataflow()
             succ_end: 0u32
         }
     ];
-    let m2: u8 = |op|::compute_machine_must(4u64, 0u64, @blocks2[..], @succs[..], @mutable reachable[..], @mutable in_must[..]);
+    let m2: u8 = |op|::compute_machine_must(
+        4u64,
+        0u64,
+        @blocks2[..],
+        @succs[..],
+        @mutable reachable[..],
+        @mutable in_must[..],
+        @mutable in_worklist[..],
+        @mutable stack[..]
+    );
     require_true(m2 == 3u8);
 
     // Entry-return fast path returns true without touching reachable scratch.
@@ -368,8 +386,96 @@ public machine test_operational_reachable_return_and_must_effect_dataflow()
 
     // Zero-must-effect fast path returns 0u8 without touching in_must scratch.
     mutable sentinel_must: [u8; 1] = [99u8];
-    let m0: u8 = |op|::compute_machine_must(1u64, 0u64, @single_return[..], @succs[..], @mutable sentinel_reach[..], @mutable sentinel_must[..]);
+    let m0: u8 = |op|::compute_machine_must(
+        1u64,
+        0u64,
+        @single_return[..],
+        @succs[..],
+        @mutable sentinel_reach[..],
+        @mutable sentinel_must[..],
+        @mutable in_worklist[..],
+        @mutable stack[..]
+    );
     require_true(m0 == 0u8 && sentinel_must[0u64] == 99u8);
+}
+
+public machine test_inferred_operational_worklist_chains_cycles_and_ceilings()
+    satisfies Stage06EffectsCheckTests::run
+    crashes? Trap
+{
+    // Call graph (7 machines, matching Rust unit test):
+    //   0 -> 1 -> 2 -> 3 (base suspends = 1)
+    //   1 <-> 4 (cycle, 4 base blocks = 2)
+    //   5 -> 1 (declared suspends = false, open blocks)
+    //   6 -> 5 (open both; inherits blocks from 5, blocked on suspends by 5's ceiling)
+    let specs: [|op|::OpMachineContractSpec; 7] = [
+        |op|::OpMachineContractSpec {
+            declared_known_mask: 0u8,
+            declared_value_mask: 0u8,
+            base_flags_mask: 0u8
+        },
+        |op|::OpMachineContractSpec {
+            declared_known_mask: 0u8,
+            declared_value_mask: 0u8,
+            base_flags_mask: 0u8
+        },
+        |op|::OpMachineContractSpec {
+            declared_known_mask: 0u8,
+            declared_value_mask: 0u8,
+            base_flags_mask: 0u8
+        },
+        |op|::OpMachineContractSpec {
+            declared_known_mask: 0u8,
+            declared_value_mask: 0u8,
+            base_flags_mask: 1u8
+        },
+        |op|::OpMachineContractSpec {
+            declared_known_mask: 0u8,
+            declared_value_mask: 0u8,
+            base_flags_mask: 2u8
+        },
+        |op|::OpMachineContractSpec {
+            declared_known_mask: 1u8,
+            declared_value_mask: 0u8,
+            base_flags_mask: 0u8
+        },
+        |op|::OpMachineContractSpec {
+            declared_known_mask: 0u8,
+            declared_value_mask: 0u8,
+            base_flags_mask: 0u8
+        }
+    ];
+    // Reverse caller CSR (callee -> callers):
+    //   0: []
+    //   1: [0, 4, 5]
+    //   2: [1]
+    //   3: [2]
+    //   4: [1]
+    //   5: [6]
+    //   6: []
+    let reverse_offsets: [u32; 8] = [0u32, 0u32, 3u32, 4u32, 5u32, 6u32, 7u32, 7u32];
+    let reverse_callers: [u32; 7] = [0u32, 4u32, 5u32, 1u32, 2u32, 1u32, 6u32];
+    mutable inferred_masks: [u8; 7] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable in_worklist: [bool; 7] = [false, false, false, false, false, false, false];
+    mutable worklist: [u32; 7] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let leftover: u64 = |op|::propagate_inferred_operational_worklist(
+        7u64,
+        @specs[..],
+        @reverse_offsets[..],
+        @reverse_callers[..],
+        @mutable inferred_masks[..],
+        @mutable in_worklist[..],
+        @mutable worklist[..]
+    );
+    require_true(leftover == 0u64);
+    require_true(inferred_masks[0u64] == 3u8);
+    require_true(inferred_masks[1u64] == 3u8);
+    require_true(inferred_masks[2u64] == 1u8);
+    require_true(inferred_masks[3u64] == 1u8);
+    require_true(inferred_masks[4u64] == 3u8);
+    require_true(inferred_masks[5u64] == 2u8);
+    require_true(inferred_masks[6u64] == 2u8);
 }
 
 public machine test_service_reach_well_formedness_and_parent_closure()
