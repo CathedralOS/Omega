@@ -447,6 +447,147 @@ fn structural_decl(
 }
 
 #[test]
+fn writable_array_elements_are_checked_before_expanding_paths() {
+    use semantic_vocabulary::{ScalarApplicationId, ScalarType, StructuralTypeId};
+    use terminal_psi::{
+        ArrayExtent, ResolvedStructuralPathSegment as Segment, StructuralAccess,
+        StructuralTypeShape,
+    };
+
+    let identity = |value| StructuralTypeId::new(value).unwrap();
+    let open = ArrayExtent::Application(ScalarApplicationId::new(1).unwrap());
+    let array = |element, length| StructuralTypeShape::FixedArray {
+        element: identity(element),
+        length,
+    };
+    let mut declarations = [
+        structural_decl(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+        structural_decl(
+            2,
+            StructuralTypeShape::Reference {
+                referent: identity(1),
+                access: StructuralAccess::MutableBorrow,
+            },
+        ),
+        structural_decl(3, array(1, open)),
+        structural_decl(4, array(2, open)),
+        structural_decl(5, array(4, ArrayExtent::Literal(3))),
+        structural_decl(
+            6,
+            StructuralTypeShape::ElementView {
+                element: identity(5),
+                access: Some(StructuralAccess::MutableBorrow),
+            },
+        ),
+    ];
+    let carried = |types: &[_], root| {
+        carried_exclusive_referents(types, identity(root), StructuralAccess::Owned)
+    };
+    assert!(carried(&declarations, 3).unwrap().is_empty());
+    assert!(carried(&declarations, 6).is_none());
+
+    declarations[3].shape = array(2, ArrayExtent::Literal(2048));
+    let nested = carried(&declarations, 5).unwrap();
+    assert!(nested.element_views.is_empty());
+    assert_eq!(nested.exact.len(), 6144);
+    for (position, path) in nested.exact.iter().enumerate() {
+        let position = position as u64;
+        assert_eq!(
+            path.as_slice(),
+            [
+                Segment::FixedIndex(position / 2048),
+                Segment::FixedIndex(position % 2048),
+                Segment::Referent,
+            ]
+        );
+    }
+    let view = carried(&declarations, 6).unwrap();
+    assert!(view.exact.is_empty());
+    assert_eq!(view.element_views, [Vec::new()]);
+
+    declarations[3].shape = array(2, ArrayExtent::Literal(4097));
+    assert!(carried(&declarations, 6).is_none());
+    declarations[3].shape = array(2, ArrayExtent::Literal(0));
+    declarations[4].shape = array(4, open);
+    assert!(carried(&declarations, 5).unwrap().is_empty());
+    declarations[3].shape = array(7, ArrayExtent::Literal(0));
+    assert!(carried(&declarations, 6).is_none());
+}
+
+#[test]
+fn writable_array_fields_keep_distinct_referents_and_views() {
+    use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
+    use terminal_psi::{
+        ArrayExtent, BindingRelevance, ResolvedStructuralPathSegment as Segment, StructuralAccess,
+        StructuralFieldDeclaration, StructuralFieldType, StructuralRecordStorage,
+        StructuralTypeShape,
+    };
+
+    let identity = |value| StructuralTypeId::new(value).unwrap();
+    let field = |value| StructuralFieldId::new(value).unwrap();
+    let declarations = [
+        structural_decl(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+        structural_decl(
+            2,
+            StructuralTypeShape::ElementView {
+                element: identity(1),
+                access: Some(StructuralAccess::MutableBorrow),
+            },
+        ),
+        structural_decl(
+            3,
+            StructuralTypeShape::Reference {
+                referent: identity(2),
+                access: StructuralAccess::SharedBorrow,
+            },
+        ),
+        structural_decl(
+            4,
+            StructuralTypeShape::Record {
+                fields: [1, 2]
+                    .map(|index| StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        inline_carrier: None,
+                        id: field(index),
+                        identity: TerminalIdentityIndex::ABSENT,
+                        relevance: BindingRelevance::Relevant,
+                        field_type: StructuralFieldType::Structural(identity(3)),
+                        storage: None,
+                    })
+                    .into(),
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+        structural_decl(
+            5,
+            StructuralTypeShape::FixedArray {
+                element: identity(4),
+                length: ArrayExtent::Literal(2),
+            },
+        ),
+    ];
+    let carried = |upgrade| {
+        carried_writable_referents(&declarations, identity(5), StructuralAccess::Owned, upgrade)
+            .unwrap()
+    };
+    assert!(carried(false).is_empty());
+    let upgraded = carried(true);
+    assert_eq!(upgraded.exact, upgraded.element_views);
+    assert_eq!(upgraded.exact.len(), 4);
+    for (position, path) in upgraded.exact.iter().enumerate() {
+        let position = position as u64;
+        assert_eq!(
+            path.as_slice(),
+            [
+                Segment::FixedIndex(position / 2),
+                Segment::Field(field(1 + position % 2)),
+                Segment::Referent,
+            ]
+        );
+    }
+}
+
+#[test]
 fn sum_reachability_follows_shared_rows_and_cycles_across_words() {
     use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
     use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};

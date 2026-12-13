@@ -20,6 +20,97 @@ machine assert_true(
     }
 }
 
+public machine test_array_referent_counts()
+    satisfies BorrowedStorageWriteFramesTests::run
+    crashes? Trap
+{
+    mutable rows: [|slr|::TypeDeclRow; 6] = [
+        |slr|::TypeDeclRow { type_id: 1u64, shape_kind: 6u64, .. },
+        |slr|::TypeDeclRow {
+            type_id: 2u64,
+            shape_kind: 2u64,
+            has_ref_or_elem_access: true,
+            ref_or_elem_access: 1u64,
+            target_type: 1u64,
+            ..
+        },
+        |slr|::TypeDeclRow { type_id: 3u64, shape_kind: 3u64, target_type: 1u64, .. },
+        |slr|::TypeDeclRow { type_id: 4u64, shape_kind: 3u64, target_type: 2u64, .. },
+        |slr|::TypeDeclRow {
+            type_id: 5u64,
+            shape_kind: 3u64,
+            target_type: 4u64,
+            array_has_literal_len: true,
+            array_literal_len: 3u64,
+            ..
+        },
+        |slr|::TypeDeclRow {
+            type_id: 6u64,
+            shape_kind: 4u64,
+            has_ref_or_elem_access: true,
+            ref_or_elem_access: 1u64,
+            target_type: 5u64,
+            ..
+        }
+    ];
+    let plain: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], 3u64, 0u64, false);
+    assert_true(plain.finite && plain.exact_count == 0u64 && plain.element_view_count == 0u64);
+    let open: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], 6u64, 0u64, false);
+    assert_true(!open.finite);
+    rows[3u64].array_has_literal_len = true;
+    rows[3u64].array_literal_len = 2048u64;
+    let nested: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], 5u64, 0u64, false);
+    assert_true(nested.finite && nested.exact_count == 6144u64 && nested.element_view_count == 0u64);
+    let view: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], 6u64, 0u64, false);
+    assert_true(view.finite && view.exact_count == 0u64 && view.element_view_count == 1u64);
+    rows[3u64].array_literal_len = 4097u64;
+    assert_true(!|slr|::carried_writable_referents(@rows[..], 6u64, 0u64, false).finite);
+    rows[3u64].array_literal_len = 0u64;
+    rows[4u64].array_has_literal_len = false;
+    let empty: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], 5u64, 0u64, false);
+    assert_true(empty.finite && empty.exact_count == 0u64 && empty.element_view_count == 0u64);
+    rows[3u64].target_type = 0u64;
+    assert_true(!|slr|::carried_writable_referents(@rows[..], 6u64, 0u64, false).finite)
+}
+
+public machine test_writable_array_fields()
+    satisfies BorrowedStorageWriteFramesTests::run
+    crashes? Trap
+{
+    let rows: [|slr|::TypeDeclRow; 5] = [
+        |slr|::TypeDeclRow { type_id: 1u64, shape_kind: 6u64, .. },
+        |slr|::TypeDeclRow {
+            type_id: 2u64,
+            shape_kind: 4u64,
+            has_ref_or_elem_access: true,
+            ref_or_elem_access: 1u64,
+            target_type: 1u64,
+            ..
+        },
+        |slr|::TypeDeclRow {
+            type_id: 3u64,
+            shape_kind: 2u64,
+            has_ref_or_elem_access: true,
+            ref_or_elem_access: 2u64,
+            target_type: 2u64,
+            ..
+        },
+        |slr|::TypeDeclRow { type_id: 4u64, child_a: 3u64, child_b: 3u64, .. },
+        |slr|::TypeDeclRow {
+            type_id: 5u64,
+            shape_kind: 3u64,
+            target_type: 4u64,
+            array_has_literal_len: true,
+            array_literal_len: 2u64,
+            ..
+        }
+    ];
+    let shared: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], 5u64, 0u64, false);
+    assert_true(shared.finite && shared.exact_count == 0u64 && shared.element_view_count == 0u64);
+    let upgraded: |slr|::CarriedWritableSummary = |slr|::carried_writable_referents(@rows[..], 5u64, 0u64, true);
+    assert_true(upgraded.finite && upgraded.exact_count == 4u64 && upgraded.element_view_count == 4u64)
+}
+
 data ReachableRows {
     rows: [|slr|::TypeDeclRow; 130];
 }
