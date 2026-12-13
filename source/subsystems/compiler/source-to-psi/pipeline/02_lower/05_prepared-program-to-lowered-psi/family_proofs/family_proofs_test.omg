@@ -15,8 +15,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -29,8 +28,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -221,4 +219,180 @@ public machine test_family_theorem_dispatch_and_rank_discipline()
     mutable seen5: [bool; 2] = [false, false];
     let dup: |th|::TheoremDispatchOutcome = |th|::validate_family_theorem_dispatch(true, @dup_arms[..], @mutable seen5[..], |th|::RANK_EVIDENCE, false);
     assert_eq_u64(dup.status, |th|::STATUS_VIOLATION);
+}
+
+machine admit_reverse_forward_symbols_step(
+    remaining: u64,
+    table: @mutable |th|::ForwardVisitTable,
+    rows: @mutable [|th|::ForwardVisitRow],
+    slots: @mutable [u64]
+) -> u64
+    requires remaining <= 40u64
+    requires slots.length > 0u64
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> 0u64,
+        false -> {
+            let arena_value: u32 = (remaining + 9u64) as u32;
+            _ = |th|::forward_visit_admit(
+                table,
+                rows,
+                slots,
+                |th|::ForwardSymbolKey { arena_index: arena_value, generation: 1u32 },
+                (arena_value as u64) * 10u64
+            );
+            admit_reverse_forward_symbols_step(remaining - 1u64, table, rows, slots)
+        }
+    }
+}
+
+public machine test_forward_visit_table_inline_and_open_spill()
+    satisfies Stage05FamilyProofsTests::run
+    crashes? Trap
+{
+    let zero_row: |th|::ForwardVisitRow = |th|::ForwardVisitRow {
+        symbol_key: |th|::ForwardSymbolKey { arena_index: 0u32, generation: 0u32 },
+        last_mapping_hash: 0u64,
+        is_active: false,
+        active_instance: 0u64
+    };
+    mutable rows: [|th|::ForwardVisitRow; 48] = [
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row
+    ];
+    let e: u64 = |th|::FORWARD_VISIT_EMPTY_SLOT;
+    mutable slots: [u64; 64] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+    mutable table: |th|::ForwardVisitTable = |th|::new_forward_visit_table();
+
+    let root_key: |th|::ForwardSymbolKey = |th|::ForwardSymbolKey { arena_index: 1u32, generation: 1u32 };
+    assert_true(|th|::forward_visit_admit(@mutable table, @mutable rows[..], @mutable slots[..], root_key, 100u64) == |th|::FORWARD_ADMIT_ADMITTED);
+    assert_true(|th|::forward_visit_enter_active(table, @mutable rows[..], @slots[..], root_key, 0u64));
+    assert_true(|th|::forward_visit_admit(@mutable table, @mutable rows[..], @mutable slots[..], root_key, 100u64) == |th|::FORWARD_ADMIT_ALREADY_VISITED);
+    assert_true(|th|::forward_visit_admit(@mutable table, @mutable rows[..], @mutable slots[..], root_key, 200u64) == |th|::FORWARD_ADMIT_ACTIVE_CYCLE);
+    assert_true(!table.using_open_slots && table.row_count == 1u64);
+
+    // Spill past 16 distinct symbols in descending order.
+    _ = admit_reverse_forward_symbols_step(30u64, @mutable table, @mutable rows[..], @mutable slots[..]);
+    assert_true(table.using_open_slots && table.row_count == 31u64);
+
+    // Active cycle rejection and post-leave admission after spilling.
+    let key_twenty: |th|::ForwardSymbolKey = |th|::ForwardSymbolKey { arena_index: 20u32, generation: 1u32 };
+    assert_true(|th|::forward_visit_enter_active(table, @mutable rows[..], @slots[..], key_twenty, 20u64));
+    assert_true(|th|::forward_visit_admit(@mutable table, @mutable rows[..], @mutable slots[..], key_twenty, 200u64) == |th|::FORWARD_ADMIT_ALREADY_VISITED);
+    assert_true(|th|::forward_visit_admit(@mutable table, @mutable rows[..], @mutable slots[..], key_twenty, 999u64) == |th|::FORWARD_ADMIT_ACTIVE_CYCLE);
+    assert_true(|th|::forward_visit_leave_active(table, @mutable rows[..], @slots[..], key_twenty));
+    assert_true(|th|::forward_visit_admit(@mutable table, @mutable rows[..], @mutable slots[..], key_twenty, 999u64) == |th|::FORWARD_ADMIT_ADMITTED);
+    assert_true(|th|::forward_visit_admit(@mutable table, @mutable rows[..], @mutable slots[..], key_twenty, 999u64) == |th|::FORWARD_ADMIT_ALREADY_VISITED);
 }

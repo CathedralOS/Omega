@@ -161,3 +161,338 @@ public machine validate_family_theorem_dispatch(
         }
     }
 }
+
+// 1:1 mirror of Stage 05 `read/clauses/contracts/family_alternatives.rs::ForwardVisitTable`:
+// unifies visited forwarding instances and active DFS ancestry in one inline-16
+// to open-addressed table for single-probe cycle and recurrence detection.
+
+public const FORWARD_VISIT_INLINE_LIMIT: u64 = 16u64;
+public const FORWARD_VISIT_EMPTY_SLOT: u64 = 18446744073709551615u64;
+public const FORWARD_ADMIT_ALREADY_VISITED: u8 = 0u8;
+public const FORWARD_ADMIT_ACTIVE_CYCLE: u8 = 1u8;
+public const FORWARD_ADMIT_ADMITTED: u8 = 2u8;
+public const FORWARD_ADMIT_FULL: u8 = 3u8;
+
+public data ForwardSymbolKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data ForwardVisitRow [copy] {
+    symbol_key: ForwardSymbolKey;
+    last_mapping_hash: u64;
+    is_active: bool;
+    active_instance: u64;
+}
+
+public data ForwardVisitTable [copy] {
+    row_count: u64;
+    using_open_slots: bool;
+}
+
+public machine new_forward_visit_table(
+) -> ForwardVisitTable {
+    ForwardVisitTable { row_count: 0u64, using_open_slots: false }
+}
+
+machine forward_symbol_keys_equal(
+    left_key: ForwardSymbolKey,
+    right_key: ForwardSymbolKey
+) -> bool {
+    left_key.arena_index == right_key.arena_index && left_key.generation == right_key.generation
+}
+
+machine forward_symbol_key_hash(
+    symbol_key: ForwardSymbolKey
+) -> u64 {
+    let arena_bits: u64 = symbol_key.arena_index as u64;
+    let generation_bits: u64 = symbol_key.generation as u64;
+    let step_one: u64 = arena_bits ^ ((generation_bits & 4294967295u64) << 17u64) ^ (generation_bits >> 11u64);
+    let step_two: u64 = step_one ^ (step_one >> 30u64);
+    let step_three: u64 = step_two ^ ((step_two & 4294967295u64) << 27u64);
+    step_three ^ (step_three >> 31u64)
+}
+
+machine clear_forward_slots_step(
+    slot_index: u64,
+    slot_count: u64,
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count <= slots.length
+    requires slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index == slot_count {
+        true -> slot_count,
+        false -> {
+            slots[slot_index] = FORWARD_VISIT_EMPTY_SLOT;
+            clear_forward_slots_step(slot_index + 1u64, slot_count, slots)
+        }
+    }
+}
+
+machine place_forward_slot_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    row_index: u64,
+    slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false ->
+            match slots[slot_index] == FORWARD_VISIT_EMPTY_SLOT {
+                true -> {
+                    slots[slot_index] = row_index;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                        true -> 0u64,
+                        false -> slot_index + 1u64
+                    };
+                    place_forward_slot_step(probe_step + 1u64, next_slot, slot_count, row_index, slots)
+                }
+            }
+    }
+}
+
+machine rebuild_forward_slots_step(
+    row_index: u64,
+    row_limit: u64,
+    slot_count: u64,
+    rows: @[ForwardVisitRow],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires row_limit <= rows.length
+    requires row_index <= row_limit
+    terminates by row_limit - row_index
+{
+    transition row_index == row_limit {
+        true -> row_limit,
+        false -> {
+            let start_slot: u64 = forward_symbol_key_hash(rows[row_index].symbol_key) % slot_count;
+            _ = place_forward_slot_step(0u64, start_slot, slot_count, row_index, slots);
+            rebuild_forward_slots_step(row_index + 1u64, row_limit, slot_count, rows, slots)
+        }
+    }
+}
+
+machine find_forward_inline_step(
+    row_index: u64,
+    row_limit: u64,
+    rows: @[ForwardVisitRow],
+    symbol_key: ForwardSymbolKey
+) -> u64
+    requires row_limit <= rows.length
+    requires row_index <= row_limit
+    terminates by row_limit - row_index
+{
+    transition row_index == row_limit {
+        true -> FORWARD_VISIT_EMPTY_SLOT,
+        false ->
+            match forward_symbol_keys_equal(rows[row_index].symbol_key, symbol_key) {
+                true -> row_index,
+                false -> find_forward_inline_step(row_index + 1u64, row_limit, rows, symbol_key)
+            }
+    }
+}
+
+machine find_forward_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    row_limit: u64,
+    rows: @[ForwardVisitRow],
+    slots: @[u64],
+    symbol_key: ForwardSymbolKey
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires row_limit <= rows.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> FORWARD_VISIT_EMPTY_SLOT,
+        false -> {
+            let stored_row_index: u64 = slots[slot_index];
+            match stored_row_index == FORWARD_VISIT_EMPTY_SLOT {
+                true -> FORWARD_VISIT_EMPTY_SLOT,
+                false ->
+                    match stored_row_index < row_limit && stored_row_index < rows.length {
+                        true ->
+                            match forward_symbol_keys_equal(rows[stored_row_index].symbol_key, symbol_key) {
+                                true -> stored_row_index,
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    find_forward_open_step(probe_step + 1u64, next_slot, slot_count, row_limit, rows, slots, symbol_key)
+                                }
+                            },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            find_forward_open_step(probe_step + 1u64, next_slot, slot_count, row_limit, rows, slots, symbol_key)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine find_forward_row(
+    table: ForwardVisitTable,
+    rows: @[ForwardVisitRow],
+    slots: @[u64],
+    symbol_key: ForwardSymbolKey
+) -> u64
+    requires slots.length > 0u64
+{
+    let row_limit: u64 = match table.row_count <= rows.length {
+        true -> table.row_count,
+        false -> rows.length
+    };
+    let slot_count: u64 = slots.length;
+    match table.using_open_slots {
+        false -> find_forward_inline_step(0u64, row_limit, rows, symbol_key),
+        true -> {
+            let start_slot: u64 = forward_symbol_key_hash(symbol_key) % slot_count;
+            find_forward_open_step(0u64, start_slot, slot_count, row_limit, rows, slots, symbol_key)
+        }
+    }
+}
+
+public machine forward_visit_enter_active(
+    table: ForwardVisitTable,
+    rows: @mutable [ForwardVisitRow],
+    slots: @[u64],
+    symbol_key: ForwardSymbolKey,
+    instance: u64
+) -> bool
+    requires slots.length > 0u64
+{
+    let found_index: u64 = find_forward_row(table, @rows[..], slots, symbol_key);
+    match found_index < table.row_count && found_index < rows.length {
+        true -> {
+            let existing: ForwardVisitRow = rows[found_index];
+            rows[found_index] = ForwardVisitRow {
+                symbol_key: existing.symbol_key,
+                last_mapping_hash: existing.last_mapping_hash,
+                is_active: true,
+                active_instance: instance
+            };
+            true
+        },
+        false -> false
+    }
+}
+
+public machine forward_visit_leave_active(
+    table: ForwardVisitTable,
+    rows: @mutable [ForwardVisitRow],
+    slots: @[u64],
+    symbol_key: ForwardSymbolKey
+) -> bool
+    requires slots.length > 0u64
+{
+    let found_index: u64 = find_forward_row(table, @rows[..], slots, symbol_key);
+    match found_index < table.row_count && found_index < rows.length {
+        true -> {
+            let existing: ForwardVisitRow = rows[found_index];
+            rows[found_index] = ForwardVisitRow {
+                symbol_key: existing.symbol_key,
+                last_mapping_hash: existing.last_mapping_hash,
+                is_active: false,
+                active_instance: 0u64
+            };
+            true
+        },
+        false -> false
+    }
+}
+
+public machine forward_visit_admit(
+    table: @mutable ForwardVisitTable,
+    rows: @mutable [ForwardVisitRow],
+    slots: @mutable [u64],
+    callee_key: ForwardSymbolKey,
+    mapping_hash: u64
+) -> u8
+    requires slots.length > 0u64
+{
+    let row_limit: u64 = match table.row_count <= rows.length {
+        true -> table.row_count,
+        false -> rows.length
+    };
+    let slot_count: u64 = slots.length;
+    let table_snapshot: ForwardVisitTable = ForwardVisitTable {
+        row_count: table.row_count,
+        using_open_slots: table.using_open_slots
+    };
+    let found_index: u64 = find_forward_row(table_snapshot, @rows[..], @slots[..], callee_key);
+    match found_index < row_limit && found_index < rows.length {
+        true -> {
+            let existing: ForwardVisitRow = rows[found_index];
+            match existing.last_mapping_hash == mapping_hash {
+                true -> FORWARD_ADMIT_ALREADY_VISITED,
+                false ->
+                    match existing.is_active {
+                        true -> FORWARD_ADMIT_ACTIVE_CYCLE,
+                        false -> {
+                            rows[found_index] = ForwardVisitRow {
+                                symbol_key: existing.symbol_key,
+                                last_mapping_hash: mapping_hash,
+                                is_active: false,
+                                active_instance: 0u64
+                            };
+                            FORWARD_ADMIT_ADMITTED
+                        }
+                    }
+            }
+        },
+        false ->
+            match row_limit < rows.length {
+                false -> FORWARD_ADMIT_FULL,
+                true -> {
+                    rows[row_limit] = ForwardVisitRow {
+                        symbol_key: callee_key,
+                        last_mapping_hash: mapping_hash,
+                        is_active: false,
+                        active_instance: 0u64
+                    };
+                    let next_count: u64 = row_limit + 1u64;
+                    table.row_count = next_count;
+                    match table.using_open_slots {
+                        false ->
+                            match next_count > FORWARD_VISIT_INLINE_LIMIT {
+                                true -> {
+                                    _ = clear_forward_slots_step(0u64, slot_count, slots);
+                                    _ = rebuild_forward_slots_step(0u64, next_count, slot_count, @rows[..], slots);
+                                    table.using_open_slots = true;
+                                },
+                                false -> {}
+                            },
+                        true -> {
+                            let start_slot: u64 = forward_symbol_key_hash(callee_key) % slot_count;
+                            _ = place_forward_slot_step(0u64, start_slot, slot_count, row_limit, slots);
+                        }
+                    };
+                    FORWARD_ADMIT_ADMITTED
+                }
+            }
+    }
+}
