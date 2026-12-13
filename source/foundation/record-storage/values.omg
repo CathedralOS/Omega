@@ -421,73 +421,125 @@ machine init_order_loop(
             order[entry_index] = entry_index;
             init_order_loop(order, count, entry_index + 1u64)
         },
-        false -> {
+        false -> {}
+    }
+}
+
+machine order_index_less_than(
+    blob: @[u8],
+    spans: @[KeyByteSpan],
+    left_index: u64,
+    right_index: u64
+) -> bool {
+    match left_index < spans.length && right_index < spans.length {
+        false -> left_index < right_index,
+        true -> {
+            let cmp: i8 = compare_key_spans(blob, spans[left_index], spans[right_index]);
+            cmp < 0i8 || (cmp == 0i8 && left_index < right_index)
         }
     }
 }
 
-machine insert_order_loop(
+machine sift_down_order(
     blob: @[u8],
     spans: @[KeyByteSpan],
     order: @mutable [u64],
-    key_index: u64,
-    insert_position: u64
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires insert_position < order.length
-    requires key_index < spans.length
-    terminates by insert_position
+    requires heap_count <= order.length
+    requires root_index < heap_count
+    terminates by steps_remaining
 {
-    match insert_position > 0u64 {
-        false -> {
-            order[0u64] = key_index;
-        },
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            let previous_position: u64 = insert_position - 1u64;
-            let previous_key_index: u64 = order[previous_position];
-            match previous_key_index < spans.length {
-                false -> {
-                    order[insert_position] = key_index;
-                },
-                true ->
-                    match compare_key_spans(blob, spans[key_index], spans[previous_key_index]) < 0i8 {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < order.length {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < order.length {
+                        true ->
+                            match order_index_less_than(blob, spans, order[left_child], order[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match order_index_less_than(blob, spans, order[root_index], order[best_child]) {
                         true -> {
-                            order[insert_position] = previous_key_index;
-                            insert_order_loop(blob, spans, order, key_index, previous_position)
+                            let saved: u64 = order[root_index];
+                            order[root_index] = order[best_child];
+                            order[best_child] = saved;
+                            sift_down_order(blob, spans, order, heap_count, best_child, steps_remaining - 1u64)
                         },
-                        false -> {
-                            order[insert_position] = key_index;
-                        }
+                        false -> {}
                     }
+                }
             }
         }
     }
 }
 
-machine sort_order_loop(
+machine heapify_order(
     blob: @[u8],
     spans: @[KeyByteSpan],
     order: @mutable [u64],
     count: u64,
-    entry_index: u64
+    next_cursor: u64
 )
-    requires entry_index <= count
+    requires count <= order.length
+    requires next_cursor <= count
+    terminates by next_cursor
+{
+    match next_cursor == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_cursor - 1u64;
+            sift_down_order(blob, spans, order, count, root_index, 64u64);
+            heapify_order(blob, spans, order, count, root_index)
+        }
+    }
+}
+
+machine extract_order(
+    blob: @[u8],
+    spans: @[KeyByteSpan],
+    order: @mutable [u64],
+    heap_count: u64
+)
+    requires heap_count <= order.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let saved: u64 = order[0u64];
+            order[0u64] = order[last_index];
+            order[last_index] = saved;
+            sift_down_order(blob, spans, order, last_index, 0u64, 64u64);
+            extract_order(blob, spans, order, last_index)
+        }
+    }
+}
+
+machine sort_order_heapsort(
+    blob: @[u8],
+    spans: @[KeyByteSpan],
+    order: @mutable [u64],
+    count: u64
+)
     requires count <= spans.length
     requires count <= order.length
-    terminates by count - entry_index
 {
-    match entry_index < count {
-        true -> {
-            let key_index: u64 = order[entry_index];
-            match key_index < spans.length {
-                true -> {
-                    insert_order_loop(blob, spans, order, key_index, entry_index);
-                },
-                false -> {
-                }
-            };
-            sort_order_loop(blob, spans, order, count, entry_index + 1u64)
-        },
+    match count <= 1u64 {
+        true -> {},
         false -> {
+            heapify_order(blob, spans, order, count, count / 2u64);
+            extract_order(blob, spans, order, count)
         }
     }
 }
@@ -550,7 +602,7 @@ public machine canonical_key_order(
                     match count <= 1u64 || spans_already_sorted_loop(blob, spans, count, 1u64) {
                         true -> true,
                         false -> {
-                            sort_order_loop(blob, spans, order_out, count, 1u64);
+                            sort_order_heapsort(blob, spans, order_out, count);
                             true
                         }
                     }
@@ -603,7 +655,7 @@ public machine sort_keyed_entries_in_place(
             match count <= 1u64 || entries_already_sorted(blob, entries, count, 1u64) {
                 true -> true,
                 false -> {
-                    sort_entries(blob, entries, count, 1u64);
+                    sort_entries_heapsort(blob, entries, count);
                     true
                 }
             }
@@ -632,51 +684,110 @@ public machine sort_keyed_entries_in_place(
         }
     }
 
-    machine insert_entry(
+    machine entry_less_than(
+        blob: @[u8],
+        left: KeyedEntry,
+        right: KeyedEntry
+    ) -> bool {
+        let cmp: i8 = compare_key_spans(blob, left.key_span, right.key_span);
+        cmp < 0i8 || (cmp == 0i8 && left.payload_id < right.payload_id)
+    }
+
+    machine sift_down_entry(
         blob: @[u8],
         entries: @mutable [KeyedEntry],
-        item: KeyedEntry,
-        pos: u64
+        heap_count: u64,
+        root_index: u64,
+        steps_remaining: u64
     )
-        requires pos < entries.length
-        terminates by pos
+        requires heap_count <= entries.length
+        requires root_index < heap_count
+        terminates by steps_remaining
     {
-        transition pos > 0u64 {
-            false -> {
-                entries[0u64] = item;
-            },
+        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+            false -> {},
             true -> {
-                let prev_pos: u64 = pos - 1u64;
-                let prev: KeyedEntry = entries[prev_pos];
-                match compare_key_spans(blob, item.key_span, prev.key_span) < 0i8 {
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                match left_child < heap_count && left_child < entries.length {
+                    false -> {},
                     true -> {
-                        entries[pos] = prev;
-                        insert_entry(blob, entries, item, prev_pos)
-                    },
-                    false -> {
-                        entries[pos] = item;
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_count && right_child < entries.length {
+                            true ->
+                                match entry_less_than(blob, entries[left_child], entries[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                },
+                            false -> left_child
+                        };
+                        match entry_less_than(blob, entries[root_index], entries[best_child]) {
+                            true -> {
+                                let saved: KeyedEntry = entries[root_index];
+                                entries[root_index] = entries[best_child];
+                                entries[best_child] = saved;
+                                sift_down_entry(blob, entries, heap_count, best_child, steps_remaining - 1u64)
+                            },
+                            false -> {}
+                        }
                     }
                 }
             }
         }
     }
 
-    machine sort_entries(
+    machine heapify_entries(
         blob: @[u8],
         entries: @mutable [KeyedEntry],
         count: u64,
-        idx: u64
+        next_cursor: u64
     )
-        requires idx <= count && count <= entries.length
-        terminates by count - idx
+        requires count <= entries.length
+        requires next_cursor <= count
+        terminates by next_cursor
     {
-        transition idx < count {
-            true -> {
-                let item: KeyedEntry = entries[idx];
-                insert_entry(blob, entries, item, idx);
-                sort_entries(blob, entries, count, idx + 1u64)
-            },
+        match next_cursor == 0u64 {
+            true -> {},
             false -> {
+                let root_index: u64 = next_cursor - 1u64;
+                sift_down_entry(blob, entries, count, root_index, 64u64);
+                heapify_entries(blob, entries, count, root_index)
+            }
+        }
+    }
+
+    machine extract_entries(
+        blob: @[u8],
+        entries: @mutable [KeyedEntry],
+        heap_count: u64
+    )
+        requires heap_count <= entries.length
+        terminates by heap_count
+    {
+        match heap_count <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_count - 1u64;
+                let saved: KeyedEntry = entries[0u64];
+                entries[0u64] = entries[last_index];
+                entries[last_index] = saved;
+                sift_down_entry(blob, entries, last_index, 0u64, 64u64);
+                extract_entries(blob, entries, last_index)
+            }
+        }
+    }
+
+    machine sort_entries_heapsort(
+        blob: @[u8],
+        entries: @mutable [KeyedEntry],
+        count: u64
+    )
+        requires count <= entries.length
+    {
+        match count <= 1u64 {
+            true -> {},
+            false -> {
+                heapify_entries(blob, entries, count, count / 2u64);
+                extract_entries(blob, entries, count)
             }
         }
     }
@@ -982,8 +1093,7 @@ machine write_bool_direct_loop(
     terminates by items.length - idx
 {
     match idx < items.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[base + idx] = match items[idx] {
                 true -> 1u8,

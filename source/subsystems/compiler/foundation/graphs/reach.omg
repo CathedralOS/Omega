@@ -144,7 +144,125 @@ public machine reach_add_row(
     }
 }
 
-// Insertion sort a slice `arr[start..end]` ascending (small per-row slices), skipping sorted runs.
+machine is_sorted_u32_slice(
+    values: @[u32],
+    value_count: u64,
+    value_index: u64
+) -> bool
+    requires value_count <= values.length
+    requires value_index >= 1u64 && value_index <= value_count
+    terminates by value_count - value_index
+{
+    match value_index < value_count {
+        false -> true,
+        true ->
+            match values[value_index - 1u64] <= values[value_index] {
+                true -> is_sorted_u32_slice(values, value_count, value_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine sift_down_u32_slice(
+    values: @mutable [u32],
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_count <= values.length
+    requires root_index < heap_count
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < values.length {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < values.length {
+                        true ->
+                            match values[left_child] < values[right_child] {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match values[root_index] < values[best_child] {
+                        true -> {
+                            let saved: u32 = values[root_index];
+                            values[root_index] = values[best_child];
+                            values[best_child] = saved;
+                            sift_down_u32_slice(values, heap_count, best_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heapify_u32_slice(
+    values: @mutable [u32],
+    value_count: u64,
+    next_cursor: u64
+)
+    requires value_count <= values.length
+    requires next_cursor <= value_count
+    terminates by next_cursor
+{
+    match next_cursor == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_cursor - 1u64;
+            sift_down_u32_slice(values, value_count, root_index, 64u64);
+            heapify_u32_slice(values, value_count, root_index)
+        }
+    }
+}
+
+machine extract_u32_slice(
+    values: @mutable [u32],
+    heap_count: u64
+)
+    requires heap_count <= values.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let saved: u32 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = saved;
+            sift_down_u32_slice(values, last_index, 0u64, 64u64);
+            extract_u32_slice(values, last_index)
+        }
+    }
+}
+
+machine sort_u32_slice_heapsort(
+    values: @mutable [u32],
+    value_count: u64
+)
+    requires value_count <= values.length
+{
+    match value_count <= 1u64 {
+        true -> {},
+        false ->
+            match is_sorted_u32_slice(@values[..], value_count, 1u64) {
+                true -> {},
+                false -> {
+                    heapify_u32_slice(values, value_count, value_count / 2u64);
+                    extract_u32_slice(values, value_count)
+                }
+            }
+    }
+}
+
+// Sort a slice `arr[start..end]` ascending in O(N log N) (skipping already-sorted slices).
 machine sort_u32_range(
     arr: @mutable [u32; 256],
     start: u64,
@@ -152,61 +270,10 @@ machine sort_u32_range(
 )
     requires start <= end && end <= 256
 {
-    match end - start <= 1 {
+    let count: u64 = end - start;
+    match count <= 1 {
         true -> {},
-        _ -> outer(arr, start, end, start + 1)
-    }
-
-    machine outer(
-        arr: @mutable [u32; 256],
-        start: u64,
-        end: u64,
-        item_index: u64
-    )
-        requires start < item_index && item_index <= end && end <= 256
-        terminates by end - item_index
-    {
-        transition item_index < end {
-            true -> {
-                let key: u32 = arr[item_index];
-                match arr[item_index - 1] <= key {
-                    true -> outer(arr, start, end, item_index + 1),
-                    _ -> {
-                        shift(arr, start, item_index, key);
-                        outer(arr, start, end, item_index + 1)
-                    }
-                }
-            },
-            _ -> {}
-        }
-    }
-
-    machine shift(
-        arr: @mutable [u32; 256],
-        start: u64,
-        shift_index: u64,
-        key: u32
-    )
-        requires start <= shift_index && shift_index < 256
-        terminates by shift_index - start
-    {
-        transition shift_index > start {
-            true -> {
-                let prev: u32 = arr[shift_index - 1];
-                match prev > key {
-                    true -> {
-                        arr[shift_index] = prev;
-                        shift(arr, start, shift_index - 1, key)
-                    },
-                    _ -> {
-                        arr[shift_index] = key;
-                    }
-                }
-            },
-            _ -> {
-                arr[shift_index] = key;
-            }
-        }
+        _ -> sort_u32_slice_heapsort(@mutable arr[start..end], count)
     }
 }
 
@@ -217,61 +284,10 @@ machine sort_u32_512(
 )
     requires start <= end && end <= 512
 {
-    match end - start <= 1 {
+    let count: u64 = end - start;
+    match count <= 1 {
         true -> {},
-        _ -> outer(arr, start, end, start + 1)
-    }
-
-    machine outer(
-        arr: @mutable [u32; 512],
-        start: u64,
-        end: u64,
-        item_index: u64
-    )
-        requires start < item_index && item_index <= end && end <= 512
-        terminates by end - item_index
-    {
-        transition item_index < end {
-            true -> {
-                let key: u32 = arr[item_index];
-                match arr[item_index - 1] <= key {
-                    true -> outer(arr, start, end, item_index + 1),
-                    _ -> {
-                        shift(arr, start, item_index, key);
-                        outer(arr, start, end, item_index + 1)
-                    }
-                }
-            },
-            _ -> {}
-        }
-    }
-
-    machine shift(
-        arr: @mutable [u32; 512],
-        start: u64,
-        shift_index: u64,
-        key: u32
-    )
-        requires start <= shift_index && shift_index < 512
-        terminates by shift_index - start
-    {
-        transition shift_index > start {
-            true -> {
-                let prev: u32 = arr[shift_index - 1];
-                match prev > key {
-                    true -> {
-                        arr[shift_index] = prev;
-                        shift(arr, start, shift_index - 1, key)
-                    },
-                    _ -> {
-                        arr[shift_index] = key;
-                    }
-                }
-            },
-            _ -> {
-                arr[shift_index] = key;
-            }
-        }
+        _ -> sort_u32_slice_heapsort(@mutable arr[start..end], count)
     }
 }
 

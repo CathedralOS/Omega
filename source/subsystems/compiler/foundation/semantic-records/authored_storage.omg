@@ -418,7 +418,7 @@ public machine validate_authored_bit_fragments(
         }
     }
 
-    // Insertion-sort intervals by `(start, end)` then verify contiguous tiling `[0, source_width)`.
+    // Sort intervals by `(start, end)` then verify contiguous tiling `[0, source_width)`.
     machine check_sorted_tiling(
         starts: @mutable [u64; 64],
         ends: @mutable [u64; 64],
@@ -427,71 +427,143 @@ public machine validate_authored_bit_fragments(
     ) -> bool
         requires count > 0u64 && count <= 64u64
     {
-        sort_outer(starts, ends, count, 1u64);
+        sort_intervals_heapsort(starts, ends, count);
         verify_tile(starts, ends, count, 0u64, 0u64, source_width)
     }
 
-    machine sort_outer(
+    machine interval_less_than(
+        left_start: u64,
+        left_end: u64,
+        right_start: u64,
+        right_end: u64
+    ) -> bool {
+        left_start < right_start || (left_start == right_start && left_end < right_end)
+    }
+
+    machine intervals_already_sorted(
+        starts: @[u64; 64],
+        ends: @[u64; 64],
+        count: u64,
+        item_index: u64
+    ) -> bool
+        requires count <= 64u64 && item_index >= 1u64 && item_index <= count
+        terminates by count - item_index
+    {
+        match item_index < count {
+            false -> true,
+            true ->
+                match interval_less_than(starts[item_index], ends[item_index], starts[item_index - 1u64], ends[item_index - 1u64]) {
+                    true -> false,
+                    false -> intervals_already_sorted(starts, ends, count, item_index + 1u64)
+                }
+        }
+    }
+
+    machine sift_down_interval(
+        starts: @mutable [u64; 64],
+        ends: @mutable [u64; 64],
+        heap_count: u64,
+        root_index: u64,
+        steps_remaining: u64
+    )
+        requires heap_count <= 64u64 && root_index < heap_count
+        terminates by steps_remaining
+    {
+        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+            false -> {},
+            true -> {
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                match left_child < heap_count && left_child < 64u64 {
+                    false -> {},
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_count && right_child < 64u64 {
+                            true ->
+                                match interval_less_than(starts[left_child], ends[left_child], starts[right_child], ends[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                },
+                            false -> left_child
+                        };
+                        match interval_less_than(starts[root_index], ends[root_index], starts[best_child], ends[best_child]) {
+                            true -> {
+                                let saved_start: u64 = starts[root_index];
+                                let saved_end: u64 = ends[root_index];
+                                starts[root_index] = starts[best_child];
+                                ends[root_index] = ends[best_child];
+                                starts[best_child] = saved_start;
+                                ends[best_child] = saved_end;
+                                sift_down_interval(starts, ends, heap_count, best_child, steps_remaining - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine heapify_intervals(
         starts: @mutable [u64; 64],
         ends: @mutable [u64; 64],
         count: u64,
-        item_index: u64
+        next_cursor: u64
     )
-        requires count <= 64u64 && item_index <= count
-        terminates by count - item_index
+        requires count <= 64u64 && next_cursor <= count
+        terminates by next_cursor
     {
-        transition item_index < count {
-            true -> {
-                let ks: u64 = starts[item_index];
-                let ke: u64 = ends[item_index];
-                insert_down(starts, ends, item_index, ks, ke);
-                sort_outer(starts, ends, count, item_index + 1u64)
-            },
-            _ -> sort_done()
+        match next_cursor == 0u64 {
+            true -> {},
+            false -> {
+                let root_index: u64 = next_cursor - 1u64;
+                sift_down_interval(starts, ends, count, root_index, 64u64);
+                heapify_intervals(starts, ends, count, root_index)
+            }
         }
     }
 
-    machine sort_done() {
-    }
-
-    machine insert_down(
+    machine extract_intervals(
         starts: @mutable [u64; 64],
         ends: @mutable [u64; 64],
-        shift_index: u64,
-        ks: u64,
-        ke: u64
+        heap_count: u64
     )
-        requires shift_index < 64u64
-        terminates by shift_index
+        requires heap_count <= 64u64
+        terminates by heap_count
     {
-        transition shift_index > 0u64 {
-            true -> {
-                let ps: u64 = starts[shift_index - 1u64];
-                let pe: u64 = ends[shift_index - 1u64];
-                match ps > ks || (ps == ks && pe > ke) {
-                    true -> {
-                        starts[shift_index] = ps;
-                        ends[shift_index] = pe;
-                        insert_down(starts, ends, shift_index - 1u64, ks, ke)
-                    },
-                    _ -> insert_place(starts, ends, shift_index, ks, ke)
+        match heap_count <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_count - 1u64;
+                let saved_start: u64 = starts[0u64];
+                let saved_end: u64 = ends[0u64];
+                starts[0u64] = starts[last_index];
+                ends[0u64] = ends[last_index];
+                starts[last_index] = saved_start;
+                ends[last_index] = saved_end;
+                sift_down_interval(starts, ends, last_index, 0u64, 64u64);
+                extract_intervals(starts, ends, last_index)
+            }
+        }
+    }
+
+    machine sort_intervals_heapsort(
+        starts: @mutable [u64; 64],
+        ends: @mutable [u64; 64],
+        count: u64
+    )
+        requires count <= 64u64
+    {
+        match count <= 1u64 {
+            true -> {},
+            false ->
+                match intervals_already_sorted(starts, ends, count, 1u64) {
+                    true -> {},
+                    false -> {
+                        heapify_intervals(starts, ends, count, count / 2u64);
+                        extract_intervals(starts, ends, count)
+                    }
                 }
-            },
-            _ -> insert_place(starts, ends, 0u64, ks, ke)
         }
-    }
-
-    machine insert_place(
-        starts: @mutable [u64; 64],
-        ends: @mutable [u64; 64],
-        slot_index: u64,
-        ks: u64,
-        ke: u64
-    )
-        requires slot_index < 64u64
-    {
-        starts[slot_index] = ks;
-        ends[slot_index] = ke;
     }
 
     machine verify_tile(
