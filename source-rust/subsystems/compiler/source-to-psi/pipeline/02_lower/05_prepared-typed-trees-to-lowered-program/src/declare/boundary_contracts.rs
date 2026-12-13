@@ -758,13 +758,31 @@ pub(super) fn declaration_contract_commitment<'a>(
     Ok(commitment.0.finish())
 }
 
-/// The identities of the rows a declaration publishes on the two ceiling
-/// axes, in row order.
+/// Portable service identities on each of a declaration's two ceiling axes.
 #[derive(Clone, Copy)]
 pub(crate) struct Published<'a> {
-    pub reach: &'a [&'a str],
-    pub entries: &'a [&'a str],
-    pub operational: [bool; 2],
+    reach: &'a [&'a str],
+    entries: &'a [&'a str],
+    operational: [bool; 2],
+}
+
+impl<'a> Published<'a> {
+    pub(super) fn new(
+        reach: &'a mut [&'a str],
+        entries: &'a mut [&'a str],
+        operational: [bool; 2],
+    ) -> Self {
+        // A root and its witness can discover the same services in different
+        // orders. Their local ServiceIds order the lowered sets, but only
+        // portable identities can order a declaration's contract commitment.
+        reach.sort_unstable();
+        entries.sort_unstable();
+        Self {
+            reach,
+            entries,
+            operational,
+        }
+    }
 }
 
 /// Reuse the declaration owner's existing scoped identity for application

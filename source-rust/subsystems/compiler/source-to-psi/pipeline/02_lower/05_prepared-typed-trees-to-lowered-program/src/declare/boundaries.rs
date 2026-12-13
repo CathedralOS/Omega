@@ -407,11 +407,11 @@ impl BoundaryNamespace {
                         &source.declaration,
                         execution,
                         &source.signature,
-                        crate::declare::Published {
-                            operational: [envelope.suspends, envelope.blocks],
-                            reach: &reach,
-                            entries: &entries,
-                        },
+                        crate::declare::Published::new(
+                            &mut reach,
+                            &mut entries,
+                            [envelope.suspends, envelope.blocks],
+                        ),
                         &module.types.structural_types,
                         &mut qualifications.identities,
                     )

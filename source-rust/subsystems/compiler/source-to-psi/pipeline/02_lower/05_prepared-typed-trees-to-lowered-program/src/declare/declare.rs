@@ -208,12 +208,12 @@ pub(crate) fn declare(
                 } else {
                     None
                 };
-                let reach = identities_of(
+                let mut reach = identities_of(
                     generic.map_or(machine.published_service_ceiling.as_slice(), |summary| {
                         summary.term.concrete.as_slice()
                     }),
                 )?;
-                let entries = identities_of(&machine.published_synchronous_entries)?;
+                let mut entries = identities_of(&machine.published_synchronous_entries)?;
                 let operational = match (envelope, generic) {
                     (Some(envelope), _) => [envelope.suspends, envelope.blocks],
                     (None, Some(_)) => [
@@ -246,11 +246,7 @@ pub(crate) fn declare(
                     *symbol,
                     source_signature.unwrap_or(signature),
                     machine,
-                    Published {
-                        reach: &reach,
-                        entries: &entries,
-                        operational,
-                    },
+                    Published::new(&mut reach, &mut entries, operational),
                     binder_reach
                         .get(machine.id)
                         .ok_or("a machine has no prepared binder reach row")?,
@@ -589,18 +585,18 @@ pub(crate) fn declare(
                 .ok_or("public contract lost its source declaration coordinate")?;
             let requirement = row.source;
             let signature = &row.signature;
-            let reach = identities_of(&contract.published_service_ceiling)?;
-            let entries = identities_of(&contract.published_synchronous_entries)?;
+            let mut reach = identities_of(&contract.published_service_ceiling)?;
+            let mut entries = identities_of(&contract.published_synchronous_entries)?;
             let (_, declaration, _) = trait_requirement(
                 typed,
                 sources,
                 requirement,
                 signature,
-                Published {
-                    reach: &reach,
-                    entries: &entries,
-                    operational: signature.operational.published([false; 2]),
-                },
+                Published::new(
+                    &mut reach,
+                    &mut entries,
+                    signature.operational.published([false; 2]),
+                ),
                 &elaboration.module.types.structural_types,
                 &mut identities,
             )?;
