@@ -432,3 +432,98 @@ public machine walk_member_chain(
 {
     walk_member_chain_step(steps, start, false, INVALID_NODE, visited, 0u64)
 }
+
+public data SchemaRefKey [copy] {
+    owner_identity: u64;
+    application_identity: u64;
+}
+
+public data SchemaRefInternOutcome [copy] {
+    reused_existing: bool;
+    handle: u64;
+}
+
+public machine schema_ref_slot_hash(
+    key: SchemaRefKey
+) -> u64
+    reaches none
+{
+    let o_low: u64 = key.owner_identity & 4294967295u64;
+    let o_high: u64 = key.owner_identity >> 32u64;
+    let a_low: u64 = key.application_identity & 4294967295u64;
+    let a_high: u64 = key.application_identity >> 32u64;
+    let mixed_a: u64 = o_low ^ (o_low << 17u64) ^ (o_high << 23u64) ^ (a_low << 13u64) ^ (a_high << 7u64) ^ a_low;
+    let mixed_b: u64 = mixed_a ^ (mixed_a >> 33u64);
+    mixed_b ^ (mixed_b >> 16u64)
+}
+
+machine probe_intern_schema_ref_loop(
+    occupied: @mutable [bool],
+    keys: @mutable [SchemaRefKey],
+    handles: @mutable [u64],
+    table_len: u64,
+    slot_index: u64,
+    key: SchemaRefKey,
+    next_handle: u64,
+    remaining_probes: u64
+) -> SchemaRefInternOutcome
+    requires table_len > 0u64
+    requires table_len <= occupied.length
+    requires table_len <= keys.length
+    requires table_len <= handles.length
+    requires slot_index < table_len
+    reaches none
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> SchemaRefInternOutcome { reused_existing: false, handle: next_handle },
+        false ->
+            match occupied[slot_index] {
+                false -> {
+                    occupied[slot_index] = true;
+                    keys[slot_index] = key;
+                    handles[slot_index] = next_handle;
+                    SchemaRefInternOutcome { reused_existing: false, handle: next_handle }
+                },
+                true -> {
+                    let existing: SchemaRefKey = keys[slot_index];
+                    match existing.owner_identity == key.owner_identity && existing.application_identity == key.application_identity {
+                        true -> SchemaRefInternOutcome { reused_existing: true, handle: handles[slot_index] },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < table_len {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            probe_intern_schema_ref_loop(occupied, keys, handles, table_len, next_slot, key, next_handle, remaining_probes - 1u64)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `declaration_reflection/reflection/construction.rs::InternedReferenceTable`.
+public machine intern_schema_ref_open(
+    is_self_edge: bool,
+    root_handle: u64,
+    occupied: @mutable [bool],
+    keys: @mutable [SchemaRefKey],
+    handles: @mutable [u64],
+    table_len: u64,
+    key: SchemaRefKey,
+    next_handle: u64
+) -> SchemaRefInternOutcome
+    requires table_len > 0u64
+    requires table_len <= occupied.length
+    requires table_len <= keys.length
+    requires table_len <= handles.length
+    reaches none
+{
+    match is_self_edge {
+        true -> SchemaRefInternOutcome { reused_existing: true, handle: root_handle },
+        false -> {
+            let start_slot: u64 = schema_ref_slot_hash(key) % table_len;
+            probe_intern_schema_ref_loop(occupied, keys, handles, table_len, start_slot, key, next_handle, table_len)
+        }
+    }
+}
