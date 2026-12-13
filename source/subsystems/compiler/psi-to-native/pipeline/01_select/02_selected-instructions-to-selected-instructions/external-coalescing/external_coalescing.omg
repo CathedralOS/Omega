@@ -704,18 +704,47 @@ public machine insert_sorted_vec256_slot(
     requires slot_count <= slots.length
     ensures result.slot_count <= slots.length
 {
-    let found_index: u64 = lower_bound_u32_slot(slots, slot_count, slot_id);
-    match found_index < slot_count && slots[found_index] == slot_id {
-        true -> SortedSlotInsertResult { inserted: false, slot_count: slot_count },
-        false ->
-            match slot_count < slots.length {
+    match slot_count == 0u64 {
+        true ->
+            match slots.length > 0u64 {
                 true -> {
-                    shift_right(slots, slot_count, found_index);
-                    slots[found_index] = slot_id;
-                    SortedSlotInsertResult { inserted: true, slot_count: slot_count + 1u64 }
+                    slots[0u64] = slot_id;
+                    SortedSlotInsertResult { inserted: true, slot_count: 1u64 }
                 },
-                false -> SortedSlotInsertResult { inserted: false, slot_count: slot_count }
+                false -> SortedSlotInsertResult { inserted: false, slot_count: 0u64 }
+            },
+        false -> {
+            let tail_slot: u32 = slots[slot_count - 1u64];
+            match tail_slot == slot_id {
+                true -> SortedSlotInsertResult { inserted: false, slot_count: slot_count },
+                false ->
+                    match tail_slot < slot_id {
+                        true ->
+                            match slot_count < slots.length {
+                                true -> {
+                                    slots[slot_count] = slot_id;
+                                    SortedSlotInsertResult { inserted: true, slot_count: slot_count + 1u64 }
+                                },
+                                false -> SortedSlotInsertResult { inserted: false, slot_count: slot_count }
+                            },
+                        false -> {
+                            let found_index: u64 = lower_bound_u32_slot(slots, slot_count, slot_id);
+                            match found_index < slot_count && slots[found_index] == slot_id {
+                                true -> SortedSlotInsertResult { inserted: false, slot_count: slot_count },
+                                false ->
+                                    match slot_count < slots.length {
+                                        true -> {
+                                            shift_right(slots, slot_count, found_index);
+                                            slots[found_index] = slot_id;
+                                            SortedSlotInsertResult { inserted: true, slot_count: slot_count + 1u64 }
+                                        },
+                                        false -> SortedSlotInsertResult { inserted: false, slot_count: slot_count }
+                                    }
+                            }
+                        }
+                    }
             }
+        }
     }
 
     machine shift_right(

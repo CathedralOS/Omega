@@ -10,56 +10,81 @@ public data ScopedDemandsResult [copy] {
     rows: [|app|::BoundaryApplicationDemand; 16];
 }
 
-machine insert_sorted_step(
+machine demand_sift_down(
     rows: @mutable [|app|::BoundaryApplicationDemand],
-    position: u64
-) -> bool
-    requires position < rows.length
-    terminates by position
+    heap_count: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_count <= rows.length
+    terminates by steps_remaining
 {
-    transition position == 0u64 {
-        true -> true,
-        false -> {
-            let previous_index: u64 = position - 1u64;
-            let previous_row: |app|::BoundaryApplicationDemand = rows[previous_index];
-            let current_row: |app|::BoundaryApplicationDemand = rows[position];
-            transition previous_row.terminal_operation == current_row.terminal_operation {
-                true -> false,
-                false -> {
-                    transition previous_row.terminal_operation < current_row.terminal_operation {
-                        true -> true,
-                        false -> {
-                            rows[previous_index] = current_row;
-                            rows[position] = previous_row;
-                            insert_sorted_step(rows, previous_index)
-                        }
+    transition steps_remaining > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+        true -> {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < rows.length {
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
+                        true ->
+                            match rows[left_child].terminal_operation < rows[right_child].terminal_operation {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match best_child < rows.length && rows[root_index].terminal_operation < rows[best_child].terminal_operation {
+                        true -> {
+                            let saved_root: |app|::BoundaryApplicationDemand = rows[root_index];
+                            rows[root_index] = rows[best_child];
+                            rows[best_child] = saved_root;
+                            demand_sift_down(rows, heap_count, best_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
                     }
-                }
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine build_scoped_step(
-    input: @[|app|::BoundaryApplicationDemand],
-    demand_index: u64,
-    length: u64,
-    output: @mutable [|app|::BoundaryApplicationDemand]
-) -> bool
-    requires demand_index <= length
-    requires length <= input.length
-    requires length <= output.length
-    terminates by length - demand_index
+machine demand_build_heap(
+    rows: @mutable [|app|::BoundaryApplicationDemand],
+    heap_count: u64,
+    cursor: u64
+)
+    requires heap_count <= rows.length
+    terminates by cursor
 {
-    transition demand_index == length {
-        true -> true,
-        false -> {
-            output[demand_index] = input[demand_index];
-            transition insert_sorted_step(output, demand_index) {
-                false -> false,
-                true -> build_scoped_step(input, demand_index + 1u64, length, output)
-            }
-        }
+    transition cursor > 0u64 {
+        true -> {
+            let next_root: u64 = cursor - 1u64;
+            demand_sift_down(rows, heap_count, next_root, 64u64);
+            demand_build_heap(rows, heap_count, next_root)
+        },
+        false -> {}
+    }
+}
+
+machine demand_drain_heap(
+    rows: @mutable [|app|::BoundaryApplicationDemand],
+    remaining: u64
+)
+    requires remaining <= rows.length
+    terminates by remaining
+{
+    transition remaining > 1u64 {
+        true -> {
+            let last_index: u64 = remaining - 1u64;
+            let max_row: |app|::BoundaryApplicationDemand = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = max_row;
+            demand_sift_down(rows, last_index, 0u64, 64u64);
+            demand_drain_heap(rows, last_index)
+        },
+        false -> {}
     }
 }
 
@@ -79,8 +104,7 @@ machine copy_sorted_step(
             output[demand_index] = input[demand_index];
             copy_sorted_step(input, demand_index + 1u64, length, output)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -95,12 +119,19 @@ public machine build_scoped_demands(
     requires length <= 16u64
 {
     mutable rows: [|app|::BoundaryApplicationDemand; 16];
+    copy_sorted_step(input, 0u64, length, @mutable rows[..]);
     let ok: bool = match |app|::demands_catalog_strictly_ordered(input, length) {
-        true -> {
-            copy_sorted_step(input, 0u64, length, @mutable rows[..]);
-            true
-        },
-        false -> build_scoped_step(input, 0u64, length, @mutable rows[..])
+        true -> true,
+        false -> {
+            match length > 1u64 {
+                true -> {
+                    demand_build_heap(@mutable rows[..], length, length / 2u64);
+                    demand_drain_heap(@mutable rows[..], length);
+                },
+                false -> {}
+            };
+            |app|::demands_catalog_strictly_ordered(@rows[..], length)
+        }
     };
     ScopedDemandsResult {
         ok: ok,
