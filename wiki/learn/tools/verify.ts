@@ -95,7 +95,7 @@ for (const ch of chapters) {
     writeFileSync(join(dir, "main.omg"), main + "\n");
     // Check the actual build entry. Checking main.omg alone would select
     // the default build and ignore the dependency and entry declarations.
-    const buildCode = isBuild ? fig.code : /\buse\s+\{system\}\//.test(main) ? applicationBuild : null;
+    const buildCode = isBuild ? fig.code : fig.companion ?? (/\buse\s+\{system\}\//.test(main) ? applicationBuild : null);
     if (buildCode) writeFileSync(buildPath, buildCode + "\n");
     else rmSync(buildPath, { force: true });
     jobs.push({ where, dir, buildCode, reject: fig.reject });

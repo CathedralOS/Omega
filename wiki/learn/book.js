@@ -226,8 +226,13 @@ const spy = new IntersectionObserver(
       link.classList.add("on");
       link.setAttribute("aria-current", "true");
       current = link;
+      const rail = link.closest(".rail");
+      const item = link.getBoundingClientRect();
+      const box = rail.getBoundingClientRect();
       if (window.matchMedia("(max-width: 900px)").matches) {
-        link.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+        rail.scrollLeft += item.left + item.width / 2 - box.width / 2;
+      } else if (item.top < box.top || item.bottom > box.bottom) {
+        rail.scrollTop += item.top - (box.height - item.height) / 2;
       }
     });
   },
@@ -236,3 +241,22 @@ const spy = new IntersectionObserver(
 document
   .querySelectorAll("#frontispiece, .chapter, .endmatter, #endpaper")
   .forEach((el) => spy.observe(el));
+
+// The static text gives the same worked example when scripting is disabled.
+const withdrawal = document.querySelector(".withdrawal");
+if (withdrawal) {
+  const balance = withdrawal.querySelector("#balance");
+  const amount = withdrawal.querySelector("#amount");
+  function showWithdrawal() {
+    const b = balance.valueAsNumber;
+    const a = amount.valueAsNumber;
+    balance.nextElementSibling.textContent = b;
+    amount.nextElementSibling.textContent = a;
+    withdrawal.querySelector("output").textContent = a <= b
+      ? `${a} ≤ ${b} is true. The new balance is ${b} − ${a} = ${b - a}.`
+      : `${a} ≤ ${b} is false. The balance stays at ${b}.`;
+  }
+  withdrawal.addEventListener("input", showWithdrawal);
+  showWithdrawal();
+  withdrawal.querySelector("[hidden]").hidden = false;
+}

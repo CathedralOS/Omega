@@ -119,7 +119,7 @@ a:focus-visible, .toc-row:focus-visible, .stone:focus-visible {
 .rnum {
   font-size: 0.7rem;
   opacity: 0.55;
-  min-width: 3ch; /* VIII is the widest numeral; every title starts on one edge */
+  min-width: 4ch;
 }
 
 /* ---- page frame ---- */
@@ -278,6 +278,11 @@ body { position: relative; }
   padding-bottom: 0.5rem;
   border-bottom: 1px solid var(--rule);
 }
+.save-file {
+  color: var(--clay-deep);
+  font: 600 0.85rem "Hanken Grotesk", sans-serif;
+  text-underline-offset: 0.18em;
+}
 .code-file {
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
   font-size: 0.76rem;
@@ -389,6 +394,17 @@ body { position: relative; }
   font-size: 1.03rem;
   line-height: 1.7;
 }
+
+.withdrawal label {
+  display: grid;
+  grid-template-columns: 4.5em minmax(0, 1fr) 2em;
+  align-items: center;
+  gap: 0.6em;
+  margin-bottom: 0.8em;
+  font-variant-numeric: tabular-nums;
+}
+.withdrawal input { width: 100%; accent-color: var(--clay-deep); }
+.withdrawal output { display: block; font-weight: 600; }
 
 /* Keep each slot the same width so the two block sizes are comparable. */
 .vector-card {
@@ -533,9 +549,16 @@ body { position: relative; }
 .thesis { font-size: clamp(1.1rem, 1.45vw, 1.28rem); line-height: 1.65; margin: 0 0 1.35rem; max-width: 58ch; }
 
 .toc { margin: 2.8rem 0 2rem; }
+.toc-part {
+  margin: 2.1rem 0 0.8rem;
+  font: 600 0.84rem/1.4 "Hanken Grotesk", sans-serif;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--clay-deep);
+}
 .toc-row {
   display: grid;
-  grid-template-columns: 3.2ch minmax(0, 17ch) minmax(0, 1fr);
+  grid-template-columns: 4ch minmax(0, 17ch) minmax(0, 1fr);
   gap: 1.1rem;
   align-items: baseline;
   padding: 0.8rem 0.45rem;
@@ -682,7 +705,7 @@ body { position: relative; }
   .vignette { position: static; float: right; width: 115px; margin: 0 0 0.8rem 1rem; }
   .chapter .ch-head { padding-right: 0; }
   .toc-row {
-    grid-template-columns: 3ch minmax(0, 1fr);
+    grid-template-columns: 4ch minmax(0, 1fr);
     gap: 0.25rem 0.75rem;
   }
   .toc-stand { grid-column: 2; }

@@ -15,7 +15,7 @@ const pro = (s: string) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
 const KW = new Set([
   "use", "data", "case", "machine", "match", "transition", "let", "mutable",
   "public", "boundary", "trait", "reaches", "satisfies", "requires",
-  "ensures", "where", "in", "as", "blocks", "suspends", "crashes", "terminates", "by",
+  "ensures", "where", "in", "as", "blocks", "suspends", "crashes", "terminates", "by", "domain", "move",
 ]);
 const TY = new Set([
   "u8", "u16", "u32", "u64", "i32", "i64", "bool", "Wrapping", "Saturating",
@@ -127,7 +127,8 @@ function codeCard(
     return `<div class="ln${hl}${anno}" data-line="${n}"><span class="lnn">${n}</span><span class="lnt"${style}>${text}</span></div>`;
   });
   const head = opts.filename
-    ? `<div class="code-head"><span class="code-file">${esc(opts.filename)}</span></div>`
+    ? `<div class="code-head"><span class="code-file">${esc(opts.filename)}</span>
+        <a class="save-file" aria-label="Save ${opts.filename}" download="${opts.filename}" href="data:text/plain;charset=utf-8,${encodeURIComponent(code + "\n")}">Save file</a></div>`
     : opts.reject
       ? `<div class="code-head"><span class="code-file">Expected rejection</span></div>`
       : "";
@@ -156,6 +157,16 @@ function vectorCard(steps: VectorStep[]) {
   return `<ol class="figure vector-card" style="--slots:${slots}">${rows.join("")}</ol>`;
 }
 
+function withdrawalCard() {
+  return `<div class="figure prose-card withdrawal">
+    <div hidden>
+      <label>Balance <input type="range" min="0" max="255" value="30" id="balance"><span>30</span></label>
+      <label>Amount <input type="range" min="0" max="255" value="31" id="amount"><span>31</span></label>
+    </div>
+    <output for="balance amount">31 ≤ 30 is false. The balance stays at 30.</output>
+  </div>`;
+}
+
 function proseCard(text: string) {
   return `<div class="figure prose-card">${pro(text)}</div>`;
 }
@@ -182,7 +193,9 @@ function staff(s: (typeof chapters)[0]["staves"][0]) {
         ? tableCard(s.figure.head, s.figure.rows)
         : s.figure.kind === "vector"
           ? vectorCard(s.figure.steps)
-          : proseCard(s.figure.text);
+          : s.figure.kind === "withdrawal"
+            ? withdrawalCard()
+            : proseCard(s.figure.text);
   const notes = s.notes
     .map((n, i) => {
       const key = noteKeys[i];
@@ -198,16 +211,16 @@ function staff(s: (typeof chapters)[0]["staves"][0]) {
 const head = `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Learn Omega | A guide to the language</title>
-<meta name="description" content="Learn how Omega programs store data, make decisions and use services. Follow examples from a greeting to a complete digit counter.">
+<meta name="description" content="Learn how Omega programs store data, make decisions and use services. Build a greeting, count decimal digits and read long lines with a four-byte buffer.">
 <link rel="icon" type="image/png" href="assets/favicon.png">
 <link rel="apple-touch-icon" href="assets/favicon-180.png">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Learn Omega | A guide to the language">
-<meta property="og:description" content="Learn how Omega programs store data, make decisions and use services. Follow examples from a greeting to a complete digit counter.">
+<meta property="og:description" content="Learn how Omega programs store data, make decisions and use services. Build a greeting, count decimal digits and read long lines with a four-byte buffer.">
 <meta property="og:image" content="assets/social-card.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Learn Omega | A guide to the language">
-<meta name="twitter:description" content="Learn how Omega programs store data, make decisions and use services. Follow examples from a greeting to a complete digit counter.">
+<meta name="twitter:description" content="Learn how Omega programs store data, make decisions and use services. Build a greeting, count decimal digits and read long lines with a four-byte buffer.">
 <meta name="twitter:image" content="assets/social-card.png">
 <link rel="preload" href="fonts/source-serif-4-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/hanken-grotesk-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -225,12 +238,13 @@ ${rail()}
     <div class="cover-body">
       <h1>Learn<br><em>Omega</em></h1>
       <p class="thesis">Omega is a systems programming language for writing code that controls how data is stored and changed. Its compiler checks that array indexes stay in bounds, arithmetic follows the rules you choose, and calls meet their contracts.</p>
-      <p class="thesis">Suppose a counter must never exceed its limit. Testing a few values can miss a mistake. In Omega you can write that rule once and ask the compiler to prove it holds after every update. This guide shows how that works and what you still need to test.</p>
+      <p class="thesis">Suppose a counter must never exceed its limit. Testing a few values can miss a mistake. In Omega you can write that rule once and ask the compiler to prove it holds after every update. You decide what to do when the counter is full. The same distinction matters when a program runs out of space or receives bad input.</p>
+      <p class="coderef">Start with the <a href="#ch-1">greeting</a>, try the <a href="#counter-demo">interactive counter</a> or go straight to <a href="#ch-reader">reading a line of digits</a>. Save the source files from each complete program to try it yourself.</p>
       <div class="toc">
         ${chapters
           .map(
             (c) =>
-              `<a class="toc-row" href="#${c.id}"><span class="toc-num">${c.num}</span><span class="toc-title">${esc(c.title)}</span><span class="toc-stand">${pro(c.standfirst)}</span></a>`
+              `${c.part ? `<h2 class="toc-part">${esc(c.part)}</h2>` : ""}<a class="toc-row" href="#${c.id}"><span class="toc-num">${c.num}</span><span class="toc-title">${esc(c.title)}</span><span class="toc-stand">${esc(c.question)}</span></a>`
           )
           .join("")}
       </div>
@@ -271,6 +285,11 @@ ${c.id === "ch-2" ? '    <div id="counter-demo" data-omega-counter-lesson></div>
         ["stack", "Storage for active calls and their local work. Returning from a call frees its stack space for reuse."],
         ["allocator", "A value that manages a region of memory and hands out blocks from it."],
         ["vector", "A sequence stored in a contiguous block. Its length is the number of elements in use. Its capacity is the total number that fit."],
+        ["cleanup", "Work that ends ownership of a resource. A type can select automatic cleanup with `dropped by` when that work can finish normally without waiting."],
+        ["tail call", "A call whose result is the caller’s final answer. The caller has no more calculation to do."],
+        ["terminates by", "Names a measure that must decrease as execution goes around a loop."],
+        ["blocks?", "The call may occupy a worker while it waits."],
+        ["suspends?", "The operation may pause and let the worker run other work."],
         ["contract", "The conditions and guarantees that callers and implementations agree to."],
         ["requires", "On a machine, the precondition each caller must establish. On data, a condition every valid value must meet."],
         ["ensures", "A guarantee the machine must establish on normal return. `result` names the returned value."],
@@ -296,7 +315,7 @@ ${c.id === "ch-2" ? '    <div id="counter-demo" data-omega-counter-lesson></div>
   </figure>
   <section class="endmatter colophon" id="colophon">
     <header class="ch-head"><p class="breadcrumb">END MATTER</p><h2 class="ch-title">About this guide</h2></header>
-    <p>The examples are part of the Omega repository. In <code>wiki/learn</code>, run <code>bun run verify</code> to check the code and confirm the expected rejection in Chapter V. For the full language rules, see the <a href="https://github.com/CathedralOS/Omega/tree/main/wiki/spec">Omega specification</a>.</p>
+    <p>The examples are part of the Omega repository. In <code>wiki/learn</code>, run <code>bun run verify</code> to check the code and confirm the expected rejection in Chapter VII. Continue with the <a href="https://github.com/CathedralOS/Omega/blob/main/wiki/language_guide/language_guide.md">language guide</a> or see the <a href="https://github.com/CathedralOS/Omega/tree/main/wiki/spec">Omega specification</a>.</p>
     <p>This guide uses Source Serif 4 and Hanken Grotesk, with watercolor illustrations of Om and the examples.</p>
     <a class="stone" href="#frontispiece">↑ Back to the introduction</a>
   </section>
