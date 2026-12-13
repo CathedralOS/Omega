@@ -1147,3 +1147,220 @@ public machine prove_order_from_csr(
         }
     }
 }
+
+/*
+    1:1 mirror of `AttemptedCycleSet` in `proofs/prove/floats/ieee_float_order.rs`:
+    16-entry inline fast path that spills into an open-addressed table keyed by
+    `(format_tag, raw_bits)` without O(N^2) sorted-vector shifts.
+*/
+public const INLINE_ATTEMPTED_CYCLE_LIMIT: u64 = 16u64;
+
+public data AttemptedCycleKey [copy] {
+    format_tag: u8;
+    raw_bits: u64;
+}
+
+public data AttemptedCycleSlot [copy] {
+    occupied: bool;
+    key: AttemptedCycleKey;
+}
+
+public data AttemptedCycleSet [copy] {
+    inline_entries: [AttemptedCycleKey; 16];
+    inline_count: u64;
+    spilled: bool;
+    occupied_count: u64;
+}
+
+public machine attempted_cycle_key_equal(
+    left: AttemptedCycleKey,
+    right: AttemptedCycleKey
+) -> bool {
+    left.format_tag == right.format_tag && left.raw_bits == right.raw_bits
+}
+
+public machine attempted_cycle_hash(
+    key: AttemptedCycleKey
+) -> u64 {
+    let format_wide: u64 = key.format_tag as u64;
+    let low_bits: u64 = key.raw_bits & 4294967295u64;
+    let high_bits: u64 = key.raw_bits >> 32u64;
+    let step_0: u64 = key.raw_bits ^ (low_bits << 17u64) ^ (high_bits << 23u64) ^ (format_wide << 7u64);
+    let step_1: u64 = step_0 ^ (step_0 >> 33u64);
+    step_1 ^ (step_1 >> 16u64)
+}
+
+public machine attempted_cycle_set_new(
+) -> AttemptedCycleSet {
+    let empty_key: AttemptedCycleKey = AttemptedCycleKey { format_tag: 0u8, raw_bits: 0u64 };
+    AttemptedCycleSet {
+        inline_entries: [
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key,
+            empty_key
+        ],
+        inline_count: 0u64,
+        spilled: false,
+        occupied_count: 0u64
+    }
+}
+
+machine find_inline_cycle_key_loop(
+    entries: @[AttemptedCycleKey],
+    count: u64,
+    key: AttemptedCycleKey,
+    entry_index: u64
+) -> bool
+    requires count <= entries.length && entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        false -> false,
+        true ->
+            match attempted_cycle_key_equal(entries[entry_index], key) {
+                true -> true,
+                false -> find_inline_cycle_key_loop(entries, count, key, entry_index + 1u64)
+            }
+    }
+}
+
+machine insert_open_cycle_slot_loop(
+    slots: @mutable [AttemptedCycleSlot],
+    key: AttemptedCycleKey,
+    slot_index: u64,
+    remaining_probes: u64
+) -> bool
+    requires slots.length > 0u64 && slot_index < slots.length
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> false,
+        false -> {
+            let current: AttemptedCycleSlot = slots[slot_index];
+            match current.occupied {
+                false -> {
+                    slots[slot_index] = AttemptedCycleSlot { occupied: true, key: key };
+                    true
+                },
+                true ->
+                    match attempted_cycle_key_equal(current.key, key) {
+                        true -> false,
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            insert_open_cycle_slot_loop(slots, key, next_slot, remaining_probes - 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine insert_open_cycle_slot(
+    slots: @mutable [AttemptedCycleSlot],
+    key: AttemptedCycleKey
+) -> bool
+    requires slots.length > 0u64
+{
+    let slot_count: u64 = slots.length;
+    let start_slot: u64 = attempted_cycle_hash(key) % slot_count;
+    insert_open_cycle_slot_loop(slots, key, start_slot, slot_count)
+}
+
+machine spill_inline_cycle_keys_loop(
+    entries: @[AttemptedCycleKey],
+    count: u64,
+    slots: @mutable [AttemptedCycleSlot],
+    entry_index: u64
+)
+    requires slots.length > 0u64 && count <= entries.length && entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        false -> {},
+        true -> {
+            let ignored: bool = insert_open_cycle_slot(slots, entries[entry_index]);
+            match ignored {
+                true -> {},
+                false -> {}
+            };
+            spill_inline_cycle_keys_loop(entries, count, slots, entry_index + 1u64)
+        }
+    }
+}
+
+public machine attempted_cycle_set_insert(
+    set: @mutable AttemptedCycleSet,
+    overflow_slots: @mutable [AttemptedCycleSlot],
+    key: AttemptedCycleKey
+) -> bool
+    requires overflow_slots.length > 0u64
+{
+    match set.spilled {
+        false -> {
+            let current_inline: u64 = match set.inline_count <= INLINE_ATTEMPTED_CYCLE_LIMIT {
+                true -> set.inline_count,
+                false -> INLINE_ATTEMPTED_CYCLE_LIMIT
+            };
+            match find_inline_cycle_key_loop(@set.inline_entries[..], current_inline, key, 0u64) {
+                true -> false,
+                false ->
+                    match current_inline < INLINE_ATTEMPTED_CYCLE_LIMIT {
+                        true -> {
+                            set.inline_entries[current_inline] = key;
+                            set.inline_count = current_inline + 1u64;
+                            set.occupied_count = set.inline_count;
+                            true
+                        },
+                        false -> {
+                            spill_inline_cycle_keys_loop(@set.inline_entries[..], current_inline, overflow_slots, 0u64);
+                            set.spilled = true;
+                            let inserted: bool = insert_open_cycle_slot(overflow_slots, key);
+                            match inserted {
+                                true -> {
+                                    match set.occupied_count < 18446744073709551615u64 {
+                                        true -> {
+                                            set.occupied_count = set.occupied_count + 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            inserted
+                        }
+                    }
+            }
+        },
+        true -> {
+            let inserted: bool = insert_open_cycle_slot(overflow_slots, key);
+            match inserted {
+                true -> {
+                    match set.occupied_count < 18446744073709551615u64 {
+                        true -> {
+                            set.occupied_count = set.occupied_count + 1u64;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            inserted
+        }
+    }
+}
