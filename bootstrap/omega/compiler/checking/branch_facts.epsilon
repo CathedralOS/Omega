@@ -808,6 +808,7 @@ machine OmegaScalarCompiler::read_only_value(@mutable self, expression: i32, dep
             OmegaExpressionKind::Range -> range(self.parser.range_expressions[row.payload0])
             OmegaExpressionKind::StructLiteral -> fields(self.parser.struct_literals[row.payload0], 0)
             OmegaExpressionKind::Match -> match_expr(row)
+            OmegaExpressionKind::CaseMatch -> case_match_expr(row)
             OmegaExpressionKind::MatchPatternTest -> return self.read_only_value(row.payload0, depth - 1)
             OmegaExpressionKind::Call -> call_kind(self.parser.call_expressions[row.payload0])
             _ -> return 0
@@ -845,6 +846,25 @@ machine OmegaScalarCompiler::read_only_value(@mutable self, expression: i32, dep
         transition ((row.payload2 < 0) || (self.read_only_value(row.payload2, depth - 1) == 1)) &&
             (row.payload1 >= 0) && (self.read_only_value(row.payload1, depth - 1) == 1) {
             true -> match_arms(row.payload0)
+            _ -> return 0
+        }
+    }
+    machine case_match_expr(row: OmegaExpressionSyntax) {
+        transition (self.read_only_value(row.payload2, depth - 1) == 1) &&
+            ((row.payload1 < 0) || (self.read_only_value(row.payload1, depth - 1) == 1)) {
+            true -> case_match_arms(row.payload0)
+            _ -> return 0
+        }
+    }
+    machine case_match_arms(index: i32) {
+        transition index >= 0 {
+            true -> case_match_arm(self.parser.match_arms[index])
+            _ -> return 1
+        }
+    }
+    machine case_match_arm(row: OmegaValueMatchArm) {
+        transition self.read_only_value(row.value, depth - 1) {
+            1 -> case_match_arms(row.next_arm)
             _ -> return 0
         }
     }
@@ -960,6 +980,34 @@ machine OmegaScalarCompiler::match_meets_bound(
     }
 }
 
+machine OmegaScalarCompiler::case_match_meets_bound(
+    @mutable self, source: @[u8], state: i32, before: i32, row: OmegaExpressionSyntax,
+    bound: OmegaMatchBound
+) -> i32 {
+    transition (self.pure_value(row.payload2) == 1) || (self.read_only_value(row.payload2, 16) == 1) {
+        true -> next(row.payload0)
+        _ -> return 0
+    }
+    machine next(index: i32) {
+        transition index >= 0 {
+            true -> arm(self.parser.match_arms[index])
+            _ -> fallback()
+        }
+    }
+    machine arm(choice: OmegaValueMatchArm) {
+        transition self.match_result_meets_bound(source, state, before, choice.value, bound, -1, 0) {
+            1 -> next(choice.next_arm)
+            _ -> return 0
+        }
+    }
+    machine fallback() {
+        transition row.payload1 >= 0 {
+            true -> return self.match_result_meets_bound(source, state, before, row.payload1, bound, -1, 0)
+            _ -> return 1
+        }
+    }
+}
+
 machine OmegaScalarCompiler::match_result_meets_bound(
     @mutable self, source: @[u8], state: i32, before: i32, value: i32,
     bound: OmegaMatchBound, guard: i32, truth: i32
@@ -987,6 +1035,8 @@ machine OmegaScalarCompiler::match_bound_eval(
         transition self.value_kinds[value] {
             OmegaCheckedValueKind::Call -> call_bound(self.value_payloads[value])
             OmegaCheckedValueKind::MatchExpr -> return self.match_meets_bound(source, state, before,
+                self.parser.expressions[value], bound)
+            OmegaCheckedValueKind::CaseMatch -> return self.case_match_meets_bound(source, state, before,
                 self.parser.expressions[value], bound)
             _ -> return 0
         }

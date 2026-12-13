@@ -638,8 +638,10 @@ machine OmegaScalarCompiler::transitive_guard_ordered(
     }
     machine place(u: i32) {
         transition (self.place_roots[u] >= 0) && (self.place_offsets[u] >= 0) &&
-            (self.place_fields[u] < 0) && (self.place_extent[u] == 8) &&
-            (omega_unsigned_width(self.place_types[u]) > 0) {
+            (self.place_extent[u] == 8) && (omega_unsigned_width(self.place_types[u]) > 0) &&
+            ((self.place_fields[u] < 0) ||
+             (((self.place_indirect[u] == 0) || (self.place_indirect[u] == 1)) &&
+              (self.immutable_integer_place(self.value_states[u], u) == 1))) {
             true -> query(u, (strength == 1) && (strict == 0))
             _ -> return 0
         }
@@ -784,11 +786,15 @@ machine OmegaScalarCompiler::transitive_guard_lower_ordered(
     }
     machine places(u: i32, m: i32) {
         transition (self.place_roots[u] >= 0) && (self.place_offsets[u] >= 0) &&
-            (self.place_fields[u] < 0) && (self.place_extent[u] == 8) &&
-            (omega_unsigned_width(self.place_types[u]) > 0) &&
+            (self.place_extent[u] == 8) && (omega_unsigned_width(self.place_types[u]) > 0) &&
+            ((self.place_fields[u] < 0) ||
+             (((self.place_indirect[u] == 0) || (self.place_indirect[u] == 1)) &&
+              (self.immutable_integer_place(self.value_states[u], u) == 1))) &&
             (self.place_roots[m] >= 0) && (self.place_offsets[m] >= 0) &&
-            (self.place_fields[m] < 0) && (self.place_extent[m] == 8) &&
-            (omega_unsigned_width(self.place_types[m]) > 0) {
+            (self.place_extent[m] == 8) && (omega_unsigned_width(self.place_types[m]) > 0) &&
+            ((self.place_fields[m] < 0) ||
+             (((self.place_indirect[m] == 0) || (self.place_indirect[m] == 1)) &&
+              (self.immutable_integer_place(self.value_states[m], m) == 1))) {
             true -> query(u, m, (strength == 1) && (strict == 0))
             _ -> return 0
         }

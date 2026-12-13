@@ -12716,6 +12716,205 @@ machine main() -> u8 {
     )
 
 
+def full_subrange_reborrow_case_match_joined_lower_and_i64_min_cases():
+    from compiler_cases import application_packet
+
+    pos_src = rb"""
+data StepKind [copy] {
+    case Keep;
+    case Bump;
+}
+machine id_step(k: StepKind) -> StepKind { k }
+machine decode_arm_body(k: StepKind) -> u8 {
+    match k {
+        StepKind::Keep -> {
+            let copy_k: StepKind = id_step(k);
+            match copy_k {
+                StepKind::Keep -> 11u8,
+                StepKind::Bump -> 22u8
+            }
+        },
+        StepKind::Bump -> 33u8
+    }
+}
+machine slice_check(s: @[u32], limit: u64) -> u32
+    requires limit <= s.length && limit > 0u64
+{
+    s[limit - 1u64]
+}
+machine reborrow_call(keys: @mutable [u32], count: u64) -> u32 {
+    let limit: u64 = match count <= keys.length {
+        true -> count,
+        false -> keys.length
+    };
+    transition limit == 0u64 {
+        true -> 0u32,
+        false -> slice_check(@keys[..], limit)
+    }
+}
+machine count_bumps(kinds: @[StepKind], idx: u64, acc: u64) -> u64
+    requires idx <= kinds.length && acc <= idx
+    ensures result <= kinds.length
+    terminates by kinds.length - idx
+{
+    match idx >= kinds.length {
+        true -> acc,
+        false -> {
+            let k: StepKind = kinds[idx];
+            let next_acc: u64 = match k {
+                StepKind::Keep -> acc,
+                StepKind::Bump -> acc + 1u64
+            };
+            count_bumps(kinds, idx + 1u64, next_acc)
+        }
+    }
+}
+machine joined_step(buf: @mutable [u32], start: u64, cur: u64, flag: bool, rem: u64) -> u64
+    requires start <= cur
+    ensures result >= cur
+    terminates by rem
+{
+    transition rem == 0u64 {
+        true -> cur,
+        false -> {
+            let next_cur: u64 = match cur < buf.length {
+                false -> cur,
+                true -> match flag {
+                    false -> cur,
+                    true -> {
+                        buf[cur] = 7u32;
+                        cur + 1u64
+                    }
+                }
+            };
+            joined_step(buf, start, next_cur, false, rem - 1u64)
+        }
+    }
+}
+data SpanRange [copy] {
+    start: u64;
+    end: u64;
+}
+machine span_tail_len(s: @[u8], r: SpanRange) -> u64 {
+    transition r.start <= r.end && r.end <= s.length {
+        true -> s.length - r.start,
+        false -> 0u64
+    }
+}
+machine check_i64_min(x: i64, sub: i64) -> bool {
+    let min_i64: i64 = -9223372036854775807i64 - 1i64;
+    let next_up: i64 = min_i64 - (-1i64);
+    let shifted: i64 = match sub <= 0i64 {
+        true -> min_i64 - sub,
+        false -> 0i64
+    };
+    next_up == x && shifted == min_i64
+}
+machine main() -> u8 {
+    mutable keys: [u32; 3];
+    keys[2u64] = 19u32;
+    let last: u32 = reborrow_call(@mutable keys[..], 5u64);
+    mutable ks: [StepKind; 3];
+    ks[0u64] = StepKind::Keep;
+    ks[1u64] = StepKind::Bump;
+    ks[2u64] = StepKind::Bump;
+    let bumps: u64 = count_bumps(@ks[..], 0u64, 0u64);
+    let arm_v: u8 = decode_arm_body(StepKind::Keep);
+    mutable buf: [u32; 2];
+    let after: u64 = joined_step(@mutable buf[..], 0u64, 0u64, true, 1u64);
+    let min_ok: bool = check_i64_min(-9223372036854775807i64, 0i64);
+    let tail: u64 = span_tail_len("abcdef", SpanRange { start: 2u64, end: 5u64 });
+    match last == 19u32 && bumps == 2u64 && arm_v == 11u8 && after == 1u64 && buf[0u64] == 7u32 && min_ok && tail == 4u64 {
+        true -> 42u8,
+        false -> 7u8
+    }
+}
+"""
+
+    def neg_case(name, src, status, needle):
+        pkt = application_packet(src.decode())
+        return (name, pkt, (status, 7 + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "subrange-nonzero-start-length-refused",
+            rb"machine g(s: @[u32], n: u64) -> u64 requires n <= s.length { n }" + b"\n"
+            + rb"machine f(k: @mutable [u32], n: u64) -> u64 requires n <= k.length && k.length >= 1u64 { g(@k[1u64..], n) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"g(@k[1u64..], n)",
+        ),
+        neg_case(
+            "joined-match-lower-weak-arm-refused",
+            rb"machine g(a: u64, b: u64) -> u64 requires a <= b { b }" + b"\n"
+            + rb"machine f(buf: @mutable [u32], start: u64, cur: u64, flag: bool) -> u64 requires start <= cur && cur > 0u64 && buf.length > 0u64 {" + b"\n"
+            + rb"    let next_cur: u64 = match flag { true -> { buf[0u64] = 1u32; cur - 1u64 }, false -> cur };" + b"\n"
+            + rb"    g(start, next_cur)" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"g(start, next_cur)",
+        ),
+        neg_case(
+            "case-match-upper-weak-arm-refused",
+            rb"data K [copy] { case A; case B; }" + b"\n"
+            + rb"machine g(a: u64, b: u64) -> u64 requires a <= b { a }" + b"\n"
+            + rb"machine f(k: K, idx: u64, acc: u64) -> u64 requires idx <= 100u64 && acc <= idx {" + b"\n"
+            + rb"    let next: u64 = match k { K::A -> acc, K::B -> acc + 2u64 };" + b"\n"
+            + rb"    g(next, idx + 1u64)" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"g(next, idx + 1u64)",
+        ),
+        neg_case(
+            "case-arm-body-mutating-call-refused",
+            rb"data K [copy] { case A; case B; }" + b"\n"
+            + rb"machine bump(s: @mutable [u32]) -> u32 { match s.length > 0u64 { true -> { s[0u64] = 1u32; 1u32 }, false -> 0u32 } }" + b"\n"
+            + rb"machine f(k: K, s: @mutable [u32]) -> u32 { match k { K::A -> { let v: u32 = bump(s); v }, K::B -> 0u32 } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"{ let v: u32 = bump(s); v }",
+        ),
+        neg_case(
+            "i64-min-sub-one-underflow-refused",
+            rb"machine f() -> i64 { let m: i64 = -9223372036854775807i64 - 1i64; m - 1i64 }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"- 1i64 }",
+        ),
+        neg_case(
+            "i64-min-sub-positive-guard-refused",
+            rb"machine f(r: i64) -> i64 { let m: i64 = -9223372036854775807i64 - 1i64; match r <= 1i64 { true -> m - r, false -> 0i64 } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"- r, false",
+        ),
+        neg_case(
+            "transitive-mutable-record-field-slice-sub-refused",
+            rb"data R [copy] { start: u64; end: u64; }" + b"\n"
+            + rb"machine f(s: @[u8], init_start: u64) -> u64 {" + b"\n"
+            + rb"    mutable r: R = R { start: init_start, end: 0u64 };" + b"\n"
+            + rb"    transition r.end <= s.length {" + b"\n"
+            + rb"        true -> {" + b"\n"
+            + rb"            r.end = 100u64;" + b"\n"
+            + rb"            transition r.start <= r.end { true -> s.length - r.start, false -> 0u64 }" + b"\n"
+            + rb"        }," + b"\n"
+            + rb"        false -> 0u64" + b"\n"
+            + rb"    }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"- r.start",
+        ),
+    ]
+
+    return (
+        [("full-subrange-reborrow-case-match-joined-lower-and-i64-min", application_packet(pos_src.decode()), 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -12962,6 +13161,9 @@ if __name__ == "__main__":
     cs_pr81_pos, cs_pr81_neg = copy_sum_slices_weighted_rank_guard_aliases_and_sum_ceiling_cases()
     programs.extend(cs_pr81_pos)
     refusals.extend(cs_pr81_neg)
+    fs_pr82_pos, fs_pr82_neg = full_subrange_reborrow_case_match_joined_lower_and_i64_min_cases()
+    programs.extend(fs_pr82_pos)
+    refusals.extend(fs_pr82_neg)
     run_cases(__doc__, programs, refusals)
 
 

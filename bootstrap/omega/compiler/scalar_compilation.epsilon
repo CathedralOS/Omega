@@ -9519,6 +9519,8 @@ machine OmegaScalarCompiler::prove_bound(
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::MatchExpr -> return self.match_meets_bound(source, state_index, before,
                 self.parser.expressions[expression], OmegaMatchBound::Interval(minimum, maximum))
+            OmegaCheckedValueKind::CaseMatch -> return self.case_match_meets_bound(source, state_index, before,
+                self.parser.expressions[expression], OmegaMatchBound::Interval(minimum, maximum))
             OmegaCheckedValueKind::JoinedMatchValue -> return self.joined_match_meets_bound(source, state_index,
                 self.value_payloads[expression], OmegaMatchBound::Interval(minimum, maximum))
             OmegaCheckedValueKind::Literal -> literal(self.value_payloads[expression])
