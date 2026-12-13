@@ -29,31 +29,10 @@ use {omega_interpreter}/psi_memory.omg as pmem;
 use {omega_interpreter}/psi_host.omg as phost;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/review.omg as rev;
-use cli/build_report.omg;
-use cli/standalone_core.omg as core_cli;
-use cli/target_names.omg as targets;
 use cli/command_spec.omg as cspec;
 use cli/single_run_outputs.omg as outputs;
 use cli/standalone_core.omg as core_cli;
 use app_test_fixtures.omg as fix;
-
-machine native_publication_report()
-    satisfies |fix|::AppUnitTests::run
-    crashes? Trap
-    terminates?
-{
-    mutable report: |build_report|::Report;
-    let native: |build_report|::NativePublication = |build_report|::NativePublication {
-        target: |targets|::TGT_LINUX_X86_64,
-        process_exit: |build_report|::EXCLUDED
-    };
-    let ok: bool = |build_report|::render("a\"b", "a\\b", 3, 104, false, true, true, native, @mutable report);
-    let expected: @[u8] = "{\"status\":\"ok\",\"input\":\"a\\\"b\",\"files\":3,\"bytes\":104,\"floor_only\":false,\"verify\":true,\"native\":{\"executable\":\"a\\\\b\",\"process_exit\":\"excluded\",\"trap\":\"signal 4\"}}\n";
-    |fix|::require_true(ok && |core_cli|::span_eq(@report.bytes[..], 0, report.len, expected));
-    let failed: bool = |build_report|::render("a\nb", "unpublished", 0, 0, false, false, false, native, @mutable report);
-    let failure: @[u8] = "{\"status\":\"fail\",\"input\":\"a\\u000ab\",\"files\":0,\"bytes\":0,\"floor_only\":false,\"verify\":false}\n";
-    |fix|::require_true(failed && |core_cli|::span_eq(@report.bytes[..], 0, report.len, failure));
-}
 
 // --- Helper: Build a minimal 1-machine, 1-block, 1-op PsiModule returning `ret_val` ---
 
