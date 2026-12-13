@@ -111,8 +111,7 @@ machine shift_u64_step(
                 true -> {
                     items[0u64] = val;
                 },
-                false -> {
-                }
+                false -> {}
             };
             0u64
         },
@@ -152,8 +151,7 @@ machine sort_u64_step(
                     let v: u64 = items[idx];
                     _ = shift_u64_step(items, idx, v);
                 },
-                false -> {
-                }
+                false -> {}
             };
             sort_u64_step(items, count, idx + 1u64)
         }
@@ -176,8 +174,7 @@ machine copy_u64s_step(
                 true -> {
                     dst[idx] = src[idx];
                 },
-                false -> {
-                }
+                false -> {}
             };
             copy_u64s_step(src, dst, count, idx + 1u64)
         }
@@ -383,8 +380,7 @@ machine zero_prop_visited(
     terminates by 16u64 - idx
 {
     match idx < 16u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             visited[idx] = 0u64;
             zero_prop_visited(visited, idx + 1u64)
@@ -992,10 +988,13 @@ public const SUMMARY_MERGE_SKIP_OTHER_EMPTY: u8 = 0u8;
 public const SUMMARY_MERGE_MOVE_INTO_EMPTY: u8 = 1u8;
 public const SUMMARY_MERGE_ELEMENTWISE: u8 = 2u8;
 
-public const SUMMARY_INSERT_APPENDED_TAIL: u8 = 0u8;
-public const SUMMARY_INSERT_MERGED_TAIL: u8 = 1u8;
-public const SUMMARY_INSERT_BINARY: u8 = 2u8;
-public const SUMMARY_INSERT_FULL: u8 = 3u8;
+public const SUMMARY_INLINE_LIMIT: u64 = 16u64;
+public const SUMMARY_EMPTY_SLOT: u64 = 18446744073709551615u64;
+public const SUMMARY_INSERT_INLINE_APPENDED: u8 = 0u8;
+public const SUMMARY_INSERT_INLINE_MERGED: u8 = 1u8;
+public const SUMMARY_INSERT_OPEN_APPENDED: u8 = 2u8;
+public const SUMMARY_INSERT_OPEN_MERGED: u8 = 3u8;
+public const SUMMARY_INSERT_FULL: u8 = 4u8;
 
 public data CalleeSummaryRow [copy] {
     key: u64;
@@ -1004,9 +1003,26 @@ public data CalleeSummaryRow [copy] {
     fixed_inputs: bool;
 }
 
+public data CalleeSummaryTable [copy] {
+    row_count: u64;
+    using_open_slots: bool;
+}
+
 public data CalleeSummaryInsertResult [copy] {
     path_kind: u8;
     new_count: u64;
+}
+
+public data CalleeSummaryLookup [copy] {
+    found: bool;
+    present: bool;
+    completes_normally: bool;
+    fixed_inputs: bool;
+}
+
+public machine new_callee_summary_table(
+) -> CalleeSummaryTable {
+    CalleeSummaryTable { row_count: 0u64, using_open_slots: false }
 }
 
 // Mirrors Rust `CalleeSummaries::merge`: skip when `other` is empty, move in O(1)
@@ -1023,6 +1039,14 @@ public machine classify_callee_summaries_merge(
                 false -> SUMMARY_MERGE_ELEMENTWISE
             }
     }
+}
+
+machine callee_summary_key_hash(
+    summary_key: u64
+) -> u64 {
+    let step_one: u64 = summary_key ^ (summary_key >> 30u64);
+    let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
+    step_two ^ (step_two >> 31u64)
 }
 
 machine merge_summary_row(
@@ -1055,122 +1079,300 @@ machine merge_summary_row(
     }
 }
 
-// Mirrors Rust `CalleeSummaries::insert_key` / `block_key` O(1) monotonic-tail fast path.
-public machine insert_callee_summary_row(
-    rows: @mutable [CalleeSummaryRow],
-    count: u64,
-    incoming: CalleeSummaryRow
-) -> CalleeSummaryInsertResult
-    requires count <= rows.length
-    ensures result.new_count <= rows.length
+machine clear_summary_slots_step(
+    slot_index: u64,
+    slot_count: u64,
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count <= slots.length
+    requires slot_index <= slot_count
+    terminates by slot_count - slot_index
 {
-    match count == 0u64 {
-        true ->
-            match rows.length == 0u64 {
-                true -> CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_FULL, new_count: 0u64 },
-                false -> {
-                    rows[0u64] = incoming;
-                    CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_APPENDED_TAIL, new_count: 1u64 }
-                }
-            },
+    transition slot_index == slot_count {
+        true -> slot_count,
         false -> {
-            let last_idx: u64 = count - 1u64;
-            let last: CalleeSummaryRow = rows[last_idx];
-            match incoming.key > last.key {
-                true ->
-                    match count >= rows.length {
-                        true -> CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_FULL, new_count: count },
-                        false -> {
-                            rows[count] = incoming;
-                            CalleeSummaryInsertResult {
-                                path_kind: SUMMARY_INSERT_APPENDED_TAIL,
-                                new_count: count + 1u64
-                            }
-                        }
-                    },
+            slots[slot_index] = SUMMARY_EMPTY_SLOT;
+            clear_summary_slots_step(slot_index + 1u64, slot_count, slots)
+        }
+    }
+}
+
+machine place_summary_slot_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    row_index: u64,
+    slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false ->
+            match slots[slot_index] == SUMMARY_EMPTY_SLOT {
+                true -> {
+                    slots[slot_index] = row_index;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                        true -> 0u64,
+                        false -> slot_index + 1u64
+                    };
+                    place_summary_slot_step(probe_step + 1u64, next_slot, slot_count, row_index, slots)
+                }
+            }
+    }
+}
+
+machine rebuild_summary_slots_step(
+    row_index: u64,
+    row_limit: u64,
+    slot_count: u64,
+    rows: @[CalleeSummaryRow],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires row_limit <= rows.length
+    requires row_index <= row_limit
+    terminates by row_limit - row_index
+{
+    transition row_index == row_limit {
+        true -> row_limit,
+        false -> {
+            let start_slot: u64 = callee_summary_key_hash(rows[row_index].key) % slot_count;
+            _ = place_summary_slot_step(0u64, start_slot, slot_count, row_index, slots);
+            rebuild_summary_slots_step(row_index + 1u64, row_limit, slot_count, rows, slots)
+        }
+    }
+}
+
+machine find_summary_inline_step(
+    row_index: u64,
+    row_limit: u64,
+    rows: @[CalleeSummaryRow],
+    summary_key: u64
+) -> u64
+    requires row_limit <= rows.length
+    requires row_index <= row_limit
+    terminates by row_limit - row_index
+{
+    transition row_index == row_limit {
+        true -> SUMMARY_EMPTY_SLOT,
+        false ->
+            match rows[row_index].key == summary_key {
+                true -> row_index,
+                false -> find_summary_inline_step(row_index + 1u64, row_limit, rows, summary_key)
+            }
+    }
+}
+
+machine find_summary_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    row_limit: u64,
+    rows: @[CalleeSummaryRow],
+    slots: @[u64],
+    summary_key: u64
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires row_limit <= rows.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> SUMMARY_EMPTY_SLOT,
+        false -> {
+            let stored_row_index: u64 = slots[slot_index];
+            match stored_row_index == SUMMARY_EMPTY_SLOT {
+                true -> SUMMARY_EMPTY_SLOT,
                 false ->
-                    match incoming.key == last.key {
-                        true -> {
-                            rows[last_idx] = merge_summary_row(last, incoming);
-                            CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_MERGED_TAIL, new_count: count }
-                        },
+                    match stored_row_index < row_limit && stored_row_index < rows.length {
+                        true ->
+                            match rows[stored_row_index].key == summary_key {
+                                true -> stored_row_index,
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    find_summary_open_step(probe_step + 1u64, next_slot, slot_count, row_limit, rows, slots, summary_key)
+                                }
+                            },
                         false -> {
-                            let pos: u64 = find_pos(@rows[..], 0u64, count, incoming.key);
-                            match pos < count {
-                                true ->
-                                    match rows[pos].key == incoming.key {
-                                        true -> {
-                                            rows[pos] = merge_summary_row(rows[pos], incoming);
-                                            CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_BINARY, new_count: count }
-                                        },
-                                        false ->
-                                            match count >= rows.length {
-                                                true -> CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_FULL, new_count: count },
-                                                false -> {
-                                                    shift_rows_right(rows, count, pos);
-                                                    rows[pos] = incoming;
-                                                    CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_BINARY, new_count: count + 1u64 }
-                                                }
-                                            }
-                                    },
-                                false -> CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_FULL, new_count: count }
-                            }
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            find_summary_open_step(probe_step + 1u64, next_slot, slot_count, row_limit, rows, slots, summary_key)
                         }
                     }
             }
         }
     }
+}
 
-    machine find_pos(
-        rows: @[CalleeSummaryRow],
-        low: u64,
-        high: u64,
-        key: u64
-    ) -> u64
-        requires low <= high
-        requires high <= rows.length
-        terminates by high - low
-        ensures result <= high
-    {
-        match low >= high {
-            true -> low,
-            false -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                match rows[mid].key < key {
-                    true -> {
-                        let next_low: u64 = mid + 1u64;
-                        match high - next_low < high - low {
-                            true -> find_pos(rows, next_low, high, key),
-                            false -> low
-                        }
+machine insert_summary_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    row_limit: u64,
+    rows: @mutable [CalleeSummaryRow],
+    slots: @mutable [u64],
+    incoming: CalleeSummaryRow
+) -> CalleeSummaryInsertResult
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires row_limit <= rows.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_FULL, new_count: row_limit },
+        false -> {
+            let stored_row_index: u64 = slots[slot_index];
+            match stored_row_index == SUMMARY_EMPTY_SLOT {
+                true ->
+                    match row_limit < rows.length {
+                        true -> {
+                            rows[row_limit] = incoming;
+                            slots[slot_index] = row_limit;
+                            CalleeSummaryInsertResult {
+                                path_kind: SUMMARY_INSERT_OPEN_APPENDED,
+                                new_count: row_limit + 1u64
+                            }
+                        },
+                        false -> CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_FULL, new_count: row_limit }
                     },
-                    false ->
-                        match mid - low < high - low {
-                            true -> find_pos(rows, low, mid, key),
-                            false -> low
+                false ->
+                    match stored_row_index < row_limit && stored_row_index < rows.length {
+                        true ->
+                            match rows[stored_row_index].key == incoming.key {
+                                true -> {
+                                    rows[stored_row_index] = merge_summary_row(rows[stored_row_index], incoming);
+                                    CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_OPEN_MERGED, new_count: row_limit }
+                                },
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    insert_summary_open_step(probe_step + 1u64, next_slot, slot_count, row_limit, rows, slots, incoming)
+                                }
+                            },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            insert_summary_open_step(probe_step + 1u64, next_slot, slot_count, row_limit, rows, slots, incoming)
                         }
-                }
+                    }
             }
         }
     }
+}
 
-    machine shift_rows_right(
-        rows: @mutable [CalleeSummaryRow],
-        write_idx: u64,
-        stop_idx: u64
-    )
-        requires stop_idx <= write_idx
-        requires write_idx < rows.length
-        terminates by write_idx - stop_idx
-    {
-        match write_idx <= stop_idx {
-            true -> {
-            },
-            false -> {
-                let prev: u64 = write_idx - 1u64;
-                rows[write_idx] = rows[prev];
-                shift_rows_right(rows, prev, stop_idx)
+// Mirrors Rust `CalleeSummaries::insert_or_update`: inline fast path up to 16
+// rows spilling into an open-addressed slot table without O(N^2) shifts.
+public machine insert_callee_summary_row(
+    table: @mutable CalleeSummaryTable,
+    rows: @mutable [CalleeSummaryRow],
+    slots: @mutable [u64],
+    incoming: CalleeSummaryRow
+) -> CalleeSummaryInsertResult
+    requires slots.length > 0u64
+{
+    let row_limit: u64 = match table.row_count <= rows.length {
+        true -> table.row_count,
+        false -> rows.length
+    };
+    let slot_count: u64 = slots.length;
+    match table.using_open_slots {
+        false -> {
+            let existing_index: u64 = find_summary_inline_step(0u64, row_limit, @rows[..], incoming.key);
+            match existing_index < row_limit && existing_index < rows.length {
+                true -> {
+                    rows[existing_index] = merge_summary_row(rows[existing_index], incoming);
+                    CalleeSummaryInsertResult {
+                        path_kind: SUMMARY_INSERT_INLINE_MERGED,
+                        new_count: row_limit
+                    }
+                },
+                false ->
+                    match row_limit < rows.length {
+                        false -> CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_FULL, new_count: row_limit },
+                        true -> {
+                            rows[row_limit] = incoming;
+                            let next_count: u64 = row_limit + 1u64;
+                            table.row_count = next_count;
+                            match next_count > SUMMARY_INLINE_LIMIT {
+                                true -> {
+                                    _ = clear_summary_slots_step(0u64, slot_count, slots);
+                                    _ = rebuild_summary_slots_step(0u64, next_count, slot_count, @rows[..], slots);
+                                    table.using_open_slots = true;
+                                },
+                                false -> {}
+                            };
+                            CalleeSummaryInsertResult {
+                                path_kind: SUMMARY_INSERT_INLINE_APPENDED,
+                                new_count: next_count
+                            }
+                        }
+                    }
             }
+        },
+        true -> {
+            let start_slot: u64 = callee_summary_key_hash(incoming.key) % slot_count;
+            let insert_result: CalleeSummaryInsertResult = insert_summary_open_step(0u64, start_slot, slot_count, row_limit, rows, slots, incoming);
+            table.row_count = insert_result.new_count;
+            insert_result
         }
+    }
+}
+
+public machine lookup_callee_summary_row(
+    table: CalleeSummaryTable,
+    rows: @[CalleeSummaryRow],
+    slots: @[u64],
+    summary_key: u64
+) -> CalleeSummaryLookup
+    requires slots.length > 0u64
+{
+    let row_limit: u64 = match table.row_count <= rows.length {
+        true -> table.row_count,
+        false -> rows.length
+    };
+    let slot_count: u64 = slots.length;
+    let found_index: u64 = match table.using_open_slots {
+        false -> find_summary_inline_step(0u64, row_limit, rows, summary_key),
+        true -> {
+            let start_slot: u64 = callee_summary_key_hash(summary_key) % slot_count;
+            find_summary_open_step(0u64, start_slot, slot_count, row_limit, rows, slots, summary_key)
+        }
+    };
+    match found_index < row_limit && found_index < rows.length {
+        true ->
+            CalleeSummaryLookup {
+                found: true,
+                present: rows[found_index].present,
+                completes_normally: rows[found_index].completes_normally,
+                fixed_inputs: rows[found_index].fixed_inputs
+            },
+        false -> CalleeSummaryLookup {
+                found: false,
+                present: false,
+                completes_normally: false,
+                fixed_inputs: false
+            }
     }
 }

@@ -453,17 +453,62 @@ pub(crate) struct CalleeSummary {
 #[derive(Default)]
 pub(crate) struct CalleeSummaries {
     rows: Vec<((u32, u32), Option<CalleeSummary>)>,
+    slots: Vec<Option<usize>>,
     pub(crate) mutable_stubs: Option<std::sync::atomic::AtomicBool>,
 }
 
 impl CalleeSummaries {
+    const INLINE_LIMIT: usize = 16;
+
     fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
         (symbol.arena_index(), symbol.generation())
+    }
+
+    fn key_hash(key: (u32, u32)) -> usize {
+        let arena_bits = u64::from(key.0);
+        let generation_bits = u64::from(key.1);
+        let mut mixed = arena_bits ^ (generation_bits << 17) ^ (generation_bits >> 11);
+        mixed ^= mixed >> 30;
+        mixed ^= (mixed & 0xFFFF_FFFF) << 27;
+        mixed ^= mixed >> 31;
+        mixed as usize
+    }
+
+    fn rebuild_slots(&mut self, slot_capacity: usize) {
+        let mut next_slots = vec![None; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        for (row_index, (row_key, _)) in self.rows.iter().enumerate() {
+            let mut slot_index = Self::key_hash(*row_key) & slot_mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & slot_mask;
+            }
+            next_slots[slot_index] = Some(row_index);
+        }
+        self.slots = next_slots;
+    }
+
+    fn find_row_index(&self, key: (u32, u32)) -> Option<usize> {
+        if self.slots.is_empty() {
+            return self
+                .rows
+                .iter()
+                .position(|(existing_key, _)| *existing_key == key);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = Self::key_hash(key) & slot_mask;
+        loop {
+            let row_index = self.slots[slot_index]?;
+            if self.rows[row_index].0 == key {
+                return Some(row_index);
+            }
+            slot_index = (slot_index + 1) & slot_mask;
+        }
     }
 
     pub(crate) fn without_mutable_stubs(&self) -> Self {
         Self {
             rows: self.rows.clone(),
+            slots: self.slots.clone(),
             mutable_stubs: None,
         }
     }
@@ -492,56 +537,60 @@ impl CalleeSummaries {
         }
     }
 
-    fn insert_key(&mut self, key: (u32, u32), summary: CalleeSummary) {
-        if let Some((last_key, last_slot)) = self.rows.last_mut() {
-            match key.cmp(last_key) {
-                std::cmp::Ordering::Greater => {
-                    self.rows.push((key, Some(summary)));
-                    return;
+    fn insert_or_update(&mut self, key: (u32, u32), entry: Option<CalleeSummary>) {
+        if self.slots.is_empty() {
+            if let Some(row_index) = self
+                .rows
+                .iter()
+                .position(|(existing_key, _)| *existing_key == key)
+            {
+                match entry {
+                    Some(summary) => Self::merge_summary_slot(&mut self.rows[row_index].1, summary),
+                    None => self.rows[row_index].1 = None,
                 }
-                std::cmp::Ordering::Equal => {
-                    Self::merge_summary_slot(last_slot, summary);
-                    return;
-                }
-                std::cmp::Ordering::Less => {}
+                return;
             }
-        } else {
-            self.rows.push((key, Some(summary)));
+            self.rows.push((key, entry));
+            if self.rows.len() > Self::INLINE_LIMIT {
+                self.rebuild_slots(64);
+            }
             return;
         }
-        match self
-            .rows
-            .binary_search_by_key(&key, |(existing, _)| *existing)
-        {
-            Ok(index) => Self::merge_summary_slot(&mut self.rows[index].1, summary),
-            Err(index) => self.rows.insert(index, (key, Some(summary))),
+        if (self.rows.len() + 1) * 10 >= self.slots.len() * 7 {
+            self.rebuild_slots(self.slots.len() * 2);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = Self::key_hash(key) & slot_mask;
+        loop {
+            match self.slots[slot_index] {
+                Some(row_index) => {
+                    if self.rows[row_index].0 == key {
+                        match entry {
+                            Some(summary) => {
+                                Self::merge_summary_slot(&mut self.rows[row_index].1, summary)
+                            }
+                            None => self.rows[row_index].1 = None,
+                        }
+                        return;
+                    }
+                    slot_index = (slot_index + 1) & slot_mask;
+                }
+                None => {
+                    let row_index = self.rows.len();
+                    self.rows.push((key, entry));
+                    self.slots[slot_index] = Some(row_index);
+                    return;
+                }
+            }
         }
     }
 
+    fn insert_key(&mut self, key: (u32, u32), summary: CalleeSummary) {
+        self.insert_or_update(key, Some(summary));
+    }
+
     fn block_key(&mut self, key: (u32, u32)) {
-        if let Some((last_key, last_slot)) = self.rows.last_mut() {
-            match key.cmp(last_key) {
-                std::cmp::Ordering::Greater => {
-                    self.rows.push((key, None));
-                    return;
-                }
-                std::cmp::Ordering::Equal => {
-                    *last_slot = None;
-                    return;
-                }
-                std::cmp::Ordering::Less => {}
-            }
-        } else {
-            self.rows.push((key, None));
-            return;
-        }
-        match self
-            .rows
-            .binary_search_by_key(&key, |(existing, _)| *existing)
-        {
-            Ok(index) => self.rows[index].1 = None,
-            Err(index) => self.rows.insert(index, (key, None)),
-        }
+        self.insert_or_update(key, None);
     }
 
     pub(crate) fn insert(&mut self, symbol: SymbolHandle, summary: CalleeSummary) {
@@ -558,13 +607,11 @@ impl CalleeSummaries {
         }
         if self.rows.is_empty() {
             self.rows = other.rows;
+            self.slots = other.slots;
             return;
         }
         for (key, entry) in other.rows {
-            match entry {
-                Some(summary) => self.insert_key(key, summary),
-                None => self.block_key(key),
-            }
+            self.insert_or_update(key, entry);
         }
     }
 
@@ -573,10 +620,8 @@ impl CalleeSummaries {
     }
 
     fn get_key(&self, key: (u32, u32)) -> Option<&CalleeSummary> {
-        self.rows
-            .binary_search_by_key(&key, |(existing, _)| *existing)
-            .ok()
-            .and_then(|index| self.rows[index].1.as_ref())
+        self.find_row_index(key)
+            .and_then(|row_index| self.rows[row_index].1.as_ref())
     }
 }
 
@@ -665,7 +710,7 @@ mod tests {
         let mut left = CalleeSummaries::default();
         left.insert_key((2, 1), sample_summary(true, true));
         left.insert_key((5, 1), sample_summary(true, true));
-        // Tail merge downgrades fixed_inputs while keeping the summary intact.
+        // Inline merge downgrades fixed_inputs while keeping the summary intact.
         left.insert_key((5, 1), sample_summary(true, false));
         assert!(
             left.get_key((5, 1))
@@ -675,15 +720,51 @@ mod tests {
         left.insert_key((3, 0), sample_summary(true, true));
         left.block_key((3, 0));
         assert!(left.get_key((3, 0)).is_none());
-        // Tail disagreement clears the slot.
+        // Disagreement clears the slot.
         left.insert_key((5, 1), sample_summary(false, false));
         assert!(left.get_key((5, 1)).is_none());
+        assert!(left.slots.is_empty());
 
-        // Merging into an empty table moves rows directly.
+        // Merging into an empty table moves rows and slots directly.
         let mut empty = CalleeSummaries::default();
         empty.merge(left);
         assert!(empty.get_key((2, 1)).is_some());
         assert!(empty.get_key((3, 0)).is_none());
         assert!(empty.get_key((5, 1)).is_none());
+
+        // Spill past the 16-entry inline threshold in reverse order and trigger growth.
+        for arena_index in (10u32..=90u32).rev() {
+            empty.insert_key((arena_index, 1), sample_summary(true, true));
+        }
+        assert!(!empty.slots.is_empty());
+        // Spilled merge downgrades fixed_inputs; spilled block clears; distinct generation stays independent.
+        empty.insert_key((42, 1), sample_summary(true, false));
+        empty.block_key((43, 1));
+        empty.insert_key((42, 2), sample_summary(true, true));
+
+        let cloned = empty.without_mutable_stubs();
+        assert!(
+            cloned
+                .get_key((42, 1))
+                .is_some_and(|s| !s.fixed_inputs_and_full_write_ceiling)
+        );
+        assert!(cloned.get_key((43, 1)).is_none());
+        assert!(
+            cloned
+                .get_key((42, 2))
+                .is_some_and(|s| s.fixed_inputs_and_full_write_ceiling)
+        );
+
+        let mut right = CalleeSummaries::default();
+        right.insert_key((42, 2), sample_summary(true, false));
+        right.insert_key((120, 1), sample_summary(true, true));
+        empty.merge(right);
+        assert!(
+            empty
+                .get_key((42, 2))
+                .is_some_and(|s| !s.fixed_inputs_and_full_write_ceiling)
+        );
+        assert!(empty.get_key((120, 1)).is_some());
+        assert!(empty.get_key((999, 1)).is_none());
     }
 }
