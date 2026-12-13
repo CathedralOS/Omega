@@ -696,3 +696,324 @@ public machine propagate_exposed_regions_csr(
         }
     }
 }
+
+public data BlockWriteRow [copy] {
+    block_slot: u64;
+    root_place: u64;
+    log_index: u64;
+}
+
+public data BlockWriteMeta [copy] {
+    root_count: u64;
+    write_count: u64;
+}
+
+machine block_write_lt(
+    left: BlockWriteRow,
+    right: BlockWriteRow
+) -> bool {
+    left.block_slot < right.block_slot || (left.block_slot == right.block_slot && left.root_place < right.root_place) || (left.block_slot == right.block_slot
+        && left.root_place == right.root_place && left.log_index < right.log_index)
+}
+
+machine insert_sorted_block_write(
+    pos: u64,
+    value: BlockWriteRow,
+    rows: @mutable [BlockWriteRow]
+)
+    requires pos < rows.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            rows[0u64] = value;
+        },
+        false -> {
+            let prev: BlockWriteRow = rows[pos - 1u64];
+            match block_write_lt(value, prev) {
+                true -> {
+                    rows[pos] = prev;
+                    insert_sorted_block_write(pos - 1u64, value, rows)
+                },
+                false -> {
+                    rows[pos] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_block_writes_loop(
+    row_index: u64,
+    row_count: u64,
+    rows: @mutable [BlockWriteRow]
+)
+    requires row_index <= row_count && row_count <= rows.length
+    terminates by row_count - row_index
+{
+    match row_index >= row_count {
+        true -> {},
+        false -> {
+            let value: BlockWriteRow = rows[row_index];
+            insert_sorted_block_write(row_index, value, rows);
+            sort_block_writes_loop(row_index + 1u64, row_count, rows)
+        }
+    }
+}
+
+machine emit_block_root_writes(
+    entry_cursor: u64,
+    row_count: u64,
+    block_slot: u64,
+    root_place: u64,
+    write_count: u64,
+    sorted_rows: @[BlockWriteRow],
+    writes: @mutable [u64]
+) -> SliceRange
+    requires entry_cursor <= row_count && row_count <= sorted_rows.length
+    requires write_count <= writes.length
+    ensures result.start >= entry_cursor && result.start <= row_count
+    ensures result.end <= writes.length
+    terminates by row_count - entry_cursor
+{
+    match entry_cursor >= row_count {
+        true -> SliceRange { start: entry_cursor, end: write_count },
+        false -> {
+            let cur: BlockWriteRow = sorted_rows[entry_cursor];
+            match cur.block_slot == block_slot && cur.root_place == root_place {
+                false -> SliceRange { start: entry_cursor, end: write_count },
+                true -> {
+                    let is_dup: bool = match write_count == 0u64 {
+                        true -> false,
+                        false ->
+                            entry_cursor > 0u64 && sorted_rows[entry_cursor - 1u64].block_slot == block_slot && sorted_rows[entry_cursor - 1u64].root_place == root_place
+                                && sorted_rows[entry_cursor - 1u64].log_index == cur.log_index
+                    };
+                    let next_wc: u64 = match !is_dup && write_count < writes.length {
+                        true -> {
+                            writes[write_count] = cur.log_index;
+                            write_count + 1u64
+                        },
+                        false -> write_count
+                    };
+                    emit_block_root_writes(entry_cursor + 1u64, row_count, block_slot, root_place, next_wc, sorted_rows, writes)
+                }
+            }
+        }
+    }
+}
+
+data BlockCompressStep [copy] {
+    entry_cursor: u64;
+    root_count: u64;
+    write_count: u64;
+}
+
+machine compress_one_block_roots(
+    entry_cursor: u64,
+    row_count: u64,
+    block_slot: u64,
+    root_count: u64,
+    write_count: u64,
+    sorted_rows: @[BlockWriteRow],
+    roots: @mutable [u64],
+    root_write_offsets: @mutable [u64],
+    writes: @mutable [u64],
+    remaining_roots: u64
+) -> BlockCompressStep
+    requires entry_cursor <= row_count && row_count <= sorted_rows.length
+    requires root_count <= roots.length
+    requires root_count < root_write_offsets.length
+    requires write_count <= writes.length
+    ensures result.entry_cursor <= row_count
+    ensures result.root_count <= roots.length && result.root_count < root_write_offsets.length
+    ensures result.write_count <= writes.length
+    terminates by remaining_roots
+{
+    match entry_cursor >= row_count || remaining_roots == 0u64 {
+        true -> BlockCompressStep {
+                entry_cursor: entry_cursor,
+                root_count: root_count,
+                write_count: write_count
+            },
+        false -> {
+            let cur: BlockWriteRow = sorted_rows[entry_cursor];
+            match cur.block_slot != block_slot {
+                true -> BlockCompressStep {
+                        entry_cursor: entry_cursor,
+                        root_count: root_count,
+                        write_count: write_count
+                    },
+                false -> {
+                    let next_rc: u64 = match root_count < roots.length && root_count + 1u64 < root_write_offsets.length {
+                        true -> {
+                            roots[root_count] = cur.root_place;
+                            root_write_offsets[root_count] = write_count;
+                            root_count + 1u64
+                        },
+                        false -> root_count
+                    };
+                    let after_writes: SliceRange = emit_block_root_writes(entry_cursor, row_count, block_slot, cur.root_place, write_count, sorted_rows, writes);
+                    compress_one_block_roots(
+                        after_writes.start,
+                        row_count,
+                        block_slot,
+                        next_rc,
+                        after_writes.end,
+                        sorted_rows,
+                        roots,
+                        root_write_offsets,
+                        writes,
+                        remaining_roots - 1u64
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine compress_all_blocks_loop(
+    block_slot: u64,
+    block_count: u64,
+    entry_cursor: u64,
+    row_count: u64,
+    root_count: u64,
+    write_count: u64,
+    sorted_rows: @[BlockWriteRow],
+    block_root_offsets: @mutable [u64],
+    roots: @mutable [u64],
+    root_write_offsets: @mutable [u64],
+    writes: @mutable [u64]
+) -> BlockWriteMeta
+    requires block_slot <= block_count && block_count < block_root_offsets.length
+    requires entry_cursor <= row_count && row_count <= sorted_rows.length
+    requires root_count <= roots.length
+    requires root_count < root_write_offsets.length
+    requires write_count <= writes.length
+    ensures result.root_count <= roots.length && result.root_count < root_write_offsets.length
+    ensures result.write_count <= writes.length
+    terminates by block_count - block_slot
+{
+    match block_slot >= block_count {
+        true -> {
+            block_root_offsets[block_count] = root_count;
+            root_write_offsets[root_count] = write_count;
+            BlockWriteMeta { root_count: root_count, write_count: write_count }
+        },
+        false -> {
+            block_root_offsets[block_slot] = root_count;
+            let step: BlockCompressStep = compress_one_block_roots(
+                entry_cursor,
+                row_count,
+                block_slot,
+                root_count,
+                write_count,
+                sorted_rows,
+                roots,
+                root_write_offsets,
+                writes,
+                row_count
+            );
+            compress_all_blocks_loop(
+                block_slot + 1u64,
+                block_count,
+                step.entry_cursor,
+                row_count,
+                step.root_count,
+                step.write_count,
+                sorted_rows,
+                block_root_offsets,
+                roots,
+                root_write_offsets,
+                writes
+            )
+        }
+    }
+}
+
+// Mirrors `log/log.rs::BlockWriteIndex::build`: builds a flat two-level CSR mapping
+// `(block_slot, root_place) -> writes[start..end]` in ascending `log_index` order.
+public machine build_block_write_csr(
+    block_count: u64,
+    rows: @mutable [BlockWriteRow],
+    row_count: u64,
+    block_root_offsets: @mutable [u64],
+    roots: @mutable [u64],
+    root_write_offsets: @mutable [u64],
+    writes: @mutable [u64]
+) -> BlockWriteMeta
+    requires row_count <= rows.length
+    requires block_count < block_root_offsets.length
+    requires root_write_offsets.length >= 1u64
+    ensures result.root_count <= roots.length && result.root_count < root_write_offsets.length
+    ensures result.write_count <= writes.length
+{
+    match row_count > 1u64 {
+        true -> sort_block_writes_loop(1u64, row_count, rows),
+        false -> {}
+    };
+    compress_all_blocks_loop(0u64, block_count, 0u64, row_count, 0u64, 0u64, rows, block_root_offsets, roots, root_write_offsets, writes)
+}
+
+machine bsearch_root_place(
+    roots: @[u64],
+    target_root: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index && high_index <= roots.length
+    ensures result >= low_index && result <= high_index
+    terminates by remaining_steps
+{
+    transition low_index < high_index && remaining_steps > 0u64 {
+        false -> low_index,
+        true -> {
+            let span: u64 = high_index - low_index;
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half;
+                    match roots[mid_index] < target_root {
+                        true -> bsearch_root_place(roots, target_root, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                        false -> bsearch_root_place(roots, target_root, low_index, mid_index, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `log/log.rs::BlockWriteIndex::writes_for`.
+public machine lookup_block_write_range(
+    block_slot: u64,
+    block_count: u64,
+    target_root: u64,
+    block_root_offsets: @[u64],
+    roots: @[u64],
+    root_write_offsets: @[u64]
+) -> SliceRange
+    requires block_count < block_root_offsets.length
+{
+    match block_slot >= block_count {
+        true -> SliceRange { start: 0u64, end: 0u64 },
+        false -> {
+            let root_start: u64 = block_root_offsets[block_slot];
+            let root_end: u64 = block_root_offsets[block_slot + 1u64];
+            match root_start <= root_end && root_end <= roots.length {
+                false -> SliceRange { start: 0u64, end: 0u64 },
+                true -> {
+                    let pos: u64 = bsearch_root_place(roots, target_root, root_start, root_end, root_end - root_start);
+                    match pos < root_end && pos < roots.length && pos + 1u64 < root_write_offsets.length && roots[pos] == target_root {
+                        true -> SliceRange {
+                                start: root_write_offsets[pos],
+                                end: root_write_offsets[pos + 1u64]
+                            },
+                        false -> SliceRange { start: 0u64, end: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}

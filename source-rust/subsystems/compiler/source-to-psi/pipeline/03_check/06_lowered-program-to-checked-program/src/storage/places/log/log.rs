@@ -42,7 +42,9 @@ is a `ForeignIdentity` refusal, which `judge` returns as `Err`:
 */
 
 use arena::IdTable;
-use semantic_vocabulary::{BlockId, MachineId, OperationId, ScalarType, StructuralCaseId, ValueId};
+use semantic_vocabulary::{
+    BlockId, MachineId, OperationId, PlaceId, ScalarType, StructuralCaseId, ValueId,
+};
 use terminal_check_tables::bindings::{PlaceOrigin, Segment};
 use terminal_check_tables::{Checked, Construct, MachineTables};
 use terminal_psi::{
@@ -1748,17 +1750,93 @@ impl<'a> Storage<'a> {
             _ => false,
         }
     }
+}
 
+/// Flat two-level CSR mapping `(block_slot, root_place) -> &[log_index]` in
+/// ascending authored log order. Replaces `Vec<Vec<(PlaceId, Vec<usize>)>>`
+/// so building avoids per-block/per-root heap `Vec` allocations and O(R^2)
+/// `Vec::insert` shifts, and `reaching_writes_rev` probes contiguous slices.
+#[derive(Default)]
+pub(super) struct BlockWriteIndex {
+    block_root_offsets: Vec<u32>,
+    roots: Vec<PlaceId>,
+    root_write_offsets: Vec<u32>,
+    writes: Vec<usize>,
+}
+
+impl BlockWriteIndex {
+    fn build(block_count: usize, mut raw_entries: Vec<(usize, PlaceId, usize)>) -> Self {
+        if raw_entries.is_empty() {
+            return Self::default();
+        }
+        if raw_entries.len() > 1 && !raw_entries.is_sorted() {
+            raw_entries.sort_unstable();
+        }
+        raw_entries.dedup();
+        let mut block_root_offsets = Vec::with_capacity(block_count + 1);
+        let mut roots = Vec::new();
+        let mut root_write_offsets = Vec::new();
+        let mut writes = Vec::with_capacity(raw_entries.len());
+        let mut current_block = 0usize;
+        let mut entry_cursor = 0usize;
+        while current_block < block_count {
+            block_root_offsets.push(roots.len() as u32);
+            while entry_cursor < raw_entries.len() && raw_entries[entry_cursor].0 == current_block {
+                let root = raw_entries[entry_cursor].1;
+                roots.push(root);
+                root_write_offsets.push(writes.len() as u32);
+                while entry_cursor < raw_entries.len()
+                    && raw_entries[entry_cursor].0 == current_block
+                    && raw_entries[entry_cursor].1 == root
+                {
+                    writes.push(raw_entries[entry_cursor].2);
+                    entry_cursor += 1;
+                }
+            }
+            current_block += 1;
+        }
+        block_root_offsets.push(roots.len() as u32);
+        root_write_offsets.push(writes.len() as u32);
+        Self {
+            block_root_offsets,
+            roots,
+            root_write_offsets,
+            writes,
+        }
+    }
+
+    fn writes_for(&self, block_slot: usize, root: PlaceId) -> &[usize] {
+        if block_slot + 1 >= self.block_root_offsets.len() {
+            return &[];
+        }
+        let root_start = self.block_root_offsets[block_slot] as usize;
+        let root_end = self.block_root_offsets[block_slot + 1] as usize;
+        let block_roots = &self.roots[root_start..root_end];
+        let local_pos = if block_roots.len() <= 8 {
+            block_roots.iter().position(|&id| id == root)
+        } else {
+            block_roots.binary_search(&root).ok()
+        };
+        let Some(local_pos) = local_pos else {
+            return &[];
+        };
+        let global_root = root_start + local_pos;
+        let write_start = self.root_write_offsets[global_root] as usize;
+        let write_end = self.root_write_offsets[global_root + 1] as usize;
+        &self.writes[write_start..write_end]
+    }
+}
+
+impl Storage<'_> {
     /// The authenticated store log is immutable once captured addresses and
     /// byte-payload effects have been installed. Preserve the log's order,
     /// including multiple writes at the same point.
     pub(super) fn index_reaching_writes(&mut self) {
         let block_count = self.graph.block_count();
         let plan = self.forming();
-        plan.writes_by_block.clear();
-        plan.writes_by_block.resize_with(block_count, Vec::new);
         plan.block_log_ranges.clear();
         plan.block_log_ranges.resize(block_count, 0..0);
+        let mut raw_entries: Vec<(usize, PlaceId, usize)> = Vec::with_capacity(plan.log.len());
         for (log_index, row) in plan.log.iter().enumerate() {
             let slot = index(row.block.get());
             if let Some(range) = plan.block_log_ranges.get_mut(slot) {
@@ -1767,32 +1845,18 @@ impl<'a> Storage<'a> {
                 } else {
                     range.end = log_index + 1;
                 }
-            }
-            let Some(block_roots) = plan.writes_by_block.get_mut(slot) else {
+            } else {
                 continue;
-            };
+            }
             let mut previous = None;
             for address in 0..row.backing.address_count() {
                 let root = row.backing.address(address).root;
                 if previous.replace(root) != Some(root) {
-                    if let Some((last_id, indices)) = block_roots.last_mut()
-                        && *last_id == root
-                    {
-                        indices.push(log_index);
-                    } else if block_roots
-                        .last()
-                        .is_none_or(|(last_id, _)| *last_id < root)
-                    {
-                        block_roots.push((root, vec![log_index]));
-                    } else {
-                        match block_roots.binary_search_by_key(&root, |(id, _)| *id) {
-                            Ok(pos) => block_roots[pos].1.push(log_index),
-                            Err(pos) => block_roots.insert(pos, (root, vec![log_index])),
-                        }
-                    }
+                    raw_entries.push((slot, root, log_index));
                 }
             }
         }
+        plan.writes_by_block = BlockWriteIndex::build(block_count, raw_entries);
     }
 
     /// Writes in `block` at or before `up_to` that share a physical root with
@@ -1807,23 +1871,7 @@ impl<'a> Storage<'a> {
         let slot = index(block.get());
         let root = watched.address(0).root;
         let (selected, all) = if watched.address(watched.address_count() - 1).root == root {
-            let rows = self
-                .writes_by_block
-                .get(slot)
-                .and_then(|block_roots| {
-                    if block_roots.len() <= 8 {
-                        block_roots
-                            .iter()
-                            .find(|(id, _)| *id == root)
-                            .map(|(_, indices)| indices.as_slice())
-                    } else {
-                        block_roots
-                            .binary_search_by_key(&root, |(id, _)| *id)
-                            .ok()
-                            .map(|pos| block_roots[pos].1.as_slice())
-                    }
-                })
-                .unwrap_or(&[]);
+            let rows = self.writes_by_block.writes_for(slot, root);
             let end = if up_to == usize::MAX {
                 rows.len()
             } else {
@@ -2084,5 +2132,42 @@ impl<'a> Storage<'a> {
             }
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod block_write_csr_tests {
+    use super::BlockWriteIndex;
+    use semantic_vocabulary::PlaceId;
+
+    fn place(raw: u64) -> PlaceId {
+        PlaceId::new(raw).expect("non-zero place id")
+    }
+
+    #[test]
+    fn block_write_index_csr_groups_blocks_and_roots_in_ascending_log_order() {
+        let empty = BlockWriteIndex::build(3, Vec::new());
+        assert!(empty.writes_for(0, place(1)).is_empty());
+
+        // Block 0 has 10 distinct roots (exercises binary search > 8 path),
+        // Block 1 is empty, Block 2 has out-of-order roots & duplicate entry.
+        let mut raw = Vec::new();
+        for root_raw in (1u64..=10).rev() {
+            raw.push((0, place(root_raw), (root_raw as usize) * 2));
+        }
+        raw.push((0, place(5), 100));
+        raw.push((2, place(4), 12));
+        raw.push((2, place(2), 10));
+        raw.push((2, place(4), 12)); // duplicate
+        raw.push((2, place(4), 15));
+
+        let index = BlockWriteIndex::build(3, raw);
+        assert_eq!(index.writes_for(0, place(5)), &[10, 100]);
+        assert_eq!(index.writes_for(0, place(1)), &[2]);
+        assert!(index.writes_for(0, place(99)).is_empty());
+        assert!(index.writes_for(1, place(1)).is_empty());
+        assert_eq!(index.writes_for(2, place(2)), &[10]);
+        assert_eq!(index.writes_for(2, place(4)), &[12, 15]);
+        assert!(index.writes_for(9, place(1)).is_empty());
     }
 }

@@ -391,3 +391,46 @@ public machine test_propagate_exposed_regions_csr()
     fail_if(emissions[0u64].target_slot == emissions[1u64].target_slot);
     fail_if(emissions[2u64].region_id != 20u64 || emissions[2u64].target_slot != 0u64);
 }
+
+public machine test_block_write_two_level_csr()
+    satisfies Stage06StorageTests::run
+    crashes? Trap
+{
+    // 3 blocks: block 0 has roots 5 ([10, 100]) and 1 ([2]); block 1 is empty;
+    // block 2 has roots 2 ([10]) and 4 ([12, 15]) with duplicate (2, 4, 12).
+    mutable rows: [|lt|::BlockWriteRow; 7] = [
+        |lt|::BlockWriteRow { block_slot: 0u64, root_place: 5u64, log_index: 100u64 },
+        |lt|::BlockWriteRow { block_slot: 2u64, root_place: 4u64, log_index: 12u64 },
+        |lt|::BlockWriteRow { block_slot: 0u64, root_place: 1u64, log_index: 2u64 },
+        |lt|::BlockWriteRow { block_slot: 2u64, root_place: 2u64, log_index: 10u64 },
+        |lt|::BlockWriteRow { block_slot: 2u64, root_place: 4u64, log_index: 12u64 },
+        |lt|::BlockWriteRow { block_slot: 0u64, root_place: 5u64, log_index: 10u64 },
+        |lt|::BlockWriteRow { block_slot: 2u64, root_place: 4u64, log_index: 15u64 }
+    ];
+    mutable block_root_offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable roots: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable root_write_offsets: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable writes: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let meta: |lt|::BlockWriteMeta = |lt|::build_block_write_csr(
+        3u64,
+        @mutable rows[..],
+        7u64,
+        @mutable block_root_offsets[..],
+        @mutable roots[..],
+        @mutable root_write_offsets[..],
+        @mutable writes[..]
+    );
+    fail_if(meta.root_count != 4u64 || meta.write_count != 6u64);
+
+    let r0_5: |lt|::SliceRange = |lt|::lookup_block_write_range(0u64, 3u64, 5u64, @block_root_offsets[..], @roots[..], @root_write_offsets[..]);
+    fail_if(r0_5.start != 1u64 || r0_5.end != 3u64);
+    fail_if(writes[1u64] != 10u64 || writes[2u64] != 100u64);
+
+    let r1_1: |lt|::SliceRange = |lt|::lookup_block_write_range(1u64, 3u64, 1u64, @block_root_offsets[..], @roots[..], @root_write_offsets[..]);
+    fail_if(r1_1.start != r1_1.end);
+
+    let r2_4: |lt|::SliceRange = |lt|::lookup_block_write_range(2u64, 3u64, 4u64, @block_root_offsets[..], @roots[..], @root_write_offsets[..]);
+    fail_if(r2_4.start != 4u64 || r2_4.end != 6u64);
+    fail_if(writes[4u64] != 12u64 || writes[5u64] != 15u64);
+}
