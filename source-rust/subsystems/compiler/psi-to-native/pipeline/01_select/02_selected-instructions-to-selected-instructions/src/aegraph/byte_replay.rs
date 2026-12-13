@@ -747,16 +747,24 @@ fn compare_production_traces() {
     let mut transfers = 0usize;
     let mut packed = 0usize;
     let mut rejected = 0usize;
-    for path in std::env::split_paths(&traces) {
+    let report_evidence = std::env::var_os("OMEGA_DAG_EVIDENCE").as_deref() == Some("1".as_ref());
+    for (file_index, path) in std::env::split_paths(&traces).enumerate() {
         let mut count = 0;
         let mut coverage = super::byte_site_replay::Coverage::default();
         let mut failures = 0;
         let input = BufReader::new(std::fs::File::open(&path).unwrap());
-        for line in input.lines() {
+        for (offset, line) in input.lines().enumerate() {
             let line = line.unwrap();
             let Some((arch, region, verdict)) = coverage.audit(&line) else {
                 continue;
             };
+            if report_evidence {
+                let line_number = offset + 1;
+                match &verdict {
+                    Ok(evidence) => eprintln!("DAGEVIDENCE1 {file_index} {line_number} {evidence}"),
+                    Err(_) => eprintln!("DAGEVIDENCE1 {file_index} {line_number} rejected - - -"),
+                }
+            }
             if let Err(reason) = verdict {
                 eprintln!("DAG rejected {} {reason}", path.display());
                 failures += 1;

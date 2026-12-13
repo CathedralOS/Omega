@@ -38,6 +38,31 @@ Repeat the replay with `OMEGA_DAG_REQUIRE_IDENTITY=1` to require complete scalar
 
 The trust boundary is the incoming selected function. The inventory records types and provenance for diagnosis. Equality of scalar bit patterns alone cannot validate upstream checked Psi lowering, prove exact arithmetic premises, establish that all legal tiles were offered, independently price their encodings, or validate the register allocator's final homes and spills. Each needs separate evidence.
 
+### Find a replay verdict in the original trace
+
+Set `OMEGA_DAG_EVIDENCE=1` when running the replay above with `--nocapture`.
+For each audited region the reader writes one stderr record such as
+
+```text
+DAGEVIDENCE1 0 210 scalar 1 0 0
+```
+
+The first two numbers are the zero-based index in `OMEGA_DAG_TRACES` and the
+one-based line number in that file, counting every line. Keep the ordered path
+list and trace hashes with the results. Join by position even if several regions
+have identical graphs. The example checks a scalar region with one original
+exact-operation pair, none retained and no commutations.
+
+The last three fields count input pairs, retained pairs and commutations among
+retained pairs for `scalar` and `packed` checks. A dash means unavailable.
+The `transfer` label identifies only the separate transfer verifier. The
+aggregate scalar count includes these checks. Scalar and packed checks
+that verify a transfer directly retain their original labels. A `conditional` result needs entry evidence and stays in the
+unsupported total alongside `unsupported`. A `rejected` result still fails
+replay. The records precede the final inventory and price checks. Retain
+the exit status and aggregate reports even if every observed row passes.
+An inventory assertion can stop replay before a record is written.
+
 ### Checking forwarded scalar arguments
 
 Set `OMEGA_DAG_CALLS=1` with `OMEGA_DAG_COVERAGE=1` on capture and replay to audit ordered scalar arguments across structural rewrites. This requires a build with `dag-bytes`. Capture also emits the control-flow inventory. Replay requires a table for each input stage and refuses a missing or late table. Omit the option for earlier captures.
