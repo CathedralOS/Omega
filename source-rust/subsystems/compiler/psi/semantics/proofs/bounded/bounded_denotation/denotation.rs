@@ -210,6 +210,9 @@ pub(super) struct DenotationTables {
     pub(super) numeral_equations: FlatIndexMap<(BinaryOp, BigInt, BigInt, BigInt), u32>,
     pub(super) numeral_quotients:
         FlatIndexMap<(IntegerType, IntegerValue, IntegerValue, IntegerValue), u32>,
+    pub(super) positive_orders: FlatIndexMap<(u128, u128), (TermHandle, TermHandle, TermHandle)>,
+    pub(super) pow2_literal_eqs:
+        FlatIndexMap<u64, (TermHandle, TermHandle, TermHandle, TermHandle)>,
     pub(super) math_terms: FlatIndexMap<MathTermKey, u32>,
     pub(super) closed_math_values: Vec<Option<BigInt>>,
     pub(super) scalar_integer_terms: FlatIndexMap<ScalarTerm, u32>,

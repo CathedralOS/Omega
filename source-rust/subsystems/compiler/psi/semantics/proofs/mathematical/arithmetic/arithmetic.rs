@@ -129,6 +129,12 @@ pub struct IntegerOrderLaws {
     pub int_odd_eq_add: u32,
     pub int_even_before_odd: u32,
     pub int_odd_before_next_even: u32,
+    pub int_zero_lt_one: u32,
+    pub int_pos_double: u32,
+    pub int_pos_odd: u32,
+    pub int_double_before_double: u32,
+    pub int_double_before_odd: u32,
+    pub int_odd_before_odd: u32,
     pub int_negate_order: u32,
     pub int_divisor_case_split: u32,
 }
@@ -160,6 +166,7 @@ pub struct IntegerMulLaws {
     pub int_mul_interval_upper: u32,
     pub int_mul_step_double: u32,
     pub int_mul_step_odd: u32,
+    pub int_double_mul_step: u32,
 }
 
 /// Declaration indices of checked `pow2` definitions and theorems.
@@ -176,6 +183,8 @@ pub struct IntegerPow2Laws {
     pub int_pow2_add: u32,
     pub int_pow2_double: u32,
     pub int_pow2_odd: u32,
+    pub int_pow2_double_step: u32,
+    pub int_pow2_odd_step: u32,
     pub int_pow2_mono: u32,
 }
 

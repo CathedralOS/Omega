@@ -2566,6 +2566,60 @@ pub(super) fn emit_mul_laws(
         },
     )?;
 
+    // int_double_mul_step : Π(a b r : Int). Id Int (int_mul a b) r -> Id Int (int_mul (int_double a) b) (int_double r)
+    let int_double_mul_step = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("a", i, |b| {
+                b.pi("y", i, |b| {
+                    b.pi("r", i, |b| {
+                        let a = b.var("a");
+                        let y = b.var("y");
+                        let r = b.var("r");
+                        let ay = b.app2(c.int_mul, a, y);
+                        let h = b.id(i, ay, r);
+                        let da = b.app1(c.int_double, a);
+                        let day = b.app2(c.int_mul, da, y);
+                        let dr = b.app1(c.int_double, r);
+                        let concl = b.id(i, day, dr);
+                        b.arrow(h, concl)
+                    })
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("a", i, |b| {
+                b.lam("y", i, |b| {
+                    b.lam("r", i, |b| {
+                        let a = b.var("a");
+                        let y = b.var("y");
+                        let r = b.var("r");
+                        let ay = b.app2(c.int_mul, a, y);
+                        let h_ty = b.id(i, ay, r);
+                        b.lam("h", h_ty, |b| {
+                            let a = b.var("a");
+                            let y = b.var("y");
+                            let r = b.var("r");
+                            let h = b.var("h");
+                            let da = b.app1(c.int_double, a);
+                            let ay = b.app2(c.int_mul, a, y);
+                            let day = b.app2(c.int_mul, da, y);
+                            let dbl_fn = b.c0(c.int_double);
+                            let d_ay = b.app1(c.int_double, ay);
+                            let dr = b.app1(c.int_double, r);
+                            let e1 = b.app2(int_double_mul, a, y);
+                            let e2 = b.cong(i, i, dbl_fn, ay, r, h);
+                            b.trans(i, day, d_ay, dr, e1, e2)
+                        })
+                    })
+                })
+            })
+        },
+    )?;
+
     Some(IntegerMulLaws {
         int_mul_zero_right,
         int_mul_succ_right,
@@ -2591,5 +2645,6 @@ pub(super) fn emit_mul_laws(
         int_mul_interval_upper,
         int_mul_step_double,
         int_mul_step_odd,
+        int_double_mul_step,
     })
 }

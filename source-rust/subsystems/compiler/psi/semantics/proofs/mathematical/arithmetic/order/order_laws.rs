@@ -1947,6 +1947,221 @@ pub(super) fn emit_order_core_laws(
         },
     )?;
 
+    // Compact single-step binary numeral order lemmas checked once in the
+    // frozen prefix so binary literal order proofs need one application per bit
+    // instead of chained transitivity steps.
+    // int_zero_lt_one : int_lt int_zero (int_odd int_zero)
+    let int_zero_lt_one = push_def(
+        arena,
+        declarations,
+        |b| {
+            let zero = b.c0(c.int_zero);
+            let one_app = b.app1(c.int_odd, zero);
+            b.app2(c.int_lt, zero, one_app)
+        },
+        |b| {
+            let zero = b.c0(c.int_zero);
+            let dbl_zero = b.app1(c.int_double, zero);
+            let one_app = b.app1(c.int_odd, zero);
+            let ev0 = b.app1(int_even_before_odd, zero);
+            let dz = b.c0(int_double_zero);
+            b.apps(b.c0(int_lt_subst_left), &[dbl_zero, zero, one_app, dz, ev0])
+        },
+    )?;
+
+    // int_pos_double : Π(x : Int). int_lt 0 x -> int_lt 0 (int_double x)
+    let int_pos_double = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("x", i, |b| {
+                let x = b.var("x");
+                let zero = b.c0(c.int_zero);
+                let h = b.app2(c.int_lt, zero, x);
+                let dx = b.app1(c.int_double, x);
+                let concl = b.app2(c.int_lt, zero, dx);
+                b.arrow(h, concl)
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("x", i, |b| {
+                let x = b.var("x");
+                let zero = b.c0(c.int_zero);
+                let h_ty = b.app2(c.int_lt, zero, x);
+                b.lam("h", h_ty, |b| {
+                    let x = b.var("x");
+                    let h = b.var("h");
+                    let zero = b.c0(c.int_zero);
+                    let one_app = b.app1(c.int_odd, zero);
+                    let dx = b.app1(c.int_double, x);
+                    let p1 = b.c0(int_zero_lt_one);
+                    let p2 = b.apps(b.c0(int_odd_before_next_even), &[zero, x, h]);
+                    b.apps(b.c0(int_lt_trans), &[zero, one_app, dx, p1, p2])
+                })
+            })
+        },
+    )?;
+
+    // int_pos_odd : Π(x : Int). int_lt 0 x -> int_lt 0 (int_odd x)
+    let int_pos_odd = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("x", i, |b| {
+                let x = b.var("x");
+                let zero = b.c0(c.int_zero);
+                let h = b.app2(c.int_lt, zero, x);
+                let ox = b.app1(c.int_odd, x);
+                let concl = b.app2(c.int_lt, zero, ox);
+                b.arrow(h, concl)
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("x", i, |b| {
+                let x = b.var("x");
+                let zero = b.c0(c.int_zero);
+                let h_ty = b.app2(c.int_lt, zero, x);
+                b.lam("h", h_ty, |b| {
+                    let x = b.var("x");
+                    let h = b.var("h");
+                    let zero = b.c0(c.int_zero);
+                    let dx = b.app1(c.int_double, x);
+                    let ox = b.app1(c.int_odd, x);
+                    let p1 = b.app2(int_pos_double, x, h);
+                    let p2 = b.app1(int_even_before_odd, x);
+                    b.apps(b.c0(int_lt_trans), &[zero, dx, ox, p1, p2])
+                })
+            })
+        },
+    )?;
+
+    // int_double_before_double : Π(x y : Int). int_lt x y -> int_lt (int_double x) (int_double y)
+    let int_double_before_double = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("x", i, |b| {
+                b.pi("y", i, |b| {
+                    let x = b.var("x");
+                    let y = b.var("y");
+                    let h = b.app2(c.int_lt, x, y);
+                    let dx = b.app1(c.int_double, x);
+                    let dy = b.app1(c.int_double, y);
+                    let concl = b.app2(c.int_lt, dx, dy);
+                    b.arrow(h, concl)
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("x", i, |b| {
+                b.lam("y", i, |b| {
+                    let x = b.var("x");
+                    let y = b.var("y");
+                    let h_ty = b.app2(c.int_lt, x, y);
+                    b.lam("h", h_ty, |b| {
+                        let x = b.var("x");
+                        let y = b.var("y");
+                        let h = b.var("h");
+                        let dx = b.app1(c.int_double, x);
+                        let ox = b.app1(c.int_odd, x);
+                        let dy = b.app1(c.int_double, y);
+                        let p1 = b.app1(int_even_before_odd, x);
+                        let p2 = b.apps(b.c0(int_odd_before_next_even), &[x, y, h]);
+                        b.apps(b.c0(int_lt_trans), &[dx, ox, dy, p1, p2])
+                    })
+                })
+            })
+        },
+    )?;
+
+    // int_double_before_odd : Π(x y : Int). int_lt x y -> int_lt (int_double x) (int_odd y)
+    let int_double_before_odd = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("x", i, |b| {
+                b.pi("y", i, |b| {
+                    let x = b.var("x");
+                    let y = b.var("y");
+                    let h = b.app2(c.int_lt, x, y);
+                    let dx = b.app1(c.int_double, x);
+                    let oy = b.app1(c.int_odd, y);
+                    let concl = b.app2(c.int_lt, dx, oy);
+                    b.arrow(h, concl)
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("x", i, |b| {
+                b.lam("y", i, |b| {
+                    let x = b.var("x");
+                    let y = b.var("y");
+                    let h_ty = b.app2(c.int_lt, x, y);
+                    b.lam("h", h_ty, |b| {
+                        let x = b.var("x");
+                        let y = b.var("y");
+                        let h = b.var("h");
+                        let dx = b.app1(c.int_double, x);
+                        let dy = b.app1(c.int_double, y);
+                        let oy = b.app1(c.int_odd, y);
+                        let p1 = b.apps(b.c0(int_double_before_double), &[x, y, h]);
+                        let p2 = b.app1(int_even_before_odd, y);
+                        b.apps(b.c0(int_lt_trans), &[dx, dy, oy, p1, p2])
+                    })
+                })
+            })
+        },
+    )?;
+
+    // int_odd_before_odd : Π(x y : Int). int_lt x y -> int_lt (int_odd x) (int_odd y)
+    let int_odd_before_odd = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("x", i, |b| {
+                b.pi("y", i, |b| {
+                    let x = b.var("x");
+                    let y = b.var("y");
+                    let h = b.app2(c.int_lt, x, y);
+                    let ox = b.app1(c.int_odd, x);
+                    let oy = b.app1(c.int_odd, y);
+                    let concl = b.app2(c.int_lt, ox, oy);
+                    b.arrow(h, concl)
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("x", i, |b| {
+                b.lam("y", i, |b| {
+                    let x = b.var("x");
+                    let y = b.var("y");
+                    let h_ty = b.app2(c.int_lt, x, y);
+                    b.lam("h", h_ty, |b| {
+                        let x = b.var("x");
+                        let y = b.var("y");
+                        let h = b.var("h");
+                        let ox = b.app1(c.int_odd, x);
+                        let dy = b.app1(c.int_double, y);
+                        let oy = b.app1(c.int_odd, y);
+                        let p1 = b.apps(b.c0(int_odd_before_next_even), &[x, y, h]);
+                        let p2 = b.app1(int_even_before_odd, y);
+                        b.apps(b.c0(int_lt_trans), &[ox, dy, oy, p1, p2])
+                    })
+                })
+            })
+        },
+    )?;
+
     Some(IntegerOrderLaws {
         int_succ_pred,
         int_pred_succ,
@@ -2001,6 +2216,12 @@ pub(super) fn emit_order_core_laws(
         int_odd_eq_add,
         int_even_before_odd,
         int_odd_before_next_even,
+        int_zero_lt_one,
+        int_pos_double,
+        int_pos_odd,
+        int_double_before_double,
+        int_double_before_odd,
+        int_odd_before_odd,
         int_negate_order,
         int_divisor_case_split,
     })

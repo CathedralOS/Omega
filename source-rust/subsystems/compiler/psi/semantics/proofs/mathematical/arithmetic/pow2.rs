@@ -725,6 +725,181 @@ pub(super) fn emit_pow2_laws(
         },
     )?;
 
+    // int_pow2_double_step : Π(a pa sq : Int). 0 <= a -> Id Int (int_pow2 a) pa -> Id Int (int_mul pa pa) sq -> Id Int (int_pow2 (int_double a)) sq
+    let int_pow2_double_step = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("a", i, |b| {
+                b.pi("pa", i, |b| {
+                    b.pi("sq", i, |b| {
+                        let a = b.var("a");
+                        let pa = b.var("pa");
+                        let sq = b.var("sq");
+                        let zero = b.c0(c.int_zero);
+                        let ha = b.app2(c.int_le, zero, a);
+                        let p2a = b.app1(int_pow2, a);
+                        let ih = b.id(i, p2a, pa);
+                        let papa = b.app2(c.int_mul, pa, pa);
+                        let emul = b.id(i, papa, sq);
+                        let da = b.app1(c.int_double, a);
+                        let p2da = b.app1(int_pow2, da);
+                        let concl = b.id(i, p2da, sq);
+                        let r1 = b.arrow(emul, concl);
+                        let r2 = b.arrow(ih, r1);
+                        b.arrow(ha, r2)
+                    })
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("a", i, |b| {
+                b.lam("pa", i, |b| {
+                    b.lam("sq", i, |b| {
+                        let a = b.var("a");
+                        let zero = b.c0(c.int_zero);
+                        let ha_ty = b.app2(c.int_le, zero, a);
+                        b.lam("ha", ha_ty, |b| {
+                            let a = b.var("a");
+                            let pa = b.var("pa");
+                            let p2a = b.app1(int_pow2, a);
+                            let ih_ty = b.id(i, p2a, pa);
+                            b.lam("ih", ih_ty, |b| {
+                                let pa = b.var("pa");
+                                let sq = b.var("sq");
+                                let papa = b.app2(c.int_mul, pa, pa);
+                                let emul_ty = b.id(i, papa, sq);
+                                b.lam("emul", emul_ty, |b| {
+                                    let a = b.var("a");
+                                    let pa = b.var("pa");
+                                    let sq = b.var("sq");
+                                    let ha = b.var("ha");
+                                    let ih = b.var("ih");
+                                    let emul = b.var("emul");
+                                    let da = b.app1(c.int_double, a);
+                                    let p2a = b.app1(int_pow2, a);
+                                    let lhs = b.app1(int_pow2, da);
+                                    let m1 = b.app2(c.int_mul, p2a, p2a);
+                                    let m2 = b.app2(c.int_mul, pa, p2a);
+                                    let m3 = b.app2(c.int_mul, pa, pa);
+                                    let e1 = b.app2(int_pow2_double, a, ha);
+                                    let mul_r = b.lam("_w", i, |b| {
+                                        let w = b.var("_w");
+                                        let p2a = b.app1(int_pow2, b.var("a"));
+                                        b.app2(c.int_mul, w, p2a)
+                                    });
+                                    let mul_l = b.lam("_w", i, |b| {
+                                        let pa = b.var("pa");
+                                        let w = b.var("_w");
+                                        b.app2(c.int_mul, pa, w)
+                                    });
+                                    let e2 = b.cong(i, i, mul_r, p2a, pa, ih);
+                                    let e3 = b.cong(i, i, mul_l, p2a, pa, ih);
+                                    b.trans_chain(
+                                        i,
+                                        lhs,
+                                        &[(m1, e1), (m2, e2), (m3, e3), (sq, emul)],
+                                    )
+                                })
+                            })
+                        })
+                    })
+                })
+            })
+        },
+    )?;
+
+    // int_pow2_odd_step : Π(a pa sq : Int). 0 <= a -> Id Int (int_pow2 a) pa -> Id Int (int_mul pa pa) sq -> Id Int (int_pow2 (int_odd a)) (int_double sq)
+    let int_pow2_odd_step = push_def(
+        arena,
+        declarations,
+        |b| {
+            let i = b.c0(c.int);
+            b.pi("a", i, |b| {
+                b.pi("pa", i, |b| {
+                    b.pi("sq", i, |b| {
+                        let a = b.var("a");
+                        let pa = b.var("pa");
+                        let sq = b.var("sq");
+                        let zero = b.c0(c.int_zero);
+                        let ha = b.app2(c.int_le, zero, a);
+                        let p2a = b.app1(int_pow2, a);
+                        let ih = b.id(i, p2a, pa);
+                        let papa = b.app2(c.int_mul, pa, pa);
+                        let emul = b.id(i, papa, sq);
+                        let oa = b.app1(c.int_odd, a);
+                        let p2oa = b.app1(int_pow2, oa);
+                        let dsq = b.app1(c.int_double, sq);
+                        let concl = b.id(i, p2oa, dsq);
+                        let r1 = b.arrow(emul, concl);
+                        let r2 = b.arrow(ih, r1);
+                        b.arrow(ha, r2)
+                    })
+                })
+            })
+        },
+        |b| {
+            let i = b.c0(c.int);
+            b.lam("a", i, |b| {
+                b.lam("pa", i, |b| {
+                    b.lam("sq", i, |b| {
+                        let a = b.var("a");
+                        let zero = b.c0(c.int_zero);
+                        let ha_ty = b.app2(c.int_le, zero, a);
+                        b.lam("ha", ha_ty, |b| {
+                            let a = b.var("a");
+                            let pa = b.var("pa");
+                            let p2a = b.app1(int_pow2, a);
+                            let ih_ty = b.id(i, p2a, pa);
+                            b.lam("ih", ih_ty, |b| {
+                                let pa = b.var("pa");
+                                let sq = b.var("sq");
+                                let papa = b.app2(c.int_mul, pa, pa);
+                                let emul_ty = b.id(i, papa, sq);
+                                b.lam("emul", emul_ty, |b| {
+                                    let a = b.var("a");
+                                    let pa = b.var("pa");
+                                    let sq = b.var("sq");
+                                    let ha = b.var("ha");
+                                    let ih = b.var("ih");
+                                    let emul = b.var("emul");
+                                    let oa = b.app1(c.int_odd, a);
+                                    let p2a = b.app1(int_pow2, a);
+                                    let lhs = b.app1(int_pow2, oa);
+                                    let m1 = b.app2(c.int_mul, p2a, p2a);
+                                    let m2 = b.app2(c.int_mul, pa, p2a);
+                                    let m3 = b.app2(c.int_mul, pa, pa);
+                                    let d_m1 = b.app1(c.int_double, m1);
+                                    let dsq = b.app1(c.int_double, sq);
+                                    let e1 = b.app2(int_pow2_odd, a, ha);
+                                    let mul_r = b.lam("_w", i, |b| {
+                                        let w = b.var("_w");
+                                        let p2a = b.app1(int_pow2, b.var("a"));
+                                        b.app2(c.int_mul, w, p2a)
+                                    });
+                                    let mul_l = b.lam("_w", i, |b| {
+                                        let pa = b.var("pa");
+                                        let w = b.var("_w");
+                                        b.app2(c.int_mul, pa, w)
+                                    });
+                                    let e2 = b.cong(i, i, mul_r, p2a, pa, ih);
+                                    let e3 = b.cong(i, i, mul_l, p2a, pa, ih);
+                                    let sq_eq =
+                                        b.trans_chain(i, m1, &[(m2, e2), (m3, e3), (sq, emul)]);
+                                    let dbl_fn = b.c0(c.int_double);
+                                    let e_dbl = b.cong(i, i, dbl_fn, m1, sq, sq_eq);
+                                    b.trans(i, lhs, d_m1, dsq, e1, e_dbl)
+                                })
+                            })
+                        })
+                    })
+                })
+            })
+        },
+    )?;
+
     Some(IntegerPow2Laws {
         nat_pow2,
         int_pow2,
@@ -737,6 +912,8 @@ pub(super) fn emit_pow2_laws(
         int_pow2_add,
         int_pow2_double,
         int_pow2_odd,
+        int_pow2_double_step,
+        int_pow2_odd_step,
         int_pow2_mono,
     })
 }
