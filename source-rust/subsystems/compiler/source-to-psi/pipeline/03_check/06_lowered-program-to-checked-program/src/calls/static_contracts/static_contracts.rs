@@ -671,47 +671,149 @@ fn machine_operations<'a>(
     Ok(operational(&generic.envelope))
 }
 
+const STATIC_CONTRACT_INLINE_THRESHOLD: usize = 16;
+
+fn static_key_hash<K: std::hash::Hash>(key: &K) -> usize {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(key) as usize
+}
+
+struct SmallKeySet<K> {
+    items: Vec<K>,
+    slots: Vec<Option<usize>>,
+}
+
+impl<K> Default for SmallKeySet<K> {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            slots: Vec::new(),
+        }
+    }
+}
+
+impl<K: Copy + Eq + std::hash::Hash> SmallKeySet<K> {
+    fn from_slice(slice: &[K]) -> Self {
+        let mut set = Self {
+            items: slice.to_vec(),
+            slots: Vec::new(),
+        };
+        if set.items.len() > STATIC_CONTRACT_INLINE_THRESHOLD {
+            let capacity = set
+                .items
+                .len()
+                .saturating_mul(2)
+                .max(STATIC_CONTRACT_INLINE_THRESHOLD * 2)
+                .next_power_of_two();
+            set.rebuild_slots(capacity);
+        }
+        set
+    }
+
+    fn place_slot(slots: &mut [Option<usize>], key: K, entry_index: usize) {
+        let mask = slots.len() - 1;
+        let mut slot_position = static_key_hash(&key) & mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity];
+        for (entry_index, &item) in self.items.iter().enumerate() {
+            Self::place_slot(&mut slots, item, entry_index);
+        }
+        self.slots = slots;
+    }
+
+    fn contains(&self, key: K) -> bool {
+        if self.slots.is_empty() {
+            return self.items.contains(&key);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_position = static_key_hash(&key) & mask;
+        while let Some(entry_index) = self.slots[slot_position] {
+            if self.items[entry_index] == key {
+                return true;
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        false
+    }
+
+    fn insert(&mut self, key: K) -> bool {
+        if self.contains(key) {
+            return false;
+        }
+        let entry_index = self.items.len();
+        self.items.push(key);
+        let item_count = self.items.len();
+        if item_count <= STATIC_CONTRACT_INLINE_THRESHOLD {
+            return true;
+        }
+        if self.slots.is_empty() {
+            let capacity = item_count
+                .saturating_mul(2)
+                .max(STATIC_CONTRACT_INLINE_THRESHOLD * 2)
+                .next_power_of_two();
+            self.rebuild_slots(capacity);
+        } else if item_count.saturating_mul(4) >= self.slots.len().saturating_mul(3) {
+            let capacity = self.slots.len().saturating_mul(2);
+            self.rebuild_slots(capacity);
+        } else {
+            Self::place_slot(&mut self.slots, key, entry_index);
+        }
+        true
+    }
+}
+
 pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
     if elaboration.static_schemas.is_empty() && elaboration.static_conformances.is_empty() {
         return Ok(());
     }
     let module = &elaboration.module;
-    let mut bound = Vec::new();
-    let mut instances = Vec::new();
+    let mut bound = SmallKeySet::default();
+    let generic_binders = SmallKeySet::from_slice(&elaboration.generic_binders);
+    let mut requirement_machines = arena::IdSet::new();
+    for &machine in &elaboration.requirements {
+        requirement_machines.insert(machine);
+    }
+    let mut schema_requirements = SmallKeySet::default();
+    for schema in &elaboration.static_schemas {
+        for requirement in &schema.requirements {
+            schema_requirements.insert((schema.declaration, requirement.declaration));
+        }
+    }
+    let mut instances = arena::IdSet::new();
     for schema in &elaboration.static_schemas {
         let site = RefusalSite::Declaration(schema.declaration);
         for binding in &schema.bindings {
             if !binding.parameter.is_valid()
                 || !binding.owner.is_valid()
                 || binding.application.is_empty()
-                || bound.contains(&binding.parameter)
-                || !elaboration.generic_binders.contains(&binding.parameter)
+                || bound.contains(binding.parameter)
+                || !generic_binders.contains(binding.parameter)
             {
                 return Err(fault(
                     site,
                     "static record has an invalid, repeated or unquantified binder account",
                 ));
             }
-            bound.push(binding.parameter);
-            let mut members = Vec::new();
+            bound.insert(binding.parameter);
+            let mut members = SmallKeySet::default();
             for member in &binding.members {
                 if member.application.is_empty()
                     || !member.signature.is_valid()
-                    || members.contains(&member.requirement)
-                    || !elaboration.static_schemas.iter().any(|schema| {
-                        schema.declaration == member.declaring_trait
-                            && schema
-                                .requirements
-                                .iter()
-                                .any(|requirement| requirement.declaration == member.requirement)
-                    })
+                    || members.contains(member.requirement)
+                    || !schema_requirements.contains((member.declaring_trait, member.requirement))
                 {
                     return Err(fault(
                         site,
                         "static record member escapes its complete originating schema",
                     ));
                 }
-                members.push(member.requirement);
+                members.insert(member.requirement);
                 let mut seen = Vec::new();
                 for instance in &member.instances {
                     // One generic body applied at two types reads the member
@@ -735,10 +837,10 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
                         )
                     });
                     let key = (instance.signature, &instance.arguments, header);
-                    if instances.contains(&instance.machine)
+                    if instances.contains(instance.machine)
                         || seen.contains(&key)
                         || !instance.signature.is_valid()
-                        || !elaboration.requirements.contains(&instance.machine)
+                        || !requirement_machines.contains(instance.machine)
                         || elaboration.machines.get(instance.machine) != Some(&instance.signature)
                         || elaboration.value_arguments.get(instance.machine)
                             != Some(&instance.arguments)
@@ -752,7 +854,7 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
                             "static record requirement instance changes its binder, arguments or logical callable",
                         ));
                     }
-                    instances.push(instance.machine);
+                    instances.insert(instance.machine);
                     seen.push(key);
                 }
             }
@@ -1099,10 +1201,23 @@ fn forwarded_binder_header<'a>(
 /// so a call's `requires` and `ensures` name the binders the caller's facts
 /// name.
 pub(crate) fn forward_binder_suppliers(elaboration: &mut Elaboration) {
-    for (caller, site, from, to) in elaboration.forwarded_binders() {
-        if let Some(tables) = elaboration.tables.machines.get_mut(caller)
-            && !tables.forwarded_suppliers.contains(&(site, from, to))
-        {
+    let forwarded = elaboration.forwarded_binders();
+    if forwarded.len() <= STATIC_CONTRACT_INLINE_THRESHOLD {
+        for (caller, site, from, to) in forwarded {
+            if let Some(tables) = elaboration.tables.machines.get_mut(caller)
+                && !tables.forwarded_suppliers.contains(&(site, from, to))
+            {
+                tables.forwarded_suppliers.push((site, from, to));
+            }
+        }
+        return;
+    }
+    let mut seen = SmallKeySet::default();
+    for (caller, site, from, to) in forwarded {
+        if !seen.insert((caller, site, from, to)) {
+            continue;
+        }
+        if let Some(tables) = elaboration.tables.machines.get_mut(caller) {
             tables.forwarded_suppliers.push((site, from, to));
         }
     }
@@ -1833,5 +1948,23 @@ mod provider_order_tests {
             }
             other => panic!("expected invalid witness to be rejected on requires: {other:?}"),
         }
+    }
+
+    #[test]
+    fn small_key_set_promotes_past_inline_threshold_and_deduplicates() {
+        let mut set = super::SmallKeySet::default();
+        for value in 0..40u64 {
+            assert!(set.insert(value));
+            assert!(!set.insert(value));
+            assert!(set.contains(value));
+        }
+        assert!(!set.slots.is_empty());
+        assert!(!set.contains(99));
+        let from_slice = super::SmallKeySet::from_slice(&(0..40u64).collect::<Vec<_>>());
+        assert!(!from_slice.slots.is_empty());
+        for value in 0..40u64 {
+            assert!(from_slice.contains(value));
+        }
+        assert!(!from_slice.contains(99));
     }
 }
