@@ -1,10 +1,14 @@
 // End-to-end positive and negative-twin tests for `module_psi_report.omg`:
 // 1. Populated non-scalar v4 published artifact -> exact byte-for-byte
 //    verification of every emitted summary line (`entry`, `type`, `domain`,
-//    `service` with parent inheritance, `machine`, and 64-hex fingerprint).
+//    `service` with parent inheritance, `machine`, `signature`, and 64-hex fingerprint).
 // 2. Proof-sealed non-scalar v4 artifact (tag-22 safety obligation site +
 //    intact `PSIOEVD\0` seal) -> exact byte-for-byte report verification.
-// 3. Negative twins: fail-closed buffer truncation (`0`, `32`, `written - 1`)
+// 3. Boundary services/requirements and rich machine contract details
+//    (`services`, `signature` runtime/erased scalars & proofs, `parameter`,
+//    `claim`) plus fail-closed negative twins on truncated `out`, truncated/
+//    corrupted `row.contract`, and truncated/corrupted `boundary_machines`.
+// 4. Negative twins: fail-closed buffer truncation (`0`, `32`, `written - 1`)
 //    plus exact-fit boundary (`written`), and invalid `IdentitySlot` spans
 //    (`end > semantic.length`, `start > end`, short `identities` slice).
 
@@ -12,9 +16,12 @@ use {wire}/codec_bytes.omg as bytes;
 use {wire}/digest_encoder.omg as de;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/tags.omg;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/module_catalog.omg as catalog;
+use {psi_artifact_wire}/access_and_calling_catalog.omg as access_calling;
 use {psi_artifact_wire}/callable_and_contract_catalog.omg as callable_contract;
 use {psi_publication_records}/published_entry.omg as publication;
 use {psi_publication_records}/machine_provenance.omg as mp;
@@ -137,6 +144,16 @@ machine put_u32(
     crashes? Trap
 {
     require_ok(|wire|::write_u32(writer, target, value) == |codec|::CODEC_OK);
+}
+
+machine put_u64(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    value: u64
+)
+    crashes? Trap
+{
+    require_ok(|wire|::write_u64(writer, target, value) == |codec|::CODEC_OK);
 }
 
 machine put_id(
@@ -616,7 +633,9 @@ machine verify_populated_report(
     expect_segment(actual, @mutable pos, "service id=service:1 identity=Borrow parents=[]\n");
     expect_segment(actual, @mutable pos, "service id=service:3 identity=ServiceA parents=[service:1]\n");
     expect_segment(actual, @mutable pos, "machine id=machine:1 attachment=none result=unit services=[]\n");
+    expect_segment(actual, @mutable pos, "signature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
     expect_segment(actual, @mutable pos, "machine id=machine:2 attachment=none result=unit services=[]\n");
+    expect_segment(actual, @mutable pos, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
     expect_segment(actual, @mutable pos, "psi program_fingerprint=");
     mutable hex: [u8; 64];
     let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
@@ -813,6 +832,468 @@ public machine test_module_report_proof_sealed(
                                 @mutable bufs.report[0u64..short_len]
                             );
                             require_ok(!trunc.ok && trunc.written == 0u64);
+                        }
+                    };
+                }
+            };
+        },
+        _ -> require_ok(false)
+    };
+}
+
+machine put_boundary_machine_with_details(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8]
+)
+    crashes? Trap
+{
+    put_id(writer, target, 10u64);
+    put_bool(writer, target, false); // has_declaration
+    put_bool(writer, target, false); // has_numeric_intrinsic
+    put_u32(writer, target, 2u32); // identity = "ServiceA"
+    put_u32(writer, target, 1u32); // owner = "main"
+    put_u8(writer, target, |access_calling|::BOUNDARY_ROLE_CALLABLE);
+    put_u8(writer, target, |access_calling|::BOUNDARY_REQUIREMENT_MACHINE);
+    put_u8(writer, target, |access_calling|::BOUNDARY_COMPLETION_NORMAL_RETURN);
+    put_bool(writer, target, false); // unconditional_termination
+    put_bool(writer, target, false); // attachment = None
+    put_zero_u32_list(writer, target, 4u64); // parameter_order, scalar_parameters, crash_routes, structural_parameters
+    put_u8(writer, target, |tags|::CALL_RESULT_UNIT);
+    put_u32(writer, target, 0u32); // reference_regions
+    put_bool(writer, target, false); // result_lifetimes = None
+    // requires: 1 entry (arg=0, path=[Field(TerminalIdentityIndex(2))], domain=1)
+    put_u32(writer, target, 1u32);
+    put_u32(writer, target, 0u32);
+    put_u32(writer, target, 1u32);
+    put_u8(writer, target, |places|::SEG_FIELD);
+    put_u32(writer, target, 2u32);
+    put_id(writer, target, 1u64);
+    // normal_qualifications .. fixed_service_reach (10 empty lists)
+    put_zero_u32_list(writer, target, 10u64);
+    put_bool(writer, target, false); // service_reach_is_installation_bound
+    put_bool(writer, target, false); // owning_service = None
+    // published_service_ceiling = [service:3]
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 3u64);
+    // published_synchronous_entries = []
+    put_u32(writer, target, 0u32);
+}
+
+machine put_rich_machine_contract(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    contract_id: u64,
+    with_declaration: bool
+)
+    crashes? Trap
+{
+    // 1. contract_id
+    put_id(writer, target, contract_id);
+    // 2. declaration
+    put_bool(writer, target, with_declaration);
+    match with_declaration {
+        true -> {
+            put_u32(writer, target, 1u32);
+            put_u32(writer, target, 0u32);
+            put_u32(writer, target, 1u32);
+            put_u32(writer, target, 0u32);
+            put_u32(writer, target, 1u32);
+            put_u32(writer, target, 0u32);
+            let decl_digest: [u8; 32] = fill_digest(0x33u8);
+            put_bytes(writer, target, @decl_digest[..]);
+            put_bool(writer, target, false);
+            put_bool(writer, target, false);
+            put_u8(writer, target, 0u8);
+        },
+        false -> {}
+    };
+    // 3. selected_application = None
+    put_bool(writer, target, false);
+    // 4. parameters (runtime_scalars): [ValueId(1): Boolean, quals=0]
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 1u64);
+    put_u8(writer, target, |places|::SCALAR_BOOLEAN);
+    put_u64(writer, target, 0u64);
+    // 5. parameter_order: [Scalar, Structural]
+    put_u32(writer, target, 2u32);
+    put_u8(writer, target, |callable_contract|::PARAMETER_KIND_SCALAR);
+    put_u8(writer, target, |callable_contract|::PARAMETER_KIND_STRUCTURAL);
+    // 6. structural_parameters: 1 entry (place=1, pos=0, type=1("ServiceA"), Unrestricted, Owned, quals=[1], proj=[([Field(2)], 2)], add=[])
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 1u64);
+    put_u32(writer, target, 0u32);
+    put_id(writer, target, 1u64);
+    put_u8(writer, target, |tags|::MULTIPLICITY_UNRESTRICTED);
+    put_u8(writer, target, |tags|::ACCESS_OWNED);
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 1u64);
+    put_u32(writer, target, 1u32);
+    put_u32(writer, target, 1u32);
+    put_u8(writer, target, |places|::SEG_FIELD);
+    put_u32(writer, target, 2u32);
+    put_id(writer, target, 2u64);
+    put_u32(writer, target, 0u32);
+    // 7. result = Unit
+    put_u8(writer, target, |callable_contract|::MACHINE_RESULT_UNIT);
+    // 8. result_lifetimes = None
+    put_bool(writer, target, false);
+    // 9. entry_claims: [claim=7, input=place:1, path=[]]
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 7u64);
+    put_id(writer, target, 1u64);
+    put_u32(writer, target, 0u32);
+    // 10..20. declared_service_reach .. closed_reach_application (11 false flags)
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    put_bool(writer, target, false);
+    // 21. published_service_ceiling = [service:3]
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 3u64);
+    // 22. published_synchronous_entries = []
+    put_u32(writer, target, 0u32);
+    // 23. published_writes = None
+    put_bool(writer, target, false);
+    // 24. termination = NoGuarantee
+    put_u8(writer, target, |callable_contract|::TERMINATION_NO_GUARANTEE);
+    // 25. content_entry_claims = []
+    put_u32(writer, target, 0u32);
+    // 26. crash_routes = []
+    put_u32(writer, target, 0u32);
+    // 27. erased_scalar_formals: [ValueId(2): Integer(Fixed(Bits(32)), Unsigned), quals=0]
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 2u64);
+    put_bytes(writer, target, "\x02\x02\x20\0");
+    put_u64(writer, target, 0u64);
+    // 28. erased_proof_formals: [source:parameter:0:ServiceA]
+    put_u32(writer, target, 1u32);
+    put_u8(writer, target, 1u8);
+    put_u32(writer, target, 0u32);
+    put_u32(writer, target, 2u32);
+    // 29..35. seven empty lists
+    put_zero_u32_list(writer, target, 7u64);
+}
+
+machine build_boundary_and_contract_semantic(
+    target: @mutable [u8]
+) -> u64
+    ensures result <= 4096u64
+    crashes? Trap
+{
+    let identity_text: @[u8] = "mainServiceAAddressBorrowEntryDeclEntryApp";
+    mutable live_identities: [|prefix|::IdentitySlot; 6];
+    live_identities[0u64] = |prefix|::IdentitySlot { start: 0u64, end: 4u64 }; // 1: "main"
+    live_identities[1u64] = |prefix|::IdentitySlot { start: 4u64, end: 12u64 }; // 2: "ServiceA"
+    live_identities[2u64] = |prefix|::IdentitySlot { start: 12u64, end: 19u64 }; // 3: "Address"
+    live_identities[3u64] = |prefix|::IdentitySlot { start: 19u64, end: 25u64 }; // 4: "Borrow"
+    live_identities[4u64] = |prefix|::IdentitySlot { start: 25u64, end: 34u64 }; // 5: "EntryDecl"
+    live_identities[5u64] = |prefix|::IdentitySlot { start: 34u64, end: 42u64 }; // 6: "EntryApp"
+    let prefix_write: |bytes|::WriteResult = |prefix|::encode_semantic_prefix(
+        target,
+        |prefix|::CallableEntry::Machine { id: 1u64 },
+        identity_text,
+        @live_identities[..]
+    );
+    require_ok(prefix_write.ok);
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    writer.offset = prefix_write.next_pos;
+
+    // Stage 2: prelude_and_proof_scope
+    put_zero_u32_list(@mutable writer, target, 5u64);
+    put_zero_u32_list(@mutable writer, target, 2u64);
+    put_zero_u32_list(@mutable writer, target, 8u64);
+    put_zero_u32_list(@mutable writer, target, 3u64);
+    put_bool(@mutable writer, target, true);
+    put_string(@mutable writer, target, "linux_x86_64");
+    put_u32(@mutable writer, target, 0u32);
+    put_zero_u32_list(@mutable writer, target, 7u64);
+    put_bool(@mutable writer, target, false);
+    put_bool(@mutable writer, target, false);
+    put_zero_u32_list(@mutable writer, target, 8u64);
+
+    // Stage 3: structural_types
+    put_u32(@mutable writer, target, 3u32);
+    put_bytes(
+        @mutable writer,
+        target,
+        "\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x11\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0"
+    );
+    put_bytes(@mutable writer, target, "\0\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x07");
+    put_id(@mutable writer, target, 7u64);
+    put_u8(@mutable writer, target, 2u8);
+
+    // Stage 4: structural_referents
+    put_u32(@mutable writer, target, 1u32);
+    put_id(@mutable writer, target, 7u64);
+    put_u32(@mutable writer, target, 1u32);
+    put_bool(@mutable writer, target, false);
+    put_bool(@mutable writer, target, false);
+
+    // Stage 5: structural_domains
+    put_u32(@mutable writer, target, 2u32);
+    put_domain(@mutable writer, target, 1u64, 4u32);
+    put_domain(@mutable writer, target, 2u64, 2u32);
+
+    // Stage 6: post_domain_service_reach (service 3 inherits from service 1)
+    put_u32(@mutable writer, target, 0u32);
+    put_u32(@mutable writer, target, 2u32);
+    put_id(@mutable writer, target, 1u64);
+    put_u32(@mutable writer, target, 4u32);
+    put_u32(@mutable writer, target, 0u32);
+    put_id(@mutable writer, target, 3u64);
+    put_u32(@mutable writer, target, 2u32);
+    put_u32(@mutable writer, target, 1u32);
+    put_id(@mutable writer, target, 1u64);
+    put_u32(@mutable writer, target, 1u32);
+    put_id(@mutable writer, target, 3u64);
+    put_u32(@mutable writer, target, 0u32);
+
+    // Stage 7: access_and_calling (4 empty lists, 1 boundary machine, 3 empty lists)
+    put_zero_u32_list(@mutable writer, target, 4u64);
+    put_u32(@mutable writer, target, 1u32);
+    put_boundary_machine_with_details(@mutable writer, target);
+    put_zero_u32_list(@mutable writer, target, 3u64);
+
+    // Stage 8: provider_and_schema
+    put_u32(@mutable writer, target, 1u32);
+    put_u32(@mutable writer, target, 5u32);
+    put_u32(@mutable writer, target, 6u32);
+    put_u32(@mutable writer, target, 2u32);
+    put_u32(@mutable writer, target, 1u32);
+    put_string(@mutable writer, target, "EntryApp");
+    put_bool(@mutable writer, target, false);
+    put_u32(@mutable writer, target, 1u32);
+    put_u32(@mutable writer, target, 1u32);
+    put_u32(@mutable writer, target, 1u32);
+    put_bool(@mutable writer, target, false);
+    put_zero_u32_list(@mutable writer, target, 3u64);
+    put_u32(@mutable writer, target, 0u32);
+
+    put_u32(@mutable writer, target, 1u32);
+    put_string(@mutable writer, target, "linux_x86_64");
+    put_id(@mutable writer, target, 1u64);
+    put_u32(@mutable writer, target, 5u32);
+    put_u32(@mutable writer, target, 6u32);
+    let entry_digest: [u8; 32] = fill_digest(0x42u8);
+    put_bytes(@mutable writer, target, @entry_digest[..]);
+    put_zero_u32_list(@mutable writer, target, 7u64);
+
+    // Stage 9: callables + Stage 10: proof_and_crash
+    put_zero_u32_list(@mutable writer, target, 5u64);
+    put_zero_u32_list(@mutable writer, target, 15u64);
+
+    // Stage 11: declaration_contracts
+    put_u32(@mutable writer, target, 1u32);
+    put_minimal_machine_contract(@mutable writer, target, 10u64, false);
+
+    // Stage 12: machines (machine 1 with rich contract + machine 2 minimal)
+    put_u32(@mutable writer, target, 2u32);
+    put_machine_body(@mutable writer, target, 1u64, false);
+    put_rich_machine_contract(@mutable writer, target, 100u64, true);
+    put_machine_body(@mutable writer, target, 2u64, false);
+    put_minimal_machine_contract(@mutable writer, target, 200u64, false);
+
+    // Stage 13: layouts + Stage 14: tail_applications
+    put_zero_u32_list(@mutable writer, target, 2u64);
+    put_zero_u32_list(@mutable writer, target, 8u64);
+    put_u32(@mutable writer, target, 1u32);
+    put_id(@mutable writer, target, 1u64);
+    put_id(@mutable writer, target, 5u64);
+
+    transition writer.offset <= 4096u64 {
+        true -> writer.offset,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine verify_boundary_and_contract_report(
+    actual: @[u8],
+    fingerprint: @[u8; 32]
+)
+    crashes? Trap
+{
+    mutable pos: u64 = 0u64;
+    expect_segment(actual, @mutable pos, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
+    expect_segment(actual, @mutable pos, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
+    expect_segment(
+        actual,
+        @mutable pos,
+        "type id=type:2 identity=Address shape=primitive_scalar(Integer(IntegerType { kind: Address(64), sign: Unsigned })) copyable=true\n"
+    );
+    expect_segment(actual, @mutable pos, "type id=type:3 identity=Borrow shape=reference(referent=type:7,access=SharedBorrow) copyable=true\n");
+    expect_segment(actual, @mutable pos, "domain id=domain:1 identity=Borrow carrier=type:1 content_projection=None\n");
+    expect_segment(actual, @mutable pos, "domain id=domain:2 identity=ServiceA carrier=type:1 content_projection=None\n");
+    expect_segment(actual, @mutable pos, "service id=service:1 identity=Borrow parents=[]\n");
+    expect_segment(actual, @mutable pos, "service id=service:3 identity=ServiceA parents=[service:1]\n");
+    expect_segment(
+        actual,
+        @mutable pos,
+        "boundary id=boundary:10 identity=ServiceA attachment=none services=[service:3:ServiceA] requirements=[argument:0:domain:1:path:[Field(TerminalIdentityIndex(2))]]\n"
+    );
+    expect_segment(actual, @mutable pos, "machine id=machine:1 attachment=none result=unit services=[service:3:ServiceA]\n");
+    expect_segment(
+        actual,
+        @mutable pos,
+        "signature machine=machine:1 runtime_scalars=[ValueDeclaration { id: ValueId(1), scalar_type: Boolean, qualifications: ScalarQualificationSetId(0) }] erased_scalars=[ValueDeclaration { id: ValueId(2), scalar_type: Integer(IntegerType { kind: Fixed(Bits(32)), sign: Unsigned }), qualifications: ScalarQualificationSetId(0) }] erased_proofs=[source:parameter:0:ServiceA]\n"
+    );
+    expect_segment(
+        actual,
+        @mutable pos,
+        "parameter machine=machine:1 index=0 place=place:1 type=ServiceA multiplicity=Unrestricted qualifications=[domain:1] projected_qualifications=[StructuralPathQualification { path: [Field(TerminalIdentityIndex(2))], domain: StructuralDomainId(2) }]\n"
+    );
+    expect_segment(actual, @mutable pos, "claim machine=machine:1 id=claim:7 input=place:1\n");
+    expect_segment(actual, @mutable pos, "machine id=machine:2 attachment=none result=unit services=[]\n");
+    expect_segment(actual, @mutable pos, "signature machine=machine:2 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    expect_segment(actual, @mutable pos, "psi program_fingerprint=");
+    mutable hex: [u8; 64];
+    let enc: |de|::HexEncodeResult = |de|::hex_encode(@fingerprint[..], @mutable hex[..]);
+    require_ok(enc.ok && enc.out_len == 64u64);
+    expect_segment(actual, @mutable pos, @hex[..]);
+    expect_segment(actual, @mutable pos, "\n");
+    require_ok(pos == actual.length);
+}
+
+public machine test_module_report_boundary_and_contract_details(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap
+{
+    let sem_len: u64 = build_boundary_and_contract_semantic(@mutable bufs.semantic[..]);
+    let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
+    match |mi|::read(
+            @bufs.artifact[0u64..art_len],
+            |cm|::default_load_limits(),
+            @mutable bufs.identities[..],
+            @mutable bufs.declaration_scratch[..],
+            @mutable bufs.metadata,
+            @mutable bufs.tables
+        ) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            let s_start: u64 = summary.sections.semantic_start;
+            let s_len: u64 = summary.sections.semantic_len;
+            match s_start <= art_len && s_len <= art_len - s_start && s_len <= 4096u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let s_end: u64 = s_start + s_len;
+                    // Positive twin: exact byte-for-byte verification of boundary services/requirements
+                    // and machine services/signature/parameter/claim lines.
+                    let full: |report|::ReportWriteResult = |report|::format_module_summary(
+                        @bufs.artifact[s_start..s_end],
+                        @bufs.identities[..],
+                        @summary,
+                        @bufs.tables,
+                        @mutable bufs.report[..]
+                    );
+                    let written: u64 = full.written;
+                    match full.ok && written > 64u64 && written <= 4096u64 {
+                        false -> {
+                            crash Trap;
+                        },
+                        true -> {
+                            let fp: [u8; 32] = summary.identity.program_fingerprint;
+                            verify_boundary_and_contract_report(@bufs.report[0u64..written], @fp);
+
+                            // Positive boundary: exact-sized output buffer succeeds.
+                            let exact: |report|::ReportWriteResult = |report|::format_module_summary(
+                                @bufs.artifact[s_start..s_end],
+                                @bufs.identities[..],
+                                @summary,
+                                @bufs.tables,
+                                @mutable bufs.report[0u64..written]
+                            );
+                            require_ok(exact.ok && exact.written == written);
+
+                            // Negative twin: fail-closed on truncated output buffer (`written - 1`).
+                            let short_len: u64 = written - 1u64;
+                            let trunc_out: |report|::ReportWriteResult = |report|::format_module_summary(
+                                @bufs.artifact[s_start..s_end],
+                                @bufs.identities[..],
+                                @summary,
+                                @bufs.tables,
+                                @mutable bufs.report[0u64..short_len]
+                            );
+                            require_ok(!trunc_out.ok && trunc_out.written == 0u64);
+                        }
+                    };
+
+                    // Negative twin: truncated `row.contract` span fails closed.
+                    let saved_c_start: u64 = bufs.tables.machines[0u64].contract.start;
+                    let saved_c_end: u64 = bufs.tables.machines[0u64].contract.end;
+                    match saved_c_start < saved_c_end && saved_c_end <= s_len && 9u64 <= saved_c_end - saved_c_start && s_start + saved_c_start + 8u64 < 8192u64 {
+                        false -> {
+                            crash Trap;
+                        },
+                        true -> {
+                            bufs.tables.machines[0u64].contract.end = saved_c_end - 1u64;
+                            let trunc_contract: |report|::ReportWriteResult = |report|::format_module_summary(
+                                @bufs.artifact[s_start..s_end],
+                                @bufs.identities[..],
+                                @summary,
+                                @bufs.tables,
+                                @mutable bufs.report[..]
+                            );
+                            require_ok(!trunc_contract.ok && trunc_contract.written == 0u64);
+                            bufs.tables.machines[0u64].contract.end = saved_c_end;
+
+                            // Negative twin: corrupted `has_declaration` boolean inside `row.contract` fails closed.
+                            let c_corrupt_idx: u64 = s_start + saved_c_start + 8u64;
+                            let saved_c_byte: u8 = bufs.artifact[c_corrupt_idx];
+                            bufs.artifact[c_corrupt_idx] = 255u8;
+                            let corrupt_contract: |report|::ReportWriteResult = |report|::format_module_summary(
+                                @bufs.artifact[s_start..s_end],
+                                @bufs.identities[..],
+                                @summary,
+                                @bufs.tables,
+                                @mutable bufs.report[..]
+                            );
+                            require_ok(!corrupt_contract.ok && corrupt_contract.written == 0u64);
+                            bufs.artifact[c_corrupt_idx] = saved_c_byte;
+                        }
+                    };
+
+                    // Negative twin: truncated and corrupted `boundary_machines[0]` row fails closed.
+                    let saved_bm_start: u64 = bufs.tables.boundary_machines[0u64].start;
+                    let saved_bm_end: u64 = bufs.tables.boundary_machines[0u64].end;
+                    match saved_bm_start < saved_bm_end && saved_bm_end <= s_len && 9u64 <= saved_bm_end - saved_bm_start && s_start + saved_bm_start + 8u64 < 8192u64 {
+                        false -> {
+                            crash Trap;
+                        },
+                        true -> {
+                            bufs.tables.boundary_machines[0u64].end = saved_bm_end - 1u64;
+                            let trunc_bm: |report|::ReportWriteResult = |report|::format_module_summary(
+                                @bufs.artifact[s_start..s_end],
+                                @bufs.identities[..],
+                                @summary,
+                                @bufs.tables,
+                                @mutable bufs.report[..]
+                            );
+                            require_ok(!trunc_bm.ok && trunc_bm.written == 0u64);
+                            bufs.tables.boundary_machines[0u64].end = saved_bm_end;
+
+                            let bm_corrupt_idx: u64 = s_start + saved_bm_start + 8u64;
+                            let saved_bm_byte: u8 = bufs.artifact[bm_corrupt_idx];
+                            bufs.artifact[bm_corrupt_idx] = 255u8;
+                            let corrupt_bm: |report|::ReportWriteResult = |report|::format_module_summary(
+                                @bufs.artifact[s_start..s_end],
+                                @bufs.identities[..],
+                                @summary,
+                                @bufs.tables,
+                                @mutable bufs.report[..]
+                            );
+                            require_ok(!corrupt_bm.ok && corrupt_bm.written == 0u64);
+                            bufs.artifact[bm_corrupt_idx] = saved_bm_byte;
                         }
                     };
                 }
