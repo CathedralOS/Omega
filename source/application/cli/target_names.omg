@@ -20,7 +20,7 @@ public const TGT_WASM64_WASI: u8 = 10;
 public const TGT_WASM64_FREESTANDING: u8 = 11;
 public const TGT_UEFI_X86_64: u8 = 12;
 
-machine span_eq(
+public machine span_eq(
     src: @[u8],
     start: u64,
     len: u64,
