@@ -49,7 +49,7 @@ public machine read_with_arguments(
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable declaration_scratch: [u8; 65536];
     mutable metadata: |publication|::PublishedEntryMetadata;
-    match |records|::read_with_metadata(bytes, limits, @mutable ids[..], @mutable declaration_scratch[..], @mutable metadata) {
+    match |records|::read_with_declarations(bytes, limits, @mutable ids[..], @mutable declaration_scratch[..], @mutable metadata) {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
             let start: u64 = layout.sections.semantic_start;
             let len: u64 = layout.sections.semantic_len;

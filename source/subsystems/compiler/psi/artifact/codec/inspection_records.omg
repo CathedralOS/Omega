@@ -41,10 +41,12 @@ public machine read(
     declaration_scratch: @mutable [u8]
 ) -> InspectionRecords {
     mutable metadata: |publication|::PublishedEntryMetadata;
-    read_with_metadata(bytes, budget, identities, declaration_scratch, @mutable metadata)
+    read_with_declarations(bytes, budget, identities, declaration_scratch, @mutable metadata)
 }
 
-public machine read_with_metadata(
+// The metadata output holds declaration attachments. Machine names and
+// callers are checked in place and remain in the publication record slice.
+public machine read_with_declarations(
     bytes: @[u8],
     budget: |closed|::PsiLoadLimits,
     identities: @mutable [|prefix|::IdentitySlot],
@@ -167,19 +169,13 @@ machine read_declarations(
     transition opened.code == |limits|::REC_OK {
         false -> declaration_error(opened.code),
         true -> {
-            let decoded: |limits|::RecordStatus = |publication|::pub_read(@mutable r, bytes, metadata);
+            |writer|::rw_init(@mutable w, limit);
+            let replay: |limits|::RecordStatus = |publication|::pub_replay_declarations(@mutable r, bytes, @mutable w, scratch, metadata);
             transition {
-                decoded.code != |limits|::REC_OK -> declaration_error(decoded.code),
+                replay.code != |limits|::REC_OK -> declaration_error(replay.code),
                 |reader|::rr_finish(@r, bytes).code != |limits|::REC_OK -> DeclarationResult::Invalid,
-                _ -> {
-                    |writer|::rw_init(@mutable w, limit);
-                    let encoded: |limits|::RecordStatus = |publication|::pub_write(metadata, @mutable w, scratch);
-                    transition {
-                        encoded.code != |limits|::REC_OK -> declaration_error(encoded.code),
-                        w.pos <= scratch.length && same(bytes, @scratch[0..w.pos], 0) -> DeclarationResult::Read,
-                        _ -> DeclarationResult::Invalid
-                    }
-                }
+                w.pos <= scratch.length && same(bytes, @scratch[0..w.pos], 0) -> DeclarationResult::Read,
+                _ -> DeclarationResult::Invalid
             }
         }
     }

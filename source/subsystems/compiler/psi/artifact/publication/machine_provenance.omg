@@ -125,8 +125,7 @@ machine prov_push_str(
                 p.strings[base + byte_index] = bytes[byte_index];
                 copy_bytes(p, base, bytes, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -216,8 +215,7 @@ machine shift_machines_right(
             p.machines[slot_index] = p.machines[slot_index - 1u64];
             shift_machines_right(p, from_index, slot_index - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -234,8 +232,7 @@ machine shift_callers_right(
             p.callers[slot_index] = p.callers[slot_index - 1u64];
             shift_callers_right(p, from_index, slot_index - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -765,8 +762,7 @@ public machine prov_for_root(
                 out.machines[machine_index] = src.machines[machine_index];
                 copy_machines(src, out, machine_count, machine_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -784,8 +780,7 @@ public machine prov_for_root(
                 out.strings[byte_index] = src.strings[byte_index];
                 copy_strings(src, out, string_length, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1123,36 +1118,6 @@ public machine prov_write(
         }
     }
 
-    machine write_opt_span(
-        has_span: bool,
-        span: |st|::SourceSpan,
-        w: @mutable |rw|::RecordWriter,
-        out: @mutable [u8]
-    ) -> |rlim|::RecordStatus {
-        match has_span {
-            true -> {
-                let st0: |rlim|::RecordStatus = |rw|::rw_write_u8(w, out, 1u8);
-                match st0.code != |rlim|::REC_OK {
-                    true -> st0,
-                    _ -> {
-                        let st1: |rlim|::RecordStatus = |rw|::rw_write_var_u64(w, out, span.source_id.index);
-                        match st1.code != |rlim|::REC_OK {
-                            true -> st1,
-                            _ -> {
-                                let st2: |rlim|::RecordStatus = |rw|::rw_write_var_u64(w, out, span.span.start);
-                                match st2.code != |rlim|::REC_OK {
-                                    true -> st2,
-                                    _ -> |rw|::rw_write_var_u64(w, out, span.span.end)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            _ -> |rw|::rw_write_u8(w, out, 0u8)
-        }
-    }
-
     machine write_callers(
         p: @TerminalMachineProvenance,
         w: @mutable |rw|::RecordWriter,
@@ -1179,6 +1144,205 @@ public machine prov_write(
                 }
             },
             _ -> |rlim|::status_ok(w.pos)
+        }
+    }
+}
+
+machine write_opt_span(
+    has_span: bool,
+    span: |st|::SourceSpan,
+    w: @mutable |rw|::RecordWriter,
+    out: @mutable [u8]
+) -> |rlim|::RecordStatus {
+    match has_span {
+        true -> {
+            let st0: |rlim|::RecordStatus = |rw|::rw_write_u8(w, out, 1u8);
+            match st0.code != |rlim|::REC_OK {
+                true -> st0,
+                _ -> {
+                    let st1: |rlim|::RecordStatus = |rw|::rw_write_var_u64(w, out, span.source_id.index);
+                    match st1.code != |rlim|::REC_OK {
+                        true -> st1,
+                        _ -> {
+                            let st2: |rlim|::RecordStatus = |rw|::rw_write_var_u64(w, out, span.span.start);
+                            match st2.code != |rlim|::REC_OK {
+                                true -> st2,
+                                _ -> |rw|::rw_write_var_u64(w, out, span.span.end)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> |rw|::rw_write_u8(w, out, 0u8)
+    }
+}
+
+// Inspection needs canonical bytes for comparison, but no lookup table.
+// Each name is borrowed only for the duration of its write. Both sides
+// account for the same record depth, sequence counts and UTF-8 strings.
+public machine prov_replay(
+    reader: @mutable |rr|::RecordReader,
+    bytes: @[u8],
+    writer: @mutable |rw|::RecordWriter,
+    output: @mutable [u8]
+) -> |rlim|::RecordStatus {
+    let opened: |rlim|::RecordStatus = |rr|::rr_enter_record(reader);
+    match opened.code == |rlim|::REC_OK {
+        false -> opened,
+        true -> {
+            let writing: |rlim|::RecordStatus = |rw|::rw_enter_record(writer);
+            let status: |rlim|::RecordStatus = match writing.code == |rlim|::REC_OK {
+                false -> writing,
+                true -> {
+                    let machines: |rlim|::RecordStatus = replay_sequence(reader, bytes, writer, output, false);
+                    let result: |rlim|::RecordStatus = match machines.code == |rlim|::REC_OK {
+                        false -> machines,
+                        true -> replay_sequence(reader, bytes, writer, output, true)
+                    };
+                    |rw|::rw_leave_record(writer);
+                    result
+                }
+            };
+            |rr|::rr_leave_record(reader);
+            status
+        }
+    }
+}
+
+machine replay_sequence(
+    reader: @mutable |rr|::RecordReader,
+    bytes: @[u8],
+    writer: @mutable |rw|::RecordWriter,
+    output: @mutable [u8],
+    callers: bool
+) -> |rlim|::RecordStatus {
+    let cost: u64 = match callers {
+        true -> 16,
+        false -> 24
+    };
+    let count: |rr|::ReadU64Res = |rr|::rr_sequence(reader, bytes, cost);
+    match count.status.code == |rlim|::REC_OK {
+        false -> count.status,
+        true -> {
+            let written: |rlim|::RecordStatus = |rw|::rw_sequence(writer, output, count.value);
+            match written.code == |rlim|::REC_OK {
+                false -> written,
+                true -> replay_rows(reader, bytes, writer, output, callers, count.value)
+            }
+        }
+    }
+}
+
+machine replay_rows(
+    reader: @mutable |rr|::RecordReader,
+    bytes: @[u8],
+    writer: @mutable |rw|::RecordWriter,
+    output: @mutable [u8],
+    callers: bool,
+    remaining: u64
+) -> |rlim|::RecordStatus
+    terminates by remaining
+{
+    match remaining == 0 {
+        true -> |rlim|::status_ok(reader.position),
+        false -> {
+            let machine_id: |rlim|::RecordStatus = replay_id(reader, bytes, writer, output);
+            let row: |rlim|::RecordStatus = match machine_id.code == |rlim|::REC_OK {
+                false -> machine_id,
+                true ->
+                    match callers {
+                        true -> replay_id(reader, bytes, writer, output),
+                        false -> replay_name(reader, bytes, writer, output)
+                    }
+            };
+            match row.code == |rlim|::REC_OK {
+                false -> row,
+                true -> replay_rows(reader, bytes, writer, output, callers, remaining - 1)
+            }
+        }
+    }
+}
+
+machine replay_id(
+    reader: @mutable |rr|::RecordReader,
+    bytes: @[u8],
+    writer: @mutable |rw|::RecordWriter,
+    output: @mutable [u8]
+) -> |rlim|::RecordStatus {
+    let id: |rr|::ReadU64Res = |rr|::rr_read_nonzero_u64(reader, bytes);
+    match id.status.code == |rlim|::REC_OK {
+        false -> id.status,
+        true -> |rw|::rw_write_nonzero_u64(writer, output, id.value)
+    }
+}
+
+machine replay_name(
+    reader: @mutable |rr|::RecordReader,
+    bytes: @[u8],
+    writer: @mutable |rw|::RecordWriter,
+    output: @mutable [u8]
+) -> |rlim|::RecordStatus {
+    let name: |rr|::TakeResult = |rr|::rr_read_str(reader, bytes);
+    transition {
+        name.status.code != |rlim|::REC_OK -> name.status,
+        name.start > name.end || name.end > bytes.length -> |rlim|::status_err(|rlim|::REC_ERR_TRUNCATED, reader.position),
+        _ -> {
+            let written: |rlim|::RecordStatus = |rw|::rw_write_str(writer, output, @bytes[name.start..name.end]);
+            match written.code == |rlim|::REC_OK {
+                false -> written,
+                true -> {
+                    mutable location: |st|::SourceSpan;
+                    let tag: |rr|::ReadU8Res = read_opt_span(reader, bytes, @mutable location);
+                    match tag.status.code == |rlim|::REC_OK {
+                        false -> tag.status,
+                        true -> write_opt_span(tag.value == 1, location, writer, output)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_opt_span(
+    reader: @mutable |rr|::RecordReader,
+    bytes: @[u8],
+    location: @mutable |st|::SourceSpan
+) -> |rr|::ReadU8Res {
+    let tag: |rr|::ReadU8Res = |rr|::rr_read_u8(reader, bytes);
+    transition {
+        tag.status.code != |rlim|::REC_OK -> tag,
+        tag.value == 0 -> {
+            location.source_id = |st|::source_id_new(0);
+            location.span = |st|::span_new(0, 0);
+            tag
+        },
+        tag.value != 1 -> |rr|::ReadU8Res {
+                status: |rlim|::status_err(|rlim|::REC_ERR_INVALID_TAG, reader.position),
+                value: 0
+            },
+        _ -> {
+            let source: |rr|::ReadU64Res = |rr|::rr_read_var_u64(reader, bytes);
+            match source.status.code == |rlim|::REC_OK {
+                false -> |rr|::ReadU8Res { status: source.status, value: 0 },
+                true -> {
+                    let start: |rr|::ReadU64Res = |rr|::rr_read_var_u64(reader, bytes);
+                    match start.status.code == |rlim|::REC_OK {
+                        false -> |rr|::ReadU8Res { status: start.status, value: 0 },
+                        true -> {
+                            let end: |rr|::ReadU64Res = |rr|::rr_read_var_u64(reader, bytes);
+                            match end.status.code == |rlim|::REC_OK {
+                                false -> |rr|::ReadU8Res { status: end.status, value: 0 },
+                                true -> {
+                                    location.source_id = |st|::source_id_new(source.value);
+                                    location.span = |st|::span_new(start.value, end.value);
+                                    tag
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1266,63 +1430,20 @@ public machine prov_read(
                                         let name_span: TextSpan = prov_push_str(out, @bytes[name_tk.start..name_tk.end]);
                                         match name_span.len as u64 == name_tk.end - name_tk.start {
                                             true -> {
-                                                let tag: |rr|::ReadU8Res = |rr|::rr_read_u8(r, bytes);
+                                                mutable location: |st|::SourceSpan;
+                                                let tag: |rr|::ReadU8Res = read_opt_span(r, bytes, @mutable location);
                                                 match tag.status.code != |rlim|::REC_OK {
                                                     true -> tag.status,
-                                                    _ ->
-                                                        match tag.value == 0u8 {
-                                                            true -> {
-                                                                out.machines[machine_index] = MachineNameEntry {
-                                                                    machine: mid.value,
-                                                                    name: name_span,
-                                                                    has_span: false,
-                                                                    span: |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64))
-                                                                };
-                                                                out.machine_count = machine_index + 1u64;
-                                                                read_machines(r, bytes, out, machine_count, machine_index + 1u64)
-                                                            },
-                                                            _ ->
-                                                                match tag.value == 1u8 {
-                                                                    true -> {
-                                                                        let sid: |rr|::ReadU64Res = |rr|::rr_read_var_u64(r, bytes);
-                                                                        match sid.status.code != |rlim|::REC_OK {
-                                                                            true -> sid.status,
-                                                                            _ -> {
-                                                                                let s0: |rr|::ReadU64Res = |rr|::rr_read_var_u64(r, bytes);
-                                                                                match s0.status.code != |rlim|::REC_OK {
-                                                                                    true -> s0.status,
-                                                                                    _ -> {
-                                                                                        let s1: |rr|::ReadU64Res = |rr|::rr_read_var_u64(r, bytes);
-                                                                                        match s1.status.code != |rlim|::REC_OK {
-                                                                                            true -> s1.status,
-                                                                                            _ -> {
-                                                                                                out.machines[machine_index] = MachineNameEntry {
-                                                                                                    machine: mid.value,
-                                                                                                    name: name_span,
-                                                                                                    has_span: true,
-                                                                                                    span: |st|::source_span_new(
-                                                                                                        |st|::source_id_new(sid.value),
-                                                                                                        |st|::span_new(s0.value, s1.value)
-                                                                                                    )
-                                                                                                };
-                                                                                                out.machine_count = machine_index + 1u64;
-                                                                                                read_machines(
-                                                                                                    r,
-                                                                                                    bytes,
-                                                                                                    out,
-                                                                                                    machine_count,
-                                                                                                    machine_index + 1u64
-                                                                                                )
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    },
-                                                                    _ -> |rlim|::status_err(|rlim|::REC_ERR_INVALID_TAG, r.position)
-                                                                }
-                                                        }
+                                                    _ -> {
+                                                        out.machines[machine_index] = MachineNameEntry {
+                                                            machine: mid.value,
+                                                            name: name_span,
+                                                            has_span: tag.value == 1,
+                                                            span: location
+                                                        };
+                                                        out.machine_count = machine_index + 1u64;
+                                                        read_machines(r, bytes, out, machine_count, machine_index + 1u64)
+                                                    }
                                                 }
                                             },
                                             _ -> |rlim|::status_err(|rlim|::REC_ERR_BUFFER_CAP, r.position)
