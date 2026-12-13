@@ -105,6 +105,7 @@ data OmegaEntryBoundKind {
     case OffsetOrder(shift: i32);
     case FieldVariableSum(relation: OmegaSumRelation);
     case ModuloEqual(divisor: i32, remainder: i32);
+    case NoNul;
 }
 
 data OmegaEntryBound {

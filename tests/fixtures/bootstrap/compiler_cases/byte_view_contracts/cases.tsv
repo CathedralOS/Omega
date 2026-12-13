@@ -1,0 +1,26 @@
+direct	exit	42
+nested-state	exit	42
+ordinary-call	exit	42
+nul-fallback	exit	9
+fallback	exit	42
+relay	exit	42
+copied-argument	exit	42
+copied-subject	exit	42
+saved-guard	exit	42
+conjunction	exit	42
+empty	exit	42
+escape	exit	42
+backslash	exit	42
+local-literal	exit	42
+unguarded	refuse	2	0	consume(path)
+false-arm	refuse	2	0	consume(path)
+other-operation	refuse	2	0	consume(path)
+hex-nul	refuse	2	0	relay("bad
+escaped-nul	refuse	2	0	relay("a
+wrong-view	refuse	2	0	consume(other)
+wrong-requirement	refuse	2	0	consume(other)
+mutable-view	refuse	2	0	consume(path)
+disjunction	refuse	2	0	consume(path)
+authored-guard	refuse	2	0	consume(path)
+changed-guard	refuse	2	0	consume(path)
+unsupported-requirement	refuse	2	0	requires |obs|::valid_utf8

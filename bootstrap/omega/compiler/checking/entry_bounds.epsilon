@@ -2,8 +2,8 @@
 // checked actuals and prove the stored bounds before admitting the call.
 
 // Contracts use the same parsed predicate expressions as data defaults. This
-// profile supports unsigned formal/field bounds and conjunction, not arbitrary
-// contracts. An unsupported predicate cannot disappear into an empty contract.
+// profile includes scalar bounds, slice relations and sealed byte observations.
+// An unsupported predicate cannot disappear into an empty contract.
 machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], state_index: i32) -> i32 {
     self.diagnostic_offset = self.parser.machine_items[self.state_owners[state_index]].start;
     self.bound_first[state_index] = self.bound_total;
@@ -75,6 +75,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     let value: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition value.kind {
         OmegaExpressionKind::Boolean -> truth(value.payload0)
+        OmegaExpressionKind::Call -> return self.decode_byte_requirement(source, state_index, self.parser.call_expressions[value.payload0], site)
         OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[value.payload0])
         _ -> unsupported()
     }
@@ -1028,6 +1029,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine prove(index: i32, bound: OmegaEntryBound, argument: i32) {
         transition bound.kind {
+            OmegaEntryBoundKind::NoNul -> proved_order(index, self.prove_no_nul(source, state_index, self.byte_view_origin(argument), guard, truth))
             OmegaEntryBoundKind::Interval -> scalar_or_reference(index, bound, argument)
             OmegaEntryBoundKind::LiteralSet{lit_first, lit_count} -> proved_order(index, self.prove_literal_set(source, state_index, before,
                 argument, lit_first, lit_count, guard, truth))
@@ -1545,6 +1547,185 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
             true -> return 1
             _ -> call_scan(outer_fld, callee, crow, offset + 1)
         }
+    }
+}
+
+// Resolve the qualified supplier after signature collection. Only the
+// sealed core observation can establish this fact. The shared input
+// descriptor and its backing must stay immutable throughout the call.
+machine OmegaScalarCompiler::decode_byte_requirement(@mutable self, source: @[u8], state_index: i32,
+    call: OmegaCallExpressionSyntax, site: i32) -> i32 {
+    transition (call.has_receiver == 0) && (call.acknowledgements == 0) &&
+        (call.target.start < call.target.end) && (source[call.target.start] == '|') &&
+        (call.argument_count == 1) && (call.machine_argument_count == 0) &&
+        (self.bound_total < 16384) {
+        true -> supplier(self.resolve_call_machine(source, call))
+        _ -> unsupported()
+    }
+    machine supplier(index: i32) {
+        transition (index >= 0) && (self.demand.machines[index] == 1) {
+            true -> observation(self.byte_observations[index])
+            _ -> unsupported()
+        }
+    }
+    machine observation(operation: OmegaByteObservation) {
+        transition operation {
+            OmegaByteObservation::NoNul -> parameter(self.slice_cell(source, state_index, 0, self.parser.call_arguments[call.first_argument]))
+            _ -> unsupported()
+        }
+    }
+    machine parameter(slot: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (slot >= first) && (slot < first + self.state_parameter_count(state_index)) &&
+            (self.parameter_types[slot] == omega_shared_byte_slice()) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0) {
+            true -> retain(slot)
+            _ -> unsupported()
+        }
+    }
+    machine retain(slot: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::NoNul;
+        self.entry_bounds[self.bound_total].root = slot;
+        self.entry_bounds[self.bound_total].offset = 0;
+        self.entry_bounds[self.bound_total].field = -1;
+        self.entry_bounds[self.bound_total].minimum = -1;
+        self.entry_bounds[self.bound_total].maximum = -1;
+        self.bound_total = self.bound_total + 1;
+        return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, site); return 0; }
+}
+
+// Only immutable, complete descriptor copies preserve the byte sequence.
+// Stop at every subrange, reborrow or computed descriptor.
+machine OmegaScalarCompiler::byte_view_origin(@mutable self, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::ForwardedReference -> view(self.value_payloads[expression])
+        _ -> return expression
+    }
+    machine view(slot: i32) {
+        transition (slot >= 16384) && (slot < 32768) && (self.cell_types[slot] == omega_shared_byte_slice()) {
+            true -> local(self.parser.local_data_statements[slot - 16384])
+            _ -> return expression
+        }
+    }
+    machine local(row: OmegaLocalDataStatementSyntax) {
+        transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
+            true -> return self.byte_view_origin(row.initial_value)
+            _ -> return expression
+        }
+    }
+}
+
+// Resolve only an already checked call on a shared formal. Its descriptor
+// and bytes cannot change, so this observation survives later evaluations.
+machine OmegaScalarCompiler::no_nul_input(@mutable self, state: i32, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Call -> predicate(self.parser.expressions[expression])
+        _ -> return -1
+    }
+    machine predicate(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Call -> target(self.parser.call_expressions[row.payload0], self.value_payloads[expression])
+            _ -> return -1
+        }
+    }
+    machine target(call: OmegaCallExpressionSyntax, callee: i32) {
+        transition (call.argument_count == 1) && (self.state_owners[callee] >= 0) {
+            true -> operation(self.byte_observations[self.state_owners[callee]], self.parser.call_arguments[call.first_argument])
+            _ -> return -1
+        }
+    }
+    machine operation(kind: OmegaByteObservation, argument: i32) {
+        transition kind {
+            OmegaByteObservation::NoNul -> observed(self.byte_view_origin(argument))
+            _ -> return -1
+        }
+    }
+    machine observed(actual: i32) {
+        transition self.value_kinds[actual] {
+            OmegaCheckedValueKind::ForwardedReference -> parameter(self.value_payloads[actual])
+            _ -> return -1
+        }
+    }
+    machine parameter(slot: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        transition (slot >= first) && (slot < first + self.state_parameter_count(state)) &&
+            (self.parameter_types[slot] == omega_shared_byte_slice()) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0) {
+            true -> return slot
+            _ -> return -1
+        }
+    }
+}
+
+// Use an inherited requirement or the positive result of the sealed
+// observation on this exact shared parameter. Slice length alone says
+// nothing about the contents of an unrelated or shorter view.
+machine OmegaScalarCompiler::prove_no_nul(@mutable self, source: @[u8], state: i32,
+    argument: i32, guard: i32, truth: i32) -> i32 {
+    transition self.value_kinds[argument] {
+        OmegaCheckedValueKind::ForwardedReference -> parameter(self.value_payloads[argument])
+        OmegaCheckedValueKind::QuotedBytes -> literal(self.parser.expressions[argument], self.constant_image.length)
+        _ -> return 0
+    }
+    machine parameter(slot: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        transition (slot >= first) && (slot < first + self.state_parameter_count(state)) &&
+            (self.parameter_types[slot] == omega_shared_byte_slice()) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0) {
+            true -> entry(slot, 0)
+            _ -> return 0
+        }
+    }
+    machine entry(slot: i32, index: i32) {
+        transition index < self.bound_count[state] {
+            true -> bound(slot, index, self.entry_bounds[self.bound_first[state] + index])
+            _ -> condition(slot)
+        }
+    }
+    machine bound(slot: i32, index: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::NoNul -> matches(slot, index, row.root)
+            _ -> entry(slot, index + 1)
+        }
+    }
+    machine matches(slot: i32, index: i32, candidate: i32) {
+        transition slot == candidate { true -> return 1 _ -> entry(slot, index + 1) }
+    }
+    machine condition(slot: i32) {
+        transition (guard >= 0) && (truth == 1) &&
+            (self.no_nul_input(state, self.immutable_value_source(guard)) == slot) {
+            true -> return 1
+            _ -> facts(slot, self.first_operand_fact)
+        }
+    }
+    machine facts(slot: i32, index: i32) {
+        transition index < self.operand_fact_count {
+            true -> fact(slot, index, self.operand_facts[index])
+            _ -> return 0
+        }
+    }
+    machine fact(slot: i32, index: i32, row: OmegaBranchFact) {
+        transition (row.condition >= 0) && (row.truth == 1) &&
+            (self.no_nul_input(state, self.immutable_value_source(row.condition)) == slot) {
+            true -> return 1
+            _ -> facts(slot, index + 1)
+        }
+    }
+    // Decode escapes with the constant evaluator into unused scratch.
+    // Keep the published constant image length and offsets unchanged.
+    machine literal(row: OmegaExpressionSyntax, start: i32) {
+        transition (row.payload2 <= 16777212 - start) && (self.constant_image.decode_quoted(source, row, start) == 1) {
+            true -> bytes(start, start + row.payload2)
+            _ -> return 0
+        }
+    }
+    machine bytes(cursor: i32, end: i32) {
+        transition cursor < end { true -> byte(cursor, end) _ -> return 1 }
+    }
+    machine byte(cursor: i32, end: i32) {
+        transition self.constant_image.bytes[cursor] { 0 -> return 0 _ -> bytes(cursor + 1, end) }
     }
 }
 

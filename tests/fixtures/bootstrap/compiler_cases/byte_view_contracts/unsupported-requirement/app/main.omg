@@ -1,0 +1,7 @@
+use {omega}/language/core/collections/byte_observation.omg as obs;
+
+machine consume(path: @[u8]) -> u8 requires |obs|::valid_utf8(path) { 42 }
+
+machine relay(path: @[u8]) -> u8 requires |obs|::no_nul(path) { consume(path) }
+
+machine main() -> u8 { relay("ok") }
