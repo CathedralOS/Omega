@@ -326,7 +326,7 @@ machine tarjan_dfs_loop(
     call_stack: @mutable [TarjanFrame],
     scc_buf: @mutable [u32],
     out: @mutable [CallGraphOrderEntry],
-    next_index: u32,
+    next_index: @mutable u32,
     tarjan_len: u64,
     call_len: u64,
     out_len: u64,
@@ -364,10 +364,12 @@ machine tarjan_dfs_loop(
                         true -> {
                             match indices[v64] == UNVISITED {
                                 true -> {
-                                    match tarjan_len < tarjan_stack.length && call_len < call_stack.length && next_index < 4294967294u32 {
+                                    let ni: u32 = $next_index;
+                                    match tarjan_len < tarjan_stack.length && call_len < call_stack.length && ni < 4294967294u32 {
                                         true -> {
-                                            indices[v64] = next_index;
-                                            lowlink[v64] = next_index;
+                                            indices[v64] = ni;
+                                            lowlink[v64] = ni;
+                                            $next_index = ni + 1u32;
                                             tarjan_stack[tarjan_len] = v;
                                             on_stack[v64] = true;
                                             call_stack[call_len] = TarjanFrame { node: v, edge_scan: 0u64 };
@@ -384,7 +386,7 @@ machine tarjan_dfs_loop(
                                                 call_stack,
                                                 scc_buf,
                                                 out,
-                                                next_index + 1u32,
+                                                next_index,
                                                 tarjan_len + 1u64,
                                                 call_len + 1u64,
                                                 out_len,
@@ -582,7 +584,7 @@ machine tarjan_roots_loop(
     scc_buf: @mutable [u32],
     out: @mutable [CallGraphOrderEntry],
     out_len: u64,
-    next_index: u32
+    next_index: @mutable u32
 ) -> u64
     requires start <= node_count
         && node_count <= functions.length
@@ -597,13 +599,19 @@ machine tarjan_roots_loop(
 {
     transition start < node_count {
         true -> {
-            match indices[start] == UNVISITED && tarjan_stack.length > 0u64 && call_stack.length > 0u64 && start <= 4294967294u64 && next_index < 4294967294u32 {
+            let ni: u32 = $next_index;
+            match indices[start] == UNVISITED && tarjan_stack.length > 0u64 && call_stack.length > 0u64 && start <= 4294967294u64 && ni < 4294967294u32 {
                 true -> {
-                    indices[start] = next_index;
-                    lowlink[start] = next_index;
+                    indices[start] = ni;
+                    lowlink[start] = ni;
+                    $next_index = ni + 1u32;
                     tarjan_stack[0u64] = start as u32;
                     on_stack[start] = true;
                     call_stack[0u64] = TarjanFrame { node: start as u32, edge_scan: 0u64 };
+                    let dfs_budget: u64 = match edges.length <= 1048576u64 {
+                        true -> edges.length + 256u64,
+                        _ -> 1048832u64
+                    };
                     let next_out: u64 = tarjan_dfs_loop(
                         node_count,
                         edges,
@@ -617,16 +625,12 @@ machine tarjan_roots_loop(
                         call_stack,
                         scc_buf,
                         out,
-                        next_index + 1u32,
+                        next_index,
                         1u64,
                         1u64,
                         out_len,
-                        4096u64
+                        dfs_budget
                     );
-                    let bumped_index: u32 = match next_index <= 4294967000u32 {
-                        true -> next_index + 64u32,
-                        _ -> next_index
-                    };
                     tarjan_roots_loop(
                         node_count,
                         start + 1u64,
@@ -642,7 +646,7 @@ machine tarjan_roots_loop(
                         scc_buf,
                         out,
                         next_out,
-                        bumped_index
+                        next_index
                     )
                 },
                 _ ->
@@ -715,156 +719,21 @@ public machine compute_call_graph_order(
     functions: @[FunctionCallFacts],
     out: @mutable [CallGraphOrderEntry]
 ) -> u64
-    requires node_count <= 16u64 && node_count <= functions.length
+    requires node_count <= 128u64 && node_count <= functions.length
     ensures result <= out.length
 {
-    let zero_frame: TarjanFrame = TarjanFrame { node: 0u32, edge_scan: 0u64 };
-    mutable has_self_loop: [bool; 16] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-    ];
-    mutable has_direct_caller: [bool; 16] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-    ];
-    mutable indices: [u32; 16] = [
-        UNVISITED,
-        UNVISITED,
-        UNVISITED,
-        UNVISITED,
-        UNVISITED,
-        UNVISITED,
-        UNVISITED,
-        UNVISITED,
-        UNVISITED,
-        UNVISITED,
-        UNVISITED,
-        UNVISITED,
-        UNVISITED,
-        UNVISITED,
-        UNVISITED,
-        UNVISITED
-    ];
-    mutable lowlink: [u32; 16] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
-    ];
-    mutable on_stack: [bool; 16] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-    ];
-    mutable tarjan_stack: [u32; 16] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
-    ];
-    mutable call_stack: [TarjanFrame; 16] = [
-        zero_frame,
-        zero_frame,
-        zero_frame,
-        zero_frame,
-        zero_frame,
-        zero_frame,
-        zero_frame,
-        zero_frame,
-        zero_frame,
-        zero_frame,
-        zero_frame,
-        zero_frame,
-        zero_frame,
-        zero_frame,
-        zero_frame,
-        zero_frame
-    ];
-    mutable scc_buf: [u32; 16] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
-    ];
+    mutable has_self_loop: [bool; 128];
+    mutable has_direct_caller: [bool; 128];
+    mutable indices: [u32; 128];
+    mutable lowlink: [u32; 128];
+    mutable on_stack: [bool; 128];
+    mutable tarjan_stack: [u32; 128];
+    mutable call_stack: [TarjanFrame; 128];
+    mutable scc_buf: [u32; 128];
+    mutable next_index: u32 = 0u32;
     init_bool_false(@mutable has_self_loop[..], node_count, 0u64);
     init_bool_false(@mutable has_direct_caller[..], node_count, 0u64);
+    init_bool_false(@mutable on_stack[..], node_count, 0u64);
     init_u32_unvisited(@mutable indices[..], node_count, 0u64);
     mark_graph_flags_loop(node_count, edges, 0u64, @mutable has_self_loop[..], @mutable has_direct_caller[..]);
     tarjan_roots_loop(
@@ -882,7 +751,7 @@ public machine compute_call_graph_order(
         @mutable scc_buf[..],
         out,
         0u64,
-        0u32
+        @mutable next_index
     )
 }
 
