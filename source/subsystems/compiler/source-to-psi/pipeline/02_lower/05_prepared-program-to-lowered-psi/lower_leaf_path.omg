@@ -7336,16 +7336,26 @@ public machine is_stmt_match_tok(
     requires i < 4094
     terminates?
 {
+    token_after_match(ts, i) == |lex|::TOK_SEMI
+}
+
+public machine token_after_match(
+    ts: @|lex|::TokenStream,
+    i: u64
+) -> u16
+    requires i < 4094
+    terminates?
+{
     find_lb(ts, i + 1)
     machine find_lb(
         ts: @|lex|::TokenStream,
         cur: u64
-    ) -> bool
+    ) -> u16
         terminates?
     {
         let k: u16 = |lcor|::tok_kind(ts, cur);
         transition {
-            cur > ts.count || cur >= 4094 || k == |lex|::TOK_EOF || k == |lex|::TOK_SEMI -> false,
+            cur > ts.count || cur >= 4094 || k == |lex|::TOK_EOF || k == |lex|::TOK_SEMI -> |lex|::TOK_EOF,
             k == |lex|::TOK_LBRACE -> scan_rb(ts, cur + 1, 1),
             _ -> find_lb(ts, cur + 1)
         }
@@ -7354,15 +7364,16 @@ public machine is_stmt_match_tok(
         ts: @|lex|::TokenStream,
         cur: u64,
         d: u64
-    ) -> bool
+    ) -> u16
         terminates?
     {
         let k: u16 = |lcor|::tok_kind(ts, cur);
         transition {
-            cur > ts.count || cur >= 4094 || k == |lex|::TOK_EOF -> false,
+            cur > ts.count || cur >= 4094 || k == |lex|::TOK_EOF -> |lex|::TOK_EOF,
+            k == |lex|::TOK_LBRACE && d >= 32 -> |lex|::TOK_EOF,
             k == |lex|::TOK_LBRACE && d < 32 -> scan_rb(ts, cur + 1, d + 1),
             k == |lex|::TOK_RBRACE && d > 1 -> scan_rb(ts, cur + 1, d - 1),
-            k == |lex|::TOK_RBRACE -> (|lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_SEMI),
+            k == |lex|::TOK_RBRACE -> |lcor|::tok_kind(ts, cur + 1),
             _ -> scan_rb(ts, cur + 1, d)
         }
     }
