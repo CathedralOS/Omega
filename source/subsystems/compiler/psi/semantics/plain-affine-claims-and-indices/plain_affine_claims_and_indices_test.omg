@@ -13,8 +13,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -371,4 +370,52 @@ public machine test_flat_sorted_place_claims_index()
     assert_true(span_place2_after.start_index == 1u64 && span_place2_after.end_index == 2u64);
     assert_true(place_claims[1u64].claim_slot == 5u32);
     assert_true(place_claims[2u64].place_slot == 3u32 && place_claims[2u64].claim_slot == 7u32);
+}
+
+public machine test_close_bounds_csr_multihop_transitivity_and_weak_cycle()
+    satisfies PlainAffineClaimsAndIndicesTests::run
+    crashes? Trap
+{
+    // Mirror Rust `close_propagates_multihop_weak_and_strict_transitivity_and_antisymmetry`:
+    // Chain: v1 <= v2 <= v3 < v4 <= v5 <= v6
+    let v1: |irt|::Atom = |irt|::Atom { is_literal: false, val: 1u64 };
+    let v2: |irt|::Atom = |irt|::Atom { is_literal: false, val: 2u64 };
+    let v3: |irt|::Atom = |irt|::Atom { is_literal: false, val: 3u64 };
+    let v4: |irt|::Atom = |irt|::Atom { is_literal: false, val: 4u64 };
+    let v5: |irt|::Atom = |irt|::Atom { is_literal: false, val: 5u64 };
+    let v6: |irt|::Atom = |irt|::Atom { is_literal: false, val: 6u64 };
+
+    let b0: |irt|::BoundsTable = |irt|::empty_bounds();
+    let b1: |irt|::BoundsTable = |irt|::add_weak(b0, v1, v2);
+    let b2: |irt|::BoundsTable = |irt|::add_weak(b1, v2, v3);
+    let b3: |irt|::BoundsTable = |irt|::add_strict(b2, v3, v4);
+    let b4: |irt|::BoundsTable = |irt|::add_weak(b3, v4, v5);
+    let b5: |irt|::BoundsTable = |irt|::add_weak(b4, v5, v6);
+    let closed: |irt|::BoundsTable = |irt|::close_bounds(b5);
+
+    // Multi-hop weak-before-strict and strict-before-weak both yield NotEqual (1).
+    assert_true(|irt|::compare_atoms(closed, v1, v6) == 1u64);
+    assert_true(|irt|::compare_atoms(closed, v1, v4) == 1u64);
+    assert_true(|irt|::compare_atoms(closed, v2, v5) == 1u64);
+    assert_true(|irt|::compare_atoms(closed, v3, v6) == 1u64);
+    assert_true(|irt|::bounds_has_strict(closed, v1, v6));
+    assert_true(|irt|::bounds_has_weak(closed, v1, v3));
+    assert_true(|irt|::bounds_has_weak(closed, v4, v6));
+
+    // Weak-only pairs remain Unknown (2) for inequality.
+    assert_true(|irt|::compare_atoms(closed, v1, v3) == 2u64);
+    assert_true(|irt|::compare_atoms(closed, v4, v6) == 2u64);
+
+    // Multi-hop weak cycle collapses equalities via antisymmetry: v10 <= v11 <= v12 <= v10.
+    let v10: |irt|::Atom = |irt|::Atom { is_literal: false, val: 10u64 };
+    let v11: |irt|::Atom = |irt|::Atom { is_literal: false, val: 11u64 };
+    let v12: |irt|::Atom = |irt|::Atom { is_literal: false, val: 12u64 };
+    let c1: |irt|::BoundsTable = |irt|::add_weak(b0, v10, v11);
+    let c2: |irt|::BoundsTable = |irt|::add_weak(c1, v11, v12);
+    let c3: |irt|::BoundsTable = |irt|::add_weak(c2, v12, v10);
+    let cycle_closed: |irt|::BoundsTable = |irt|::close_bounds(c3);
+
+    assert_true(|irt|::compare_atoms(cycle_closed, v10, v11) == 0u64);
+    assert_true(|irt|::compare_atoms(cycle_closed, v10, v12) == 0u64);
+    assert_true(|irt|::compare_atoms(cycle_closed, v11, v12) == 0u64);
 }
