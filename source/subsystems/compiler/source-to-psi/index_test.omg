@@ -1665,6 +1665,7 @@ machine index_stream_selected_machine(
         declarations: @|pops|::StreamDeclIndex,
         complete: bool
     ) -> bool
+        requires src.length >= 441
         terminates?
     {
         let caller: u64 = |index|::begin_stream_file_batch(src, 0, 0, 18, 8, 291, 150, prog);
@@ -1687,6 +1688,7 @@ machine index_stream_selected_machine(
         prog: @mutable |pops|::ProgramArena,
         declarations: @|pops|::StreamDeclIndex
     ) -> bool
+        requires src.length >= 291
         terminates?
     {
         let caller: u64 = |index|::begin_stream_file_batch(src, 0, 0, 18, 8, 165, 126, prog);
