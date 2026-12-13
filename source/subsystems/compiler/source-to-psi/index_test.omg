@@ -1555,6 +1555,50 @@ machine index_stream_operations(
     require_true(declarations.count == 0 && declarations.overflow_count == 1 && declarations.operation_count == 0 && declarations.trait_sig_len == 65535);
 }
 
+machine index_selection_owners(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let right: @[u8] = "trait Step { machine run(); } trait Other { machine run(); } machine work() {} Worker satisfies Step { Step::run = work; }";
+    let wrong: @[u8] = "trait Step { machine run(); } trait Other { machine run(); } machine work() {} Worker satisfies Step { Other::run = work; }";
+    require_true(|index|::scan_file(right, ts, prog));
+    require_true(!|index|::scan_file(wrong, ts, prog) && prog.err_kind == |arena|::CHK_TRAIT_MISSING_OP);
+
+    let src: @[u8] = "step.omgmain.omgpublic trait Step { machine run(x:u64) -> u64; }use step.omg as s;machine work(n:u64) -> u64 { n }Worker satisfies |s|::Step { |s|::Step::run = work; }";
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    |arena|::reset_program(prog);
+    let provider: u64 = |index|::begin_stream_file_batch(src, 0, 0, 0, 8, 16, 48, prog);
+    require_true(provider > 0 && |index|::scan_stream_item(src, 16, 64, ts, prog) && |index|::finish_indexed_stream_file_batch(
+        src,
+        provider,
+        ts,
+        prog,
+        false,
+        @declarations,
+        false
+    ));
+    |arena|::stream_decl_record_batch(src, prog, 0, |arena|::fnv1a_span32(src, 0, 8), true, @mutable declarations);
+    let caller: u64 = |index|::begin_stream_file_batch(src, 0, 0, 8, 8, 64, 103, prog);
+    require_true(caller > 0 && |index|::scan_stream_item(src, 64, 82, ts, prog) && |index|::scan_stream_item(src, 82, 114, ts, prog) && |index|::scan_stream_item(
+        src,
+        114,
+        167,
+        ts,
+        prog
+    ));
+    require_true(|index|::finish_indexed_stream_file_batch(src, caller, ts, prog, false, @declarations, true) && |index|::validate_stream_sat_sidx(
+        src,
+        prog,
+        @declarations
+    ));
+    require_true(prog.sat_row_count == 1 && prog.sat_rows[1].impl_decl == 1 && prog.sat_rows[1].trait_op_decl > 0);
+}
+
 machine index_stream_operation_contracts(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena

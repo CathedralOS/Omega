@@ -6231,7 +6231,7 @@ public machine validate_stream_sat_sidx(
             _ -> 0
         };
         transition {
-            impl_did == 0 -> true,
+            impl_did == 0 -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_MISSING_OP, row.sel_name_start),
             impl_did < |arena|::MAX_DECLS && owner > 0 && owner < |arena|::MAX_DECLS && chk_sigs(src, prog, sidx, impl_did, op, is_gen, t_as, t_al) -> {
                 let member: u64 = |arena|::restore_stream_operation(src, prog, sidx, owner, op, row.op_name_start, row.op_name_len);
                 transition member > 0 && member < |arena|::MAX_DECLS {
@@ -6342,7 +6342,12 @@ public machine validate_stream_sat_sidx(
                         true -> |arena|::fnv1a_span(src, r.op_name_start, r.op_name_len),
                         _ -> 0
                     };
-                    let hit: bool = k_ok && rnh == op_nh;
+                    let hit: bool = k_ok && rnh == op_nh && sat_did < |arena|::MAX_DECLS && |icor|::row_matches_owner(
+                        src,
+                        prog,
+                        r,
+                        prog.decls[sat_did].const_val
+                    );
                     let nf: u64 = match hit && first_r == 0 {
                         true -> r_idx,
                         _ -> first_r

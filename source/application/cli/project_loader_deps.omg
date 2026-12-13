@@ -3798,8 +3798,7 @@ public machine materialize_stream_stubs_for_file_ex(
                                     row_kind: |ptab|::SAT_ROW_INLINE,
                                     op_name_start: op_s,
                                     op_name_len: op_l,
-                                    sel_name_start: 0,
-                                    sel_name_len: 0
+                                    ..
                                 },
                                 op_s
                             );

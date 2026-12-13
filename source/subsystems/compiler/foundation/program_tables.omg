@@ -1141,7 +1141,9 @@ public data SatisfiesRow [copy] {
     row_kind: u8; // SAT_ROW_*
     op_name_start: u64; // Requirement op name span in src
     op_name_len: u64;
-    sel_name_start: u64; // Selection target machine name span (SAT_ROW_SELECT only)
+    owner_start: u64; // Declaring trait path of an explicit selection.
+    owner_len: u64;
+    sel_name_start: u64; // Selection target path, including its import qualifier.
     sel_name_len: u64;
 }
 

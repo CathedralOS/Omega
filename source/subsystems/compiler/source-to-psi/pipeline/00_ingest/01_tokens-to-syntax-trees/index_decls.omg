@@ -5490,7 +5490,7 @@ machine verify_one_op(
         terminates?
     {
         let sat_pos: u64 = prog.decls[sat_did].name_start;
-        let rm: |icor|::RowMatchRes = |icor|::find_sat_rows_for_op(src, prog, sat_did, sig_d.name_start, sig_d.name_len);
+        let rm: |icor|::RowMatchRes = |icor|::find_sat_rows_for_op(src, prog, sat_did, tdid, sig_d.name_start, sig_d.name_len);
         transition {
             rm.count > 1 -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_DUPLICATE_OP, sat_pos),
             rm.count == 0 && op.has_default != 0 -> push_def(prog, sat_did, op.sig_decl, sig_d.name_start, sig_d.name_len),
@@ -5516,8 +5516,7 @@ machine verify_one_op(
             row_kind: |arena|::SAT_ROW_DEFAULT,
             op_name_start: ns,
             op_name_len: nl,
-            sel_name_start: 0,
-            sel_name_len: 0
+            ..
         };
         |arena|::push_sat_row(prog, row, ns)
     }

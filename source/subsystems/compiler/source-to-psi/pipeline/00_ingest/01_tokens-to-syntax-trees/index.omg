@@ -586,7 +586,7 @@ machine scan_satisfies(
             k == |lex|::TOK_PUBLIC && k1 == |lex|::TOK_MACHINE -> scan_one_inline(src, ts, cur + 1, |arena|::FLAG_PUBLIC, sdid, prog),
             k == |lex|::TOK_PUBLIC && k1 == |lex|::TOK_BOUNDARY && k2 == |lex|::TOK_MACHINE ->
                 scan_one_inline(src, ts, cur + 2, |arena|::FLAG_PUBLIC | |arena|::FLAG_BOUNDARY_OP, sdid, prog),
-            k == |lex|::TOK_IDENT -> scan_one_select(ts, cur, sdid, prog),
+            k == |lex|::TOK_IDENT || k == |lex|::TOK_PIPE -> scan_one_select(ts, cur, sdid, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, cur))
         };
         transition next_i > cur {
@@ -636,8 +636,7 @@ machine scan_satisfies(
             row_kind: |arena|::SAT_ROW_INLINE,
             op_name_start: ns,
             op_name_len: nl,
-            sel_name_start: 0,
-            sel_name_len: 0
+            ..
         };
         transition |arena|::push_sat_row(prog, row, ns) && scan_nested_machines(src, ts, m_idx, next_i, impl_did, prog) {
             true -> next_i,
@@ -645,7 +644,8 @@ machine scan_satisfies(
         }
     }
 
-    // Selection row: `[Trait::]op = [|alias|::]target;`
+    // A selection binds two paths. Keep the owner of the requirement
+    // distinct from the path to the existing implementation.
     machine scan_one_select(
         ts: @|lex|::TokenStream,
         cur: u64,
@@ -655,57 +655,70 @@ machine scan_satisfies(
         requires cur < 4090
         terminates?
     {
-        let has_qual: bool = |icor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON2 && |icor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT;
-        let op_i: u64 = match has_qual {
-            true -> cur + 2,
+        let owner: u64 = path_name(ts, cur);
+        let qualified: bool = owner < 4090 && |icor|::tok_kind(ts, owner + 1) == |lex|::TOK_COLON2;
+        let op: u64 = match qualified && owner < 4090 {
+            true -> owner + 2,
             _ -> cur
         };
-        let eq_i: u64 = op_i + 1;
-        let rhs_i: u64 = op_i + 2;
-        transition eq_i < 4092 && |icor|::tok_kind(ts, eq_i) == |lex|::TOK_EQ {
-            true -> parse_rhs(ts, op_i, rhs_i, sdid, prog),
+        transition op < 4092 && |icor|::tok_kind(ts, op) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, op + 1) == |lex|::TOK_EQ {
+            true -> parse_rhs(ts, cur, owner, op, sdid, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, cur))
+        }
+    }
+
+    machine path_name(
+        ts: @|lex|::TokenStream,
+        first: u64
+    ) -> u64 {
+        match first < 4090 && |icor|::tok_kind(ts, first) == |lex|::TOK_PIPE && |icor|::tok_kind(ts, first + 1) == |lex|::TOK_IDENT && |icor|::tok_kind(
+                ts,
+                first + 2
+            ) == |lex|::TOK_PIPE && |icor|::tok_kind(ts, first + 3) == |lex|::TOK_COLON2 && |icor|::tok_kind(ts, first + 4) == |lex|::TOK_IDENT {
+            true -> first + 4,
+            _ -> first
         }
     }
 
     machine parse_rhs(
         ts: @|lex|::TokenStream,
-        op_i: u64,
-        rhs_i: u64,
+        first: u64,
+        owner: u64,
+        op: u64,
         sdid: u64,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
-        requires op_i < 4092, rhs_i < 4094
+        requires op < 4092
         terminates?
     {
-        let has_mod: bool = rhs_i < 4089 && |icor|::tok_kind(ts, rhs_i) == |lex|::TOK_PIPE && |icor|::tok_kind(ts, rhs_i + 1) == |lex|::TOK_IDENT
-            && |icor|::tok_kind(ts, rhs_i + 2) == |lex|::TOK_PIPE && |icor|::tok_kind(ts, rhs_i + 3) == |lex|::TOK_COLON2;
-        let tgt_i: u64 = match has_mod {
-            true -> rhs_i + 4,
-            _ -> rhs_i
-        };
-        let semi_i: u64 = tgt_i + 1;
-        let op_s: u64 = |icor|::tok_start(ts, op_i);
-        let op_l: u64 = ts.tokens[op_i].len;
-        let tgt_s: u64 = |icor|::tok_start(ts, tgt_i);
-        let tgt_l: u64 = ts.tokens[tgt_i].len;
-        let row: |ptab|::SatisfiesRow = |ptab|::SatisfiesRow {
-            sat_decl: sdid,
-            trait_op_decl: 0,
-            impl_decl: 0,
-            row_kind: |arena|::SAT_ROW_SELECT,
-            op_name_start: op_s,
-            op_name_len: op_l,
-            sel_name_start: tgt_s,
-            sel_name_len: tgt_l
-        };
-        transition tgt_i < 4094 && |icor|::tok_kind(ts, tgt_i) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, semi_i) == |lex|::TOK_SEMI && |arena|::push_sat_row(
-                prog,
-                row,
-                op_s
-            ) {
-            true -> (semi_i + 1),
-            _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, rhs_i))
+        let target: u64 = path_name(ts, op + 2);
+        let start: u64 = |icor|::tok_start(ts, first);
+        let end: u64 = |icor|::tok_end(ts, owner);
+        let target_start: u64 = |icor|::tok_start(ts, op + 2);
+        let target_end: u64 = |icor|::tok_end(ts, target);
+        transition target < 4094 && |icor|::tok_kind(ts, target) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, target + 1) == |lex|::TOK_SEMI && target_end > target_start
+                && end > start {
+            true -> {
+                let row: |ptab|::SatisfiesRow = |ptab|::SatisfiesRow {
+                    sat_decl: sdid,
+                    row_kind: |arena|::SAT_ROW_SELECT,
+                    owner_start: start,
+                    owner_len: match first != op {
+                        true -> end - start,
+                        _ -> 0
+                    },
+                    op_name_start: |icor|::tok_start(ts, op),
+                    op_name_len: ts.tokens[op].len,
+                    sel_name_start: target_start,
+                    sel_name_len: target_end - target_start,
+                    ..
+                };
+                match |arena|::push_sat_row(prog, row, start) {
+                    true -> target + 2,
+                    _ -> 0
+                }
+            },
+            _ -> |icor|::fail_zero(prog, target_start)
         }
     }
 
