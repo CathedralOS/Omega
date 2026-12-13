@@ -96,6 +96,90 @@ fn identity_at(machine: MachineId, concerns: Construct, detail: impl Into<String
     }
 }
 
+const VISITED_TYPE_IDENTITIES_INLINE_LIMIT: usize = 16;
+
+enum VisitedTypeIdentities {
+    Inline(Vec<NormalizedTypeIdentity>),
+    Table {
+        slots: Box<[Option<NormalizedTypeIdentity>]>,
+        occupied: usize,
+    },
+}
+
+impl VisitedTypeIdentities {
+    fn new() -> Self {
+        Self::Inline(Vec::new())
+    }
+
+    fn identity_hash(identity: NormalizedTypeIdentity) -> usize {
+        let raw = identity
+            .storage_index()
+            .map_or(0u64, |slot| slot as u64 + 1);
+        let mixed = raw.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9) as usize
+    }
+
+    fn insert(&mut self, identity: NormalizedTypeIdentity) -> bool {
+        match self {
+            Self::Inline(entries) => {
+                if entries.contains(&identity) {
+                    return false;
+                }
+                if entries.len() < VISITED_TYPE_IDENTITIES_INLINE_LIMIT {
+                    entries.push(identity);
+                    return true;
+                }
+                let mut slots =
+                    vec![None; VISITED_TYPE_IDENTITIES_INLINE_LIMIT * 4].into_boxed_slice();
+                let mut occupied = 0usize;
+                for existing in entries.drain(..) {
+                    if Self::insert_into_slots(&mut slots, existing) {
+                        occupied += 1;
+                    }
+                }
+                let inserted = Self::insert_into_slots(&mut slots, identity);
+                if inserted {
+                    occupied += 1;
+                }
+                *self = Self::Table { slots, occupied };
+                inserted
+            }
+            Self::Table { slots, occupied } => {
+                if (*occupied + 1) * 10 >= slots.len() * 7 {
+                    let mut grown = vec![None; slots.len() * 2].into_boxed_slice();
+                    for existing in slots.iter().flatten().copied() {
+                        Self::insert_into_slots(&mut grown, existing);
+                    }
+                    *slots = grown;
+                }
+                let inserted = Self::insert_into_slots(slots, identity);
+                if inserted {
+                    *occupied += 1;
+                }
+                inserted
+            }
+        }
+    }
+
+    fn insert_into_slots(
+        slots: &mut [Option<NormalizedTypeIdentity>],
+        identity: NormalizedTypeIdentity,
+    ) -> bool {
+        let mask = slots.len() - 1;
+        let mut slot_index = Self::identity_hash(identity) & mask;
+        loop {
+            match slots[slot_index] {
+                None => {
+                    slots[slot_index] = Some(identity);
+                    return true;
+                }
+                Some(existing) if existing == identity => return false,
+                Some(_) => slot_index = (slot_index + 1) & mask,
+            }
+        }
+    }
+}
+
 pub(in crate::read) struct NominalTypeSource {
     callee: MachineId,
     position: CallTypePosition,
@@ -148,23 +232,15 @@ impl Program<'_> {
         let inputs = self.machine_context(callee).map(|row| &row.const_scope)?;
         let mut pending = vec![(source.reference, source.scope.clone())];
         let mut used = Vec::new();
-        let mut visited = Vec::new();
+        let mut visited = VisitedTypeIdentities::new();
         while let Some((reference, scope)) = pending.pop() {
             let supplied = scope.supplied_type_reference(self.typed, reference).ok()?;
             let identity = supplied.type_identity(self.typed);
             if !identity.is_valid() {
                 continue;
             }
-            match visited.last() {
-                None => visited.push(identity),
-                Some(&last) if identity > last => visited.push(identity),
-                Some(&last) if identity == last => continue,
-                Some(_) => {
-                    let Err(insert_at) = visited.binary_search(&identity) else {
-                        continue;
-                    };
-                    visited.insert(insert_at, identity);
-                }
+            if !visited.insert(identity) {
+                continue;
             }
             let scope = supplied.scope;
             let mut child = |reference| pending.push((reference, scope.clone()));
@@ -1686,6 +1762,24 @@ mod tests {
                 refusal.detail,
                 "call nominal const call lost its emitted coordinate"
             );
+        }
+    }
+
+    #[test]
+    fn visited_type_identities_deduplicates_across_inline_and_table_growth() {
+        let table = crate::source_state::type_identity::TypeIdentityTable::default();
+        let identities: Vec<NormalizedTypeIdentity> = (0..48)
+            .map(|entry_index| table.intern(&format!("Nominal{entry_index}")))
+            .collect();
+        let mut visited = VisitedTypeIdentities::new();
+
+        for &identity in &identities {
+            assert!(visited.insert(identity));
+            assert!(!visited.insert(identity));
+        }
+        assert!(matches!(visited, VisitedTypeIdentities::Table { .. }));
+        for &identity in identities.iter().rev() {
+            assert!(!visited.insert(identity));
         }
     }
 }

@@ -7,9 +7,94 @@ use crate::canonical;
 use crate::read::{Program, contracts::ClauseScope};
 use crate::source_state::SourceTypeApplication;
 use crate::source_state::data::TypeParameterKind;
+use crate::source_state::type_identity::NormalizedTypeIdentity;
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use semantic_vocabulary::{MachineId, Proposition, ScalarTerm, ScalarType};
 use terminal_check_tables::Checked;
+
+const VISITED_IDENTITY_PAIRS_INLINE_LIMIT: usize = 16;
+
+enum VisitedIdentityPairs {
+    Inline(Vec<(NormalizedTypeIdentity, NormalizedTypeIdentity)>),
+    Table {
+        slots: Box<[Option<(NormalizedTypeIdentity, NormalizedTypeIdentity)>]>,
+        occupied: usize,
+    },
+}
+
+impl VisitedIdentityPairs {
+    fn new() -> Self {
+        Self::Inline(Vec::new())
+    }
+
+    fn pair_hash(pair: (NormalizedTypeIdentity, NormalizedTypeIdentity)) -> usize {
+        let left = pair.0.storage_index().map_or(0u64, |slot| slot as u64 + 1);
+        let right = pair.1.storage_index().map_or(0u64, |slot| slot as u64 + 1);
+        let mixed =
+            left.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ right.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        (mixed ^ (mixed >> 30)).wrapping_mul(0x94d0_49bb_1331_11eb) as usize
+    }
+
+    fn insert(&mut self, pair: (NormalizedTypeIdentity, NormalizedTypeIdentity)) -> bool {
+        match self {
+            Self::Inline(entries) => {
+                if entries.contains(&pair) {
+                    return false;
+                }
+                if entries.len() < VISITED_IDENTITY_PAIRS_INLINE_LIMIT {
+                    entries.push(pair);
+                    return true;
+                }
+                let mut slots =
+                    vec![None; VISITED_IDENTITY_PAIRS_INLINE_LIMIT * 4].into_boxed_slice();
+                let mut occupied = 0usize;
+                for existing in entries.drain(..) {
+                    if Self::insert_into_slots(&mut slots, existing) {
+                        occupied += 1;
+                    }
+                }
+                let inserted = Self::insert_into_slots(&mut slots, pair);
+                if inserted {
+                    occupied += 1;
+                }
+                *self = Self::Table { slots, occupied };
+                inserted
+            }
+            Self::Table { slots, occupied } => {
+                if (*occupied + 1) * 10 >= slots.len() * 7 {
+                    let mut grown = vec![None; slots.len() * 2].into_boxed_slice();
+                    for existing in slots.iter().flatten().copied() {
+                        Self::insert_into_slots(&mut grown, existing);
+                    }
+                    *slots = grown;
+                }
+                let inserted = Self::insert_into_slots(slots, pair);
+                if inserted {
+                    *occupied += 1;
+                }
+                inserted
+            }
+        }
+    }
+
+    fn insert_into_slots(
+        slots: &mut [Option<(NormalizedTypeIdentity, NormalizedTypeIdentity)>],
+        pair: (NormalizedTypeIdentity, NormalizedTypeIdentity),
+    ) -> bool {
+        let mask = slots.len() - 1;
+        let mut slot_index = Self::pair_hash(pair) & mask;
+        loop {
+            match slots[slot_index] {
+                None => {
+                    slots[slot_index] = Some(pair);
+                    return true;
+                }
+                Some(existing) if existing == pair => return false,
+                Some(_) => slot_index = (slot_index + 1) & mask,
+            }
+        }
+    }
+}
 
 impl Program<'_> {
     fn equation_operand(&self, source: &SourceTypeApplication) -> Option<SourceTypeApplication> {
@@ -74,7 +159,7 @@ impl Program<'_> {
             substitutions: Vec::new(),
         };
         let mut pending = vec![(operand(left), operand(right))];
-        let mut visited = Vec::new();
+        let mut visited = VisitedIdentityPairs::new();
         let mut obligations = Vec::new();
         while let Some((left, right)) = pending.pop() {
             let (Some(left), Some(right)) =
@@ -140,17 +225,8 @@ impl Program<'_> {
             if left_id == right_id {
                 continue;
             }
-            let pair = (left_id, right_id);
-            match visited.last() {
-                None => visited.push(pair),
-                Some(&last) if pair > last => visited.push(pair),
-                Some(&last) if pair == last => continue,
-                Some(_) => {
-                    let Err(insert_at) = visited.binary_search(&pair) else {
-                        continue;
-                    };
-                    visited.insert(insert_at, pair);
-                }
+            if !visited.insert((left_id, right_id)) {
+                continue;
             }
             let table = &self.typed.type_reference_table;
             let (
@@ -244,5 +320,46 @@ impl Program<'_> {
             }
         }
         canonical::conjunction(obligations, machine).map(Some)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::type_identity::TypeIdentityTable;
+
+    #[test]
+    fn visited_identity_pairs_deduplicates_across_inline_and_table_growth() {
+        let table = TypeIdentityTable::default();
+        let identities: Vec<NormalizedTypeIdentity> = (0..40)
+            .map(|entry_index| table.intern(&format!("Type{entry_index}")))
+            .collect();
+        let mut visited = VisitedIdentityPairs::new();
+
+        for entry_index in 0..identities.len() {
+            let pair = (
+                identities[entry_index],
+                identities[(entry_index + 7) % identities.len()],
+            );
+            assert!(visited.insert(pair), "first insert of {entry_index}");
+            assert!(!visited.insert(pair), "duplicate insert of {entry_index}");
+        }
+        assert!(matches!(visited, VisitedIdentityPairs::Table { .. }));
+        for entry_index in 0..identities.len() {
+            let pair = (
+                identities[entry_index],
+                identities[(entry_index + 7) % identities.len()],
+            );
+            assert!(!visited.insert(pair), "re-check existing {entry_index}");
+            let reversed = (pair.1, pair.0);
+            assert!(
+                visited.insert(reversed),
+                "ordered pair distinct {entry_index}"
+            );
+            assert!(
+                !visited.insert(reversed),
+                "duplicate reversed {entry_index}"
+            );
+        }
     }
 }
