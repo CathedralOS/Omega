@@ -189,3 +189,35 @@ public machine test_source_capture_request_and_selected_table()
     require_true(f_main.found && f_main.row_index == 2u32);
     require_true(!f_miss.found);
 }
+
+public machine test_capture_request_interior()
+    satisfies SourceSelectionTests::run
+    crashes? Trap
+{
+    let paths: @[u8] = "aecbdc";
+    mutable entries: [|sel|::CaptureEntry; 5];
+    require_true(add(paths, @mutable entries[..], 0, 0, |sel|::OBLIGATION_REQUIRED) == |sel|::REQ_OK);
+    require_true(add(paths, @mutable entries[..], 1, 1, |sel|::OBLIGATION_OPTIONAL) == |sel|::REQ_OK);
+    require_true(add(paths, @mutable entries[..], 2, 2, |sel|::OBLIGATION_REQUIRED) == |sel|::REQ_OK);
+    require_true(add(paths, @mutable entries[..], 3, 3, |sel|::OBLIGATION_OPTIONAL) == |sel|::REQ_OK);
+    require_true(add(paths, @mutable entries[..], 4, 4, |sel|::OBLIGATION_REQUIRED) == |sel|::REQ_OK);
+    require_true(add(paths, @mutable entries[..], 5, 5, |sel|::OBLIGATION_OPTIONAL) == |sel|::REQ_ERR_DUPLICATE);
+    require_true(entries[0].path.start == 0 && entries[1].path.start == 3 && entries[2].path.start == 2 && entries[3].path.start == 4 && entries[4].path.start == 1);
+    require_true(entries[1].obligation == |sel|::OBLIGATION_OPTIONAL && entries[2].obligation == |sel|::OBLIGATION_REQUIRED && entries[4].obligation == |sel|::OBLIGATION_OPTIONAL);
+
+    machine add(
+        paths: @[u8],
+        entries: @mutable [|sel|::CaptureEntry],
+        count: u64,
+        offset: u64,
+        obligation: u8
+    ) -> u8
+        requires count <= entries.length, offset < paths.length
+    {
+        let path: |sel|::PathSpan = |sel|::PathSpan { start: offset, len: 1u64 };
+        transition path.start <= paths.length && path.len <= paths.length - path.start {
+            true -> |sel|::register_capture_entry(paths, entries, count, path, obligation).status,
+            _ -> |sel|::REQ_ERR_NONCANONICAL
+        }
+    }
+}
