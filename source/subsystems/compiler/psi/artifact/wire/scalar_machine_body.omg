@@ -176,6 +176,7 @@ public data ScalarOperation [copy] {
 
 public data ScalarBodyResult [copy] {
     ok: bool;
+    termination_guaranteed: bool;
     next_offset: u64;
     parameter_count: u64;
     operation_count: u64;
@@ -672,8 +673,7 @@ machine read_operations(
                                 true -> {
                                     body.site_count = next_site + 1;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             read_operations(bytes, pos, rows, sites, block_id, body, arguments, count, op_index + 1)
                         }
@@ -1026,15 +1026,18 @@ machine empty_service_ceiling(
 
 machine termination_promise(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor
+    pos: @mutable |cursor|::Cursor,
+    body: @mutable ScalarBodyResult
 ) -> bool {
     let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    body.termination_guaranteed = tag.ok && tag.value == |contract|::TERMINATION_TERMINATES;
     tag.ok && (tag.value == |contract|::TERMINATION_TERMINATES || tag.value == |contract|::TERMINATION_NO_GUARANTEE)
 }
 
 machine contract_tail(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor
+    pos: @mutable |cursor|::Cursor,
+    body: @mutable ScalarBodyResult
 ) -> bool {
     // No result lifetimes, entry claims, service reach or synchronous entries.
     // Explicit empty crash routes and explicit non-suspending/non-blocking promises.
@@ -1048,7 +1051,7 @@ machine contract_tail(
         !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) || !byte_is(bytes, pos, 0) -> false,
         // Empty service ceiling, synchronous entries and explicit writes.
         !empty_lists(bytes, pos, 2) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> false,
-        !termination_promise(bytes, pos) -> false,
+        !termination_promise(bytes, pos, body) -> false,
         // Content claims, crash routes, erased formals, memberships, premises
         // and each checked requirement, ensure and outcome-specific clause list.
         _ -> empty_lists(bytes, pos, 11)
@@ -1085,11 +1088,11 @@ machine signature(
                         !kind.ok -> false,
                         kind.value == |contract|::MACHINE_RESULT_UNIT -> {
                             body.result = ScalarValue { id: 0, scalar_type: unit_result_type() };
-                            contract_tail(bytes, pos)
+                            contract_tail(bytes, pos, body)
                         },
                         kind.value == |contract|::MACHINE_RESULT_SCALAR -> {
                             body.result = value_decl(bytes, pos);
-                            body.result.id != 0 && contract_tail(bytes, pos)
+                            body.result.id != 0 && contract_tail(bytes, pos, body)
                         },
                         _ -> false
                     }
@@ -1401,6 +1404,7 @@ public machine read(
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: start };
     mutable body: ScalarBodyResult = ScalarBodyResult {
         ok: false,
+        termination_guaranteed: false,
         next_offset: start,
         parameter_count: 0,
         operation_count: 0,

@@ -2313,6 +2313,9 @@ fn solve_join_arithmetic(
             found
         }
         JoinArithmeticKind::Add => {
+            if *a_lo > *a_hi || *b_lo > *b_hi {
+                return None;
+            }
             let a = desired.saturating_sub(*b_lo).clamp(*a_lo, *a_hi);
             let b = desired.saturating_sub(a).clamp(*b_lo, *b_hi);
             a.checked_add(b)
