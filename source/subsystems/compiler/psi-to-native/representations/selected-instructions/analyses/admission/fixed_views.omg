@@ -277,69 +277,146 @@ machine at_live_point_loop(
     }
 }
 
-machine shift_right_u16(
+machine sift_down_u16(
     buf: @mutable [u16],
-    pos: u64,
-    stop: u64
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    terminates by pos
+    requires heap_len <= buf.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition (pos <= stop || pos >= buf.length) {
+    transition (steps_remaining > 0u64 && root_index < 1073741824u64) {
         true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            transition (left_child < heap_len && left_child < buf.length) {
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match (right_child < heap_len && right_child < buf.length && buf[right_child] > buf[left_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    transition (largest_child < heap_len && largest_child < buf.length && buf[largest_child] > buf[root_index]) {
+                        true -> {
+                            let tmp: u16 = buf[root_index];
+                            buf[root_index] = buf[largest_child];
+                            buf[largest_child] = tmp;
+                            sift_down_u16(buf, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
         },
-        false -> {
-            buf[pos] = buf[pos - 1u64];
-            shift_right_u16(buf, pos - 1u64, stop)
-        }
+        false -> {}
     }
 }
 
-machine insert_sorted_find(
+machine build_u16_heap(
     buf: @mutable [u16],
-    len: u64,
-    idx: u64,
-    val: u16
-) -> u64
-    requires idx <= len && len < buf.length
-    terminates by len - idx
+    count: u64,
+    remaining: u64
+)
+    requires count <= buf.length && remaining <= count
+    terminates by remaining
 {
-    transition (idx >= len || idx >= buf.length) {
+    transition (remaining > 0u64) {
         true -> {
-            transition (len < buf.length) {
-                true -> {
-                    buf[len] = val;
-                    len + 1u64
-                },
-                false -> len
-            }
+            let node_index: u64 = remaining - 1u64;
+            sift_down_u16(buf, count, node_index, count);
+            build_u16_heap(buf, count, node_index)
         },
-        false -> {
-            let cur: u16 = buf[idx];
-            transition (cur == val) {
-                true -> len,
+        false -> {}
+    }
+}
+
+machine extract_u16_heap(
+    buf: @mutable [u16],
+    heap_len: u64
+)
+    requires heap_len <= buf.length
+    terminates by heap_len
+{
+    transition (heap_len > 1u64) {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_value: u16 = buf[0u64];
+            buf[0u64] = buf[last_index];
+            buf[last_index] = top_value;
+            sift_down_u16(buf, last_index, 0u64, last_index);
+            extract_u16_heap(buf, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine dedup_sorted_u16_loop(
+    buf: @mutable [u16],
+    count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires count <= buf.length && read_index <= count && write_index <= read_index && write_index > 0u64
+    ensures result <= count
+    terminates by count - read_index
+{
+    transition (read_index < count) {
+        true -> {
+            let value: u16 = buf[read_index];
+            let prev: u16 = buf[write_index - 1u64];
+            transition (value == prev) {
+                true -> dedup_sorted_u16_loop(buf, count, read_index + 1u64, write_index),
                 false -> {
-                    transition (cur > val) {
-                        true -> {
-                            shift_right_u16(buf, len, idx);
-                            buf[idx] = val;
-                            len + 1u64
-                        },
-                        false -> insert_sorted_find(buf, len, idx + 1u64, val)
-                    }
+                    buf[write_index] = value;
+                    dedup_sorted_u16_loop(buf, count, read_index + 1u64, write_index + 1u64)
                 }
             }
+        },
+        false -> write_index
+    }
+}
+
+machine sort_dedup_u16(
+    buf: @mutable [u16],
+    count: u64
+) -> u64
+    requires count <= buf.length
+    ensures result <= count
+{
+    transition (count <= 1u64) {
+        true -> count,
+        false -> {
+            build_u16_heap(buf, count, count / 2u64);
+            extract_u16_heap(buf, count);
+            dedup_sorted_u16_loop(buf, count, 1u64, 1u64)
         }
     }
 }
 
-machine insert_sorted_unique_u16(
+machine append_view_compacting(
     buf: @mutable [u16],
     len: u64,
     val: u16
-) -> u64 {
-    transition (len >= buf.length) {
-        true -> len,
-        false -> insert_sorted_find(buf, len, 0u64, val)
+) -> u64
+    requires len <= buf.length
+    ensures result <= buf.length
+{
+    transition (len < buf.length) {
+        true -> {
+            buf[len] = val;
+            len + 1u64
+        },
+        false -> {
+            let compacted: u64 = sort_dedup_u16(buf, len);
+            transition (compacted < buf.length) {
+                true -> {
+                    buf[compacted] = val;
+                    compacted + 1u64
+                },
+                false -> compacted
+            }
+        }
     }
 }
 
@@ -351,16 +428,17 @@ machine collect_distinct_views(
     scratch: @mutable [u16],
     count: u64
 ) -> u64
-    requires offset <= c_len
+    requires offset <= c_len && count <= scratch.length
+    ensures result <= scratch.length
     terminates by c_len - offset
 {
     transition (offset >= c_len) {
-        true -> count,
+        true -> sort_dedup_u16(scratch, count),
         false -> {
             transition (c_start > constraints.length || offset >= constraints.length - c_start) {
-                true -> count,
+                true -> sort_dedup_u16(scratch, count),
                 false -> {
-                    let next_count: u64 = insert_sorted_unique_u16(scratch, count, constraints[c_start + offset].view);
+                    let next_count: u64 = append_view_compacting(scratch, count, constraints[c_start + offset].view);
                     collect_distinct_views(constraints, c_start, c_len, offset + 1u64, scratch, next_count)
                 }
             }
