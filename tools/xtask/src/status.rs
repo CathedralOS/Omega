@@ -97,9 +97,9 @@ impl OutcomeCounts {
         self.total += 1;
         match result {
             "pass" => self.pass += 1,
-            "rejected" => self.rejected += 1,
+            "rejected" | "native-rejected" => self.rejected += 1,
             "incomplete" => self.incomplete += 1,
-            "checked" => self.checked += 1,
+            "checked" | "reviewed" => self.checked += 1,
             "no-oracle" => self.no_oracle += 1,
             "not-host-runnable" => self.not_host_runnable += 1,
             _ => self.fail += 1,
@@ -842,6 +842,27 @@ mod tests {
     fn gate_report_requires_a_mode() {
         let report = r#"{"commit":"abc","target":"linux_x86_64","check_only":false,"samples":[]}"#;
         assert!(serde_json::from_str::<SampleGateReport>(report).is_err());
+    }
+
+    #[test]
+    fn native_rejected_and_reviewed_do_not_count_as_failures() {
+        let mut counts = OutcomeCounts::default();
+        counts.record("pass");
+        counts.record("rejected");
+        counts.record("native-rejected");
+        counts.record("checked");
+        counts.record("reviewed");
+        counts.record("incomplete");
+        counts.record("no-oracle");
+        counts.record("not-host-runnable");
+        assert_eq!(counts.total, 8);
+        assert_eq!(counts.pass, 1);
+        assert_eq!(counts.rejected, 2);
+        assert_eq!(counts.checked, 2);
+        assert_eq!(counts.incomplete, 1);
+        assert_eq!(counts.no_oracle, 1);
+        assert_eq!(counts.not_host_runnable, 1);
+        assert_eq!(counts.fail, 0);
     }
 
     #[test]
