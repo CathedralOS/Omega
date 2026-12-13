@@ -253,8 +253,7 @@ public machine check_dependency_gate(
                     _ = |cp|::path_table_insert_if_vacant(paths, entry, |cp|::VIA_IMPORT_ROOT, entry);
                     _ = |cp|::queue_push(queue, entry);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             seed_crossings(graph, edge_count, owners, has_edge_requester, edge_requester_pkg, edge_target_pkg, paths, queue, 0u64);
         }
@@ -475,6 +474,149 @@ public data DeclarationHeaderEntry [copy] {
     header_index: u32;
 }
 
+public data CallTargetOriginEdge [copy] {
+    callee: |cp|::CallableId;
+    has_origin: bool;
+    origin_id: u32;
+}
+
+machine call_target_origin_eq(
+    left: CallTargetOriginEdge,
+    right: CallTargetOriginEdge
+) -> bool {
+    |cp|::callable_eq(left.callee, right.callee) && left.has_origin == right.has_origin && left.origin_id == right.origin_id
+}
+
+machine call_target_origin_gt(
+    left: CallTargetOriginEdge,
+    right: CallTargetOriginEdge
+) -> bool {
+    match left.callee.is_boundary != right.callee.is_boundary {
+        true -> left.callee.is_boundary,
+        _ ->
+            match left.callee.id != right.callee.id {
+                true -> left.callee.id > right.callee.id,
+                _ ->
+                    match left.has_origin != right.has_origin {
+                        true -> left.has_origin,
+                        _ -> left.origin_id > right.origin_id
+                    }
+            }
+    }
+}
+
+// Mirrors `dependency_reach.rs::CallGraph::finalize_bucket`:
+// appends raw `(callee, origin)` edges and sorts + deduplicates once in-place
+// instead of performing O(E^2) sorted insertions per edge.
+public machine finalize_caller_edges(
+    edges: @mutable [CallTargetOriginEdge],
+    edge_count: u64
+) -> u64 {
+    let limit: u64 = match edge_count <= edges.length {
+        true -> edge_count,
+        _ -> edges.length
+    };
+    transition limit <= 1u64 {
+        true -> limit,
+        _ -> {
+            transition is_sorted_edges(@edges[..], limit, 1u64) {
+                true -> dedup_sorted_edges(edges, limit, 1u64, 1u64),
+                _ -> {
+                    sort_edges(edges, limit, 1u64);
+                    dedup_sorted_edges(edges, limit, 1u64, 1u64)
+                }
+            }
+        }
+    }
+
+    machine is_sorted_edges(
+        rows: @[CallTargetOriginEdge],
+        limit: u64,
+        edge_index: u64
+    ) -> bool
+        requires edge_index >= 1u64 && edge_index <= limit && limit <= rows.length
+        terminates by limit - edge_index
+    {
+        transition edge_index < limit {
+            true ->
+                match call_target_origin_gt(rows[edge_index - 1u64], rows[edge_index]) {
+                    true -> false,
+                    _ -> is_sorted_edges(rows, limit, edge_index + 1u64)
+                },
+            _ -> true
+        }
+    }
+
+    machine shift_edge(
+        rows: @mutable [CallTargetOriginEdge],
+        key: CallTargetOriginEdge,
+        slot_index: u64
+    )
+        requires slot_index < rows.length
+        terminates by slot_index
+    {
+        transition slot_index > 0u64 {
+            true -> {
+                let prev_index: u64 = slot_index - 1u64;
+                transition call_target_origin_gt(rows[prev_index], key) {
+                    true -> {
+                        rows[slot_index] = rows[prev_index];
+                        shift_edge(rows, key, prev_index)
+                    },
+                    _ -> {
+                        rows[slot_index] = key;
+                    }
+                }
+            },
+            _ -> {
+                rows[0u64] = key;
+            }
+        }
+    }
+
+    machine sort_edges(
+        rows: @mutable [CallTargetOriginEdge],
+        limit: u64,
+        edge_index: u64
+    )
+        requires edge_index >= 1u64 && edge_index <= limit && limit <= rows.length
+        terminates by limit - edge_index
+    {
+        transition edge_index < limit {
+            true -> {
+                let key: CallTargetOriginEdge = rows[edge_index];
+                shift_edge(rows, key, edge_index);
+                sort_edges(rows, limit, edge_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine dedup_sorted_edges(
+        rows: @mutable [CallTargetOriginEdge],
+        limit: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires write_index >= 1u64 && write_index <= read_index && read_index <= limit && limit <= rows.length
+        terminates by limit - read_index
+    {
+        transition read_index < limit {
+            false -> write_index,
+            true -> {
+                let current: CallTargetOriginEdge = rows[read_index];
+                transition call_target_origin_eq(rows[write_index - 1u64], current) {
+                    true -> dedup_sorted_edges(rows, limit, read_index + 1u64, write_index),
+                    _ -> {
+                        rows[write_index] = current;
+                        dedup_sorted_edges(rows, limit, read_index + 1u64, write_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `dependency_reach.rs::collect_generated_accessor_boundaries`:
 // sorts (only when unsorted) and deduplicates accessor boundary IDs in-place.
 public machine normalize_accessor_boundaries(
@@ -557,8 +699,7 @@ public machine normalize_accessor_boundaries(
                 shift_u32(xs, key, i);
                 sort_u32(xs, n, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

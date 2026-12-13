@@ -81,13 +81,102 @@ impl<'a> CallableHeaders<'a> {
     }
 }
 
+/// Dense bitset + open-addressed overflow set for `MachineId` membership.
+/// IDs `< 65_536` use a packed `Vec<u64>` bitset with zero hashing; sparse
+/// IDs `>= 65_536` spill into an open-addressed table (`0` = empty sentinel,
+/// since `MachineId::get()` is `NonZeroU64`).
+#[derive(Default)]
+struct SeenMachineSet {
+    dense_words: Vec<u64>,
+    overflow_ids: Vec<u64>,
+    overflow_occupied: usize,
+}
+
+impl SeenMachineSet {
+    const MAX_DENSE_WORDS: usize = 1024;
+    const INITIAL_OVERFLOW_SLOTS: usize = 16;
+
+    #[inline]
+    fn mix_id(raw_id: u64) -> usize {
+        let mut mixed = raw_id.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        mixed ^= mixed >> 30;
+        mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        (mixed ^ (mixed >> 27)) as usize
+    }
+
+    #[cold]
+    fn grow_overflow(&mut self) {
+        let next_slots = if self.overflow_ids.is_empty() {
+            Self::INITIAL_OVERFLOW_SLOTS
+        } else {
+            self.overflow_ids.len() * 2
+        };
+        let mask = next_slots - 1;
+        let mut next_ids = vec![0u64; next_slots];
+        for &existing in &self.overflow_ids {
+            if existing == 0 {
+                continue;
+            }
+            let mut slot_index = Self::mix_id(existing) & mask;
+            while next_ids[slot_index] != 0 {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_ids[slot_index] = existing;
+        }
+        self.overflow_ids = next_ids;
+    }
+
+    #[inline]
+    fn insert(&mut self, id: semantic_vocabulary::MachineId) -> bool {
+        let raw_id = id.get();
+        let word_index = (raw_id >> 6) as usize;
+        if word_index < Self::MAX_DENSE_WORDS {
+            if word_index >= self.dense_words.len() {
+                self.dense_words.resize(word_index + 1, 0);
+            }
+            let bit_mask = 1u64 << (raw_id & 63);
+            let word = &mut self.dense_words[word_index];
+            if (*word & bit_mask) != 0 {
+                return false;
+            }
+            *word |= bit_mask;
+            true
+        } else {
+            if (self.overflow_occupied + 1) * 4 > self.overflow_ids.len() * 3 {
+                self.grow_overflow();
+            }
+            let mask = self.overflow_ids.len() - 1;
+            let mut slot_index = Self::mix_id(raw_id) & mask;
+            loop {
+                let existing = self.overflow_ids[slot_index];
+                if existing == raw_id {
+                    return false;
+                }
+                if existing == 0 {
+                    self.overflow_ids[slot_index] = raw_id;
+                    self.overflow_occupied += 1;
+                    return true;
+                }
+                slot_index = (slot_index + 1) & mask;
+            }
+        }
+    }
+}
+
 type CallTargets<'source> = Vec<(Callable, Vec<Option<&'source DependencyCallOrigin>>)>;
+type PendingCallEdges<'source> = Vec<(Callable, Option<&'source DependencyCallOrigin>)>;
 
 /// Dense O(1) direct-indexed call graph keyed by `Callable`
 /// (`MachineId` / `BoundaryMachineId`).
+///
+/// Edges are appended in O(1) into per-caller pending buffers during graph
+/// construction and sorted/grouped once by `finalize()`, eliminating O(E^2)
+/// sorted `Vec::insert` shifts across targets and origins.
 pub(super) struct CallGraph<'source> {
     machines: Vec<CallTargets<'source>>,
     boundaries: Vec<CallTargets<'source>>,
+    pending_machines: Vec<PendingCallEdges<'source>>,
+    pending_boundaries: Vec<PendingCallEdges<'source>>,
 }
 
 impl<'source> CallGraph<'source> {
@@ -95,18 +184,62 @@ impl<'source> CallGraph<'source> {
         Self {
             machines: Vec::new(),
             boundaries: Vec::new(),
+            pending_machines: Vec::new(),
+            pending_boundaries: Vec::new(),
         }
     }
 
-    fn ensure_caller(&mut self, caller: Callable) -> &mut CallTargets<'source> {
+    fn pending_for_caller(&mut self, caller: Callable) -> &mut PendingCallEdges<'source> {
         let (table, idx) = match caller {
-            Callable::Machine(id) => (&mut self.machines, id.get() as usize),
-            Callable::Boundary(id) => (&mut self.boundaries, id.get() as usize),
+            Callable::Machine(id) => (&mut self.pending_machines, id.get() as usize),
+            Callable::Boundary(id) => (&mut self.pending_boundaries, id.get() as usize),
         };
         if idx >= table.len() {
             table.resize_with(idx + 1, Vec::new);
         }
         &mut table[idx]
+    }
+
+    fn finalize_bucket(
+        pending_bucket: &mut [PendingCallEdges<'source>],
+        finalized_bucket: &mut Vec<CallTargets<'source>>,
+    ) {
+        if pending_bucket.len() > finalized_bucket.len() {
+            finalized_bucket.resize_with(pending_bucket.len(), Vec::new);
+        }
+        for (slot_index, pending) in pending_bucket.iter_mut().enumerate() {
+            if pending.is_empty() {
+                continue;
+            }
+            let targets = &mut finalized_bucket[slot_index];
+            if !targets.is_empty() {
+                for (existing_target, existing_origins) in targets.drain(..) {
+                    for origin in existing_origins {
+                        pending.push((existing_target, origin));
+                    }
+                }
+            }
+            if pending.len() > 1 {
+                if !pending.is_sorted() {
+                    pending.sort_unstable();
+                }
+                pending.dedup();
+            }
+            for (target, origin) in pending.drain(..) {
+                if let Some((last_target, origins)) = targets.last_mut()
+                    && *last_target == target
+                {
+                    origins.push(origin);
+                } else {
+                    targets.push((target, vec![origin]));
+                }
+            }
+        }
+    }
+
+    fn finalize(&mut self) {
+        Self::finalize_bucket(&mut self.pending_machines, &mut self.machines);
+        Self::finalize_bucket(&mut self.pending_boundaries, &mut self.boundaries);
     }
 
     pub(super) fn targets(
@@ -245,86 +378,20 @@ fn contains_sorted_boundary(
     boundaries[1..last_index].binary_search(&id).is_ok()
 }
 
-fn insert_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
-    if let Some(last) = values.last() {
-        match last.cmp(&value) {
-            std::cmp::Ordering::Less => {
-                values.push(value);
-                return true;
-            }
-            std::cmp::Ordering::Equal => return false,
-            std::cmp::Ordering::Greater => {}
-        }
-    } else {
-        values.push(value);
-        return true;
-    }
-    match values[0].cmp(&value) {
-        std::cmp::Ordering::Greater => {
-            values.insert(0, value);
-            return true;
-        }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = values.len() - 1;
-    if last_index == 1 {
-        values.insert(1, value);
-        return true;
-    }
-    match values[1..last_index].binary_search(&value) {
-        Ok(_) => false,
-        Err(slot) => {
-            values.insert(1 + slot, value);
-            true
-        }
-    }
-}
-
 fn record_call<'source>(
     calls: &mut CallGraph<'source>,
     caller: Callable,
     target: Callable,
     origins: impl IntoIterator<Item = &'source DependencyCallOrigin>,
 ) {
-    let targets = calls.ensure_caller(caller);
-    let uses = if let Some(last) = targets.last()
-        && last.0 <= target
-    {
-        if last.0 < target {
-            targets.push((target, Vec::new()));
-        }
-        &mut targets.last_mut().expect("non-empty targets").1
-    } else if targets.is_empty() {
-        targets.push((target, Vec::new()));
-        &mut targets[0].1
-    } else if target <= targets[0].0 {
-        if target < targets[0].0 {
-            targets.insert(0, (target, Vec::new()));
-        }
-        &mut targets[0].1
-    } else {
-        let last_index = targets.len() - 1;
-        if last_index == 1 {
-            targets.insert(1, (target, Vec::new()));
-            &mut targets[1].1
-        } else {
-            match targets[1..last_index].binary_search_by_key(&target, |(key, _)| *key) {
-                Ok(slot) => &mut targets[1 + slot].1,
-                Err(slot) => {
-                    targets.insert(1 + slot, (target, Vec::new()));
-                    &mut targets[1 + slot].1
-                }
-            }
-        }
-    };
+    let pending = calls.pending_for_caller(caller);
     let mut added_any = false;
     for choice in origins {
-        insert_sorted(uses, Some(choice));
+        pending.push((target, Some(choice)));
         added_any = true;
     }
     if !added_any {
-        insert_sorted(uses, None);
+        pending.push((target, None));
     }
 }
 
@@ -435,7 +502,6 @@ pub fn check_provider_reach(
         )
         .map_err(error)?;
     let mut calls = CallGraph::new();
-    calls.ensure_caller(entry);
     if entry != Callable::Machine(root) {
         record_call(
             &mut calls,
@@ -448,7 +514,9 @@ pub fn check_provider_reach(
         .bound_callable_values(implementations)
         .map_err(error)?;
     let mut roots = vec![root];
-    let mut traversed = Vec::new();
+    let mut root_seen = SeenMachineSet::default();
+    root_seen.insert(root);
+    let mut traversed = SeenMachineSet::default();
     let reached = loop {
         let reached =
             reachable_callable_invocations(&program, roots.iter().copied()).map_err(error)?;
@@ -456,7 +524,7 @@ pub fn check_provider_reach(
             .reached_machines
             .iter()
             .copied()
-            .filter(|&machine| insert_sorted(&mut traversed, machine))
+            .filter(|&machine| traversed.insert(machine))
             .collect::<Vec<_>>();
         if new.is_empty()
             || graph
@@ -482,13 +550,17 @@ pub fn check_provider_reach(
                 );
                 match scalar {
                     Callable::Machine(machine) => {
-                        insert_sorted(&mut roots, machine);
+                        if root_seen.insert(machine) {
+                            roots.push(machine);
+                        }
                     }
                     Callable::Boundary(boundary) => {
                         if let Some(body) =
                             lookup_implementation(implementations, implementations_sorted, boundary)
                         {
-                            insert_sorted(&mut roots, body.machine);
+                            if root_seen.insert(body.machine) {
+                                roots.push(body.machine);
+                            }
                             record_call(
                                 &mut calls,
                                 scalar,
@@ -502,6 +574,9 @@ pub fn check_provider_reach(
         }
         if roots.len() == prior {
             break reached;
+        }
+        if !roots.is_sorted() {
+            roots.sort_unstable();
         }
     };
     let accessor_boundaries = collect_generated_accessor_boundaries(module);
@@ -540,6 +615,7 @@ pub fn check_provider_reach(
             );
         }
     }
+    calls.finalize();
     let derived =
         terminal_semantics::body_services::body_service_reaches_in(analyses, implementations)
             .map_err(error)?;
@@ -960,6 +1036,7 @@ mod tests {
 
         let mut calls = CallGraph::new();
         record_call(&mut calls, root_machine, process_exit, std::iter::empty());
+        calls.finalize();
 
         assert!(toolchain_boundary_invoked_by_requester(
             &calls,
@@ -977,11 +1054,59 @@ mod tests {
         // Negative twin: once the child package also invokes the toolchain boundary,
         // the child's edge must check it against the child's reach ceiling.
         record_call(&mut calls, child_machine, process_exit, std::iter::empty());
+        calls.finalize();
         assert!(toolchain_boundary_invoked_by_requester(
             &calls,
             &headers,
             process_exit,
             Some(child_pkg),
         ));
+    }
+
+    #[test]
+    fn call_graph_finalize_sorts_groups_and_seen_machine_set_handles_dense_and_sparse() {
+        let pkg_a = PackageKeyIdentity::from_digest([3; 32]).unwrap();
+        let origin_a = DependencyCallOrigin {
+            package: pkg_a,
+            alias: "alpha".to_owned(),
+        };
+        let origin_b = DependencyCallOrigin {
+            package: pkg_a,
+            alias: "beta".to_owned(),
+        };
+        let caller = Callable::Machine(MachineId::new(1).unwrap());
+        let target_2 = Callable::Machine(MachineId::new(2).unwrap());
+        let target_5 = Callable::Machine(MachineId::new(5).unwrap());
+        let target_b = Callable::Boundary(BoundaryMachineId::new(1).unwrap());
+
+        let mut calls = CallGraph::new();
+        record_call(&mut calls, caller, target_5, [&origin_b, &origin_a]);
+        record_call(&mut calls, caller, target_2, std::iter::empty());
+        record_call(&mut calls, caller, target_5, [&origin_a]);
+        record_call(&mut calls, caller, target_b, std::iter::empty());
+        record_call(&mut calls, caller, target_5, std::iter::empty());
+        calls.finalize();
+
+        let grouped = calls.targets(caller).expect("finalized caller targets");
+        assert_eq!(grouped.len(), 3);
+        assert_eq!(grouped[0], (target_2, vec![None]));
+        assert_eq!(
+            grouped[1],
+            (target_5, vec![None, Some(&origin_a), Some(&origin_b)])
+        );
+        assert_eq!(grouped[2], (target_b, vec![None]));
+
+        let mut seen = SeenMachineSet::default();
+        for raw_id in [1u64, 63, 64, 65_535, 65_536, 100_000, 999_999] {
+            let id = MachineId::new(raw_id).unwrap();
+            assert!(seen.insert(id));
+            assert!(!seen.insert(id));
+        }
+        // Trigger overflow growth with >16 sparse IDs.
+        for offset in 0..32u64 {
+            let id = MachineId::new(200_000 + offset * 7).unwrap();
+            assert!(seen.insert(id));
+            assert!(!seen.insert(id));
+        }
     }
 }

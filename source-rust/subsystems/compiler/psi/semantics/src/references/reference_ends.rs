@@ -419,37 +419,67 @@ fn contains_machine_id(sorted_ids: &[MachineId], target: MachineId) -> bool {
     sorted_ids[1..last_index].binary_search(&target).is_ok()
 }
 
-fn insert_unique_sorted<T: Ord>(sorted: &mut Vec<T>, value: T) -> bool {
-    let Some(last) = sorted.last() else {
-        sorted.push(value);
-        return true;
+#[inline]
+fn mix_invocation_owner(owner: crate::descriptor_results::DescriptorInvocationOwner) -> usize {
+    use crate::descriptor_results::DescriptorInvocationOwner;
+    let (tag, primary, secondary) = match owner {
+        DescriptorInvocationOwner::Operation(operation) => (1u64, operation.get(), 0u64),
+        DescriptorInvocationOwner::InvokeNoNormal(edge) => (2u64, edge.get(), 0u64),
+        DescriptorInvocationOwner::Cleanup {
+            edge,
+            action_ordinal,
+        } => (3u64, edge.get(), action_ordinal as u64),
     };
-    match last.cmp(&value) {
-        std::cmp::Ordering::Less => {
-            sorted.push(value);
-            return true;
+    let mut mixed = primary.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ secondary.wrapping_mul(0xbf58_476d_1ce4_e5b9)
+        ^ tag;
+    mixed ^= mixed >> 30;
+    mixed = mixed.wrapping_mul(0x94d0_49bb_1331_11eb);
+    (mixed ^ (mixed >> 31)) as usize
+}
+
+enum SeenInvocationOwners {
+    None,
+    Small(Vec<crate::descriptor_results::DescriptorInvocationOwner>),
+    Open(Vec<Option<crate::descriptor_results::DescriptorInvocationOwner>>),
+}
+
+impl SeenInvocationOwners {
+    fn for_call_count(call_count: usize) -> Self {
+        if call_count <= 1 {
+            Self::None
+        } else if call_count <= 8 {
+            Self::Small(Vec::with_capacity(call_count))
+        } else {
+            let slot_count = (call_count * 2).next_power_of_two();
+            Self::Open(vec![None; slot_count])
         }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Greater => {}
     }
-    match value.cmp(&sorted[0]) {
-        std::cmp::Ordering::Less => {
-            sorted.insert(0, value);
-            return true;
-        }
-        std::cmp::Ordering::Equal => return false,
-        std::cmp::Ordering::Greater => {}
-    }
-    let last_index = sorted.len() - 1;
-    if last_index <= 1 {
-        sorted.insert(1, value);
-        return true;
-    }
-    match sorted[1..last_index].binary_search(&value) {
-        Ok(_) => false,
-        Err(pos) => {
-            sorted.insert(1 + pos, value);
-            true
+
+    fn insert(&mut self, owner: crate::descriptor_results::DescriptorInvocationOwner) -> bool {
+        match self {
+            Self::None => true,
+            Self::Small(seen) => {
+                if seen.contains(&owner) {
+                    return false;
+                }
+                seen.push(owner);
+                true
+            }
+            Self::Open(slots) => {
+                let mask = slots.len() - 1;
+                let mut slot_index = mix_invocation_owner(owner) & mask;
+                loop {
+                    match slots[slot_index] {
+                        Some(existing) if existing == owner => return false,
+                        Some(_) => slot_index = (slot_index + 1) & mask,
+                        None => {
+                            slots[slot_index] = Some(owner);
+                            return true;
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1081,13 +1111,9 @@ fn validate_call_owners(
         let Some(calls) = calls else {
             continue;
         };
-        let mut owners = if calls.len() > 1 {
-            Vec::with_capacity(calls.len())
-        } else {
-            Vec::new()
-        };
+        let mut seen_owners = SeenInvocationOwners::for_call_count(calls.len());
         for call in calls {
-            if calls.len() > 1 && !insert_unique_sorted(&mut owners, call.owner) {
+            if !seen_owners.insert(call.owner) {
                 return Err("reference call mapping repeats one executable owner".into());
             }
             match call.owner {
@@ -1773,10 +1799,8 @@ fn machine_candidates(
         &contents,
     );
     let index_symmetry = FixedIndexSymmetry::collect(flow, &contents);
-    let mut grouped_by_type: Vec<(
-        semantic_vocabulary::StructuralTypeId,
-        Vec<SlotSymmetryGroup<'_>>,
-    )> = Vec::new();
+    let mut grouped_by_type: StructuralTypeTable<Vec<SlotSymmetryGroup<'_>>> =
+        StructuralTypeTable::new();
     let positions = predecessors.positions();
     let mut raw_dead_by_pos: Vec<(u32, DescriptorLocation)> = Vec::new();
     let mut has_dead_or_dep = vec![false; positions.len()];
@@ -2543,7 +2567,7 @@ fn machine_candidates(
     for bucket in &mut live.by_pos {
         sort_dedup_if_needed(bucket);
     }
-    for (_, bucket) in &mut live.overflow {
+    for (_, bucket) in live.iter_overflow_mut() {
         sort_dedup_if_needed(bucket);
     }
     // A parent descriptor backs every child, even when the parent has no
@@ -2556,10 +2580,10 @@ fn machine_candidates(
             live_parents.propagate(edges, &mut live.by_pos[position]);
         }
     }
-    for (position, edges) in &mut dependencies.overflow {
+    for (position, edges) in dependencies.iter_overflow_mut() {
         if !edges.is_empty() {
             sort_dedup_if_needed(edges);
-            live_parents.propagate(edges, live.entry_mut(*position, &predecessors));
+            live_parents.propagate(edges, live.entry_mut(position, &predecessors));
         }
     }
     let mut dead_entries: Vec<(DescriptorPosition, Vec<DescriptorLocation>)> = Vec::new();
@@ -2580,12 +2604,12 @@ fn machine_candidates(
             dead_entries.sort_unstable_by_key(|(at, _)| *at);
         }
     }
-    type ResolvedPathCache = Vec<(
+    type ResolvedSegmentEntries = Vec<(
         Vec<crate::descriptor_lifetimes::DescriptorPathSegment>,
         Option<Vec<terminal_psi::StructuralPathSegment>>,
     )>;
-    let mut resolved_paths: Vec<(semantic_vocabulary::StructuralTypeId, ResolvedPathCache)> =
-        Vec::new();
+    let mut resolved_segments_by_type: StructuralTypeTable<ResolvedSegmentEntries> =
+        StructuralTypeTable::new();
     let mut candidates = Candidates::new();
     let mut selected = Vec::new();
     let mut release_order = live_parents.into_release_order();
@@ -2608,20 +2632,13 @@ fn machine_candidates(
                         "reference disposition lost its root type",
                     )
                 })?;
-            let bucket_idx = match resolved_paths.binary_search_by_key(&root_type, |(ty, _)| *ty) {
-                Ok(idx) => idx,
-                Err(idx) => {
-                    resolved_paths.insert(idx, (root_type, Vec::new()));
-                    idx
-                }
-            };
-            let cache = &mut resolved_paths[bucket_idx].1;
-            let cache_entry_index = match cache
-                .binary_search_by(|(k, _)| k.as_slice().cmp(&location.path))
+            let segment_entries = resolved_segments_by_type.get_or_insert_with(root_type, Vec::new);
+            let segment_entry_index = match segment_entries
+                .binary_search_by(|(key, _)| key.as_slice().cmp(&location.path))
             {
                 Ok(existing_index) => existing_index,
                 Err(insert_index) => {
-                    let (path, _) = type_index
+                    let (resolved_seq, _) = type_index
                         .resolved_path(root_type, &location.path, |_, view, _| {
                             match type_index.find(view)?.shape {
                                 terminal_psi::StructuralTypeShape::ElementView {
@@ -2638,28 +2655,32 @@ fn machine_candidates(
                                 "reference disposition has no exact owned path",
                             )
                         })?;
-                    let resolved =
-                        if !crate::projection_stays_in_inline_storage(type_index, root_type, &path)
-                        {
-                            None
-                        } else {
-                            let Some(tip) =
-                                crate::runtime_structural_path_tip(type_index, root_type, &path)
-                            else {
-                                return Err(Error::at_position(
-                                    machine,
-                                    at,
-                                    None,
-                                    "reference disposition lost its leaf type",
-                                ));
-                            };
-                            tip.shape.is_borrowed_descriptor().then_some(path)
+                    let resolved = if !crate::projection_stays_in_inline_storage(
+                        type_index,
+                        root_type,
+                        &resolved_seq,
+                    ) {
+                        None
+                    } else {
+                        let Some(tip) = crate::runtime_structural_path_tip(
+                            type_index,
+                            root_type,
+                            &resolved_seq,
+                        ) else {
+                            return Err(Error::at_position(
+                                machine,
+                                at,
+                                None,
+                                "reference disposition lost its leaf type",
+                            ));
                         };
-                    cache.insert(insert_index, (location.path.clone(), resolved));
+                        tip.shape.is_borrowed_descriptor().then_some(resolved_seq)
+                    };
+                    segment_entries.insert(insert_index, (location.path.clone(), resolved));
                     insert_index
                 }
             };
-            let Some(resolved_path) = cache[cache_entry_index].1.as_deref() else {
+            let Some(resolved_segments) = segment_entries[segment_entry_index].1.as_deref() else {
                 continue;
             };
             for (position, segment) in location.path.iter().enumerate() {
@@ -2687,7 +2708,7 @@ fn machine_candidates(
                 Some(Candidate {
                     argument: StructuralArgument {
                         place: root,
-                        path: resolved_path.to_vec(),
+                        path: resolved_segments.to_vec(),
                         access: StructuralAccess::Owned,
                     },
                     unproved_case: None,
@@ -2829,11 +2850,151 @@ impl ReleaseOrder {
     }
 }
 
+/// Direct-indexed dense + open-addressed overflow table keyed by `StructuralTypeId`.
+/// Dense IDs (`< 4096`) index directly into `dense` in O(1); sparse IDs spill
+/// into a Structure-of-Arrays open-addressed table (`0` = empty sentinel since
+/// `StructuralTypeId` wraps `NonZeroU64`).
+struct StructuralTypeTable<V> {
+    dense: Vec<Option<V>>,
+    overflow_keys: Vec<u64>,
+    overflow_values: Vec<Option<V>>,
+    overflow_occupied: usize,
+}
+
+impl<V> StructuralTypeTable<V> {
+    const MAX_DENSE_LEN: usize = 4096;
+    const INITIAL_OVERFLOW_SLOTS: usize = 16;
+
+    fn new() -> Self {
+        Self {
+            dense: Vec::new(),
+            overflow_keys: Vec::new(),
+            overflow_values: Vec::new(),
+            overflow_occupied: 0,
+        }
+    }
+
+    #[inline]
+    fn mix_type_id(raw_id: u64) -> usize {
+        let mut mixed = raw_id.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        mixed ^= mixed >> 30;
+        mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        (mixed ^ (mixed >> 27)) as usize
+    }
+
+    #[cold]
+    fn grow_overflow(&mut self) {
+        let next_slots = if self.overflow_keys.is_empty() {
+            Self::INITIAL_OVERFLOW_SLOTS
+        } else {
+            self.overflow_keys.len() * 2
+        };
+        let mask = next_slots - 1;
+        let mut next_keys = vec![0u64; next_slots];
+        let mut next_values = Vec::with_capacity(next_slots);
+        next_values.resize_with(next_slots, || None);
+        for (existing_key, existing_value) in self
+            .overflow_keys
+            .drain(..)
+            .zip(self.overflow_values.drain(..))
+        {
+            if existing_key == 0 {
+                continue;
+            }
+            let mut slot_index = Self::mix_type_id(existing_key) & mask;
+            while next_keys[slot_index] != 0 {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_keys[slot_index] = existing_key;
+            next_values[slot_index] = existing_value;
+        }
+        self.overflow_keys = next_keys;
+        self.overflow_values = next_values;
+    }
+
+    fn get_or_insert_with(
+        &mut self,
+        type_id: semantic_vocabulary::StructuralTypeId,
+        init: impl FnOnce() -> V,
+    ) -> &mut V {
+        let raw_id = type_id.get();
+        let dense_index = raw_id as usize;
+        if dense_index < Self::MAX_DENSE_LEN {
+            if dense_index >= self.dense.len() {
+                self.dense.resize_with(dense_index + 1, || None);
+            }
+            return self.dense[dense_index].get_or_insert_with(init);
+        }
+        if (self.overflow_occupied + 1) * 4 > self.overflow_keys.len() * 3 {
+            self.grow_overflow();
+        }
+        let mask = self.overflow_keys.len() - 1;
+        let mut slot_index = Self::mix_type_id(raw_id) & mask;
+        loop {
+            let existing = self.overflow_keys[slot_index];
+            if existing == raw_id {
+                return self.overflow_values[slot_index]
+                    .as_mut()
+                    .expect("structural type overflow slot initialized");
+            }
+            if existing == 0 {
+                self.overflow_keys[slot_index] = raw_id;
+                self.overflow_values[slot_index] = Some(init());
+                self.overflow_occupied += 1;
+                return self.overflow_values[slot_index]
+                    .as_mut()
+                    .expect("structural type overflow slot initialized");
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+    }
+
+    fn get_or_try_insert_with<E>(
+        &mut self,
+        type_id: semantic_vocabulary::StructuralTypeId,
+        init: impl FnOnce() -> Result<V, E>,
+    ) -> Result<&V, E> {
+        let raw_id = type_id.get();
+        let dense_index = raw_id as usize;
+        if dense_index < Self::MAX_DENSE_LEN {
+            if dense_index >= self.dense.len() {
+                self.dense.resize_with(dense_index + 1, || None);
+            }
+            if self.dense[dense_index].is_none() {
+                self.dense[dense_index] = Some(init()?);
+            }
+            return Ok(self.dense[dense_index]
+                .as_ref()
+                .expect("structural type dense slot initialized"));
+        }
+        if (self.overflow_occupied + 1) * 4 > self.overflow_keys.len() * 3 {
+            self.grow_overflow();
+        }
+        let mask = self.overflow_keys.len() - 1;
+        let mut slot_index = Self::mix_type_id(raw_id) & mask;
+        loop {
+            let existing = self.overflow_keys[slot_index];
+            if existing == raw_id {
+                return Ok(self.overflow_values[slot_index]
+                    .as_ref()
+                    .expect("structural type overflow slot initialized"));
+            }
+            if existing == 0 {
+                let value = init()?;
+                self.overflow_keys[slot_index] = raw_id;
+                self.overflow_values[slot_index] = Some(value);
+                self.overflow_occupied += 1;
+                return Ok(self.overflow_values[slot_index]
+                    .as_ref()
+                    .expect("structural type overflow slot initialized"));
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+    }
+}
+
 fn grouped_slots_for_type<'a, 't>(
-    grouped_by_type: &'a mut Vec<(
-        semantic_vocabulary::StructuralTypeId,
-        Vec<SlotSymmetryGroup<'t>>,
-    )>,
+    grouped_by_type: &'a mut StructuralTypeTable<Vec<SlotSymmetryGroup<'t>>>,
     structural_type: semantic_vocabulary::StructuralTypeId,
     index_symmetry: &FixedIndexSymmetry,
     resolve_slots: impl FnOnce() -> Result<
@@ -2841,69 +3002,93 @@ fn grouped_slots_for_type<'a, 't>(
         Error,
     >,
 ) -> Result<&'a [SlotSymmetryGroup<'t>], Error> {
-    let group_index = if let Some((last_type, _)) = grouped_by_type.last() {
-        match (*last_type).cmp(&structural_type) {
-            std::cmp::Ordering::Equal => grouped_by_type.len() - 1,
-            std::cmp::Ordering::Less => {
-                let slots = resolve_slots()?;
-                grouped_by_type.push((
-                    structural_type,
-                    group_symmetric_slots(slots, index_symmetry),
-                ));
-                grouped_by_type.len() - 1
-            }
-            std::cmp::Ordering::Greater => {
-                match grouped_by_type.binary_search_by_key(&structural_type, |(ty, _)| *ty) {
-                    Ok(existing_index) => existing_index,
-                    Err(insert_index) => {
-                        let slots = resolve_slots()?;
-                        grouped_by_type.insert(
-                            insert_index,
-                            (
-                                structural_type,
-                                group_symmetric_slots(slots, index_symmetry),
-                            ),
-                        );
-                        insert_index
-                    }
-                }
-            }
-        }
-    } else {
-        let slots = resolve_slots()?;
-        grouped_by_type.push((
-            structural_type,
-            group_symmetric_slots(slots, index_symmetry),
-        ));
-        0
-    };
-    Ok(&grouped_by_type[group_index].1)
+    grouped_by_type
+        .get_or_try_insert_with(structural_type, || {
+            let slots = resolve_slots()?;
+            Ok(group_symmetric_slots(slots, index_symmetry))
+        })
+        .map(Vec::as_slice)
+}
+
+#[inline]
+fn mix_descriptor_position(position: DescriptorPosition) -> usize {
+    let mut mixed = position.0.get().wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(position.1);
+    mixed ^= mixed >> 30;
+    mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    (mixed ^ (mixed >> 27)) as usize
 }
 
 struct PositionMap<T> {
     by_pos: Vec<T>,
-    overflow: Vec<(DescriptorPosition, T)>,
+    overflow_keys: Vec<Option<DescriptorPosition>>,
+    overflow_values: Vec<T>,
+    overflow_occupied: usize,
 }
 
 impl<T: Default> PositionMap<T> {
+    const INITIAL_OVERFLOW_SLOTS: usize = 16;
+
     fn new(len: usize) -> Self {
         let mut by_pos = Vec::with_capacity(len);
         by_pos.resize_with(len, T::default);
         Self {
             by_pos,
-            overflow: Vec::new(),
+            overflow_keys: Vec::new(),
+            overflow_values: Vec::new(),
+            overflow_occupied: 0,
         }
+    }
+
+    #[cold]
+    fn grow_overflow(&mut self) {
+        let next_slots = if self.overflow_keys.is_empty() {
+            Self::INITIAL_OVERFLOW_SLOTS
+        } else {
+            self.overflow_keys.len() * 2
+        };
+        let mask = next_slots - 1;
+        let mut next_keys = vec![None; next_slots];
+        let mut next_values = Vec::with_capacity(next_slots);
+        next_values.resize_with(next_slots, T::default);
+        for (existing_key, existing_value) in self
+            .overflow_keys
+            .drain(..)
+            .zip(self.overflow_values.drain(..))
+        {
+            let Some(position) = existing_key else {
+                continue;
+            };
+            let mut slot_index = mix_descriptor_position(position) & mask;
+            while next_keys[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_keys[slot_index] = Some(position);
+            next_values[slot_index] = existing_value;
+        }
+        self.overflow_keys = next_keys;
+        self.overflow_values = next_values;
     }
 
     fn entry_mut(&mut self, at: DescriptorPosition, predecessors: &FlowPredecessors<'_>) -> &mut T {
         if let Some(idx) = predecessors.position_index(at) {
             &mut self.by_pos[idx as usize]
         } else {
-            match self.overflow.binary_search_by_key(&at, |(p, _)| *p) {
-                Ok(idx) => &mut self.overflow[idx].1,
-                Err(idx) => {
-                    self.overflow.insert(idx, (at, T::default()));
-                    &mut self.overflow[idx].1
+            if (self.overflow_occupied + 1) * 4 > self.overflow_keys.len() * 3 {
+                self.grow_overflow();
+            }
+            let mask = self.overflow_keys.len() - 1;
+            let mut slot_index = mix_descriptor_position(at) & mask;
+            loop {
+                match self.overflow_keys[slot_index] {
+                    Some(existing) if existing == at => {
+                        return &mut self.overflow_values[slot_index];
+                    }
+                    Some(_) => slot_index = (slot_index + 1) & mask,
+                    None => {
+                        self.overflow_keys[slot_index] = Some(at);
+                        self.overflow_occupied += 1;
+                        return &mut self.overflow_values[slot_index];
+                    }
                 }
             }
         }
@@ -2912,12 +3097,28 @@ impl<T: Default> PositionMap<T> {
     fn get(&self, at: DescriptorPosition, predecessors: &FlowPredecessors<'_>) -> Option<&T> {
         if let Some(idx) = predecessors.position_index(at) {
             Some(&self.by_pos[idx as usize])
+        } else if self.overflow_occupied > 0 {
+            let mask = self.overflow_keys.len() - 1;
+            let mut slot_index = mix_descriptor_position(at) & mask;
+            loop {
+                match self.overflow_keys[slot_index] {
+                    Some(existing) if existing == at => {
+                        return Some(&self.overflow_values[slot_index]);
+                    }
+                    Some(_) => slot_index = (slot_index + 1) & mask,
+                    None => return None,
+                }
+            }
         } else {
-            self.overflow
-                .binary_search_by_key(&at, |(p, _)| *p)
-                .ok()
-                .map(|idx| &self.overflow[idx].1)
+            None
         }
+    }
+
+    fn iter_overflow_mut(&mut self) -> impl Iterator<Item = (DescriptorPosition, &mut T)> {
+        self.overflow_keys
+            .iter()
+            .zip(self.overflow_values.iter_mut())
+            .filter_map(|(key, value)| key.map(|position| (position, value)))
     }
 }
 
@@ -4114,5 +4315,58 @@ mod tests {
         );
         assert_eq!(groups.next().unwrap(), ((first_block, 3), vec![]));
         assert_eq!(groups.len(), 0);
+    }
+
+    #[test]
+    fn structural_type_table_and_invocation_owner_dedup_handle_dense_and_sparse() {
+        let mut type_table: StructuralTypeTable<u64> = StructuralTypeTable::new();
+        for raw_id in [1u64, 5, 4095, 4096, 10_000, 99_999] {
+            let type_id = semantic_vocabulary::StructuralTypeId::new(raw_id).unwrap();
+            assert_eq!(
+                *type_table.get_or_insert_with(type_id, || raw_id * 10),
+                raw_id * 10
+            );
+            assert_eq!(
+                *type_table
+                    .get_or_try_insert_with::<()>(type_id, || Ok(999))
+                    .unwrap(),
+                raw_id * 10
+            );
+        }
+        // Trigger overflow growth above 16 sparse structural types.
+        for offset in 0..32u64 {
+            let raw_id = 50_000 + offset * 3;
+            let type_id = semantic_vocabulary::StructuralTypeId::new(raw_id).unwrap();
+            assert_eq!(
+                *type_table.get_or_insert_with(type_id, || raw_id + 1),
+                raw_id + 1
+            );
+        }
+        for offset in 0..32u64 {
+            let raw_id = 50_000 + offset * 3;
+            let type_id = semantic_vocabulary::StructuralTypeId::new(raw_id).unwrap();
+            assert_eq!(*type_table.get_or_insert_with(type_id, || 0), raw_id + 1);
+        }
+
+        let mut small_owners = SeenInvocationOwners::for_call_count(4);
+        let op1 = crate::descriptor_results::DescriptorInvocationOwner::Operation(
+            OperationId::new(1).unwrap(),
+        );
+        let op2 = crate::descriptor_results::DescriptorInvocationOwner::Operation(
+            OperationId::new(2).unwrap(),
+        );
+        assert!(small_owners.insert(op1));
+        assert!(!small_owners.insert(op1));
+        assert!(small_owners.insert(op2));
+
+        let mut open_owners = SeenInvocationOwners::for_call_count(20);
+        for ordinal in 0..20u32 {
+            let owner = crate::descriptor_results::DescriptorInvocationOwner::Cleanup {
+                edge: EdgeId::new(7).unwrap(),
+                action_ordinal: ordinal,
+            };
+            assert!(open_owners.insert(owner));
+            assert!(!open_owners.insert(owner));
+        }
     }
 }
