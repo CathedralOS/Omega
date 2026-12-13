@@ -57,8 +57,9 @@ pub(in crate::storage::synchronization) fn lock_resource_must_equal(
 /// Check 1: Lock-order and interrupt-preemption acyclicity over `may_overlap`
 /// (`ConflictCheck`).
 ///
-/// Rejects self-loops (`Deadlock`) and multi-node cycles (`LockOrderCycle`) in
-/// $O(V^2 + E)$ time over the dense node table.
+/// Rejects self-loops (`Deadlock`) and multi-node cycles (`LockOrderCycle`).
+/// Store each request once and share each resource's possible holders
+/// across all requests, including the independent rank check.
 pub(in crate::storage::synchronization) fn check_lock_order_acyclic<R: Ord + ConflictCheck>(
     edges: &[LockOrderEdge<R>],
 ) -> Option<PrivateWaitFailure> {
@@ -86,28 +87,24 @@ pub(in crate::storage::synchronization) fn check_lock_order_acyclic<R: Ord + Con
     }
 
     let node_count = nodes.len();
-    let node_index = |r: &R| nodes.binary_search(&r).expect("node indexed");
-    // Precompute symmetric conflict adjacency into a flat CSR once per unique
-    // pair `(i < j)` instead of allocating `node_count` separate Vecs.
-    let mut conflict_pairs: Vec<(usize, usize)> = Vec::new();
-    let mut conflict_degrees = vec![1usize; node_count];
+    let node_index = |resource: &R| nodes.binary_search(&resource).expect("node indexed");
+    // A row starts with the resource itself, then aliases in node order.
+    let mut conflict_pairs = Vec::new();
+    let mut conflict_offsets = vec![1usize; node_count + 1];
+    conflict_offsets[0] = 0;
     for left_index in 0..node_count {
         for right_index in (left_index + 1)..node_count {
             if nodes[left_index].conflicts_with(nodes[right_index]) {
                 conflict_pairs.push((left_index, right_index));
-                conflict_degrees[left_index] += 1;
-                conflict_degrees[right_index] += 1;
+                conflict_offsets[left_index + 1] += 1;
+                conflict_offsets[right_index + 1] += 1;
             }
         }
     }
-    let mut conflict_offsets = Vec::with_capacity(node_count + 1);
-    let mut conflict_running = 0usize;
-    for &degree in &conflict_degrees {
-        conflict_offsets.push(conflict_running);
-        conflict_running += degree;
+    for node in 0..node_count {
+        conflict_offsets[node + 1] += conflict_offsets[node];
     }
-    conflict_offsets.push(conflict_running);
-    let mut conflict_slots = vec![0usize; conflict_running];
+    let mut conflict_slots = vec![0usize; conflict_offsets[node_count]];
     let mut conflict_cursors = conflict_offsets[..node_count].to_vec();
     for node in 0..node_count {
         conflict_slots[conflict_cursors[node]] = node;
@@ -120,74 +117,95 @@ pub(in crate::storage::synchronization) fn check_lock_order_acyclic<R: Ord + Con
         conflict_cursors[right_index] += 1;
     }
 
-    let mut edge_uv: Vec<(usize, usize)> = Vec::with_capacity(edges.len());
-    let mut offsets = vec![0usize; node_count + 1];
-    let mut total_edges = 0usize;
-    for edge in edges {
-        let u = node_index(&edge.before);
-        let v = node_index(&edge.after);
-        edge_uv.push((u, v));
-        let fanout = conflict_offsets[v + 1] - conflict_offsets[v];
-        offsets[u + 1] += fanout;
-        total_edges += fanout;
-    }
-    for i in 0..node_count {
-        offsets[i + 1] += offsets[i];
-    }
-    let mut cursor = offsets[..node_count].to_vec();
-    let mut targets = Vec::with_capacity(total_edges);
-    if total_edges > 0 {
-        let first_site = (0usize, edges[0].machine, edges[0].operation);
-        targets.resize(total_edges, first_site);
-    }
-    for (edge, &(u, v)) in edges.iter().zip(&edge_uv) {
-        for &w in &conflict_slots[conflict_offsets[v]..conflict_offsets[v + 1]] {
-            targets[cursor[u]] = (w, edge.machine, edge.operation);
-            cursor[u] += 1;
-        }
+    let possible_holders = |requested: usize| {
+        &conflict_slots[conflict_offsets[requested]..conflict_offsets[requested + 1]]
+    };
+
+    struct Request {
+        held: usize,
+        requested: usize,
+        next: usize,
     }
 
-    // Reuse the conflict builder's cursor storage. Zero means unseen, one
-    // means active, and finished vertices receive increasing ranks from two.
+    #[derive(Clone, Copy, Default)]
+    struct Walk {
+        pending: usize,
+        holder_index: usize,
+        parent: usize,
+    }
+
+    // Keep the input index as the diagnostic site. Prepending in reverse
+    // preserves the original request order for each held lock. Zero ends a row.
+    let mut walks = vec![Walk::default(); node_count];
+    let mut requests: Vec<_> = edges
+        .iter()
+        .map(|edge| Request {
+            held: node_index(&edge.before),
+            requested: node_index(&edge.after),
+            next: 0,
+        })
+        .collect();
+    for (index, request) in requests.iter_mut().enumerate().rev() {
+        let walk = &mut walks[request.held];
+        request.next = walk.pending;
+        walk.pending = index + 1;
+    }
+
+    // Zero means unseen, one means active, and completed nodes get ranks
+    // from two. A root resumes at its own completed row to end the walk.
     let mut rank = conflict_cursors;
     rank.fill(0);
     let mut next_rank = 2usize;
-    let mut stack = Vec::new();
-    for start in 0..nodes.len() {
-        if rank[start] != 0 {
+    for root in 0..node_count {
+        if rank[root] != 0 {
             continue;
         }
-        rank[start] = 1;
-        stack.push((start, offsets[start]));
-        while let Some((u, next_idx)) = stack.last_mut() {
-            let u = *u;
-            if *next_idx < offsets[u + 1] {
-                let (v, machine, operation) = targets[*next_idx];
-                *next_idx += 1;
-                if rank[v] == 1 {
+        let mut held = root;
+        rank[held] = 1;
+        walks[held].parent = held;
+        while rank[held] == 1 {
+            let walk = &mut walks[held];
+            let Some(index) = walk.pending.checked_sub(1) else {
+                rank[held] = next_rank;
+                next_rank += 1;
+                held = walk.parent;
+                continue;
+            };
+            let request = &requests[index];
+            let holders = possible_holders(request.requested);
+            let holder = holders[walk.holder_index];
+            walk.holder_index += 1;
+            if walk.holder_index == holders.len() {
+                walk.pending = request.next;
+                walk.holder_index = 0;
+            }
+            match rank[holder] {
+                1 => {
                     return Some(PrivateWaitFailure {
-                        machine,
-                        operation,
+                        machine: edges[index].machine,
+                        operation: edges[index].operation,
                         cause: ProgressFailure::LockOrderCycle,
                     });
                 }
-                if rank[v] == 0 {
-                    rank[v] = 1;
-                    stack.push((v, offsets[v]));
+                0 => {
+                    walks[holder].parent = held;
+                    rank[holder] = 1;
+                    held = holder;
                 }
-            } else {
-                rank[u] = next_rank;
-                next_rank += 1;
-                stack.pop();
+                _ => {}
             }
         }
     }
-    // Replay against the original obligations, independently of the DFS
-    // target table. In a closed blocked group even the least-ranked held
-    // resource would need a strictly lower-ranked holder in the group.
-    for (edge, &(before, after)) in edges.iter().zip(&edge_uv) {
-        let aliases = &conflict_slots[conflict_offsets[after]..conflict_offsets[after + 1]];
-        if !certifies_lock_edge(&rank, before, after, aliases) {
+
+    // Check every input obligation independently of the links consumed
+    // above. Every possible holder must rank below the held resource.
+    for (edge, request) in edges.iter().zip(&requests) {
+        if !certifies_lock_edge(
+            &rank,
+            request.held,
+            request.requested,
+            possible_holders(request.requested),
+        ) {
             return Some(PrivateWaitFailure {
                 machine: edge.machine,
                 operation: edge.operation,
@@ -861,6 +879,52 @@ mod tests {
             assert!(!certifies_lock_edge(&ranks, 0, 1, &[invalid]));
             assert!(!certifies_lock_edge(&ranks, invalid, 1, &[]));
         }
+    }
+
+    #[test]
+    fn shared_holders_preserve_input_order_and_the_cycle_closing_site() {
+        let leader = LockResource::formal(0, vec![]);
+        let all_cells = LockResource::formal(1, vec![StructuralPathSegment::AllElements]);
+        let cell = LockResource::formal(1, vec![StructuralPathSegment::FixedIndex(0)]);
+        let other = LockResource::formal(2, vec![]);
+        let request = |before: &LockResource, after: &LockResource, site| LockOrderEdge {
+            before: before.clone(),
+            after: after.clone(),
+            machine: machine(site),
+            operation: op(site + 10),
+        };
+        let mut edges = [
+            request(&leader, &all_cells, 1),
+            request(&other, &all_cells, 2),
+            request(&leader, &other, 3),
+            request(&leader, &all_cells, 4),
+            request(&other, &leader, 5),
+            request(&cell, &leader, 6),
+        ];
+        assert_eq!(check_lock_order_acyclic(&edges[..4]), None);
+        let cycle_at = |site| {
+            Some(PrivateWaitFailure {
+                machine: machine(site),
+                operation: op(site + 10),
+                cause: ProgressFailure::LockOrderCycle,
+            })
+        };
+        // Visit the exact resource before the alias that closes the first cycle.
+        assert_eq!(check_lock_order_acyclic(&edges), cycle_at(6));
+        edges.swap(0, 2);
+        edges.swap(1, 4);
+        assert_eq!(check_lock_order_acyclic(&edges), cycle_at(5));
+
+        // A direct conflict still takes precedence over any longer cycle.
+        edges[5] = request(&cell, &all_cells, 7);
+        assert_eq!(
+            check_lock_order_acyclic(&edges),
+            Some(PrivateWaitFailure {
+                machine: machine(7),
+                operation: op(17),
+                cause: ProgressFailure::Deadlock,
+            })
+        );
     }
 
     #[test]
