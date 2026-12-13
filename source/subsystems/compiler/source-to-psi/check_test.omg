@@ -6516,6 +6516,16 @@ machine check_contract_arithmetic_policies(
     require_true(!compile_and_check_mono(add_trap, ts, prog, mono, ir, cs));
     let anon: @[u8] = "machine verify() requires 1 +% 1 == 2 {}";
     require_true(!compile_and_check_mono(anon, ts, prog, mono, ir, cs));
+    let anonymous_rhs: @[u8] = "machine verify(x:u8) requires x == 1 +% 1 {}";
+    require_true(!compile_and_check_mono(anonymous_rhs, ts, prog, mono, ir, cs));
+    let anonymous_first: @[u8] = "machine verify(x:u8) requires 1 +% 1 +% x == 0u8 {}";
+    require_true(!compile_and_check_mono(anonymous_first, ts, prog, mono, ir, cs));
+    let anonymous_inner: @[u8] = "machine verify(x:u8) requires x +% 1 *% 2 == 0u8 {}";
+    require_true(!compile_and_check_mono(anonymous_inner, ts, prog, mono, ir, cs));
+    let grouped: @[u8] = "machine verify(x:u8) requires x == (1 + 2) +% 3 {}";
+    require_true(!compile_and_check_mono(grouped, ts, prog, mono, ir, cs));
+    let grouped_typed: @[u8] = "machine verify(x:u8) requires x == (1u8 + 2) +% 3 {}";
+    require_true(compile_and_check_mono(grouped_typed, ts, prog, mono, ir, cs));
     let other: @[u8] = "machine verify(x:u8) requires x +% 1u16 == 0u8 {}";
     require_true(!compile_and_check_mono(other, ts, prog, mono, ir, cs));
     let div_zero: @[u8] = "machine verify(x:u8) requires x /% 0u8 == 0u8 {}";
