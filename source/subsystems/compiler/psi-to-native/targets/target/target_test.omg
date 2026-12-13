@@ -1097,6 +1097,50 @@ machine test_image_request_and_entry_contract(
     require_true(!|ec|::verify_entry_contract_digest(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_X64, sample_src, @tampered));
 }
 
+machine test_target_contract_sources(
+    _bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+{
+    let first: @[u8] = |ec|::contract_source(0);
+    require_true(|tp|::bytes_eq(first, |ec|::entry_pkg_relative_source(|ec|::ENTRY_PKG_UEFI_X64)));
+    walk(0);
+
+    machine walk(
+        i: u64
+    )
+        requires i <= |ec|::CONTRACT_SOURCE_COUNT
+        crashes? Trap
+        terminates by |ec|::CONTRACT_SOURCE_COUNT - i
+    {
+        let path: @[u8] = |ec|::contract_source(i);
+        transition i < |ec|::CONTRACT_SOURCE_COUNT {
+            true -> {
+                require_true(path.length > 0 && unique(path, i));
+                walk(i + 1)
+            },
+            _ -> require_true(path.length == 0)
+        }
+    }
+
+    machine unique(
+        path: @[u8],
+        before: u64
+    ) -> bool
+        terminates by before
+    {
+        transition before > 0 {
+            true ->
+                match |tp|::bytes_eq(path, |ec|::contract_source(before - 1)) {
+                    true -> false,
+                    _ -> unique(path, before - 1)
+                },
+            _ -> true
+        }
+    }
+}
+
 machine test_cpu_feature_policies(
     bufs: @mutable TargetTestBufs
 )
