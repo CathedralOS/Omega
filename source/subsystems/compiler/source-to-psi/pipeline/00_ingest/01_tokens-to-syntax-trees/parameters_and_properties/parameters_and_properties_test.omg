@@ -169,15 +169,10 @@ public machine test_type_property_brackets_and_multiplicity()
     assert_true(|type_and_binding_properties|::apply_multiplicity_property(after_copy, |type_and_binding_properties|::TYPE_PROPERTY_LINEAR) == |type_and_binding_properties|::MULTIPLICITY_CONFLICT);
 }
 
-public machine test_relevance_and_structural_contracts()
+public machine test_structural_contracts()
     satisfies Stage01ParametersAndPropertiesTests::run
     crashes? Trap
 {
-    let erased_word: [u8; 6] = [101u8, 114u8, 97u8, 115u8, 101u8, 100u8];
-    let other_word: [u8; 6] = [112u8, 117u8, 98u8, 108u8, 105u8, 99u8];
-
-    assert_true(|type_and_binding_properties|::classify_binding_relevance_word(@erased_word[0u64..6u64]) == |type_and_binding_properties|::RELEVANCE_PROPERTY_ERASED);
-    assert_true(|type_and_binding_properties|::classify_binding_relevance_word(@other_word[0u64..6u64]) == |type_and_binding_properties|::RELEVANCE_PROPERTY_UNKNOWN);
     assert_true(|type_and_binding_properties|::validate_structural_machine_contract(64u64, false) == |type_and_binding_properties|::STRUCTURAL_CONTRACT_STACK_FORBIDDEN);
     assert_true(|type_and_binding_properties|::validate_structural_machine_contract(0u64, true) == |type_and_binding_properties|::STRUCTURAL_CONTRACT_INSTALLATION_BOUND_FORBIDDEN);
     assert_true(|type_and_binding_properties|::validate_structural_machine_contract(0u64, false) == |type_and_binding_properties|::STRUCTURAL_CONTRACT_OK);

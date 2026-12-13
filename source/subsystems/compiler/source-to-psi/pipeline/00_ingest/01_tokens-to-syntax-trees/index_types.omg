@@ -16,12 +16,9 @@ public machine scan_one_paren_field(
 ) -> u64
     requires f_idx < 4092
 {
-    let is_er: bool = f_idx < 4088 && |icor|::is_erased_attr_at(src, ts, f_idx + 1);
-    let col_i: u64 = match is_er {
-        true -> f_idx + 4,
-        _ -> f_idx + 1
-    };
-    let mfl: u8 = match is_er {
+    let props: |icor|::BindingProperties = |icor|::binding_properties(src, ts, f_idx + 1, 0);
+    let col_i: u64 = props.next;
+    let mfl: u8 = match props.erased {
         true -> |arena|::MEMBER_ERASED,
         _ -> 0
     };
@@ -1916,12 +1913,9 @@ public machine scan_one_param(
 ) -> u64
     requires name_index < |lex|::TOK_LAST
 {
-    let erased: bool = |icor|::is_erased_attr_at(src, ts, name_index + 1);
-    let colon: u64 = match erased {
-        true -> name_index + 4,
-        _ -> name_index + 1
-    };
-    let flags: u8 = match erased {
+    let props: |icor|::BindingProperties = |icor|::binding_properties(src, ts, name_index + 1, 0);
+    let colon: u64 = props.next;
+    let flags: u8 = match props.erased {
         true -> |arena|::PARAM_ERASED,
         _ -> 0
     };
@@ -4167,15 +4161,17 @@ public machine parse_access_route_list(
 }
 
 public machine skip_nested_machine_in_body(
+    src: @[u8],
     ts: @|lex|::TokenStream,
     m_idx: u64,
     prog: @mutable |pops|::ProgramArena
 ) -> u64 {
     transition m_idx < |lex|::TOK_LAST {
-        true -> walk(ts, m_idx + 1, prog),
+        true -> walk(src, ts, m_idx + 1, prog),
         _ -> m_idx
     }
     machine walk(
+        src: @[u8],
         ts: @|lex|::TokenStream,
         cur: u64,
         prog: @mutable |pops|::ProgramArena
@@ -4187,9 +4183,9 @@ public machine skip_nested_machine_in_body(
             true -> {
                 let k: u16 = ts.tokens[cur].kind;
                 transition {
-                    k == |lex|::TOK_LBRACE -> |icor|::skip_braced_body(ts, cur, prog),
+                    k == |lex|::TOK_LBRACE -> |icor|::skip_braced_body(src, ts, cur, prog),
                     k == |lex|::TOK_SEMI -> (cur + 1),
-                    _ -> walk(ts, cur + 1, prog)
+                    _ -> walk(src, ts, cur + 1, prog)
                 }
             },
             _ -> cur

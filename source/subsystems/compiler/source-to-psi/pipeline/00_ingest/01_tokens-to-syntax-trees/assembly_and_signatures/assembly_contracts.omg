@@ -217,10 +217,6 @@ public const ASM_TOK_RIGHT_BRACE: u32 = 3u32;
 public const ASM_TOK_REQUIRES: u32 = 4u32;
 public const ASM_TOK_ENSURES: u32 = 5u32;
 
-public const RELEVANCE_OK_ERASED: u32 = 0u32;
-public const RELEVANCE_ERR_DUPLICATE: u32 = 1u32;
-public const RELEVANCE_ERR_UNKNOWN: u32 = 2u32;
-
 // Mirrors `assembly/parse.rs::instruction_end` single punctuation check.
 public machine is_assembly_instruction_end(
     token_kind: u32
@@ -241,21 +237,6 @@ public machine assembly_label_starts(
                 4u32 -> true,
                 5u32 -> true,
                 _ -> false
-            }
-    }
-}
-
-// Mirrors `parameters/relevance.rs::parse_binding_relevance_brackets`.
-public machine classify_binding_relevance_property(
-    is_erased_word: bool,
-    already_declared_erased: bool
-) -> u32 {
-    match is_erased_word {
-        false -> RELEVANCE_ERR_UNKNOWN,
-        true ->
-            match already_declared_erased {
-                true -> RELEVANCE_ERR_DUPLICATE,
-                false -> RELEVANCE_OK_ERASED
             }
     }
 }

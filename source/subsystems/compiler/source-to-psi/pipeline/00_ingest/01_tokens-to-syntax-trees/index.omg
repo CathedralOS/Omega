@@ -1562,7 +1562,7 @@ machine index_large_machine_span(
         transition {
             cur < body_e -> lex_win(src, cur, body_e, seen_nested, outer_did, sp, windows, ts, prog),
             windows.delimiters.count != 0 -> |arena|::fail_program(prog, body_e),
-            !seen_nested && !|icor|::check_body_syntax(@mutable windows.delimiters, |lex|::Token { kind: |lex|::TOK_RBRACE, start: body_e, len: 1 }, prog) ->
+            !seen_nested && !|icor|::check_body_syntax(src, @mutable windows.delimiters, |lex|::Token { kind: |lex|::TOK_RBRACE, start: body_e, len: 1 }, prog) ->
                 false,
             sp > 0 -> pop_large(src, sp - 1, windows, ts, prog),
             _ -> true
@@ -1730,7 +1730,7 @@ machine index_large_machine_span(
                 |lex|::reset_tokens(ts);
                 |arena|::fail_program(prog, t_start)
             },
-            !|icor|::check_body_syntax(@mutable windows.delimiters, ts.tokens[i], prog) -> {
+            !|icor|::check_body_syntax(src, @mutable windows.delimiters, ts.tokens[i], prog) -> {
                 |lex|::reset_tokens(ts);
                 false
             },

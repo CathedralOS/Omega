@@ -1014,6 +1014,26 @@ machine require_body_refusal(
     require_true(!lower_plain(source, prog, mono, 1, ts, ir) && !ir.ok && ir.err_diag == diagnostic && ir.err_pos == position);
 }
 
+machine lower_binding_properties(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let scalar: @[u8] = "machine read() -> u32 { let x []: u32 = 3; x }";
+    require_true(accepts_last_machine(scalar, ts, prog, mono, ir) && ir.place_flags[1] == 0);
+    let witness: @[u8] = "machine hide() { let x [erased,]: u32 = 3; }";
+    require_true(accepts_last_machine(witness, ts, prog, mono, ir) && ir.place_flags[1] == |psi|::PLACE_ERASED);
+    let array: @[u8] = "machine first() -> u8 { mutable a []: [u8; 2] = [1, 2]; a[0] }";
+    require_true(accepts_last_machine(array, ts, prog, mono, ir));
+    let borrow: @[u8] = "machine get(x: u8) -> u8 { let p []: @u8 = @x; $p }";
+    require_true(accepts_last_machine(borrow, ts, prog, mono, ir));
+}
+
 machine lower_local_binding_refusals(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

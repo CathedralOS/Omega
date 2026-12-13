@@ -1030,6 +1030,33 @@ machine index_boundary_record_lifetime(
         && program.types[borrow].elem_ty == |psi|::TY_U64);
 }
 
+machine index_binding_properties(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|index|::scan_file("machine f(a []: u8, b [erased,]: u32) {}", ts, prog));
+    require_true(prog.param_count == 2 && prog.param_flags[1] == 0 && prog.param_flags[2] == |arena|::PARAM_ERASED);
+    require_true(|index|::scan_file("trait Work { machine demo() { let x [erased,]: u8 = 1; } }", ts, prog));
+    require_true(|index|::scan_file("machine f() { machine nested(x [erased,]: Nat) {} }", ts, prog));
+    require_true(|index|::scan_file("data Row { a []: u8 b [erased,]: Nat }", ts, prog));
+    require_true(prog.member_count == 2 && prog.member_flags[1] == 0 && prog.member_flags[2] == |arena|::MEMBER_ERASED);
+    require_true(|index|::scan_file("data Row { #1 x [erased,]: Nat }", ts, prog));
+    require_true(prog.layout_plans.member_has_stable_id[1] == 1 && prog.layout_plans.member_stable_id[1] == 1 && prog.member_flags[1] == |arena|::MEMBER_ERASED);
+    require_true(|index|::scan_file("data Row { case Get(x [erased,]: u64); }", ts, prog));
+    require_true(!|index|::scan_file("data Row { x #1 [erased]: Nat }", ts, prog));
+    require_true(!|index|::scan_file("data Row { a: u8 b [unknown]: Nat }", ts, prog));
+    require_true(!|index|::scan_file("data Row { case Get(x [erased, erased]: u64); }", ts, prog));
+    require_true(!|index|::scan_file("machine f(x [erased, erased]: Nat) {}", ts, prog));
+    require_true(!|index|::scan_file("machine f(x [public]: Nat) {}", ts, prog));
+    require_true(!|index|::scan_file("machine f() { let x [erased, erased]: Nat = 1; }", ts, prog));
+    require_true(!|index|::scan_file("machine f() { mutable x [unknown]: u8; }", ts, prog));
+    require_true(!|index|::scan_file("machine f() { let x [][]: u8 = 1; }", ts, prog));
+}
+
 machine index_parameter_ranges(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
@@ -1298,6 +1325,12 @@ machine index_delimiters_between_windows(
     require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_MISSING_LOCAL_TYPE && program.err_pos == 4112
         && program.err_len == 1);
     write(@mutable source[4102..4106], "g();", 0);
+
+    // The property list opens at token 4095 and resumes in a new window.
+    write(@mutable source[4106..4119], "let x[]:u8; }", 0);
+    require_true(|index|::scan_file(@source[..], tokens, program));
+    write(@mutable source[4106..4119], "let x[,]:u8;}", 0);
+    require_true(!|index|::scan_file(@source[..], tokens, program));
 
     // Each tail leaves its comma or first path separator at token 4095.
     write(@mutable source[4106..4119], "[1,]        }", 0);

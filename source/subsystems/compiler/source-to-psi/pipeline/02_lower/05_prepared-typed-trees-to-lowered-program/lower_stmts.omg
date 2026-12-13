@@ -1,3 +1,4 @@
+use pipeline/00_ingest/01_tokens-to-syntax-trees/index_core.omg as icor;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/storage_cleanup.omg as storage;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/block_bindings.omg as binding;
 use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/indexed_store.omg as indexed;
@@ -5009,22 +5010,15 @@ public machine lower_let(
         let n_pos: u64 = |lcor|::tok_abs_start(ts, name_i, base);
         let n_len: u64 = |lcor|::tok_len(ts, name_i);
         let dup: u64 = |lcor|::lookup_place(src, ir, n_pos, n_len);
-        let k_er: [u8; 6] = "erased";
-        let is_er: bool = name_i < 4080 && |lcor|::tok_kind(ts, name_i + 1) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, name_i + 2) == |lex|::TOK_IDENT
-            && |lcor|::tok_kind(ts, name_i + 3) == |lex|::TOK_RBRACKET && |lcor|::span_eq(
-            src,
-            |lcor|::tok_abs_start(ts, name_i + 2, base),
-            |lcor|::tok_len(ts, name_i + 2),
-            @k_er[..]
-        );
-        let col_i: u64 = match is_er {
-            true -> name_i + 4,
-            _ -> name_i + 1
+        let props: |icor|::BindingProperties = |icor|::binding_properties(src, ts, name_i + 1, base);
+        let col_i: u64 = props.next;
+        let ty_i: u64 = match col_i < |lex|::TOK_LAST {
+            true -> col_i + 1,
+            _ -> |lex|::TOK_LAST
         };
-        let ty_i: u64 = col_i + 1;
         let tk2: u16 = |lcor|::tok_kind(ts, ty_i);
         let eq_at: u64 = match tk2 == |lex|::TOK_AT {
-            true -> find_eq_tok(ts, name_i + 2, 0),
+            true -> find_eq_tok(ts, ty_i, 0),
             _ -> 0
         };
         let is_expr_borrow: bool = eq_at > 0 && eq_at < 4094 && (qualified_slice(ts, ty_i, eq_at) || |lcor|::tok_kind(ts, eq_at + 1) == |lex|::TOK_PIPE
@@ -5033,11 +5027,12 @@ public machine lower_let(
             !|lcor|::local_name_token(|lcor|::tok_kind(ts, name_i)) || |lcor|::tok_kind(ts, col_i) != |lex|::TOK_COLON || dup != 0 ->
                 |lcor|::fail_zero_d(ir, 193, n_pos),
             tk2 == |lex|::TOK_MACHINE -> fail_mono_k(ir, |arena|::CHK_CALLABLE_INLINE_TYPE, |lcor|::tok_abs_start(ts, ty_i, base)),
-            is_er && ty_i < 4092 -> lower_erased_let(src, prog, mono, prov, ts, ty_i, n_pos, n_len, mut_flag, base, ir),
-            tk2 == |lex|::TOK_LBRACKET && name_i < 4085 -> lower_let_array(src, prog, mono, prov, ts, name_i + 2, n_pos, n_len, mut_flag, base, ir),
-            tk2 == |lex|::TOK_AT && is_expr_borrow -> scan_general_ty(src, prog, mono, prov, ts, name_i, n_pos, n_len, mut_flag, base, ir),
-            tk2 == |lex|::TOK_AT -> lower_let_borrow(src, prog, mono, prov, ts, name_i + 2, n_pos, n_len, mut_flag, base, ir),
-            _ -> parse_named_ty(src, prog, mono, prov, ts, name_i, n_pos, n_len, mut_flag, base, ir)
+            props.erased && ty_i < 4092 -> lower_erased_let(src, prog, mono, prov, ts, ty_i, n_pos, n_len, mut_flag, base, ir),
+            ty_i >= 4088 -> |lcor|::fail_zero_d(ir, 193, n_pos),
+            tk2 == |lex|::TOK_LBRACKET && ty_i < 4087 -> lower_let_array(src, prog, mono, prov, ts, ty_i, n_pos, n_len, mut_flag, base, ir),
+            tk2 == |lex|::TOK_AT && is_expr_borrow -> scan_general_ty(src, prog, mono, prov, ts, ty_i, n_pos, n_len, mut_flag, base, ir),
+            tk2 == |lex|::TOK_AT -> lower_let_borrow(src, prog, mono, prov, ts, ty_i, n_pos, n_len, mut_flag, base, ir),
+            _ -> parse_named_ty(src, prog, mono, prov, ts, ty_i, n_pos, n_len, mut_flag, base, ir)
         }
     }
 
@@ -5213,23 +5208,23 @@ public machine lower_let(
         mono: @mutable |mcor|::MonoTable,
         prov: @|ptab|::ProviderTable,
         ts: @|lex|::TokenStream,
-        name_i: u64,
+        ty_i: u64,
         n_pos: u64,
         n_len: u64,
         mut_flag: u8,
         base: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> u64
-        requires name_i < 4086
+        requires ty_i < 4088
         terminates?
     {
-        let fast_ty: u16 = match |lcor|::tok_kind(ts, name_i + 3) == |lex|::TOK_EQ {
-            true -> |mono|::resolve_fast_builtin(src, |lcor|::tok_abs_start(ts, name_i + 2, base), |lcor|::tok_len(ts, name_i + 2)),
+        let fast_ty: u16 = match |lcor|::tok_kind(ts, ty_i + 1) == |lex|::TOK_EQ {
+            true -> |mono|::resolve_fast_builtin(src, |lcor|::tok_abs_start(ts, ty_i, base), |lcor|::tok_len(ts, ty_i)),
             _ -> |psi|::TY_NONE
         };
         transition fast_ty != |psi|::TY_NONE {
-            true -> init_local(src, prog, mono, prov, ts, name_i + 4, n_pos, n_len, mut_flag, false, fast_ty, 0, base, ir),
-            _ -> scan_general_ty(src, prog, mono, prov, ts, name_i, n_pos, n_len, mut_flag, base, ir)
+            true -> init_local(src, prog, mono, prov, ts, ty_i + 2, n_pos, n_len, mut_flag, false, fast_ty, 0, base, ir),
+            _ -> scan_general_ty(src, prog, mono, prov, ts, ty_i, n_pos, n_len, mut_flag, base, ir)
         }
     }
 
@@ -5259,24 +5254,24 @@ public machine lower_let(
         mono: @mutable |mcor|::MonoTable,
         prov: @|ptab|::ProviderTable,
         ts: @|lex|::TokenStream,
-        name_i: u64,
+        ty_i: u64,
         n_pos: u64,
         n_len: u64,
         mut_flag: u8,
         base: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> u64
-        requires name_i < 4086
+        requires ty_i < 4088
         terminates?
     {
-        let eq_i: u64 = find_eq_tok(ts, name_i + 2, 0);
+        let eq_i: u64 = find_eq_tok(ts, ty_i, 0);
         let semi_i: u64 = match eq_i == 0 {
-            true -> find_semi_tok(ts, name_i + 2, 0),
+            true -> find_semi_tok(ts, ty_i, 0),
             _ -> 0
         };
         transition {
-            eq_i > name_i + 2 && eq_i < 4094 -> resolve_let_ty(src, prog, mono, prov, ts, name_i + 2, eq_i, n_pos, n_len, mut_flag, base, ir),
-            semi_i > name_i + 2 && semi_i < 4094 -> resolve_zii_let_ty(src, prog, mono, ts, name_i + 2, semi_i, n_pos, n_len, mut_flag, base, ir),
+            eq_i > ty_i && eq_i < 4094 -> resolve_let_ty(src, prog, mono, prov, ts, ty_i, eq_i, n_pos, n_len, mut_flag, base, ir),
+            semi_i > ty_i && semi_i < 4094 -> resolve_zii_let_ty(src, prog, mono, ts, ty_i, semi_i, n_pos, n_len, mut_flag, base, ir),
             _ -> |lcor|::fail_zero_d(ir, 193, n_pos)
         }
     }

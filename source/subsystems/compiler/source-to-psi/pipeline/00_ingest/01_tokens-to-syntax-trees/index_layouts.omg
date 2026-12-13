@@ -4068,7 +4068,7 @@ public machine step_body_call_token(
     let k: u16 = bts.tokens[i].kind;
     let k1: u16 = bts.tokens[i + 1].kind;
     transition {
-        k == |lex|::TOK_MACHINE -> do_skip_nested(bts, i, prog),
+        k == |lex|::TOK_MACHINE && base <= src.length -> do_skip_nested(@src[base..], bts, i, prog),
         k == |lex|::TOK_IDENT && k1 == |lex|::TOK_LPAREN -> do_unqual(src, bts, i, i + 2, base, caller, prog),
         k == |lex|::TOK_IDENT && k1 == |lex|::TOK_COLON2 && i < 4091 -> do_colon2(src, bts, i, base, caller, prog),
         k == |lex|::TOK_PIPE && i < 4088 -> do_mod_qual(src, bts, i, base, caller, prog),
@@ -4239,13 +4239,14 @@ public machine step_body_call_token(
         }
     }
     machine do_skip_nested(
+        src: @[u8],
         bts: @|lex|::TokenStream,
         i: u64,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
         requires i < 4094
     {
-        let ni: u64 = |ityp|::skip_nested_machine_in_body(bts, i, prog);
+        let ni: u64 = |ityp|::skip_nested_machine_in_body(src, bts, i, prog);
         match ni > i {
             true -> ni,
             _ -> i + 1

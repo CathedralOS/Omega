@@ -1,5 +1,4 @@
-// Type property brackets (`[copy]`, `[linear]`) and binding relevance brackets (`[erased]`),
-// ported 1:1 from `src/types/properties.rs` and `src/parameters/relevance.rs`.
+// Type property brackets for copy and linear types.
 
 use {source_lexer_compact}/compact.omg as cm;
 use {source_parser_token_input}/token_input.omg as ti;
@@ -10,10 +9,6 @@ public const PROP_MAX_SOURCE_BYTES: u64 = 512u64;
 public const MULT_AFFINE: u8 = 0u8;
 public const MULT_UNRESTRICTED: u8 = 1u8;
 public const MULT_LINEAR: u8 = 2u8;
-
-// BindingRelevance kinds.
-public const REL_RELEVANT: u8 = 0u8;
-public const REL_ERASED: u8 = 1u8;
 
 // Property parse status codes.
 public const PROP_OK: u8 = 0u8;
@@ -30,12 +25,6 @@ public const PROP_ERR_EXPECTED_CLOSE: u8 = 9u8;
 public data DataPropertiesResult [copy] {
     status: u8;
     multiplicity: u8;
-    next_pos: u64;
-}
-
-public data BindingRelevanceResult [copy] {
-    status: u8;
-    relevance: u8;
     next_pos: u64;
 }
 
@@ -214,88 +203,6 @@ public machine parse_property_brackets(
                                                 }
                                         };
                                         DataPropertiesResult { status: err, multiplicity: mult, next_pos: p + 1u64 }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `src/parameters/relevance.rs::parse_binding_relevance_brackets`.
-public machine parse_binding_relevance_brackets(
-    stream: @|cm|::CompactTokenStream,
-    src: @[u8; 512],
-    start_pos: u64
-) -> BindingRelevanceResult {
-    let limit: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
-        true -> stream.token_len,
-        _ -> |cm|::COMPACT_MAX_TOKENS
-    };
-    let open_pos: u64 = |ti|::skip_trivia_from(stream, start_pos);
-    transition open_pos < limit && open_pos < |cm|::COMPACT_MAX_TOKENS && stream.kinds[open_pos] == |ti|::PUNCT_LEFT_BRACKET {
-        false -> BindingRelevanceResult { status: PROP_OK, relevance: REL_RELEVANT, next_pos: open_pos },
-        true -> loop_rel(stream, src, open_pos + 1u64, limit, REL_RELEVANT, 0u64)
-    }
-
-    machine loop_rel(
-        st: @|cm|::CompactTokenStream,
-        buf: @[u8; 512],
-        cur_pos: u64,
-        lim: u64,
-        rel: u8,
-        erased_count: u64
-    ) -> BindingRelevanceResult
-        requires cur_pos <= lim && lim <= |cm|::COMPACT_MAX_TOKENS && erased_count <= 1u64
-        terminates by 1u64 - erased_count
-    {
-        let p: u64 = |ti|::skip_trivia_within(st, cur_pos, lim);
-        transition p < lim && p < |cm|::COMPACT_MAX_TOKENS {
-            false -> BindingRelevanceResult { status: PROP_ERR_EXPECTED_CLOSE, relevance: rel, next_pos: p },
-            true -> {
-                transition st.kinds[p] == |ti|::PUNCT_RIGHT_BRACKET {
-                    true -> BindingRelevanceResult { status: PROP_OK, relevance: rel, next_pos: p + 1u64 },
-                    _ -> {
-                        transition st.kinds[p] == |cm|::KIND_IDENTIFIER {
-                            false -> BindingRelevanceResult { status: PROP_ERR_EXPECTED_IDENT, relevance: rel, next_pos: p },
-                            true -> {
-                                let s: u64 = st.starts[p] as u64;
-                                let e: u64 = st.starts[p + 1u64] as u64;
-                                // "erased" = [101, 114, 97, 115, 101, 100]
-                                transition match_6(buf, s, e, 101u8, 114u8, 97u8, 115u8, 101u8, 100u8) {
-                                    false -> BindingRelevanceResult { status: PROP_ERR_UNKNOWN, relevance: rel, next_pos: p + 1u64 },
-                                    true -> {
-                                        transition erased_count != 0u64 {
-                                            true -> BindingRelevanceResult {
-                                                    status: PROP_ERR_DUPLICATE,
-                                                    relevance: rel,
-                                                    next_pos: p + 1u64
-                                                },
-                                            _ -> {
-                                                let after: u64 = |ti|::skip_trivia_within(st, p + 1u64, lim);
-                                                transition after < lim && after < |cm|::COMPACT_MAX_TOKENS && st.kinds[after] == |ti|::PUNCT_COMMA {
-                                                    true -> loop_rel(st, buf, after + 1u64, lim, REL_ERASED, 1u64),
-                                                    _ -> {
-                                                        match after < lim && after < |cm|::COMPACT_MAX_TOKENS && st.kinds[after] == |ti|::PUNCT_RIGHT_BRACKET {
-                                                            true -> BindingRelevanceResult {
-                                                                    status: PROP_OK,
-                                                                    relevance: REL_ERASED,
-                                                                    next_pos: after + 1u64
-                                                                },
-                                                            _ ->
-                                                                BindingRelevanceResult {
-                                                                    status: PROP_ERR_EXPECTED_CLOSE,
-                                                                    relevance: REL_ERASED,
-                                                                    next_pos: after
-                                                                }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
                                     }
                                 }
                             }
