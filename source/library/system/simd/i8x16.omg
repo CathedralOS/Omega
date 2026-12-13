@@ -171,7 +171,7 @@ public machine wrapping_neg(
 public machine wrapping_abs(
     input: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
     mutable out: [u8; 16];
@@ -308,7 +308,7 @@ public machine min(
     left: @|simd|::Lanes<i8, 16>,
     right: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let l: |simd|::Lanes<u8, 16> = to_u8x16(left);
     let r: |simd|::Lanes<u8, 16> = to_u8x16(right);
@@ -322,7 +322,7 @@ public machine max(
     left: @|simd|::Lanes<i8, 16>,
     right: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let l: |simd|::Lanes<u8, 16> = to_u8x16(left);
     let r: |simd|::Lanes<u8, 16> = to_u8x16(right);
@@ -337,7 +337,7 @@ public machine clamp(
     lo: @|simd|::Lanes<i8, 16>,
     hi: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let bounded_lo: |simd|::Lanes<i8, 16> = max(input, lo);
     min(@bounded_lo, hi)
@@ -347,7 +347,7 @@ public machine shift_elements_left(
     input: @|simd|::Lanes<i8, 16>,
     count: u64
 ) -> |simd|::Lanes<i8, 16>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
     let out: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left(@raw, count);
@@ -358,7 +358,7 @@ public machine shift_elements_right(
     input: @|simd|::Lanes<i8, 16>,
     count: u64
 ) -> |simd|::Lanes<i8, 16>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
     let out: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_right(@raw, count);
@@ -389,7 +389,7 @@ public machine rotate_elements_left(
     input: @|simd|::Lanes<i8, 16>,
     count: u64
 ) -> |simd|::Lanes<i8, 16>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
     let out: |simd|::Lanes<u8, 16> = |u8x16|::rotate_elements_left(@raw, count);
@@ -400,7 +400,7 @@ public machine rotate_elements_right(
     input: @|simd|::Lanes<i8, 16>,
     count: u64
 ) -> |simd|::Lanes<i8, 16>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
     let out: |simd|::Lanes<u8, 16> = |u8x16|::rotate_elements_right(@raw, count);
@@ -475,7 +475,7 @@ public machine align_right_const<const Count: u64>(
     low: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16>
     requires Count < 16u64
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     let h: |simd|::Lanes<u8, 16> = to_u8x16(high);
     let l: |simd|::Lanes<u8, 16> = to_u8x16(low);
@@ -487,7 +487,7 @@ public machine rotate_elements_left_const<const Count: u64>(
     input: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16>
     requires Count < 16u64
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
     let out: |simd|::Lanes<u8, 16> = |u8x16|::rotate_elements_left_const::<Count>(@raw);
@@ -498,7 +498,7 @@ public machine rotate_elements_right_const<const Count: u64>(
     input: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16>
     requires Count < 16u64
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
     let out: |simd|::Lanes<u8, 16> = |u8x16|::rotate_elements_right_const::<Count>(@raw);

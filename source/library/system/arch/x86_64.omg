@@ -293,7 +293,7 @@ public machine mm256_setzero_ps(
 public machine mm256_set1_ps(
     value: f32
 ) -> M256
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx)
 {
     let src: [f32; 1] = [value];
     mutable out: [f32; 8];
@@ -729,7 +729,7 @@ public machine mm_mulhrs_epi16(
     a: @M128i,
     b: @M128i
 ) -> M128i
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     let la: [i16; 8] = m128i_to_i16x8(a);
     let lb: [i16; 8] = m128i_to_i16x8(b);
@@ -1034,7 +1034,7 @@ public machine mm_shuffle_epi8(
     table: @M128i,
     indices: @M128i
 ) -> M128i
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable out: [u8; 16];
     asm { vpshufb out, table.bytes, indices.bytes }
@@ -1044,7 +1044,7 @@ public machine mm_shuffle_epi8(
 public machine mm_abs_epi8(
     a: @M128i
 ) -> M128i
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable out: [u8; 16];
     asm { vpabsb out, a.bytes }
@@ -1054,7 +1054,7 @@ public machine mm_abs_epi8(
 public machine mm_abs_epi16(
     a: @M128i
 ) -> M128i
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     let la: [i16; 8] = m128i_to_i16x8(a);
     mutable out: [i16; 8];
@@ -1065,7 +1065,7 @@ public machine mm_abs_epi16(
 public machine mm_abs_epi32(
     a: @M128i
 ) -> M128i
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     let la: [i32; 4] = m128i_to_i32x4(a);
     mutable out: [i32; 4];
@@ -1079,7 +1079,7 @@ public machine mm_mullo_epi32(
     a: @M128i,
     b: @M128i
 ) -> M128i
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let la: [i32; 4] = m128i_to_i32x4(a);
     let lb: [i32; 4] = m128i_to_i32x4(b);
@@ -1092,7 +1092,7 @@ public machine mm_min_epi8(
     a: @M128i,
     b: @M128i
 ) -> M128i
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [u8; 16];
     asm { vpminsb out, a.bytes, b.bytes }
@@ -1103,7 +1103,7 @@ public machine mm_max_epi8(
     a: @M128i,
     b: @M128i
 ) -> M128i
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [u8; 16];
     asm { vpmaxsb out, a.bytes, b.bytes }
@@ -1114,7 +1114,7 @@ public machine mm_min_epu16(
     a: @M128i,
     b: @M128i
 ) -> M128i
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let la: [i16; 8] = m128i_to_i16x8(a);
     let lb: [i16; 8] = m128i_to_i16x8(b);
@@ -1127,7 +1127,7 @@ public machine mm_max_epu16(
     a: @M128i,
     b: @M128i
 ) -> M128i
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let la: [i16; 8] = m128i_to_i16x8(a);
     let lb: [i16; 8] = m128i_to_i16x8(b);
@@ -1140,7 +1140,7 @@ public machine mm_min_epi32(
     a: @M128i,
     b: @M128i
 ) -> M128i
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let la: [i32; 4] = m128i_to_i32x4(a);
     let lb: [i32; 4] = m128i_to_i32x4(b);
@@ -1153,7 +1153,7 @@ public machine mm_max_epi32(
     a: @M128i,
     b: @M128i
 ) -> M128i
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let la: [i32; 4] = m128i_to_i32x4(a);
     let lb: [i32; 4] = m128i_to_i32x4(b);
@@ -1166,7 +1166,7 @@ public machine mm_min_epu32(
     a: @M128i,
     b: @M128i
 ) -> M128i
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let la: [u32; 4] = m128i_to_u32x4(a);
     let lb: [u32; 4] = m128i_to_u32x4(b);
@@ -1179,7 +1179,7 @@ public machine mm_max_epu32(
     a: @M128i,
     b: @M128i
 ) -> M128i
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let la: [u32; 4] = m128i_to_u32x4(a);
     let lb: [u32; 4] = m128i_to_u32x4(b);
@@ -1192,7 +1192,7 @@ public machine mm_cmpeq_epi64(
     a: @M128i,
     b: @M128i
 ) -> M128i
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let la: [u64; 2] = m128i_to_u64x2(a);
     let lb: [u64; 2] = m128i_to_u64x2(b);
@@ -1207,7 +1207,7 @@ public machine mm_cmpgt_epi64(
     a: @M128i,
     b: @M128i
 ) -> M128i
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_2)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_2)
 {
     let la: [u64; 2] = m128i_to_u64x2(a);
     let lb: [u64; 2] = m128i_to_u64x2(b);
@@ -1507,7 +1507,7 @@ public machine mm_fmadd_ps(
     b: @M128,
     c: @M128
 ) -> M128
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Fma)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
 {
     mutable out: [f32; 4];
     asm { vfmaddps out, a.lanes, b.lanes, c.lanes }
@@ -1519,7 +1519,7 @@ public machine mm_fmadd_pd(
     b: @M128d,
     c: @M128d
 ) -> M128d
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Fma)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
 {
     mutable out: [f64; 2];
     asm { vfmaddpd out, a.lanes, b.lanes, c.lanes }
@@ -1530,7 +1530,7 @@ public machine mm256_add_ps(
     a: @M256,
     b: @M256
 ) -> M256
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx)
 {
     mutable out: [f32; 8];
     asm { add_f32x8 out, a.lanes, b.lanes }
@@ -1541,7 +1541,7 @@ public machine mm256_sub_ps(
     a: @M256,
     b: @M256
 ) -> M256
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx)
 {
     mutable out: [f32; 8];
     asm { sub_f32x8 out, a.lanes, b.lanes }
@@ -1552,7 +1552,7 @@ public machine mm256_mul_ps(
     a: @M256,
     b: @M256
 ) -> M256
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx)
 {
     mutable out: [f32; 8];
     asm { mul_f32x8 out, a.lanes, b.lanes }
@@ -1565,7 +1565,8 @@ public machine mm256_fmadd_ps(
     b: @M256,
     c: @M256
 ) -> M256
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2) || !|x86|::cpu_supports(|x86|::Feature::Fma)
+    crashes? Trap(|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2))
+        || (|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma))
 {
     mutable out: [f32; 8];
     asm { fma_f32x8 out, c.lanes, a.lanes, b.lanes }
@@ -1575,7 +1576,7 @@ public machine mm256_fmadd_ps(
 public machine mm256_hsum_ps(
     a: @M256
 ) -> f32
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx)
 {
     mutable out: [f32; 1];
     asm { hsum_f32x8 out, a.lanes }
@@ -1625,7 +1626,7 @@ public machine mm_alignr_epi8<const Count: u64>(
     b: @M128i
 ) -> M128i
     requires Count < 16u64
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable out: [u8; 16];
     asm { vpalignr out, a.bytes, b.bytes, Count }

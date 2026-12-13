@@ -111,7 +111,7 @@ public machine fma(
     b: @|simd|::Lanes<f64, 2>,
     c: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Fma)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
 {
     mutable values: [f64; 2];
     asm { vfmaddpd values, a.values, b.values, c.values }

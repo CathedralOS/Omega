@@ -79,7 +79,7 @@ public machine saturating_sub(
 public machine wrapping_abs(
     input: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable values: [i16; 8];
     asm { vpabsw values, input.values }
@@ -142,7 +142,7 @@ public machine mul_high_round_scale(
     left: @|simd|::Lanes<i16, 8>,
     right: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable values: [i16; 8];
     asm { vpmulhrsw values, left.values, right.values }
@@ -165,7 +165,7 @@ public machine mul_add_u8_i8_saturating(
     left: @|simd|::Lanes<u8, 16>,
     right: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable values: [i16; 8];
     asm { vpmaddubsw values, left.values, right.values }
@@ -261,7 +261,7 @@ public machine shift_lanes(
 public machine widen_u8x8(
     input: @[u8; 8]
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable values: [i16; 8];
     asm { vpmovzxbw values, input }
@@ -273,7 +273,7 @@ public machine widen_add_u8x8(
     a: @[u8; 8],
     b: @[u8; 8]
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable values: [i16; 8];
     asm { vuaddl_u8x8 values, a, b }
@@ -285,7 +285,7 @@ public machine widen_add_u8x8_lanes(
     a: @|simd|::Lanes<u8, 8>,
     b: @|simd|::Lanes<u8, 8>
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable values: [i16; 8];
     asm { vuaddl_u8x8 values, a.values, b.values }
@@ -297,7 +297,7 @@ public machine widen_add_low_u8x16(
     a: @|simd|::Lanes<u8, 16>,
     b: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable values: [i16; 8];
     asm { vuaddl_low_u8x16 values, a.values, b.values }
@@ -309,7 +309,7 @@ public machine widen_add_high_u8x16(
     a: @|simd|::Lanes<u8, 16>,
     b: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable values: [i16; 8];
     asm { vuaddl_high_u8x16 values, a.values, b.values }
@@ -320,7 +320,7 @@ public machine widen_add_high_u8x16(
 public machine widen_u8x4(
     input: @[u8; 4]
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable values: [i16; 8];
     asm { vpmovzxbw_low4 values, input }
@@ -389,7 +389,7 @@ public machine high4(
 public machine widen_dup_u8x4(
     input: @[u8; 4]
 ) -> |simd|::Lanes<i16, 8>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable values: [i16; 8];
     asm { vwiden_dup_u8x4_i16x8 values, input }

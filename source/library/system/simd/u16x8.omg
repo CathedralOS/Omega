@@ -437,7 +437,7 @@ public machine min(
     left: @|simd|::Lanes<u16, 8>,
     right: @|simd|::Lanes<u16, 8>
 ) -> |simd|::Lanes<u16, 8>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let l: [i16; 8] = to_i16_array(left);
     let r: [i16; 8] = to_i16_array(right);
@@ -450,7 +450,7 @@ public machine max(
     left: @|simd|::Lanes<u16, 8>,
     right: @|simd|::Lanes<u16, 8>
 ) -> |simd|::Lanes<u16, 8>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let l: [i16; 8] = to_i16_array(left);
     let r: [i16; 8] = to_i16_array(right);
@@ -464,7 +464,7 @@ public machine clamp(
     lo: @|simd|::Lanes<u16, 8>,
     hi: @|simd|::Lanes<u16, 8>
 ) -> |simd|::Lanes<u16, 8>
-    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     let bounded_lo: |simd|::Lanes<u16, 8> = max(input, lo);
     min(@bounded_lo, hi)
