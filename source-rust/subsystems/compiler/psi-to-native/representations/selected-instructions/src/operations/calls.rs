@@ -12,6 +12,7 @@
 */
 
 pub mod constraints;
+pub mod inline_path;
 pub mod normalized_foreign;
 pub mod ordinary;
 

@@ -6635,7 +6635,11 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
                 output: 1,
             },
             ownership: Vec::new(),
-            inlined_from_callee: true,
+            inline_path: selected_instructions::InlineCallPath::default().through(
+                MachineId::new(1).unwrap(),
+                semantic_vocabulary::OperationId::new(u64::from(inst_id) + 1).unwrap(),
+                &Default::default(),
+            ),
         };
 
         let build_case = |frame_addr_in_entry: bool| {

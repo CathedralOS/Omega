@@ -58,6 +58,7 @@ pub use analysis::{compaction, constraints, invariants, live_ranges, liveness, s
 pub use operations::{calls, instructions, values};
 pub use program::{control_flow, identity, provenance, structural_case};
 
+pub use calls::inline_path::InlineCallPath;
 pub use calls::normalized_foreign::SelectedNormalizedForeignCall;
 pub use calls::ordinary::{
     FrameStorageSlotId, LocalStorageSlotId, OutgoingArgumentSlotId, OutgoingArgumentSlotRole,

@@ -150,7 +150,7 @@ fn direct_calls(function: &SelectedFunction) -> bool {
                 )
                 || !matches!(call.target,target_vocabulary::NativeCallTarget::Machine(callee) if callee==machine)
                 || !contract.ownership.is_empty()
-                || contract.inlined_from_callee
+                || !contract.inline_path.is_empty()
                 || !call.access_bindings.is_empty()
                 || !call.descriptor_origins.is_empty()
                 || call.structural_result.is_some()

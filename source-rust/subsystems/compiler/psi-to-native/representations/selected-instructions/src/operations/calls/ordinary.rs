@@ -267,7 +267,10 @@ pub struct SelectedCallContract {
     pub call: target_vocabulary::LegalizedScalarCall,
     pub effect: EffectLink,
     pub ownership: Vec<OwnershipEvent>,
-    pub inlined_from_callee: bool,
+    /// Calls below the effective owner, outermost first. An empty path denotes
+    /// a local call. The last machine owns the original call's value, effect,
+    /// ownership and proof IDs. Stack slots still use the effective owner.
+    pub inline_path: crate::InlineCallPath,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

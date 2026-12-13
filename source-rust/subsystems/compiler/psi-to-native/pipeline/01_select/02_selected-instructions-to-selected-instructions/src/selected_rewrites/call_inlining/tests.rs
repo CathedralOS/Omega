@@ -126,7 +126,7 @@ pub(crate) fn caller_and_callee(
                     output: 1,
                 },
                 ownership: Vec::new(),
-                inlined_from_callee: false,
+                inline_path: Default::default(),
             }],
             normalized_foreign_calls: Vec::new(),
             memory_accesses: Vec::new(),
@@ -2139,7 +2139,7 @@ fn inlines_non_leaf_callee_with_structural_argument_call_and_marks_cloned_contra
     let mut functions = vec![caller, wrapper, cold];
     inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
 
-    // `wrapper` was inlined into `caller`, and the cloned call to `cold` carries `inlined_from_callee`.
+    // `wrapper` was inlined into `caller`, and the copied call keeps its original owner.
     assert_eq!(functions[0].calls.len(), 1);
     assert_eq!(
         functions[0].calls[0].call.target,
@@ -2149,7 +2149,10 @@ fn inlines_non_leaf_callee_with_structural_argument_call_and_marks_cloned_contra
         functions[0].calls[0].owner,
         CallSiteOwner::Operation(caller_op)
     );
-    assert!(functions[0].calls[0].inlined_from_callee);
+    assert_eq!(
+        functions[0].calls[0].inline_path.iter().collect::<Vec<_>>(),
+        [(wrapper_machine, wrapper_op)]
+    );
 }
 
 #[test]
@@ -2580,7 +2583,7 @@ fn inlines_tail_call_chain_bottom_up_into_caller() {
             output: 1,
         },
         ownership: Vec::new(),
-        inlined_from_callee: false,
+        inline_path: Default::default(),
     };
 
     // caller: r1 = CallScalar(mid, r0); ReturnScalar(r1)
@@ -2923,7 +2926,7 @@ fn inlines_tail_call_splitting_return_edge_and_entry_work_provenance_and_refuses
             output: 1,
         },
         ownership: Vec::new(),
-        inlined_from_callee: false,
+        inline_path: Default::default(),
     };
 
     let build_pair = |tail_provenance: SelectedInstructionProvenance| {
@@ -3324,7 +3327,7 @@ fn inlines_tail_call_preserving_cyclic_callee_tail_call_and_demotes_body_call_to
             output: 1,
         },
         ownership: Vec::new(),
-        inlined_from_callee: false,
+        inline_path: Default::default(),
     };
 
     let make_tail_caller = |machine: MachineId,
@@ -3519,7 +3522,10 @@ fn inlines_tail_call_preserving_cyclic_callee_tail_call_and_demotes_body_call_to
         functions[0].calls[0].owner,
         CallSiteOwner::Operation(tail_caller_op)
     );
-    assert!(functions[0].calls[0].inlined_from_callee);
+    assert_eq!(
+        functions[0].calls[0].inline_path.iter().collect::<Vec<_>>(),
+        [(mid_machine, mid_op)]
+    );
     assert!(matches!(
         functions[0].blocks[0].terminator,
         SelectedTerminator::TailCall {
@@ -3539,7 +3545,10 @@ fn inlines_tail_call_preserving_cyclic_callee_tail_call_and_demotes_body_call_to
         functions[1].calls[0].call.target,
         NativeCallTarget::Machine(cyclic_machine)
     );
-    assert!(functions[1].calls[0].inlined_from_callee);
+    assert_eq!(
+        functions[1].calls[0].inline_path.iter().collect::<Vec<_>>(),
+        [(mid_machine, mid_op)]
+    );
     assert!(functions[1].instructions().any(|inst| {
         inst.id == functions[1].calls[0].instruction
             && inst.kind
@@ -3662,7 +3671,7 @@ fn demotes_tail_call_with_different_arity_and_restores_aarch64_link_clobber() {
             output: 1,
         },
         ownership: Vec::new(),
-        inlined_from_callee: false,
+        inline_path: Default::default(),
     };
 
     let caller_fn = SelectedFunction {
@@ -3846,6 +3855,78 @@ fn demotes_tail_call_with_different_arity_and_restores_aarch64_link_clobber() {
 
     let mid_fn = make_tail_2arg(mid_machine, mid_op, mid_ret_edge, cyclic_machine);
     let cyclic_fn = make_tail_2arg(cyclic_machine, cyclic_op, cyclic_ret_edge, cyclic_machine);
+
+    let mut expanded = caller_fn.clone();
+    let site = super::CallSitePosition::Body(0);
+    let witness = super::copied_calls::Source::capture(&expanded, 0, site).unwrap();
+    let inline_env = super::baseline_simd::build_inline_env(&environment).unwrap();
+    assert!(
+        super::try_inline_call_site(&mut expanded, &mid_fn, 0, site, 1, &mut 0, &inline_env)
+            .unwrap()
+    );
+    let verify = |body: &SelectedFunction| witness.check(body, &mid_fn, &environment);
+    assert_eq!(verify(&expanded), Ok(()));
+    let block = caller_fn.blocks.len();
+    let mutate = |edit: fn(&mut SelectedInstruction)| {
+        let mut invalid = expanded.clone();
+        edit(invalid.blocks[block].instructions.last_mut().unwrap());
+        verify(&invalid)
+    };
+    assert_eq!(
+        mutate(|call| {
+            call.operands[2].virtual_register = call.operands[0].virtual_register;
+        }),
+        Err("wrong demoted result")
+    );
+    assert_eq!(
+        mutate(|call| {
+            let target = call.kind.call_target().unwrap();
+            call.kind = SelectedInstructionKind::CallUnit { target };
+            call.operands.pop();
+        }),
+        Err("wrong demoted result")
+    );
+    assert_eq!(
+        mutate(|call| {
+            call.clobbers.clear();
+            call.implicit_defs.clear();
+        }),
+        Err("wrong demoted constraint or effects")
+    );
+    assert_eq!(
+        mutate(|call| {
+            assert_eq!(
+                call.operands[0].virtual_register,
+                call.operands[1].virtual_register
+            );
+            assert_ne!(call.operands[0].virtual_register, VirtualRegisterId(0));
+            call.operands[0].virtual_register = VirtualRegisterId(0);
+        }),
+        Err("changed call operand")
+    );
+    let mut invalid = expanded.clone();
+    invalid.virtual_registers[caller_fn.virtual_registers.len()].scalar_type = ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 32)
+            .unwrap(),
+    );
+    assert_eq!(verify(&invalid), Err("changed call register"));
+    let mut changed_result = expanded.clone();
+    changed_result.virtual_registers[1].scalar_type =
+        invalid.virtual_registers[caller_fn.virtual_registers.len()].scalar_type;
+    assert_eq!(verify(&changed_result), Err("changed demoted register"));
+    let mut changed_source = expanded.clone();
+    let SelectedTerminator::Jump { successor, .. } = &mut changed_source.blocks[block].terminator
+    else {
+        panic!("expected continuation")
+    };
+    successor.source_target = BlockId::new(999).unwrap();
+    assert_eq!(verify(&changed_source), Err("wrong call continuation"));
+    let mut invalid = expanded.clone();
+    let SelectedTerminator::Jump { successor, .. } = &mut invalid.blocks[block].terminator else {
+        panic!("expected continuation")
+    };
+    successor.block = SelectedBlockId(0);
+    assert_eq!(verify(&invalid), Err("wrong call continuation"));
 
     let mut functions = vec![caller_fn, mid_fn, cyclic_fn];
     inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
@@ -4272,7 +4353,11 @@ fn shared_call_op_inlines_without_outgoing_slots_and_refuses_with_outgoing_slots
     let make_contract = |id: u32| SelectedCallContract {
         instruction: SelectedInstructionId(id),
         owner: CallSiteOwner::Operation(shared_op),
-        inlined_from_callee: true,
+        inline_path: selected_instructions::InlineCallPath::default().through(
+            MachineId::new(3).unwrap(),
+            OperationId::new(u64::from(id) + 1).unwrap(),
+            &Default::default(),
+        ),
         call: LegalizedScalarCall {
             suspension_crossing: None,
             source: NativeCallOrigin::Authored,
@@ -4396,6 +4481,92 @@ fn shared_call_op_inlines_without_outgoing_slots_and_refuses_with_outgoing_slots
         vec![caller, callee]
     };
 
+    // Inline an already copied call whose callee contains two copies of
+    // the same terminal call. Only their intermediate operation differs.
+    let mut pair = build_pair(false);
+    let mut parent = pair.pop().unwrap();
+    let mut wrapper = pair.pop().unwrap();
+    let empty = selected_instructions::InlineCallPath::default();
+    let terminal = empty.through(MachineId::new(6).unwrap(), shared_op, &empty);
+    for (index, contract) in wrapper.calls.iter_mut().enumerate() {
+        contract.inline_path = empty.through(
+            MachineId::new(3).unwrap(),
+            OperationId::new(index as u64 + 4).unwrap(),
+            &terminal,
+        );
+    }
+    // The instruction links, not contract vector positions, identify the copies.
+    wrapper.calls.reverse();
+    parent.machine = MachineId::new(4).unwrap();
+    let mut outer = make_contract(0);
+    outer.inline_path = empty.through(MachineId::new(5).unwrap(), shared_op, &empty);
+    outer.call.target = NativeCallTarget::Machine(wrapper.machine);
+    parent.calls.push(outer.clone());
+    let mut instruction = make_call(0);
+    instruction.kind = SelectedInstructionKind::CallUnit {
+        target: SelectedCallTarget::Machine(wrapper.machine),
+    };
+    parent.blocks[0].instructions.push(instruction);
+    selected_instructions::terminator_instruction_mut(&mut parent.blocks[0].terminator).id =
+        SelectedInstructionId(1);
+    let site = super::CallSitePosition::Body(0);
+    let witness = super::copied_calls::Source::capture(&parent, 0, site).unwrap();
+    let inline_env = super::baseline_simd::build_inline_env(&environment).unwrap();
+    assert!(
+        super::try_inline_call_site(&mut parent, &wrapper, 0, site, 1, &mut 0, &inline_env)
+            .unwrap()
+    );
+    let verify = |body: &SelectedFunction| witness.check(body, &wrapper, &environment);
+    let copied = &parent;
+    assert_eq!(copied.calls.len(), 2);
+    assert_eq!(verify(copied), Ok(()));
+    for (index, call) in copied
+        .instructions()
+        .filter(|instruction| instruction.kind.call_target().is_some())
+        .enumerate()
+    {
+        let contract = copied.call(call.id).unwrap();
+        assert_eq!(
+            contract
+                .inline_path
+                .iter()
+                .map(|(machine, operation)| (machine.get(), operation.get()))
+                .collect::<Vec<_>>(),
+            [(5, 1), (1, 1), (3, index as u64 + 4), (6, 1)]
+        );
+    }
+    let mut duplicate = copied.clone();
+    duplicate.blocks[1].instructions[1].id = duplicate.blocks[1].instructions[0].id;
+    assert_eq!(verify(&duplicate), Err("reused call occurrence"));
+    let mut swapped = copied.clone();
+    let (left, right) = swapped.calls.split_at_mut(1);
+    std::mem::swap(&mut left[0].inline_path, &mut right[0].inline_path);
+    assert_eq!(verify(&swapped), Err("wrong call occurrence"));
+    let mut changed = copied.clone();
+    changed.calls[0].effect.output += 1;
+    assert_eq!(verify(&changed), Err("changed call contract"));
+    let mut missing = copied.clone();
+    missing.calls.pop();
+    assert_eq!(verify(&missing), Err("wrong call inventory"));
+    let mut orphan = copied.clone();
+    let mut excess = orphan.calls[0].clone();
+    excess.instruction = SelectedInstructionId(999);
+    orphan.calls.push(excess);
+    assert_eq!(verify(&orphan), Err("wrong call inventory"));
+    let mut changed = copied.clone();
+    changed.blocks[1].instructions[0].provenance = SelectedInstructionProvenance::default();
+    assert_eq!(verify(&changed), Err("wrong copied operation"));
+    let mut renumbered = copied.clone();
+    selected_instructions::compaction::renumber_function(&mut renumbered);
+    for (before, after) in copied.instructions().zip(renumbered.instructions()) {
+        if before.kind.call_target().is_some() {
+            assert_eq!(
+                copied.call(before.id).unwrap().inline_path,
+                renumbered.call(after.id).unwrap().inline_path
+            );
+        }
+    }
+
     // Positive: two calls sharing `CallSiteOwner::Operation(shared_op)` with zero
     // outgoing stack slots both inline cleanly.
     let mut no_outgoing = build_pair(false);
@@ -4441,7 +4612,7 @@ fn small_leaf_callee_inlines_above_general_caller_budget_while_non_leaf_stops() 
                          target: MachineId| SelectedCallContract {
         instruction: inst_id,
         owner: CallSiteOwner::Operation(owner_op),
-        inlined_from_callee: false,
+        inline_path: Default::default(),
         call: LegalizedScalarCall {
             suspension_crossing: None,
             source: NativeCallOrigin::Authored,

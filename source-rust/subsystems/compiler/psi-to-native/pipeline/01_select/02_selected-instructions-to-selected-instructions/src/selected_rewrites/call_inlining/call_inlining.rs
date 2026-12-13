@@ -14,6 +14,8 @@ use crate::selected_rewrites::structural_rewrites::{StructuralRewriteError, inst
 mod baseline_simd;
 pub(crate) use baseline_simd::normalize_baseline_simd;
 use baseline_simd::total_instructions;
+#[cfg(any(test, feature = "dag-bytes"))]
+mod copied_calls;
 mod provenance;
 use provenance::split_call_site_provenance;
 use register_environment::ValidatedTargetRegisterEnvironment;
@@ -552,8 +554,26 @@ pub(super) fn try_inline_call_site(
         return Ok(false);
     };
 
+    #[cfg(any(test, feature = "dag-bytes"))]
+    let witness = if !callee.calls.is_empty()
+        && (cfg!(test) || std::env::var_os("OMEGA_DAG_CALLS").is_some())
+    {
+        Some(
+            copied_calls::Source::capture(caller, caller_block_idx, site)
+                .map_err(StructuralRewriteError::custody_because)?,
+        )
+    } else {
+        None
+    };
+
     *next_call_site += 1;
     apply_inline(caller, callee, caller_block_idx, site, plan, env)?;
+    #[cfg(any(test, feature = "dag-bytes"))]
+    if let Some(witness) = witness {
+        witness
+            .check(caller, callee, env.environment)
+            .map_err(StructuralRewriteError::custody_because)?;
+    }
     Ok(true)
 }
 
@@ -2408,13 +2428,32 @@ fn apply_inline(
     }
 
     // 6. Update caller calls, memory accesses, and boundary settlements.
-    caller.calls.retain(|c| c.instruction != call_inst_id);
-    for callee_call in &callee.calls {
-        let mut cloned = callee_call.clone();
-        cloned.instruction = inst_map[&callee_call.instruction];
-        cloned.owner = CallSiteOwner::Operation(call_op);
-        cloned.inlined_from_callee = true;
-        caller.calls.push(cloned);
+    let position = caller
+        .calls
+        .iter()
+        .position(|contract| contract.instruction == call_inst_id)
+        .ok_or_else(|| StructuralRewriteError::custody_because("missing inlined call contract"))?;
+    let outer = caller.calls.remove(position);
+    for nested in &callee.calls {
+        let CallSiteOwner::Operation(operation) = nested.owner else {
+            return Err(StructuralRewriteError::custody_because(
+                "inlined call has no owning operation",
+            ));
+        };
+        caller
+            .calls
+            .push(selected_instructions::SelectedCallContract {
+                instruction: inst_map[&nested.instruction],
+                owner: outer.owner,
+                inline_path: outer.inline_path.through(
+                    callee.machine,
+                    operation,
+                    &nested.inline_path,
+                ),
+                call: nested.call.clone(),
+                effect: nested.effect,
+                ownership: nested.ownership.clone(),
+            });
     }
     caller
         .memory_accesses

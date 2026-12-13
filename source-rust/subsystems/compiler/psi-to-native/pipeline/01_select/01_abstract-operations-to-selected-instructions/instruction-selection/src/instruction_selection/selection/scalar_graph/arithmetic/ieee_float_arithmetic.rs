@@ -1962,6 +1962,57 @@ pub(crate) fn emit(
     Ok(Some(output))
 }
 
+fn propagate_float64_fp_uses_csr<T>(
+    binding_edges: &[(usize, usize)],
+    candidates: &mut [T],
+    is_unsupported: impl Fn(&T) -> bool,
+    has_fp_use: impl Fn(&T) -> bool,
+    mark_fp_use: impl Fn(&mut T),
+) {
+    let candidate_count = candidates.len();
+    let mut reverse_offsets = vec![0usize; candidate_count + 1];
+    let mut valid_edge_count = 0usize;
+    for &(arg_slot, param_slot) in binding_edges {
+        if !is_unsupported(&candidates[arg_slot]) && !is_unsupported(&candidates[param_slot]) {
+            reverse_offsets[param_slot + 1] += 1;
+            valid_edge_count += 1;
+        }
+    }
+    if valid_edge_count == 0 {
+        return;
+    }
+    for candidate_index in 0..candidate_count {
+        reverse_offsets[candidate_index + 1] += reverse_offsets[candidate_index];
+    }
+    let mut reverse_cursors = reverse_offsets[..candidate_count].to_vec();
+    let mut reverse_args = vec![0usize; valid_edge_count];
+    for &(arg_slot, param_slot) in binding_edges {
+        if !is_unsupported(&candidates[arg_slot]) && !is_unsupported(&candidates[param_slot]) {
+            let write_slot = reverse_cursors[param_slot];
+            reverse_args[write_slot] = arg_slot;
+            reverse_cursors[param_slot] = write_slot + 1;
+        }
+    }
+    let mut worklist = Vec::new();
+    for (candidate_index, candidate) in candidates.iter().enumerate() {
+        if !is_unsupported(candidate) && has_fp_use(candidate) {
+            worklist.push(candidate_index);
+        }
+    }
+    let mut head_index = 0usize;
+    while head_index < worklist.len() {
+        let param_slot = worklist[head_index];
+        head_index += 1;
+        for &arg_slot in &reverse_args[reverse_offsets[param_slot]..reverse_offsets[param_slot + 1]]
+        {
+            if !has_fp_use(&candidates[arg_slot]) {
+                mark_fp_use(&mut candidates[arg_slot]);
+                worklist.push(arg_slot);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2720,56 +2771,5 @@ mod tests {
         assert!(candidates[2].0);
         assert!(!candidates[3].0);
         assert!(!candidates[4].0);
-    }
-}
-
-fn propagate_float64_fp_uses_csr<T>(
-    binding_edges: &[(usize, usize)],
-    candidates: &mut [T],
-    is_unsupported: impl Fn(&T) -> bool,
-    has_fp_use: impl Fn(&T) -> bool,
-    mark_fp_use: impl Fn(&mut T),
-) {
-    let candidate_count = candidates.len();
-    let mut reverse_offsets = vec![0usize; candidate_count + 1];
-    let mut valid_edge_count = 0usize;
-    for &(arg_slot, param_slot) in binding_edges {
-        if !is_unsupported(&candidates[arg_slot]) && !is_unsupported(&candidates[param_slot]) {
-            reverse_offsets[param_slot + 1] += 1;
-            valid_edge_count += 1;
-        }
-    }
-    if valid_edge_count == 0 {
-        return;
-    }
-    for candidate_index in 0..candidate_count {
-        reverse_offsets[candidate_index + 1] += reverse_offsets[candidate_index];
-    }
-    let mut reverse_cursors = reverse_offsets[..candidate_count].to_vec();
-    let mut reverse_args = vec![0usize; valid_edge_count];
-    for &(arg_slot, param_slot) in binding_edges {
-        if !is_unsupported(&candidates[arg_slot]) && !is_unsupported(&candidates[param_slot]) {
-            let write_slot = reverse_cursors[param_slot];
-            reverse_args[write_slot] = arg_slot;
-            reverse_cursors[param_slot] = write_slot + 1;
-        }
-    }
-    let mut worklist = Vec::new();
-    for (candidate_index, candidate) in candidates.iter().enumerate() {
-        if !is_unsupported(candidate) && has_fp_use(candidate) {
-            worklist.push(candidate_index);
-        }
-    }
-    let mut head_index = 0usize;
-    while head_index < worklist.len() {
-        let param_slot = worklist[head_index];
-        head_index += 1;
-        for &arg_slot in &reverse_args[reverse_offsets[param_slot]..reverse_offsets[param_slot + 1]]
-        {
-            if !has_fp_use(&candidates[arg_slot]) {
-                mark_fp_use(&mut candidates[arg_slot]);
-                worklist.push(arg_slot);
-            }
-        }
     }
 }
