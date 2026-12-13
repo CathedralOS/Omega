@@ -458,7 +458,7 @@ pub(super) fn build_pointer_origins(
     }
 
     if !prop_edges.is_empty() && origins.len() > 0 {
-        for _ in 0..4 {
+        for _ in 0..prop_edges.len() {
             let prev_len = origins.len();
             for &(src, dst, byte_offset) in &prop_edges {
                 if byte_offset == 0 {
@@ -515,19 +515,29 @@ pub(super) fn build_pointer_origins(
                 let Some(&(root, _)) = origins.get(&op.virtual_register) else {
                     continue;
                 };
+                // A CopyI64 / AddressOffset is only non-escaping if its destination
+                // stayed tracked in `origins` (not multi-def and no offset overflow).
+                let safe_copy_or_offset = matches!(
+                    inst.kind,
+                    SelectedInstructionKind::CopyI64
+                        | SelectedInstructionKind::AddressOffset { .. }
+                ) && inst
+                    .operands
+                    .get(1)
+                    .is_some_and(|d| origins.get(&d.virtual_register).is_some());
                 let safe_use = (pos == 0
-                    && (matches!(
-                        inst.kind,
-                        SelectedInstructionKind::CopyI64
-                            | SelectedInstructionKind::AddressOffset { .. }
-                            | SelectedInstructionKind::CopyBytes
-                            | SelectedInstructionKind::ZeroBytes
-                            | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem
-                            | SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
-                            | SelectedInstructionKind::PackedInterleave4U8x8RegsToMem
-                            | SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
-                            | SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs
-                    ) || pointer_access(&inst.kind).is_some()))
+                    && (safe_copy_or_offset
+                        || matches!(
+                            inst.kind,
+                            SelectedInstructionKind::CopyBytes
+                                | SelectedInstructionKind::ZeroBytes
+                                | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem
+                                | SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
+                                | SelectedInstructionKind::PackedInterleave4U8x8RegsToMem
+                                | SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
+                                | SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs
+                        )
+                        || pointer_access(&inst.kind).is_some()))
                     || (pos == 1 && matches!(inst.kind, SelectedInstructionKind::CopyBytes))
                     || packed_op_spec(&inst.kind).is_some_and(|spec| pos <= spec.in_count);
                 if !safe_use {
@@ -551,6 +561,20 @@ pub(super) fn build_pointer_origins(
                 );
             }
         }
+        for succ in terminator_successors(&block.terminator) {
+            successor_registers(succ, |role, reg| {
+                if !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
+                    && let Some(&(root, _)) = origins.get(&reg)
+                {
+                    mark_escaped(
+                        root,
+                        &mut escaped_locals,
+                        &mut escaped_incoming,
+                        &mut escaped_owned_params,
+                    );
+                }
+            });
+        }
     }
 
     PtrOriginInfo {
@@ -565,6 +589,7 @@ pub(super) fn build_pointer_origins(
 struct LoopWriteSummary {
     has_any_write: bool,
     has_unknown_write: bool,
+    has_unknown_ptr_write: bool,
     written_locals: SmallSet<LocalStorageSlotId>,
     written_incoming: SmallSet<(u32, u32)>,
     written_places: Vec<PlaceId>,
@@ -579,6 +604,7 @@ fn analyze_loop_writes(
     let mut summary = LoopWriteSummary {
         has_any_write: false,
         has_unknown_write: false,
+        has_unknown_ptr_write: false,
         written_locals: SmallSet::new(),
         written_incoming: SmallSet::new(),
         written_places: Vec::new(),
@@ -586,36 +612,92 @@ fn analyze_loop_writes(
     };
     let has_mem_accesses = !function.memory_accesses.is_empty();
     let mut loop_inst_ids = StampSet::new();
+    let mut rostered_write_insts = StampSet::new();
+    if has_mem_accesses {
+        for &b in ordered_loop_blocks {
+            for inst in &function.blocks[b].instructions {
+                loop_inst_ids.insert(inst.id.0);
+            }
+        }
+        for access in &function.memory_accesses {
+            if !loop_inst_ids.contains(access.instruction.0) {
+                continue;
+            }
+            match access.role {
+                SelectedMemoryAccessRole::WriteLocal { slot } => {
+                    summary.has_any_write = true;
+                    summary.written_locals.insert(slot);
+                    push_unique_place(&mut summary.written_places, access.place);
+                    push_unique_place(&mut summary.written_descriptor_places, access.place);
+                    rostered_write_insts.insert(access.instruction.0);
+                }
+                SelectedMemoryAccessRole::WritePlace => {
+                    summary.has_any_write = true;
+                    push_unique_place(&mut summary.written_places, access.place);
+                    push_unique_place(&mut summary.written_descriptor_places, access.place);
+                    rostered_write_insts.insert(access.instruction.0);
+                }
+                SelectedMemoryAccessRole::WriteBacking
+                | SelectedMemoryAccessRole::WriteBackingSpan
+                | SelectedMemoryAccessRole::WriteOutgoing { .. }
+                | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+                | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+                | SelectedMemoryAccessRole::WriteByteSpan { .. }
+                | SelectedMemoryAccessRole::WriteByteSequence { .. }
+                | SelectedMemoryAccessRole::WriteElementView { .. } => {
+                    summary.has_any_write = true;
+                    push_unique_place(&mut summary.written_places, access.place);
+                    rostered_write_insts.insert(access.instruction.0);
+                }
+                SelectedMemoryAccessRole::ReadReturnedView { .. }
+                | SelectedMemoryAccessRole::ReadByteSpan { .. }
+                | SelectedMemoryAccessRole::ReadByteSequence { .. }
+                | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+                | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+                | SelectedMemoryAccessRole::ReadElementView { .. }
+                | SelectedMemoryAccessRole::ReadPlace
+                | SelectedMemoryAccessRole::ReadBacking
+                | SelectedMemoryAccessRole::ReadBackingSpan
+                | SelectedMemoryAccessRole::ReadLocal { .. }
+                | SelectedMemoryAccessRole::AddressLocal { .. }
+                | SelectedMemoryAccessRole::AddressOutgoing { .. } => {}
+            }
+        }
+    }
 
-    let record_ptr_write = |ptr: VirtualRegisterId, summary: &mut LoopWriteSummary| {
-        summary.has_any_write = true;
-        if let Some(&(root, _)) = loop_ptr_origins.get(&ptr) {
-            match root {
-                LicmPtrRoot::Local(s) => {
+    let record_ptr_write =
+        |inst_id: SelectedInstructionId, ptr: VirtualRegisterId, summary: &mut LoopWriteSummary| {
+            summary.has_any_write = true;
+            match loop_ptr_origins.get(&ptr).copied() {
+                Some((LicmPtrRoot::Local(s), _)) => {
                     summary.written_locals.insert(s);
                 }
-                LicmPtrRoot::Incoming {
-                    parameter_index,
-                    abi_stack_byte_offset,
-                } => {
+                Some((
+                    LicmPtrRoot::Incoming {
+                        parameter_index,
+                        abi_stack_byte_offset,
+                    },
+                    _,
+                )) => {
                     summary
                         .written_incoming
                         .insert((parameter_index, abi_stack_byte_offset));
                 }
-                LicmPtrRoot::StructuralParam { place, .. } => {
+                Some((LicmPtrRoot::StructuralParam { place, .. }, _)) => {
                     push_unique_place(&mut summary.written_places, place);
                     push_unique_place(&mut summary.written_descriptor_places, place);
                 }
-                LicmPtrRoot::ReadOnlyStatic { .. } | LicmPtrRoot::External(_) => {}
+                Some((LicmPtrRoot::ReadOnlyStatic { .. }, _)) => {}
+                Some((LicmPtrRoot::External(_), _)) | None => {
+                    if !rostered_write_insts.contains(inst_id.0) {
+                        summary.has_unknown_ptr_write = true;
+                    }
+                }
             }
-        }
-    };
+        };
 
     for &b in ordered_loop_blocks {
         for inst in &function.blocks[b].instructions {
-            if has_mem_accesses {
-                loop_inst_ids.insert(inst.id.0);
-            }
             if let Some((slot, true, ..)) = direct_frame_access(&inst.kind) {
                 summary.has_any_write = true;
                 match slot {
@@ -637,7 +719,7 @@ fn analyze_loop_writes(
             } else if matches!(inst.kind, SelectedInstructionKind::CopyBytes) {
                 summary.has_any_write = true;
                 if let Some(dst) = inst.operands.get(1) {
-                    record_ptr_write(dst.virtual_register, &mut summary);
+                    record_ptr_write(inst.id, dst.virtual_register, &mut summary);
                 } else {
                     summary.has_unknown_write = true;
                 }
@@ -653,14 +735,14 @@ fn analyze_loop_writes(
             {
                 summary.has_any_write = true;
                 if let Some(dst) = inst.operands.first() {
-                    record_ptr_write(dst.virtual_register, &mut summary);
+                    record_ptr_write(inst.id, dst.virtual_register, &mut summary);
                 } else {
                     summary.has_unknown_write = true;
                 }
             } else if let Some(spec) = packed_op_spec(&inst.kind) {
                 summary.has_any_write = true;
                 if let Some(dst) = inst.operands.get(spec.in_count) {
-                    record_ptr_write(dst.virtual_register, &mut summary);
+                    record_ptr_write(inst.id, dst.virtual_register, &mut summary);
                 } else {
                     summary.has_unknown_write = true;
                 }
@@ -673,48 +755,6 @@ fn analyze_loop_writes(
                     }
                 }
             }
-        }
-    }
-
-    for access in &function.memory_accesses {
-        if !loop_inst_ids.contains(access.instruction.0) {
-            continue;
-        }
-        match access.role {
-            SelectedMemoryAccessRole::WriteLocal { slot } => {
-                summary.has_any_write = true;
-                summary.written_locals.insert(slot);
-                push_unique_place(&mut summary.written_places, access.place);
-                push_unique_place(&mut summary.written_descriptor_places, access.place);
-            }
-            SelectedMemoryAccessRole::WritePlace => {
-                summary.has_any_write = true;
-                push_unique_place(&mut summary.written_places, access.place);
-                push_unique_place(&mut summary.written_descriptor_places, access.place);
-            }
-            SelectedMemoryAccessRole::WriteBacking
-            | SelectedMemoryAccessRole::WriteBackingSpan
-            | SelectedMemoryAccessRole::WriteOutgoing { .. }
-            | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
-            | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
-            | SelectedMemoryAccessRole::WriteByteSpan { .. }
-            | SelectedMemoryAccessRole::WriteByteSequence { .. }
-            | SelectedMemoryAccessRole::WriteElementView { .. } => {
-                summary.has_any_write = true;
-                push_unique_place(&mut summary.written_places, access.place);
-            }
-            SelectedMemoryAccessRole::ReadReturnedView { .. }
-            | SelectedMemoryAccessRole::ReadByteSpan { .. }
-            | SelectedMemoryAccessRole::ReadByteSequence { .. }
-            | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
-            | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
-            | SelectedMemoryAccessRole::ReadElementView { .. }
-            | SelectedMemoryAccessRole::ReadPlace
-            | SelectedMemoryAccessRole::ReadBacking
-            | SelectedMemoryAccessRole::ReadBackingSpan
-            | SelectedMemoryAccessRole::ReadLocal { .. }
-            | SelectedMemoryAccessRole::AddressLocal { .. }
-            | SelectedMemoryAccessRole::AddressOutgoing { .. } => {}
         }
     }
 
@@ -1768,7 +1808,9 @@ pub(super) fn hoist_loop_invariants(
                                 access: StructuralAccess::SharedBorrow,
                             },
                             base_off,
-                        )) if !write_summary.written_places.contains(&place) => {
+                        )) if !write_summary.has_unknown_ptr_write
+                            && !write_summary.written_places.contains(&place) =>
+                        {
                             base_off.checked_add(byte_offset).map(|t| (root, t))
                         }
                         Some((
@@ -1777,7 +1819,8 @@ pub(super) fn hoist_loop_invariants(
                                 access: StructuralAccess::Owned,
                             },
                             base_off,
-                        )) if !ptr_info.escaped_owned_params.contains(&place)
+                        )) if !write_summary.has_unknown_ptr_write
+                            && !ptr_info.escaped_owned_params.contains(&place)
                             && !write_summary.written_places.contains(&place) =>
                         {
                             base_off.checked_add(byte_offset).map(|t| (root, t))
@@ -2104,7 +2147,9 @@ pub(super) fn hoist_loop_invariants(
                                     access: StructuralAccess::SharedBorrow,
                                 },
                                 base_off,
-                            )) if !write_summary.written_places.contains(&place) => {
+                            )) if !write_summary.has_unknown_ptr_write
+                                && !write_summary.written_places.contains(&place) =>
+                            {
                                 base_off.checked_add(byte_offset).map(|t| (root, t))
                             }
                             Some((
@@ -2113,7 +2158,8 @@ pub(super) fn hoist_loop_invariants(
                                     access: StructuralAccess::Owned,
                                 },
                                 base_off,
-                            )) if !ptr_info.escaped_owned_params.contains(&place)
+                            )) if !write_summary.has_unknown_ptr_write
+                                && !ptr_info.escaped_owned_params.contains(&place)
                                 && !write_summary.written_places.contains(&place) =>
                             {
                                 base_off.checked_add(byte_offset).map(|t| (root, t))
@@ -2138,9 +2184,10 @@ pub(super) fn hoist_loop_invariants(
                                     abi_stack_byte_offset,
                                 },
                                 base_off,
-                            )) if !ptr_info
-                                .escaped_incoming
-                                .contains(&(parameter_index, abi_stack_byte_offset))
+                            )) if !write_summary.has_unknown_ptr_write
+                                && !ptr_info
+                                    .escaped_incoming
+                                    .contains(&(parameter_index, abi_stack_byte_offset))
                                 && !write_summary
                                     .written_incoming
                                     .contains(&(parameter_index, abi_stack_byte_offset))
@@ -2235,7 +2282,7 @@ pub(super) fn hoist_loop_invariants(
                                 Some((
                                     root @ LicmPtrRoot::StructuralParam { place, access },
                                     base_off,
-                                )) => {
+                                )) if !write_summary.has_unknown_ptr_write => {
                                     let total_off = base_off.checked_add(byte_offset);
                                     let is_view_descriptor_word = load_width == 8
                                         && view_places.binary_search(&place).is_ok()
@@ -2278,9 +2325,10 @@ pub(super) fn hoist_loop_invariants(
                                         abi_stack_byte_offset,
                                     },
                                     base_off,
-                                )) if !ptr_info
-                                    .escaped_incoming
-                                    .contains(&(parameter_index, abi_stack_byte_offset))
+                                )) if !write_summary.has_unknown_ptr_write
+                                    && !ptr_info
+                                        .escaped_incoming
+                                        .contains(&(parameter_index, abi_stack_byte_offset))
                                     && !write_summary
                                         .written_incoming
                                         .contains(&(parameter_index, abi_stack_byte_offset)) =>
