@@ -28,6 +28,8 @@ public const VIOL_INVALID_PATH_ALTERNATIVES: u32 = 8u32;
 
 public const MAX_BLOCKS: u64 = 16u64;
 public const MAX_REACHED: u64 = 32u64;
+// One initial prefix and at most one full scan per block, including a backedge.
+const MAX_PENDING: u64 = MAX_BLOCKS + 1u64;
 
 public data ReachingWrite [copy] {
     kind: u8;
@@ -74,8 +76,9 @@ public data AtomicEventInfo [copy] {
 
 public data AtomicWorkspace {
     visited_block: [bool; 16];
-    pending_block: [u64; 32];
-    pending_end: [u64; 32];
+    pending_block: [u64; MAX_PENDING];
+    initial_end: u64;
+    unresolved_predecessor: bool;
     reached: [ReachingWrite; 32];
     frontier: [ReachingWrite; 32];
 }
@@ -392,150 +395,169 @@ machine scan_block_backward(
     }
 }
 
-machine push_preds_loop(
-    blocks: @[BlockSpan],
-    preds: @[u64],
-    pred_start: u64,
-    pred_count: u64,
-    idx: u64,
-    ws: @mutable AtomicWorkspace,
-    q_tail: u64
+machine push_predecessors(
+    block_count: u64,
+    predecessors: @[u64],
+    start: u64,
+    remaining: u64,
+    workspace: @mutable AtomicWorkspace,
+    tail: u64
 ) -> u64
-    requires
-    blocks.length <= 16u64 && idx <= pred_count && q_tail <= 32u64
-    ensures result <= 32u64
-    terminates by pred_count - idx
+    requires block_count <= MAX_BLOCKS && tail <= MAX_PENDING
+    ensures result >= tail && result <= MAX_PENDING
+    terminates by remaining
 {
-    transition idx < pred_count {
-        true -> {
-            match pred_start <= preds.length && idx < preds.length - pred_start && q_tail < 32u64 {
-                true -> {
-                    let p: u64 = preds[pred_start + idx];
-                    match p < blocks.length && !ws.visited_block[p] {
-                        true -> {
-                            ws.visited_block[p] = true;
-                            ws.pending_block[q_tail] = p;
-                            ws.pending_end[q_tail] = blocks[p].op_count;
-                            push_preds_loop(blocks, preds, pred_start, pred_count, idx + 1u64, ws, q_tail + 1u64)
-                        },
-                        _ -> push_preds_loop(blocks, preds, pred_start, pred_count, idx + 1u64, ws, q_tail)
-                    }
-                },
-                _ -> q_tail
-            }
+    transition {
+        remaining == 0u64 -> tail,
+        start >= predecessors.length -> {
+            workspace.unresolved_predecessor = true;
+            tail
         },
-        _ -> q_tail
+        _ -> {
+            let predecessor: u64 = predecessors[start];
+            let next_tail: u64 = match {
+                predecessor >= block_count -> {
+                    workspace.unresolved_predecessor = true;
+                    tail
+                },
+                workspace.visited_block[predecessor] -> tail,
+                tail < MAX_PENDING -> {
+                    workspace.visited_block[predecessor] = true;
+                    workspace.pending_block[tail] = predecessor;
+                    tail + 1u64
+                },
+                _ -> {
+                    workspace.unresolved_predecessor = true;
+                    tail
+                }
+            };
+            push_predecessors(block_count, predecessors, start + 1u64, remaining - 1u64, workspace, next_tail)
+        }
     }
 }
 
 machine reaching_writes_loop(
     blocks: @[BlockSpan],
-    ops: @[AtomicOpRow],
-    preds: @[u64],
+    operations: @[AtomicOpRow],
+    predecessors: @[u64],
     entry_block: u64,
     location_id: u32,
-    ws: @mutable AtomicWorkspace,
-    q_head: u64,
-    q_tail: u64,
-    reached_len: u64
+    workspace: @mutable AtomicWorkspace,
+    head: u64,
+    tail: u64,
+    reached_count: u64
 ) -> u64
     requires
-    blocks.length <= 16u64 && q_head <= q_tail && q_tail <= 32u64 && reached_len <= 32u64
-    ensures result <= 32u64
-    terminates by 32u64 - q_head
+    blocks.length <= MAX_BLOCKS && head <= tail && tail <= MAX_PENDING && reached_count <= MAX_REACHED
+    ensures result <= MAX_REACHED
+    terminates by MAX_PENDING - head
 {
-    transition q_head < q_tail {
+    transition head < tail {
         true -> {
-            let b: u64 = ws.pending_block[q_head];
-            let end_pos: u64 = ws.pending_end[q_head];
-            let next_head: u64 = q_head + 1u64;
-            match b < blocks.length {
+            let block_index: u64 = workspace.pending_block[head];
+            let next_head: u64 = head + 1u64;
+            match block_index < blocks.length {
                 true -> {
-                    let span: BlockSpan = blocks[b];
-                    match span.op_start <= ops.length && end_pos <= ops.length - span.op_start {
+                    let span: BlockSpan = blocks[block_index];
+                    let scan_end: u64 = match head == 0u64 {
+                        true -> workspace.initial_end,
+                        _ -> span.op_count
+                    };
+                    match span.op_start <= operations.length && scan_end <= operations.length - span.op_start && scan_end <= span.op_count {
                         true -> {
-                            let b_u32: u32 = b as u32;
-                            let hit: BlockScanHit = scan_block_backward(ops, span.op_start, b_u32, location_id, end_pos);
+                            let block_number: u32 = block_index as u32;
+                            let hit: BlockScanHit = scan_block_backward(operations, span.op_start, block_number, location_id, scan_end);
                             match hit.stopped {
                                 true -> {
-                                    let next_r: u64 = append_write_compacting(@mutable ws.reached, reached_len, hit.write);
-                                    reaching_writes_loop(blocks, ops, preds, entry_block, location_id, ws, next_head, q_tail, next_r)
+                                    let next_count: u64 = append_write_compacting(@mutable workspace.reached, reached_count, hit.write);
+                                    reaching_writes_loop(blocks, operations, predecessors, entry_block, location_id, workspace, next_head, tail, next_count)
                                 },
                                 _ -> {
-                                    let after_entry: u64 = match b == entry_block {
+                                    let after_entry: u64 = match block_index == entry_block {
                                         true ->
                                             append_write_compacting(
-                                                @mutable ws.reached,
-                                                reached_len,
+                                                @mutable workspace.reached,
+                                                reached_count,
                                                 ReachingWrite { kind: WRITE_INITIAL, block_or_op: 0u32, position: 0u32 }
                                             ),
                                         _ -> {
                                             match span.pred_count == 0u64 {
                                                 true ->
                                                     append_write_compacting(
-                                                        @mutable ws.reached,
-                                                        reached_len,
+                                                        @mutable workspace.reached,
+                                                        reached_count,
                                                         ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 }
                                                     ),
-                                                _ -> reached_len
+                                                _ -> reached_count
                                             }
                                         }
                                     };
-                                    let pushed_tail: u64 = match span.pred_count == 0u64 {
-                                        true -> q_tail,
-                                        false -> push_preds_loop(blocks, preds, span.pred_start, span.pred_count, 0u64, ws, q_tail)
-                                    };
-                                    match next_head <= pushed_tail {
-                                        true -> reaching_writes_loop(blocks, ops, preds, entry_block, location_id, ws, next_head, pushed_tail, after_entry),
-                                        false -> after_entry
-                                    }
+                                    let pushed_tail: u64 = push_predecessors(blocks.length, predecessors, span.pred_start, span.pred_count, workspace, tail);
+                                    reaching_writes_loop(
+                                        blocks,
+                                        operations,
+                                        predecessors,
+                                        entry_block,
+                                        location_id,
+                                        workspace,
+                                        next_head,
+                                        pushed_tail,
+                                        after_entry
+                                    )
                                 }
                             }
                         },
                         _ -> {
-                            let next_r: u64 = append_write_compacting(
-                                @mutable ws.reached,
-                                reached_len,
+                            let next_count: u64 = append_write_compacting(
+                                @mutable workspace.reached,
+                                reached_count,
                                 ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 }
                             );
-                            reaching_writes_loop(blocks, ops, preds, entry_block, location_id, ws, next_head, q_tail, next_r)
+                            reaching_writes_loop(blocks, operations, predecessors, entry_block, location_id, workspace, next_head, tail, next_count)
                         }
                     }
                 },
-                _ -> reaching_writes_loop(blocks, ops, preds, entry_block, location_id, ws, next_head, q_tail, reached_len)
+                _ -> reaching_writes_loop(blocks, operations, predecessors, entry_block, location_id, workspace, next_head, tail, reached_count)
             }
         },
-        _ -> reached_len
+        _ -> reached_count
     }
 }
 
 // Compute the canonical sorted deduplicated set of reaching writes for
-// `(block_idx, op_index)` on `location_id` into `ws.reached[0..result]`.
+// `(block_index, operation_index)` on `location_id` into `workspace.reached[0..result]`.
 public machine compute_reaching_writes(
     blocks: @[BlockSpan],
-    ops: @[AtomicOpRow],
-    preds: @[u64],
+    operations: @[AtomicOpRow],
+    predecessors: @[u64],
     entry_block: u64,
-    block_idx: u64,
-    op_index: u64,
+    block_index: u64,
+    operation_index: u64,
     location_id: u32,
-    ws: @mutable AtomicWorkspace
+    workspace: @mutable AtomicWorkspace
 ) -> u64
     requires
     blocks.length <= MAX_BLOCKS
     ensures result <= MAX_REACHED
 {
-    _ = clear_visited_loop(@mutable ws.visited_block, blocks.length, 0u64);
-    match block_idx < blocks.length && op_index == blocks[block_idx].op_count {
+    _ = clear_visited_loop(@mutable workspace.visited_block, blocks.length, 0u64);
+    match block_index < blocks.length && operation_index == blocks[block_index].op_count {
         true -> {
-            ws.visited_block[block_idx] = true;
+            workspace.visited_block[block_index] = true;
         },
         false -> {}
     };
-    ws.pending_block[0u64] = block_idx;
-    ws.pending_end[0u64] = op_index;
-    let count: u64 = reaching_writes_loop(blocks, ops, preds, entry_block, location_id, ws, 0u64, 1u64, 0u64);
-    sort_dedup_writes(@mutable ws.reached, count)
+    workspace.pending_block[0u64] = block_index;
+    workspace.initial_end = operation_index;
+    workspace.unresolved_predecessor = false;
+    let count: u64 = reaching_writes_loop(blocks, operations, predecessors, entry_block, location_id, workspace, 0u64, 1u64, 0u64);
+    // An unresolved edge cannot disappear behind a valid sibling. A closed
+    // cycle without a reaching source also has unknown residency.
+    let total: u64 = match workspace.unresolved_predecessor || count == 0u64 {
+        true -> append_write_compacting(@mutable workspace.reached, count, ReachingWrite { kind: WRITE_UNKNOWN,.. }),
+        _ -> count
+    };
+    sort_dedup_writes(@mutable workspace.reached, total)
 }
 
 // =========================================================================

@@ -643,24 +643,30 @@ impl FlatVisitedLocations {
         }
     }
 
-    fn insert(&mut self, block: BlockId, end: usize, location: &AbstractAtomicLocation) -> bool {
-        let hash = hash_visited_state(block, end, location);
+    fn insert(
+        &mut self,
+        block: BlockId,
+        end: usize,
+        location: AbstractAtomicLocation,
+    ) -> Option<&AbstractAtomicLocation> {
+        let hash = hash_visited_state(block, end, &location);
         if self.buckets.is_empty() {
             if self.entries.iter().any(
                 |(entry_hash, existing_block, existing_end, existing_location)| {
                     *entry_hash == hash
                         && *existing_block == block
                         && *existing_end == end
-                        && existing_location == location
+                        && existing_location == &location
                 },
             ) {
-                return false;
+                return None;
             }
-            self.entries.push((hash, block, end, location.clone()));
+            let entry_index = self.entries.len();
+            self.entries.push((hash, block, end, location));
             if self.entries.len() > Self::INLINE_LIMIT {
                 self.grow();
             }
-            return true;
+            return Some(&self.entries[entry_index].3);
         }
         if (self.entries.len() + 1) * 10 >= self.buckets.len() * 7 {
             self.grow();
@@ -671,35 +677,38 @@ impl FlatVisitedLocations {
             let existing_index = self.buckets[slot];
             if existing_index == EMPTY_VISITED_BUCKET {
                 let entry_index = self.entries.len();
-                self.entries.push((hash, block, end, location.clone()));
+                self.entries.push((hash, block, end, location));
                 self.buckets[slot] = entry_index;
                 self.touched_buckets.push(slot);
-                return true;
+                return Some(&self.entries[entry_index].3);
             }
             let (entry_hash, existing_block, existing_end, existing_location) =
                 &self.entries[existing_index];
             if *entry_hash == hash
                 && *existing_block == block
                 && *existing_end == end
-                && existing_location == location
+                && existing_location == &location
             {
-                return false;
+                return None;
             }
             slot = (slot + 1) & mask;
         }
     }
 }
 
+struct PendingBlock {
+    block: BlockId,
+    end: usize,
+    location: AbstractAtomicLocation,
+    ancestry_depth: usize,
+}
+
 #[derive(Default)]
 struct ReachingWritesScratch {
     reached: Vec<ReachingWrite>,
     visited: FlatVisitedLocations,
-    pending: Vec<(
-        BlockId,
-        usize,
-        AbstractAtomicLocation,
-        Vec<(BlockId, usize, PlaceId)>,
-    )>,
+    pending: Vec<PendingBlock>,
+    ancestry: Vec<(BlockId, usize, PlaceId)>,
 }
 
 fn lookup_block_row<V>(rows: &[(BlockId, V)], block: BlockId) -> Option<&V> {
@@ -893,19 +902,32 @@ fn reaching_writes(
     scratch.reached.clear();
     scratch.visited.clear();
     scratch.pending.clear();
-    scratch
-        .pending
-        .push((block, operation_index, location.clone(), Vec::new()));
-    while let Some((block, end, location, mut ancestry)) = scratch.pending.pop() {
-        if !scratch.visited.insert(block, end, &location) {
+    scratch.ancestry.clear();
+    scratch.pending.push(PendingBlock {
+        block,
+        end: operation_index,
+        location: location.clone(),
+        ancestry_depth: 0,
+    });
+    while let Some(PendingBlock {
+        block,
+        end,
+        location,
+        ancestry_depth,
+    }) = scratch.pending.pop()
+    {
+        let Some(location) = scratch.visited.insert(block, end, location) else {
             continue;
-        }
+        };
+        // LIFO traversal finishes descendants before siblings. Restore the
+        // parent's prefix before checking this path for a projection cycle.
+        scratch.ancestry.truncate(ancestry_depth);
         let coordinate = (block, end, location.root);
-        if ancestry.contains(&coordinate) {
+        if scratch.ancestry.contains(&coordinate) {
             scratch.reached.push(ReachingWrite::Unknown);
             continue;
         }
-        ancestry.push(coordinate);
+        scratch.ancestry.push(coordinate);
         let Some(&operations) = lookup_block_row(blocks, block) else {
             scratch.reached.push(ReachingWrite::Unknown);
             continue;
@@ -914,7 +936,7 @@ fn reaching_writes(
         for (scan_index, operation) in operations[..end].iter().enumerate().rev() {
             if let AbstractOperation::AtomicEvent { event, .. } = operation
                 && event.joins_modification_order()
-                && event.location() == Some(&location)
+                && event.location() == Some(location)
             {
                 scratch
                     .reached
@@ -922,12 +944,7 @@ fn reaching_writes(
                 stopped = true;
                 break;
             }
-            if invalidates_location(
-                operation,
-                &location,
-                projections_may_alias,
-                field_projection,
-            ) {
+            if invalidates_location(operation, location, projections_may_alias, field_projection) {
                 scratch.reached.push(
                     operation
                         .psi_operation()
@@ -958,12 +975,12 @@ fn reaching_writes(
                 continue;
             };
             path.extend_from_slice(&location.path);
-            scratch.pending.push((
-                predecessor,
-                operations.len(),
-                AbstractAtomicLocation { root, path },
-                ancestry.clone(),
-            ));
+            scratch.pending.push(PendingBlock {
+                block: predecessor,
+                end: operations.len(),
+                location: AbstractAtomicLocation { root, path },
+                ancestry_depth: scratch.ancestry.len(),
+            });
         }
     }
     if scratch.reached.is_empty() {
@@ -1211,21 +1228,21 @@ mod high_index_trace_tests {
         use super::{BlockId, EMPTY_VISITED_BUCKET, FlatVisitedLocations, PathSegment};
         let mut visited = FlatVisitedLocations::default();
         let root = PlaceId::new(1).unwrap();
-        let loc = |step: usize| AbstractAtomicLocation {
+        let location = |step: usize| AbstractAtomicLocation {
             root,
             path: vec![PathSegment::FixedIndex(step as u64)],
         };
         let block = BlockId::new(1).unwrap();
 
         for step in 0..8usize {
-            assert!(visited.insert(block, step, &loc(step)));
-            assert!(!visited.insert(block, step, &loc(step)));
+            assert!(visited.insert(block, step, location(step)).is_some());
+            assert!(visited.insert(block, step, location(step)).is_none());
         }
         assert!(visited.buckets.is_empty());
 
         for step in 8..32usize {
-            assert!(visited.insert(block, step, &loc(step)));
-            assert!(!visited.insert(block, step, &loc(step)));
+            assert!(visited.insert(block, step, location(step)).is_some());
+            assert!(visited.insert(block, step, location(step)).is_none());
         }
         assert!(!visited.buckets.is_empty());
         assert_eq!(visited.touched_buckets.len(), 32);
@@ -1239,7 +1256,7 @@ mod high_index_trace_tests {
                 .iter()
                 .all(|&slot| slot == EMPTY_VISITED_BUCKET)
         );
-        assert!(visited.insert(block, 10, &loc(10)));
-        assert!(!visited.insert(block, 10, &loc(10)));
+        assert!(visited.insert(block, 10, location(10)).is_some());
+        assert!(visited.insert(block, 10, location(10)).is_none());
     }
 }
