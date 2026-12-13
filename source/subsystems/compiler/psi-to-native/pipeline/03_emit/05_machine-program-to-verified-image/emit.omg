@@ -2227,9 +2227,10 @@ machine emit_branch_plan(
         let lhs_bool: bool = eq_neq && lhs > 0 && lhs < |psi|::MAX_VALS && ir.vals[lhs].type_id == |psi|::TY_BOOL;
         let rhs_is_one: bool = lhs_bool && |ra|::is_const_imm(plan, rhs) && |ra|::val_const_bits(ir, plan, rhs) == 1;
         transition {
-            ci.op == |psi|::OP_LOG_NOT && ci.arg0 > 0 && ci.arg0 < |psi|::MAX_VALS -> do_plain(ir, plan, out, vb, cur_blk, ci.arg0, f_blk, t_blk),
-            rhs_is_one && ci.op == 9 && lhs < |psi|::MAX_VALS -> do_plain(ir, plan, out, vb, cur_blk, lhs, t_blk, f_blk),
-            rhs_is_one && ci.op == 10 && lhs < |psi|::MAX_VALS -> do_plain(ir, plan, out, vb, cur_blk, lhs, f_blk, t_blk),
+            ci.op == |psi|::OP_LOG_NOT && ci.arg0 > 0 && ci.arg0 < |psi|::MAX_VALS ->
+                do_plain(ir, plan, out, vb, cur_blk, ci.arg0, f_blk, t_blk, prog.x86_elide_fallthrough),
+            rhs_is_one && ci.op == 9 && lhs < |psi|::MAX_VALS -> do_plain(ir, plan, out, vb, cur_blk, lhs, t_blk, f_blk, prog.x86_elide_fallthrough),
+            rhs_is_one && ci.op == 10 && lhs < |psi|::MAX_VALS -> do_plain(ir, plan, out, vb, cur_blk, lhs, f_blk, t_blk, prog.x86_elide_fallthrough),
             _ -> emit_fc_cmp(prog, ir, plan, out, vb, cur_blk, ci, lhs, rhs, swap, eq_neq, t_blk, f_blk)
         }
     }
