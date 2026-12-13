@@ -1,0 +1,122 @@
+// StoreStructuralField in block_wire/storage_operations.rs.
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/wire.omg;
+use structural_place_wire/structural_place_wire.omg as operands;
+use storage_operations/storage_operations.omg as operations;
+
+public data StructuralStore [copy] {
+    disposition: u8;
+    streaming: bool;
+    destination: u64;
+    path: |places|::StructuralPathList;
+    // OptionalField is one u64 with zero for None, without an option tag.
+    field: u64;
+    value: |operands|::StructuralArgument;
+}
+
+public machine encode_store_structural_field(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    store: @StructuralStore
+) -> u8 {
+    let selected: |operations|::OpcodeSelection = |operations|::select_store_structural_field_opcode(store.disposition, store.streaming);
+    match selected.code == |operations|::OK {
+        false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        true -> {
+            let tag: u8 = |wire|::write_u8(writer, bytes, selected.opcode);
+            match tag == |codec|::CODEC_OK {
+                false -> tag,
+                true -> {
+                    let destination: u8 = |wire|::write_id(writer, bytes, store.destination);
+                    match destination == |codec|::CODEC_OK {
+                        false -> destination,
+                        true -> write_field_and_value(writer, bytes, store)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_field_and_value(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    store: @StructuralStore
+) -> u8 {
+    let path: u8 = |places|::encode_structural_path(writer, bytes, @store.path);
+    match path == |codec|::CODEC_OK {
+        false -> path,
+        true -> {
+            let field: u8 = |wire|::write_u64(writer, bytes, store.field);
+            match field == |codec|::CODEC_OK {
+                false -> field,
+                true -> |operands|::encode_structural_argument(writer, bytes, @store.value)
+            }
+        }
+    }
+}
+
+// Consume one complete operation kind. Commit neither the cursor nor the
+// destination until the input argument and its access and path are valid.
+public machine decode_store_structural_field(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    store: @mutable StructuralStore
+) -> u8 {
+    mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable cursor, bytes);
+    transition {
+        tag.status != |codec|::CODEC_OK -> tag.status,
+        tag.value != |operations|::OP_STORE_STRUCTURAL_FIELD_VACANT && tag.value != |operations|::OP_STORE_STRUCTURAL_FIELD_REPLACE && tag.value != |operations|::OP_STORE_STRUCTURAL_FIELD_STREAMING ->
+            |codec|::CODEC_ERR_INVALID_TAG,
+        _ -> {
+            mutable decoded: StructuralStore;
+            let status: u8 = read_payload(@mutable cursor, bytes, @mutable decoded);
+            match status == |codec|::CODEC_OK {
+                false -> status,
+                true -> {
+                    store.disposition = match tag.value == |operations|::OP_STORE_STRUCTURAL_FIELD_VACANT {
+                        true -> |operations|::DISPOSITION_VACANT,
+                        false -> |operations|::DISPOSITION_REPLACE_DISCARDABLE
+                    };
+                    store.streaming = tag.value == |operations|::OP_STORE_STRUCTURAL_FIELD_STREAMING;
+                    store.destination = decoded.destination;
+                    store.path = decoded.path;
+                    store.field = decoded.field;
+                    store.value = decoded.value;
+                    reader.offset = cursor.offset;
+                    |codec|::CODEC_OK
+                }
+            }
+        }
+    }
+}
+
+machine read_payload(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    store: @mutable StructuralStore
+) -> u8 {
+    let destination: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    match destination.status == |codec|::CODEC_OK {
+        false -> destination.status,
+        true -> {
+            let path: u8 = |places|::decode_structural_path(reader, bytes, @mutable store.path);
+            match path == |codec|::CODEC_OK {
+                false -> path,
+                true -> {
+                    let field: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
+                    match field.status == |codec|::CODEC_OK {
+                        false -> field.status,
+                        true -> {
+                            store.destination = destination.value;
+                            store.field = field.value;
+                            |operands|::decode_structural_argument(reader, bytes, @mutable store.value)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
