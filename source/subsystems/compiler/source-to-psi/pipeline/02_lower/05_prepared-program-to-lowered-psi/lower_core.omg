@@ -5409,3 +5409,35 @@ public machine data_or_ls_decl_id(
         }
     }
 }
+
+public machine fieldless_sum(
+    prog: @|pops|::ProgramArena,
+    declaration: u64
+) -> bool
+    terminates?
+{
+    transition declaration > 0 && declaration < |arena|::MAX_DECLS && is_sum_decl(prog, declaration) {
+        true -> {
+            let sum: |ptab|::Decl = prog.decls[declaration];
+            sum.member_count > 0 && sum.first_member < |arena|::MAX_VARIANTS && sum.member_count <= |arena|::MAX_VARIANTS - sum.first_member && fieldless(
+                prog,
+                sum.first_member,
+                sum.member_count
+            )
+        },
+        _ -> false
+    }
+    machine fieldless(
+        prog: @|pops|::ProgramArena,
+        slot: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            slot < |arena|::MAX_VARIANTS && prog.variants[slot].field_count == 0 -> fieldless(prog, slot + 1, remaining - 1),
+            _ -> false
+        }
+    }
+}

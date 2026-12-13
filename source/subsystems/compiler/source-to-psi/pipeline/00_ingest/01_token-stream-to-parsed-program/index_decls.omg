@@ -936,9 +936,45 @@ public machine scan_data(
             && |icor|::tok_kind(ts, first_i + 2) == |lex|::TOK_CASE;
         transition {
             (|icor|::tok_kind(ts, first_i) == |lex|::TOK_CASE || is_tagged_case) && cur_v < |arena|::MAX_VARIANTS - 1 ->
-                variants(src, ts, first_i, name_idx, flags | |arena|::FLAG_IS_SUM, cur_v + 1, 0, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+                variants(src, ts, first_i, name_idx, flags | |arena|::FLAG_IS_SUM, cur_v + 1, 0, is_tagged_case, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
             cur_m < |arena|::MAX_MEMBERS -> fields(src, ts, first_i, name_idx, flags, cur_m + 1, 0, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, name_idx))
+        }
+    }
+
+    // One byte per admitted discriminant. Only the explicitly numbered path
+    // needs a uniqueness check, since implicit numbers are the case ordinals.
+    machine distinct_case_numbers(
+        program: @|pops|::ProgramArena,
+        first: u64,
+        count: u64
+    ) -> bool
+        terminates?
+    {
+        mutable seen: [bool; 256];
+        check_next(program, first, count, @mutable seen)
+    }
+    machine check_next(
+        program: @|pops|::ProgramArena,
+        slot: u64,
+        remaining: u64,
+        seen: @mutable [bool; 256]
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            slot < |arena|::MAX_VARIANTS -> {
+                let number: u64 = program.variants[slot].tag as u64;
+                transition number < 256 && !seen[number] {
+                    true -> {
+                        seen[number] = true;
+                        check_next(program, slot + 1, remaining - 1, seen)
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
         }
     }
 
@@ -950,6 +986,7 @@ public machine scan_data(
         flags: u8,
         first_v: u64,
         v_cnt: u64,
+        numbered: bool,
         fc_s: u64,
         fc_n: u64,
         flt: u64,
@@ -963,9 +1000,11 @@ public machine scan_data(
         let k: u16 = |icor|::tok_kind(ts, i);
         let is_tagged: bool = k == |lex|::TOK_HASH && i < 4090 && |icor|::tok_kind(ts, i + 1) == |lex|::TOK_INT && |icor|::tok_kind(ts, i + 2) == |lex|::TOK_CASE;
         transition {
-            k == |lex|::TOK_RBRACE && i < |lex|::TOK_LAST -> finish(ts, i + 1, name_idx, flags, first_v, v_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
-            is_tagged && v_cnt < 64 -> v_step_tagged(src, ts, i, name_idx, flags, first_v, v_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
-            k == |lex|::TOK_CASE && i < 4092 && v_cnt < 64 -> v_step(src, ts, i, name_idx, flags, first_v, v_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            k == |lex|::TOK_RBRACE && i < |lex|::TOK_LAST && (!numbered || distinct_case_numbers(prog, first_v, v_cnt)) ->
+                finish(ts, i + 1, name_idx, flags, first_v, v_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            numbered && is_tagged && v_cnt < 64 -> v_step_tagged(src, ts, i, name_idx, flags, first_v, v_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            !numbered && k == |lex|::TOK_CASE && i < 4092 && v_cnt < 64 ->
+                v_step(src, ts, i, name_idx, flags, first_v, v_cnt, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, i))
         }
     }
@@ -1018,7 +1057,7 @@ public machine scan_data(
     {
         let next_i: u64 = scan_one_variant(src, ts, case_i, tag_v, prog);
         transition next_i > case_i {
-            true -> variants(src, ts, next_i, name_idx, flags, first_v, v_cnt + 1, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            true -> variants(src, ts, next_i, name_idx, flags, first_v, v_cnt + 1, true, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
             _ -> 0
         }
     }
@@ -1044,7 +1083,7 @@ public machine scan_data(
     {
         let next_i: u64 = scan_one_variant(src, ts, i, v_cnt as u8, prog);
         transition next_i > i {
-            true -> variants(src, ts, next_i, name_idx, flags, first_v, v_cnt + 1, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
+            true -> variants(src, ts, next_i, name_idx, flags, first_v, v_cnt + 1, false, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
             _ -> 0
         }
     }

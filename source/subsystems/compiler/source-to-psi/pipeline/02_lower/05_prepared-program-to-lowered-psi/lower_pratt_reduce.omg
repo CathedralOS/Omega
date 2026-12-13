@@ -175,8 +175,7 @@ public machine pratt_reduce_frame(
                     true -> {
                         ir.insts[di].type_id = ty;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             }
         }
@@ -465,9 +464,77 @@ public machine pratt_reduce_frame(
         let l_base: u16 = |psi|::strip_domains(prog, f.ty);
         let r_base: u16 = |psi|::strip_domains(prog, st.type_id);
         let is_flt: bool = |psi|::is_float_type(l_base) || |psi|::is_float_type(r_base);
-        transition is_flt {
-            true -> red_fcmp(f, st, l_base, r_base, ir),
+        // Values of sum type can live in different aggregate homes. For a fieldless sum
+        // equality observes the discriminants of the two already evaluated operands.
+        let equality: bool = f.op == |psi|::OP_CMP_EQ || f.op == |psi|::OP_CMP_NEQ;
+        let intrinsic: bool = equality && f.ty == st.type_id && |psi|::is_data_type(f.ty) && |psi|::type_domain_mask(prog, f.ty) == 0 && |psi|::type_cleanup_decl(
+            prog,
+            f.ty
+        ) == 0;
+        let declaration: u64 = match intrinsic {
+            true -> |psi|::data_decl_id(f.ty),
+            _ -> 0
+        };
+        transition {
+            declaration > 0 && declaration < |arena|::MAX_DECLS && |lcor|::fieldless_sum(prog, declaration) -> {
+                let left: u64 = observe_tag(prog, declaration, f.ty, f.val_id, f.pos, ir);
+                let right: u64 = observe_tag(prog, declaration, st.type_id, st.val_id, f.pos, ir);
+                transition left > 0 && right > 0 {
+                    true -> emit_bin(f.op, |psi|::TY_BOOL, left, right, 0, st.tok, f.pos, ir),
+                    _ -> fail_st(ir, f.pos)
+                }
+            },
+            // No implicit aggregate address comparison. Other data types need an already selected equality implementation.
+            equality && (|psi|::is_data_type(l_base) || |psi|::is_data_type(r_base)) -> fail_st(ir, f.pos),
+            is_flt -> red_fcmp(f, st, l_base, r_base, ir),
             _ -> red_icmp(prog, f, st, ir)
+        }
+        machine observe_tag(
+            program: @|pops|::ProgramArena,
+            declaration: u64,
+            sum_type: u16,
+            operand: u64,
+            position: u64,
+            body: @mutable |psi|::TerminalMachine
+        ) -> u64
+            requires declaration < |arena|::MAX_DECLS
+            terminates?
+        {
+            let place: u64 = |psi|::push_place_sized_anon(
+                body,
+                |psi|::Place {
+                    kind: |psi|::PLACE_LOCAL,
+                    mutable_flag: 1,
+                    copy_kind: program.decls[declaration].copy_kind,
+                    type_id: sum_type,
+                    field_count: 1,
+                    ..
+                },
+                program.decls[declaration].byte_size,
+                program.decls[declaration].align,
+                position
+            );
+            let stored: u64 = match place > 0 && operand > 0 {
+                true ->
+                    |psi|::push_inst(
+                        body,
+                        |psi|::Inst {
+                            op: |psi|::OP_STORE,
+                            type_id: sum_type,
+                            dst: place,
+                            arg0: operand,
+                            arg1: 0,
+                            imm: 0,
+                            src_tok: position
+                        },
+                        position
+                    ),
+                _ -> 0
+            };
+            transition stored > 0 {
+                true -> |lcor|::emit_val_inst(|psi|::OP_GET_TAG, |psi|::TY_U8, place, 0, 0, position, body),
+                _ -> 0
+            }
         }
         machine red_fcmp(
             f: |lcor|::ExprFrame,
@@ -523,8 +590,7 @@ public machine pratt_reduce_frame(
                 _ ->
                     match r_untyp && !l_untyp && st.val_id < |psi|::MAX_VALS {
                         true -> retype_cmp_const(ir, st.val_id, f.ty),
-                        _ -> {
-                        }
+                        _ -> {}
                     }
             };
             let vid: u64 = match ok {
@@ -549,8 +615,7 @@ public machine pratt_reduce_frame(
                     true -> {
                         ir.insts[di].type_id = ty;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             }
         }

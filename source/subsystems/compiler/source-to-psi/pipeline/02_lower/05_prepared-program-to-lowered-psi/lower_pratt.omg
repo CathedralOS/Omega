@@ -5755,7 +5755,7 @@ machine resolve_atom(
         let borrowed_case: bool = equality && pid > 0 && pid < |psi|::MAX_PLACES && |psi|::is_borrow_type(ir.places[pid].type_id) && |psi|::type_domain_mask(
             prog,
             ir.places[pid].elem_type
-        ) == 0 && |psi|::type_cleanup_decl(prog, ir.places[pid].elem_type) == 0 && |lcst|::fieldless_sum(prog, sum_did);
+        ) == 0 && |psi|::type_cleanup_decl(prog, ir.places[pid].elem_type) == 0 && |lcor|::fieldless_sum(prog, sum_did);
         transition {
             equality && !borrowed_case -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir),
             sum_did > 0 -> lower_in_variant_expr(src, prog, ts, i, base, expected_ty, pos, pid, sum_did, ir),
