@@ -660,3 +660,18 @@ body { position: relative; }
   .rows { font-size: 0.8rem; line-height: 1.75; }
   .code-card { padding: 0.9rem 0.75rem; }
 }
+
+
+/* Keep the interactive example with the chapter opening. */
+#ch-2:has(> #counter-demo) > .ch-head .standfirst { margin-bottom: 1.35rem; }
+#ch-2 > #counter-demo {
+  clear: both;
+  max-width: 82.5rem;
+  margin: 0 auto clamp(2rem, 4vw, 3.25rem);
+  scroll-margin-top: 4rem;
+}
+@media (min-width: 901px) {
+  #ch-2:has(> #counter-demo) > .ch-head {
+    min-height: max(0px, calc(clamp(9.9rem, 16.66vw, 16.66rem) - 3vh));
+  }
+}
