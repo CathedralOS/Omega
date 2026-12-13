@@ -1391,20 +1391,23 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine midpoint_local(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition origin != left {
             true -> midpoint_local_kind(origin, row)
-            _ -> add_one_left(origin, row)
+            _ -> midpoint_varsum(origin, row, self.variable_sum_upper_slot(source, state_index, before,
+                row.left, row.right, guard, truth, strict, 0))
         }
     }
     machine midpoint_local_kind(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition self.value_kinds[left] {
             OmegaCheckedValueKind::Place -> midpoint_local_slot(origin, row, self.place_roots[left])
-            _ -> add_one_left(origin, row)
+            _ -> midpoint_varsum(origin, row, self.variable_sum_upper_slot(source, state_index, before,
+                row.left, row.right, guard, truth, strict, 0))
         }
     }
     machine midpoint_local_slot(origin: i32, row: OmegaBinaryExpressionSyntax, root: i32) {
         transition (root >= 16384) && (root < 32768) && (self.place_fields[left] < 0) &&
             (self.place_offsets[left] == 0) && (self.place_indirect[left] == 0) {
             true -> midpoint_local_check(origin, row, root - 16384)
-            _ -> add_one_left(origin, row)
+            _ -> midpoint_varsum(origin, row, self.variable_sum_upper_slot(source, state_index, before,
+                row.left, row.right, guard, truth, strict, 0))
         }
     }
     machine midpoint_local_check(origin: i32, row: OmegaBinaryExpressionSyntax, slot: i32) {
@@ -1412,7 +1415,8 @@ machine OmegaScalarCompiler::derived_scalar_order(
             row.left, row.right, self.local_guard_conditions[slot] - 1, self.local_guard_truths[slot], strict, 1);
         transition hi >= 0 {
             true -> midpoint_compare(origin, row, hi, 0)
-            _ -> add_one_left(origin, row)
+            _ -> midpoint_varsum(origin, row, self.variable_sum_upper_slot(source, state_index, before,
+                row.left, row.right, guard, truth, strict, 0))
         }
     }
     machine midpoint_compare(origin: i32, row: OmegaBinaryExpressionSyntax, hi: i32, try_local: i32) {
@@ -1465,7 +1469,8 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine midpoint_varsum_check(origin: i32, row: OmegaBinaryExpressionSyntax, vs_slot: i32, try_local: i32) {
         let rcell: i32 = self.ordered_scalar_cell(source, state_index, before, right, 1, 1);
         let rslice: i32 = self.checked_slice_length_slot(right);
-        transition ((rcell >= 0) && (self.parameter_order(source, state_index, before, vs_slot, 0, rcell, 0, guard, truth, 0) == 1)) ||
+        transition ((rcell >= 0) && ((vs_slot == rcell) ||
+                (self.parameter_order(source, state_index, before, vs_slot, 0, rcell, 0, guard, truth, 0) == 1))) ||
             ((rslice >= 0) && (self.parameter_order(source, state_index, before, vs_slot, 0, rslice, 8, guard, truth, 0) == 1)) {
             true -> return 1
             _ -> midpoint_varsum_retry(origin, row, try_local)
@@ -2369,6 +2374,60 @@ machine OmegaScalarCompiler::known_slice_length(@mutable self, source: @[u8], va
     }
 }
 
+// When a checked subrange `[start..end]` has `start == 0`, its exact length is `end`.
+// When `end` is an overflow-free sum `start + count` (or `count + start`) with stable
+// `start` and `count`, its exact length `end - start` is `count`.
+machine OmegaScalarCompiler::subrange_exact_length_expr(
+    @mutable self, state_index: i32, sub: OmegaSliceSubrange
+) -> i32 {
+    transition sub.end >= 0 {
+        true -> start_kind()
+        _ -> return -1
+    }
+    machine start_kind() {
+        transition (sub.start < 0) || (self.interval_literal(sub.start) == 0) {
+            true -> return sub.end
+            _ -> end_source(self.immutable_value_source(sub.end))
+        }
+    }
+    machine end_source(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::ExactAddition -> add(origin, self.parser.binary_expressions[self.value_payloads[origin]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            _ -> return -1
+        }
+    }
+    machine word(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> add(origin, row)
+            _ -> return -1
+        }
+    }
+    machine add(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (omega_unsigned_width(self.cell_types[49152 + origin]) > 0) &&
+            ((origin == sub.end) ||
+             ((self.stable_predicate(state_index, row.left) == 1) && (self.stable_predicate(state_index, row.right) == 1))) {
+            true -> check_left(row)
+            _ -> return -1
+        }
+    }
+    machine check_left(row: OmegaBinaryExpressionSyntax) {
+        transition (self.same_sum_operand(state_index, row.left, sub.start) == 1) &&
+            (self.stable_predicate(state_index, row.right) == 1) {
+            true -> return row.right
+            _ -> check_right(row)
+        }
+    }
+    machine check_right(row: OmegaBinaryExpressionSyntax) {
+        transition (self.same_sum_operand(state_index, row.right, sub.start) == 1) &&
+            (self.stable_predicate(state_index, row.left) == 1) {
+            true -> return row.left
+            _ -> return -1
+        }
+    }
+}
+
 machine OmegaScalarCompiler::prove_actual_slice_length_to_scalar(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     slice: i32, scalar: i32, guard: i32, truth: i32, strict: i32
@@ -2381,6 +2440,13 @@ machine OmegaScalarCompiler::prove_actual_slice_length_to_scalar(
     machine subrange(sub: OmegaSliceSubrange) {
         transition (sub.end < 0) && ((sub.start < 0) || (self.interval_literal(sub.start) == 0)) {
             true -> subrange_backing(sub.backing)
+            _ -> subrange_exact(self.subrange_exact_length_expr(state_index, sub))
+        }
+    }
+    machine subrange_exact(len_expr: i32) {
+        transition (len_expr >= 0) &&
+            (self.prove_actual_scalar_order(source, state_index, before, len_expr, scalar, guard, truth, strict) == 1) {
+            true -> return 1
             _ -> known(self.known_slice_length(source, slice))
         }
     }
@@ -2448,6 +2514,15 @@ machine OmegaScalarCompiler::prove_actual_slice_length_order(
     machine left_subrange_right_sub(sub: OmegaSliceSubrange, rsub: OmegaSliceSubrange) {
         transition (rsub.end < 0) && ((rsub.start < 0) || (self.interval_literal(rsub.start) == 0)) {
             true -> left_subrange_right_backing(sub, rsub.backing)
+            _ -> left_subrange_both_exact(sub, rsub,
+                self.subrange_exact_length_expr(state_index, sub),
+                self.subrange_exact_length_expr(state_index, rsub))
+        }
+    }
+    machine left_subrange_both_exact(sub: OmegaSliceSubrange, rsub: OmegaSliceSubrange, l_len: i32, r_len: i32) {
+        transition (l_len >= 0) && (r_len >= 0) &&
+            (self.prove_actual_scalar_order(source, state_index, before, l_len, r_len, guard, truth, strict) == 1) {
+            true -> return 1
             _ -> left_subrange_known(sub, self.known_slice_length(source, right))
         }
     }
@@ -2460,12 +2535,26 @@ machine OmegaScalarCompiler::prove_actual_slice_length_order(
     machine left_subrange_forwarded(sub: OmegaSliceSubrange, right_slot: i32) {
         transition self.prove_index_at_length(source, state_index, before, sub.end, right_slot, guard, truth, strict) {
             1 -> return 1
+            _ -> left_subrange_forwarded_exact(sub, right_slot, self.subrange_exact_length_expr(state_index, sub))
+        }
+    }
+    machine left_subrange_forwarded_exact(sub: OmegaSliceSubrange, right_slot: i32, len_expr: i32) {
+        transition (len_expr >= 0) &&
+            (self.prove_index_at_length(source, state_index, before, len_expr, right_slot, guard, truth, strict) == 1) {
+            true -> return 1
             _ -> left_known(self.known_slice_length(source, left))
         }
     }
     machine left_subrange_known(sub: OmegaSliceSubrange, count: i32) {
         transition (count >= strict) &&
             (self.prove_bound(source, state_index, before, sub.end, 0, count - strict, guard, truth) == 1) {
+            true -> return 1
+            _ -> left_subrange_known_exact(count, self.subrange_exact_length_expr(state_index, sub))
+        }
+    }
+    machine left_subrange_known_exact(count: i32, len_expr: i32) {
+        transition (count >= strict) && (len_expr >= 0) &&
+            (self.prove_bound(source, state_index, before, len_expr, 0, count - strict, guard, truth) == 1) {
             true -> return 1
             _ -> left_known(self.known_slice_length(source, left))
         }
@@ -2482,6 +2571,13 @@ machine OmegaScalarCompiler::prove_actual_slice_length_order(
     machine left_forwarded_right_sub(left_slot: i32, rsub: OmegaSliceSubrange) {
         transition (rsub.end < 0) && ((rsub.start < 0) || (self.interval_literal(rsub.start) == 0)) {
             true -> left_forwarded_right_backing(left_slot, rsub.backing)
+            _ -> left_forwarded_right_exact(left_slot, self.subrange_exact_length_expr(state_index, rsub))
+        }
+    }
+    machine left_forwarded_right_exact(left_slot: i32, len_expr: i32) {
+        transition (len_expr >= 0) &&
+            (self.prove_actual_slice_length_to_scalar(source, state_index, before, left, len_expr, guard, truth, strict) == 1) {
+            true -> return 1
             _ -> left_forwarded_right_known(left_slot, self.known_slice_length(source, right))
         }
     }
@@ -2572,6 +2668,13 @@ machine OmegaScalarCompiler::prove_actual_slice_index(
     machine subrange_start(sub: OmegaSliceSubrange) {
         transition (sub.start < 0) || (self.interval_literal(sub.start) == 0) {
             true -> subrange_end_only(sub.end)
+            _ -> subrange_exact_len(sub, self.subrange_exact_length_expr(state_index, sub))
+        }
+    }
+    machine subrange_exact_len(sub: OmegaSliceSubrange, len_expr: i32) {
+        transition (len_expr >= 0) &&
+            (self.prove_actual_scalar_order(source, state_index, before, index, len_expr, guard, truth, strict) == 1) {
+            true -> return 1
             _ -> subrange_diff(sub, self.immutable_value_source(index))
         }
     }
@@ -3343,7 +3446,17 @@ machine OmegaScalarCompiler::prove_slice_length_equality(@mutable self, source: 
     value: i32, slice: i32, guard: i32, truth: i32) -> i32 {
     transition self.value_kinds[slice] {
         OmegaCheckedValueKind::ForwardedReference -> forwarded(self.value_payloads[slice])
+        OmegaCheckedValueKind::SliceSubrange -> subrange(self.subrange_exact_length_expr(state, self.slice_subranges[slice]))
         _ -> known(self.known_slice_length(source, slice))
+    }
+    machine subrange(len_expr: i32) {
+        transition (len_expr >= 0) &&
+            ((self.same_sum_operand(state, value, len_expr) == 1) ||
+             ((self.prove_actual_scalar_order(source, state, before, value, len_expr, guard, truth, 0) == 1) &&
+              (self.prove_actual_scalar_order(source, state, before, len_expr, value, guard, truth, 0) == 1))) {
+            true -> return 1
+            _ -> known(self.known_slice_length(source, slice))
+        }
     }
     machine known(length: i32) {
         return (length >= 0) && (self.prove_bound(source, state, before, value, length, length, guard, truth) == 1);

@@ -49,6 +49,49 @@ machine OmegaScalarCompiler::decode_slice_extent(@mutable self, source: @[u8], s
     machine unsupported() { self.record_incomplete(4, coordinate); return 0; }
 }
 
+// Decode `part.length == whole.length - offset` (and its symmetric spelling) into
+// `SliceExtent(Addition(SliceLength(part), term(offset)), Equal, 64)` on `whole.length`.
+machine OmegaScalarCompiler::decode_slice_diff_equality(
+    @mutable self, source: @[u8], state: i32, part_slice: i32,
+    op: OmegaBinaryExpressionSyntax, coordinate: i32
+) -> i32 {
+    transition op.operator {
+        OmegaBinaryOperatorKind::Subtract -> check_slices()
+        _ -> unsupported()
+    }
+    machine check_slices() {
+        let first: i32 = self.state_first_parameter(state);
+        let count: i32 = self.state_parameter_count(state);
+        let whole_slot: i32 = self.slice_length_cell(source, state, 0, op.left);
+        transition (self.bound_total < 16384) && (self.equation_term_count <= 16381) &&
+            (part_slice >= first) && (part_slice - first < count) &&
+            (whole_slot >= first) && (whole_slot - first < count) &&
+            (whole_slot != part_slice) {
+            true -> capture(whole_slot, self.capture_equation_term(source, state, op.right, 64, 0))
+            _ -> unsupported()
+        }
+    }
+    machine capture(whole_slot: i32, sub_term: i32) {
+        transition (sub_term >= 0) && (self.equation_term_count <= 16382) {
+            true -> save(whole_slot, sub_term)
+            _ -> unsupported()
+        }
+    }
+    machine save(whole_slot: i32, sub_term: i32) {
+        let part_term: i32 = self.equation_term_count;
+        self.equation_terms[part_term] = OmegaEquationTerm::SliceLength(part_slice);
+        let sum_term: i32 = part_term + 1;
+        self.equation_terms[sum_term] = OmegaEquationTerm::Addition(part_term, sub_term);
+        self.equation_term_count = sum_term + 1;
+        self.entry_bounds[self.bound_total].root = whole_slot;
+        self.entry_bounds[self.bound_total].offset = 8;
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::SliceExtent(sum_term, OmegaSumRelation::Equal, 64);
+        self.bound_total = self.bound_total + 1;
+        return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, coordinate); return 0; }
+}
+
 machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], state: i32, before: i32, term: i32,
     slice: i32, endpoint_offset: i32, relation: OmegaSumRelation, width: i32, first: i32, count: i32, target: i32, guard: i32, truth: i32, stable_only: i32) -> i32 {
     transition (stable_only == 0) || (self.stable_equation_term(state, term, first, count, target, 0) == 1) {
@@ -56,7 +99,36 @@ machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], stat
         _ -> return 0
     }
     machine strength() {
-        transition relation { OmegaSumRelation::Strict -> endpoint_kind(1) OmegaSumRelation::AtMost -> endpoint_kind(0) _ -> return 0 }
+        transition relation {
+            OmegaSumRelation::Strict -> endpoint_kind(1)
+            OmegaSumRelation::AtMost -> endpoint_kind(0)
+            OmegaSumRelation::Equal -> endpoint_equal()
+        }
+    }
+    machine endpoint_equal() {
+        transition endpoint_offset == 8 {
+            true -> endpoint_equal_kind()
+            _ -> return 0
+        }
+    }
+    machine endpoint_equal_kind() {
+        transition self.value_kinds[slice] {
+            OmegaCheckedValueKind::ForwardedReference -> forward_equal(self.value_payloads[slice], 8)
+            _ -> equal_known(self.known_slice_length(source, slice))
+        }
+    }
+    machine equal_known(extent: i32) {
+        return (extent >= 0) && (self.evaluate_equation_term(term, first, count, target) == extent);
+    }
+    machine forward_equal(slot: i32, slot_offset: i32) {
+        let bindings: OmegaEquationBindings = OmegaEquationBindings::Call(first, count, target);
+        return (self.extent_fact(state, before, slot, slot_offset, OmegaSumRelation::Equal, term, width, bindings) == 1) ||
+            (((self.guard_implies(OmegaGuardGoal::SliceTerm(state, term, slot, slot_offset, bindings, width, 0), guard, truth) == 1) ||
+              (self.statement_arm_stable_goal(state, before,
+                  OmegaGuardGoal::SliceTerm(state, term, slot, slot_offset, bindings, width, 0)) == 1)) &&
+             ((self.guard_implies(OmegaGuardGoal::SliceTermReverse(state, term, slot, slot_offset, bindings, width), guard, truth) == 1) ||
+              (self.statement_arm_stable_goal(state, before,
+                  OmegaGuardGoal::SliceTermReverse(state, term, slot, slot_offset, bindings, width)) == 1)));
     }
     machine endpoint_kind(strict: i32) {
         transition endpoint_offset {
@@ -309,6 +381,14 @@ machine OmegaScalarCompiler::guard_slice_term(@mutable self, state: i32, term: i
     machine residual(expression: i32) {
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[expression]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> word_sub(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> word_sub(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+            _ -> return 0
+        }
+    }
+    machine word_sub(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> difference(row)
             _ -> return 0
         }
     }

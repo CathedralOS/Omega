@@ -14226,6 +14226,260 @@ machine main() -> u8 {
     )
 
 
+def varsum_eq_field_sum_trans_scalar_plus_const_subrange_eq_and_slice_diff_cases():
+    from compiler_cases import application_packet
+
+    pos_src = rb"""
+data Span [copy] {
+    off: u64;
+    count: u64;
+}
+
+machine bsearch_eq_diff(rows: @[u64], lo: u64, hi: u64, span: u64, target: u64) -> u64
+    requires lo <= hi, hi <= rows.length, span == hi - lo
+    terminates by span
+{
+    transition lo < hi {
+        false -> lo,
+        true -> {
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let next_lo: u64 = mid + 1u64;
+                    let right_span: u64 = hi - next_lo;
+                    let cur: u64 = rows[mid];
+                    transition cur < target {
+                        true -> next_lo,
+                        false -> bsearch_eq_diff(rows, lo, mid, half, target)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine field_sum_trans(s: @[u64], sp: Span, idx: u64) -> u64 {
+    match sp.off <= s.length && sp.count <= s.length - sp.off {
+        false -> 0u64,
+        true -> match idx < sp.count {
+            false -> 0u64,
+            true -> s[sp.off + idx]
+        }
+    }
+}
+
+machine inc_entry_count(entries: @[u64], entry_count: u64) -> u64
+    requires entry_count < entries.length
+    ensures result == entry_count + 1u64
+{
+    entry_count + 1u64
+}
+
+machine add_two_left(x: u64) -> u64
+    requires x <= 100u64
+    ensures result == 2u64 + x
+{
+    2u64 + x
+}
+
+machine check_subrange_callee(params: @[u64], authored: @[u64], out: @[u64]) -> u64
+    requires params.length == authored.length
+    requires params.length <= out.length
+    requires params.length <= 4294967295u64
+{
+    match params.length > 0u64 {
+        true -> params[0u64],
+        false -> 0u64
+    }
+}
+
+machine call_subrange_eq(all_params: @[u64], authored: @[u64], out: @[u64], start: u64, count: u64) -> u64
+    requires start <= 100u64 && count <= 100u64
+{
+    let end: u64 = start + count;
+    match authored.length == count && end <= all_params.length && count <= 4294967295u64 {
+        false -> 0u64,
+        true -> match count <= out.length {
+            false -> 0u64,
+            true -> check_subrange_callee(@all_params[start..end], authored, out)
+        }
+    }
+}
+
+machine sum_suffix_loop(copied: @[u64], original: @[u64], prefix_len: u64, cursor: u64, acc: u64) -> u64
+    requires original.length <= 4096u64
+    requires prefix_len <= original.length
+    requires copied.length == original.length - prefix_len
+    requires cursor <= copied.length
+    requires acc <= 1000u64
+    terminates by copied.length - cursor
+{
+    transition cursor == copied.length {
+        true -> acc,
+        false -> {
+            let v: u64 = original[prefix_len + cursor];
+            let next_acc: u64 = match v <= 100u64 && acc <= 900u64 {
+                true -> acc + v,
+                false -> acc
+            };
+            sum_suffix_loop(copied, original, prefix_len, cursor + 1u64, next_acc)
+        }
+    }
+}
+
+machine call_suffix_loop(enclosing: @[u64], copied: @[u64], original: @[u64]) -> u64
+    requires original.length <= 4096u64
+{
+    transition enclosing.length <= original.length {
+        false -> 0u64,
+        true -> {
+            transition copied.length == original.length - enclosing.length {
+                false -> 0u64,
+                true -> sum_suffix_loop(copied, original, enclosing.length, 0u64, 0u64)
+            }
+        }
+    }
+}
+
+machine main() -> u8 {
+    let arr: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let enc: [u64; 2] = [10u64, 20u64];
+    let cop: [u64; 2] = [30u64, 40u64];
+    let bs: u64 = bsearch_eq_diff(@arr[..], 0u64, 4u64, 4u64, 20u64);
+    let sp: Span = Span { off: 1u64, count: 2u64 };
+    let fs: u64 = field_sum_trans(@arr[..], sp, 1u64);
+    let ic: u64 = inc_entry_count(@arr[..], 3u64);
+    let a2: u64 = add_two_left(5u64);
+    let sr: u64 = call_subrange_eq(@arr[..], @cop[..], @arr[..], 1u64, 2u64);
+    let sd: u64 = call_suffix_loop(@enc[..], @cop[..], @arr[..]);
+    transition (bs == 1u64) && (fs == 30u64) && (ic == 4u64) &&
+        (a2 == 7u64) && (sr == 20u64) && (sd == 70u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    def neg_case(name, src, status, needle):
+        pkt = application_packet(src.decode())
+        return (name, pkt, (status, 7 + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "eq-diff-unguarded-strict-mid-refused",
+            rb"machine bad(rows: @[u64], lo: u64, hi: u64, span: u64) -> u64" + b"\n"
+            + rb"    requires lo <= hi, hi <= rows.length, span == hi - lo" + b"\n"
+            + rb"{" + b"\n"
+            + rb"    let half: u64 = span / 2u64;" + b"\n"
+            + rb"    rows[lo + half]" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"rows[lo + half]",
+        ),
+        neg_case(
+            "eq-diff-wrong-zero-call-refused",
+            rb"machine step(lo: u64, hi: u64, span: u64) -> u64 requires lo <= hi, span == hi - lo { span }" + b"\n"
+            + rb"machine bad(count: u64) -> u64 requires count >= 1u64 { step(1u64, count, count) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"step(1u64, count, count)",
+        ),
+        neg_case(
+            "eq-diff-inv-add-wrong-sub-refused",
+            rb"machine step(lo: u64, hi: u64, span: u64) -> u64 requires lo <= hi, span == hi - lo { span }" + b"\n"
+            + rb"machine bad(lo: u64, other: u64, half: u64) -> u64 requires lo <= 10u64 && half <= 10u64 && other <= lo {" + b"\n"
+            + rb"    let mid: u64 = lo + half;" + b"\n"
+            + rb"    step(other, mid, half)" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"step(other, mid, half)",
+        ),
+        neg_case(
+            "field-sum-trans-weak-inner-refused",
+            rb"data Span [copy] { off: u64; count: u64; }" + b"\n"
+            + rb"machine bad(s: @[u64], sp: Span, idx: u64) -> u64 {" + b"\n"
+            + rb"    match sp.off <= s.length && sp.count <= s.length - sp.off {" + b"\n"
+            + rb"        false -> 0u64," + b"\n"
+            + rb"        true -> match idx <= sp.count { false -> 0u64, true -> s[sp.off + idx] }" + b"\n"
+            + rb"    }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"s[sp.off + idx]",
+        ),
+        neg_case(
+            "field-sum-trans-mutable-span-refused",
+            rb"data Span [copy] { off: u64; count: u64; }" + b"\n"
+            + rb"machine bad(s: @[u64], init: Span, idx: u64) -> u64 {" + b"\n"
+            + rb"    mutable sp: Span = init;" + b"\n"
+            + rb"    match sp.off <= s.length && sp.count <= s.length - sp.off {" + b"\n"
+            + rb"        false -> 0u64," + b"\n"
+            + rb"        true -> match idx < sp.count { false -> 0u64, true -> { sp.off = s.length; s[sp.off + idx] } }" + b"\n"
+            + rb"    }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"+ idx",
+        ),
+        neg_case(
+            "result-param-plus-const-wrong-const-refused",
+            rb"machine bad(x: u64) -> u64 requires x <= 100u64 ensures result == x + 1u64 { x + 2u64 }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures result == x + 1u64",
+        ),
+        neg_case(
+            "result-param-plus-const-wrong-param-refused",
+            rb"machine bad(x: u64, y: u64) -> u64 requires y <= 100u64 ensures result == x + 1u64 { y + 1u64 }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures result == x + 1u64",
+        ),
+        neg_case(
+            "subrange-len-eq-wrong-start-refused",
+            rb"machine need_eq(p: @[u64], q: @[u64]) -> u64 requires p.length == q.length { p.length }" + b"\n"
+            + rb"machine bad(s: @[u64], q: @[u64], a: u64, b: u64, c: u64) -> u64 requires a <= 10u64 && c <= 10u64 {" + b"\n"
+            + rb"    let end: u64 = a + c;" + b"\n"
+            + rb"    match q.length == c && b <= end && end <= s.length { true -> need_eq(@s[b..end], q), false -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_eq(@s[b..end], q)",
+        ),
+        neg_case(
+            "slice-diff-eq-only-le-guard-refused",
+            rb"machine need_diff(c: @[u64], o: @[u64], p: u64) -> u64 requires p <= o.length, c.length == o.length - p { c.length }" + b"\n"
+            + rb"machine bad(e: @[u64], c: @[u64], o: @[u64]) -> u64 {" + b"\n"
+            + rb"    match e.length <= o.length && c.length <= o.length - e.length { true -> need_diff(c, o, e.length), false -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_diff(c, o, e.length)",
+        ),
+        neg_case(
+            "slice-diff-eq-oob-index-refused",
+            rb"machine bad(c: @[u64], o: @[u64], p: u64) -> u64 requires p <= o.length, c.length == o.length - p {" + b"\n"
+            + rb"    o[p + c.length]" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"o[p + c.length]",
+        ),
+    ]
+
+    return (
+        [
+            ("varsum-eq-field-sum-trans-scalar-plus-const-subrange-eq-and-slice-diff",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -14493,6 +14747,9 @@ if __name__ == "__main__":
     ms_pr88_pos, ms_pr88_neg = modulo_stable_zero_sum_field_eq_widened_order_and_varsum_mid_cases()
     programs.extend(ms_pr88_pos)
     refusals.extend(ms_pr88_neg)
+    ve_pr89_pos, ve_pr89_neg = varsum_eq_field_sum_trans_scalar_plus_const_subrange_eq_and_slice_diff_cases()
+    programs.extend(ve_pr89_pos)
+    refusals.extend(ve_pr89_neg)
     run_cases(__doc__, programs, refusals)
 
 
