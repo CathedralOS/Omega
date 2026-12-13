@@ -2272,13 +2272,26 @@ public const MAX_STREAM_FIELDS: u64 = 16384;
 // first_sub is a zero-based u16. A single parameter can start at 65535.
 public const MAX_STREAM_PARAMS: u64 = 65536;
 
+public const MAX_STREAM_CONTRACTS: u64 = 32768;
+
+// Names for contract substitution refer to retained source, never to a
+// previous file window. Signatures without contracts omit the name.
+public data StreamParameter [copy] {
+    name_start: u32;
+    name_len: u32;
+    type_id: u16;
+    flags: u8;
+}
+
 public data StreamDeclSummary [copy] {
     name_hash: u64; // 64-bit FNV-1a of declaration name.
     const_val: u64; // Full 64-bit const_val (DECL_CONST), byte_size (DECL_DATA), or ret_sum_hi (DECL_MACHINE).
     ret_lo: u64; // Return lower bound or retained type span start for an array constant.
     ret_dom_hash: u64; // Return domain name hash or retained type span length for an array constant.
     file_path_hash: u32; // Low 32 bits of FNV-1a of canonical relative file path.
-    first_sub: u16; // 0-based start in fields[] (DECL_DATA) or param_tys[] (DECL_MACHINE).
+    first_sub: u16; // 0-based start in fields[] (DECL_DATA) or parameters[] (DECL_MACHINE).
+    first_contract: u16; // Zero-based start in the index's contracts[].
+    contract_count: u16;
     sub_count: u16; // Recorded field count (DECL_DATA) or param count (DECL_MACHINE).
     pkg_id: u16; // Owning package ID.
     ret_ty: u16; // Resolved scalar ret_ty (DECL_MACHINE) or align (DECL_DATA).

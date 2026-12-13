@@ -738,7 +738,7 @@ machine g5_uses_and_omega_rel(
     let math_path: @[u8] = "language/core/math/math.omg";
     let runtime_math: bool = write_pool_src(@mutable pool, math_path) && |loader|::is_emittable_bundled_rel(@pool.buf, 0, math_path.length);
     let direct_fits: bool = |pl_pool|::DIRECT_SOURCE_CAP == 262144 && pool.buf.length >= |pl_pool|::META_CAP + |pl_pool|::DIRECT_SOURCE_CAP + 1;
-    let stream_fits: bool = |pl_pool|::CONSTANT_BASE == |pl_pool|::META_CAP + 32768 && |pl_pool|::STREAM_BASE == |pl_pool|::CONSTANT_BASE + 131072
+    let stream_fits: bool = |pl_pool|::RETAINED_BASE == |pl_pool|::META_CAP + 32768 && |pl_pool|::STREAM_BASE == |pl_pool|::RETAINED_BASE + |pl_pool|::RETAINED_CAP
         && |pl_pool|::STREAM_WIN_CAP == 229376 && pool.buf.length == |pl_pool|::STREAM_BASE + |pl_pool|::STREAM_WIN_CAP;
     direct_fits && stream_fits && ok_uses && ok_lay && ok_opt && ok_dep && neg_bad && ok_sys_rel && ok_root_rel && ok_em_num && ok_em_bo && neg_em_unk
         && proof_declarations && runtime_math && filesystem_contracts
@@ -1188,6 +1188,60 @@ machine stream_compilation_resumes_line_comments(
     |fix|::require_true(after_last == base + 7 && !pool.stream_line_comment);
 }
 
+machine stream_contracts_survive_file_reset(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies |fix|::AppTsProgTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    mutable sidx: |pops|::StreamDeclIndex;
+    |loader|::project_pool_init(@mutable pool);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+    |arena|::reset_program(prog);
+    pool.meta_len = |pl_pool|::META_CAP;
+    let base: u64 = |pl_pool|::STREAM_BASE;
+    let declaration: @[u8] = "machine first(value: u64) -> u64 requires value > 0 ensures result < value { value - 1 }";
+    let size: u64 = 88;
+    let end: u64 = base + size;
+    |fix|::require_true(write_pool_at(@mutable pool, declaration, base));
+    let first_file: u64 = |pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, 0, 0, size, prog);
+    |fix|::require_true(first_file > 0);
+    |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, size, base, end, ts, prog, @sidx));
+    |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..end], first_file, ts, prog, false, @sidx, false));
+    |fix|::require_true(|pl_stm|::retain_stream_declarations(@mutable pool, prog, end, 1, 1));
+    let saved: u64 = pool.retained_end;
+    |fix|::require_true(|pl_stm|::retain_stream_declarations(@mutable pool, prog, end, 1, 1) && pool.retained_end == saved);
+    |arena|::stream_decl_record_batch(@pool.buf[0..end], prog, |arena|::PKG_ROOT, 1, true, @mutable sidx);
+    |fix|::require_true(sidx.count == 1 && sidx.contract_count == 2);
+    |pl_pool|::reset_file_imports(@mutable pool);
+    let caller: @[u8] = "machine caller(input: u64) -> u64 { first(input) }";
+    let next: u64 = 50;
+    |fix|::require_true(write_pool_at(@mutable pool, caller, base));
+    let next_file: u64 = |pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, 0, 0, next, prog);
+    |fix|::require_true(next_file > 0);
+    |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, next, base, base + next, ts, prog, @sidx));
+    |fix|::require_true(|index|::finish_indexed_stream_file_batch(@pool.buf[0..base + next], next_file, ts, prog, false, @sidx, true));
+    let src: @[u8] = @pool.buf[0..base + next];
+    |pl_deps|::materialize_stream_stubs_for_file_ex(@pool, src, prog, @sidx, ts, |arena|::PKG_ROOT, 1, true);
+    |fix|::require_true(prog.ok && prog.decl_count == 2 && prog.decls[2].first_param == 2 && prog.decls[2].first_contract == 1 && prog.decls[2].contract_count == 2);
+    |fix|::require_true(|pl_pool|::buf_span_eq_lit(src, prog.params[2].name_start, prog.params[2].name_len, "value"));
+    |fix|::require_true(prog.contracts[1].kind == |arena|::CONTRACT_REQUIRES && |pl_pool|::buf_span_eq_lit(
+        src,
+        prog.contracts[1].start,
+        prog.contracts[1].len,
+        "value > 0"
+    ));
+    |fix|::require_true(prog.contracts[2].kind == |arena|::CONTRACT_ENSURES && |pl_pool|::buf_span_eq_lit(
+        src,
+        prog.contracts[2].start,
+        prog.contracts[2].len,
+        "result < value"
+    ));
+}
+
 machine stream_constants_survive_file_reset(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
@@ -1210,10 +1264,10 @@ machine stream_constants_survive_file_reset(
     |fix|::require_true(|pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, 0, 0, size, prog) > 0);
     |fix|::require_true(|pl_stm|::scan_file_item(@mutable pool, size, base, end, ts, prog, @sidx));
     |fix|::require_true(prog.decl_count == 1);
-    |fix|::require_true(|pl_stm|::retain_stream_array_constants(@mutable pool, prog, end, 1, 1));
-    let saved: u64 = pool.constant_end;
-    |fix|::require_true(saved == |pl_pool|::CONSTANT_BASE + 13);
-    |fix|::require_true(|pl_stm|::retain_stream_array_constants(@mutable pool, prog, end, 1, 1) && pool.constant_end == saved);
+    |fix|::require_true(|pl_stm|::retain_stream_declarations(@mutable pool, prog, end, 1, 1));
+    let saved: u64 = pool.retained_end;
+    |fix|::require_true(saved == |pl_pool|::RETAINED_BASE + 13);
+    |fix|::require_true(|pl_stm|::retain_stream_declarations(@mutable pool, prog, end, 1, 1) && pool.retained_end == saved);
     |pl_pool|::reset_file_imports(@mutable pool);
     |fix|::require_true(write_pool_at(@mutable pool, "                                        ", base));
     |fix|::require_true(|pl_pool|::buf_span_eq_lit(@pool.buf[..], prog.decls[1].ret_type_start, prog.decls[1].ret_type_len, "[u8; 2]"));

@@ -3557,8 +3557,9 @@ public data StreamDeclIndex {
     buckets: [u16; |ptab|::STREAM_DECL_BUCKETS]; // Hash heads, zero for empty buckets.
     next_chain: [u16; |ptab|::MAX_STREAM_DECLS]; // Chained next 1-based entry index; 0 = end.
     fields: [|ptab|::StreamFieldSummary; 16384]; // Flattened DECL_DATA field summaries.
-    param_tys: [u16; |ptab|::MAX_STREAM_PARAMS];
-    param_flags: [u8; |ptab|::MAX_STREAM_PARAMS]; // Same row as the type, including PARAM_ERASED.
+    parameters: [|ptab|::StreamParameter; |ptab|::MAX_STREAM_PARAMS];
+    contracts: [|ptab|::ContractSpan; |ptab|::MAX_STREAM_CONTRACTS];
+    contract_count: u64;
     trait_sig_bytes: [u8; 65536]; // Canonicalized op type templates for generic traits.
     trait_sig_len: u64; // Always <= 65536.
     count: u64; // Number of occupied slots, excluding the sentinel.
@@ -3744,6 +3745,7 @@ public machine reset_stream_decl_index(
     sidx.count = 0;
     sidx.field_count = 0;
     sidx.param_ty_count = 0;
+    sidx.contract_count = 0;
     sidx.trait_sig_len = 0;
     sidx.overflow_count = 0;
     sidx.cur_file_hash = 0;

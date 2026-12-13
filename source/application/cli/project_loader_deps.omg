@@ -3009,6 +3009,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 _ -> 0
             };
             let first_parameter: u64 = |arena|::restore_stream_parameters(prog, sidx, e.first_sub as u64, parameter_count, ns);
+            let first_contract: u64 = |arena|::restore_stream_contracts(prog, sidx, e, ns);
             let deferred_sub: u64 = match !with_fields && e.kind == |arena|::DECL_DATA && (e.flags & |arena|::FLAG_IS_SUM) == 0 && e.sub_count > 0 {
                 true -> ((e.first_sub as u64) << 16) | (e.sub_count as u64),
                 _ -> 0
@@ -3054,8 +3055,8 @@ public machine materialize_stream_stubs_for_file_ex(
                 },
                 first_req: 0,
                 req_count: 0,
-                first_contract: 0,
-                contract_count: 0,
+                first_contract: first_contract,
+                contract_count: e.contract_count as u64,
                 first_lifetime: 0,
                 lifetime_count: 0,
                 first_gparam: fgp,
@@ -3068,7 +3069,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 align: aln,
                 const_val: cval
             };
-            let pushed: bool = (!is_mach || first_parameter > 0) && |arena|::push_decl(prog, d, ns);
+            let pushed: bool = (e.contract_count == 0 || first_contract > 0) && (!is_mach || first_parameter > 0) && |arena|::push_decl(prog, d, ns);
             let new_did: u64 = prog.decl_count;
             match pushed && nl > 0 && new_did > 0 && new_did < |arena|::MAX_DECLS {
                 true -> {
