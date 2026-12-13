@@ -273,8 +273,7 @@ machine shift_identities_right(
     terminates by cursor - pos
 {
     match cursor > pos {
-        false -> {
-        },
+        false -> {},
         true -> {
             entries[cursor] = entries[cursor - 1u64];
             shift_identities_right(entries, pos, cursor - 1u64)
@@ -375,4 +374,242 @@ public machine record_root_bijection(
             BijectionUpdate { compatible: true, new_len: len + 1u64 }
         }
     }
+}
+
+/*
+    1:1 mirror of `masked_for_base` / `equivalent_selected_for_base_reuse`
+    kept-package batch finalization and two-pointer dependency filtering in
+    `symbol-table/source_inputs.rs`.
+*/
+public data PackageDependencyRow [copy] {
+    package_identity: u64;
+    edge_tag: u64;
+}
+
+machine collect_kept_packages_loop(
+    files: @[SourceFileMeta],
+    selected_flags: @[bool],
+    file_index: u64,
+    packages_out: @mutable [u64],
+    collected_count: u64
+) -> u64
+    requires files.length == selected_flags.length
+    requires file_index <= files.length
+    requires collected_count <= packages_out.length
+    ensures result <= packages_out.length
+    terminates by files.length - file_index
+{
+    match file_index < files.length {
+        false -> collected_count,
+        true -> {
+            let file: SourceFileMeta = files[file_index];
+            let keep: bool = selected_flags[file_index] && file.has_package_identity;
+            match keep {
+                false -> collect_kept_packages_loop(files, selected_flags, file_index + 1u64, packages_out, collected_count),
+                true -> {
+                    let adjacent_duplicate: bool = match collected_count > 0u64 {
+                        true -> packages_out[collected_count - 1u64] == file.package_identity,
+                        false -> false
+                    };
+                    match adjacent_duplicate || collected_count >= packages_out.length {
+                        true -> collect_kept_packages_loop(files, selected_flags, file_index + 1u64, packages_out, collected_count),
+                        false -> {
+                            packages_out[collected_count] = file.package_identity;
+                            collect_kept_packages_loop(files, selected_flags, file_index + 1u64, packages_out, collected_count + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_strictly_ascending_u64_loop(
+    values: @[u64],
+    count: u64,
+    entry_index: u64
+) -> bool
+    requires count <= values.length
+    requires entry_index <= count
+    terminates by count - entry_index
+{
+    match count > 1u64 && entry_index < count - 1u64 {
+        false -> true,
+        true ->
+            match values[entry_index] < values[entry_index + 1u64] {
+                false -> false,
+                true -> is_strictly_ascending_u64_loop(values, count, entry_index + 1u64)
+            }
+    }
+}
+
+machine insert_u64_into_sorted_prefix(
+    values: @mutable [u64],
+    key: u64,
+    cursor: u64
+)
+    requires cursor < values.length
+    terminates by cursor
+{
+    match cursor == 0u64 {
+        true -> {
+            values[0u64] = key;
+        },
+        false -> {
+            let prev: u64 = values[cursor - 1u64];
+            match prev > key {
+                false -> {
+                    values[cursor] = key;
+                },
+                true -> {
+                    values[cursor] = prev;
+                    insert_u64_into_sorted_prefix(values, key, cursor - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_prefix_loop(
+    values: @mutable [u64],
+    count: u64,
+    next_index: u64
+)
+    requires count <= values.length
+    requires next_index <= count
+    terminates by count - next_index
+{
+    match next_index < count {
+        false -> {},
+        true -> {
+            let key: u64 = values[next_index];
+            insert_u64_into_sorted_prefix(values, key, next_index);
+            sort_u64_prefix_loop(values, count, next_index + 1u64)
+        }
+    }
+}
+
+machine dedup_sorted_u64_loop(
+    values: @mutable [u64],
+    count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires count <= values.length
+    requires read_index <= count
+    requires write_index <= read_index
+    ensures result <= count
+    ensures result <= values.length
+    terminates by count - read_index
+{
+    match read_index < count {
+        false -> write_index,
+        true -> {
+            let current: u64 = values[read_index];
+            let duplicate: bool = match write_index > 0u64 {
+                true -> values[write_index - 1u64] == current,
+                false -> false
+            };
+            match duplicate {
+                true -> dedup_sorted_u64_loop(values, count, read_index + 1u64, write_index),
+                false -> {
+                    values[write_index] = current;
+                    dedup_sorted_u64_loop(values, count, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine finalize_kept_packages(
+    files: @[SourceFileMeta],
+    selected_flags: @[bool],
+    packages_out: @mutable [u64]
+) -> u64
+    requires files.length == selected_flags.length
+    ensures result <= packages_out.length
+{
+    let raw_count: u64 = collect_kept_packages_loop(files, selected_flags, 0u64, packages_out, 0u64);
+    match is_strictly_ascending_u64_loop(packages_out, raw_count, 0u64) {
+        true -> raw_count,
+        false -> {
+            match raw_count > 1u64 {
+                true -> {
+                    sort_u64_prefix_loop(packages_out, raw_count, 1u64);
+                },
+                false -> {}
+            };
+            dedup_sorted_u64_loop(packages_out, raw_count, 0u64, 0u64)
+        }
+    }
+}
+
+machine advance_sorted_cursor_loop(
+    sorted_packages: @[u64],
+    package_count: u64,
+    cursor: u64,
+    target: u64
+) -> u64
+    requires package_count <= sorted_packages.length
+    requires cursor <= package_count
+    ensures result <= package_count
+    terminates by package_count - cursor
+{
+    match cursor < package_count && sorted_packages[cursor] < target {
+        true -> advance_sorted_cursor_loop(sorted_packages, package_count, cursor + 1u64, target),
+        false -> cursor
+    }
+}
+
+machine filter_dependencies_two_pointer_loop(
+    dependencies: @[PackageDependencyRow],
+    sorted_packages: @[u64],
+    package_count: u64,
+    dep_index: u64,
+    kept_cursor: u64,
+    out_rows: @mutable [PackageDependencyRow],
+    out_count: u64
+) -> u64
+    requires package_count <= sorted_packages.length
+    requires dep_index <= dependencies.length
+    requires kept_cursor <= package_count
+    requires out_count <= out_rows.length
+    ensures result <= out_rows.length
+    terminates by dependencies.length - dep_index
+{
+    match dep_index < dependencies.length {
+        false -> out_count,
+        true -> {
+            let row: PackageDependencyRow = dependencies[dep_index];
+            let next_cursor: u64 = advance_sorted_cursor_loop(sorted_packages, package_count, kept_cursor, row.package_identity);
+            let matched: bool = next_cursor < package_count && sorted_packages[next_cursor] == row.package_identity;
+            match matched && out_count < out_rows.length {
+                true -> {
+                    out_rows[out_count] = row;
+                    filter_dependencies_two_pointer_loop(
+                        dependencies,
+                        sorted_packages,
+                        package_count,
+                        dep_index + 1u64,
+                        next_cursor,
+                        out_rows,
+                        out_count + 1u64
+                    )
+                },
+                false -> filter_dependencies_two_pointer_loop(dependencies, sorted_packages, package_count, dep_index + 1u64, next_cursor, out_rows, out_count)
+            }
+        }
+    }
+}
+
+public machine filter_product_dependencies_two_pointer(
+    dependencies: @[PackageDependencyRow],
+    sorted_packages: @[u64],
+    package_count: u64,
+    out_rows: @mutable [PackageDependencyRow]
+) -> u64
+    requires package_count <= sorted_packages.length
+    ensures result <= out_rows.length
+{
+    filter_dependencies_two_pointer_loop(dependencies, sorted_packages, package_count, 0u64, 0u64, out_rows, 0u64)
 }

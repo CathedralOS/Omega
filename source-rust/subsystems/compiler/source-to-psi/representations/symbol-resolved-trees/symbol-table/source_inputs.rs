@@ -134,13 +134,32 @@ impl<K: Record + Ord, V: Record> Record for SortedKeyMap<K, V> {
     }
 }
 
+fn compact_sorted_entries_keep_last<K: Eq, V>(entries: &mut Vec<(K, V)>) {
+    if entries.len() <= 1 {
+        return;
+    }
+    let mut write_index = 0usize;
+    for read_index in 1..entries.len() {
+        if entries[write_index].0 == entries[read_index].0 {
+            entries.swap(write_index, read_index);
+        } else {
+            write_index += 1;
+            if write_index != read_index {
+                entries.swap(write_index, read_index);
+            }
+        }
+    }
+    entries.truncate(write_index + 1);
+}
+
 impl<K: Ord, V> FromIterator<(K, V)> for SortedKeyMap<K, V> {
     fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
-        let mut map = Self::new();
-        for (key, value) in iter {
-            map.insert(key, value);
+        let mut entries: Vec<(K, V)> = iter.into_iter().collect();
+        if entries.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+            entries.sort_by(|(left_key, _), (right_key, _)| left_key.cmp(right_key));
+            compact_sorted_entries_keep_last(&mut entries);
         }
-        map
+        Self { entries }
     }
 }
 
@@ -1509,9 +1528,9 @@ impl SourceMap {
             kept_flags.push(selected);
             if selected {
                 if let Some(pkg) = file.package_identity
-                    && let Err(slot) = kept_packages.binary_search(&pkg)
+                    && kept_packages.last() != Some(&pkg)
                 {
-                    kept_packages.insert(slot, pkg);
+                    kept_packages.push(pkg);
                 }
                 files.push(file.clone());
                 bundled_files.push(self.bundled_files[index]);
@@ -1537,6 +1556,7 @@ impl SourceMap {
                 logical_filenames.push(logical);
             }
         }
+        finalize_sorted_package_identities(&mut kept_packages);
         let selection = SourceSelection::Explicit(kept_flags);
         let selected_toolchain_identities =
             build_selected_toolchain_identities(&files, &toolchain_digests, &selection);
@@ -1546,11 +1566,12 @@ impl SourceMap {
             .copied()
             .filter(|(orig, sel)| selection.includes(*orig) && selection.includes(*sel))
             .collect();
+        let mut kept_cursor = 0usize;
         let product_dependencies = ProductDependencies {
             entries: self
                 .product_dependencies
                 .iter()
-                .filter(|(pkg, _)| kept_packages.binary_search(pkg).is_ok())
+                .filter(|(pkg, _)| sorted_contains_monotonic(&kept_packages, &mut kept_cursor, pkg))
                 .map(|(pkg, edges)| (*pkg, edges.clone()))
                 .collect(),
         };
@@ -1589,21 +1610,34 @@ impl SourceMap {
             if left != right {
                 return false;
             }
-            if let Some(pkg) = left.package_identity {
-                if kept_packages.last().is_none_or(|&last_pkg| last_pkg < pkg) {
-                    kept_packages.push(pkg);
-                } else if kept_packages.last().is_some_and(|&last_pkg| last_pkg > pkg)
-                    && let Err(slot) = kept_packages.binary_search(&pkg)
-                {
-                    kept_packages.insert(slot, pkg);
-                }
+            if let Some(pkg) = left.package_identity
+                && kept_packages.last() != Some(&pkg)
+            {
+                kept_packages.push(pkg);
             }
         }
-        self.product_dependencies.iter().eq(other
-            .product_dependencies
+        finalize_sorted_package_identities(&mut kept_packages);
+        let mut kept_cursor = 0usize;
+        self.product_dependencies
             .iter()
-            .filter(|(pkg, _)| kept_packages.binary_search(pkg).is_ok()))
+            .eq(other.product_dependencies.iter().filter(|(pkg, _)| {
+                sorted_contains_monotonic(&kept_packages, &mut kept_cursor, pkg)
+            }))
     }
+}
+
+fn finalize_sorted_package_identities(packages: &mut Vec<PackageKeyIdentity>) {
+    if packages.windows(2).any(|pair| pair[0] >= pair[1]) {
+        packages.sort_unstable();
+        packages.dedup();
+    }
+}
+
+fn sorted_contains_monotonic<T: Ord>(sorted: &[T], cursor: &mut usize, target: &T) -> bool {
+    while *cursor < sorted.len() && sorted[*cursor] < *target {
+        *cursor += 1;
+    }
+    *cursor < sorted.len() && sorted[*cursor] == *target
 }
 
 fn same_package_files(left: &SourceFile, right: &SourceFile) -> bool {
@@ -2448,5 +2482,84 @@ mod identity_tests {
             .source_id;
         assert!(malformed.toolchain_source_identity_digest(bad).is_err());
         assert!(malformed.toolchain_source_identities().is_err());
+    }
+
+    #[test]
+    fn sorted_key_map_from_iter_deduplicates_keeping_last_value() {
+        let map: SortedKeyMap<u32, &str> = [
+            (3, "three-a"),
+            (1, "one-a"),
+            (3, "three-b"),
+            (2, "two"),
+            (1, "one-b"),
+        ]
+        .into_iter()
+        .collect();
+        let collected: Vec<(u32, &str)> = map.iter().map(|(&k, &v)| (k, v)).collect();
+        assert_eq!(collected, vec![(1, "one-b"), (2, "two"), (3, "three-b")]);
+    }
+
+    #[test]
+    fn masked_for_base_and_reuse_handle_interleaved_package_identities() {
+        let pkg_a = PackageKeyIdentity::from_digest([1u8; 32]).unwrap();
+        let pkg_b = PackageKeyIdentity::from_digest([2u8; 32]).unwrap();
+        let pkg_c = PackageKeyIdentity::from_digest([3u8; 32]).unwrap();
+        let mut sources = SourceMap::default();
+        sources.add_with_metadata(
+            PathBuf::from("/workspace/c1.omg"),
+            "machine c1() {}".to_owned(),
+            PathBuf::from("/workspace"),
+            Some(pkg_c),
+            SourceOrigin::User,
+        );
+        sources.add_with_metadata(
+            PathBuf::from("/workspace/a1.omg"),
+            "machine a1() {}".to_owned(),
+            PathBuf::from("/workspace"),
+            Some(pkg_a),
+            SourceOrigin::User,
+        );
+        sources.add_with_metadata(
+            PathBuf::from("/workspace/b1.omg"),
+            "machine b1() {}".to_owned(),
+            PathBuf::from("/workspace"),
+            Some(pkg_b),
+            SourceOrigin::User,
+        );
+        sources.add_with_metadata(
+            PathBuf::from("/workspace/a2.omg"),
+            "machine a2() {}".to_owned(),
+            PathBuf::from("/workspace"),
+            Some(pkg_a),
+            SourceOrigin::User,
+        );
+        sources.retain_product_dependency_scope([
+            (pkg_c, "a", pkg_a),
+            (pkg_b, "a", pkg_a),
+            (pkg_a, "self", pkg_a),
+        ]);
+
+        let mut selected_sources = sources;
+        selected_sources.retain_selected_sources(|file| file.package_identity != Some(pkg_b));
+        let masked = selected_sources.masked_for_base(|_| true);
+        assert!(masked.equivalent_selected_for_base_reuse(&selected_sources));
+
+        // Perturbing an unselected package dependency leaves base reuse equivalent.
+        let mut modified = selected_sources.clone();
+        modified.retain_product_dependency_scope([
+            (pkg_c, "a", pkg_a),
+            (pkg_b, "extra", pkg_c),
+            (pkg_a, "self", pkg_a),
+        ]);
+        assert!(masked.equivalent_selected_for_base_reuse(&modified));
+
+        // Perturbing a selected package dependency breaks base reuse equivalence.
+        let mut broken = selected_sources.clone();
+        broken.retain_product_dependency_scope([
+            (pkg_c, "extra", pkg_b),
+            (pkg_b, "a", pkg_a),
+            (pkg_a, "self", pkg_a),
+        ]);
+        assert!(!masked.equivalent_selected_for_base_reuse(&broken));
     }
 }
