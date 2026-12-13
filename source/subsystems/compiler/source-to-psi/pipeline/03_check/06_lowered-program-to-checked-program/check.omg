@@ -2029,6 +2029,18 @@ public machine check_interrupt_work_sync(
     }
 }
 
+// A fresh declaration table can reuse every ID and the same first body
+// span. Discard the previous table's facts, then seed imported summaries
+// from the new table. Appending specializations within a batch still uses
+// the incremental path in sync_ret_sum_cache.
+public machine reset_return_summaries(
+    prog: @|pops|::ProgramArena,
+    cs: @mutable |cst|::CheckState
+) {
+    cs.ret_sum_dcount = |arena|::MAX_DECLS;
+    sync_ret_sum_cache(prog, cs);
+}
+
 public machine sync_ret_sum_cache(
     prog: @|pops|::ProgramArena,
     cs: @mutable |cst|::CheckState

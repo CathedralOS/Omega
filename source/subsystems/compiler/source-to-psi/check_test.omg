@@ -6117,6 +6117,44 @@ machine check_joined_lower_bounds(
     require_true(!compile_and_check_mono(weak, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
 }
 
+machine check_return_summary_batch(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // Both tables start with a constant. Slot 3 changes from narrow
+    // to unknown, with no change to the first declaration's body span.
+    let prior: @[u8] = "const FIRST:u64=3; machine empty() {} machine narrow(x:u64) -> u64 { 1 }";
+    require_true(|index|::scan_file(prior, ts, prog));
+    |chk|::reset_return_summaries(prog, cs);
+    require_true(lower_plain(prior, prog, mono, 3, ts, ir) && |chk|::check_machine(prog, ir, cs));
+    require_true(cs.ret_sum_valid[3] != 0 && cs.ret_sum_hi[3] == 1);
+
+    let later: @[u8] = "const SECOND:u64=2; machine compute(x:u64) -> u64 { unknown(x) + 1 } machine unknown(x:u64) -> u64 { x } machine main() {}";
+    require_true(|index|::scan_file(later, ts, prog));
+    |chk|::reset_return_summaries(prog, cs);
+    require_true(cs.ret_sum_valid[3] == 0);
+    require_true(lower_plain(later, prog, mono, 2, ts, ir));
+    require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+
+    // An imported summary is still usable in the fresh batch.
+    prog.decls[3].flags = 0;
+    prog.decls[3].body_len = 0;
+    prog.decls[3].byte_size = |psi|::TY_U64 as u64;
+    prog.decls[3].copy_kind = 1;
+    prog.decls[3].first_member = 1;
+    prog.decls[3].member_count = 1;
+    prog.decls[3].const_val = 7;
+    |chk|::reset_return_summaries(prog, cs);
+    require_true(cs.ret_sum_valid[3] == 1 && cs.ret_sum_lo[3] == 1 && cs.ret_sum_hi[3] == 7);
+}
+
 machine check_general_contracts(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
