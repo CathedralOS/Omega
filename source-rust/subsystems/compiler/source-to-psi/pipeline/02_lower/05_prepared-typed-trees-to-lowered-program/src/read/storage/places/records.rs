@@ -1167,22 +1167,7 @@ impl Program<'_> {
             self.value_records.insert(position, record);
         }
         if let Some(selection) = data.cleanup_selection {
-            let executable = if self.is_generic_check_form()
-                && self
-                    .typed
-                    .expression_table
-                    .static_machine_application_is_valid(selection.application)
-            {
-                let registered = self
-                    .typed
-                    .expression_table
-                    .static_machine_application(selection.application)
-                    .registration_operation;
-                self.entered_machine(registered)
-                    .ok_or_else(|| fault("selected cleanup application has no machine body"))?
-            } else {
-                self.ordinary_application_target(id, selection.application)?
-            };
+            let executable = self.cleanup_application_target(id, selection.application)?;
             self.pending_cleanup.push((record, executable));
         }
         Ok(ValueType::record(record))
