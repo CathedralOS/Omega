@@ -1,0 +1,21 @@
+inline	exit	42
+scopes	exit	42
+stmt	exit	42
+inline-entry	exit	42
+unused	exit	42
+wrong-result	refuse	1	0	machine execute(q: @mutable Queue, batch: @Batch) -> u64
+wrong-arg	refuse	1	0	batch: @Batch
+wrong-member	refuse	1	0	execute(q:
+bare	refuse	1	0	execute(@mutable q
+sibling	refuse	1	0	execute(@mutable q
+unused-wrong	refuse	1	0	true;
+extra	refuse	1	0	crashes? Trap
+wrong-slot	refuse	1	0	other(q:
+unit-bare	refuse	1	0	add(@mutable q
+incompatible	refuse	1	0	q: @mutable Queue
+refused	refuse	2	0	@q);
+dup	refuse	2	0	First satisfies
+no-entry	refuse	1
+worker	exit	42
+imported-bare	refuse	1	0	|worker|::execute
+imported-body	refuse	1	1	true;

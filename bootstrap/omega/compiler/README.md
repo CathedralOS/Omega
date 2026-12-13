@@ -1504,6 +1504,16 @@ its body checks. Static callback templates retain their narrower Unit contract
 over mutable arguments.
 [Ordinary signature cases](../../../tests/fixtures/bootstrap/compiler_cases/ordinary_signatures/cases.tsv)
 
+A named implementation can supply one concrete member inline when the
+ordinary trait is in the same file. The constructor checks the full body,
+including nested helpers, even when there are no calls. Both
+`Owner::member(...)` and `|file|::Owner::member(...)` resolve the owner
+before choosing its member. A member cannot serve as a free entry or hide a
+free machine with the same name. The implementation and the trait must be
+in the subject package. Selected realizations, generic blocks and ordinary
+blocks with multiple members remain outside this subset.
+[Named implementation cases](../../../tests/fixtures/bootstrap/compiler_cases/inline_conformances/cases.tsv)
+
 A boundary requirement can interleave `native callback name from Selected` with
 ordinary parameters. The parser records the native position and binder while
 counting only the ordinary parameters as source arguments. The checker looks

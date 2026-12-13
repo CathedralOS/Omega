@@ -1,0 +1,8 @@
+use executor.omg as worker;
+machine main() -> u8 terminates? {
+    mutable q: |worker|::Queue;
+    mutable b: |worker|::Batch;
+    b.count = 42;
+    let ran: u64 = |worker|::Sequential::execute(@mutable q, @b);
+    transition (ran == 42) && (q.count == 42) { true -> 42, _ -> 7 }
+}

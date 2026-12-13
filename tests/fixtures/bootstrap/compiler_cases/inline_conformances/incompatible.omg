@@ -1,0 +1,10 @@
+data Queue { count: u8; }
+trait Fill { machine add(q: @Queue); }
+Worker satisfies Fill {
+    machine add(q: @mutable Queue) { q.count = 42; }
+}
+machine main() -> u8 {
+    mutable q: Queue;
+    Worker::add(@mutable q);
+    q.count
+}

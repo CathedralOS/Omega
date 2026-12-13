@@ -1,0 +1,5 @@
+trait Value { machine get() -> u8; }
+First satisfies Value { machine get() -> u8 { 10 } }
+Second satisfies Value { machine get() -> u8 { 30 } }
+machine get() -> u8 { 2 }
+machine main() -> u8 { transition (First::get() == 10) && (Second::get() == 30) && (get() == 2) { true -> 42, _ -> 7 } }

@@ -288,6 +288,41 @@ machine OmegaScalarCompiler::call_has_static_target(@mutable self, call: OmegaCa
     }
 }
 
+// A file selection belongs to the receiver span. Resolve its visibility
+// before comparing the single member of a concrete ordinary block.
+machine OmegaScalarCompiler::resolve_named_call(@mutable self, source: @[u8],
+    first: i32, count: i32, target: OmegaRelativeSpan) -> i32 {
+    transition count {
+        0 -> return self.resolve_machine(source, target.start, target.end)
+        1 -> receiver(self.parser.members[first])
+        _ -> return -1
+    }
+    machine receiver(name: OmegaRelativeSpan) {
+        transition (self.parser.implementation_count > 0) && (self.build.checking_scope == 0) {
+            true -> block(self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Implementation))
+            _ -> return -1
+        }
+    }
+    machine block(index: i32) {
+        transition index >= 0 {
+            true -> slot(self.construction.member_slots[index] - 1)
+            _ -> return -1
+        }
+    }
+    machine slot(index: i32) {
+        transition index >= 0 {
+            true -> member(index, self.declaration_name(OmegaDeclarationKind::Machine, index))
+            _ -> return -1
+        }
+    }
+    machine member(index: i32, name: OmegaRelativeSpan) {
+        transition self.parser.sources.equal_name(source, name, target) {
+            1 -> return index
+            _ -> return -1
+        }
+    }
+}
+
 machine OmegaScalarCompiler::resolve_call_machine(
     @mutable self, source: @[u8], call: OmegaCallExpressionSyntax
 ) -> i32 {
@@ -306,8 +341,7 @@ machine OmegaScalarCompiler::resolve_call_machine(
     }
     machine named(row: OmegaExpressionSyntax) {
         transition call.name_member_count == row.payload1 + 1 {
-            true -> return self.resolve_machine(source,
-                self.parser.members[row.payload0].start, call.target.end)
+            true -> return self.resolve_named_call(source, row.payload0, row.payload1, call.target)
             _ -> return -1
         }
     }
