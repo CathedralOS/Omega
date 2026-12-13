@@ -18,6 +18,7 @@ use known_bits_and_entry_ranges.omg as kb;
 use bindings_and_arguments_audit.omg as ba;
 use visits_and_arm_inputs_audit.omg as va;
 use sealed_invocations_audit.omg as sa;
+use byte_matrix_and_report.omg as bmr;
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
@@ -33,6 +34,7 @@ public data TestBufs {
     bind_ws: |ba|::BindingsWorkspace;
     visit_ws: |va|::VisitsWorkspace;
     sealed_ws: |sa|::SealedAuditWorkspace;
+    matrix_ws: |bmr|::ByteMatrixAndReportWorkspace;
     insts: [|rp|::BridgeInst; 16];
     live_after: [u64; 16];
     known_consts: [u64; 16];
@@ -4988,4 +4990,198 @@ machine test_sealed_invocations_audit(
         1u64,
         @bad_selected_order[..]
     ) == |sa|::SEALED_STATUS_UNORDERED_SELECTED_MACHINES);
+}
+
+machine verify_matrix_cases_loop(
+    case_cursor: u64,
+    case_limit: u64,
+    workspace: @mutable |bmr|::ByteMatrixAndReportWorkspace
+) -> bool
+    requires case_cursor <= case_limit
+    terminates by case_limit - case_cursor
+{
+    match case_cursor >= case_limit {
+        true -> true,
+        false -> {
+            let case_spec: |bmr|::MatrixCase = |bmr|::decode_matrix_case(case_cursor);
+            mutable local_insts: [|bmr|::MatrixInstruction; 16];
+            let summary: |bmr|::MatrixEmitSummary = |bmr|::emit_matrix_region(case_spec, @mutable local_insts[..]);
+            let status: u8 = |bmr|::verify_matrix_region(case_cursor, case_spec, @local_insts[..], summary.instruction_count, summary, workspace);
+            match status != |bmr|::MATRIX_STATUS_OK {
+                true -> false,
+                false -> verify_matrix_cases_loop(case_cursor + 1u64, case_limit, workspace)
+            }
+        }
+    }
+}
+
+machine cost_ok(
+    bytes: u64
+) -> |bmr|::ByteCostOutcome {
+    |bmr|::ByteCostOutcome {
+        is_ok: true,
+        bytes: bytes,
+        reason_code: |bmr|::REPORT_REASON_NONE
+    }
+}
+
+machine cost_err(
+    reason_code: u8
+) -> |bmr|::ByteCostOutcome {
+    |bmr|::ByteCostOutcome { is_ok: false, bytes: 0u64, reason_code: reason_code }
+}
+
+// Test 22: Pure-region matrix workload verifier and byte-cost extraction report
+// (`byte_matrix_and_report.omg`), mirroring all unit tests in `byte_matrix.rs` and `byte_report.rs`.
+machine test_byte_matrix_and_report(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. Verify all 32 coprime-stride cases (covers every scale_by_five x branch x demand).
+    require_true(verify_matrix_cases_loop(0u64, 32u64, @mutable bufs.matrix_ws));
+
+    // 2. `misdirecting_only_the_duplicate_result_fails_validation` (`byte_matrix.rs:275`):
+    let case1: |bmr|::MatrixCase = |bmr|::decode_matrix_case(1u64);
+    require_true(case1.demand == 3u8);
+    mutable case1_insts: [|bmr|::MatrixInstruction; 16];
+    let case1_summary: |bmr|::MatrixEmitSummary = |bmr|::emit_matrix_region(case1, @mutable case1_insts[..]);
+    match case1_summary.instruction_count >= 1u64 && case1_summary.instruction_count <= 16u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let last_slot: u64 = case1_summary.instruction_count - 1u64;
+            require_true(case1_insts[last_slot].kind == |bmr|::MATRIX_INST_COPY_I64);
+            // Valid emitted region passes.
+            require_true(|bmr|::verify_matrix_region(1u64, case1, @case1_insts[..], case1_summary.instruction_count, case1_summary, @mutable bufs.matrix_ws) == |bmr|::MATRIX_STATUS_OK);
+            // Misdirecting the duplicate copy source to input reg 0 fails with RESULT_MISMATCH.
+            case1_insts[last_slot].src0 = 0u32;
+            require_true(|bmr|::verify_matrix_region(1u64, case1, @case1_insts[..], case1_summary.instruction_count, case1_summary, @mutable bufs.matrix_ws) == |bmr|::MATRIX_STATUS_RESULT_MISMATCH);
+            // Undefined source read fails with UNDEFINED_READ.
+            case1_insts[last_slot].src0 = 60u32;
+            require_true(|bmr|::verify_matrix_region(1u64, case1, @case1_insts[..], case1_summary.instruction_count, case1_summary, @mutable bufs.matrix_ws) == |bmr|::MATRIX_STATUS_UNDEFINED_READ);
+            // Multiple definitions of same reg fails with MULTIPLE_DEF.
+            case1_insts[last_slot].src0 = 0u32;
+            case1_insts[last_slot].destination_reg = case1_insts[0u64].destination_reg;
+            require_true(|bmr|::verify_matrix_region(1u64, case1, @case1_insts[..], case1_summary.instruction_count, case1_summary, @mutable bufs.matrix_ws) == |bmr|::MATRIX_STATUS_MULTIPLE_DEF);
+        }
+    };
+
+    // 3. `repeated_graph_scores_the_worst_visit_once` (`byte_report.rs:141`):
+    |bmr|::reset_byte_report(@mutable bufs.matrix_ws);
+    let graph1_visits: [|bmr|::ByteVisitPair; 3] = [
+        |bmr|::ByteVisitPair { minimum: cost_ok(5u64), proposed: cost_ok(5u64) },
+        |bmr|::ByteVisitPair { minimum: cost_ok(5u64), proposed: cost_ok(8u64) },
+        |bmr|::ByteVisitPair { minimum: cost_ok(5u64), proposed: cost_ok(6u64) }
+    ];
+    let graph2_visits: [|bmr|::ByteVisitPair; 1] = [|bmr|::ByteVisitPair { minimum: cost_ok(2u64), proposed: cost_ok(2u64) }];
+    require_true(|bmr|::record_report_observations(@graph1_visits[..], @mutable bufs.matrix_ws) == |bmr|::REPORT_STATUS_OK);
+    require_true(|bmr|::record_report_observations(@graph2_visits[..], @mutable bufs.matrix_ws) == |bmr|::REPORT_STATUS_OK);
+    require_true(bufs.matrix_ws.unique_totals.solved == 2u64 && bufs.matrix_ws.unique_totals.optimal == 1u64);
+    require_true(bufs.matrix_ws.unique_totals.minimum.low == 7u64 && bufs.matrix_ws.unique_totals.excess.low == 3u64);
+    require_true(bufs.matrix_ws.visit_totals.solved == 4u64 && bufs.matrix_ws.visit_totals.optimal == 2u64);
+    require_true(bufs.matrix_ws.visit_totals.minimum.low == 17u64 && bufs.matrix_ws.visit_totals.excess.low == 4u64);
+
+    // 4. `skips_preserve_scorable_visits_and_count_distinct_graphs` (`byte_report.rs:152`):
+    |bmr|::reset_byte_report(@mutable bufs.matrix_ws);
+    let unk: |bmr|::ByteCostOutcome = cost_err(|bmr|::REPORT_REASON_UNKNOWN_BYTES);
+    let skip_g1: [|bmr|::ByteVisitPair; 3] = [
+        |bmr|::ByteVisitPair { minimum: cost_ok(1u64), proposed: cost_ok(1u64) },
+        |bmr|::ByteVisitPair { minimum: cost_ok(1u64), proposed: unk },
+        |bmr|::ByteVisitPair { minimum: cost_ok(1u64), proposed: unk }
+    ];
+    let skip_g2: [|bmr|::ByteVisitPair; 2] = [
+        |bmr|::ByteVisitPair { minimum: unk, proposed: unk },
+        |bmr|::ByteVisitPair {
+            minimum: unk,
+            proposed: cost_err(|bmr|::REPORT_REASON_INELIGIBLE_PLAN)
+        }
+    ];
+    let skip_g3: [|bmr|::ByteVisitPair; 1] = [|bmr|::ByteVisitPair { minimum: cost_err(|bmr|::REPORT_REASON_BUDGET), proposed: cost_ok(1u64) }];
+    let skip_g4: [|bmr|::ByteVisitPair; 1] = [|bmr|::ByteVisitPair { minimum: cost_err(|bmr|::REPORT_REASON_GRAPH_LIMIT), proposed: cost_ok(1u64) }];
+    require_true(|bmr|::record_report_observations(@skip_g1[..], @mutable bufs.matrix_ws) == |bmr|::REPORT_STATUS_OK);
+    require_true(|bmr|::record_report_observations(@skip_g2[..], @mutable bufs.matrix_ws) == |bmr|::REPORT_STATUS_OK);
+    require_true(|bmr|::record_report_observations(@skip_g3[..], @mutable bufs.matrix_ws) == |bmr|::REPORT_STATUS_OK);
+    require_true(|bmr|::record_report_observations(@skip_g4[..], @mutable bufs.matrix_ws) == |bmr|::REPORT_STATUS_OK);
+    require_true(|bmr|::finish_byte_report(1u64, false, @bufs.matrix_ws) == |bmr|::REPORT_STATUS_OK);
+    require_true(bufs.matrix_ws.unique_totals.captured == 4u64 && bufs.matrix_ws.unique_totals.solved == 0u64);
+    require_true(bufs.matrix_ws.visit_totals.captured == 7u64 && bufs.matrix_ws.visit_totals.solved == 1u64);
+    require_true(bufs.matrix_ws.reasons[0u64].graphs == 2u64 && bufs.matrix_ws.reasons[0u64].visits == 4u64);
+
+    // 5. `invalid_comparisons_fail_even_in_measurement_mode` (`byte_report.rs:167`):
+    |bmr|::reset_byte_report(@mutable bufs.matrix_ws);
+    let below_min: [|bmr|::ByteVisitPair; 1] = [|bmr|::ByteVisitPair { minimum: cost_ok(3u64), proposed: cost_ok(2u64) }];
+    require_true(|bmr|::record_report_observations(@below_min[..], @mutable bufs.matrix_ws) == |bmr|::REPORT_STATUS_OK);
+    require_true(|bmr|::finish_byte_report(0u64, false, @bufs.matrix_ws) == |bmr|::REPORT_STATUS_INVALID_COMPARISON);
+
+    |bmr|::reset_byte_report(@mutable bufs.matrix_ws);
+    let budget_vs_invalid: [|bmr|::ByteVisitPair; 1] = [|bmr|::ByteVisitPair { minimum: cost_err(|bmr|::REPORT_REASON_BUDGET), proposed: cost_err(|bmr|::REPORT_REASON_INVALID_PLAN) }];
+    require_true(|bmr|::record_report_observations(@budget_vs_invalid[..], @mutable bufs.matrix_ws) == |bmr|::REPORT_STATUS_OK);
+    require_true(|bmr|::finish_byte_report(0u64, false, @bufs.matrix_ws) == |bmr|::REPORT_STATUS_INVALID_COMPARISON);
+
+    |bmr|::reset_byte_report(@mutable bufs.matrix_ws);
+    let internal_vs_unk: [|bmr|::ByteVisitPair; 1] = [|bmr|::ByteVisitPair { minimum: cost_err(|bmr|::REPORT_REASON_INTERNAL_ERROR), proposed: unk }];
+    require_true(|bmr|::record_report_observations(@internal_vs_unk[..], @mutable bufs.matrix_ws) == |bmr|::REPORT_STATUS_OK);
+    require_true(|bmr|::finish_byte_report(0u64, false, @bufs.matrix_ws) == |bmr|::REPORT_STATUS_INVALID_COMPARISON);
+
+    // 6. `exact_gate_boundaries_include_uncaptured_regions` (`byte_report.rs:180`):
+    mutable gate_totals: |bmr|::ByteReportTotals = |bmr|::ByteReportTotals {
+        captured: 1000000u64,
+        solved: 990000u64,
+        optimal: 987030u64,
+        minimum: |bmr|::u128_from_u64(3000000u64),
+        excess: |bmr|::u128_from_u64(3000u64)
+    };
+    require_true(|bmr|::totals_passes(gate_totals, 0u64));
+    require_true(!|bmr|::totals_passes(gate_totals, 1u64));
+    gate_totals.optimal = 987029u64;
+    require_true(!|bmr|::totals_passes(gate_totals, 0u64));
+    gate_totals.optimal = 987030u64;
+    gate_totals.minimum = |bmr|::u128_from_u64(2999999u64);
+    require_true(!|bmr|::totals_passes(gate_totals, 0u64));
+
+    // 7. `enforcement_requires_distinct_graphs_and_both_weightings` (`byte_report.rs:198`):
+    |bmr|::reset_byte_report(@mutable bufs.matrix_ws);
+    bufs.matrix_ws.unique_totals = |bmr|::ByteReportTotals {
+        captured: 999999u64,
+        solved: 999999u64,
+        optimal: 999999u64,
+        minimum: |bmr|::u128_zero(),
+        excess: |bmr|::u128_zero()
+    };
+    bufs.matrix_ws.visit_totals = |bmr|::ByteReportTotals {
+        captured: 2000000u64,
+        solved: 2000000u64,
+        optimal: 2000000u64,
+        minimum: |bmr|::u128_zero(),
+        excess: |bmr|::u128_zero()
+    };
+    require_true(|bmr|::finish_byte_report(0u64, true, @bufs.matrix_ws) == |bmr|::REPORT_STATUS_TOO_FEW_GRAPHS);
+    require_true(|bmr|::record_report_observations(@skip_g3[..], @mutable bufs.matrix_ws) == |bmr|::REPORT_STATUS_OK);
+    require_true(|bmr|::finish_byte_report(0u64, true, @bufs.matrix_ws) == |bmr|::REPORT_STATUS_OK);
+    bufs.matrix_ws.unique_totals.captured = bufs.matrix_ws.unique_totals.captured +% 11000u64;
+    bufs.matrix_ws.visit_totals.captured = bufs.matrix_ws.visit_totals.captured +% 11000u64;
+    require_true(|bmr|::finish_byte_report(0u64, true, @bufs.matrix_ws) == |bmr|::REPORT_STATUS_UNIQUE_GATE_FAILED);
+    bufs.matrix_ws.unique_totals = |bmr|::ByteReportTotals {
+        captured: 1000000u64,
+        solved: 1000000u64,
+        optimal: 1000000u64,
+        minimum: |bmr|::u128_zero(),
+        excess: |bmr|::u128_zero()
+    };
+    bufs.matrix_ws.visit_totals.captured = bufs.matrix_ws.visit_totals.captured +% 11000u64;
+    require_true(|bmr|::finish_byte_report(0u64, true, @bufs.matrix_ws) == |bmr|::REPORT_STATUS_VISIT_GATE_FAILED);
+
+    // 8. `an_expensive_temporary_cannot_hide_a_miss_on_a_cheaper_visit` (`byte_report.rs:224`):
+    |bmr|::reset_byte_report(@mutable bufs.matrix_ws);
+    let tie_visits: [|bmr|::ByteVisitPair; 2] = [
+        |bmr|::ByteVisitPair { minimum: cost_ok(9u64), proposed: cost_ok(9u64) },
+        |bmr|::ByteVisitPair { minimum: cost_ok(6u64), proposed: cost_ok(8u64) }
+    ];
+    require_true(|bmr|::record_report_observations(@tie_visits[..], @mutable bufs.matrix_ws) == |bmr|::REPORT_STATUS_OK);
+    require_true(bufs.matrix_ws.unique_totals.solved == 1u64 && bufs.matrix_ws.unique_totals.optimal == 0u64);
+    require_true(bufs.matrix_ws.unique_totals.minimum.low == 6u64 && bufs.matrix_ws.unique_totals.excess.low == 2u64);
+    require_true(bufs.matrix_ws.visit_totals.minimum.low == 15u64 && bufs.matrix_ws.visit_totals.excess.low == 2u64);
 }

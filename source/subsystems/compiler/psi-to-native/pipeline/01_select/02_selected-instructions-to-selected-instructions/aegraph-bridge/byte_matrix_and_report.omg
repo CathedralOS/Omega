@@ -1,0 +1,1206 @@
+// Pure-region matrix workload generator/verifier and byte-cost extraction report.
+// 1:1 Omega port of `aegraph/byte_matrix.rs` and `aegraph/byte_report.rs`.
+
+public const MATRIX_INPUT_COUNT: u64 = 8u64;
+public const MATRIX_REGISTER_COUNT: u64 = 64u64;
+public const MATRIX_MAX_INSTRUCTIONS: u64 = 16u64;
+public const MATRIX_MAX_OUTPUTS: u64 = 3u64;
+public const MATRIX_TOTAL_CASES: u64 = 1492992u64;
+public const MATRIX_COPRIME_STRIDE: u64 = 922711u64;
+
+// Binary operators (`byte_matrix.rs:42-49`).
+public const MATRIX_OP_ADD: u8 = 0u8;
+public const MATRIX_OP_SUB: u8 = 1u8;
+public const MATRIX_OP_MUL: u8 = 2u8;
+public const MATRIX_OP_AND: u8 = 3u8;
+public const MATRIX_OP_OR: u8 = 4u8;
+public const MATRIX_OP_XOR: u8 = 5u8;
+
+// Emitted/interpreted scalar instruction kinds (`byte_matrix.rs:151-184`).
+public const MATRIX_INST_MATERIALIZE_I64: u8 = 1u8;
+public const MATRIX_INST_COPY_I64: u8 = 2u8;
+public const MATRIX_INST_WRAP_ADD_I64: u8 = 3u8;
+public const MATRIX_INST_WRAP_SUB_I64: u8 = 4u8;
+public const MATRIX_INST_WRAP_MUL_I64: u8 = 5u8;
+public const MATRIX_INST_WRAP_MUL_I64_IMM: u8 = 6u8;
+public const MATRIX_INST_BIT_AND_I64: u8 = 7u8;
+public const MATRIX_INST_BIT_OR_I64: u8 = 8u8;
+public const MATRIX_INST_BIT_XOR_I64: u8 = 9u8;
+public const MATRIX_INST_SHL_I64_IMM: u8 = 10u8;
+public const MATRIX_INST_ADD_SHL_I64: u8 = 11u8;
+public const MATRIX_INST_MUL_ADD_I64: u8 = 12u8;
+public const MATRIX_INST_SHIFTED_ALU_LEFT_ADD: u8 = 13u8;
+public const MATRIX_INST_SHIFTED_ALU_LEFT_SUB: u8 = 14u8;
+public const MATRIX_INST_SHIFTED_ALU_LEFT_AND: u8 = 15u8;
+public const MATRIX_INST_SHIFTED_ALU_LEFT_OR: u8 = 16u8;
+public const MATRIX_INST_SHIFTED_ALU_LEFT_XOR: u8 = 17u8;
+
+// Matrix verification statuses (`byte_matrix.rs:190-271`).
+public const MATRIX_STATUS_OK: u8 = 0u8;
+public const MATRIX_STATUS_UNSUPPORTED_OP: u8 = 1u8;
+public const MATRIX_STATUS_UNDEFINED_READ: u8 = 2u8;
+public const MATRIX_STATUS_MULTIPLE_DEF: u8 = 3u8;
+public const MATRIX_STATUS_MISSING_OUTPUT: u8 = 4u8;
+public const MATRIX_STATUS_RESULT_MISMATCH: u8 = 5u8;
+public const MATRIX_STATUS_INVALID_REGISTER: u8 = 6u8;
+
+// Report reason codes (`byte_report.rs:21-28, 101-108`).
+public const REPORT_REASON_NONE: u8 = 0u8;
+public const REPORT_REASON_UNKNOWN_BYTES: u8 = 1u8;
+public const REPORT_REASON_GRAPH_LIMIT: u8 = 2u8;
+public const REPORT_REASON_BUDGET: u8 = 3u8;
+public const REPORT_REASON_INELIGIBLE_PLAN: u8 = 4u8;
+public const REPORT_REASON_PLACEMENT_UNPROVED: u8 = 5u8;
+public const REPORT_REASON_BELOW_MINIMUM: u8 = 6u8;
+public const REPORT_REASON_INVALID_PLAN: u8 = 7u8;
+public const REPORT_REASON_INTERNAL_ERROR: u8 = 8u8;
+
+// Report finish statuses (`byte_report.rs:117-137`).
+public const REPORT_STATUS_OK: u8 = 0u8;
+public const REPORT_STATUS_INVALID_COMPARISON: u8 = 1u8;
+public const REPORT_STATUS_TOO_FEW_GRAPHS: u8 = 2u8;
+public const REPORT_STATUS_UNIQUE_GATE_FAILED: u8 = 3u8;
+public const REPORT_STATUS_VISIT_GATE_FAILED: u8 = 4u8;
+public const REPORT_STATUS_EMPTY_VISITS: u8 = 5u8;
+
+public const REPORT_MAX_REASONS: u64 = 16u64;
+public const REPORT_MIN_ENFORCED_GRAPHS: u64 = 1000000u64;
+
+public data MatrixCase [copy] {
+    op0: u8;
+    op1: u8;
+    op2: u8;
+    op3: u8;
+    op4: u8;
+    op5: u8;
+    scale_by_five: bool;
+    branch: u8;
+    demand: u8;
+}
+
+public data MatrixExpectedOutputs [copy] {
+    out0: u64;
+    out1: u64;
+    out2: u64;
+}
+
+public data MatrixInstruction [copy] {
+    kind: u8;
+    destination_reg: u32;
+    source_count: u8;
+    src0: u32;
+    src1: u32;
+    src2: u32;
+    immediate: u64;
+    shift_amount: u8;
+}
+
+public data MatrixEmitSummary [copy] {
+    instruction_count: u64;
+    output_count: u64;
+    out0_reg: u32;
+    out1_reg: u32;
+    out2_reg: u32;
+}
+
+public data Unsigned128 [copy] {
+    high: u64;
+    low: u64;
+}
+
+public data ByteReportTotals [copy] {
+    captured: u64;
+    solved: u64;
+    optimal: u64;
+    minimum: Unsigned128;
+    excess: Unsigned128;
+}
+
+public data ByteReportReason [copy] {
+    reason_code: u8;
+    graphs: u64;
+    visits: u64;
+    last_graph: u64;
+}
+
+public data ByteCostOutcome [copy] {
+    is_ok: bool;
+    bytes: u64;
+    reason_code: u8;
+}
+
+public data ByteVisitPair [copy] {
+    minimum: ByteCostOutcome;
+    proposed: ByteCostOutcome;
+}
+
+public data ByteMatrixAndReportWorkspace {
+    defined_regs: [u8; 64];
+    reg_values: [u64; 64];
+    sample_inputs: [u64; 8];
+    emitted_insts: [MatrixInstruction; 16];
+    unique_totals: ByteReportTotals;
+    visit_totals: ByteReportTotals;
+    reason_count: u64;
+    reasons: [ByteReportReason; 16];
+}
+
+// =========================================================================
+// Exact Unsigned 128-bit arithmetic for `ByteReportTotals` (`byte_report.rs`).
+// =========================================================================
+
+public machine u128_zero(
+) -> Unsigned128 {
+    Unsigned128 { high: 0u64, low: 0u64 }
+}
+
+public machine u128_from_u64(
+    value: u64
+) -> Unsigned128 {
+    Unsigned128 { high: 0u64, low: value }
+}
+
+public machine u128_add_u64(
+    base: Unsigned128,
+    delta: u64
+) -> Unsigned128 {
+    let next_low: u64 = base.low +% delta;
+    let carry: u64 = match next_low < base.low {
+        true -> 1u64,
+        false -> 0u64
+    };
+    Unsigned128 { high: base.high +% carry, low: next_low }
+}
+
+public machine u128_ge(
+    left: Unsigned128,
+    right: Unsigned128
+) -> bool {
+    match left.high != right.high {
+        true -> left.high > right.high,
+        false -> left.low >= right.low
+    }
+}
+
+// Exact `u64 * u64 -> Unsigned128` via 32-bit partial products.
+public machine u128_mul_u64(
+    left: u64,
+    right: u64
+) -> Unsigned128 {
+    let a_lo: u64 = left & 0xFFFFFFFFu64;
+    let a_hi: u64 = left >> 32u64;
+    let b_lo: u64 = right & 0xFFFFFFFFu64;
+    let b_hi: u64 = right >> 32u64;
+    let p0: u64 = a_lo *% b_lo;
+    let p1: u64 = a_lo *% b_hi;
+    let p2: u64 = a_hi *% b_lo;
+    let p3: u64 = a_hi *% b_hi;
+    let mid_sum1: u64 = (p0 >> 32u64) +% (p1 & 0xFFFFFFFFu64);
+    let mid_sum2: u64 = mid_sum1 +% (p2 & 0xFFFFFFFFu64);
+    let low_word: u64 = (p0 & 0xFFFFFFFFu64) | ((mid_sum2 & 0xFFFFFFFFu64) << 32u64);
+    let high_word: u64 = p3 +% (p1 >> 32u64) +% (p2 >> 32u64) +% (mid_sum2 >> 32u64);
+    Unsigned128 { high: high_word, low: low_word }
+}
+
+// Exact `Unsigned128 * small_factor` where `small_factor <= 1000`.
+public machine u128_mul_small(
+    value: Unsigned128,
+    factor: u64
+) -> Unsigned128 {
+    let lo_prod: Unsigned128 = u128_mul_u64(value.low, factor);
+    let hi_low: u64 = value.high *% factor;
+    Unsigned128 { high: lo_prod.high +% hi_low, low: lo_prod.low }
+}
+
+// =========================================================================
+// `byte_matrix.rs`: Case decoding, reference evaluation, emission & checking.
+// =========================================================================
+
+// 1:1 port of `Case::new(index)` (`byte_matrix.rs:22-37`).
+public machine decode_matrix_case(
+    case_index: u64
+) -> MatrixCase {
+    let reduced: u64 = case_index % MATRIX_TOTAL_CASES;
+    let prod: Unsigned128 = u128_mul_u64(reduced, MATRIX_COPRIME_STRIDE);
+    // `reduced < 1492992` and `stride = 922711`, so `prod.high == 0` and fits in `u64`.
+    let o0: u64 = prod.low % MATRIX_TOTAL_CASES;
+    let demand: u8 = (o0 % 4u64) as u8;
+    let o1: u64 = o0 / 4u64;
+    let branch: u8 = (o1 % 4u64) as u8;
+    let o2: u64 = o1 / 4u64;
+    let scale_by_five: bool = (o2 % 2u64) != 0u64;
+    let o3: u64 = o2 / 2u64;
+    let op0: u8 = (o3 % 6u64) as u8;
+    let o4: u64 = o3 / 6u64;
+    let op1: u8 = (o4 % 6u64) as u8;
+    let o5: u64 = o4 / 6u64;
+    let op2: u8 = (o5 % 6u64) as u8;
+    let o6: u64 = o5 / 6u64;
+    let op3: u8 = (o6 % 6u64) as u8;
+    let o7: u64 = o6 / 6u64;
+    let op4: u8 = (o7 % 6u64) as u8;
+    let o8: u64 = o7 / 6u64;
+    let op5: u8 = (o8 % 6u64) as u8;
+    MatrixCase {
+        op0: op0,
+        op1: op1,
+        op2: op2,
+        op3: op3,
+        op4: op4,
+        op5: op5,
+        scale_by_five: scale_by_five,
+        branch: branch,
+        demand: demand
+    }
+}
+
+machine apply_matrix_binary_op(
+    op_kind: u8,
+    left: u64,
+    right: u64
+) -> u64 {
+    match op_kind == MATRIX_OP_ADD {
+        true -> left +% right,
+        false ->
+            match op_kind == MATRIX_OP_SUB {
+                true -> left -% right,
+                false ->
+                    match op_kind == MATRIX_OP_MUL {
+                        true -> left *% right,
+                        false ->
+                            match op_kind == MATRIX_OP_AND {
+                                true -> left & right,
+                                false ->
+                                    match op_kind == MATRIX_OP_OR {
+                                        true -> left | right,
+                                        false -> left ^ right
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 port of `Case::reference(inputs)` (`byte_matrix.rs:41-71`).
+public machine evaluate_matrix_reference(
+    case_spec: MatrixCase,
+    inputs: @[u64]
+) -> MatrixExpectedOutputs {
+    match inputs.length < MATRIX_INPUT_COUNT {
+        true -> MatrixExpectedOutputs { out0: 0u64, out1: 0u64, out2: 0u64 },
+        false -> {
+            let first: u64 = apply_matrix_binary_op(case_spec.op0, inputs[0u64], inputs[1u64]);
+            let shared: u64 = apply_matrix_binary_op(case_spec.op1, first, inputs[2u64]);
+            let scale_factor: u64 = match case_spec.scale_by_five {
+                true -> 5u64,
+                false -> 4u64
+            };
+            let left: u64 = inputs[3u64] +% (shared *% scale_factor);
+            let branch_term: u64 = match case_spec.branch == 0u8 {
+                true -> shared *% 4u64,
+                false ->
+                    match case_spec.branch == 1u8 {
+                        true -> shared *% 5u64,
+                        false ->
+                            match case_spec.branch == 2u8 {
+                                true -> left *% 2u64,
+                                false -> first *% inputs[7u64]
+                            }
+                    }
+            };
+            let right: u64 = inputs[4u64] +% branch_term;
+            let left_arm: u64 = apply_matrix_binary_op(case_spec.op2, left, inputs[5u64]);
+            let right_arm: u64 = apply_matrix_binary_op(case_spec.op3, right, inputs[6u64]);
+            let joined: u64 = apply_matrix_binary_op(case_spec.op4, left_arm, right_arm);
+            let result: u64 = apply_matrix_binary_op(case_spec.op5, joined, shared);
+            match case_spec.demand == 0u8 {
+                true -> MatrixExpectedOutputs { out0: result, out1: 0u64, out2: 0u64 },
+                false ->
+                    match case_spec.demand == 1u8 {
+                        true -> MatrixExpectedOutputs { out0: shared, out1: result, out2: 0u64 },
+                        false ->
+                            match case_spec.demand == 2u8 {
+                                true -> MatrixExpectedOutputs { out0: left, out1: right, out2: result },
+                                false -> MatrixExpectedOutputs { out0: result, out1: result, out2: 0u64 }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine binary_op_to_inst_kind(
+    op_kind: u8
+) -> u8 {
+    match op_kind == MATRIX_OP_ADD {
+        true -> MATRIX_INST_WRAP_ADD_I64,
+        false ->
+            match op_kind == MATRIX_OP_SUB {
+                true -> MATRIX_INST_WRAP_SUB_I64,
+                false ->
+                    match op_kind == MATRIX_OP_MUL {
+                        true -> MATRIX_INST_WRAP_MUL_I64,
+                        false ->
+                            match op_kind == MATRIX_OP_AND {
+                                true -> MATRIX_INST_BIT_AND_I64,
+                                false ->
+                                    match op_kind == MATRIX_OP_OR {
+                                        true -> MATRIX_INST_BIT_OR_I64,
+                                        false -> MATRIX_INST_BIT_XOR_I64
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine push_matrix_inst(
+    inst_kind: u8,
+    source_count: u8,
+    src0: u32,
+    src1: u32,
+    immediate: u64,
+    shift_amount: u8,
+    out_insts: @mutable [MatrixInstruction],
+    inst_len: @mutable u64
+) -> u32 {
+    let slot: u64 = $inst_len;
+    match slot < out_insts.length && slot < 32u64 {
+        false -> 0u32,
+        true -> {
+            let dest_reg: u32 = (MATRIX_INPUT_COUNT + slot) as u32;
+            out_insts[slot] = MatrixInstruction {
+                kind: inst_kind,
+                destination_reg: dest_reg,
+                source_count: source_count,
+                src0: src0,
+                src1: src1,
+                src2: 0u32,
+                immediate: immediate,
+                shift_amount: shift_amount
+            };
+            $inst_len = slot + 1u64;
+            dest_reg
+        }
+    }
+}
+
+// 1:1 port of `Case::emit` (`byte_matrix.rs:73-138`).
+public machine emit_matrix_region(
+    case_spec: MatrixCase,
+    out_insts: @mutable [MatrixInstruction]
+) -> MatrixEmitSummary {
+    mutable inst_len: u64 = 0u64;
+    let first: u32 = push_matrix_inst(binary_op_to_inst_kind(case_spec.op0), 2u8, 0u32, 1u32, 0u64, 0u8, out_insts, @mutable inst_len);
+    let shared: u32 = push_matrix_inst(binary_op_to_inst_kind(case_spec.op1), 2u8, first, 2u32, 0u64, 0u8, out_insts, @mutable inst_len);
+    let scaled: u32 = match case_spec.scale_by_five {
+        true -> {
+            let factor: u32 = push_matrix_inst(MATRIX_INST_MATERIALIZE_I64, 0u8, 0u32, 0u32, 5u64, 0u8, out_insts, @mutable inst_len);
+            push_matrix_inst(MATRIX_INST_WRAP_MUL_I64, 2u8, shared, factor, 0u64, 0u8, out_insts, @mutable inst_len)
+        },
+        false -> push_matrix_inst(MATRIX_INST_SHL_I64_IMM, 1u8, shared, 0u32, 0u64, 2u8, out_insts, @mutable inst_len)
+    };
+    let left: u32 = push_matrix_inst(MATRIX_INST_WRAP_ADD_I64, 2u8, 3u32, scaled, 0u64, 0u8, out_insts, @mutable inst_len);
+    let second: u32 = match case_spec.branch == 0u8 {
+        true -> push_matrix_inst(MATRIX_INST_SHL_I64_IMM, 1u8, shared, 0u32, 0u64, 2u8, out_insts, @mutable inst_len),
+        false ->
+            match case_spec.branch == 1u8 {
+                true -> {
+                    let factor: u32 = push_matrix_inst(MATRIX_INST_MATERIALIZE_I64, 0u8, 0u32, 0u32, 5u64, 0u8, out_insts, @mutable inst_len);
+                    push_matrix_inst(MATRIX_INST_WRAP_MUL_I64, 2u8, shared, factor, 0u64, 0u8, out_insts, @mutable inst_len)
+                },
+                false ->
+                    match case_spec.branch == 2u8 {
+                        true -> push_matrix_inst(MATRIX_INST_WRAP_ADD_I64, 2u8, left, left, 0u64, 0u8, out_insts, @mutable inst_len),
+                        false -> push_matrix_inst(MATRIX_INST_WRAP_MUL_I64, 2u8, first, 7u32, 0u64, 0u8, out_insts, @mutable inst_len)
+                    }
+            }
+    };
+    let right: u32 = push_matrix_inst(MATRIX_INST_WRAP_ADD_I64, 2u8, 4u32, second, 0u64, 0u8, out_insts, @mutable inst_len);
+    let left_arm: u32 = push_matrix_inst(binary_op_to_inst_kind(case_spec.op2), 2u8, left, 5u32, 0u64, 0u8, out_insts, @mutable inst_len);
+    let right_arm: u32 = push_matrix_inst(binary_op_to_inst_kind(case_spec.op3), 2u8, right, 6u32, 0u64, 0u8, out_insts, @mutable inst_len);
+    let joined: u32 = push_matrix_inst(binary_op_to_inst_kind(case_spec.op4), 2u8, left_arm, right_arm, 0u64, 0u8, out_insts, @mutable inst_len);
+    let result: u32 = push_matrix_inst(binary_op_to_inst_kind(case_spec.op5), 2u8, joined, shared, 0u64, 0u8, out_insts, @mutable inst_len);
+    match case_spec.demand == 0u8 {
+        true -> MatrixEmitSummary {
+                instruction_count: inst_len,
+                output_count: 1u64,
+                out0_reg: result,
+                out1_reg: 0u32,
+                out2_reg: 0u32
+            },
+        false ->
+            match case_spec.demand == 1u8 {
+                true -> MatrixEmitSummary {
+                        instruction_count: inst_len,
+                        output_count: 2u64,
+                        out0_reg: shared,
+                        out1_reg: result,
+                        out2_reg: 0u32
+                    },
+                false ->
+                    match case_spec.demand == 2u8 {
+                        true -> MatrixEmitSummary {
+                                instruction_count: inst_len,
+                                output_count: 3u64,
+                                out0_reg: left,
+                                out1_reg: right,
+                                out2_reg: result
+                            },
+                        false -> {
+                            let copy_reg: u32 = push_matrix_inst(MATRIX_INST_COPY_I64, 1u8, result, 0u32, 0u64, 0u8, out_insts, @mutable inst_len);
+                            MatrixEmitSummary {
+                                instruction_count: inst_len,
+                                output_count: 2u64,
+                                out0_reg: result,
+                                out1_reg: copy_reg,
+                                out2_reg: 0u32
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine eval_matrix_instruction(
+    inst: MatrixInstruction,
+    v0: u64,
+    v1: u64,
+    v2: u64,
+    out_result: @mutable u64
+) -> u8 {
+    match inst.kind == MATRIX_INST_MATERIALIZE_I64 {
+        true -> {
+            $out_result = inst.immediate;
+            MATRIX_STATUS_OK
+        },
+        false ->
+            match inst.kind == MATRIX_INST_COPY_I64 {
+                true -> {
+                    $out_result = v0;
+                    MATRIX_STATUS_OK
+                },
+                false ->
+                    match inst.kind == MATRIX_INST_WRAP_ADD_I64 {
+                        true -> {
+                            $out_result = v0 +% v1;
+                            MATRIX_STATUS_OK
+                        },
+                        false ->
+                            match inst.kind == MATRIX_INST_WRAP_SUB_I64 {
+                                true -> {
+                                    $out_result = v0 -% v1;
+                                    MATRIX_STATUS_OK
+                                },
+                                false ->
+                                    match inst.kind == MATRIX_INST_WRAP_MUL_I64 {
+                                        true -> {
+                                            $out_result = v0 *% v1;
+                                            MATRIX_STATUS_OK
+                                        },
+                                        false ->
+                                            match inst.kind == MATRIX_INST_WRAP_MUL_I64_IMM {
+                                                true -> {
+                                                    $out_result = v0 *% inst.immediate;
+                                                    MATRIX_STATUS_OK
+                                                },
+                                                false ->
+                                                    match inst.kind == MATRIX_INST_BIT_AND_I64 {
+                                                        true -> {
+                                                            $out_result = v0 & v1;
+                                                            MATRIX_STATUS_OK
+                                                        },
+                                                        false ->
+                                                            match inst.kind == MATRIX_INST_BIT_OR_I64 {
+                                                                true -> {
+                                                                    $out_result = v0 | v1;
+                                                                    MATRIX_STATUS_OK
+                                                                },
+                                                                false ->
+                                                                    match inst.kind == MATRIX_INST_BIT_XOR_I64 {
+                                                                        true -> {
+                                                                            $out_result = v0 ^ v1;
+                                                                            MATRIX_STATUS_OK
+                                                                        },
+                                                                        false ->
+                                                                            match inst.kind == MATRIX_INST_MUL_ADD_I64 {
+                                                                                true -> {
+                                                                                    $out_result = (v0 *% v1) +% v2;
+                                                                                    MATRIX_STATUS_OK
+                                                                                },
+                                                                                false -> {
+                                                                                    let shift_bits: u64 = inst.shift_amount as u64;
+                                                                                    match shift_bits < 64u64 {
+                                                                                        false -> MATRIX_STATUS_UNSUPPORTED_OP,
+                                                                                        true ->
+                                                                                            match inst.kind == MATRIX_INST_SHL_I64_IMM {
+                                                                                                true -> {
+                                                                                                    $out_result = v0 <<% shift_bits;
+                                                                                                    MATRIX_STATUS_OK
+                                                                                                },
+                                                                                                false ->
+                                                                                                    match inst.kind == MATRIX_INST_ADD_SHL_I64
+                                                                                                            || inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_ADD {
+                                                                                                        true -> {
+                                                                                                            $out_result = v0 +% (v1 <<% shift_bits);
+                                                                                                            MATRIX_STATUS_OK
+                                                                                                        },
+                                                                                                        false ->
+                                                                                                            match inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_SUB {
+                                                                                                                true -> {
+                                                                                                                    $out_result = v0 -% (v1 <<% shift_bits);
+                                                                                                                    MATRIX_STATUS_OK
+                                                                                                                },
+                                                                                                                false ->
+                                                                                                                    match inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_AND {
+                                                                                                                        true -> {
+                                                                                                                            $out_result = v0 & (v1 <<% shift_bits);
+                                                                                                                            MATRIX_STATUS_OK
+                                                                                                                        },
+                                                                                                                        false ->
+                                                                                                                            match inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_OR {
+                                                                                                                                true -> {
+                                                                                                                                    $out_result = v0 | (v1 <<% shift_bits);
+                                                                                                                                    MATRIX_STATUS_OK
+                                                                                                                                },
+                                                                                                                                false ->
+                                                                                                                                    match inst.kind == MATRIX_INST_SHIFTED_ALU_LEFT_XOR {
+                                                                                                                                        true -> {
+                                                                                                                                            $out_result = v0 ^ (v1 <<% shift_bits);
+                                                                                                                                            MATRIX_STATUS_OK
+                                                                                                                                        },
+                                                                                                                                        false ->
+                                                                                                                                            MATRIX_STATUS_UNSUPPORTED_OP
+                                                                                                                                    }
+                                                                                                                            }
+                                                                                                                    }
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine zero_u8_slice_loop(
+    buf: @mutable [u8],
+    cursor: u64
+) -> u64
+    requires cursor <= buf.length
+    terminates by buf.length - cursor
+{
+    match cursor >= buf.length {
+        true -> cursor,
+        false -> {
+            buf[cursor] = 0u8;
+            zero_u8_slice_loop(buf, cursor + 1u64)
+        }
+    }
+}
+
+machine zero_u64_slice_loop(
+    buf: @mutable [u64],
+    cursor: u64
+) -> u64
+    requires cursor <= buf.length
+    terminates by buf.length - cursor
+{
+    match cursor >= buf.length {
+        true -> cursor,
+        false -> {
+            buf[cursor] = 0u64;
+            zero_u64_slice_loop(buf, cursor + 1u64)
+        }
+    }
+}
+
+machine mark_inputs_defined_loop(
+    defined: @mutable [u8],
+    cursor: u64
+) -> u64
+    requires cursor <= MATRIX_INPUT_COUNT
+    requires MATRIX_INPUT_COUNT <= defined.length
+    terminates by MATRIX_INPUT_COUNT - cursor
+{
+    match cursor >= MATRIX_INPUT_COUNT {
+        true -> cursor,
+        false -> {
+            defined[cursor] = 1u8;
+            mark_inputs_defined_loop(defined, cursor + 1u64)
+        }
+    }
+}
+
+machine check_ssa_loop(
+    insts: @[MatrixInstruction],
+    inst_cursor: u64,
+    inst_count: u64,
+    defined: @mutable [u8]
+) -> u8
+    requires inst_cursor <= inst_count
+    requires inst_count <= insts.length
+    terminates by inst_count - inst_cursor
+{
+    match inst_cursor >= inst_count {
+        true -> MATRIX_STATUS_OK,
+        false -> {
+            let inst: MatrixInstruction = insts[inst_cursor];
+            let s0: u64 = inst.src0 as u64;
+            let s1: u64 = inst.src1 as u64;
+            let s2: u64 = inst.src2 as u64;
+            let dst: u64 = inst.destination_reg as u64;
+            let s0_ok: bool = inst.source_count < 1u8 || (s0 < defined.length && defined[s0] != 0u8);
+            let s1_ok: bool = inst.source_count < 2u8 || (s1 < defined.length && defined[s1] != 0u8);
+            let s2_ok: bool = inst.source_count < 3u8 || (s2 < defined.length && defined[s2] != 0u8);
+            match s0_ok && s1_ok && s2_ok {
+                false -> MATRIX_STATUS_UNDEFINED_READ,
+                true ->
+                    match dst < defined.length {
+                        false -> MATRIX_STATUS_INVALID_REGISTER,
+                        true ->
+                            match defined[dst] != 0u8 {
+                                true -> MATRIX_STATUS_MULTIPLE_DEF,
+                                false -> {
+                                    defined[dst] = 1u8;
+                                    check_ssa_loop(insts, inst_cursor + 1u64, inst_count, defined)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine copy_inputs_to_regs_loop(
+    inputs: @[u64],
+    regs: @mutable [u64],
+    cursor: u64
+) -> u64
+    requires cursor <= MATRIX_INPUT_COUNT
+    requires MATRIX_INPUT_COUNT <= inputs.length
+    requires MATRIX_INPUT_COUNT <= regs.length
+    terminates by MATRIX_INPUT_COUNT - cursor
+{
+    match cursor >= MATRIX_INPUT_COUNT {
+        true -> cursor,
+        false -> {
+            regs[cursor] = inputs[cursor];
+            copy_inputs_to_regs_loop(inputs, regs, cursor + 1u64)
+        }
+    }
+}
+
+machine execute_insts_loop(
+    insts: @[MatrixInstruction],
+    inst_cursor: u64,
+    inst_count: u64,
+    regs: @mutable [u64]
+) -> u8
+    requires inst_cursor <= inst_count
+    requires inst_count <= insts.length
+    terminates by inst_count - inst_cursor
+{
+    match inst_cursor >= inst_count {
+        true -> MATRIX_STATUS_OK,
+        false -> {
+            let inst: MatrixInstruction = insts[inst_cursor];
+            let s0: u64 = inst.src0 as u64;
+            let s1: u64 = inst.src1 as u64;
+            let s2: u64 = inst.src2 as u64;
+            let dst: u64 = inst.destination_reg as u64;
+            match dst < regs.length {
+                false -> MATRIX_STATUS_INVALID_REGISTER,
+                true -> {
+                    let v0: u64 = match inst.source_count >= 1u8 && s0 < regs.length {
+                        true -> regs[s0],
+                        false -> 0u64
+                    };
+                    let v1: u64 = match inst.source_count >= 2u8 && s1 < regs.length {
+                        true -> regs[s1],
+                        false -> 0u64
+                    };
+                    let v2: u64 = match inst.source_count >= 3u8 && s2 < regs.length {
+                        true -> regs[s2],
+                        false -> 0u64
+                    };
+                    mutable result: u64 = 0u64;
+                    let eval_status: u8 = eval_matrix_instruction(inst, v0, v1, v2, @mutable result);
+                    match eval_status != MATRIX_STATUS_OK {
+                        true -> eval_status,
+                        false -> {
+                            regs[dst] = result;
+                            execute_insts_loop(insts, inst_cursor + 1u64, inst_count, regs)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `execute(region, inputs)` (`byte_matrix.rs:143-188`).
+public machine execute_matrix_region(
+    insts: @[MatrixInstruction],
+    inst_count: u64,
+    inputs: @[u64],
+    regs: @mutable [u64]
+) -> u8 {
+    match inst_count <= insts.length && inputs.length >= MATRIX_INPUT_COUNT && regs.length >= MATRIX_REGISTER_COUNT {
+        false -> MATRIX_STATUS_INVALID_REGISTER,
+        true -> {
+            _ = zero_u64_slice_loop(regs, 0u64);
+            _ = copy_inputs_to_regs_loop(inputs, regs, 0u64);
+            execute_insts_loop(insts, 0u64, inst_count, regs)
+        }
+    }
+}
+
+machine sample_7_bit_value(
+    position: u64
+) -> u64 {
+    match position {
+        0u64 -> 1u64,
+        1u64 -> 512u64,
+        2u64 -> 262144u64,
+        3u64 -> 134217728u64,
+        4u64 -> 68719476736u64,
+        5u64 -> 35184372088832u64,
+        6u64 -> 18014398509481984u64,
+        _ -> 9223372036854775808u64
+    }
+}
+
+machine fill_sample_inputs_loop(
+    sample_index: u64,
+    position: u64,
+    xorshift_state: @mutable u64,
+    out_inputs: @mutable [u64]
+) -> u64
+    requires position <= MATRIX_INPUT_COUNT
+    requires MATRIX_INPUT_COUNT <= out_inputs.length
+    terminates by MATRIX_INPUT_COUNT - position
+{
+    match position >= MATRIX_INPUT_COUNT {
+        true -> position,
+        false -> {
+            let value: u64 = match sample_index == 0u64 {
+                true -> 0u64,
+                false ->
+                    match sample_index == 1u64 {
+                        true -> 0xFFFFFFFFFFFFFFFFu64,
+                        false ->
+                            match sample_index == 2u64 {
+                                true -> 1u64,
+                                false ->
+                                    match sample_index == 3u64 {
+                                        true -> 0x8000000000000000u64,
+                                        false ->
+                                            match sample_index == 4u64 {
+                                                true -> 0x7FFFFFFFFFFFFFFFu64,
+                                                false ->
+                                                    match sample_index == 5u64 {
+                                                        true ->
+                                                            match (position % 2u64) == 0u64 {
+                                                                true -> 0xAAAAAAAAAAAAAAAAu64,
+                                                                false -> 0x5555555555555555u64
+                                                            },
+                                                        false ->
+                                                            match sample_index == 6u64 {
+                                                                true ->
+                                                                    match position % 4u64 {
+                                                                        0u64 -> 0xFFFFFFFFFFFFFFFFu64,
+                                                                        1u64 -> 1u64,
+                                                                        2u64 -> 0u64,
+                                                                        _ -> 0x8000000000000000u64
+                                                                    },
+                                                                false ->
+                                                                    match sample_index == 7u64 {
+                                                                        true -> sample_7_bit_value(position),
+                                                                        false -> {
+                                                                            let s1: u64 = $xorshift_state ^ ($xorshift_state <<% 13u64);
+                                                                            let s2: u64 = s1 ^ (s1 >> 7u64);
+                                                                            let s3: u64 = s2 ^ (s2 <<% 17u64);
+                                                                            $xorshift_state = s3;
+                                                                            s3
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            };
+            out_inputs[position] = value;
+            fill_sample_inputs_loop(sample_index, position + 1u64, xorshift_state, out_inputs)
+        }
+    }
+}
+
+machine verify_samples_loop(
+    case_spec: MatrixCase,
+    insts: @[MatrixInstruction],
+    inst_count: u64,
+    summary: MatrixEmitSummary,
+    sample_index: u64,
+    xorshift_state: @mutable u64,
+    sample_inputs: @mutable [u64],
+    regs: @mutable [u64]
+) -> u8
+    requires sample_index <= 16u64
+    requires MATRIX_INPUT_COUNT <= sample_inputs.length
+    requires MATRIX_REGISTER_COUNT <= regs.length
+    terminates by 16u64 - sample_index
+{
+    match sample_index >= 16u64 {
+        true -> MATRIX_STATUS_OK,
+        false -> {
+            _ = fill_sample_inputs_loop(sample_index, 0u64, xorshift_state, sample_inputs);
+            let expected: MatrixExpectedOutputs = evaluate_matrix_reference(case_spec, sample_inputs);
+            let exec_status: u8 = execute_matrix_region(insts, inst_count, sample_inputs, regs);
+            match exec_status != MATRIX_STATUS_OK {
+                true -> exec_status,
+                false -> {
+                    let o0: u64 = summary.out0_reg as u64;
+                    let o1: u64 = summary.out1_reg as u64;
+                    let o2: u64 = summary.out2_reg as u64;
+                    let m0: bool = summary.output_count < 1u64 || (o0 < regs.length && regs[o0] == expected.out0);
+                    let m1: bool = summary.output_count < 2u64 || (o1 < regs.length && regs[o1] == expected.out1);
+                    let m2: bool = summary.output_count < 3u64 || (o2 < regs.length && regs[o2] == expected.out2);
+                    match m0 && m1 && m2 {
+                        false -> MATRIX_STATUS_RESULT_MISMATCH,
+                        true -> verify_samples_loop(case_spec, insts, inst_count, summary, sample_index + 1u64, xorshift_state, sample_inputs, regs)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `check(index, case, ..., region, outputs)` (`byte_matrix.rs:190-271`).
+public machine verify_matrix_region(
+    case_index: u64,
+    case_spec: MatrixCase,
+    insts: @[MatrixInstruction],
+    inst_count: u64,
+    summary: MatrixEmitSummary,
+    workspace: @mutable ByteMatrixAndReportWorkspace
+) -> u8 {
+    match inst_count <= insts.length {
+        false -> MATRIX_STATUS_INVALID_REGISTER,
+        true -> {
+            _ = zero_u8_slice_loop(@mutable workspace.defined_regs[..], 0u64);
+            _ = mark_inputs_defined_loop(@mutable workspace.defined_regs[..], 0u64);
+            let ssa_status: u8 = check_ssa_loop(insts, 0u64, inst_count, @mutable workspace.defined_regs[..]);
+            match ssa_status != MATRIX_STATUS_OK {
+                true -> ssa_status,
+                false -> {
+                    let o0: u64 = summary.out0_reg as u64;
+                    let o1: u64 = summary.out1_reg as u64;
+                    let o2: u64 = summary.out2_reg as u64;
+                    let d0: bool = summary.output_count < 1u64 || (o0 < MATRIX_REGISTER_COUNT && workspace.defined_regs[o0] != 0u8);
+                    let d1: bool = summary.output_count < 2u64 || (o1 < MATRIX_REGISTER_COUNT && workspace.defined_regs[o1] != 0u8);
+                    let d2: bool = summary.output_count < 3u64 || (o2 < MATRIX_REGISTER_COUNT && workspace.defined_regs[o2] != 0u8);
+                    match d0 && d1 && d2 {
+                        false -> MATRIX_STATUS_MISSING_OUTPUT,
+                        true -> {
+                            mutable xorshift_state: u64 = case_index +% 1u64;
+                            verify_samples_loop(
+                                case_spec,
+                                insts,
+                                inst_count,
+                                summary,
+                                0u64,
+                                @mutable xorshift_state,
+                                @mutable workspace.sample_inputs[..],
+                                @mutable workspace.reg_values[..]
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// `byte_report.rs`: Totals, worst-visit scoring, skip accounting & gates.
+// =========================================================================
+
+public machine empty_report_totals(
+) -> ByteReportTotals {
+    ByteReportTotals {
+        captured: 0u64,
+        solved: 0u64,
+        optimal: 0u64,
+        minimum: u128_zero(),
+        excess: u128_zero()
+    }
+}
+
+public machine reset_byte_report(
+    workspace: @mutable ByteMatrixAndReportWorkspace
+) {
+    workspace.unique_totals = empty_report_totals();
+    workspace.visit_totals = empty_report_totals();
+    workspace.reason_count = 0u64;
+}
+
+public machine reason_is_skipped(
+    reason_code: u8
+) -> bool {
+    reason_code == REPORT_REASON_UNKNOWN_BYTES || reason_code == REPORT_REASON_GRAPH_LIMIT || reason_code == REPORT_REASON_BUDGET || reason_code == REPORT_REASON_INELIGIBLE_PLAN
+        || reason_code == REPORT_REASON_PLACEMENT_UNPROVED
+}
+
+public machine totals_score(
+    totals: ByteReportTotals,
+    minimum_bytes: u64,
+    proposed_bytes: u64
+) -> ByteReportTotals {
+    let is_optimal: u64 = match proposed_bytes == minimum_bytes {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let delta: u64 = match proposed_bytes >= minimum_bytes {
+        true -> proposed_bytes - minimum_bytes,
+        false -> 0u64
+    };
+    ByteReportTotals {
+        captured: totals.captured,
+        solved: totals.solved +% 1u64,
+        optimal: totals.optimal +% is_optimal,
+        minimum: u128_add_u64(totals.minimum, minimum_bytes),
+        excess: u128_add_u64(totals.excess, delta)
+    }
+}
+
+// 1:1 port of `Totals::passes(uncaptured)` (`byte_report.rs:47-53`):
+//   solved > 0
+//   && solved * 100 >= (captured + uncaptured) * 99
+//   && optimal * 1000 >= solved * 997
+//   && excess <= minimum / 1000  (equivalently excess * 1000 <= minimum)
+public machine totals_passes(
+    totals: ByteReportTotals,
+    uncaptured: u64
+) -> bool {
+    match totals.solved == 0u64 {
+        true -> false,
+        false -> {
+            let total: Unsigned128 = u128_add_u64(u128_from_u64(totals.captured), uncaptured);
+            let solved_100: Unsigned128 = u128_mul_u64(totals.solved, 100u64);
+            let total_99: Unsigned128 = u128_mul_small(total, 99u64);
+            let optimal_1000: Unsigned128 = u128_mul_u64(totals.optimal, 1000u64);
+            let solved_997: Unsigned128 = u128_mul_u64(totals.solved, 997u64);
+            let excess_1000: Unsigned128 = u128_mul_small(totals.excess, 1000u64);
+            u128_ge(solved_100, total_99) && u128_ge(optimal_1000, solved_997) && u128_ge(totals.minimum, excess_1000)
+        }
+    }
+}
+
+machine find_or_insert_reason_loop(
+    reasons: @mutable [ByteReportReason],
+    reason_cursor: u64,
+    reason_count: u64,
+    reason_code: u8,
+    current_graph: u64
+) -> bool
+    requires reason_cursor <= reason_count
+    requires reason_count <= reasons.length
+    terminates by reason_count - reason_cursor
+{
+    match reason_cursor >= reason_count {
+        true -> false,
+        false ->
+            match reasons[reason_cursor].reason_code == reason_code {
+                true -> {
+                    let is_new_graph: u64 = match reasons[reason_cursor].last_graph != current_graph {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    reasons[reason_cursor].graphs = reasons[reason_cursor].graphs +% is_new_graph;
+                    reasons[reason_cursor].visits = reasons[reason_cursor].visits +% 1u64;
+                    reasons[reason_cursor].last_graph = current_graph;
+                    true
+                },
+                false -> find_or_insert_reason_loop(reasons, reason_cursor + 1u64, reason_count, reason_code, current_graph)
+            }
+    }
+}
+
+machine note_report_reason(
+    reason_code: u8,
+    workspace: @mutable ByteMatrixAndReportWorkspace
+) {
+    let current_graph: u64 = workspace.unique_totals.captured;
+    let count: u64 = workspace.reason_count;
+    match count <= REPORT_MAX_REASONS {
+        false -> {},
+        true -> {
+            let found: bool = find_or_insert_reason_loop(@mutable workspace.reasons[..], 0u64, count, reason_code, current_graph);
+            match !found && count < REPORT_MAX_REASONS {
+                true -> {
+                    workspace.reasons[count] = ByteReportReason {
+                        reason_code: reason_code,
+                        graphs: 1u64,
+                        visits: 1u64,
+                        last_graph: current_graph
+                    };
+                    workspace.reason_count = count + 1u64;
+                },
+                false -> {}
+            };
+        }
+    };
+}
+
+machine score_observations_loop(
+    visits: @[ByteVisitPair],
+    visit_cursor: u64,
+    visit_count: u64,
+    worst_excess: @mutable u64,
+    worst_limit: @mutable u64,
+    complete: @mutable bool,
+    workspace: @mutable ByteMatrixAndReportWorkspace
+) -> u64
+    requires visit_cursor <= visit_count
+    requires visit_count <= visits.length
+    terminates by visit_count - visit_cursor
+{
+    match visit_cursor >= visit_count {
+        true -> visit_cursor,
+        false -> {
+            let pair: ByteVisitPair = visits[visit_cursor];
+            match pair.minimum.is_ok && pair.proposed.is_ok {
+                true ->
+                    match pair.proposed.bytes >= pair.minimum.bytes {
+                        true -> {
+                            workspace.visit_totals = totals_score(workspace.visit_totals, pair.minimum.bytes, pair.proposed.bytes);
+                            let delta: u64 = pair.proposed.bytes - pair.minimum.bytes;
+                            let is_worse: bool = delta > $worst_excess || (delta == $worst_excess && pair.minimum.bytes < $worst_limit);
+                            match is_worse {
+                                true -> {
+                                    $worst_excess = delta;
+                                    $worst_limit = pair.minimum.bytes;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {
+                            note_report_reason(REPORT_REASON_BELOW_MINIMUM, workspace);
+                            $complete = false;
+                        }
+                    },
+                false -> {
+                    match !pair.minimum.is_ok && !pair.proposed.is_ok {
+                        true -> {
+                            note_report_reason(pair.minimum.reason_code, workspace);
+                            match pair.minimum.reason_code != pair.proposed.reason_code {
+                                true -> {
+                                    note_report_reason(pair.proposed.reason_code, workspace);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false ->
+                            match !pair.minimum.is_ok {
+                                true -> {
+                                    note_report_reason(pair.minimum.reason_code, workspace);
+                                },
+                                false -> {
+                                    note_report_reason(pair.proposed.reason_code, workspace);
+                                }
+                            }
+                    };
+                    $complete = false;
+                }
+            };
+            score_observations_loop(visits, visit_cursor + 1u64, visit_count, worst_excess, worst_limit, complete, workspace)
+        }
+    }
+}
+
+// 1:1 port of `Report::observations(visits)` (`byte_report.rs:88-115`).
+public machine record_report_observations(
+    visits: @[ByteVisitPair],
+    workspace: @mutable ByteMatrixAndReportWorkspace
+) -> u8 {
+    match visits.length == 0u64 {
+        true -> REPORT_STATUS_EMPTY_VISITS,
+        false -> {
+            workspace.unique_totals.captured = workspace.unique_totals.captured +% 1u64;
+            workspace.visit_totals.captured = workspace.visit_totals.captured +% visits.length;
+            mutable worst_excess: u64 = 0u64;
+            mutable worst_limit: u64 = 0xFFFFFFFFFFFFFFFFu64;
+            mutable complete: bool = true;
+            _ = score_observations_loop(visits, 0u64, visits.length, @mutable worst_excess, @mutable worst_limit, @mutable complete, workspace);
+            match complete {
+                true -> {
+                    workspace.unique_totals = totals_score(workspace.unique_totals, worst_limit, worst_limit +% worst_excess);
+                },
+                false -> {}
+            };
+            REPORT_STATUS_OK
+        }
+    }
+}
+
+machine all_reasons_skipped_loop(
+    reasons: @[ByteReportReason],
+    reason_cursor: u64,
+    reason_count: u64
+) -> bool
+    requires reason_cursor <= reason_count
+    requires reason_count <= reasons.length
+    terminates by reason_count - reason_cursor
+{
+    match reason_cursor >= reason_count {
+        true -> true,
+        false ->
+            match reason_is_skipped(reasons[reason_cursor].reason_code) {
+                false -> false,
+                true -> all_reasons_skipped_loop(reasons, reason_cursor + 1u64, reason_count)
+            }
+    }
+}
+
+// 1:1 port of `Report::finish(arch, uncaptured, enforce)` (`byte_report.rs:117-137`).
+public machine finish_byte_report(
+    uncaptured: u64,
+    enforce: bool,
+    workspace: @ByteMatrixAndReportWorkspace
+) -> u8 {
+    let count: u64 = match workspace.reason_count <= REPORT_MAX_REASONS {
+        true -> workspace.reason_count,
+        false -> REPORT_MAX_REASONS
+    };
+    match !all_reasons_skipped_loop(@workspace.reasons[..], 0u64, count) {
+        true -> REPORT_STATUS_INVALID_COMPARISON,
+        false ->
+            match !enforce {
+                true -> REPORT_STATUS_OK,
+                false ->
+                    match workspace.unique_totals.captured < REPORT_MIN_ENFORCED_GRAPHS {
+                        true -> REPORT_STATUS_TOO_FEW_GRAPHS,
+                        false ->
+                            match !totals_passes(workspace.unique_totals, uncaptured) {
+                                true -> REPORT_STATUS_UNIQUE_GATE_FAILED,
+                                false ->
+                                    match !totals_passes(workspace.visit_totals, uncaptured) {
+                                        true -> REPORT_STATUS_VISIT_GATE_FAILED,
+                                        false -> REPORT_STATUS_OK
+                                    }
+                            }
+                    }
+            }
+    }
+}
