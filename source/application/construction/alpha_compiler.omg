@@ -1468,7 +1468,15 @@ machine expr_end_call(
         true -> 0,
         _ -> |acor|::SHARED
     };
-    |acor|::constrain_parameter(st, fn_idx, argc, restriction, record);
+    let shape: u64 = match incompatible_byte(st.last_expr_kind) {
+        true -> |acor|::NONBYTE_ARGUMENT,
+        _ -> record
+    };
+    |acor|::constrain_parameter(st, fn_idx, argc, restriction, shape);
+    match st.last_expr_kind == |acor|::EXPR_CALL {
+        true -> |acor|::bind_argument_result(st, fn_idx, argc),
+        _ -> {}
+    };
     |acor|::retain_argument(st, idx, argc, record);
     |acor|::emit_push(st, 0);
     let next_argc: u64 = ((argc as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
@@ -2019,18 +2027,23 @@ machine finish_transition_arm(
     };
 }
 
+machine incompatible_byte(
+    kind: u64
+) -> bool {
+    kind == |acor|::EXPR_BOOL || kind == |acor|::EXPR_NONBYTE || |acor|::outside_byte(kind)
+}
+
 machine check_byte_value(
     st: @mutable |acor|::CompilerState,
     expected: bool
 ) {
     transition {
         !expected -> {},
-        |acor|::outside_byte(st.last_expr_kind) -> |acor|::set_err(st, |acor|::ERR_TYPING),
+        incompatible_byte(st.last_expr_kind) -> |acor|::set_err(st, |acor|::ERR_TYPING),
         st.last_expr_kind == |acor|::EXPR_CALL -> {
             let callee: u64 = st.last_callee;
             constrain_result(st, callee, BYTE_RESULT);
         },
-        st.last_expr_kind == |acor|::EXPR_BOOL || st.last_expr_kind == |acor|::EXPR_NONBYTE -> |acor|::set_err(st, |acor|::ERR_TYPING),
         _ -> {}
     }
 }
@@ -3052,10 +3065,14 @@ machine parse_param_one(
         true -> |acor|::EXCLUSIVE,
         _ -> 0
     };
+    let shape: u64 = match kind == |acor|::BYTE_SLOT {
+        true -> |acor|::BYTE_PARAMETER,
+        _ -> record
+    };
     // By-value record parameters need a copy, not a borrowed address.
     match kind == 2 {
         true -> |acor|::set_err(st, |acor|::ERR_UNSUPPORTED),
-        _ -> |acor|::constrain_parameter(st, machine_index, count, restriction, record)
+        _ -> |acor|::constrain_parameter(st, machine_index, count, restriction, shape)
     };
     _ = |acor|::add_var(st, s, l, kind, 8, 1, 0);
     match st.tok_kind == |acor|::TK_COMMA {
@@ -3192,6 +3209,22 @@ machine apply_fixups(
     }
 }
 
+machine check_argument_result(
+    st: @mutable |acor|::CompilerState,
+    callee: u64,
+    slot: u64
+) {
+    transition slot < |acor|::MAX_MACHINES * |acor|::MAX_VARS {
+        true -> {
+            match st.m_param[slot] as u64 / 4 == |acor|::BYTE_PARAMETER + 1 {
+                true -> constrain_result(st, callee, BYTE_RESULT),
+                _ -> {}
+            };
+        },
+        _ -> |acor|::set_err(st, |acor|::ERR_CAPACITY)
+    }
+}
+
 machine apply_fixup_one(
     st: @mutable |acor|::CompilerState,
     i: u64
@@ -3199,11 +3232,16 @@ machine apply_fixup_one(
     requires i < |acor|::MAX_FIXUPS
     terminates by 4 * (|acor|::MAX_FIXUPS - i) + 2
 {
-    let fn_idx: u64 = st.fx_fn[i];
+    let encoded: u64 = st.fx_fn[i];
+    let fn_idx: u64 = encoded % |acor|::MAX_MACHINES;
+    let destination: u64 = encoded / |acor|::MAX_MACHINES;
+    match destination > 0 {
+        true -> check_argument_result(st, fn_idx, destination - 1),
+        _ -> {}
+    };
     let ppos: u64 = st.fx_pos[i];
-    transition fn_idx < |acor|::MAX_MACHINES {
-        true -> apply_fixup_target(st, i, fn_idx, ppos),
-        _ -> |acor|::set_err(st, |acor|::ERR_RESOLUTION)
+    transition {
+        _ -> apply_fixup_target(st, i, fn_idx, ppos)
     }
 }
 

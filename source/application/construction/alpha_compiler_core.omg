@@ -187,11 +187,12 @@ public data CompilerState {
     m_defined: [u8; 512];
     m_byte_result: [u8; 512];
     // 512 machines * 48 parameters. The low two bits store the access
-    // constraint. The remaining bits store the one-based record tag.
+    // constraint. The remaining bits store a one-based parameter tag.
     m_param: [u8; 24576];
     m_parent: [u64; 512];
     m_count: u64;
     fx_pos: [u64; 5120];
+    // Target machine plus an optional one-based destination parameter.
     fx_fn: [u64; 5120];
     fx_count: u64;
     u_start: [u64; 64];
@@ -1708,6 +1709,11 @@ public machine check_arity(
     }
 }
 
+// Shapes below MAX_DATAS identify records. MAX_DATAS is a scalar with
+// no byte constraint. These two refinements conflict with one another.
+public const BYTE_PARAMETER: u64 = 17;
+public const NONBYTE_ARGUMENT: u64 = 18;
+
 // A call without exclusive access rules out a writable parameter. An
 // exclusive argument can also satisfy a reader. Accumulate the constraint
 // by machine and position so declaration order and intervening calls do
@@ -1719,10 +1725,10 @@ public machine constrain_parameter(
     machine_index: u64,
     position: u64,
     access: u8,
-    record: u64
+    shape: u64
 ) {
-    transition machine_index < MAX_MACHINES && position < MAX_VARS && record <= MAX_DATAS && access <= EXCLUSIVE {
-        true -> constrain(compiler, machine_index, position, access, record),
+    transition machine_index < MAX_MACHINES && position < MAX_VARS && shape <= NONBYTE_ARGUMENT && access <= EXCLUSIVE {
+        true -> constrain(compiler, machine_index, position, access, shape),
         _ -> set_err(compiler, ERR_CAPACITY)
     }
 
@@ -1731,24 +1737,57 @@ public machine constrain_parameter(
         machine_index: u64,
         position: u64,
         access: u8,
-        record: u64
+        shape: u64
     )
-        requires machine_index < MAX_MACHINES, position < MAX_VARS, record <= MAX_DATAS, access <= EXCLUSIVE
+        requires machine_index < MAX_MACHINES, position < MAX_VARS, shape <= NONBYTE_ARGUMENT, access <= EXCLUSIVE
     {
         let slot: u64 = machine_index * MAX_VARS + position;
         let packed: u64 = compiler.m_param[slot] as u64;
         let previous_tag: u64 = packed / 4;
         let prior: u64 = packed % 4;
-        let tag: u64 = record + 1;
+        let tag: u64 = shape + 1;
+        let any_scalar: u64 = MAX_DATAS + 1;
         transition {
-            previous_tag != 0 && previous_tag != tag -> set_err(compiler, ERR_TYPING),
+            previous_tag != 0 && previous_tag != tag && (previous_tag < any_scalar || tag < any_scalar) -> set_err(compiler, ERR_TYPING),
+            previous_tag > any_scalar && tag > any_scalar && previous_tag != tag -> set_err(compiler, ERR_TYPING),
             prior != 0 && access != 0 && prior != access as u64 -> set_err(compiler, ERR_CHECKING),
-            // An unconstrained argument cannot erase an earlier restriction.
-            prior != 0 -> {},
             _ -> {
-                compiler.m_param[slot] = (tag * 4 + access as u64) as u8;
+                // Retain each restriction independently across later calls.
+                let merged_tag: u64 = match previous_tag > tag {
+                    true -> previous_tag,
+                    _ -> tag
+                };
+                let merged_access: u64 = match prior != 0 {
+                    true -> prior,
+                    _ -> access as u64
+                };
+                compiler.m_param[slot] = (merged_tag * 4 + merged_access) as u8;
             }
         }
+    }
+}
+
+// A direct call used as an argument always emits a non-tail fixup.
+// Attach the destination to that fixup so both signatures can follow
+// the caller. Zero above the machine index means no such dependency.
+public machine bind_argument_result(
+    st: @mutable CompilerState,
+    target: u64,
+    position: u64
+) {
+    let count: u64 = st.fx_count;
+    let callee: u64 = st.last_callee;
+    transition count > 0 && count <= MAX_FIXUPS && target < MAX_MACHINES && position < MAX_VARS && callee < MAX_MACHINES {
+        true -> {
+            let slot: u64 = target * MAX_VARS + position;
+            match st.fx_fn[count - 1] == callee {
+                true -> {
+                    st.fx_fn[count - 1] = (slot + 1) * MAX_MACHINES + callee;
+                },
+                _ -> set_err(st, ERR_RESOLUTION)
+            };
+        },
+        _ -> set_err(st, ERR_CAPACITY)
     }
 }
 

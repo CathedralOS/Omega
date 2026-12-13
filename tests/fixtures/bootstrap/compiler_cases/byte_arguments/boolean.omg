@@ -1,0 +1,3 @@
+machine main() -> u8 { take(true) }
+
+machine take(b: u8) -> u8 { b }

@@ -1,0 +1,3 @@
+machine main() -> u8 { let value: u64 = 42; take(value as u8) }
+
+machine take(b: u8) -> u8 { b }

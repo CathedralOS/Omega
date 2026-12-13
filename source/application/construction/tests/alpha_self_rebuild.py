@@ -271,7 +271,7 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
     # reports a type error directly and must never publish a partial tape.
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
     cases = []
-    for suite in ("record_operands", "byte_call_results", "byte_bindings", "byte_literals"):
+    for suite in ("record_operands", "byte_call_results", "byte_bindings", "byte_literals", "byte_arguments"):
         cases.extend(fixture_rows(directory / suite))
     for name, packet, outcome, expected in cases:
         for compiler in (binary, gen2):
