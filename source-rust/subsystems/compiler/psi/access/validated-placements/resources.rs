@@ -823,8 +823,23 @@ pub(crate) mod run_relocation {
         } else {
             cells.truncate(1);
         }
-        if cells.windows(2).any(|pair| pair[0] >= pair[1]) {
+        let mut needs_sort = false;
+        let mut needs_dedup = false;
+        for pair in cells.windows(2) {
+            match pair[0].cmp(&pair[1]) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => needs_dedup = true,
+                std::cmp::Ordering::Greater => {
+                    needs_sort = true;
+                    needs_dedup = true;
+                    break;
+                }
+            }
+        }
+        if needs_sort {
             cells.sort_unstable();
+        }
+        if needs_dedup {
             cells.dedup();
         }
         let mut first = None;

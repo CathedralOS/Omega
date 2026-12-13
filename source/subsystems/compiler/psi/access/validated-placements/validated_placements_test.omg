@@ -19,8 +19,7 @@ machine require_true(
     reaches none
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -48,8 +47,7 @@ machine zero_commitment(
                 buf[idx] = 0u8;
                 fill_zero(buf, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -302,9 +300,13 @@ machine test_policy_and_unit_overlap_rules()
     };
     let partial_ext_wr: u8 = |pp|::validate_unit_exclusivity(@ext_wr[..], @frags[..], @dummy_regions[0..0]);
 
+    // Single atomic descriptor and all-stable descriptors skip destructive and atomic pair scans.
+    let single_atomic: u8 = |pp|::validate_unit_exclusivity(@atomic_descs[0..1], @frags[..], @dummy_regions[0..0]);
+    let stable_only: u8 = |pp|::validate_unit_exclusivity(@dest_descs[1..2], @frags[..], @dummy_regions[0..0]);
+
     require_true(ext_swap_status == |af|::ADM_INVALID_REGION_PERMISSIONS && full_cov && sorted_full_cov && empty_zero_cov && !empty_nonempty_cov
         && !partial_cov && mixed_atomic == |af|::ADM_ATOMIC_MIXED_WIDTH_OVERLAP && same_atomic == |af|::ADM_OK && dest_overlap == |af|::ADM_DESTRUCTIVE_OVERLAP
-        && partial_ext_wr == |af|::ADM_PARTIAL_EXTERNAL_WRITE);
+        && partial_ext_wr == |af|::ADM_PARTIAL_EXTERNAL_WRITE && single_atomic == |af|::ADM_OK && stable_only == |af|::ADM_OK);
 }
 
 // Verifies stack canonical encoding of all 5 FieldAccess kinds and deterministic fingerprints.

@@ -49,6 +49,10 @@ pub(crate) mod access_fields_validation {
 
         let mut descriptors = Vec::with_capacity(plan.entries.len());
         let mut field_regions = Vec::new();
+        let mut has_external_write = false;
+        let mut has_destructive_descriptor = false;
+        let mut atomic_descriptor_count = 0usize;
+        let mut has_destructive_region = false;
         for entry in &plan.entries {
             if let FieldAccess::Region {
                 byte_length,
@@ -99,6 +103,7 @@ pub(crate) mod access_fields_validation {
                     )));
                 };
                 validate_transfer_range(&entry.field, offset, byte_length, layout_size)?;
+                has_destructive_region |= permissions.take;
                 field_regions.push(FieldRegion {
                     key: entry.key,
                     field: entry.field.clone(),
@@ -122,6 +127,15 @@ pub(crate) mod access_fields_validation {
                     layout,
                     layout_size,
                 )?;
+            if policy.observation == ObservationModel::External && policy.permissions.write {
+                has_external_write = true;
+            }
+            if policy.permissions.take {
+                has_destructive_descriptor = true;
+            }
+            if policy.observation == ObservationModel::Atomic {
+                atomic_descriptor_count += 1;
+            }
             descriptors.push(FieldAccessDescriptor {
                 key: entry.key,
                 field: entry.field.clone(),
@@ -134,52 +148,58 @@ pub(crate) mod access_fields_validation {
                 exposure: policy.exposure,
             });
         }
-        validate_external_write_units(&descriptors)?;
-        validate_destructive_access_units(&descriptors)?;
-        if !field_regions.is_empty() {
-            for descriptor in descriptors
-                .iter()
-                .filter(|descriptor| descriptor.permissions.take)
-            {
-                if let Some(region) = field_regions.iter().find(|region| {
-                    descriptor
-                        .effect_footprint
-                        .overlaps(RelativeEffectFootprint::new(
-                            region.byte_offset,
-                            region.byte_length,
-                        ))
-                }) {
-                    return Err(AccessPlanDiagnostic(format!(
-                        "destructive field `{}` overlaps structural field `{}`; one destructive unit derives one whole-snapshot take",
-                        descriptor.field, region.field,
-                    )));
+        if has_external_write {
+            validate_external_write_units(&descriptors)?;
+        }
+        if has_destructive_descriptor {
+            validate_destructive_access_units(&descriptors)?;
+            if !field_regions.is_empty() {
+                for descriptor in descriptors
+                    .iter()
+                    .filter(|descriptor| descriptor.permissions.take)
+                {
+                    if let Some(region) = field_regions.iter().find(|region| {
+                        descriptor
+                            .effect_footprint
+                            .overlaps(RelativeEffectFootprint::new(
+                                region.byte_offset,
+                                region.byte_length,
+                            ))
+                    }) {
+                        return Err(AccessPlanDiagnostic(format!(
+                            "destructive field `{}` overlaps structural field `{}`; one destructive unit derives one whole-snapshot take",
+                            descriptor.field, region.field,
+                        )));
+                    }
                 }
             }
         }
-        if descriptors.len() > 1 {
+        if atomic_descriptor_count > 1 {
             validate_atomic_transfer_units(&descriptors)?;
         }
-        for destructive in field_regions
-            .iter()
-            .filter(|region| region.permissions.take)
-        {
-            let footprint =
-                RelativeEffectFootprint::new(destructive.byte_offset, destructive.byte_length);
-            if descriptors
+        if has_destructive_region {
+            for destructive in field_regions
                 .iter()
-                .any(|descriptor| descriptor.effect_footprint.overlaps(footprint))
-                || field_regions.iter().any(|other| {
-                    other.key != destructive.key
-                        && footprint.overlaps(RelativeEffectFootprint::new(
-                            other.byte_offset,
-                            other.byte_length,
-                        ))
-                })
+                .filter(|region| region.permissions.take)
             {
-                return Err(AccessPlanDiagnostic(format!(
-                    "destructive structural field `{}` overlaps another accessible field",
-                    destructive.field
-                )));
+                let footprint =
+                    RelativeEffectFootprint::new(destructive.byte_offset, destructive.byte_length);
+                if descriptors
+                    .iter()
+                    .any(|descriptor| descriptor.effect_footprint.overlaps(footprint))
+                    || field_regions.iter().any(|other| {
+                        other.key != destructive.key
+                            && footprint.overlaps(RelativeEffectFootprint::new(
+                                other.byte_offset,
+                                other.byte_length,
+                            ))
+                    })
+                {
+                    return Err(AccessPlanDiagnostic(format!(
+                        "destructive structural field `{}` overlaps another accessible field",
+                        destructive.field
+                    )));
+                }
             }
         }
 
@@ -463,17 +483,17 @@ pub(crate) mod access_fields_validation {
         layout: &LayoutPlanReport,
         layout_size: u64,
     ) -> Result<(u64, LogicalFieldExtent, RelativeEffectFootprint), AccessPlanDiagnostic> {
-        let placements = layout
+        let mut placements = layout
             .entries
             .iter()
             .filter(|entry| entry.field == field)
-            .map(|entry| entry.placement)
-            .collect::<Vec<_>>();
-        if placements.is_empty() {
+            .map(|entry| entry.placement);
+        let Some(first) = placements.next() else {
             return Err(AccessPlanDiagnostic(format!(
                 "access field `{field}` does not exist in the layout plan"
             )));
-        }
+        };
+        let second = placements.next();
 
         let fragment = |offset, destination_lsb, source_lsb, width| {
             LogicalFieldFragment::from_layout_placement(offset, destination_lsb, source_lsb, width)
@@ -484,77 +504,82 @@ pub(crate) mod access_fields_validation {
                 })
         };
         let transfer_bytes = u64::from(transfer_width_bits / 8);
-        match placements.as_slice() {
-            [LayoutPlacementReport::At { offset }] => {
-                let offset = *offset;
-                validate_transfer_range(field, offset, transfer_bytes, layout_size)?;
-                Ok((
-                    offset,
-                    LogicalFieldExtent {
-                        fragments: vec![fragment(offset, 0, 0, u64::from(transfer_width_bits))?],
-                    },
-                    RelativeEffectFootprint::new(offset, transfer_bytes),
-                ))
-            }
-            placements => {
-                let mut container = None;
-                let mut fragments = Vec::with_capacity(placements.len());
-                for placement in placements {
-                    let LayoutPlacementReport::Bits {
-                        container: candidate,
-                        container_width,
-                        destination_lsb,
-                        source_lsb,
-                        width,
-                    } = placement
-                    else {
-                        return Err(AccessPlanDiagnostic(format!(
-                            "access field `{field}` mixes whole and fragmented placement"
-                        )));
-                    };
-                    if *container_width != u64::from(transfer_width_bits) {
-                        return Err(AccessPlanDiagnostic(format!(
-                            "access field `{}` requests a {}-bit transfer over a {container_width}-bit container",
-                            field, transfer_width_bits
-                        )));
-                    }
-                    if container
-                        .replace(*candidate)
-                        .is_some_and(|prior| prior != *candidate)
-                    {
-                        return Err(AccessPlanDiagnostic(format!(
-                            "fragmented field `{}` spans multiple containers and cannot be projected through one exact access",
-                            field
-                        )));
-                    }
-                    fragments.push(fragment(*candidate, *destination_lsb, *source_lsb, *width)?);
-                }
-                let container = container.expect("nonempty placements");
-                validate_transfer_range(field, container, transfer_bytes, layout_size)?;
-                if fragments.len() > 1
-                    && !fragments.is_sorted_by_key(|fragment| {
-                        (
-                            fragment.source_bit_offset,
-                            fragment.layout_bit_offset,
-                            fragment.width_bits,
-                        )
-                    })
-                {
-                    fragments.sort_unstable_by_key(|fragment| {
-                        (
-                            fragment.source_bit_offset,
-                            fragment.layout_bit_offset,
-                            fragment.width_bits,
-                        )
-                    });
-                }
-                Ok((
-                    container,
-                    LogicalFieldExtent { fragments },
-                    RelativeEffectFootprint::new(container, transfer_bytes),
-                ))
-            }
+        if let (LayoutPlacementReport::At { offset }, None) = (first, second) {
+            validate_transfer_range(field, offset, transfer_bytes, layout_size)?;
+            return Ok((
+                offset,
+                LogicalFieldExtent {
+                    fragments: vec![fragment(offset, 0, 0, u64::from(transfer_width_bits))?],
+                },
+                RelativeEffectFootprint::new(offset, transfer_bytes),
+            ));
         }
+
+        let mut container = None;
+        let mut fragments: Vec<LogicalFieldFragment> =
+            Vec::with_capacity(1 + usize::from(second.is_some()));
+        let mut fragments_sorted = true;
+        for placement in std::iter::once(first).chain(second).chain(placements) {
+            let LayoutPlacementReport::Bits {
+                container: candidate,
+                container_width,
+                destination_lsb,
+                source_lsb,
+                width,
+            } = placement
+            else {
+                return Err(AccessPlanDiagnostic(format!(
+                    "access field `{field}` mixes whole and fragmented placement"
+                )));
+            };
+            if container_width != u64::from(transfer_width_bits) {
+                return Err(AccessPlanDiagnostic(format!(
+                    "access field `{}` requests a {}-bit transfer over a {container_width}-bit container",
+                    field, transfer_width_bits
+                )));
+            }
+            if container
+                .replace(candidate)
+                .is_some_and(|prior| prior != candidate)
+            {
+                return Err(AccessPlanDiagnostic(format!(
+                    "fragmented field `{}` spans multiple containers and cannot be projected through one exact access",
+                    field
+                )));
+            }
+            let next_fragment = fragment(candidate, destination_lsb, source_lsb, width)?;
+            if fragments_sorted
+                && let Some(prior_fragment) = fragments.last()
+                && (
+                    prior_fragment.source_bit_offset,
+                    prior_fragment.layout_bit_offset,
+                    prior_fragment.width_bits,
+                ) > (
+                    next_fragment.source_bit_offset,
+                    next_fragment.layout_bit_offset,
+                    next_fragment.width_bits,
+                )
+            {
+                fragments_sorted = false;
+            }
+            fragments.push(next_fragment);
+        }
+        let container = container.expect("nonempty placements");
+        validate_transfer_range(field, container, transfer_bytes, layout_size)?;
+        if !fragments_sorted && fragments.len() > 1 {
+            fragments.sort_unstable_by_key(|fragment| {
+                (
+                    fragment.source_bit_offset,
+                    fragment.layout_bit_offset,
+                    fragment.width_bits,
+                )
+            });
+        }
+        Ok((
+            container,
+            LogicalFieldExtent { fragments },
+            RelativeEffectFootprint::new(container, transfer_bytes),
+        ))
     }
 
     fn validate_transfer_range(
@@ -752,14 +777,34 @@ pub(crate) mod normalized_identities {
             None => digest.byte(0),
         }
         hash_u64_sha(digest, layout.align);
+        if layout.entries.is_empty() {
+            hash_u64_sha(digest, 0);
+            return;
+        }
+        if let [single] = layout.entries.as_slice() {
+            let mut single_bytes = Vec::with_capacity(64);
+            write_canonical_layout_entry_bytes(single, &mut single_bytes);
+            hash_u64_sha(digest, 1);
+            hash_u64_sha(digest, single_bytes.len() as u64);
+            digest.raw(&single_bytes);
+            return;
+        }
         let mut arena = Vec::with_capacity(layout.entries.len() * 32);
-        let mut spans = Vec::with_capacity(layout.entries.len());
+        let mut spans: Vec<(usize, usize)> = Vec::with_capacity(layout.entries.len());
+        let mut spans_sorted = true;
         for entry in &layout.entries {
             let start = arena.len();
             write_canonical_layout_entry_bytes(entry, &mut arena);
-            spans.push((start, arena.len()));
+            let end = arena.len();
+            if spans_sorted
+                && let Some(&(prior_start, prior_end)) = spans.last()
+                && arena[prior_start..prior_end] > arena[start..end]
+            {
+                spans_sorted = false;
+            }
+            spans.push((start, end));
         }
-        if spans.len() > 1 {
+        if !spans_sorted {
             spans.sort_unstable_by(|&(a_start, a_end), &(b_start, b_end)| {
                 arena[a_start..a_end].cmp(&arena[b_start..b_end])
             });
