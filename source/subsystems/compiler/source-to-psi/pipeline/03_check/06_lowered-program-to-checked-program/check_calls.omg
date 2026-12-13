@@ -597,8 +597,16 @@ machine invalidate_argument_root(
     frame: CallInvalidation,
     state: @mutable |cst|::CheckState
 ) {
-    transition root == frame.root && root > 0 && root < |psi|::MAX_PLACES && frame.retained != 0 {
-        true -> {
+    // The callee can write through a slice parameter but cannot
+    // replace its descriptor. The element cache was retired by the loan
+    // walk. Refresh content keys as for a direct element write, keeping
+    // the same length observation for the caller's bounds.
+    transition {
+        root > 0 && root <= body.place_count && root < |psi|::MAX_PLACES && body.places[root].kind == |psi|::PLACE_PARAM && body.places[root].type_id == |psi|::TY_SLICE -> {
+            |cint|::forget_borrowed_case_views(root, frame.keep_case, state);
+            |cown|::invalidate_place_keys(body, root, state);
+        },
+        root == frame.root && root > 0 && root < |psi|::MAX_PLACES && frame.retained != 0 -> {
             |cint|::forget_borrowed_case_views(root, frame.keep_case, state);
             invalidate_fields(program, body, root, body.places[root].field_count, frame.retained, 0, state);
         },
