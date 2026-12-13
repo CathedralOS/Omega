@@ -62,14 +62,171 @@ fn implication(premise: Proposition, conclusion: Proposition) -> Proposition {
     }
 }
 
-fn remap_atoms(value: &Proposition, atoms: &[(PropositionId, PropositionId)]) -> Proposition {
+const ATOM_CORRESPONDENCE_INLINE_LIMIT: usize = 16;
+
+fn hash_proposition_id(id: PropositionId) -> u64 {
+    use std::hash::BuildHasher as _;
+    arena::BuildIndexHasher.hash_one(id)
+}
+
+#[derive(Default)]
+struct AtomCorrespondenceTable {
+    entries: Vec<(PropositionId, PropositionId)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl AtomCorrespondenceTable {
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn get(&self, source: PropositionId) -> Option<PropositionId> {
+        let Some(slots) = &self.slots else {
+            return self
+                .entries
+                .iter()
+                .find(|&&(entry_source, _)| entry_source == source)
+                .map(|&(_, target)| target);
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash_proposition_id(source) as usize) & mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (entry_source, target) = self.entries[entry_index];
+            if entry_source == source {
+                return Some(target);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn insert_consistent(
+        &mut self,
+        source: PropositionId,
+        target: PropositionId,
+    ) -> Result<(), &'static str> {
+        if self.slots.is_none() {
+            if let Some(&(_, existing_target)) = self
+                .entries
+                .iter()
+                .find(|&&(entry_source, _)| entry_source == source)
+            {
+                if existing_target != target {
+                    return Err("refinement evidence correspondence is ambiguous");
+                }
+                return Ok(());
+            }
+            self.entries.push((source, target));
+            if self.entries.len() > ATOM_CORRESPONDENCE_INLINE_LIMIT {
+                self.rebuild_slots((ATOM_CORRESPONDENCE_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return Ok(());
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash_proposition_id(source) as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) if self.entries[entry_index].0 == source => {
+                    if self.entries[entry_index].1 != target {
+                        return Err("refinement evidence correspondence is ambiguous");
+                    }
+                    return Ok(());
+                }
+                Some(_) => slot_position = (slot_position + 1) & mask,
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push((source, target));
+                    slots[slot_position] = Some(entry_index);
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, &(entry_source, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (hash_proposition_id(entry_source) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
+
+const RETAINED_OBLIGATION_INLINE_LIMIT: usize = 16;
+
+fn hash_obligation_id(id: semantic_vocabulary::ObligationId) -> u64 {
+    use std::hash::BuildHasher as _;
+    arena::BuildIndexHasher.hash_one(id)
+}
+
+#[derive(Default)]
+struct RetainedObligationSet {
+    entries: Vec<semantic_vocabulary::ObligationId>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl RetainedObligationSet {
+    fn insert(&mut self, id: semantic_vocabulary::ObligationId) -> bool {
+        if self.slots.is_none() {
+            if self.entries.contains(&id) {
+                return false;
+            }
+            self.entries.push(id);
+            if self.entries.len() > RETAINED_OBLIGATION_INLINE_LIMIT {
+                self.rebuild_slots((RETAINED_OBLIGATION_INLINE_LIMIT * 2).next_power_of_two() * 2);
+            }
+            return true;
+        }
+        if let Some(slots) = &self.slots
+            && (self.entries.len() + 1) * 10 > slots.len() * 7
+        {
+            self.rebuild_slots(slots.len() * 2);
+        }
+        let slots = self.slots.as_mut().expect("promoted slots exist");
+        let mask = slots.len() - 1;
+        let mut slot_position = (hash_obligation_id(id) as usize) & mask;
+        loop {
+            match slots[slot_position] {
+                Some(entry_index) if self.entries[entry_index] == id => return false,
+                Some(_) => slot_position = (slot_position + 1) & mask,
+                None => {
+                    let entry_index = self.entries.len();
+                    self.entries.push(id);
+                    slots[slot_position] = Some(entry_index);
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn rebuild_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mask = capacity - 1;
+        for (entry_index, &entry_id) in self.entries.iter().enumerate() {
+            let mut slot_position = (hash_obligation_id(entry_id) as usize) & mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+}
+
+fn remap_atoms(value: &Proposition, atoms: &AtomCorrespondenceTable) -> Proposition {
     match value {
-        Proposition::Atom(id) => Proposition::Atom(
-            atoms
-                .binary_search_by_key(id, |(source, _)| *source)
-                .ok()
-                .map_or(*id, |position| atoms[position].1),
-        ),
+        Proposition::Atom(id) => Proposition::Atom(atoms.get(*id).unwrap_or(*id)),
         Proposition::Conjunction(values) => Proposition::Conjunction(
             values
                 .iter()
@@ -515,23 +672,13 @@ pub fn contract_refinement_goals(
             }
         }
     }
-    let mut atoms: Vec<(PropositionId, PropositionId)> = Vec::new();
+    let mut atoms = AtomCorrespondenceTable::default();
     for source in &selected_lanes {
         for target in &required_lanes {
             if same_evidence_meaning(module, source, target)? {
                 let source = lane_proposition(module, source)?;
                 let target = lane_proposition(module, target)?;
-                if atoms.last().is_none_or(|(last_id, _)| *last_id < source) {
-                    atoms.push((source, target));
-                } else {
-                    match atoms.binary_search_by_key(&source, |(id, _)| *id) {
-                        Ok(position) if atoms[position].1 != target => {
-                            return Err("refinement evidence correspondence is ambiguous");
-                        }
-                        Ok(_) => {}
-                        Err(position) => atoms.insert(position, (source, target)),
-                    }
-                }
+                atoms.insert_consistent(source, target)?;
             }
         }
     }
@@ -833,7 +980,7 @@ pub fn validate_descriptor_refinement_evidence(
         &module.proofs.evidence_contract_lanes,
     )?;
     let mut accepted = Vec::new();
-    let mut retained_ids = Vec::new();
+    let mut retained_ids = RetainedObligationSet::default();
     for descriptor in &module.execution.callables.descriptors {
         let goals = descriptor_refinement_goals(module, descriptor.id)?;
         if goals.len() != descriptor.refinement_evidence.len() {
@@ -841,13 +988,8 @@ pub fn validate_descriptor_refinement_evidence(
         }
         let context = callable_refinement_context(module, descriptor.contract)?;
         for ((id, goal), proof_evidence) in goals.into_iter().zip(&descriptor.refinement_evidence) {
-            if retained_ids.last().is_none_or(|last_id| *last_id < id) {
-                retained_ids.push(id);
-            } else {
-                let Err(position) = retained_ids.binary_search(&id) else {
-                    return Err("descriptor refinements alias an obligation identity");
-                };
-                retained_ids.insert(position, id);
+            if !retained_ids.insert(id) {
+                return Err("descriptor refinements alias an obligation identity");
             }
             accepted.push(proof_admission::verify_obligation(&context,
                 &proof_admission::Obligation { id, proposition: goal.proposition, class: proof_admission::ObligationClass::Derivable },
@@ -1026,4 +1168,51 @@ pub fn validate_callable_evidence_contracts_in(
         return Err("runtime evidence lane has no exact callable owner");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod correspondence_and_obligation_tests {
+    use super::{AtomCorrespondenceTable, RetainedObligationSet};
+    use semantic_vocabulary::{ObligationId, PropositionId};
+
+    #[test]
+    fn atom_correspondence_table_promotes_and_detects_ambiguity() {
+        let mut table = AtomCorrespondenceTable::default();
+        assert!(table.is_empty());
+        for step in (1..=36u64).rev() {
+            let source = PropositionId::new(step).unwrap();
+            let target = PropositionId::new(step + 1000).unwrap();
+            assert!(table.insert_consistent(source, target).is_ok());
+            assert!(table.insert_consistent(source, target).is_ok());
+        }
+        assert!(table.slots.is_some());
+        for step in 1..=36u64 {
+            assert_eq!(
+                table.get(PropositionId::new(step).unwrap()),
+                Some(PropositionId::new(step + 1000).unwrap())
+            );
+        }
+        assert!(
+            table
+                .insert_consistent(
+                    PropositionId::new(5).unwrap(),
+                    PropositionId::new(9999).unwrap()
+                )
+                .is_err()
+        );
+        assert_eq!(table.get(PropositionId::new(500).unwrap()), None);
+    }
+
+    #[test]
+    fn retained_obligation_set_promotes_and_detects_duplicates() {
+        let mut retained = RetainedObligationSet::default();
+        for step in (1..=40u64).rev() {
+            let id = ObligationId::new(step * 7).unwrap();
+            assert!(retained.insert(id));
+            assert!(!retained.insert(id));
+        }
+        assert!(retained.slots.is_some());
+        assert!(!retained.insert(ObligationId::new(7).unwrap()));
+        assert!(retained.insert(ObligationId::new(9999).unwrap()));
+    }
 }
