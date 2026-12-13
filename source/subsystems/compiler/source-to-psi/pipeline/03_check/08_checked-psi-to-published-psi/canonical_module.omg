@@ -408,7 +408,7 @@ public machine canonical_stage03_append_checked(
             !plan_fixpoint(ir, cs, flow, ir.block_count) -> false,
             // Terminating machines with control cycles require ranked_scc,
             // which this scalar profile does not yet emit. Fail closed.
-            requires_termination && has_control_cycle(ir, @flow) -> false,
+            requires_termination && has_control_cycle(ir, flow) -> false,
             _ -> analyze_fixpoint(ir, flow, ir.block_count + 1)
         }
     }
@@ -670,7 +670,7 @@ public machine canonical_stage03_append_checked(
                     _ -> 0
                 };
                 mutable next_inputs: BlockInputs;
-                inherit_into(@mutable next_inputs, @flow, first, second, 0);
+                inherit_into(@mutable next_inputs, flow, first, second, 0);
                 let ok: bool = match term.op == |psi|::OP_JUMP || term.arg0 == 0 {
                     true -> true,
                     _ -> need_value(@mutable next_inputs, term.arg0)
