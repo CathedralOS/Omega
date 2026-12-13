@@ -2,6 +2,7 @@ use cost_model.omg as cm;
 use dp_extract.omg as dp;
 use bounded.omg as bd;
 use byte_oracle.omg as bo;
+use noltis_cover.omg as nc;
 
 public data TestBufs {
     topo: [u32; 8];
@@ -13,6 +14,7 @@ public data TestBufs {
     sched: [u32; 8];
     bytes_ws: |bd|::BytesSolveWorkspace;
     oracle_ws: |bo|::OracleWorkspace;
+    noltis_ws: |nc|::NoltisCoverWorkspace;
 }
 
 public trait AegraphDpExtractTests {
@@ -1198,4 +1200,217 @@ public machine test_byte_oracle_solve_verify_and_errors(
         @mutable bufs.oracle_ws
     );
     require_true(res_cross.status == |bo|::ORACLE_OK && res_cross.bytes == 8589934591u64);
+}
+
+public machine test_noltis_and_bipartite_cover_certificate(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    // 1. Koes & Goldstein Fig. 3 (`noltis.rs::paper_figure_three_removes_the_shared_literal_overlap`):
+    //    c0 = [5B ()], c1 = [1B (c0), 5B () swallowing c0], c2 = [1B (c0), 5B () swallowing c0], c3 = [1B (c1, c2)].
+    let edges1: [u32; 4] = [0u32, 0u32, 1u32, 2u32];
+    let choices1: [|bo|::OracleChoice; 6] = [
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 5u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 1u32,
+            children_start: 0u32,
+            children_len: 1u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 5u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 1u32,
+            children_start: 1u32,
+            children_len: 1u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 5u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 1u32,
+            children_start: 2u32,
+            children_len: 2u32
+        }
+    ];
+    let interior1: [u32; 6] = [
+        |nc|::NOLTIS_NONE_U32,
+        |nc|::NOLTIS_NONE_U32,
+        0u32,
+        |nc|::NOLTIS_NONE_U32,
+        0u32,
+        |nc|::NOLTIS_NONE_U32
+    ];
+    let classes1: [|bo|::OracleClassSpan; 4] = [
+        |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 1u32 },
+        |bo|::OracleClassSpan { choices_start: 1u32, choices_len: 2u32 },
+        |bo|::OracleClassSpan { choices_start: 3u32, choices_len: 2u32 },
+        |bo|::OracleClassSpan { choices_start: 5u32, choices_len: 1u32 }
+    ];
+    let roots1: [u32; 1] = [3u32];
+
+    // First greedy tiling picks folded 5B tiles -> 11 bytes.
+    let no_fixed: [bool; 32] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    require_true(|nc|::noltis_tile(4u64, @classes1[..], @choices1[..], @edges1[..], @interior1[..], @roots1[..], @no_fixed[..], false, @mutable bufs.noltis_ws));
+    let v_first: |bo|::OracleOutcome = |bo|::oracle_verify(
+        4u64,
+        @classes1[..],
+        @choices1[..],
+        @edges1[..],
+        @roots1[..],
+        @bufs.noltis_ws.plan_has[0u64..4u64],
+        @bufs.noltis_ws.plan_choice[0u64..4u64],
+        @mutable bufs.oracle_ws
+    );
+    require_true(v_first.status == |bo|::ORACLE_OK && v_first.bytes == 11u64);
+
+    // NOLTIS fixes c0 and removes the shared literal overlap -> 8 bytes, matching byte_oracle!
+    require_true(|nc|::noltis_solve(4u64, @classes1[..], @choices1[..], @edges1[..], @interior1[..], @roots1[..], false, @mutable bufs.noltis_ws));
+    require_true(bufs.noltis_ws.fixed[0u64] && !bufs.noltis_ws.fixed[1u64] && !bufs.noltis_ws.fixed[2u64] && !bufs.noltis_ws.fixed[3u64]);
+    let v_noltis: |bo|::OracleOutcome = |bo|::oracle_verify(
+        4u64,
+        @classes1[..],
+        @choices1[..],
+        @edges1[..],
+        @roots1[..],
+        @bufs.noltis_ws.plan_has[0u64..4u64],
+        @bufs.noltis_ws.plan_choice[0u64..4u64],
+        @mutable bufs.oracle_ws
+    );
+    require_true(v_noltis.status == |bo|::ORACLE_OK && v_noltis.bytes == 8u64);
+
+    // 2. Bipartite min-cut & dual-packing exact certificate (`cover.rs`):
+    //    Optional producers: c0 (shift, 4B), c1 (const, 5B), c2 (const, 5B).
+    //    Required sums (roots 3, 4):
+    //      c3: [Add(c0, c1) 3B, AddImm(c0) 5B, AddShifted(c1) 4B]  -> edge (c0, c1)
+    //      c4: [Add(c0, c2) 3B, AddImm(c0) 5B, AddShifted(c2) 4B]  -> edge (c0, c2)
+    //    Choosing c0 alone covers both edges (cost 4 + 5 + 5 = 14B) vs choosing c1+c2 (5 + 5 + 4 + 4 = 18B)
+    //    vs choosing c0+c1+c2 (4 + 5 + 5 + 3 + 3 = 20B). Exact min-cut proves 14B with dual_packed == dual_paid!
+    let edges2: [u32; 8] = [0u32, 1u32, 0u32, 1u32, 0u32, 2u32, 0u32, 2u32];
+    let choices2: [|bo|::OracleChoice; 9] = [
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 5u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 5u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 3u32,
+            children_start: 0u32,
+            children_len: 2u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 5u32,
+            children_start: 2u32,
+            children_len: 1u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 4u32,
+            children_start: 3u32,
+            children_len: 1u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 3u32,
+            children_start: 4u32,
+            children_len: 2u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 5u32,
+            children_start: 6u32,
+            children_len: 1u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 4u32,
+            children_start: 7u32,
+            children_len: 1u32
+        }
+    ];
+    let classes2: [|bo|::OracleClassSpan; 5] = [
+        |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 1u32 },
+        |bo|::OracleClassSpan { choices_start: 1u32, choices_len: 1u32 },
+        |bo|::OracleClassSpan { choices_start: 2u32, choices_len: 1u32 },
+        |bo|::OracleClassSpan { choices_start: 3u32, choices_len: 3u32 },
+        |bo|::OracleClassSpan { choices_start: 6u32, choices_len: 3u32 }
+    ];
+    let roots2: [u32; 2] = [3u32, 4u32];
+    let cov: |nc|::CoverOutcome = |nc|::cover_certify_bipartite(
+        5u64,
+        @classes2[..],
+        @choices2[..],
+        @edges2[..],
+        @roots2[..],
+        @mutable bufs.noltis_ws,
+        @mutable bufs.oracle_ws
+    );
+    let oracle_ref: |bo|::OracleOutcome = |bo|::oracle_solve(5u64, @classes2[..], @choices2[..], @edges2[..], @roots2[..], 100u64, @mutable bufs.oracle_ws);
+    require_true(cov.valid && cov.kind == |nc|::COVER_KIND_BIPARTITE && cov.edge_count == 2u64);
+    require_true(oracle_ref.status == |bo|::ORACLE_OK && cov.exact_bytes == oracle_ref.bytes && cov.exact_bytes == 14u64);
+    require_true(cov.dual_packed == cov.dual_paid && cov.dual_packed > 0i64);
 }

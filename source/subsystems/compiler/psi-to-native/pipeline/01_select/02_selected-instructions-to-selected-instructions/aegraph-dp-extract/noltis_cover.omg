@@ -1,0 +1,2243 @@
+// Paired NOLTIS overlap-removal tiling (Koes & Goldstein, CGO 2008, listings 1-4)
+// and offline bipartite min-cut / dual-packing exact certificates for additive
+// pre-placement extraction.
+// Mirrors `aegraph/noltis.rs` and `aegraph/noltis/cover.rs` 1:1.
+
+use byte_oracle.omg as bo;
+
+public const NOLTIS_MAX_CLASSES: u64 = 32u64;
+public const NOLTIS_MAX_NODES: u64 = 34u64;
+public const NOLTIS_MATRIX_LEN: u64 = 1156u64;
+public const NOLTIS_MAX_EDGES: u64 = 64u64;
+public const NOLTIS_NONE_U32: u32 = 4294967295u32;
+public const NOLTIS_NONE_U64: u64 = 18446744073709551615u64;
+
+public const COVER_KIND_FIXED: u8 = 0u8;
+public const COVER_KIND_INDEPENDENT: u8 = 1u8;
+public const COVER_KIND_UNARY: u8 = 2u8;
+public const COVER_KIND_BIPARTITE: u8 = 3u8;
+
+public data CoverEdge [copy] {
+    left: u64;
+    right: u64;
+}
+
+public data CoverOutcome [copy] {
+    valid: bool;
+    kind: u8;
+    exact_bytes: u64;
+    dual_packed: i64;
+    dual_paid: i64;
+    edge_count: u64;
+}
+
+data PricePick [copy] {
+    found: bool;
+    cost: i64;
+    choice_index: u64;
+}
+
+data TilePick [copy] {
+    found: bool;
+    cost: i64;
+    priority: u64;
+    choice_index: u64;
+}
+
+public data NoltisCoverWorkspace {
+    // NOLTIS tiling state
+    costs: [i64; 32];
+    best_choice: [u64; 32];
+    plan_has: [bool; 32];
+    plan_choice: [u64; 32];
+    fixed: [bool; 32];
+    cover_count: [u64; 32];
+    covers: [u64; 1024];
+    pending: [u64; 256];
+    // Cover reduction & Edmonds-Karp min-cut state
+    required: [bool; 32];
+    available: [bool; 32];
+    selected: [bool; 32];
+    weight: [i64; 32];
+    edges: [CoverEdge; 64];
+    side: [u8; 32];
+    left_side: [bool; 32];
+    capacity: [i64; 1156];
+    residual: [i64; 1156];
+    bfs_parent: [u64; 34];
+    bfs_queue: [u64; 34];
+    dual_loads: [i64; 32];
+}
+
+machine sat_add_i64(
+    left: i64,
+    right: i64
+) -> i64 {
+    let max_i64: i64 = 9223372036854775807i64;
+    let min_i64: i64 = -9223372036854775807i64;
+    match right > 0i64 && left > max_i64 - right {
+        true -> max_i64,
+        _ ->
+            match right < 0i64 && left < min_i64 - right {
+                true -> min_i64,
+                _ -> left + right
+            }
+    }
+}
+
+machine sat_sub_i64(
+    left: i64,
+    right: i64
+) -> i64 {
+    let max_i64: i64 = 9223372036854775807i64;
+    let min_i64: i64 = -9223372036854775807i64;
+    match right < min_i64 {
+        true -> sat_add_i64(sat_add_i64(left, max_i64), 1i64),
+        _ -> sat_add_i64(left, 0i64 - right)
+    }
+}
+
+machine sum_children_costs_loop(
+    child_edges: @[u32],
+    children_start: u64,
+    children_len: u64,
+    costs: @[i64],
+    skip_has: bool,
+    skip_node: u64,
+    offset: u64,
+    acc: i64
+) -> i64
+    requires costs.length == 32u64 && offset <= children_len
+    terminates by children_len - offset
+{
+    transition offset < children_len {
+        true ->
+            match children_start <= child_edges.length && offset < child_edges.length - children_start {
+                true -> {
+                    let child: u64 = child_edges[children_start + offset] as u64;
+                    let next_acc: i64 = match (!skip_has || child != skip_node) && child < 32u64 {
+                        true -> sat_add_i64(acc, costs[child]),
+                        _ -> acc
+                    };
+                    sum_children_costs_loop(child_edges, children_start, children_len, costs, skip_has, skip_node, offset + 1u64, next_acc)
+                },
+                _ -> acc
+            },
+        _ -> acc
+    }
+}
+
+machine choice_contains_child_loop(
+    child_edges: @[u32],
+    children_start: u64,
+    children_len: u64,
+    target_child: u64,
+    offset: u64
+) -> bool
+    requires offset <= children_len
+    terminates by children_len - offset
+{
+    transition offset < children_len {
+        true ->
+            match children_start <= child_edges.length && offset < child_edges.length - children_start {
+                true ->
+                    match (child_edges[children_start + offset] as u64) == target_child {
+                        true -> true,
+                        _ -> choice_contains_child_loop(child_edges, children_start, children_len, target_child, offset + 1u64)
+                    },
+                _ -> false
+            },
+        _ -> false
+    }
+}
+
+machine pick_best_tile_for_class(
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    interior: @[u32],
+    choices_start: u64,
+    choices_len: u64,
+    costs: @[i64],
+    fixed: @[bool],
+    reverse_ties: bool,
+    offset: u64,
+    best: TilePick
+) -> TilePick
+    requires costs.length == 32u64 && fixed.length == 32u64 && offset <= choices_len
+    terminates by choices_len - offset
+{
+    transition offset < choices_len {
+        true ->
+            match choices_start <= choices.length && offset < choices.length - choices_start && choices_start <= interior.length && offset < interior.length - choices_start {
+                true -> {
+                    let global_idx: u64 = choices_start + offset;
+                    let ch: |bo|::OracleChoice = choices[global_idx];
+                    let swallowed: u32 = interior[global_idx];
+                    let allowed: bool = ch.has_bytes && (swallowed == NOLTIS_NONE_U32 || ((swallowed as u64) < 32u64 && !fixed[swallowed as u64]));
+                    let next_best: TilePick = match allowed {
+                        true -> {
+                            let inputs_cost: i64 = sum_children_costs_loop(
+                                child_edges,
+                                ch.children_start as u64,
+                                ch.children_len as u64,
+                                costs,
+                                false,
+                                0u64,
+                                0u64,
+                                0i64
+                            );
+                            let total_cost: i64 = sat_add_i64(ch.bytes as i64, inputs_cost);
+                            let priority: u64 = match reverse_ties {
+                                true -> choices_len - offset,
+                                _ -> offset
+                            };
+                            let beats: bool = !best.found || total_cost < best.cost || (total_cost == best.cost && priority < best.priority);
+                            match beats {
+                                true -> TilePick {
+                                        found: true,
+                                        cost: total_cost,
+                                        priority: priority,
+                                        choice_index: offset
+                                    },
+                                _ -> best
+                            }
+                        },
+                        _ -> best
+                    };
+                    pick_best_tile_for_class(choices, child_edges, interior, choices_start, choices_len, costs, fixed, reverse_ties, offset + 1u64, next_best)
+                },
+                _ -> best
+            },
+        _ -> best
+    }
+}
+
+machine noltis_dp_classes_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    interior: @[u32],
+    fixed: @[bool],
+    reverse_ties: bool,
+    costs: @mutable [i64],
+    best_choice: @mutable [u64],
+    class_index: u64
+) -> bool
+    requires class_count <= 32u64 && class_count <= classes.length
+    requires fixed.length == 32u64 && costs.length == 32u64 && best_choice.length == 32u64 && class_index <= class_count
+    terminates by class_count - class_index
+{
+    transition class_index < class_count {
+        true -> {
+            let span: |bo|::OracleClassSpan = classes[class_index];
+            let pick: TilePick = pick_best_tile_for_class(
+                choices,
+                child_edges,
+                interior,
+                span.choices_start as u64,
+                span.choices_len as u64,
+                costs,
+                fixed,
+                reverse_ties,
+                0u64,
+                TilePick { found: false, cost: 0i64, priority: 0u64, choice_index: 0u64 }
+            );
+            match !pick.found {
+                true -> false,
+                _ -> {
+                    costs[class_index] = pick.cost;
+                    best_choice[class_index] = pick.choice_index;
+                    noltis_dp_classes_loop(class_count, classes, choices, child_edges, interior, fixed, reverse_ties, costs, best_choice, class_index + 1u64)
+                }
+            }
+        },
+        _ -> true
+    }
+}
+
+machine clear_noltis_plan_loop(
+    ws: @mutable NoltisCoverWorkspace,
+    class_index: u64
+)
+    requires class_index <= 32u64
+    terminates by 32u64 - class_index
+{
+    transition class_index < 32u64 {
+        true -> {
+            ws.plan_has[class_index] = false;
+            ws.plan_choice[class_index] = 0u64;
+            ws.cover_count[class_index] = 0u64;
+            clear_noltis_plan_loop(ws, class_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine push_u32_roots_u64(
+    roots: @[u32],
+    pending: @mutable [u64],
+    pending_len: @mutable u64,
+    root_index: u64
+) -> bool
+    requires pending.length == 256u64 && root_index <= roots.length
+    terminates by roots.length - root_index
+{
+    transition root_index < roots.length {
+        true ->
+            match $pending_len < 256u64 {
+                true -> {
+                    pending[$pending_len] = roots[root_index] as u64;
+                    $pending_len = $pending_len + 1u64;
+                    push_u32_roots_u64(roots, pending, pending_len, root_index + 1u64)
+                },
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine push_choice_children_u64(
+    child_edges: @[u32],
+    children_start: u64,
+    children_len: u64,
+    pending: @mutable [u64],
+    pending_len: @mutable u64,
+    offset: u64
+)
+    requires pending.length == 256u64 && offset <= children_len
+    terminates by children_len - offset
+{
+    transition offset < children_len {
+        true -> {
+            match children_start <= child_edges.length && offset < child_edges.length - children_start && $pending_len < 256u64 {
+                true -> {
+                    pending[$pending_len] = child_edges[children_start + offset] as u64;
+                    $pending_len = $pending_len + 1u64;
+                },
+                _ -> {}
+            };
+            push_choice_children_u64(child_edges, children_start, children_len, pending, pending_len, offset + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine record_cover(
+    node_idx: u64,
+    cover_root: u64,
+    cover_count: @mutable [u64],
+    covers: @mutable [u64]
+)
+    requires cover_count.length == 32u64 && covers.length == 1024u64
+{
+    match node_idx < 32u64 {
+        true -> {
+            let cnt: u64 = cover_count[node_idx];
+            match cnt < 32u64 {
+                true -> {
+                    let slot: u64 = node_idx * 32u64 + cnt;
+                    covers[slot] = cover_root;
+                    cover_count[node_idx] = cnt + 1u64;
+                },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    }
+}
+
+machine reconstruct_noltis_covers_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    interior: @[u32],
+    ws: @mutable NoltisCoverWorkspace,
+    pending_len: @mutable u64,
+    steps_left: u64
+)
+    requires class_count <= 32u64 && class_count <= classes.length
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= 256u64 {
+        true -> {
+            let pop_pos: u64 = $pending_len - 1u64;
+            $pending_len = pop_pos;
+            let root: u64 = ws.pending[pop_pos];
+            match root < class_count && root < 32u64 && !ws.plan_has[root] {
+                true -> {
+                    let chosen: u64 = ws.best_choice[root];
+                    ws.plan_has[root] = true;
+                    ws.plan_choice[root] = chosen;
+                    record_cover(root, root, @mutable ws.cover_count[..], @mutable ws.covers[..]);
+                    let span: |bo|::OracleClassSpan = classes[root];
+                    let cstart: u64 = span.choices_start as u64;
+                    let clen: u64 = span.choices_len as u64;
+                    match chosen < clen && cstart <= choices.length && chosen < choices.length - cstart {
+                        true -> {
+                            let global_idx: u64 = cstart + chosen;
+                            match global_idx < interior.length {
+                                true -> {
+                                    let swallowed: u32 = interior[global_idx];
+                                    match swallowed != NOLTIS_NONE_U32 {
+                                        true -> {
+                                            record_cover(swallowed as u64, root, @mutable ws.cover_count[..], @mutable ws.covers[..]);
+                                        },
+                                        _ -> {}
+                                    };
+                                },
+                                _ -> {}
+                            };
+                            let ch: |bo|::OracleChoice = choices[global_idx];
+                            push_choice_children_u64(child_edges, ch.children_start as u64, ch.children_len as u64, @mutable ws.pending[..], pending_len, 0u64);
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            reconstruct_noltis_covers_loop(class_count, classes, choices, child_edges, interior, ws, pending_len, steps_left - 1u64)
+        },
+        _ -> {}
+    }
+}
+
+// Mirrors `noltis.rs::Problem::tile`.
+public machine noltis_tile(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    interior: @[u32],
+    roots: @[u32],
+    fixed: @[bool],
+    reverse_ties: bool,
+    ws: @mutable NoltisCoverWorkspace
+) -> bool {
+    match class_count > 32u64 || class_count > classes.length || fixed.length < 32u64 {
+        true -> false,
+        _ -> {
+            let dp_ok: bool = noltis_dp_classes_loop(
+                class_count,
+                classes,
+                choices,
+                child_edges,
+                interior,
+                @fixed[0u64..32u64],
+                reverse_ties,
+                @mutable ws.costs[..],
+                @mutable ws.best_choice[..],
+                0u64
+            );
+            match !dp_ok {
+                true -> false,
+                _ -> {
+                    clear_noltis_plan_loop(ws, 0u64);
+                    mutable pending_len: u64 = 0u64;
+                    let pushed: bool = push_u32_roots_u64(roots, @mutable ws.pending[..], @mutable pending_len, 0u64);
+                    match !pushed {
+                        true -> false,
+                        _ -> {
+                            reconstruct_noltis_covers_loop(class_count, classes, choices, child_edges, interior, ws, @mutable pending_len, 512u64);
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine min_cut_cost_for_root_loop(
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    choices_start: u64,
+    choices_len: u64,
+    target_node: u64,
+    costs: @[i64],
+    offset: u64,
+    best: PricePick
+) -> PricePick
+    requires costs.length == 32u64 && offset <= choices_len
+    terminates by choices_len - offset
+{
+    transition offset < choices_len {
+        true ->
+            match choices_start <= choices.length && offset < choices.length - choices_start {
+                true -> {
+                    let ch: |bo|::OracleChoice = choices[choices_start + offset];
+                    let has_node: bool = ch.has_bytes && choice_contains_child_loop(
+                        child_edges,
+                        ch.children_start as u64,
+                        ch.children_len as u64,
+                        target_node,
+                        0u64
+                    );
+                    let next_best: PricePick = match has_node {
+                        true -> {
+                            let rest_cost: i64 = sum_children_costs_loop(
+                                child_edges,
+                                ch.children_start as u64,
+                                ch.children_len as u64,
+                                costs,
+                                true,
+                                target_node,
+                                0u64,
+                                0i64
+                            );
+                            let total: i64 = sat_add_i64(ch.bytes as i64, rest_cost);
+                            match !best.found || total < best.cost {
+                                true -> PricePick { found: true, cost: total, choice_index: offset },
+                                _ -> best
+                            }
+                        },
+                        _ -> best
+                    };
+                    min_cut_cost_for_root_loop(choices, child_edges, choices_start, choices_len, target_node, costs, offset + 1u64, next_best)
+                },
+                _ -> best
+            },
+        _ -> best
+    }
+}
+
+machine choice_index_in_bounds(
+    cstart: u64,
+    offset: u64,
+    limit: u64
+) -> u64
+    ensures result <= limit
+{
+    match cstart <= limit {
+        true ->
+            match offset < limit - cstart {
+                true -> cstart + offset,
+                _ -> limit
+            },
+        _ -> limit
+    }
+}
+
+machine eval_node_overlap_covers_loop(
+    node_idx: u64,
+    cover_total: u64,
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    ws: @NoltisCoverWorkspace,
+    overlap: @mutable i64,
+    separate: @mutable i64,
+    cover_pos: u64
+) -> bool
+    requires node_idx < 32u64 && cover_total <= 32u64 && class_count <= 32u64 && class_count <= classes.length && cover_pos <= cover_total
+    terminates by cover_total - cover_pos
+{
+    transition cover_pos < cover_total {
+        true -> {
+            let root: u64 = ws.covers[node_idx * 32u64 + cover_pos];
+            match root < class_count && root < 32u64 && root < classes.length && ws.plan_has[root] {
+                true -> {
+                    let span: |bo|::OracleClassSpan = classes[root];
+                    let cstart: u64 = span.choices_start as u64;
+                    let clen: u64 = span.choices_len as u64;
+                    let sel_idx: u64 = ws.plan_choice[root];
+                    let choice_pos: u64 = choice_index_in_bounds(cstart, sel_idx, choices.length);
+                    match sel_idx < clen && choice_pos < choices.length {
+                        true -> {
+                            let sel: |bo|::OracleChoice = choices[choice_pos];
+                            $overlap = sat_add_i64($overlap, sel.bytes as i64);
+                            match root == node_idx {
+                                true ->
+                                    eval_node_overlap_covers_loop(
+                                        node_idx,
+                                        cover_total,
+                                        class_count,
+                                        classes,
+                                        choices,
+                                        child_edges,
+                                        ws,
+                                        overlap,
+                                        separate,
+                                        cover_pos + 1u64
+                                    ),
+                                _ -> {
+                                    let cut_pick: PricePick = min_cut_cost_for_root_loop(
+                                        choices,
+                                        child_edges,
+                                        cstart,
+                                        clen,
+                                        node_idx,
+                                        @ws.costs[..],
+                                        0u64,
+                                        PricePick { found: false, cost: 0i64, choice_index: 0u64 }
+                                    );
+                                    match !cut_pick.found {
+                                        true -> false,
+                                        _ -> {
+                                            let outside: i64 = sum_children_costs_loop(
+                                                child_edges,
+                                                sel.children_start as u64,
+                                                sel.children_len as u64,
+                                                @ws.costs[..],
+                                                false,
+                                                0u64,
+                                                0u64,
+                                                0i64
+                                            );
+                                            $separate = sat_add_i64($separate, sat_sub_i64(cut_pick.cost, outside));
+                                            eval_node_overlap_covers_loop(
+                                                node_idx,
+                                                cover_total,
+                                                class_count,
+                                                classes,
+                                                choices,
+                                                child_edges,
+                                                ws,
+                                                overlap,
+                                                separate,
+                                                cover_pos + 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine decide_fixed_nodes_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    ws: @NoltisCoverWorkspace,
+    out_fixed: @mutable [bool],
+    node_idx: u64
+) -> bool
+    requires class_count <= 32u64 && class_count <= classes.length && out_fixed.length == 32u64 && node_idx <= class_count
+    terminates by class_count - node_idx
+{
+    transition node_idx < class_count {
+        true -> {
+            let cnt: u64 = ws.cover_count[node_idx];
+            match cnt < 2u64 || cnt > 32u64 {
+                true -> decide_fixed_nodes_loop(class_count, classes, choices, child_edges, ws, out_fixed, node_idx + 1u64),
+                _ -> {
+                    mutable overlap: i64 = 0i64;
+                    mutable separate: i64 = ws.costs[node_idx];
+                    let ok: bool = eval_node_overlap_covers_loop(
+                        node_idx,
+                        cnt,
+                        class_count,
+                        classes,
+                        choices,
+                        child_edges,
+                        ws,
+                        @mutable overlap,
+                        @mutable separate,
+                        0u64
+                    );
+                    match !ok {
+                        true -> false,
+                        _ -> {
+                            out_fixed[node_idx] = separate < overlap;
+                            decide_fixed_nodes_loop(class_count, classes, choices, child_edges, ws, out_fixed, node_idx + 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        _ -> true
+    }
+}
+
+machine zero_bool32_loop(
+    buf: @mutable [bool],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        true -> {
+            buf[idx] = false;
+            zero_bool32_loop(buf, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine copy_bool32_loop(
+    src: @[bool],
+    dst: @mutable [bool],
+    idx: u64
+)
+    requires src.length == 32u64 && dst.length == 32u64 && idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx < 32u64 {
+        true -> {
+            dst[idx] = src[idx];
+            copy_bool32_loop(src, dst, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+// Mirrors `noltis.rs::Problem::noltis` 1:1.
+// Writes winning plan into `ws.plan_has`/`ws.plan_choice` and fixed mask into `ws.fixed`.
+public machine noltis_solve(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    interior: @[u32],
+    roots: @[u32],
+    reverse_ties: bool,
+    ws: @mutable NoltisCoverWorkspace
+) -> bool {
+    match class_count > 32u64 || class_count > classes.length {
+        true -> false,
+        _ -> {
+            mutable empty_fixed: [bool; 32];
+            zero_bool32_loop(@mutable empty_fixed[..], 0u64);
+            let first_ok: bool = noltis_tile(class_count, classes, choices, child_edges, interior, roots, @empty_fixed[..], reverse_ties, ws);
+            match !first_ok {
+                true -> false,
+                _ -> {
+                    mutable next_fixed: [bool; 32];
+                    zero_bool32_loop(@mutable next_fixed[..], 0u64);
+                    let decided: bool = decide_fixed_nodes_loop(class_count, classes, choices, child_edges, ws, @mutable next_fixed[..], 0u64);
+                    match !decided {
+                        true -> false,
+                        _ -> {
+                            copy_bool32_loop(@next_fixed[..], @mutable ws.fixed[..], 0u64);
+                            noltis_tile(class_count, classes, choices, child_edges, interior, roots, @next_fixed[..], reverse_ties, ws)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Part 2: Bipartite Vertex-Cover Reduction & Edmonds-Karp Exact Certificate
+// Mirrors `aegraph/noltis/cover.rs` 1:1.
+// =========================================================================
+
+machine choice_all_children_available(
+    child_edges: @[u32],
+    children_start: u64,
+    children_len: u64,
+    available: @[bool],
+    offset: u64
+) -> bool
+    requires available.length == 32u64 && offset <= children_len
+    terminates by children_len - offset
+{
+    transition offset < children_len {
+        true ->
+            match children_start <= child_edges.length && offset < child_edges.length - children_start {
+                true -> {
+                    let child: u64 = child_edges[children_start + offset] as u64;
+                    match child < 32u64 && available[child] {
+                        true -> choice_all_children_available(child_edges, children_start, children_len, available, offset + 1u64),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine cover_price_class_loop(
+    cstart: u64,
+    clen: u64,
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    available: @[bool],
+    offset: u64,
+    best: PricePick
+) -> PricePick
+    requires available.length == 32u64 && offset <= clen
+    terminates by clen - offset
+{
+    transition offset < clen {
+        true ->
+            match cstart <= choices.length && offset < choices.length - cstart {
+                true -> {
+                    let ch: |bo|::OracleChoice = choices[cstart + offset];
+                    let ok: bool = ch.has_bytes && choice_all_children_available(child_edges, ch.children_start as u64, ch.children_len as u64, available, 0u64);
+                    let next_best: PricePick = match ok {
+                        true -> {
+                            let cost: i64 = ch.bytes as i64;
+                            match !best.found || cost < best.cost {
+                                true -> PricePick { found: true, cost: cost, choice_index: offset },
+                                _ -> best
+                            }
+                        },
+                        _ -> best
+                    };
+                    cover_price_class_loop(cstart, clen, choices, child_edges, available, offset + 1u64, next_best)
+                },
+                _ -> best
+            },
+        _ -> best
+    }
+}
+
+machine cover_price_class(
+    span: |bo|::OracleClassSpan,
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    available: @[bool],
+    offset: u64,
+    best: PricePick
+) -> PricePick
+    requires available.length == 32u64 && offset == 0u64
+{
+    cover_price_class_loop(span.choices_start as u64, span.choices_len as u64, choices, child_edges, available, 0u64, best)
+}
+
+machine check_class_priced_and_free(
+    choices: @[|bo|::OracleChoice],
+    choices_start: u64,
+    choices_len: u64,
+    offset: u64,
+    found_free: @mutable bool
+) -> bool
+    requires offset <= choices_len
+    terminates by choices_len - offset
+{
+    transition offset < choices_len {
+        true ->
+            match choices_start <= choices.length && offset < choices.length - choices_start {
+                true -> {
+                    let ch: |bo|::OracleChoice = choices[choices_start + offset];
+                    match !ch.has_bytes {
+                        true -> false,
+                        _ -> {
+                            match ch.bytes == 0u32 && ch.children_len == 0u32 {
+                                true -> {
+                                    $found_free = true;
+                                },
+                                _ -> {}
+                            };
+                            check_class_priced_and_free(choices, choices_start, choices_len, offset + 1u64, found_free)
+                        }
+                    }
+                },
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine init_mandatory_classes_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    required: @mutable [bool],
+    has_multi_choice: @mutable bool,
+    class_index: u64
+) -> bool
+    requires class_count <= 32u64 && class_count <= classes.length && required.length == 32u64 && class_index <= class_count
+    terminates by class_count - class_index
+{
+    transition class_index < class_count {
+        true -> {
+            let span: |bo|::OracleClassSpan = classes[class_index];
+            let clen: u64 = span.choices_len as u64;
+            match clen == 0u64 {
+                true -> false,
+                _ -> {
+                    match clen > 1u64 {
+                        true -> {
+                            $has_multi_choice = true;
+                        },
+                        _ -> {}
+                    };
+                    mutable found_free: bool = false;
+                    let priced_ok: bool = check_class_priced_and_free(choices, span.choices_start as u64, clen, 0u64, @mutable found_free);
+                    match !priced_ok {
+                        true -> false,
+                        _ -> {
+                            required[class_index] = found_free;
+                            init_mandatory_classes_loop(class_count, classes, choices, required, has_multi_choice, class_index + 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        _ -> true
+    }
+}
+
+machine all_choices_contain_child(
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    choices_start: u64,
+    choices_len: u64,
+    target_child: u64,
+    offset: u64
+) -> bool
+    requires offset <= choices_len
+    terminates by choices_len - offset
+{
+    transition offset < choices_len {
+        true ->
+            match choices_start <= choices.length && offset < choices.length - choices_start {
+                true -> {
+                    let ch: |bo|::OracleChoice = choices[choices_start + offset];
+                    match choice_contains_child_loop(child_edges, ch.children_start as u64, ch.children_len as u64, target_child, 0u64) {
+                        true -> all_choices_contain_child(choices, child_edges, choices_start, choices_len, target_child, offset + 1u64),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine push_common_children_loop(
+    cstart: u64,
+    clen: u64,
+    span: |bo|::OracleClassSpan,
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    pending: @mutable [u64],
+    pending_len: @mutable u64,
+    offset: u64
+)
+    requires pending.length == 256u64 && offset <= clen
+    terminates by clen - offset
+{
+    transition offset < clen {
+        true -> {
+            match cstart <= child_edges.length && offset < child_edges.length - cstart {
+                true -> {
+                    let child: u64 = child_edges[cstart + offset] as u64;
+                    match all_choices_contain_child(choices, child_edges, span.choices_start as u64, span.choices_len as u64, child, 0u64) && $pending_len < 256u64 {
+                        true -> {
+                            pending[$pending_len] = child;
+                            $pending_len = $pending_len + 1u64;
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            push_common_children_loop(cstart, clen, span, choices, child_edges, pending, pending_len, offset + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine propagate_mandatory_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    required: @mutable [bool],
+    pending: @mutable [u64],
+    pending_len: @mutable u64,
+    steps_left: u64
+)
+    requires class_count <= 32u64 && class_count <= classes.length && required.length == 32u64 && pending.length == 256u64
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= 256u64 {
+        true -> {
+            let pop_pos: u64 = $pending_len - 1u64;
+            $pending_len = pop_pos;
+            let root: u64 = pending[pop_pos];
+            match root < class_count && root < 32u64 && !required[root] {
+                true -> {
+                    required[root] = true;
+                    let span: |bo|::OracleClassSpan = classes[root];
+                    let cstart: u64 = span.choices_start as u64;
+                    match span.choices_len > 0u32 && cstart < choices.length {
+                        true -> {
+                            let first_ch: |bo|::OracleChoice = choices[cstart];
+                            push_common_children_loop(
+                                first_ch.children_start as u64,
+                                first_ch.children_len as u64,
+                                span,
+                                choices,
+                                child_edges,
+                                pending,
+                                pending_len,
+                                0u64
+                            );
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            propagate_mandatory_loop(class_count, classes, choices, child_edges, required, pending, pending_len, steps_left - 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine collect_optional_in_choice(
+    child_edges: @[u32],
+    children_start: u64,
+    children_len: u64,
+    class_count: u64,
+    required: @[bool],
+    opt0: @mutable u64,
+    opt1: @mutable u64,
+    opt_len: @mutable u64,
+    offset: u64
+) -> bool
+    requires class_count <= 32u64 && required.length == 32u64 && offset <= children_len
+    terminates by children_len - offset
+{
+    transition offset < children_len {
+        true ->
+            match children_start <= child_edges.length && offset < child_edges.length - children_start {
+                true -> {
+                    let child: u64 = child_edges[children_start + offset] as u64;
+                    match child >= class_count || child >= 32u64 {
+                        true -> false,
+                        _ ->
+                            match required[child] || ($opt_len >= 1u64 && $opt0 == child) || ($opt_len >= 2u64 && $opt1 == child) {
+                                true ->
+                                    collect_optional_in_choice(
+                                        child_edges,
+                                        children_start,
+                                        children_len,
+                                        class_count,
+                                        required,
+                                        opt0,
+                                        opt1,
+                                        opt_len,
+                                        offset + 1u64
+                                    ),
+                                _ ->
+                                    match $opt_len == 0u64 {
+                                        true -> {
+                                            $opt0 = child;
+                                            $opt_len = 1u64;
+                                            collect_optional_in_choice(
+                                                child_edges,
+                                                children_start,
+                                                children_len,
+                                                class_count,
+                                                required,
+                                                opt0,
+                                                opt1,
+                                                opt_len,
+                                                offset + 1u64
+                                            )
+                                        },
+                                        _ ->
+                                            match $opt_len == 1u64 {
+                                                true -> {
+                                                    $opt1 = child;
+                                                    $opt_len = 2u64;
+                                                    collect_optional_in_choice(
+                                                        child_edges,
+                                                        children_start,
+                                                        children_len,
+                                                        class_count,
+                                                        required,
+                                                        opt0,
+                                                        opt1,
+                                                        opt_len,
+                                                        offset + 1u64
+                                                    )
+                                                },
+                                                _ -> false
+                                            }
+                                    }
+                            }
+                    }
+                },
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine collect_optional_in_class(
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    choices_start: u64,
+    choices_len: u64,
+    class_count: u64,
+    required: @[bool],
+    opt0: @mutable u64,
+    opt1: @mutable u64,
+    opt_len: @mutable u64,
+    offset: u64
+) -> bool
+    requires class_count <= 32u64 && required.length == 32u64 && offset <= choices_len
+    terminates by choices_len - offset
+{
+    transition offset < choices_len {
+        true ->
+            match choices_start <= choices.length && offset < choices.length - choices_start {
+                true -> {
+                    let ch: |bo|::OracleChoice = choices[choices_start + offset];
+                    let ok: bool = collect_optional_in_choice(
+                        child_edges,
+                        ch.children_start as u64,
+                        ch.children_len as u64,
+                        class_count,
+                        required,
+                        opt0,
+                        opt1,
+                        opt_len,
+                        0u64
+                    );
+                    match !ok {
+                        true -> false,
+                        _ ->
+                            collect_optional_in_class(
+                                choices,
+                                child_edges,
+                                choices_start,
+                                choices_len,
+                                class_count,
+                                required,
+                                opt0,
+                                opt1,
+                                opt_len,
+                                offset + 1u64
+                            )
+                    }
+                },
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine reduce_cover_classes_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    ws: @mutable NoltisCoverWorkspace,
+    offset_cost: @mutable i64,
+    edge_count: @mutable u64,
+    kind: @mutable u8,
+    root_index: u64
+) -> bool
+    requires class_count <= 32u64 && class_count <= classes.length && root_index <= class_count
+    terminates by class_count - root_index
+{
+    transition root_index < class_count {
+        true -> {
+            let span: |bo|::OracleClassSpan = classes[root_index];
+            mutable opt0: u64 = 0u64;
+            mutable opt1: u64 = 0u64;
+            mutable opt_len: u64 = 0u64;
+            let opt_ok: bool = collect_optional_in_class(
+                choices,
+                child_edges,
+                span.choices_start as u64,
+                span.choices_len as u64,
+                class_count,
+                @ws.required[..],
+                @mutable opt0,
+                @mutable opt1,
+                @mutable opt_len,
+                0u64
+            );
+            match !opt_ok {
+                true -> false,
+                _ ->
+                    match !ws.required[root_index] {
+                        true ->
+                            match opt_len != 0u64 {
+                                true -> false,
+                                _ -> {
+                                    let p: PricePick = cover_price_class(
+                                        span,
+                                        choices,
+                                        child_edges,
+                                        @ws.available[..],
+                                        0u64,
+                                        PricePick { found: false, cost: 0i64, choice_index: 0u64 }
+                                    );
+                                    match !p.found {
+                                        true -> false,
+                                        _ -> {
+                                            ws.weight[root_index] = sat_add_i64(ws.weight[root_index], p.cost);
+                                            reduce_cover_classes_loop(
+                                                class_count,
+                                                classes,
+                                                choices,
+                                                child_edges,
+                                                ws,
+                                                offset_cost,
+                                                edge_count,
+                                                kind,
+                                                root_index + 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                        _ -> {
+                            let neither: PricePick = cover_price_class(
+                                span,
+                                choices,
+                                child_edges,
+                                @ws.available[..],
+                                0u64,
+                                PricePick { found: false, cost: 0i64, choice_index: 0u64 }
+                            );
+                            match opt_len == 0u64 {
+                                true ->
+                                    match !neither.found {
+                                        true -> false,
+                                        _ -> {
+                                            $offset_cost = sat_add_i64($offset_cost, neither.cost);
+                                            reduce_cover_classes_loop(
+                                                class_count,
+                                                classes,
+                                                choices,
+                                                child_edges,
+                                                ws,
+                                                offset_cost,
+                                                edge_count,
+                                                kind,
+                                                root_index + 1u64
+                                            )
+                                        }
+                                    },
+                                _ ->
+                                    match opt_len == 1u64 {
+                                        true ->
+                                            match !neither.found || opt0 >= 32u64 {
+                                                true -> false,
+                                                _ -> {
+                                                    ws.available[opt0] = true;
+                                                    let with_v: PricePick = cover_price_class(
+                                                        span,
+                                                        choices,
+                                                        child_edges,
+                                                        @ws.available[..],
+                                                        0u64,
+                                                        PricePick { found: false, cost: 0i64, choice_index: 0u64 }
+                                                    );
+                                                    ws.available[opt0] = false;
+                                                    match !with_v.found {
+                                                        true -> false,
+                                                        _ -> {
+                                                            ws.weight[opt0] = sat_add_i64(ws.weight[opt0], sat_sub_i64(with_v.cost, neither.cost));
+                                                            $offset_cost = sat_add_i64($offset_cost, neither.cost);
+                                                            match $kind != COVER_KIND_BIPARTITE {
+                                                                true -> {
+                                                                    $kind = COVER_KIND_UNARY;
+                                                                },
+                                                                _ -> {}
+                                                            };
+                                                            reduce_cover_classes_loop(
+                                                                class_count,
+                                                                classes,
+                                                                choices,
+                                                                child_edges,
+                                                                ws,
+                                                                offset_cost,
+                                                                edge_count,
+                                                                kind,
+                                                                root_index + 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                        _ ->
+                                            match neither.found || opt0 >= 32u64 || opt1 >= 32u64 || $edge_count >= 64u64 {
+                                                true -> false,
+                                                _ -> {
+                                                    ws.available[opt0] = true;
+                                                    let left_only: PricePick = cover_price_class(
+                                                        span,
+                                                        choices,
+                                                        child_edges,
+                                                        @ws.available[..],
+                                                        0u64,
+                                                        PricePick { found: false, cost: 0i64, choice_index: 0u64 }
+                                                    );
+                                                    ws.available[opt1] = true;
+                                                    let both: PricePick = cover_price_class(
+                                                        span,
+                                                        choices,
+                                                        child_edges,
+                                                        @ws.available[..],
+                                                        0u64,
+                                                        PricePick { found: false, cost: 0i64, choice_index: 0u64 }
+                                                    );
+                                                    ws.available[opt0] = false;
+                                                    let right_only: PricePick = cover_price_class(
+                                                        span,
+                                                        choices,
+                                                        child_edges,
+                                                        @ws.available[..],
+                                                        0u64,
+                                                        PricePick { found: false, cost: 0i64, choice_index: 0u64 }
+                                                    );
+                                                    ws.available[opt1] = false;
+                                                    match !left_only.found || !both.found || !right_only.found {
+                                                        true -> false,
+                                                        _ -> {
+                                                            $offset_cost = sat_add_i64(
+                                                                $offset_cost,
+                                                                sat_sub_i64(sat_add_i64(left_only.cost, right_only.cost), both.cost)
+                                                            );
+                                                            ws.weight[opt0] = sat_add_i64(ws.weight[opt0], sat_sub_i64(both.cost, right_only.cost));
+                                                            ws.weight[opt1] = sat_add_i64(ws.weight[opt1], sat_sub_i64(both.cost, left_only.cost));
+                                                            ws.edges[$edge_count] = CoverEdge { left: opt0, right: opt1 };
+                                                            $edge_count = $edge_count + 1u64;
+                                                            $kind = COVER_KIND_BIPARTITE;
+                                                            reduce_cover_classes_loop(
+                                                                class_count,
+                                                                classes,
+                                                                choices,
+                                                                child_edges,
+                                                                ws,
+                                                                offset_cost,
+                                                                edge_count,
+                                                                kind,
+                                                                root_index + 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        },
+        _ -> true
+    }
+}
+
+machine vertex_has_incident_edge(
+    edges: @[CoverEdge],
+    edge_count: u64,
+    vertex: u64,
+    edge_index: u64
+) -> bool
+    requires edge_count <= edges.length && edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    transition edge_index < edge_count {
+        true ->
+            match edges[edge_index].left == vertex || edges[edge_index].right == vertex {
+                true -> true,
+                _ -> vertex_has_incident_edge(edges, edge_count, vertex, edge_index + 1u64)
+            },
+        _ -> false
+    }
+}
+
+machine color_neighbors_loop(
+    vertex: u64,
+    vertex_color: u8,
+    edges: @[CoverEdge],
+    edge_count: u64,
+    side: @mutable [u8],
+    pending: @mutable [u64],
+    pending_len: @mutable u64,
+    edge_index: u64
+) -> bool
+    requires edge_count <= edges.length && side.length == 32u64 && pending.length == 256u64 && edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    transition edge_index < edge_count {
+        true -> {
+            let e: CoverEdge = edges[edge_index];
+            let has_other: bool = e.left == vertex || e.right == vertex;
+            let other: u64 = match e.left == vertex {
+                true -> e.right,
+                _ -> e.left
+            };
+            let opp_color: u8 = match vertex_color == 1u8 {
+                true -> 2u8,
+                _ -> 1u8
+            };
+            match has_other && other < 32u64 {
+                true ->
+                    match side[other] == vertex_color {
+                        true -> false,
+                        _ -> {
+                            match side[other] == 0u8 && $pending_len < 256u64 {
+                                true -> {
+                                    side[other] = opp_color;
+                                    pending[$pending_len] = other;
+                                    $pending_len = $pending_len + 1u64;
+                                },
+                                _ -> {}
+                            };
+                            color_neighbors_loop(vertex, vertex_color, edges, edge_count, side, pending, pending_len, edge_index + 1u64)
+                        }
+                    },
+                _ -> color_neighbors_loop(vertex, vertex_color, edges, edge_count, side, pending, pending_len, edge_index + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine orient_dfs_loop(
+    edges: @[CoverEdge],
+    edge_count: u64,
+    side: @mutable [u8],
+    pending: @mutable [u64],
+    pending_len: @mutable u64,
+    steps_left: u64
+) -> bool
+    requires edge_count <= edges.length && side.length == 32u64 && pending.length == 256u64
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= 256u64 {
+        true -> {
+            let pop_pos: u64 = $pending_len - 1u64;
+            $pending_len = pop_pos;
+            let v: u64 = pending[pop_pos];
+            match v < 32u64 {
+                true ->
+                    match !color_neighbors_loop(v, side[v], edges, edge_count, side, pending, pending_len, 0u64) {
+                        true -> false,
+                        _ -> orient_dfs_loop(edges, edge_count, side, pending, pending_len, steps_left - 1u64)
+                    },
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine orient_components_loop(
+    class_count: u64,
+    edges: @[CoverEdge],
+    edge_count: u64,
+    side: @mutable [u8],
+    pending: @mutable [u64],
+    root_vertex: u64
+) -> bool
+    requires class_count <= 32u64 && edge_count <= edges.length && side.length == 32u64 && pending.length == 256u64 && root_vertex <= class_count
+    terminates by class_count - root_vertex
+{
+    transition root_vertex < class_count {
+        true ->
+            match side[root_vertex] != 0u8 || !vertex_has_incident_edge(edges, edge_count, root_vertex, 0u64) {
+                true -> orient_components_loop(class_count, edges, edge_count, side, pending, root_vertex + 1u64),
+                _ -> {
+                    side[root_vertex] = 1u8;
+                    pending[0u64] = root_vertex;
+                    mutable pending_len: u64 = 1u64;
+                    match !orient_dfs_loop(edges, edge_count, side, pending, @mutable pending_len, 64u64) {
+                        true -> false,
+                        _ -> orient_components_loop(class_count, edges, edge_count, side, pending, root_vertex + 1u64)
+                    }
+                }
+            },
+        _ -> true
+    }
+}
+
+machine orient_edges_swap_loop(
+    edges: @mutable [CoverEdge],
+    edge_count: u64,
+    side: @[u8],
+    edge_index: u64
+)
+    requires edge_count <= edges.length && side.length == 32u64 && edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    transition edge_index < edge_count {
+        true -> {
+            let e: CoverEdge = edges[edge_index];
+            match e.left < 32u64 && side[e.left] == 2u8 {
+                true -> {
+                    edges[edge_index] = CoverEdge { left: e.right, right: e.left };
+                },
+                _ -> {}
+            };
+            orient_edges_swap_loop(edges, edge_count, side, edge_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine zero_i64_slice_loop(
+    buf: @mutable [i64],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            buf[idx] = 0i64;
+            zero_i64_slice_loop(buf, count, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine copy_i64_slice_loop(
+    src: @[i64],
+    dst: @mutable [i64],
+    count: u64,
+    idx: u64
+)
+    requires count <= src.length && count <= dst.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            dst[idx] = src[idx];
+            copy_i64_slice_loop(src, dst, count, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine sum_positive_weights_loop(
+    weight: @[i64],
+    class_count: u64,
+    idx: u64,
+    acc: i64
+) -> i64
+    requires class_count <= 32u64 && weight.length == 32u64 && idx <= class_count
+    terminates by class_count - idx
+{
+    transition idx < class_count {
+        true -> {
+            let w: i64 = weight[idx];
+            let next_acc: i64 = match w > 0i64 {
+                true -> sat_add_i64(acc, w),
+                _ -> acc
+            };
+            sum_positive_weights_loop(weight, class_count, idx + 1u64, next_acc)
+        },
+        _ -> acc
+    }
+}
+
+machine setup_flow_terminals_loop(
+    class_count: u64,
+    source: u64,
+    sink: u64,
+    size: u64,
+    weight: @[i64],
+    left_side: @[bool],
+    capacity: @mutable [i64],
+    vertex: u64
+)
+    requires class_count <= 32u64 && source == class_count && sink == class_count + 1u64 && size == class_count + 2u64
+    requires weight.length == 32u64 && left_side.length == 32u64 && capacity.length == 1156u64 && vertex <= class_count
+    terminates by class_count - vertex
+{
+    transition vertex < class_count {
+        true -> {
+            let w: i64 = match weight[vertex] > 0i64 {
+                true -> weight[vertex],
+                _ -> 0i64
+            };
+            match left_side[vertex] {
+                true -> {
+                    capacity[source * size + vertex] = w;
+                },
+                _ -> {
+                    capacity[vertex * size + sink] = w;
+                }
+            };
+            setup_flow_terminals_loop(class_count, source, sink, size, weight, left_side, capacity, vertex + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine setup_flow_edges_loop(
+    edges: @[CoverEdge],
+    edge_count: u64,
+    size: u64,
+    infinite: i64,
+    capacity: @mutable [i64],
+    edge_index: u64
+)
+    requires edge_count <= edges.length && size <= 34u64 && capacity.length == 1156u64 && edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    transition edge_index < edge_count {
+        true -> {
+            let e: CoverEdge = edges[edge_index];
+            match e.left < size && e.right < size {
+                true -> {
+                    capacity[e.left * size + e.right] = infinite;
+                },
+                _ -> {}
+            };
+            setup_flow_edges_loop(edges, edge_count, size, infinite, capacity, edge_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine reset_bfs_parent_loop(
+    parent: @mutable [u64],
+    size: u64,
+    idx: u64
+)
+    requires size <= parent.length && idx <= size
+    terminates by size - idx
+{
+    transition idx < size {
+        true -> {
+            parent[idx] = NOLTIS_NONE_U64;
+            reset_bfs_parent_loop(parent, size, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine bfs_relax_neighbors_loop(
+    vertex: u64,
+    size: u64,
+    residual: @[i64],
+    parent: @mutable [u64],
+    queue: @mutable [u64],
+    q_tail: @mutable u64,
+    other: u64
+)
+    requires vertex < size && size <= 34u64 && residual.length == 1156u64 && parent.length == 34u64 && queue.length == 34u64 && other <= size
+    terminates by size - other
+{
+    transition other < size {
+        true -> {
+            let pos: u64 = vertex * size + other;
+            match pos < 1156u64 && residual[pos] > 0i64 && parent[other] == NOLTIS_NONE_U64 && $q_tail < 34u64 {
+                true -> {
+                    parent[other] = vertex;
+                    queue[$q_tail] = other;
+                    $q_tail = $q_tail + 1u64;
+                },
+                _ -> {}
+            };
+            bfs_relax_neighbors_loop(vertex, size, residual, parent, queue, q_tail, other + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine bfs_run_loop(
+    size: u64,
+    residual: @[i64],
+    parent: @mutable [u64],
+    queue: @mutable [u64],
+    q_head: u64,
+    q_tail: @mutable u64,
+    steps_left: u64
+)
+    requires size <= 34u64 && residual.length == 1156u64 && parent.length == 34u64 && queue.length == 34u64
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && q_head < $q_tail && q_head < 34u64 {
+        true -> {
+            let vertex: u64 = queue[q_head];
+            match vertex < size {
+                true -> {
+                    bfs_relax_neighbors_loop(vertex, size, residual, parent, queue, q_tail, 0u64);
+                },
+                _ -> {}
+            };
+            bfs_run_loop(size, residual, parent, queue, q_head + 1u64, q_tail, steps_left - 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine bottleneck_along_path_loop(
+    vertex: u64,
+    source: u64,
+    size: u64,
+    parent: @[u64],
+    residual: @[i64],
+    amount: i64,
+    steps_left: u64
+) -> i64
+    requires size <= 34u64 && parent.length == 34u64 && residual.length == 1156u64
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && vertex != source && vertex < size {
+        true -> {
+            let prev: u64 = parent[vertex];
+            match prev < size {
+                true -> {
+                    let pos: u64 = prev * size + vertex;
+                    let next_amount: i64 = match pos < 1156u64 && residual[pos] < amount {
+                        true -> residual[pos],
+                        _ -> amount
+                    };
+                    bottleneck_along_path_loop(prev, source, size, parent, residual, next_amount, steps_left - 1u64)
+                },
+                _ -> amount
+            }
+        },
+        _ -> amount
+    }
+}
+
+machine augment_along_path_loop(
+    vertex: u64,
+    source: u64,
+    size: u64,
+    parent: @[u64],
+    residual: @mutable [i64],
+    amount: i64,
+    steps_left: u64
+)
+    requires size <= 34u64 && parent.length == 34u64 && residual.length == 1156u64
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && vertex != source && vertex < size {
+        true -> {
+            let prev: u64 = parent[vertex];
+            match prev < size {
+                true -> {
+                    let fwd: u64 = prev * size + vertex;
+                    let rev: u64 = vertex * size + prev;
+                    match fwd < 1156u64 && rev < 1156u64 {
+                        true -> {
+                            residual[fwd] = sat_sub_i64(residual[fwd], amount);
+                            residual[rev] = sat_add_i64(residual[rev], amount);
+                        },
+                        _ -> {}
+                    };
+                    augment_along_path_loop(prev, source, size, parent, residual, amount, steps_left - 1u64)
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine edmonds_karp_loop(
+    source: u64,
+    sink: u64,
+    size: u64,
+    infinite: i64,
+    ws: @mutable NoltisCoverWorkspace,
+    steps_left: u64
+) -> bool
+    requires source < size && sink < size && size <= 34u64
+    terminates by steps_left
+{
+    transition steps_left > 0u64 {
+        true -> {
+            reset_bfs_parent_loop(@mutable ws.bfs_parent[..], size, 0u64);
+            ws.bfs_parent[source] = source;
+            ws.bfs_queue[0u64] = source;
+            mutable q_tail: u64 = 1u64;
+            bfs_run_loop(size, @ws.residual[..], @mutable ws.bfs_parent[..], @mutable ws.bfs_queue[..], 0u64, @mutable q_tail, 34u64);
+            match ws.bfs_parent[sink] == NOLTIS_NONE_U64 {
+                true -> true,
+                _ -> {
+                    let amount: i64 = bottleneck_along_path_loop(sink, source, size, @ws.bfs_parent[..], @ws.residual[..], infinite, 34u64);
+                    match amount <= 0i64 {
+                        true -> false,
+                        _ -> {
+                            augment_along_path_loop(sink, source, size, @ws.bfs_parent[..], @mutable ws.residual[..], amount, 34u64);
+                            edmonds_karp_loop(source, sink, size, infinite, ws, steps_left - 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine extract_cut_selected_loop(
+    class_count: u64,
+    left_side: @[bool],
+    bfs_parent: @[u64],
+    selected: @mutable [bool],
+    vertex: u64
+)
+    requires class_count <= 32u64 && left_side.length == 32u64 && bfs_parent.length == 34u64 && selected.length == 32u64 && vertex <= class_count
+    terminates by class_count - vertex
+{
+    transition vertex < class_count {
+        true -> {
+            let reached: bool = bfs_parent[vertex] != NOLTIS_NONE_U64;
+            match left_side[vertex] != reached {
+                true -> {
+                    selected[vertex] = true;
+                },
+                _ -> {}
+            };
+            extract_cut_selected_loop(class_count, left_side, bfs_parent, selected, vertex + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine accumulate_dual_inner(
+    left: u64,
+    class_count: u64,
+    size: u64,
+    infinite: i64,
+    capacity: @[i64],
+    residual: @[i64],
+    dual_loads: @mutable [i64],
+    packed: @mutable i64,
+    right: u64
+) -> bool
+    requires left < class_count && class_count <= 32u64 && size <= 34u64
+    requires capacity.length == 1156u64 && residual.length == 1156u64 && dual_loads.length == 32u64 && right <= class_count
+    terminates by class_count - right
+{
+    transition right < class_count {
+        true -> {
+            let fwd: u64 = left * size + right;
+            let rev: u64 = right * size + left;
+            match fwd < 1156u64 && rev < 1156u64 && capacity[fwd] == infinite {
+                true -> {
+                    let flow: i64 = residual[rev];
+                    match flow < 0i64 {
+                        true -> false,
+                        _ -> {
+                            dual_loads[left] = sat_add_i64(dual_loads[left], flow);
+                            dual_loads[right] = sat_add_i64(dual_loads[right], flow);
+                            $packed = sat_add_i64($packed, flow);
+                            accumulate_dual_inner(left, class_count, size, infinite, capacity, residual, dual_loads, packed, right + 1u64)
+                        }
+                    }
+                },
+                _ -> accumulate_dual_inner(left, class_count, size, infinite, capacity, residual, dual_loads, packed, right + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine accumulate_dual_outer(
+    class_count: u64,
+    size: u64,
+    infinite: i64,
+    capacity: @[i64],
+    residual: @[i64],
+    dual_loads: @mutable [i64],
+    packed: @mutable i64,
+    left: u64
+) -> bool
+    requires class_count <= 32u64 && size <= 34u64
+    requires capacity.length == 1156u64 && residual.length == 1156u64 && dual_loads.length == 32u64 && left <= class_count
+    terminates by class_count - left
+{
+    transition left < class_count {
+        true ->
+            match !accumulate_dual_inner(left, class_count, size, infinite, capacity, residual, dual_loads, packed, 0u64) {
+                true -> false,
+                _ -> accumulate_dual_outer(class_count, size, infinite, capacity, residual, dual_loads, packed, left + 1u64)
+            },
+        _ -> true
+    }
+}
+
+machine check_dual_loads_loop(
+    class_count: u64,
+    weight: @[i64],
+    dual_loads: @[i64],
+    selected: @[bool],
+    paid: @mutable i64,
+    vertex: u64
+) -> bool
+    requires class_count <= 32u64 && weight.length == 32u64 && dual_loads.length == 32u64 && selected.length == 32u64 && vertex <= class_count
+    terminates by class_count - vertex
+{
+    transition vertex < class_count {
+        true -> {
+            let pos_w: i64 = match weight[vertex] > 0i64 {
+                true -> weight[vertex],
+                _ -> 0i64
+            };
+            match dual_loads[vertex] > pos_w {
+                true -> false,
+                _ -> {
+                    match selected[vertex] {
+                        true -> {
+                            $paid = sat_add_i64($paid, pos_w);
+                        },
+                        _ -> {}
+                    };
+                    check_dual_loads_loop(class_count, weight, dual_loads, selected, paid, vertex + 1u64)
+                }
+            }
+        },
+        _ -> true
+    }
+}
+
+machine init_cover_selected_and_left(
+    class_count: u64,
+    ws: @mutable NoltisCoverWorkspace,
+    vertex: u64
+)
+    requires class_count <= 32u64 && vertex <= class_count
+    terminates by class_count - vertex
+{
+    transition vertex < class_count {
+        true -> {
+            ws.selected[vertex] = ws.weight[vertex] < 0i64;
+            ws.left_side[vertex] = ws.side[vertex] == 1u8;
+            init_cover_selected_and_left(class_count, ws, vertex + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine all_edges_covered_loop(
+    edges: @[CoverEdge],
+    edge_count: u64,
+    selected: @[bool],
+    edge_index: u64
+) -> bool
+    requires edge_count <= edges.length && selected.length == 32u64 && edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    transition edge_index < edge_count {
+        true -> {
+            let e: CoverEdge = edges[edge_index];
+            match e.left < 32u64 && e.right < 32u64 && (selected[e.left] || selected[e.right]) {
+                true -> all_edges_covered_loop(edges, edge_count, selected, edge_index + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine apply_selected_to_available_and_bound(
+    class_count: u64,
+    ws: @mutable NoltisCoverWorkspace,
+    bound: @mutable i64,
+    vertex: u64
+)
+    requires class_count <= 32u64 && vertex <= class_count
+    terminates by class_count - vertex
+{
+    transition vertex < class_count {
+        true -> {
+            ws.available[vertex] = ws.required[vertex];
+            match ws.selected[vertex] {
+                true -> {
+                    ws.available[vertex] = true;
+                    $bound = sat_add_i64($bound, ws.weight[vertex]);
+                },
+                _ -> {}
+            };
+            apply_selected_to_available_and_bound(class_count, ws, bound, vertex + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine reconstruct_cover_plan_loop(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    ws: @mutable NoltisCoverWorkspace,
+    pending_len: @mutable u64,
+    steps_left: u64
+) -> bool
+    requires class_count <= 32u64 && class_count <= classes.length
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= 256u64 {
+        true -> {
+            let pop_pos: u64 = $pending_len - 1u64;
+            $pending_len = pop_pos;
+            let root: u64 = ws.pending[pop_pos];
+            match root >= class_count || root >= 32u64 {
+                true -> false,
+                _ ->
+                    match ws.plan_has[root] {
+                        true -> reconstruct_cover_plan_loop(class_count, classes, choices, child_edges, ws, pending_len, steps_left - 1u64),
+                        _ -> {
+                            let span: |bo|::OracleClassSpan = classes[root];
+                            let pick: PricePick = cover_price_class(
+                                span,
+                                choices,
+                                child_edges,
+                                @ws.available[..],
+                                0u64,
+                                PricePick { found: false, cost: 0i64, choice_index: 0u64 }
+                            );
+                            match !pick.found {
+                                true -> false,
+                                _ -> {
+                                    ws.plan_has[root] = true;
+                                    ws.plan_choice[root] = pick.choice_index;
+                                    let cstart: u64 = span.choices_start as u64;
+                                    match pick.choice_index <= 4294967295u64 {
+                                        true -> {
+                                            let choice_pos: u64 = cstart + pick.choice_index;
+                                            match choice_pos < choices.length {
+                                                true -> {
+                                                    let ch: |bo|::OracleChoice = choices[choice_pos];
+                                                    push_choice_children_u64(
+                                                        child_edges,
+                                                        ch.children_start as u64,
+                                                        ch.children_len as u64,
+                                                        @mutable ws.pending[..],
+                                                        pending_len,
+                                                        0u64
+                                                    );
+                                                    reconstruct_cover_plan_loop(class_count, classes, choices, child_edges, ws, pending_len, steps_left - 1u64)
+                                                },
+                                                _ -> false
+                                            }
+                                        },
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        },
+        _ -> $pending_len == 0u64
+    }
+}
+
+machine zero_side_u8_loop(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        true -> {
+            buf[idx] = 0u8;
+            zero_side_u8_loop(buf, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+// Mirrors `cover.rs::Cover::{reduce, orient, cut, verify_plan}` 1:1.
+public machine cover_certify_bipartite(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    roots: @[u32],
+    ws: @mutable NoltisCoverWorkspace,
+    oracle_ws: @mutable |bo|::OracleWorkspace
+) -> CoverOutcome {
+    let invalid: CoverOutcome = CoverOutcome {
+        valid: false,
+        kind: COVER_KIND_FIXED,
+        exact_bytes: 0u64,
+        dual_packed: 0i64,
+        dual_paid: 0i64,
+        edge_count: 0u64
+    };
+    match class_count > 32u64 || class_count > classes.length {
+        true -> invalid,
+        _ -> {
+            zero_bool32_loop(@mutable ws.required[..], 0u64);
+            mutable has_multi: bool = false;
+            let init_ok: bool = init_mandatory_classes_loop(class_count, classes, choices, @mutable ws.required[..], @mutable has_multi, 0u64);
+            match !init_ok {
+                true -> invalid,
+                _ -> {
+                    mutable pending_len: u64 = 0u64;
+                    let pushed_roots: bool = push_u32_roots_u64(roots, @mutable ws.pending[..], @mutable pending_len, 0u64);
+                    match !pushed_roots {
+                        true -> invalid,
+                        _ -> {
+                            propagate_mandatory_loop(
+                                class_count,
+                                classes,
+                                choices,
+                                child_edges,
+                                @mutable ws.required[..],
+                                @mutable ws.pending[..],
+                                @mutable pending_len,
+                                512u64
+                            );
+                            copy_bool32_loop(@ws.required[..], @mutable ws.available[..], 0u64);
+                            zero_i64_slice_loop(@mutable ws.weight[..], 32u64, 0u64);
+                            mutable offset_cost: i64 = 0i64;
+                            mutable edge_count: u64 = 0u64;
+                            mutable kind: u8 = match has_multi {
+                                true -> COVER_KIND_INDEPENDENT,
+                                _ -> COVER_KIND_FIXED
+                            };
+                            let reduced: bool = reduce_cover_classes_loop(
+                                class_count,
+                                classes,
+                                choices,
+                                child_edges,
+                                ws,
+                                @mutable offset_cost,
+                                @mutable edge_count,
+                                @mutable kind,
+                                0u64
+                            );
+                            match !reduced || edge_count > 64u64 {
+                                true -> invalid,
+                                _ -> {
+                                    zero_side_u8_loop(@mutable ws.side[..], 0u64);
+                                    let oriented: bool = orient_components_loop(
+                                        class_count,
+                                        @ws.edges[..],
+                                        edge_count,
+                                        @mutable ws.side[..],
+                                        @mutable ws.pending[..],
+                                        0u64
+                                    );
+                                    match !oriented {
+                                        true -> invalid,
+                                        _ -> {
+                                            orient_edges_swap_loop(@mutable ws.edges[..], edge_count, @ws.side[..], 0u64);
+                                            init_cover_selected_and_left(class_count, ws, 0u64);
+                                            mutable packed: i64 = 0i64;
+                                            mutable paid: i64 = 0i64;
+                                            mutable dual_ok: bool = true;
+                                            match edge_count > 0u64 {
+                                                true -> {
+                                                    let source: u64 = class_count;
+                                                    let sink: u64 = class_count + 1u64;
+                                                    let size: u64 = class_count + 2u64;
+                                                    let matrix_cells: u64 = size * size;
+                                                    zero_i64_slice_loop(@mutable ws.capacity[..], matrix_cells, 0u64);
+                                                    let infinite: i64 = sat_add_i64(1i64, sum_positive_weights_loop(@ws.weight[..], class_count, 0u64, 0i64));
+                                                    setup_flow_terminals_loop(
+                                                        class_count,
+                                                        source,
+                                                        sink,
+                                                        size,
+                                                        @ws.weight[..],
+                                                        @ws.left_side[..],
+                                                        @mutable ws.capacity[..],
+                                                        0u64
+                                                    );
+                                                    setup_flow_edges_loop(@ws.edges[..], edge_count, size, infinite, @mutable ws.capacity[..], 0u64);
+                                                    copy_i64_slice_loop(@ws.capacity[..], @mutable ws.residual[..], matrix_cells, 0u64);
+                                                    let flow_ok: bool = edmonds_karp_loop(source, sink, size, infinite, ws, 1024u64);
+                                                    match !flow_ok {
+                                                        true -> {
+                                                            dual_ok = false;
+                                                        },
+                                                        _ -> {
+                                                            extract_cut_selected_loop(
+                                                                class_count,
+                                                                @ws.left_side[..],
+                                                                @ws.bfs_parent[..],
+                                                                @mutable ws.selected[..],
+                                                                0u64
+                                                            );
+                                                            zero_i64_slice_loop(@mutable ws.dual_loads[..], 32u64, 0u64);
+                                                            let acc_ok: bool = accumulate_dual_outer(
+                                                                class_count,
+                                                                size,
+                                                                infinite,
+                                                                @ws.capacity[..],
+                                                                @ws.residual[..],
+                                                                @mutable ws.dual_loads[..],
+                                                                @mutable packed,
+                                                                0u64
+                                                            );
+                                                            let loads_ok: bool = acc_ok && check_dual_loads_loop(
+                                                                class_count,
+                                                                @ws.weight[..],
+                                                                @ws.dual_loads[..],
+                                                                @ws.selected[..],
+                                                                @mutable paid,
+                                                                0u64
+                                                            );
+                                                            dual_ok = loads_ok && packed == paid;
+                                                        }
+                                                    };
+                                                },
+                                                _ -> {}
+                                            };
+                                            match !dual_ok || !all_edges_covered_loop(@ws.edges[..], edge_count, @ws.selected[..], 0u64) {
+                                                true -> invalid,
+                                                _ -> {
+                                                    mutable bound: i64 = offset_cost;
+                                                    apply_selected_to_available_and_bound(class_count, ws, @mutable bound, 0u64);
+                                                    clear_noltis_plan_loop(ws, 0u64);
+                                                    pending_len = 0u64;
+                                                    let pushed2: bool = push_u32_roots_u64(roots, @mutable ws.pending[..], @mutable pending_len, 0u64);
+                                                    match !pushed2 || !reconstruct_cover_plan_loop(
+                                                            class_count,
+                                                            classes,
+                                                            choices,
+                                                            child_edges,
+                                                            ws,
+                                                            @mutable pending_len,
+                                                            512u64
+                                                        ) {
+                                                        true -> invalid,
+                                                        _ -> {
+                                                            let ver: |bo|::OracleOutcome = |bo|::oracle_verify(
+                                                                class_count,
+                                                                classes,
+                                                                choices,
+                                                                child_edges,
+                                                                roots,
+                                                                @ws.plan_has[0u64..class_count],
+                                                                @ws.plan_choice[0u64..class_count],
+                                                                oracle_ws
+                                                            );
+                                                            match ver.status == |bo|::ORACLE_OK && bound >= 0i64 && (bound as u64) == ver.bytes {
+                                                                true ->
+                                                                    CoverOutcome {
+                                                                        valid: true,
+                                                                        kind: kind,
+                                                                        exact_bytes: ver.bytes,
+                                                                        dual_packed: packed,
+                                                                        dual_paid: paid,
+                                                                        edge_count: edge_count
+                                                                    },
+                                                                _ -> invalid
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
