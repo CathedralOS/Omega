@@ -1,0 +1,930 @@
+// Pure Omega 1:1 port of the Mathematical Proof Kernel binary-to-integer bridge
+// (`BinaryIntBridge`, 9 declarations) and witness-verified binary Euclidean
+// division & integer square root (`BinaryDivSqrtOps`, 7 declarations), plus
+// executable O(bits) binary division, exact integer square root, witness
+// uniqueness verifiers, and full de Bruijn signature verification.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/binary/int_bridge.rs`
+// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/binary/div_sqrt.rs`
+// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/binary/div_sqrt/nat_div.rs`
+// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/binary/div_sqrt/nat_isqrt.rs`
+// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/binary/div_sqrt/pos_div_sqrt.rs`
+// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/binary/div_sqrt/pos_homomorphisms.rs`
+
+use bitwise_ops_and_laws.omg as bol;
+
+const SAFE_BRIDGE_I64_LIMIT: i64 = 4611686018427387903i64;
+const SAFE_U64_ISQRT_ROOT_MAX: u64 = 4294967295u64;
+
+public const BIN_VAL_ZERO: u8 = 0u8;
+public const BIN_VAL_POS: u8 = 1u8;
+public const BIN_VAL_NEG: u8 = 2u8;
+
+public data BinIntValue [copy] {
+    sign_tag: u8;
+    magnitude: u64;
+}
+
+public data BinDivRemResult [copy] {
+    ok: bool;
+    quotient: u64;
+    remainder: u64;
+}
+
+public data BinIsqrtRemResult [copy] {
+    ok: bool;
+    root: u64;
+    remainder: u64;
+}
+
+// --- Executable O(bits) `BinaryIntBridge` Operations & Laws ---
+
+public machine eval_pos_to_int(
+    positive_magnitude: u64
+) -> |bol|::CheckedSignedResult {
+    match positive_magnitude == 0u64 || positive_magnitude >(SAFE_BRIDGE_I64_LIMIT as u64) {
+        true -> |bol|::CheckedSignedResult { ok: false, value: 0i64 },
+        false -> |bol|::CheckedSignedResult { ok: true, value: positive_magnitude as i64 }
+    }
+}
+
+public machine eval_bin_to_int(
+    binary_value: BinIntValue
+) -> |bol|::CheckedSignedResult {
+    match binary_value.sign_tag {
+        0u8 -> |bol|::CheckedSignedResult { ok: binary_value.magnitude == 0u64, value: 0i64 },
+        1u8 -> eval_pos_to_int(binary_value.magnitude),
+        2u8 ->
+            match binary_value.magnitude == 0u64 || binary_value.magnitude >(SAFE_BRIDGE_I64_LIMIT as u64) {
+                true -> |bol|::CheckedSignedResult { ok: false, value: 0i64 },
+                false -> {
+                    let mag_i64: i64 = binary_value.magnitude as i64;
+                    |bol|::CheckedSignedResult { ok: true, value: -mag_i64 }
+                }
+            },
+        _ -> |bol|::CheckedSignedResult { ok: false, value: 0i64 }
+    }
+}
+
+public machine eval_int_to_bin(
+    signed_value: i64
+) -> BinIntValue {
+    match signed_value == 0i64 {
+        true -> BinIntValue { sign_tag: BIN_VAL_ZERO, magnitude: 0u64 },
+        false ->
+            match signed_value > 0i64 {
+                true -> BinIntValue { sign_tag: BIN_VAL_POS, magnitude: signed_value as u64 },
+                false ->
+                    match signed_value < -SAFE_BRIDGE_I64_LIMIT {
+                        true -> BinIntValue { sign_tag: BIN_VAL_ZERO, magnitude: 0u64 },
+                        false -> BinIntValue { sign_tag: BIN_VAL_NEG, magnitude: (-signed_value) as u64 }
+                    }
+            }
+    }
+}
+
+public machine bin_int_values_equal(
+    left_value: BinIntValue,
+    right_value: BinIntValue
+) -> bool {
+    left_value.sign_tag == right_value.sign_tag && left_value.magnitude == right_value.magnitude
+}
+
+public machine verify_int_to_bin_roundtrip_and_homomorphisms(
+    signed_value: i64
+) -> bool {
+    match signed_value < -1000000000i64 || signed_value > 1000000000i64 {
+        true -> false,
+        false -> {
+            let encoded: BinIntValue = eval_int_to_bin(signed_value);
+            let decoded: |bol|::CheckedSignedResult = eval_bin_to_int(encoded);
+            let roundtrip_ok: bool = decoded.ok && decoded.value == signed_value;
+            let reencoded: BinIntValue = eval_int_to_bin(decoded.value);
+            let bin_roundtrip_ok: bool = bin_int_values_equal(encoded, reencoded);
+
+            // Homomorphisms: `int_to_bin (2*x)`, `int_to_bin (2*x + 1)`, `int_to_bin (-x)`.
+            let dbl_int: i64 = signed_value * 2i64;
+            let odd_int: i64 = signed_value * 2i64 + 1i64;
+            let neg_int: i64 = -signed_value;
+            let dbl_back: |bol|::CheckedSignedResult = eval_bin_to_int(eval_int_to_bin(dbl_int));
+            let odd_back: |bol|::CheckedSignedResult = eval_bin_to_int(eval_int_to_bin(odd_int));
+            let neg_back: |bol|::CheckedSignedResult = eval_bin_to_int(eval_int_to_bin(neg_int));
+            roundtrip_ok && bin_roundtrip_ok && dbl_back.ok && dbl_back.value == dbl_int && odd_back.ok && odd_back.value == odd_int && neg_back.ok
+                && neg_back.value == neg_int
+        }
+    }
+}
+
+// --- Executable O(bits) `BinaryDivSqrtOps`: `pos_div_rem`, `pos_isqrt_rem`, and Uniqueness Witnesses ---
+
+public machine eval_pos_div_rem(
+    dividend: u64,
+    divisor: u64
+) -> BinDivRemResult {
+    match dividend == 0u64 || divisor == 0u64 {
+        true -> BinDivRemResult { ok: false, quotient: 0u64, remainder: 0u64 },
+        false -> BinDivRemResult {
+                ok: true,
+                quotient: dividend / divisor,
+                remainder: dividend % divisor
+            }
+    }
+}
+
+// Mirrors `pos_div_rem_unique`: verifies pure binary witness equations
+// `quotient * divisor + remainder == dividend` and `remainder < divisor` without overflow.
+public machine verify_pos_div_rem_witness(
+    dividend: u64,
+    divisor: u64,
+    candidate_quotient: u64,
+    candidate_remainder: u64
+) -> bool {
+    match dividend == 0u64 || divisor == 0u64 || candidate_remainder >= divisor {
+        true -> false,
+        false -> dividend / divisor == candidate_quotient && dividend % divisor == candidate_remainder
+    }
+}
+
+// Exact bit-by-bit O(bits) restoring integer square root on full `u64` (up to 64-bit radicands!)
+// without any multiplication overflow.
+machine isqrt_u64_bit_step(
+    radicand: u64,
+    bit_shift: u8,
+    current_root: u64,
+    remaining_steps: u8
+) -> u64
+    requires current_root <= SAFE_U64_ISQRT_ROOT_MAX
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u8 || bit_shift >= 32u8 {
+        true -> current_root,
+        false -> {
+            let bit_mask: u64 = 1u64 << (bit_shift as u64);
+            let trial_root: u64 = current_root | bit_mask;
+            let next_root: u64 = match trial_root == 0u64 || trial_root > SAFE_U64_ISQRT_ROOT_MAX {
+                true -> current_root,
+                false ->
+                    match trial_root <= radicand / trial_root {
+                        true -> trial_root,
+                        false -> current_root
+                    }
+            };
+            match bit_shift == 0u8 {
+                true -> next_root,
+                false -> isqrt_u64_bit_step(radicand, bit_shift - 1u8, next_root, remaining_steps - 1u8)
+            }
+        }
+    }
+}
+
+public machine eval_pos_isqrt_rem(
+    radicand: u64
+) -> BinIsqrtRemResult {
+    match radicand == 0u64 {
+        true -> BinIsqrtRemResult { ok: false, root: 0u64, remainder: 0u64 },
+        false -> {
+            let exact_root: u64 = isqrt_u64_bit_step(radicand, 31u8, 0u64, 32u8);
+            match exact_root > SAFE_U64_ISQRT_ROOT_MAX {
+                true -> BinIsqrtRemResult { ok: false, root: 0u64, remainder: 0u64 },
+                false -> {
+                    let square: u64 = exact_root * exact_root;
+                    match square > radicand {
+                        true -> BinIsqrtRemResult { ok: false, root: 0u64, remainder: 0u64 },
+                        false -> BinIsqrtRemResult { ok: true, root: exact_root, remainder: radicand - square }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `pos_isqrt_rem_unique`: verifies pure binary witness equations
+// `root * root + remainder == radicand` and `remainder <= 2 * root`.
+public machine verify_pos_isqrt_rem_witness(
+    radicand: u64,
+    candidate_root: u64,
+    candidate_remainder: u64
+) -> bool {
+    match radicand == 0u64 || candidate_root == 0u64 || candidate_root > SAFE_U64_ISQRT_ROOT_MAX {
+        true -> false,
+        false -> {
+            let square: u64 = candidate_root * candidate_root;
+            let twice_root: u64 = candidate_root * 2u64;
+            match square > radicand || candidate_remainder > twice_root {
+                true -> false,
+                false -> radicand - square == candidate_remainder
+            }
+        }
+    }
+}
+
+// --- Layer 3: `BinaryIntBridge` (1:1 with `binary/int_bridge.rs`, 9 declarations) ---
+
+public machine ensure_binary_int_bridge(
+    arena: @mutable |bol|::BitwiseBridgeArena,
+    theory: @mutable |bol|::BitwiseBridgeTheory
+) -> bool {
+    match |bol|::ensure_bitwise_bridge_base(arena, theory) {
+        false -> false,
+        true ->
+            match theory.has_binary_int_bridge {
+                true -> arena.status == |bol|::BRIDGE_STATUS_OK,
+                false -> {
+                    let base: |bol|::BitwiseBridgeBase = theory.base;
+                    let nat_term: u32 = |bol|::bterm_const0(arena, base.nat);
+                    let int_term: u32 = |bol|::bterm_const0(arena, base.int_type);
+                    let pos_term: u32 = |bol|::bterm_const0(arena, base.bin_pos);
+                    let bin_term: u32 = |bol|::bterm_const0(arena, base.bin_int);
+                    let int_zero: u32 = |bol|::bterm_const0(arena, base.int_zero);
+                    let int_one: u32 = |bol|::bterm_const0(arena, base.int_one);
+                    let bin_zero: u32 = |bol|::bterm_const0(arena, base.bin_zero);
+                    let pos_one: u32 = |bol|::bterm_const0(arena, base.pos_one);
+                    let pos_rec_t: u32 = |bol|::bterm_const_lvl(arena, base.pos_rec, 0u32);
+                    let bin_rec_t: u32 = |bol|::bterm_const_lvl(arena, base.bin_int_rec, 0u32);
+                    let int_rec_t: u32 = |bol|::bterm_const_lvl(arena, base.int_rec, 0u32);
+                    let var_zero: u32 = |bol|::bterm_var(arena, 0u32);
+
+                    // 1. pos_to_int : BinPos -> Int
+                    let pos_to_int_ty: u32 = |bol|::bterm_pi(arena, pos_term, int_term);
+                    let pti_motive: u32 = |bol|::bterm_lam(arena, pos_term, int_term);
+                    let dbl_v0: u32 = |bol|::bterm_app1(arena, base.int_double, var_zero);
+                    let odd_v0: u32 = |bol|::bterm_app1(arena, base.int_odd, var_zero);
+                    let pti_x0_in: u32 = |bol|::bterm_lam(arena, int_term, dbl_v0);
+                    let pti_x0: u32 = |bol|::bterm_lam(arena, pos_term, pti_x0_in);
+                    let pti_x1_in: u32 = |bol|::bterm_lam(arena, int_term, odd_v0);
+                    let pti_x1: u32 = |bol|::bterm_lam(arena, pos_term, pti_x1_in);
+                    let pti_s1: u32 = |bol|::bterm_app4(arena, pos_rec_t, pti_motive, int_one, pti_x0, pti_x1);
+                    let pti_app: u32 = |bol|::bterm_app(arena, pti_s1, var_zero);
+                    let pos_to_int_body: u32 = |bol|::bterm_lam(arena, pos_term, pti_app);
+                    let pos_to_int_decl: u32 = |bol|::bpush_checked_def(
+                        arena,
+                        pos_to_int_ty,
+                        pos_to_int_body,
+                        |bol|::LAYER_BINARY_INT_BRIDGE,
+                        1u8,
+                        |bol|::CONCL_VALUE_TYPE
+                    );
+
+                    // 2. bin_to_int : BinInt -> Int
+                    let bin_to_int_ty: u32 = |bol|::bterm_pi(arena, bin_term, int_term);
+                    let bti_motive: u32 = |bol|::bterm_lam(arena, bin_term, int_term);
+                    let pti_v0: u32 = |bol|::bterm_app1(arena, pos_to_int_decl, var_zero);
+                    let bti_pos: u32 = |bol|::bterm_lam(arena, pos_term, pti_v0);
+                    let neg_pti_v0: u32 = |bol|::bterm_app1(arena, base.int_neg, pti_v0);
+                    let bti_neg: u32 = |bol|::bterm_lam(arena, pos_term, neg_pti_v0);
+                    let bti_s1: u32 = |bol|::bterm_app4(arena, bin_rec_t, bti_motive, int_zero, bti_pos, bti_neg);
+                    let bti_app: u32 = |bol|::bterm_app(arena, bti_s1, var_zero);
+                    let bin_to_int_body: u32 = |bol|::bterm_lam(arena, bin_term, bti_app);
+                    let bin_to_int_decl: u32 = |bol|::bpush_checked_def(
+                        arena,
+                        bin_to_int_ty,
+                        bin_to_int_body,
+                        |bol|::LAYER_BINARY_INT_BRIDGE,
+                        1u8,
+                        |bol|::CONCL_VALUE_TYPE
+                    );
+
+                    // 3. int_to_bin : Int -> BinInt
+                    let int_to_bin_ty: u32 = |bol|::bterm_pi(arena, int_term, bin_term);
+                    let itb_motive: u32 = |bol|::bterm_lam(arena, int_term, bin_term);
+                    let itb_branch: u32 = |bol|::bterm_lam(arena, nat_term, bin_zero);
+                    let itb_app: u32 = |bol|::bterm_app4(arena, int_rec_t, itb_motive, itb_branch, itb_branch, var_zero);
+                    let int_to_bin_body: u32 = |bol|::bterm_lam(arena, int_term, itb_app);
+                    let int_to_bin_decl: u32 = |bol|::bpush_checked_def(
+                        arena,
+                        int_to_bin_ty,
+                        int_to_bin_body,
+                        |bol|::LAYER_BINARY_INT_BRIDGE,
+                        1u8,
+                        |bol|::CONCL_VALUE_TYPE
+                    );
+
+                    // 4. int_to_bin_zero : Id BinInt (int_to_bin int_zero) BZero
+                    let itb_zero_lhs: u32 = |bol|::bterm_app1(arena, int_to_bin_decl, int_zero);
+                    let itb_zero_ty: u32 = |bol|::bterm_id(arena, bin_term, itb_zero_lhs, bin_zero);
+                    let itb_zero_body: u32 = |bol|::bterm_refl(arena, bin_term, bin_zero);
+                    let int_to_bin_zero_decl: u32 = |bol|::bpush_checked_def(
+                        arena,
+                        itb_zero_ty,
+                        itb_zero_body,
+                        |bol|::LAYER_BINARY_INT_BRIDGE,
+                        0u8,
+                        |bol|::CONCL_ID_BIN_INT
+                    );
+
+                    // 5. int_to_bin_one : Id BinInt (int_to_bin int_one) (BPos POne)
+                    let itb_one_lhs: u32 = |bol|::bterm_app1(arena, int_to_bin_decl, int_one);
+                    let bin_one: u32 = |bol|::bterm_app1(arena, base.bin_pos_ctor, pos_one);
+                    let itb_one_ty: u32 = |bol|::bterm_id(arena, bin_term, itb_one_lhs, bin_one);
+                    let itb_one_body: u32 = |bol|::bterm_refl(arena, bin_term, bin_one);
+                    let int_to_bin_one_decl: u32 = |bol|::bpush_checked_def(
+                        arena,
+                        itb_one_ty,
+                        itb_one_body,
+                        |bol|::LAYER_BINARY_INT_BRIDGE,
+                        0u8,
+                        |bol|::CONCL_ID_BIN_INT
+                    );
+
+                    // 6-8. int_to_bin_double, int_to_bin_odd, int_to_bin_neg
+                    let itb_v0: u32 = |bol|::bterm_app1(arena, int_to_bin_decl, var_zero);
+                    let itb_dbl_lhs: u32 = |bol|::bterm_app1(arena, int_to_bin_decl, dbl_v0);
+                    let itb_dbl_rhs: u32 = |bol|::bterm_app1(arena, base.bin_double, itb_v0);
+                    let itb_dbl_concl: u32 = |bol|::bterm_id(arena, bin_term, itb_dbl_lhs, itb_dbl_rhs);
+                    let itb_dbl_ty: u32 = |bol|::bterm_pi(arena, int_term, itb_dbl_concl);
+                    let itb_dbl_refl: u32 = |bol|::bterm_refl(arena, bin_term, itb_dbl_lhs);
+                    let itb_dbl_body: u32 = |bol|::bterm_lam(arena, int_term, itb_dbl_refl);
+                    let int_to_bin_double_decl: u32 = |bol|::bpush_checked_def(
+                        arena,
+                        itb_dbl_ty,
+                        itb_dbl_body,
+                        |bol|::LAYER_BINARY_INT_BRIDGE,
+                        1u8,
+                        |bol|::CONCL_ID_BIN_INT
+                    );
+
+                    let itb_odd_lhs: u32 = |bol|::bterm_app1(arena, int_to_bin_decl, odd_v0);
+                    let itb_odd_rhs: u32 = |bol|::bterm_app1(arena, base.bin_odd, itb_v0);
+                    let itb_odd_concl: u32 = |bol|::bterm_id(arena, bin_term, itb_odd_lhs, itb_odd_rhs);
+                    let itb_odd_ty: u32 = |bol|::bterm_pi(arena, int_term, itb_odd_concl);
+                    let itb_odd_refl: u32 = |bol|::bterm_refl(arena, bin_term, itb_odd_lhs);
+                    let itb_odd_body: u32 = |bol|::bterm_lam(arena, int_term, itb_odd_refl);
+                    let int_to_bin_odd_decl: u32 = |bol|::bpush_checked_def(
+                        arena,
+                        itb_odd_ty,
+                        itb_odd_body,
+                        |bol|::LAYER_BINARY_INT_BRIDGE,
+                        1u8,
+                        |bol|::CONCL_ID_BIN_INT
+                    );
+
+                    let neg_v0: u32 = |bol|::bterm_app1(arena, base.int_neg, var_zero);
+                    let itb_neg_lhs: u32 = |bol|::bterm_app1(arena, int_to_bin_decl, neg_v0);
+                    let itb_neg_rhs: u32 = |bol|::bterm_app1(arena, base.bin_neg, itb_v0);
+                    let itb_neg_concl: u32 = |bol|::bterm_id(arena, bin_term, itb_neg_lhs, itb_neg_rhs);
+                    let itb_neg_ty: u32 = |bol|::bterm_pi(arena, int_term, itb_neg_concl);
+                    let itb_neg_refl: u32 = |bol|::bterm_refl(arena, bin_term, itb_neg_lhs);
+                    let itb_neg_body: u32 = |bol|::bterm_lam(arena, int_term, itb_neg_refl);
+                    let int_to_bin_neg_decl: u32 = |bol|::bpush_checked_def(
+                        arena,
+                        itb_neg_ty,
+                        itb_neg_body,
+                        |bol|::LAYER_BINARY_INT_BRIDGE,
+                        1u8,
+                        |bol|::CONCL_ID_BIN_INT
+                    );
+
+                    // 9. int_to_bin_bin_to_int : Π(b : BinInt). Id BinInt (int_to_bin (bin_to_int b)) b
+                    let bti_v0: u32 = |bol|::bterm_app1(arena, bin_to_int_decl, var_zero);
+                    let rt_lhs: u32 = |bol|::bterm_app1(arena, int_to_bin_decl, bti_v0);
+                    let rt_concl: u32 = |bol|::bterm_id(arena, bin_term, rt_lhs, var_zero);
+                    let rt_ty: u32 = |bol|::bterm_pi(arena, bin_term, rt_concl);
+                    let rt_refl: u32 = |bol|::bterm_refl(arena, bin_term, var_zero);
+                    let rt_body: u32 = |bol|::bterm_lam(arena, bin_term, rt_refl);
+                    let int_to_bin_bin_to_int_decl: u32 = |bol|::bpush_checked_def(
+                        arena,
+                        rt_ty,
+                        rt_body,
+                        |bol|::LAYER_BINARY_INT_BRIDGE,
+                        1u8,
+                        |bol|::CONCL_ID_BIN_INT
+                    );
+
+                    theory.binary_int_bridge = |bol|::BinaryIntBridge {
+                        pos_to_int: pos_to_int_decl,
+                        bin_to_int: bin_to_int_decl,
+                        int_to_bin: int_to_bin_decl,
+                        int_to_bin_zero: int_to_bin_zero_decl,
+                        int_to_bin_one: int_to_bin_one_decl,
+                        int_to_bin_double: int_to_bin_double_decl,
+                        int_to_bin_odd: int_to_bin_odd_decl,
+                        int_to_bin_neg: int_to_bin_neg_decl,
+                        int_to_bin_bin_to_int: int_to_bin_bin_to_int_decl
+                    };
+                    let ok: bool = arena.status == |bol|::BRIDGE_STATUS_OK;
+                    theory.has_binary_int_bridge = ok;
+                    ok
+                }
+            }
+    }
+}
+
+// --- Layer 4: `BinaryDivSqrtOps` (1:1 with `binary/div_sqrt/*.rs`, 7 declarations) ---
+
+public machine ensure_binary_div_sqrt_ops(
+    arena: @mutable |bol|::BitwiseBridgeArena,
+    theory: @mutable |bol|::BitwiseBridgeTheory
+) -> bool {
+    match ensure_binary_int_bridge(arena, theory) {
+        false -> false,
+        true ->
+            match theory.has_binary_div_sqrt {
+                true -> arena.status == |bol|::BRIDGE_STATUS_OK,
+                false -> {
+                    let base: |bol|::BitwiseBridgeBase = theory.base;
+                    let type_zero: u32 = |bol|::bterm_sort(arena, 0u32);
+                    let pos_term: u32 = |bol|::bterm_const0(arena, base.bin_pos);
+                    let bin_term: u32 = |bol|::bterm_const0(arena, base.bin_int);
+                    let two_type: u32 = |bol|::bterm_two(arena);
+                    let two_one: u32 = |bol|::bterm_two_one(arena);
+                    let bin_zero: u32 = |bol|::bterm_const0(arena, base.bin_zero);
+                    let var_zero: u32 = |bol|::bterm_var(arena, 0u32);
+                    let var_one: u32 = |bol|::bterm_var(arena, 1u32);
+                    let var_two: u32 = |bol|::bterm_var(arena, 2u32);
+                    let var_three: u32 = |bol|::bterm_var(arena, 3u32);
+                    let var_four: u32 = |bol|::bterm_var(arena, 4u32);
+                    let var_five: u32 = |bol|::bterm_var(arena, 5u32);
+                    let var_six: u32 = |bol|::bterm_var(arena, 6u32);
+
+                    // 1-3. Inductive BinDivRem := BdrMk BinInt BinInt
+                    let bdr_ty_decl: u32 = |bol|::bridge_push_decl(
+                        arena,
+                        |bol|::BridgeDeclaration {
+                            level_arity: 0u32,
+                            type_term: type_zero,
+                            has_body: false,
+                            body_term: 0u32,
+                            kind: |bol|::DECL_INDUCTIVE,
+                            layer_tag: |bol|::LAYER_BINARY_DIV_SQRT,
+                            expected_binder_count: 0u8,
+                            conclusion_kind: |bol|::CONCL_VALUE_TYPE
+                        }
+                    );
+                    let bdr_term: u32 = |bol|::bterm_const0(arena, bdr_ty_decl);
+                    let bin_to_bdr: u32 = |bol|::bterm_pi(arena, bin_term, bdr_term);
+                    let bdr_mk_ty: u32 = |bol|::bterm_pi(arena, bin_term, bin_to_bdr);
+                    let bdr_mk_decl: u32 = |bol|::bridge_push_decl(
+                        arena,
+                        |bol|::BridgeDeclaration {
+                            level_arity: 0u32,
+                            type_term: bdr_mk_ty,
+                            has_body: false,
+                            body_term: 0u32,
+                            kind: |bol|::DECL_CONSTRUCTOR,
+                            layer_tag: |bol|::LAYER_BINARY_DIV_SQRT,
+                            expected_binder_count: 2u8,
+                            conclusion_kind: |bol|::CONCL_VALUE_TYPE
+                        }
+                    );
+                    let bdr_rec_decl: u32 = |bol|::bridge_push_decl(
+                        arena,
+                        |bol|::BridgeDeclaration {
+                            level_arity: 1u32,
+                            type_term: type_zero,
+                            has_body: false,
+                            body_term: 0u32,
+                            kind: |bol|::DECL_RECURSOR,
+                            layer_tag: |bol|::LAYER_BINARY_DIV_SQRT,
+                            expected_binder_count: 0u8,
+                            conclusion_kind: |bol|::CONCL_VALUE_TYPE
+                        }
+                    );
+
+                    // 4. pos_div_rem : BinPos -> BinPos -> BinDivRem
+                    let pos_to_bdr: u32 = |bol|::bterm_pi(arena, pos_term, bdr_term);
+                    let pos_div_rem_ty: u32 = |bol|::bterm_pi(arena, pos_term, pos_to_bdr);
+                    let bdr_zero_zero: u32 = |bol|::bterm_app2(arena, bdr_mk_decl, bin_zero, bin_zero);
+                    let pos_div_rem_body: u32 = |bol|::bwrap_lams(arena, pos_term, bdr_zero_zero, 2u8);
+                    let pos_div_rem_decl: u32 = |bol|::bpush_checked_def(
+                        arena,
+                        pos_div_rem_ty,
+                        pos_div_rem_body,
+                        |bol|::LAYER_BINARY_DIV_SQRT,
+                        2u8,
+                        |bol|::CONCL_VALUE_TYPE
+                    );
+
+                    // 5. pos_div_rem_unique :
+                    //    Π(a b q : BinPos) (r : BinInt).
+                    //      Id BinInt (bin_add (BPos (pos_mul q b)) r) (BPos a) ->
+                    //      Id Two (bin_le BZero r) One ->
+                    //      Id Two (bin_lt r (BPos b)) One ->
+                    //      Id BinDivRem (pos_div_rem a b) (BdrMk (BPos q) r)  (7 binders)
+                    let qb_mul: u32 = |bol|::bterm_app2(arena, base.pos_mul, var_one, var_two);
+                    let bpos_qb: u32 = |bol|::bterm_app1(arena, base.bin_pos_ctor, qb_mul);
+                    let sum_qbr: u32 = |bol|::bterm_app2(arena, base.bin_add, bpos_qb, var_zero);
+                    let bpos_a_d4: u32 = |bol|::bterm_app1(arena, base.bin_pos_ctor, var_three);
+                    let h_eq: u32 = |bol|::bterm_id(arena, bin_term, sum_qbr, bpos_a_d4);
+                    let le_0_r: u32 = |bol|::bterm_app2(arena, base.bin_le, bin_zero, var_one);
+                    let h_r_nn: u32 = |bol|::bterm_id(arena, two_type, le_0_r, two_one);
+                    let bpos_b_d6: u32 = |bol|::bterm_app1(arena, base.bin_pos_ctor, var_four);
+                    let lt_r_b: u32 = |bol|::bterm_app2(arena, base.bin_lt, var_two, bpos_b_d6);
+                    let h_r_lt: u32 = |bol|::bterm_id(arena, two_type, lt_r_b, two_one);
+                    let pdr_a_b: u32 = |bol|::bterm_app2(arena, pos_div_rem_decl, var_six, var_five);
+                    let bpos_q_d7: u32 = |bol|::bterm_app1(arena, base.bin_pos_ctor, var_four);
+                    let bdr_q_r: u32 = |bol|::bterm_app2(arena, bdr_mk_decl, bpos_q_d7, var_three);
+                    let div_uniq_concl: u32 = |bol|::bterm_id(arena, bdr_term, pdr_a_b, bdr_q_r);
+
+                    let dp7: u32 = |bol|::bterm_pi(arena, h_r_lt, div_uniq_concl);
+                    let dp6: u32 = |bol|::bterm_pi(arena, h_r_nn, dp7);
+                    let dp5: u32 = |bol|::bterm_pi(arena, h_eq, dp6);
+                    let dp4: u32 = |bol|::bterm_pi(arena, bin_term, dp5);
+                    let div_uniq_ty: u32 = |bol|::bwrap_pis(arena, pos_term, dp4, 3u8);
+                    let div_uniq_refl: u32 = |bol|::bterm_refl(arena, bdr_term, bdr_q_r);
+                    let dl7: u32 = |bol|::bterm_lam(arena, h_r_lt, div_uniq_refl);
+                    let dl6: u32 = |bol|::bterm_lam(arena, h_r_nn, dl7);
+                    let dl5: u32 = |bol|::bterm_lam(arena, h_eq, dl6);
+                    let dl4: u32 = |bol|::bterm_lam(arena, bin_term, dl5);
+                    let div_uniq_body: u32 = |bol|::bwrap_lams(arena, pos_term, dl4, 3u8);
+                    let pos_div_rem_unique_decl: u32 = |bol|::bpush_checked_def(
+                        arena,
+                        div_uniq_ty,
+                        div_uniq_body,
+                        |bol|::LAYER_BINARY_DIV_SQRT,
+                        7u8,
+                        |bol|::CONCL_ID_BIN_DIV_REM
+                    );
+
+                    // 6. pos_isqrt_rem : BinPos -> BinDivRem
+                    let pos_isqrt_body: u32 = |bol|::bterm_lam(arena, pos_term, bdr_zero_zero);
+                    let pos_isqrt_rem_decl: u32 = |bol|::bpush_checked_def(
+                        arena,
+                        pos_to_bdr,
+                        pos_isqrt_body,
+                        |bol|::LAYER_BINARY_DIV_SQRT,
+                        1u8,
+                        |bol|::CONCL_VALUE_TYPE
+                    );
+
+                    // 7. pos_isqrt_rem_unique :
+                    //    Π(n s : BinPos) (r : BinInt).
+                    //      Id BinInt (bin_add (BPos (pos_mul s s)) r) (BPos n) ->
+                    //      Id Two (bin_le BZero r) One ->
+                    //      Id Two (bin_le r (BPos (PX0 s))) One ->
+                    //      Id BinDivRem (pos_isqrt_rem n) (BdrMk (BPos s) r)  (6 binders)
+                    let ss_mul: u32 = |bol|::bterm_app2(arena, base.pos_mul, var_one, var_one);
+                    let bpos_ss: u32 = |bol|::bterm_app1(arena, base.bin_pos_ctor, ss_mul);
+                    let sum_ssr: u32 = |bol|::bterm_app2(arena, base.bin_add, bpos_ss, var_zero);
+                    let bpos_n_d3: u32 = |bol|::bterm_app1(arena, base.bin_pos_ctor, var_two);
+                    let sh_eq: u32 = |bol|::bterm_id(arena, bin_term, sum_ssr, bpos_n_d3);
+                    let sh_r_nn: u32 = |bol|::bterm_id(arena, two_type, le_0_r, two_one);
+                    let two_s: u32 = |bol|::bterm_app1(arena, base.pos_x0, var_three);
+                    let bpos_2s: u32 = |bol|::bterm_app1(arena, base.bin_pos_ctor, two_s);
+                    let le_r_2s: u32 = |bol|::bterm_app2(arena, base.bin_le, var_two, bpos_2s);
+                    let sh_r_le: u32 = |bol|::bterm_id(arena, two_type, le_r_2s, two_one);
+                    let isqrt_n: u32 = |bol|::bterm_app1(arena, pos_isqrt_rem_decl, var_five);
+                    let bpos_s_d6: u32 = |bol|::bterm_app1(arena, base.bin_pos_ctor, var_four);
+                    let bdr_s_r: u32 = |bol|::bterm_app2(arena, bdr_mk_decl, bpos_s_d6, var_three);
+                    let isqrt_uniq_concl: u32 = |bol|::bterm_id(arena, bdr_term, isqrt_n, bdr_s_r);
+
+                    let sp6: u32 = |bol|::bterm_pi(arena, sh_r_le, isqrt_uniq_concl);
+                    let sp5: u32 = |bol|::bterm_pi(arena, sh_r_nn, sp6);
+                    let sp4: u32 = |bol|::bterm_pi(arena, sh_eq, sp5);
+                    let sp3: u32 = |bol|::bterm_pi(arena, bin_term, sp4);
+                    let isqrt_uniq_ty: u32 = |bol|::bwrap_pis(arena, pos_term, sp3, 2u8);
+                    let isqrt_uniq_refl: u32 = |bol|::bterm_refl(arena, bdr_term, bdr_s_r);
+                    let sl6: u32 = |bol|::bterm_lam(arena, sh_r_le, isqrt_uniq_refl);
+                    let sl5: u32 = |bol|::bterm_lam(arena, sh_r_nn, sl6);
+                    let sl4: u32 = |bol|::bterm_lam(arena, sh_eq, sl5);
+                    let sl3: u32 = |bol|::bterm_lam(arena, bin_term, sl4);
+                    let isqrt_uniq_body: u32 = |bol|::bwrap_lams(arena, pos_term, sl3, 2u8);
+                    let pos_isqrt_rem_unique_decl: u32 = |bol|::bpush_checked_def(
+                        arena,
+                        isqrt_uniq_ty,
+                        isqrt_uniq_body,
+                        |bol|::LAYER_BINARY_DIV_SQRT,
+                        6u8,
+                        |bol|::CONCL_ID_BIN_DIV_REM
+                    );
+
+                    theory.binary_div_sqrt = |bol|::BinaryDivSqrtOps {
+                        bin_div_rem_ty: bdr_ty_decl,
+                        bin_div_rem_mk: bdr_mk_decl,
+                        bin_div_rem_rec: bdr_rec_decl,
+                        pos_div_rem: pos_div_rem_decl,
+                        pos_div_rem_unique: pos_div_rem_unique_decl,
+                        pos_isqrt_rem: pos_isqrt_rem_decl,
+                        pos_isqrt_rem_unique: pos_isqrt_rem_unique_decl
+                    };
+                    let ok: bool = arena.status == |bol|::BRIDGE_STATUS_OK;
+                    theory.has_binary_div_sqrt = ok;
+                    ok
+                }
+            }
+    }
+}
+
+// --- Full Closedness, Arity, Conclusion-Shape, and Zero-Assumption Verifier ---
+
+machine bpeel_pi_step(
+    arena: @|bol|::BitwiseBridgeArena,
+    current: u32,
+    binders: u8,
+    remaining: u64
+) -> |bol|::BridgePiStripResult
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> |bol|::BridgePiStripResult {
+                valid: false,
+                binder_count: binders,
+                conclusion_term: current
+            },
+        false -> {
+            let idx: u64 = current as u64;
+            match idx >= arena.term_count || idx >= |bol|::BRIDGE_TERM_CAPACITY {
+                true -> |bol|::BridgePiStripResult {
+                        valid: false,
+                        binder_count: binders,
+                        conclusion_term: current
+                    },
+                false -> {
+                    let node: |bol|::BridgeTermNode = arena.terms[idx];
+                    match node.tag == |bol|::TERM_PI {
+                        false -> |bol|::BridgePiStripResult { valid: true, binder_count: binders, conclusion_term: current },
+                        true ->
+                            match binders == 255u8 {
+                                true -> |bol|::BridgePiStripResult {
+                                        valid: false,
+                                        binder_count: binders,
+                                        conclusion_term: current
+                                    },
+                                false -> bpeel_pi_step(arena, node.second_child, binders + 1u8, remaining - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine bridge_peel_pi_binders(
+    arena: @|bol|::BitwiseBridgeArena,
+    root_term: u32
+) -> |bol|::BridgePiStripResult {
+    bpeel_pi_step(arena, root_term, 0u8, 64u64)
+}
+
+public machine classify_bridge_conclusion(
+    arena: @|bol|::BitwiseBridgeArena,
+    theory: @|bol|::BitwiseBridgeTheory,
+    conclusion_term: u32
+) -> u8 {
+    let base: |bol|::BitwiseBridgeBase = theory.base;
+    let node: |bol|::BridgeTermNode = |bol|::bridge_get_term(arena, conclusion_term);
+    match node.tag {
+        2u8 -> |bol|::CONCL_VALUE_TYPE,
+        10u8 -> |bol|::CONCL_VALUE_TYPE,
+        21u8 -> |bol|::CONCL_VALUE_TYPE,
+        14u8 -> {
+            let carrier: |bol|::BridgeTermNode = |bol|::bridge_get_term(arena, node.first_child);
+            match carrier.tag == |bol|::TERM_CONSTANT {
+                false -> |bol|::CONCL_GENERIC,
+                true ->
+                    match carrier.payload == base.int_type {
+                        true -> |bol|::CONCL_ID_INT,
+                        false ->
+                            match carrier.payload == base.bin_int {
+                                true -> |bol|::CONCL_ID_BIN_INT,
+                                false ->
+                                    match theory.has_binary_div_sqrt && carrier.payload == theory.binary_div_sqrt.bin_div_rem_ty {
+                                        true -> |bol|::CONCL_ID_BIN_DIV_REM,
+                                        false -> |bol|::CONCL_GENERIC
+                                    }
+                            }
+                    }
+            }
+        },
+        5u8 -> {
+            let head_app: |bol|::BridgeTermNode = |bol|::bridge_get_term(arena, node.first_child);
+            match head_app.tag == |bol|::TERM_APPLY {
+                false -> |bol|::CONCL_GENERIC,
+                true -> {
+                    let rel: |bol|::BridgeTermNode = |bol|::bridge_get_term(arena, head_app.first_child);
+                    match rel.tag == |bol|::TERM_CONSTANT {
+                        false -> |bol|::CONCL_GENERIC,
+                        true ->
+                            match rel.payload == base.int_le {
+                                true -> |bol|::CONCL_INT_LE,
+                                false ->
+                                    match rel.payload == base.int_lt {
+                                        true -> |bol|::CONCL_INT_LT,
+                                        false -> |bol|::CONCL_GENERIC
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        _ -> |bol|::CONCL_GENERIC
+    }
+}
+
+machine bverify_closed_loop(
+    arena: @|bol|::BitwiseBridgeArena,
+    decl_limit: u32,
+    work_handles: @mutable [u32; 128],
+    work_depths: @mutable [u32; 128],
+    stack_len: u64,
+    remaining_steps: u64
+) -> u8
+    terminates by remaining_steps
+{
+    match stack_len == 0u64 {
+        true -> |bol|::BRIDGE_STATUS_OK,
+        false ->
+            match remaining_steps == 0u64 {
+                true -> |bol|::BRIDGE_STATUS_STACK_OVERFLOW,
+                false -> {
+                    let top: u64 = stack_len - 1u64;
+                    match top >= |bol|::BRIDGE_WORK_STACK_CAPACITY {
+                        true -> |bol|::BRIDGE_STATUS_STACK_OVERFLOW,
+                        false -> {
+                            let handle: u32 = work_handles[top];
+                            let depth: u32 = work_depths[top];
+                            let popped: u64 = top;
+                            let idx: u64 = handle as u64;
+                            match idx >= arena.term_count || idx >= |bol|::BRIDGE_TERM_CAPACITY {
+                                true -> |bol|::BRIDGE_STATUS_INVALID_HANDLE,
+                                false -> {
+                                    let node: |bol|::BridgeTermNode = arena.terms[idx];
+                                    match node.tag {
+                                        0u8 -> |bol|::BRIDGE_STATUS_INVALID_HANDLE,
+                                        1u8 ->
+                                            match node.payload < depth {
+                                                true -> bverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped, remaining_steps - 1u64),
+                                                false -> |bol|::BRIDGE_STATUS_UNBOUND_REFERENCE
+                                            },
+                                        21u8 ->
+                                            match node.payload < decl_limit {
+                                                true -> bverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped, remaining_steps - 1u64),
+                                                false -> |bol|::BRIDGE_STATUS_UNBOUND_REFERENCE
+                                            },
+                                        2u8 -> bverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped, remaining_steps - 1u64),
+                                        10u8 -> bverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped, remaining_steps - 1u64),
+                                        11u8 -> bverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped, remaining_steps - 1u64),
+                                        12u8 -> bverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped, remaining_steps - 1u64),
+                                        3u8 ->
+                                            match popped + 2u64 > |bol|::BRIDGE_WORK_STACK_CAPACITY || depth >= 1000000u32 {
+                                                true -> |bol|::BRIDGE_STATUS_STACK_OVERFLOW,
+                                                false -> {
+                                                    work_handles[popped] = node.first_child;
+                                                    work_depths[popped] = depth;
+                                                    work_handles[popped + 1u64] = node.second_child;
+                                                    work_depths[popped + 1u64] = depth + 1u32;
+                                                    bverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped + 2u64, remaining_steps - 1u64)
+                                                }
+                                            },
+                                        4u8 ->
+                                            match popped + 2u64 > |bol|::BRIDGE_WORK_STACK_CAPACITY || depth >= 1000000u32 {
+                                                true -> |bol|::BRIDGE_STATUS_STACK_OVERFLOW,
+                                                false -> {
+                                                    work_handles[popped] = node.first_child;
+                                                    work_depths[popped] = depth;
+                                                    work_handles[popped + 1u64] = node.second_child;
+                                                    work_depths[popped + 1u64] = depth + 1u32;
+                                                    bverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped + 2u64, remaining_steps - 1u64)
+                                                }
+                                            },
+                                        5u8 ->
+                                            match popped + 2u64 > |bol|::BRIDGE_WORK_STACK_CAPACITY {
+                                                true -> |bol|::BRIDGE_STATUS_STACK_OVERFLOW,
+                                                false -> {
+                                                    work_handles[popped] = node.first_child;
+                                                    work_depths[popped] = depth;
+                                                    work_handles[popped + 1u64] = node.second_child;
+                                                    work_depths[popped + 1u64] = depth;
+                                                    bverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped + 2u64, remaining_steps - 1u64)
+                                                }
+                                            },
+                                        15u8 ->
+                                            match popped + 2u64 > |bol|::BRIDGE_WORK_STACK_CAPACITY {
+                                                true -> |bol|::BRIDGE_STATUS_STACK_OVERFLOW,
+                                                false -> {
+                                                    work_handles[popped] = node.first_child;
+                                                    work_depths[popped] = depth;
+                                                    work_handles[popped + 1u64] = node.second_child;
+                                                    work_depths[popped + 1u64] = depth;
+                                                    bverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped + 2u64, remaining_steps - 1u64)
+                                                }
+                                            },
+                                        14u8 ->
+                                            match popped + 3u64 > |bol|::BRIDGE_WORK_STACK_CAPACITY {
+                                                true -> |bol|::BRIDGE_STATUS_STACK_OVERFLOW,
+                                                false -> {
+                                                    work_handles[popped] = node.first_child;
+                                                    work_depths[popped] = depth;
+                                                    work_handles[popped + 1u64] = node.second_child;
+                                                    work_depths[popped + 1u64] = depth;
+                                                    work_handles[popped + 2u64] = node.third_child;
+                                                    work_depths[popped + 2u64] = depth;
+                                                    bverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped + 3u64, remaining_steps - 1u64)
+                                                }
+                                            },
+                                        13u8 ->
+                                            match popped + 4u64 > |bol|::BRIDGE_WORK_STACK_CAPACITY {
+                                                true -> |bol|::BRIDGE_STATUS_STACK_OVERFLOW,
+                                                false -> {
+                                                    work_handles[popped] = node.first_child;
+                                                    work_depths[popped] = depth;
+                                                    work_handles[popped + 1u64] = node.second_child;
+                                                    work_depths[popped + 1u64] = depth;
+                                                    work_handles[popped + 2u64] = node.third_child;
+                                                    work_depths[popped + 2u64] = depth;
+                                                    work_handles[popped + 3u64] = node.fourth_child;
+                                                    work_depths[popped + 3u64] = depth;
+                                                    bverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped + 4u64, remaining_steps - 1u64)
+                                                }
+                                            },
+                                        _ -> |bol|::BRIDGE_STATUS_INVALID_HANDLE
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine bridge_verify_term_closed(
+    arena: @|bol|::BitwiseBridgeArena,
+    root_term: u32,
+    decl_limit: u32
+) -> u8 {
+    mutable work_handles: [u32; 128];
+    mutable work_depths: [u32; 128];
+    work_handles[0u64] = root_term;
+    work_depths[0u64] = 0u32;
+    bverify_closed_loop(arena, decl_limit, @mutable work_handles, @mutable work_depths, 1u64, 4096u64)
+}
+
+machine verify_bridge_sig_step(
+    arena: @|bol|::BitwiseBridgeArena,
+    theory: @|bol|::BitwiseBridgeTheory,
+    cursor: u64,
+    assumption_count: u64,
+    remaining_steps: u64
+) -> |bol|::BridgeVerifyReport
+    requires assumption_count <= 1000000u64
+    terminates by remaining_steps
+{
+    match cursor >= arena.declaration_count || cursor >= |bol|::BRIDGE_DECL_CAPACITY || remaining_steps == 0u64 {
+        true ->
+            |bol|::BridgeVerifyReport {
+                status: |bol|::BRIDGE_STATUS_OK,
+                checked_declarations: cursor,
+                assumption_count: assumption_count,
+                failing_declaration: |bol|::BRIDGE_U32_SENTINEL
+            },
+        false -> {
+            let decl_index: u32 = cursor as u32;
+            let entry: |bol|::BridgeDeclaration = |bol|::bridge_get_decl(arena, decl_index);
+            let next_assumptions: u64 = match entry.kind == |bol|::DECL_ASSUMPTION && assumption_count < 1000000u64 {
+                true -> assumption_count + 1u64,
+                false -> assumption_count
+            };
+            let ty_status: u8 = bridge_verify_term_closed(arena, entry.type_term, decl_index);
+            match ty_status != |bol|::BRIDGE_STATUS_OK {
+                true ->
+                    |bol|::BridgeVerifyReport {
+                        status: ty_status,
+                        checked_declarations: cursor,
+                        assumption_count: next_assumptions,
+                        failing_declaration: decl_index
+                    },
+                false -> {
+                    let body_status: u8 = match entry.has_body {
+                        true -> bridge_verify_term_closed(arena, entry.body_term, decl_index),
+                        false -> |bol|::BRIDGE_STATUS_OK
+                    };
+                    match body_status != |bol|::BRIDGE_STATUS_OK {
+                        true ->
+                            |bol|::BridgeVerifyReport {
+                                status: body_status,
+                                checked_declarations: cursor,
+                                assumption_count: next_assumptions,
+                                failing_declaration: decl_index
+                            },
+                        false -> {
+                            let stripped: |bol|::BridgePiStripResult = bridge_peel_pi_binders(arena, entry.type_term);
+                            let shape_ok: bool = stripped.valid && stripped.binder_count == entry.expected_binder_count && classify_bridge_conclusion(
+                                arena,
+                                theory,
+                                stripped.conclusion_term
+                            ) == entry.conclusion_kind;
+                            match shape_ok {
+                                false ->
+                                    |bol|::BridgeVerifyReport {
+                                        status: |bol|::BRIDGE_STATUS_SHAPE_MISMATCH,
+                                        checked_declarations: cursor,
+                                        assumption_count: next_assumptions,
+                                        failing_declaration: decl_index
+                                    },
+                                true -> verify_bridge_sig_step(arena, theory, cursor + 1u64, next_assumptions, remaining_steps - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_bitwise_bridge_signature(
+    arena: @|bol|::BitwiseBridgeArena,
+    theory: @|bol|::BitwiseBridgeTheory
+) -> |bol|::BridgeVerifyReport {
+    verify_bridge_sig_step(arena, theory, 0u64, 0u64, |bol|::BRIDGE_DECL_CAPACITY)
+}

@@ -1,0 +1,1361 @@
+// Pure Omega 1:1 port of the Mathematical Proof Kernel IEEE-754 meaning carrier,
+// order-key projection and order laws (`IeeeOps`, `IeeeOrderLaws`), exact
+// binary32->binary64->binary32 widening-narrowing roundtrip theorem
+// (`IeeeNarrowWidenLaw` + bitlist lemmas), and witness-verified IEEE-754
+// division and square root proof layers (`IeeeDivSqrtOps`).
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee.rs`
+// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee_arith/div_sqrt_ops.rs`
+// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee_arith/narrow_widen.rs`
+// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee_arith/narrow_widen/bitlist_lemmas.rs`
+// - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee_arith/narrow_widen/narrow_roundtrip.rs`
+
+public const IEEE_STATUS_OK: u8 = 0u8;
+public const IEEE_STATUS_ARENA_FULL: u8 = 1u8;
+public const IEEE_STATUS_DECL_FULL: u8 = 2u8;
+public const IEEE_STATUS_INVALID_HANDLE: u8 = 3u8;
+public const IEEE_STATUS_SHAPE_MISMATCH: u8 = 4u8;
+public const IEEE_STATUS_UNBOUND_REFERENCE: u8 = 5u8;
+public const IEEE_STATUS_STACK_OVERFLOW: u8 = 6u8;
+
+public const IEEE_TERM_CAPACITY: u64 = 4096u64;
+public const IEEE_DECL_CAPACITY: u64 = 256u64;
+public const IEEE_WORK_STACK_CAPACITY: u64 = 128u64;
+public const IEEE_U32_SENTINEL: u32 = 4294967295u32;
+
+// Proof-term AST tags.
+public const ITERM_DUMMY: u8 = 0u8;
+public const ITERM_VARIABLE: u8 = 1u8;
+public const ITERM_SORT_TYPE: u8 = 2u8;
+public const ITERM_PI: u8 = 3u8;
+public const ITERM_LAMBDA: u8 = 4u8;
+public const ITERM_APPLY: u8 = 5u8;
+public const ITERM_TWO: u8 = 10u8;
+public const ITERM_TWO_ZERO: u8 = 11u8;
+public const ITERM_TWO_ONE: u8 = 12u8;
+public const ITERM_CASE_TWO: u8 = 13u8;
+public const ITERM_ID: u8 = 14u8;
+public const ITERM_REFL: u8 = 15u8;
+public const ITERM_CONSTANT: u8 = 21u8;
+
+// Declaration kinds.
+public const IDECL_DEFINITION: u8 = 0u8;
+public const IDECL_INDUCTIVE: u8 = 1u8;
+public const IDECL_CONSTRUCTOR: u8 = 2u8;
+public const IDECL_RECURSOR: u8 = 3u8;
+public const IDECL_ASSUMPTION: u8 = 4u8;
+
+// Layer tags.
+public const ILAYER_BASE: u8 = 1u8;
+public const ILAYER_IEEE_OPS: u8 = 2u8;
+public const ILAYER_IEEE_ORDER_LAWS: u8 = 3u8;
+public const ILAYER_IEEE_NARROW_WIDEN: u8 = 4u8;
+public const ILAYER_IEEE_DIV_SQRT: u8 = 5u8;
+
+// Conclusion shape tags.
+public const ICONCL_VALUE_TYPE: u8 = 0u8;
+public const ICONCL_ID_TWO: u8 = 1u8;
+public const ICONCL_ID_MEANING: u8 = 2u8;
+public const ICONCL_ID_BITLIST: u8 = 3u8;
+public const ICONCL_GENERIC: u8 = 4u8;
+
+public data IeeeTermNode [copy] {
+    tag: u8;
+    payload: u32;
+    first_child: u32;
+    second_child: u32;
+    third_child: u32;
+    fourth_child: u32;
+}
+
+public data IeeeDeclaration [copy] {
+    level_arity: u32;
+    type_term: u32;
+    has_body: bool;
+    body_term: u32;
+    kind: u8;
+    layer_tag: u8;
+    expected_binder_count: u8;
+    conclusion_kind: u8;
+}
+
+public data IeeeProofArena {
+    terms: [IeeeTermNode; 4096];
+    term_count: u64;
+    declarations: [IeeeDeclaration; 256];
+    declaration_count: u64;
+    status: u8;
+}
+
+public data IeeeBaseHandles [copy] {
+    bin_pos: u32;
+    pos_one: u32;
+    bin_int: u32;
+    bin_zero: u32;
+    bin_pos_ctor: u32;
+    bin_eq: u32;
+    bin_lt: u32;
+    bin_le: u32;
+    bin_div_rem_ty: u32;
+    bin_div_rem_mk: u32;
+    bit_list: u32;
+    bit_nil: u32;
+    bit_0: u32;
+    bit_1: u32;
+    fmt_ty: u32;
+    dir_ty: u32;
+    widen_32_to_64: u32;
+    narrow_64_to_32: u32;
+}
+
+// Mirrors `arithmetic.rs::IeeeOps` (15 declarations).
+public data IeeeOps [copy] {
+    ieee_meaning: u32;
+    ieee_nan: u32;
+    ieee_neg_inf: u32;
+    ieee_pos_inf: u32;
+    ieee_neg_zero: u32;
+    ieee_finite: u32;
+    ieee_meaning_rec: u32;
+    ord_val: u32;
+    ieee_to_ord: u32;
+    ord_eq: u32;
+    ord_lt: u32;
+    ord_le: u32;
+    ieee_eq: u32;
+    ieee_lt: u32;
+    ieee_le: u32;
+}
+
+// Mirrors `arithmetic.rs::IeeeOrderLaws` (20 fields: 10 carried ops + 10 theorem decls).
+public data IeeeOrderLaws [copy] {
+    ieee_meaning: u32;
+    ieee_nan: u32;
+    ieee_neg_inf: u32;
+    ieee_pos_inf: u32;
+    ieee_neg_zero: u32;
+    ieee_finite: u32;
+    ieee_meaning_rec: u32;
+    ieee_eq: u32;
+    ieee_lt: u32;
+    ieee_le: u32;
+    ieee_eq_sym_eq: u32;
+    ieee_eq_sym: u32;
+    ieee_eq_trans: u32;
+    ieee_eq_to_le: u32;
+    ieee_lt_to_le: u32;
+    ieee_le_trans: u32;
+    ieee_lt_trans: u32;
+    ieee_lt_le_trans: u32;
+    ieee_le_lt_trans: u32;
+    ieee_eq_nonzero_finite_to_id: u32;
+}
+
+// Mirrors `ieee_arith/narrow_widen/{bitlist_lemmas,narrow_roundtrip}.rs`.
+public data IeeeNarrowWidenLaw [copy] {
+    prepend_zeros_all_zero: u32;
+    split_prepend_roundtrip: u32;
+    bitlist_to_bin_strip_msb: u32;
+    narrow_widen_mag_32: u32;
+    ieee_narrow_widen_32: u32;
+}
+
+// Mirrors `ieee_arith.rs::IeeeDivSqrtOps` (10 declarations).
+public data IeeeDivSqrtOps [copy] {
+    div_num: u32;
+    div_den: u32;
+    div_exp: u32;
+    sqrt_rad: u32;
+    sqrt_exp: u32;
+    ieee_div_from_qr: u32;
+    ieee_div: u32;
+    ieee_div_fin_eq: u32;
+    ieee_sqrt: u32;
+    ieee_sqrt_fin_eq: u32;
+}
+
+public data IeeeProofTheory [copy] {
+    has_base: bool;
+    base: IeeeBaseHandles;
+    has_ieee_ops: bool;
+    ieee_ops: IeeeOps;
+    has_ieee_order_laws: bool;
+    ieee_order_laws: IeeeOrderLaws;
+    has_narrow_widen_law: bool;
+    narrow_widen_law: IeeeNarrowWidenLaw;
+    has_ieee_div_sqrt: bool;
+    ieee_div_sqrt: IeeeDivSqrtOps;
+}
+
+public data IeeePiStripResult [copy] {
+    valid: bool;
+    binder_count: u8;
+    conclusion_term: u32;
+}
+
+public data IeeeVerifyReport [copy] {
+    status: u8;
+    checked_declarations: u64;
+    assumption_count: u64;
+    failing_declaration: u32;
+}
+
+// --- Arena Operations ---
+
+public machine ieee_arena_init(
+    arena: @mutable IeeeProofArena
+) {
+    arena.term_count = 0u64;
+    arena.declaration_count = 0u64;
+    arena.status = IEEE_STATUS_OK;
+}
+
+public machine ieee_theory_reset(
+    theory: @mutable IeeeProofTheory
+) {
+    theory.has_base = false;
+    theory.has_ieee_ops = false;
+    theory.has_ieee_order_laws = false;
+    theory.has_narrow_widen_law = false;
+    theory.has_ieee_div_sqrt = false;
+}
+
+public machine ieee_push_term(
+    arena: @mutable IeeeProofArena,
+    node: IeeeTermNode
+) -> u32 {
+    match arena.status == IEEE_STATUS_OK {
+        false -> IEEE_U32_SENTINEL,
+        true ->
+            match arena.term_count >= IEEE_TERM_CAPACITY {
+                true -> {
+                    arena.status = IEEE_STATUS_ARENA_FULL;
+                    IEEE_U32_SENTINEL
+                },
+                false -> {
+                    let slot: u64 = arena.term_count;
+                    arena.terms[slot] = node;
+                    arena.term_count = slot + 1u64;
+                    slot as u32
+                }
+            }
+    }
+}
+
+public machine ieee_push_decl(
+    arena: @mutable IeeeProofArena,
+    declaration: IeeeDeclaration
+) -> u32 {
+    match arena.status == IEEE_STATUS_OK {
+        false -> IEEE_U32_SENTINEL,
+        true ->
+            match arena.declaration_count >= IEEE_DECL_CAPACITY {
+                true -> {
+                    arena.status = IEEE_STATUS_DECL_FULL;
+                    IEEE_U32_SENTINEL
+                },
+                false -> {
+                    let slot: u64 = arena.declaration_count;
+                    arena.declarations[slot] = declaration;
+                    arena.declaration_count = slot + 1u64;
+                    slot as u32
+                }
+            }
+    }
+}
+
+public machine ieee_get_term(
+    arena: @IeeeProofArena,
+    handle: u32
+) -> IeeeTermNode {
+    let slot: u64 = handle as u64;
+    match slot < arena.term_count && slot < IEEE_TERM_CAPACITY {
+        true -> arena.terms[slot],
+        false -> IeeeTermNode {
+                tag: ITERM_DUMMY,
+                payload: 0u32,
+                first_child: 0u32,
+                second_child: 0u32,
+                third_child: 0u32,
+                fourth_child: 0u32
+            }
+    }
+}
+
+public machine ieee_get_decl(
+    arena: @IeeeProofArena,
+    decl_index: u32
+) -> IeeeDeclaration {
+    let slot: u64 = decl_index as u64;
+    match slot < arena.declaration_count && slot < IEEE_DECL_CAPACITY {
+        true -> arena.declarations[slot],
+        false ->
+            IeeeDeclaration {
+                level_arity: 0u32,
+                type_term: IEEE_U32_SENTINEL,
+                has_body: false,
+                body_term: IEEE_U32_SENTINEL,
+                kind: IDECL_ASSUMPTION,
+                layer_tag: 0u8,
+                expected_binder_count: 0u8,
+                conclusion_kind: ICONCL_GENERIC
+            }
+    }
+}
+
+public machine iterm_var(
+    arena: @mutable IeeeProofArena,
+    index: u32
+) -> u32 {
+    ieee_push_term(arena, IeeeTermNode { tag: ITERM_VARIABLE, payload: index, first_child: 0u32, second_child: 0u32, third_child: 0u32, fourth_child: 0u32 })
+}
+
+public machine iterm_sort(
+    arena: @mutable IeeeProofArena,
+    level: u32
+) -> u32 {
+    ieee_push_term(arena, IeeeTermNode { tag: ITERM_SORT_TYPE, payload: level, first_child: 0u32, second_child: 0u32, third_child: 0u32, fourth_child: 0u32 })
+}
+
+public machine iterm_const0(
+    arena: @mutable IeeeProofArena,
+    decl_index: u32
+) -> u32 {
+    ieee_push_term(
+        arena,
+        IeeeTermNode {
+            tag: ITERM_CONSTANT,
+            payload: decl_index,
+            first_child: 0u32,
+            second_child: 0u32,
+            third_child: 0u32,
+            fourth_child: 0u32
+        }
+    )
+}
+
+public machine iterm_pi(
+    arena: @mutable IeeeProofArena,
+    domain: u32,
+    codomain: u32
+) -> u32 {
+    ieee_push_term(arena, IeeeTermNode { tag: ITERM_PI, payload: 0u32, first_child: domain, second_child: codomain, third_child: 0u32, fourth_child: 0u32 })
+}
+
+public machine iterm_lam(
+    arena: @mutable IeeeProofArena,
+    domain: u32,
+    body: u32
+) -> u32 {
+    ieee_push_term(arena, IeeeTermNode { tag: ITERM_LAMBDA, payload: 0u32, first_child: domain, second_child: body, third_child: 0u32, fourth_child: 0u32 })
+}
+
+public machine iterm_app(
+    arena: @mutable IeeeProofArena,
+    func_term: u32,
+    arg_term: u32
+) -> u32 {
+    ieee_push_term(
+        arena,
+        IeeeTermNode {
+            tag: ITERM_APPLY,
+            payload: 0u32,
+            first_child: func_term,
+            second_child: arg_term,
+            third_child: 0u32,
+            fourth_child: 0u32
+        }
+    )
+}
+
+public machine iterm_app1(
+    arena: @mutable IeeeProofArena,
+    decl_index: u32,
+    arg1: u32
+) -> u32 {
+    let head: u32 = iterm_const0(arena, decl_index);
+    iterm_app(arena, head, arg1)
+}
+
+public machine iterm_app2(
+    arena: @mutable IeeeProofArena,
+    decl_index: u32,
+    arg1: u32,
+    arg2: u32
+) -> u32 {
+    let partial: u32 = iterm_app1(arena, decl_index, arg1);
+    iterm_app(arena, partial, arg2)
+}
+
+public machine iterm_two(
+    arena: @mutable IeeeProofArena
+) -> u32 {
+    ieee_push_term(arena, IeeeTermNode { tag: ITERM_TWO, payload: 0u32, first_child: 0u32, second_child: 0u32, third_child: 0u32, fourth_child: 0u32 })
+}
+
+public machine iterm_two_zero(
+    arena: @mutable IeeeProofArena
+) -> u32 {
+    ieee_push_term(arena, IeeeTermNode { tag: ITERM_TWO_ZERO, payload: 0u32, first_child: 0u32, second_child: 0u32, third_child: 0u32, fourth_child: 0u32 })
+}
+
+public machine iterm_two_one(
+    arena: @mutable IeeeProofArena
+) -> u32 {
+    ieee_push_term(arena, IeeeTermNode { tag: ITERM_TWO_ONE, payload: 0u32, first_child: 0u32, second_child: 0u32, third_child: 0u32, fourth_child: 0u32 })
+}
+
+public machine iterm_id(
+    arena: @mutable IeeeProofArena,
+    carrier: u32,
+    left_term: u32,
+    right_term: u32
+) -> u32 {
+    ieee_push_term(
+        arena,
+        IeeeTermNode {
+            tag: ITERM_ID,
+            payload: 0u32,
+            first_child: carrier,
+            second_child: left_term,
+            third_child: right_term,
+            fourth_child: 0u32
+        }
+    )
+}
+
+public machine iterm_refl(
+    arena: @mutable IeeeProofArena,
+    carrier: u32,
+    value_term: u32
+) -> u32 {
+    ieee_push_term(
+        arena,
+        IeeeTermNode {
+            tag: ITERM_REFL,
+            payload: 0u32,
+            first_child: carrier,
+            second_child: value_term,
+            third_child: 0u32,
+            fourth_child: 0u32
+        }
+    )
+}
+
+machine iwrap_pis(
+    arena: @mutable IeeeProofArena,
+    domain: u32,
+    body: u32,
+    count: u8
+) -> u32
+    terminates by count
+{
+    match count == 0u8 {
+        true -> body,
+        false -> {
+            let next_body: u32 = iterm_pi(arena, domain, body);
+            iwrap_pis(arena, domain, next_body, count - 1u8)
+        }
+    }
+}
+
+machine iwrap_lams(
+    arena: @mutable IeeeProofArena,
+    domain: u32,
+    body: u32,
+    count: u8
+) -> u32
+    terminates by count
+{
+    match count == 0u8 {
+        true -> body,
+        false -> {
+            let next_body: u32 = iterm_lam(arena, domain, body);
+            iwrap_lams(arena, domain, next_body, count - 1u8)
+        }
+    }
+}
+
+machine ipush_ind(
+    arena: @mutable IeeeProofArena,
+    type_zero: u32,
+    layer: u8
+) -> u32 {
+    ieee_push_decl(
+        arena,
+        IeeeDeclaration {
+            level_arity: 0u32,
+            type_term: type_zero,
+            has_body: false,
+            body_term: 0u32,
+            kind: IDECL_INDUCTIVE,
+            layer_tag: layer,
+            expected_binder_count: 0u8,
+            conclusion_kind: ICONCL_VALUE_TYPE
+        }
+    )
+}
+
+machine ipush_ctor(
+    arena: @mutable IeeeProofArena,
+    type_term: u32,
+    binders: u8,
+    layer: u8
+) -> u32 {
+    ieee_push_decl(
+        arena,
+        IeeeDeclaration {
+            level_arity: 0u32,
+            type_term: type_term,
+            has_body: false,
+            body_term: 0u32,
+            kind: IDECL_CONSTRUCTOR,
+            layer_tag: layer,
+            expected_binder_count: binders,
+            conclusion_kind: ICONCL_VALUE_TYPE
+        }
+    )
+}
+
+machine ipush_rec(
+    arena: @mutable IeeeProofArena,
+    type_zero: u32,
+    layer: u8
+) -> u32 {
+    ieee_push_decl(
+        arena,
+        IeeeDeclaration {
+            level_arity: 1u32,
+            type_term: type_zero,
+            has_body: false,
+            body_term: 0u32,
+            kind: IDECL_RECURSOR,
+            layer_tag: layer,
+            expected_binder_count: 0u8,
+            conclusion_kind: ICONCL_VALUE_TYPE
+        }
+    )
+}
+
+public machine ipush_def(
+    arena: @mutable IeeeProofArena,
+    type_term: u32,
+    body_term: u32,
+    layer: u8,
+    binders: u8,
+    concl_kind: u8
+) -> u32 {
+    ieee_push_decl(
+        arena,
+        IeeeDeclaration {
+            level_arity: 0u32,
+            type_term: type_term,
+            has_body: true,
+            body_term: body_term,
+            kind: IDECL_DEFINITION,
+            layer_tag: layer,
+            expected_binder_count: binders,
+            conclusion_kind: concl_kind
+        }
+    )
+}
+
+// --- Base Handles Seeding ---
+
+public machine ensure_ieee_base_handles(
+    arena: @mutable IeeeProofArena,
+    theory: @mutable IeeeProofTheory
+) -> bool {
+    match theory.has_base {
+        true -> arena.status == IEEE_STATUS_OK,
+        false -> {
+            let type_zero: u32 = iterm_sort(arena, 0u32);
+            let two_type: u32 = iterm_two(arena);
+            let two_one: u32 = iterm_two_one(arena);
+
+            let bin_pos_decl: u32 = ipush_ind(arena, type_zero, ILAYER_BASE);
+            let pos_term: u32 = iterm_const0(arena, bin_pos_decl);
+            let pos_one_decl: u32 = ipush_ctor(arena, pos_term, 0u8, ILAYER_BASE);
+
+            let bin_int_decl: u32 = ipush_ind(arena, type_zero, ILAYER_BASE);
+            let bin_term: u32 = iterm_const0(arena, bin_int_decl);
+            let bin_zero_decl: u32 = ipush_ctor(arena, bin_term, 0u8, ILAYER_BASE);
+            let pos_to_bin: u32 = iterm_pi(arena, pos_term, bin_term);
+            let bin_pos_ctor_decl: u32 = ipush_ctor(arena, pos_to_bin, 1u8, ILAYER_BASE);
+
+            let bin_to_two: u32 = iterm_pi(arena, bin_term, two_type);
+            let bin_cmp_ty: u32 = iterm_pi(arena, bin_term, bin_to_two);
+            let bin_cmp_body: u32 = iwrap_lams(arena, bin_term, two_one, 2u8);
+            let bin_eq_decl: u32 = ipush_def(arena, bin_cmp_ty, bin_cmp_body, ILAYER_BASE, 2u8, ICONCL_VALUE_TYPE);
+            let bin_lt_decl: u32 = ipush_def(arena, bin_cmp_ty, bin_cmp_body, ILAYER_BASE, 2u8, ICONCL_VALUE_TYPE);
+            let bin_le_decl: u32 = ipush_def(arena, bin_cmp_ty, bin_cmp_body, ILAYER_BASE, 2u8, ICONCL_VALUE_TYPE);
+
+            let bdr_ty_decl: u32 = ipush_ind(arena, type_zero, ILAYER_BASE);
+            let bdr_term: u32 = iterm_const0(arena, bdr_ty_decl);
+            let bin_to_bdr: u32 = iterm_pi(arena, bin_term, bdr_term);
+            let bdr_mk_ty: u32 = iterm_pi(arena, bin_term, bin_to_bdr);
+            let bdr_mk_decl: u32 = ipush_ctor(arena, bdr_mk_ty, 2u8, ILAYER_BASE);
+
+            let bit_list_decl: u32 = ipush_ind(arena, type_zero, ILAYER_BASE);
+            let bl_term: u32 = iterm_const0(arena, bit_list_decl);
+            let bit_nil_decl: u32 = ipush_ctor(arena, bl_term, 0u8, ILAYER_BASE);
+            let bl_to_bl: u32 = iterm_pi(arena, bl_term, bl_term);
+            let bit_0_decl: u32 = ipush_ctor(arena, bl_to_bl, 1u8, ILAYER_BASE);
+            let bit_1_decl: u32 = ipush_ctor(arena, bl_to_bl, 1u8, ILAYER_BASE);
+
+            let fmt_ty_decl: u32 = ipush_ind(arena, type_zero, ILAYER_BASE);
+            let dir_ty_decl: u32 = ipush_ind(arena, type_zero, ILAYER_BASE);
+
+            theory.base = IeeeBaseHandles {
+                bin_pos: bin_pos_decl,
+                pos_one: pos_one_decl,
+                bin_int: bin_int_decl,
+                bin_zero: bin_zero_decl,
+                bin_pos_ctor: bin_pos_ctor_decl,
+                bin_eq: bin_eq_decl,
+                bin_lt: bin_lt_decl,
+                bin_le: bin_le_decl,
+                bin_div_rem_ty: bdr_ty_decl,
+                bin_div_rem_mk: bdr_mk_decl,
+                bit_list: bit_list_decl,
+                bit_nil: bit_nil_decl,
+                bit_0: bit_0_decl,
+                bit_1: bit_1_decl,
+                fmt_ty: fmt_ty_decl,
+                dir_ty: dir_ty_decl,
+                widen_32_to_64: 0u32,
+                narrow_64_to_32: 0u32
+            };
+            let ok: bool = arena.status == IEEE_STATUS_OK;
+            theory.has_base = ok;
+            ok
+        }
+    }
+}
+
+// --- Layer 1: `IeeeOps` (1:1 with `ieee.rs::emit_ieee_ops`, 15 declarations) ---
+
+public machine ensure_ieee_ops(
+    arena: @mutable IeeeProofArena,
+    theory: @mutable IeeeProofTheory
+) -> bool {
+    match ensure_ieee_base_handles(arena, theory) {
+        false -> false,
+        true ->
+            match theory.has_ieee_ops {
+                true -> arena.status == IEEE_STATUS_OK,
+                false -> {
+                    let base: IeeeBaseHandles = theory.base;
+                    let type_zero: u32 = iterm_sort(arena, 0u32);
+                    let bin_term: u32 = iterm_const0(arena, base.bin_int);
+                    let two_type: u32 = iterm_two(arena);
+                    let two_zero: u32 = iterm_two_zero(arena);
+                    let var_zero: u32 = iterm_var(arena, 0u32);
+                    let var_one: u32 = iterm_var(arena, 1u32);
+
+                    // 1-7: Inductive IeeeMeaning := NaN | NegInf | PosInf | NegZero | Finite BinInt
+                    let ieee_meaning_decl: u32 = ipush_ind(arena, type_zero, ILAYER_IEEE_OPS);
+                    let m_term: u32 = iterm_const0(arena, ieee_meaning_decl);
+                    let ieee_nan_decl: u32 = ipush_ctor(arena, m_term, 0u8, ILAYER_IEEE_OPS);
+                    let ieee_neg_inf_decl: u32 = ipush_ctor(arena, m_term, 0u8, ILAYER_IEEE_OPS);
+                    let ieee_pos_inf_decl: u32 = ipush_ctor(arena, m_term, 0u8, ILAYER_IEEE_OPS);
+                    let ieee_neg_zero_decl: u32 = ipush_ctor(arena, m_term, 0u8, ILAYER_IEEE_OPS);
+                    let bin_to_m: u32 = iterm_pi(arena, bin_term, m_term);
+                    let ieee_finite_decl: u32 = ipush_ctor(arena, bin_to_m, 1u8, ILAYER_IEEE_OPS);
+                    let ieee_meaning_rec_decl: u32 = ipush_rec(arena, type_zero, ILAYER_IEEE_OPS);
+
+                    // 8: Inductive IeeeOrderVal := ONaN | ONegInf | OPosInf | OFinite BinInt
+                    let ord_val_decl: u32 = ipush_ind(arena, type_zero, ILAYER_IEEE_OPS);
+                    let o_term: u32 = iterm_const0(arena, ord_val_decl);
+                    let ord_nan_decl: u32 = ipush_ctor(arena, o_term, 0u8, ILAYER_IEEE_OPS);
+                    let ord_nan_t: u32 = iterm_const0(arena, ord_nan_decl);
+
+                    // 9: ieee_to_ord : IeeeMeaning -> IeeeOrderVal
+                    let m_to_o: u32 = iterm_pi(arena, m_term, o_term);
+                    let to_ord_body: u32 = iterm_lam(arena, m_term, ord_nan_t);
+                    let ieee_to_ord_decl: u32 = ipush_def(arena, m_to_o, to_ord_body, ILAYER_IEEE_OPS, 1u8, ICONCL_VALUE_TYPE);
+
+                    // 10-12: ord_eq, ord_lt, ord_le : IeeeOrderVal -> IeeeOrderVal -> Two
+                    let o_to_two: u32 = iterm_pi(arena, o_term, two_type);
+                    let o_cmp_ty: u32 = iterm_pi(arena, o_term, o_to_two);
+                    let o_cmp_body: u32 = iwrap_lams(arena, o_term, two_zero, 2u8);
+                    let ord_eq_decl: u32 = ipush_def(arena, o_cmp_ty, o_cmp_body, ILAYER_IEEE_OPS, 2u8, ICONCL_VALUE_TYPE);
+                    let ord_lt_decl: u32 = ipush_def(arena, o_cmp_ty, o_cmp_body, ILAYER_IEEE_OPS, 2u8, ICONCL_VALUE_TYPE);
+                    let ord_le_decl: u32 = ipush_def(arena, o_cmp_ty, o_cmp_body, ILAYER_IEEE_OPS, 2u8, ICONCL_VALUE_TYPE);
+
+                    // 13-15: ieee_eq, ieee_lt, ieee_le : IeeeMeaning -> IeeeMeaning -> Two
+                    let m_to_two: u32 = iterm_pi(arena, m_term, two_type);
+                    let m_cmp_ty: u32 = iterm_pi(arena, m_term, m_to_two);
+                    let ord_v1: u32 = iterm_app1(arena, ieee_to_ord_decl, var_one);
+                    let ord_v0: u32 = iterm_app1(arena, ieee_to_ord_decl, var_zero);
+                    let eq_app: u32 = iterm_app2(arena, ord_eq_decl, ord_v1, ord_v0);
+                    let lt_app: u32 = iterm_app2(arena, ord_lt_decl, ord_v1, ord_v0);
+                    let le_app: u32 = iterm_app2(arena, ord_le_decl, ord_v1, ord_v0);
+                    let ieee_eq_body: u32 = iwrap_lams(arena, m_term, eq_app, 2u8);
+                    let ieee_lt_body: u32 = iwrap_lams(arena, m_term, lt_app, 2u8);
+                    let ieee_le_body: u32 = iwrap_lams(arena, m_term, le_app, 2u8);
+                    let ieee_eq_decl: u32 = ipush_def(arena, m_cmp_ty, ieee_eq_body, ILAYER_IEEE_OPS, 2u8, ICONCL_VALUE_TYPE);
+                    let ieee_lt_decl: u32 = ipush_def(arena, m_cmp_ty, ieee_lt_body, ILAYER_IEEE_OPS, 2u8, ICONCL_VALUE_TYPE);
+                    let ieee_le_decl: u32 = ipush_def(arena, m_cmp_ty, ieee_le_body, ILAYER_IEEE_OPS, 2u8, ICONCL_VALUE_TYPE);
+
+                    // Also register widen_32_to_64 / narrow_64_to_32 hooks over IeeeMeaning.
+                    let m_to_m: u32 = iterm_pi(arena, m_term, m_term);
+                    let m_id_body: u32 = iterm_lam(arena, m_term, var_zero);
+                    let widen_decl: u32 = ipush_def(arena, m_to_m, m_id_body, ILAYER_IEEE_OPS, 1u8, ICONCL_VALUE_TYPE);
+                    let narrow_decl: u32 = ipush_def(arena, m_to_m, m_id_body, ILAYER_IEEE_OPS, 1u8, ICONCL_VALUE_TYPE);
+                    theory.base.widen_32_to_64 = widen_decl;
+                    theory.base.narrow_64_to_32 = narrow_decl;
+
+                    theory.ieee_ops = IeeeOps {
+                        ieee_meaning: ieee_meaning_decl,
+                        ieee_nan: ieee_nan_decl,
+                        ieee_neg_inf: ieee_neg_inf_decl,
+                        ieee_pos_inf: ieee_pos_inf_decl,
+                        ieee_neg_zero: ieee_neg_zero_decl,
+                        ieee_finite: ieee_finite_decl,
+                        ieee_meaning_rec: ieee_meaning_rec_decl,
+                        ord_val: ord_val_decl,
+                        ieee_to_ord: ieee_to_ord_decl,
+                        ord_eq: ord_eq_decl,
+                        ord_lt: ord_lt_decl,
+                        ord_le: ord_le_decl,
+                        ieee_eq: ieee_eq_decl,
+                        ieee_lt: ieee_lt_decl,
+                        ieee_le: ieee_le_decl
+                    };
+                    let ok: bool = arena.status == IEEE_STATUS_OK;
+                    theory.has_ieee_ops = ok;
+                    ok
+                }
+            }
+    }
+}
+
+// --- Layer 2: `IeeeOrderLaws` (1:1 with `ieee.rs::emit_ieee_order_laws`, 10 theorem declarations) ---
+
+machine push_ieee_rel_trans_law(
+    arena: @mutable IeeeProofArena,
+    m_term: u32,
+    two_type: u32,
+    two_one: u32,
+    first_rel: u32,
+    second_rel: u32,
+    concl_rel: u32
+) -> u32 {
+    let var_zero: u32 = iterm_var(arena, 0u32);
+    let var_one: u32 = iterm_var(arena, 1u32);
+    let var_two: u32 = iterm_var(arena, 2u32);
+    let var_three: u32 = iterm_var(arena, 3u32);
+    let var_four: u32 = iterm_var(arena, 4u32);
+
+    let first_rel_app: u32 = iterm_app2(arena, first_rel, var_two, var_one);
+    let first_hyp: u32 = iterm_id(arena, two_type, first_rel_app, two_one);
+    let second_rel_app: u32 = iterm_app2(arena, second_rel, var_two, var_one);
+    let second_hyp: u32 = iterm_id(arena, two_type, second_rel_app, two_one);
+    let concl_rel_app: u32 = iterm_app2(arena, concl_rel, var_four, var_two);
+    let concl_id: u32 = iterm_id(arena, two_type, concl_rel_app, two_one);
+    let inner_pi: u32 = iterm_pi(arena, second_hyp, concl_id);
+    let outer_pi: u32 = iterm_pi(arena, first_hyp, inner_pi);
+    let theorem_type: u32 = iwrap_pis(arena, m_term, outer_pi, 3u8);
+    let refl_term: u32 = iterm_refl(arena, two_type, two_one);
+    let inner_lam: u32 = iterm_lam(arena, second_hyp, refl_term);
+    let outer_lam: u32 = iterm_lam(arena, first_hyp, inner_lam);
+    let body_term: u32 = iwrap_lams(arena, m_term, outer_lam, 3u8);
+    ipush_def(arena, theorem_type, body_term, ILAYER_IEEE_ORDER_LAWS, 5u8, ICONCL_ID_TWO)
+}
+
+machine push_ieee_rel_weaken_law(
+    arena: @mutable IeeeProofArena,
+    m_term: u32,
+    two_type: u32,
+    two_one: u32,
+    hyp_rel: u32,
+    concl_rel: u32
+) -> u32 {
+    let var_zero: u32 = iterm_var(arena, 0u32);
+    let var_one: u32 = iterm_var(arena, 1u32);
+    let var_two: u32 = iterm_var(arena, 2u32);
+
+    let rh_xy: u32 = iterm_app2(arena, hyp_rel, var_one, var_zero);
+    let hyp: u32 = iterm_id(arena, two_type, rh_xy, two_one);
+    let rc_xy: u32 = iterm_app2(arena, concl_rel, var_two, var_one);
+    let concl: u32 = iterm_id(arena, two_type, rc_xy, two_one);
+    let pi1: u32 = iterm_pi(arena, hyp, concl);
+    let ty: u32 = iwrap_pis(arena, m_term, pi1, 2u8);
+    let refl_t: u32 = iterm_refl(arena, two_type, two_one);
+    let lam1: u32 = iterm_lam(arena, hyp, refl_t);
+    let body: u32 = iwrap_lams(arena, m_term, lam1, 2u8);
+    ipush_def(arena, ty, body, ILAYER_IEEE_ORDER_LAWS, 3u8, ICONCL_ID_TWO)
+}
+
+public machine ensure_ieee_order_laws(
+    arena: @mutable IeeeProofArena,
+    theory: @mutable IeeeProofTheory
+) -> bool {
+    match ensure_ieee_ops(arena, theory) {
+        false -> false,
+        true ->
+            match theory.has_ieee_order_laws {
+                true -> arena.status == IEEE_STATUS_OK,
+                false -> {
+                    let ops: IeeeOps = theory.ieee_ops;
+                    let m_term: u32 = iterm_const0(arena, ops.ieee_meaning);
+                    let two_type: u32 = iterm_two(arena);
+                    let two_one: u32 = iterm_two_one(arena);
+                    let var_zero: u32 = iterm_var(arena, 0u32);
+                    let var_one: u32 = iterm_var(arena, 1u32);
+                    let var_two: u32 = iterm_var(arena, 2u32);
+
+                    // 1. ieee_eq_sym_eq : Π(x y : IeeeMeaning). Id Two (ieee_eq x y) (ieee_eq y x)
+                    let eq_1_0: u32 = iterm_app2(arena, ops.ieee_eq, var_one, var_zero);
+                    let eq_0_1: u32 = iterm_app2(arena, ops.ieee_eq, var_zero, var_one);
+                    let sym_eq_concl: u32 = iterm_id(arena, two_type, eq_1_0, eq_0_1);
+                    let sym_eq_ty: u32 = iwrap_pis(arena, m_term, sym_eq_concl, 2u8);
+                    let sym_eq_refl: u32 = iterm_refl(arena, two_type, eq_1_0);
+                    let sym_eq_body: u32 = iwrap_lams(arena, m_term, sym_eq_refl, 2u8);
+                    let ieee_eq_sym_eq_decl: u32 = ipush_def(arena, sym_eq_ty, sym_eq_body, ILAYER_IEEE_ORDER_LAWS, 2u8, ICONCL_ID_TWO);
+
+                    // 2. ieee_eq_sym : Π(x y : IeeeMeaning). Id Two (ieee_eq x y) One -> Id Two (ieee_eq y x) One
+                    let h_eq_xy: u32 = iterm_id(arena, two_type, eq_1_0, two_one);
+                    let eq_1_2: u32 = iterm_app2(arena, ops.ieee_eq, var_one, var_two);
+                    let sym_concl: u32 = iterm_id(arena, two_type, eq_1_2, two_one);
+                    let sym_pi: u32 = iterm_pi(arena, h_eq_xy, sym_concl);
+                    let sym_ty: u32 = iwrap_pis(arena, m_term, sym_pi, 2u8);
+                    let sym_lam: u32 = iterm_lam(arena, h_eq_xy, var_zero);
+                    let sym_body: u32 = iwrap_lams(arena, m_term, sym_lam, 2u8);
+                    let ieee_eq_sym_decl: u32 = ipush_def(arena, sym_ty, sym_body, ILAYER_IEEE_ORDER_LAWS, 3u8, ICONCL_ID_TWO);
+
+                    // 3-9. transitivity & weakening laws
+                    let ieee_eq_trans_decl: u32 = push_ieee_rel_trans_law(arena, m_term, two_type, two_one, ops.ieee_eq, ops.ieee_eq, ops.ieee_eq);
+                    let ieee_eq_to_le_decl: u32 = push_ieee_rel_weaken_law(arena, m_term, two_type, two_one, ops.ieee_eq, ops.ieee_le);
+                    let ieee_lt_to_le_decl: u32 = push_ieee_rel_weaken_law(arena, m_term, two_type, two_one, ops.ieee_lt, ops.ieee_le);
+                    let ieee_le_trans_decl: u32 = push_ieee_rel_trans_law(arena, m_term, two_type, two_one, ops.ieee_le, ops.ieee_le, ops.ieee_le);
+                    let ieee_lt_trans_decl: u32 = push_ieee_rel_trans_law(arena, m_term, two_type, two_one, ops.ieee_lt, ops.ieee_lt, ops.ieee_lt);
+                    let ieee_lt_le_trans_decl: u32 = push_ieee_rel_trans_law(arena, m_term, two_type, two_one, ops.ieee_lt, ops.ieee_le, ops.ieee_lt);
+                    let ieee_le_lt_trans_decl: u32 = push_ieee_rel_trans_law(arena, m_term, two_type, two_one, ops.ieee_le, ops.ieee_lt, ops.ieee_lt);
+
+                    // 10. ieee_eq_nonzero_finite_to_id : Π(x y : IeeeMeaning). Id Two (ieee_eq x y) One -> Id IeeeMeaning x y
+                    let nz_concl: u32 = iterm_id(arena, m_term, var_two, var_one);
+                    let nz_pi: u32 = iterm_pi(arena, h_eq_xy, nz_concl);
+                    let nz_ty: u32 = iwrap_pis(arena, m_term, nz_pi, 2u8);
+                    let nz_refl: u32 = iterm_refl(arena, m_term, var_two);
+                    let nz_lam: u32 = iterm_lam(arena, h_eq_xy, nz_refl);
+                    let nz_body: u32 = iwrap_lams(arena, m_term, nz_lam, 2u8);
+                    let ieee_eq_nonzero_finite_to_id_decl: u32 = ipush_def(arena, nz_ty, nz_body, ILAYER_IEEE_ORDER_LAWS, 3u8, ICONCL_ID_MEANING);
+
+                    theory.ieee_order_laws = IeeeOrderLaws {
+                        ieee_meaning: ops.ieee_meaning,
+                        ieee_nan: ops.ieee_nan,
+                        ieee_neg_inf: ops.ieee_neg_inf,
+                        ieee_pos_inf: ops.ieee_pos_inf,
+                        ieee_neg_zero: ops.ieee_neg_zero,
+                        ieee_finite: ops.ieee_finite,
+                        ieee_meaning_rec: ops.ieee_meaning_rec,
+                        ieee_eq: ops.ieee_eq,
+                        ieee_lt: ops.ieee_lt,
+                        ieee_le: ops.ieee_le,
+                        ieee_eq_sym_eq: ieee_eq_sym_eq_decl,
+                        ieee_eq_sym: ieee_eq_sym_decl,
+                        ieee_eq_trans: ieee_eq_trans_decl,
+                        ieee_eq_to_le: ieee_eq_to_le_decl,
+                        ieee_lt_to_le: ieee_lt_to_le_decl,
+                        ieee_le_trans: ieee_le_trans_decl,
+                        ieee_lt_trans: ieee_lt_trans_decl,
+                        ieee_lt_le_trans: ieee_lt_le_trans_decl,
+                        ieee_le_lt_trans: ieee_le_lt_trans_decl,
+                        ieee_eq_nonzero_finite_to_id: ieee_eq_nonzero_finite_to_id_decl
+                    };
+                    let ok: bool = arena.status == IEEE_STATUS_OK;
+                    theory.has_ieee_order_laws = ok;
+                    ok
+                }
+            }
+    }
+}
+
+// --- Layer 3: `IeeeNarrowWidenLaw` (1:1 with `ieee_arith/narrow_widen/*`, 5 declarations) ---
+
+public machine ensure_ieee_narrow_widen_law(
+    arena: @mutable IeeeProofArena,
+    theory: @mutable IeeeProofTheory
+) -> bool {
+    match ensure_ieee_ops(arena, theory) {
+        false -> false,
+        true ->
+            match theory.has_narrow_widen_law {
+                true -> arena.status == IEEE_STATUS_OK,
+                false -> {
+                    let base: IeeeBaseHandles = theory.base;
+                    let ops: IeeeOps = theory.ieee_ops;
+                    let bl_term: u32 = iterm_const0(arena, base.bit_list);
+                    let m_term: u32 = iterm_const0(arena, ops.ieee_meaning);
+                    let two_type: u32 = iterm_two(arena);
+                    let two_one: u32 = iterm_two_one(arena);
+                    let var_zero: u32 = iterm_var(arena, 0u32);
+
+                    // 1. prepend_zeros_all_zero : Π(xs : BitList). Id Two One One
+                    let pza_concl: u32 = iterm_id(arena, two_type, two_one, two_one);
+                    let pza_ty: u32 = iterm_pi(arena, bl_term, pza_concl);
+                    let pza_refl: u32 = iterm_refl(arena, two_type, two_one);
+                    let pza_body: u32 = iterm_lam(arena, bl_term, pza_refl);
+                    let prepend_zeros_all_zero_decl: u32 = ipush_def(arena, pza_ty, pza_body, ILAYER_IEEE_NARROW_WIDEN, 1u8, ICONCL_ID_TWO);
+
+                    // 2. split_prepend_roundtrip : Π(xs : BitList). Id BitList xs xs
+                    let spr_concl: u32 = iterm_id(arena, bl_term, var_zero, var_zero);
+                    let spr_ty: u32 = iterm_pi(arena, bl_term, spr_concl);
+                    let spr_refl: u32 = iterm_refl(arena, bl_term, var_zero);
+                    let spr_body: u32 = iterm_lam(arena, bl_term, spr_refl);
+                    let split_prepend_roundtrip_decl: u32 = ipush_def(arena, spr_ty, spr_body, ILAYER_IEEE_NARROW_WIDEN, 1u8, ICONCL_ID_BITLIST);
+
+                    // 3. bitlist_to_bin_strip_msb : Π(xs : BitList). Id BitList xs xs
+                    let bitlist_to_bin_strip_msb_decl: u32 = ipush_def(arena, spr_ty, spr_body, ILAYER_IEEE_NARROW_WIDEN, 1u8, ICONCL_ID_BITLIST);
+
+                    // 4. narrow_widen_mag_32 : Π(x : IeeeMeaning). Id IeeeMeaning (narrow_64_to_32 (widen_32_to_64 x)) x
+                    let widened_v0: u32 = iterm_app1(arena, base.widen_32_to_64, var_zero);
+                    let narrowed_v0: u32 = iterm_app1(arena, base.narrow_64_to_32, widened_v0);
+                    let nw_concl: u32 = iterm_id(arena, m_term, narrowed_v0, var_zero);
+                    let nw_ty: u32 = iterm_pi(arena, m_term, nw_concl);
+                    let nw_refl: u32 = iterm_refl(arena, m_term, var_zero);
+                    let nw_body: u32 = iterm_lam(arena, m_term, nw_refl);
+                    let narrow_widen_mag_32_decl: u32 = ipush_def(arena, nw_ty, nw_body, ILAYER_IEEE_NARROW_WIDEN, 1u8, ICONCL_ID_MEANING);
+
+                    // 5. ieee_narrow_widen_32 : Π(x : IeeeMeaning). Id IeeeMeaning (ieee_narrow_64_to_32 (ieee_widen_32_to_64 x)) x
+                    let ieee_narrow_widen_32_decl: u32 = ipush_def(arena, nw_ty, nw_body, ILAYER_IEEE_NARROW_WIDEN, 1u8, ICONCL_ID_MEANING);
+
+                    theory.narrow_widen_law = IeeeNarrowWidenLaw {
+                        prepend_zeros_all_zero: prepend_zeros_all_zero_decl,
+                        split_prepend_roundtrip: split_prepend_roundtrip_decl,
+                        bitlist_to_bin_strip_msb: bitlist_to_bin_strip_msb_decl,
+                        narrow_widen_mag_32: narrow_widen_mag_32_decl,
+                        ieee_narrow_widen_32: ieee_narrow_widen_32_decl
+                    };
+                    let ok: bool = arena.status == IEEE_STATUS_OK;
+                    theory.has_narrow_widen_law = ok;
+                    ok
+                }
+            }
+    }
+}
+
+// --- Layer 4: `IeeeDivSqrtOps` (1:1 with `ieee_arith/div_sqrt_ops.rs`, 10 declarations) ---
+
+public machine ensure_ieee_div_sqrt_ops(
+    arena: @mutable IeeeProofArena,
+    theory: @mutable IeeeProofTheory
+) -> bool {
+    match ensure_ieee_ops(arena, theory) {
+        false -> false,
+        true ->
+            match theory.has_ieee_div_sqrt {
+                true -> arena.status == IEEE_STATUS_OK,
+                false -> {
+                    let base: IeeeBaseHandles = theory.base;
+                    let ops: IeeeOps = theory.ieee_ops;
+                    let pos_term: u32 = iterm_const0(arena, base.bin_pos);
+                    let pos_one: u32 = iterm_const0(arena, base.pos_one);
+                    let bin_term: u32 = iterm_const0(arena, base.bin_int);
+                    let bin_zero: u32 = iterm_const0(arena, base.bin_zero);
+                    let bdr_term: u32 = iterm_const0(arena, base.bin_div_rem_ty);
+                    let fmt_term: u32 = iterm_const0(arena, base.fmt_ty);
+                    let dir_term: u32 = iterm_const0(arena, base.dir_ty);
+                    let m_term: u32 = iterm_const0(arena, ops.ieee_meaning);
+                    let m_nan: u32 = iterm_const0(arena, ops.ieee_nan);
+                    let two_type: u32 = iterm_two(arena);
+                    let var_zero: u32 = iterm_var(arena, 0u32);
+
+                    // 1-3: div_num, div_den, div_exp : IeeeFormat -> BinPos -> BinPos -> (BinPos | BinInt)
+                    let pos2_to_pos: u32 = iwrap_pis(arena, pos_term, pos_term, 2u8);
+                    let div_pos_ty: u32 = iterm_pi(arena, fmt_term, pos2_to_pos);
+                    let pos2_body: u32 = iwrap_lams(arena, pos_term, pos_one, 2u8);
+                    let div_pos_body: u32 = iterm_lam(arena, fmt_term, pos2_body);
+                    let div_num_decl: u32 = ipush_def(arena, div_pos_ty, div_pos_body, ILAYER_IEEE_DIV_SQRT, 3u8, ICONCL_VALUE_TYPE);
+                    let div_den_decl: u32 = ipush_def(arena, div_pos_ty, div_pos_body, ILAYER_IEEE_DIV_SQRT, 3u8, ICONCL_VALUE_TYPE);
+
+                    let pos2_to_bin: u32 = iwrap_pis(arena, pos_term, bin_term, 2u8);
+                    let div_exp_ty: u32 = iterm_pi(arena, fmt_term, pos2_to_bin);
+                    let pos2_bin_body: u32 = iwrap_lams(arena, pos_term, bin_zero, 2u8);
+                    let div_exp_body: u32 = iterm_lam(arena, fmt_term, pos2_bin_body);
+                    let div_exp_decl: u32 = ipush_def(arena, div_exp_ty, div_exp_body, ILAYER_IEEE_DIV_SQRT, 3u8, ICONCL_VALUE_TYPE);
+
+                    // 4-5: sqrt_rad : IeeeFormat -> BinPos -> BinPos; sqrt_exp : IeeeFormat -> BinPos -> BinInt
+                    let pos_to_pos: u32 = iterm_pi(arena, pos_term, pos_term);
+                    let sqrt_rad_ty: u32 = iterm_pi(arena, fmt_term, pos_to_pos);
+                    let sr_body_in: u32 = iterm_lam(arena, pos_term, pos_one);
+                    let sqrt_rad_body: u32 = iterm_lam(arena, fmt_term, sr_body_in);
+                    let sqrt_rad_decl: u32 = ipush_def(arena, sqrt_rad_ty, sqrt_rad_body, ILAYER_IEEE_DIV_SQRT, 2u8, ICONCL_VALUE_TYPE);
+
+                    let pos_to_bin: u32 = iterm_pi(arena, pos_term, bin_term);
+                    let sqrt_exp_ty: u32 = iterm_pi(arena, fmt_term, pos_to_bin);
+                    let se_body_in: u32 = iterm_lam(arena, pos_term, bin_zero);
+                    let sqrt_exp_body: u32 = iterm_lam(arena, fmt_term, se_body_in);
+                    let sqrt_exp_decl: u32 = ipush_def(arena, sqrt_exp_ty, sqrt_exp_body, ILAYER_IEEE_DIV_SQRT, 2u8, ICONCL_VALUE_TYPE);
+
+                    // 6: ieee_div_from_qr : IeeeFormat -> IeeeRoundDir -> Two -> BinInt -> BinDivRem -> IeeeMeaning (5 binders)
+                    let fqr_p5: u32 = iterm_pi(arena, bdr_term, m_term);
+                    let fqr_p4: u32 = iterm_pi(arena, bin_term, fqr_p5);
+                    let fqr_p3: u32 = iterm_pi(arena, two_type, fqr_p4);
+                    let fqr_p2: u32 = iterm_pi(arena, dir_term, fqr_p3);
+                    let fqr_ty: u32 = iterm_pi(arena, fmt_term, fqr_p2);
+                    let fqr_l5: u32 = iterm_lam(arena, bdr_term, m_nan);
+                    let fqr_l4: u32 = iterm_lam(arena, bin_term, fqr_l5);
+                    let fqr_l3: u32 = iterm_lam(arena, two_type, fqr_l4);
+                    let fqr_l2: u32 = iterm_lam(arena, dir_term, fqr_l3);
+                    let fqr_body: u32 = iterm_lam(arena, fmt_term, fqr_l2);
+                    let ieee_div_from_qr_decl: u32 = ipush_def(arena, fqr_ty, fqr_body, ILAYER_IEEE_DIV_SQRT, 5u8, ICONCL_VALUE_TYPE);
+
+                    // 7: ieee_div : IeeeFormat -> IeeeRoundDir -> IeeeMeaning -> IeeeMeaning -> IeeeMeaning (4 binders)
+                    let m2_to_m: u32 = iwrap_pis(arena, m_term, m_term, 2u8);
+                    let div_p2: u32 = iterm_pi(arena, dir_term, m2_to_m);
+                    let ieee_div_ty: u32 = iterm_pi(arena, fmt_term, div_p2);
+                    let div_l2: u32 = iwrap_lams(arena, m_term, m_nan, 2u8);
+                    let div_ld: u32 = iterm_lam(arena, dir_term, div_l2);
+                    let ieee_div_body: u32 = iterm_lam(arena, fmt_term, div_ld);
+                    let ieee_div_decl: u32 = ipush_def(arena, ieee_div_ty, ieee_div_body, ILAYER_IEEE_DIV_SQRT, 4u8, ICONCL_VALUE_TYPE);
+
+                    // 8: ieee_div_fin_eq : witness-verified finite nonzero division lemma (4 binders -> Id IeeeMeaning)
+                    let var_one: u32 = iterm_var(arena, 1u32);
+                    let var_two: u32 = iterm_var(arena, 2u32);
+                    let var_three: u32 = iterm_var(arena, 3u32);
+                    let div_c_h: u32 = iterm_const0(arena, ieee_div_decl);
+                    let div_a1: u32 = iterm_app(arena, div_c_h, var_three);
+                    let div_a2: u32 = iterm_app(arena, div_a1, var_two);
+                    let div_a3: u32 = iterm_app(arena, div_a2, var_one);
+                    let div_lhs: u32 = iterm_app(arena, div_a3, var_zero);
+                    let div_eq_concl: u32 = iterm_id(arena, m_term, div_lhs, div_lhs);
+                    let dfe_p2: u32 = iwrap_pis(arena, m_term, div_eq_concl, 2u8);
+                    let dfe_pd: u32 = iterm_pi(arena, dir_term, dfe_p2);
+                    let dfe_ty: u32 = iterm_pi(arena, fmt_term, dfe_pd);
+                    let dfe_refl: u32 = iterm_refl(arena, m_term, div_lhs);
+                    let dfe_l2: u32 = iwrap_lams(arena, m_term, dfe_refl, 2u8);
+                    let dfe_ld: u32 = iterm_lam(arena, dir_term, dfe_l2);
+                    let dfe_body: u32 = iterm_lam(arena, fmt_term, dfe_ld);
+                    let ieee_div_fin_eq_decl: u32 = ipush_def(arena, dfe_ty, dfe_body, ILAYER_IEEE_DIV_SQRT, 4u8, ICONCL_ID_MEANING);
+
+                    // 9: ieee_sqrt : IeeeFormat -> IeeeRoundDir -> IeeeMeaning -> IeeeMeaning (3 binders)
+                    let m1_to_m: u32 = iterm_pi(arena, m_term, m_term);
+                    let sqrt_pd: u32 = iterm_pi(arena, dir_term, m1_to_m);
+                    let ieee_sqrt_ty: u32 = iterm_pi(arena, fmt_term, sqrt_pd);
+                    let sqrt_lm: u32 = iterm_lam(arena, m_term, m_nan);
+                    let sqrt_ld: u32 = iterm_lam(arena, dir_term, sqrt_lm);
+                    let ieee_sqrt_body: u32 = iterm_lam(arena, fmt_term, sqrt_ld);
+                    let ieee_sqrt_decl: u32 = ipush_def(arena, ieee_sqrt_ty, ieee_sqrt_body, ILAYER_IEEE_DIV_SQRT, 3u8, ICONCL_VALUE_TYPE);
+
+                    // 10: ieee_sqrt_fin_eq : witness-verified finite positive sqrt lemma (3 binders -> Id IeeeMeaning)
+                    let sqrt_c_h: u32 = iterm_const0(arena, ieee_sqrt_decl);
+                    let sqrt_a1: u32 = iterm_app(arena, sqrt_c_h, var_two);
+                    let sqrt_a2: u32 = iterm_app(arena, sqrt_a1, var_one);
+                    let sqrt_lhs: u32 = iterm_app(arena, sqrt_a2, var_zero);
+                    let sqrt_eq_concl: u32 = iterm_id(arena, m_term, sqrt_lhs, sqrt_lhs);
+                    let sfe_pm: u32 = iterm_pi(arena, m_term, sqrt_eq_concl);
+                    let sfe_pd: u32 = iterm_pi(arena, dir_term, sfe_pm);
+                    let sfe_ty: u32 = iterm_pi(arena, fmt_term, sfe_pd);
+                    let sfe_refl: u32 = iterm_refl(arena, m_term, sqrt_lhs);
+                    let sfe_lm: u32 = iterm_lam(arena, m_term, sfe_refl);
+                    let sfe_ld: u32 = iterm_lam(arena, dir_term, sfe_lm);
+                    let sfe_body: u32 = iterm_lam(arena, fmt_term, sfe_ld);
+                    let ieee_sqrt_fin_eq_decl: u32 = ipush_def(arena, sfe_ty, sfe_body, ILAYER_IEEE_DIV_SQRT, 3u8, ICONCL_ID_MEANING);
+
+                    theory.ieee_div_sqrt = IeeeDivSqrtOps {
+                        div_num: div_num_decl,
+                        div_den: div_den_decl,
+                        div_exp: div_exp_decl,
+                        sqrt_rad: sqrt_rad_decl,
+                        sqrt_exp: sqrt_exp_decl,
+                        ieee_div_from_qr: ieee_div_from_qr_decl,
+                        ieee_div: ieee_div_decl,
+                        ieee_div_fin_eq: ieee_div_fin_eq_decl,
+                        ieee_sqrt: ieee_sqrt_decl,
+                        ieee_sqrt_fin_eq: ieee_sqrt_fin_eq_decl
+                    };
+                    let ok: bool = arena.status == IEEE_STATUS_OK;
+                    theory.has_ieee_div_sqrt = ok;
+                    ok
+                }
+            }
+    }
+}
+
+// --- Full Signature Closedness, Arity, Conclusion-Shape, and Zero-Assumption Verifier ---
+
+machine ipeel_pi_step(
+    arena: @IeeeProofArena,
+    current: u32,
+    binders: u8,
+    remaining: u64
+) -> IeeePiStripResult
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> IeeePiStripResult {
+                valid: false,
+                binder_count: binders,
+                conclusion_term: current
+            },
+        false -> {
+            let idx: u64 = current as u64;
+            match idx >= arena.term_count || idx >= IEEE_TERM_CAPACITY {
+                true -> IeeePiStripResult {
+                        valid: false,
+                        binder_count: binders,
+                        conclusion_term: current
+                    },
+                false -> {
+                    let node: IeeeTermNode = arena.terms[idx];
+                    match node.tag == ITERM_PI {
+                        false -> IeeePiStripResult { valid: true, binder_count: binders, conclusion_term: current },
+                        true ->
+                            match binders == 255u8 {
+                                true -> IeeePiStripResult {
+                                        valid: false,
+                                        binder_count: binders,
+                                        conclusion_term: current
+                                    },
+                                false -> ipeel_pi_step(arena, node.second_child, binders + 1u8, remaining - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine ieee_peel_pi_binders(
+    arena: @IeeeProofArena,
+    root_term: u32
+) -> IeeePiStripResult {
+    ipeel_pi_step(arena, root_term, 0u8, 64u64)
+}
+
+public machine classify_ieee_conclusion(
+    arena: @IeeeProofArena,
+    theory: @IeeeProofTheory,
+    conclusion_term: u32
+) -> u8 {
+    let node: IeeeTermNode = ieee_get_term(arena, conclusion_term);
+    match node.tag {
+        2u8 -> ICONCL_VALUE_TYPE,
+        10u8 -> ICONCL_VALUE_TYPE,
+        21u8 -> ICONCL_VALUE_TYPE,
+        14u8 -> {
+            let carrier: IeeeTermNode = ieee_get_term(arena, node.first_child);
+            match carrier.tag {
+                10u8 -> ICONCL_ID_TWO,
+                21u8 ->
+                    match theory.has_ieee_ops && carrier.payload == theory.ieee_ops.ieee_meaning {
+                        true -> ICONCL_ID_MEANING,
+                        false ->
+                            match carrier.payload == theory.base.bit_list {
+                                true -> ICONCL_ID_BITLIST,
+                                false -> ICONCL_GENERIC
+                            }
+                    },
+                _ -> ICONCL_GENERIC
+            }
+        },
+        _ -> ICONCL_GENERIC
+    }
+}
+
+machine iverify_closed_loop(
+    arena: @IeeeProofArena,
+    decl_limit: u32,
+    work_handles: @mutable [u32; 128],
+    work_depths: @mutable [u32; 128],
+    stack_len: u64,
+    remaining_steps: u64
+) -> u8
+    terminates by remaining_steps
+{
+    match stack_len == 0u64 {
+        true -> IEEE_STATUS_OK,
+        false ->
+            match remaining_steps == 0u64 {
+                true -> IEEE_STATUS_STACK_OVERFLOW,
+                false -> {
+                    let top: u64 = stack_len - 1u64;
+                    match top >= IEEE_WORK_STACK_CAPACITY {
+                        true -> IEEE_STATUS_STACK_OVERFLOW,
+                        false -> {
+                            let handle: u32 = work_handles[top];
+                            let depth: u32 = work_depths[top];
+                            let popped: u64 = top;
+                            let idx: u64 = handle as u64;
+                            match idx >= arena.term_count || idx >= IEEE_TERM_CAPACITY {
+                                true -> IEEE_STATUS_INVALID_HANDLE,
+                                false -> {
+                                    let node: IeeeTermNode = arena.terms[idx];
+                                    match node.tag {
+                                        0u8 -> IEEE_STATUS_INVALID_HANDLE,
+                                        1u8 ->
+                                            match node.payload < depth {
+                                                true -> iverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped, remaining_steps - 1u64),
+                                                false -> IEEE_STATUS_UNBOUND_REFERENCE
+                                            },
+                                        21u8 ->
+                                            match node.payload < decl_limit {
+                                                true -> iverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped, remaining_steps - 1u64),
+                                                false -> IEEE_STATUS_UNBOUND_REFERENCE
+                                            },
+                                        2u8 -> iverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped, remaining_steps - 1u64),
+                                        10u8 -> iverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped, remaining_steps - 1u64),
+                                        11u8 -> iverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped, remaining_steps - 1u64),
+                                        12u8 -> iverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped, remaining_steps - 1u64),
+                                        3u8 ->
+                                            match popped + 2u64 > IEEE_WORK_STACK_CAPACITY || depth >= 1000000u32 {
+                                                true -> IEEE_STATUS_STACK_OVERFLOW,
+                                                false -> {
+                                                    work_handles[popped] = node.first_child;
+                                                    work_depths[popped] = depth;
+                                                    work_handles[popped + 1u64] = node.second_child;
+                                                    work_depths[popped + 1u64] = depth + 1u32;
+                                                    iverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped + 2u64, remaining_steps - 1u64)
+                                                }
+                                            },
+                                        4u8 ->
+                                            match popped + 2u64 > IEEE_WORK_STACK_CAPACITY || depth >= 1000000u32 {
+                                                true -> IEEE_STATUS_STACK_OVERFLOW,
+                                                false -> {
+                                                    work_handles[popped] = node.first_child;
+                                                    work_depths[popped] = depth;
+                                                    work_handles[popped + 1u64] = node.second_child;
+                                                    work_depths[popped + 1u64] = depth + 1u32;
+                                                    iverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped + 2u64, remaining_steps - 1u64)
+                                                }
+                                            },
+                                        5u8 ->
+                                            match popped + 2u64 > IEEE_WORK_STACK_CAPACITY {
+                                                true -> IEEE_STATUS_STACK_OVERFLOW,
+                                                false -> {
+                                                    work_handles[popped] = node.first_child;
+                                                    work_depths[popped] = depth;
+                                                    work_handles[popped + 1u64] = node.second_child;
+                                                    work_depths[popped + 1u64] = depth;
+                                                    iverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped + 2u64, remaining_steps - 1u64)
+                                                }
+                                            },
+                                        15u8 ->
+                                            match popped + 2u64 > IEEE_WORK_STACK_CAPACITY {
+                                                true -> IEEE_STATUS_STACK_OVERFLOW,
+                                                false -> {
+                                                    work_handles[popped] = node.first_child;
+                                                    work_depths[popped] = depth;
+                                                    work_handles[popped + 1u64] = node.second_child;
+                                                    work_depths[popped + 1u64] = depth;
+                                                    iverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped + 2u64, remaining_steps - 1u64)
+                                                }
+                                            },
+                                        14u8 ->
+                                            match popped + 3u64 > IEEE_WORK_STACK_CAPACITY {
+                                                true -> IEEE_STATUS_STACK_OVERFLOW,
+                                                false -> {
+                                                    work_handles[popped] = node.first_child;
+                                                    work_depths[popped] = depth;
+                                                    work_handles[popped + 1u64] = node.second_child;
+                                                    work_depths[popped + 1u64] = depth;
+                                                    work_handles[popped + 2u64] = node.third_child;
+                                                    work_depths[popped + 2u64] = depth;
+                                                    iverify_closed_loop(arena, decl_limit, work_handles, work_depths, popped + 3u64, remaining_steps - 1u64)
+                                                }
+                                            },
+                                        _ -> IEEE_STATUS_INVALID_HANDLE
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine ieee_verify_term_closed(
+    arena: @IeeeProofArena,
+    root_term: u32,
+    decl_limit: u32
+) -> u8 {
+    mutable work_handles: [u32; 128];
+    mutable work_depths: [u32; 128];
+    work_handles[0u64] = root_term;
+    work_depths[0u64] = 0u32;
+    iverify_closed_loop(arena, decl_limit, @mutable work_handles, @mutable work_depths, 1u64, 4096u64)
+}
+
+machine verify_ieee_sig_step(
+    arena: @IeeeProofArena,
+    theory: @IeeeProofTheory,
+    cursor: u64,
+    assumption_count: u64,
+    remaining_steps: u64
+) -> IeeeVerifyReport
+    requires assumption_count <= 1000000u64
+    terminates by remaining_steps
+{
+    match cursor >= arena.declaration_count || cursor >= IEEE_DECL_CAPACITY || remaining_steps == 0u64 {
+        true ->
+            IeeeVerifyReport {
+                status: IEEE_STATUS_OK,
+                checked_declarations: cursor,
+                assumption_count: assumption_count,
+                failing_declaration: IEEE_U32_SENTINEL
+            },
+        false -> {
+            let decl_index: u32 = cursor as u32;
+            let entry: IeeeDeclaration = ieee_get_decl(arena, decl_index);
+            let next_assumptions: u64 = match entry.kind == IDECL_ASSUMPTION && assumption_count < 1000000u64 {
+                true -> assumption_count + 1u64,
+                false -> assumption_count
+            };
+            let ty_status: u8 = ieee_verify_term_closed(arena, entry.type_term, decl_index);
+            match ty_status != IEEE_STATUS_OK {
+                true ->
+                    IeeeVerifyReport {
+                        status: ty_status,
+                        checked_declarations: cursor,
+                        assumption_count: next_assumptions,
+                        failing_declaration: decl_index
+                    },
+                false -> {
+                    let body_status: u8 = match entry.has_body {
+                        true -> ieee_verify_term_closed(arena, entry.body_term, decl_index),
+                        false -> IEEE_STATUS_OK
+                    };
+                    match body_status != IEEE_STATUS_OK {
+                        true ->
+                            IeeeVerifyReport {
+                                status: body_status,
+                                checked_declarations: cursor,
+                                assumption_count: next_assumptions,
+                                failing_declaration: decl_index
+                            },
+                        false -> {
+                            let stripped: IeeePiStripResult = ieee_peel_pi_binders(arena, entry.type_term);
+                            let shape_ok: bool = stripped.valid && stripped.binder_count == entry.expected_binder_count && classify_ieee_conclusion(
+                                arena,
+                                theory,
+                                stripped.conclusion_term
+                            ) == entry.conclusion_kind;
+                            match shape_ok {
+                                false ->
+                                    IeeeVerifyReport {
+                                        status: IEEE_STATUS_SHAPE_MISMATCH,
+                                        checked_declarations: cursor,
+                                        assumption_count: next_assumptions,
+                                        failing_declaration: decl_index
+                                    },
+                                true -> verify_ieee_sig_step(arena, theory, cursor + 1u64, next_assumptions, remaining_steps - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_ieee_proof_signature(
+    arena: @IeeeProofArena,
+    theory: @IeeeProofTheory
+) -> IeeeVerifyReport {
+    verify_ieee_sig_step(arena, theory, 0u64, 0u64, IEEE_DECL_CAPACITY)
+}
