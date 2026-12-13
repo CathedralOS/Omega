@@ -482,7 +482,8 @@ impl<'artifact> TerminalExecution<'artifact> {
                 .values()
                 .any(|binding| binding.access() == StructuralAccess::MutableBorrow))
         .then(crate::storage::scalar_storage::ScalarLoanScope::new);
-        let mut scalar_views = Vec::new();
+        let mut scalar_views =
+            crate::instructions::calls::component_scalar_arguments::LentScalarViewTable::default();
         let scalar_arguments = scalar_arguments
             .into_iter()
             .map(|argument| {

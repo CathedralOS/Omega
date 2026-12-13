@@ -252,3 +252,217 @@ public machine lookup_sorted_destination_leaf(
             }
     }
 }
+
+// 1:1 mirror of `component_scalar_arguments::ScalarAddressTable`: inline-16 linear
+// scan that promotes to a 128-slot open-addressed table keyed by `key_id`.
+public const SCALAR_ADDR_INLINE_LIMIT: u64 = 16u64;
+public const SCALAR_ADDR_MAX_ENTRIES: u64 = 64u64;
+public const SCALAR_ADDR_SLOT_COUNT: u64 = 128u64;
+const SCALAR_ADDR_SLOT_MASK: u64 = 127u64;
+const SCALAR_ADDR_ABSENT: u64 = 18446744073709551615u64;
+
+public data ScalarAddressEntry [copy] {
+    key_id: u64;
+    address: u64;
+}
+
+public data ScalarAddressLookup [copy] {
+    found: bool;
+    address: u64;
+}
+
+public data ScalarAddressTable [copy] {
+    entries: [ScalarAddressEntry; 64];
+    entry_count: u64;
+    use_slots: bool;
+    slots: [u16; 128];
+}
+
+public machine scalar_address_table_empty(
+) -> ScalarAddressTable
+    reaches none
+{
+    zero_value::<ScalarAddressTable>()
+}
+
+machine scalar_address_hash(
+    key_id: u64
+) -> u64
+    reaches none
+{
+    let low_half: u64 = key_id & 4294967295u64;
+    let high_half: u64 = (key_id >> 32u64) & 4294967295u64;
+    let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
+    mixed ^ (mixed >> 16u64) ^ (mixed >> 32u64)
+}
+
+machine scalar_address_linear_find(
+    table: @ScalarAddressTable,
+    key_id: u64,
+    entry_index: u64,
+    limit: u64
+) -> u64
+    requires limit <= SCALAR_ADDR_MAX_ENTRIES
+    requires entry_index <= limit
+    reaches none
+    terminates by limit - entry_index
+{
+    match entry_index == limit {
+        true -> SCALAR_ADDR_ABSENT,
+        false ->
+            match table.entries[entry_index].key_id == key_id {
+                true -> entry_index,
+                false -> scalar_address_linear_find(table, key_id, entry_index + 1u64, limit)
+            }
+    }
+}
+
+machine scalar_address_probe_find(
+    table: @ScalarAddressTable,
+    key_id: u64,
+    slot_position: u64,
+    probes_left: u64
+) -> u64
+    requires slot_position < SCALAR_ADDR_SLOT_COUNT
+    reaches none
+    terminates by probes_left
+{
+    match probes_left == 0u64 {
+        true -> SCALAR_ADDR_ABSENT,
+        false -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> SCALAR_ADDR_ABSENT,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index >= SCALAR_ADDR_MAX_ENTRIES {
+                        true -> SCALAR_ADDR_ABSENT,
+                        false ->
+                            match table.entries[entry_index].key_id == key_id {
+                                true -> entry_index,
+                                false -> scalar_address_probe_find(table, key_id, (slot_position + 1u64) & SCALAR_ADDR_SLOT_MASK, probes_left - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scalar_address_find_entry(
+    table: @ScalarAddressTable,
+    key_id: u64
+) -> u64
+    reaches none
+{
+    match table.entry_count > SCALAR_ADDR_MAX_ENTRIES {
+        true -> SCALAR_ADDR_ABSENT,
+        false ->
+            match table.use_slots {
+                false -> scalar_address_linear_find(table, key_id, 0u64, table.entry_count),
+                true -> {
+                    let start_slot: u64 = scalar_address_hash(key_id) & SCALAR_ADDR_SLOT_MASK;
+                    scalar_address_probe_find(table, key_id, start_slot, SCALAR_ADDR_SLOT_COUNT)
+                }
+            }
+    }
+}
+
+public machine scalar_address_table_get(
+    table: @ScalarAddressTable,
+    key_id: u64
+) -> ScalarAddressLookup
+    reaches none
+{
+    let entry_index: u64 = scalar_address_find_entry(table, key_id);
+    match entry_index == SCALAR_ADDR_ABSENT || entry_index >= SCALAR_ADDR_MAX_ENTRIES {
+        true -> ScalarAddressLookup { found: false, address: 0u64 },
+        false -> ScalarAddressLookup { found: true, address: table.entries[entry_index].address }
+    }
+}
+
+machine scalar_address_place_slot(
+    table: @mutable ScalarAddressTable,
+    entry_index: u64,
+    slot_position: u64,
+    probes_left: u64
+)
+    requires entry_index < SCALAR_ADDR_MAX_ENTRIES
+    requires slot_position < SCALAR_ADDR_SLOT_COUNT
+    reaches none
+    terminates by probes_left
+{
+    match probes_left == 0u64 {
+        true -> {},
+        false ->
+            match table.slots[slot_position] == 0u16 {
+                true -> {
+                    table.slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                false -> scalar_address_place_slot(table, entry_index, (slot_position + 1u64) & SCALAR_ADDR_SLOT_MASK, probes_left - 1u64)
+            }
+    }
+}
+
+machine scalar_address_rehash_loop(
+    table: @mutable ScalarAddressTable,
+    entry_index: u64,
+    limit: u64
+)
+    requires limit <= SCALAR_ADDR_MAX_ENTRIES
+    requires entry_index <= limit
+    reaches none
+    terminates by limit - entry_index
+{
+    match entry_index == limit {
+        true -> {},
+        false -> {
+            let entry_key: u64 = table.entries[entry_index].key_id;
+            let start_slot: u64 = scalar_address_hash(entry_key) & SCALAR_ADDR_SLOT_MASK;
+            scalar_address_place_slot(table, entry_index, start_slot, SCALAR_ADDR_SLOT_COUNT);
+            scalar_address_rehash_loop(table, entry_index + 1u64, limit)
+        }
+    }
+}
+
+public machine scalar_address_table_insert(
+    table: @mutable ScalarAddressTable,
+    key_id: u64,
+    address: u64
+) -> u64
+    reaches none
+{
+    let existing_index: u64 = scalar_address_find_entry(table, key_id);
+    match existing_index != SCALAR_ADDR_ABSENT && existing_index < SCALAR_ADDR_MAX_ENTRIES {
+        true ->
+            match table.entries[existing_index].address == address {
+                true -> ADDR_OK,
+                false -> ADDR_CONFLICT
+            },
+        false ->
+            match table.entry_count >= SCALAR_ADDR_MAX_ENTRIES {
+                true -> ADDR_FULL,
+                false -> {
+                    let entry_index: u64 = table.entry_count;
+                    let next_count: u64 = entry_index + 1u64;
+                    table.entries[entry_index] = ScalarAddressEntry { key_id: key_id, address: address };
+                    table.entry_count = next_count;
+                    match table.use_slots {
+                        true -> {
+                            let start_slot: u64 = scalar_address_hash(key_id) & SCALAR_ADDR_SLOT_MASK;
+                            scalar_address_place_slot(table, entry_index, start_slot, SCALAR_ADDR_SLOT_COUNT);
+                        },
+                        false ->
+                            match next_count > SCALAR_ADDR_INLINE_LIMIT {
+                                true -> {
+                                    table.use_slots = true;
+                                    scalar_address_rehash_loop(table, 0u64, next_count);
+                                },
+                                false -> {}
+                            }
+                    };
+                    ADDR_OK
+                }
+            }
+    }
+}

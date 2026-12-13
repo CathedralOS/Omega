@@ -1,5 +1,7 @@
 use crate::boundary::errors::{TerminalInterpretError, malformed};
-use crate::boundary::values::{StructuralRuntimePlace, TerminalStructuralValue};
+use crate::boundary::values::{
+    StructuralFieldNamespace, StructuralRuntimePlace, TerminalStructuralValue,
+};
 use crate::embedding::program::TerminalProgram;
 use crate::engine::execution::TerminalExecution;
 use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
@@ -7,7 +9,313 @@ use crate::storage::scalar_storage::{ScalarCell, ScalarLoanAccess, ScalarLoanSco
 use crate::storage::storage_addresses::{ScalarStorageAddress, ScalarStorageAddressKey};
 use crate::storage::structural_storage::contents::{self, StorageLeafKind};
 use semantic_vocabulary::{CanonicalStructuralPathSegment, ScalarType, StructuralTypeId};
+use std::hash::BuildHasher;
 use terminal_psi::{StructuralAccess, StructuralFieldType};
+
+const INLINE_LOOKUP_LIMIT: usize = 16;
+
+fn hash_runtime_coordinates(place: &StructuralRuntimePlace) -> u64 {
+    let segment_hash = arena::BuildIndexHasher.hash_one(place.path.as_slice());
+    arena::BuildIndexHasher.hash_one((place.opaque_identity, segment_hash))
+}
+
+fn hash_address_key(key: &ScalarStorageAddressKey) -> u64 {
+    match key {
+        ScalarStorageAddressKey::Scalar(home) => {
+            arena::BuildIndexHasher.hash_one((0u8, hash_runtime_coordinates(home)))
+        }
+        ScalarStorageAddressKey::Field(field) => {
+            let namespace_tag = match field.namespace {
+                StructuralFieldNamespace::Member => 1u8,
+                StructuralFieldNamespace::CasePayload => 2u8,
+            };
+            arena::BuildIndexHasher.hash_one((
+                namespace_tag,
+                hash_runtime_coordinates(&field.parent),
+                field.field,
+            ))
+        }
+    }
+}
+
+fn hash_canonical_segments(segments: &[CanonicalStructuralPathSegment]) -> u64 {
+    arena::BuildIndexHasher.hash_one(segments)
+}
+
+#[derive(Default)]
+pub(crate) struct LentScalarViewTable {
+    entries: Vec<(u64, ScalarStorageAddressKey, ScalarLoanAccess, ScalarCell)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl LentScalarViewTable {
+    fn find_index_with_hash(&self, key_hash: u64, key: &ScalarStorageAddressKey) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|(entry_hash, existing, _, _)| {
+                    *entry_hash == key_hash && existing == key
+                });
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (entry_hash, existing, _, _) = &self.entries[entry_index];
+            if *entry_hash == key_hash && existing == key {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn insert_new(
+        &mut self,
+        key_hash: u64,
+        key: ScalarStorageAddressKey,
+        access: ScalarLoanAccess,
+        cell: ScalarCell,
+    ) {
+        let entry_index = self.entries.len();
+        self.entries.push((key_hash, key, access, cell));
+        if self.slots.is_some() {
+            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+                self.rehash();
+            } else {
+                self.place_slot(entry_index);
+            }
+        } else if self.entries.len() > INLINE_LOOKUP_LIMIT {
+            self.rehash();
+        }
+    }
+
+    fn rehash(&mut self) {
+        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, (entry_hash, _, _, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn place_slot(&mut self, entry_index: usize) {
+        let key_hash = self.entries[entry_index].0;
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+}
+
+struct DestinationLeafTable {
+    entries: Vec<(
+        u64,
+        Vec<CanonicalStructuralPathSegment>,
+        Option<StorageLeafKind>,
+    )>,
+    slots: Option<Box<[Option<usize>]>>,
+    remaining: usize,
+}
+
+impl DestinationLeafTable {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(capacity),
+            slots: None,
+            remaining: 0,
+        }
+    }
+
+    fn find_index_with_hash(
+        &self,
+        key_hash: u64,
+        segments: &[CanonicalStructuralPathSegment],
+    ) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self.entries.iter().position(|(entry_hash, existing, _)| {
+                *entry_hash == key_hash && existing.as_slice() == segments
+            });
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (entry_hash, existing, _) = &self.entries[entry_index];
+            if *entry_hash == key_hash && existing.as_slice() == segments {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn insert_unique(
+        &mut self,
+        segments: Vec<CanonicalStructuralPathSegment>,
+        kind: StorageLeafKind,
+    ) -> Result<(), TerminalInterpretError> {
+        let key_hash = hash_canonical_segments(&segments);
+        if self.find_index_with_hash(key_hash, &segments).is_some() {
+            return Err(malformed());
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((key_hash, segments, Some(kind)));
+        self.remaining += 1;
+        if self.slots.is_some() {
+            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+                self.rehash();
+            } else {
+                self.place_slot(entry_index);
+            }
+        } else if self.entries.len() > INLINE_LOOKUP_LIMIT {
+            self.rehash();
+        }
+        Ok(())
+    }
+
+    fn take_with_hint(
+        &mut self,
+        hint_index: usize,
+        segments: &[CanonicalStructuralPathSegment],
+    ) -> Option<StorageLeafKind> {
+        let destination_slot = if self
+            .entries
+            .get(hint_index)
+            .is_some_and(|(_, candidate, _)| candidate.as_slice() == segments)
+        {
+            Some(hint_index)
+        } else {
+            let key_hash = hash_canonical_segments(segments);
+            self.find_index_with_hash(key_hash, segments)
+        };
+        let kind = destination_slot.and_then(|slot| self.entries[slot].2.take())?;
+        self.remaining -= 1;
+        Some(kind)
+    }
+
+    fn rehash(&mut self) {
+        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn place_slot(&mut self, entry_index: usize) {
+        let key_hash = self.entries[entry_index].0;
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+}
+
+struct ScalarAddressTable {
+    entries: Vec<(u64, ScalarStorageAddressKey, ScalarStorageAddress)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl ScalarAddressTable {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(capacity),
+            slots: None,
+        }
+    }
+
+    fn find_index_with_hash(&self, key_hash: u64, key: &ScalarStorageAddressKey) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|(entry_hash, existing, _)| *entry_hash == key_hash && existing == key);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (entry_hash, existing, _) = &self.entries[entry_index];
+            if *entry_hash == key_hash && existing == key {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn insert(
+        &mut self,
+        key: ScalarStorageAddressKey,
+        original: &ScalarStorageAddress,
+    ) -> Result<(), TerminalInterpretError> {
+        let key_hash = hash_address_key(&key);
+        if let Some(entry_index) = self.find_index_with_hash(key_hash, &key) {
+            if &self.entries[entry_index].2 != original {
+                return Err(malformed());
+            }
+            return Ok(());
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((key_hash, key, original.clone()));
+        if self.slots.is_some() {
+            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+                self.rehash();
+            } else {
+                self.place_slot(entry_index);
+            }
+        } else if self.entries.len() > INLINE_LOOKUP_LIMIT {
+            self.rehash();
+        }
+        Ok(())
+    }
+
+    fn rehash(&mut self) {
+        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, (entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (*entry_hash as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn place_slot(&mut self, entry_index: usize) {
+        let key_hash = self.entries[entry_index].0;
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+}
 
 pub(crate) struct PreparedScalarArgument {
     index: usize,
@@ -178,55 +486,28 @@ impl PreparedScalarArgument {
         self,
         source: &mut TerminalExecution<'_>,
         lifetime: &ScalarLoanScope,
-        views: &mut Vec<(ScalarStorageAddressKey, ScalarLoanAccess, ScalarCell)>,
+        views: &mut LentScalarViewTable,
     ) -> Result<LentScalarArgument, TerminalInterpretError> {
         let mut cells = Vec::with_capacity(self.cells.len());
         for prepared in self.cells {
             let access = prepared.loan_access(self.access);
-            let borrowed = if let Some((last_key, prior, previous)) = views.last() {
-                match prepared.source.cmp(last_key) {
-                    std::cmp::Ordering::Greater => {
-                        let original = cell_mut(source, &prepared.source)?.ok_or(malformed())?;
-                        let borrowed = lifetime.lend(original, access)?;
-                        views.push((prepared.source.clone(), access, borrowed.clone()));
-                        borrowed
+            let key_hash = hash_address_key(&prepared.source);
+            let borrowed = match views.find_index_with_hash(key_hash, &prepared.source) {
+                Some(entry_index) => {
+                    let (_, _, prior, previous) = &views.entries[entry_index];
+                    if !access.may_alias(*prior) {
+                        return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                            "component inputs overlap an exclusive scalar home",
+                        ));
                     }
-                    std::cmp::Ordering::Equal => {
-                        if !access.may_alias(*prior) {
-                            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                                "component inputs overlap an exclusive scalar home",
-                            ));
-                        }
-                        previous.clone()
-                    }
-                    std::cmp::Ordering::Less => match find_sorted_position(views, |entry| {
-                        entry.0.cmp(&prepared.source)
-                    }) {
-                        Ok(position) => {
-                            let (_, prior, previous) = &views[position];
-                            if !access.may_alias(*prior) {
-                                return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                                    "component inputs overlap an exclusive scalar home",
-                                ));
-                            }
-                            previous.clone()
-                        }
-                        Err(position) => {
-                            let original = cell_mut(source, &prepared.source)?.ok_or(malformed())?;
-                            let borrowed = lifetime.lend(original, access)?;
-                            views.insert(
-                                position,
-                                (prepared.source.clone(), access, borrowed.clone()),
-                            );
-                            borrowed
-                        }
-                    },
+                    previous.clone()
                 }
-            } else {
-                let original = cell_mut(source, &prepared.source)?.ok_or(malformed())?;
-                let borrowed = lifetime.lend(original, access)?;
-                views.push((prepared.source.clone(), access, borrowed.clone()));
-                borrowed
+                None => {
+                    let original = cell_mut(source, &prepared.source)?.ok_or(malformed())?;
+                    let borrowed = lifetime.lend(original, access)?;
+                    views.insert_new(key_hash, prepared.source.clone(), access, borrowed.clone());
+                    borrowed
+                }
             };
             cells.push((prepared, borrowed));
         }
@@ -258,44 +539,19 @@ impl LentScalarArgument {
         {
             return Err(reject());
         }
-        let mut destinations: Vec<(Vec<CanonicalStructuralPathSegment>, Option<StorageLeafKind>)> =
-            Vec::with_capacity(description.leaves.len());
+        let mut destinations = DestinationLeafTable::with_capacity(description.leaves.len());
         for leaf in description.leaves {
-            if destinations
-                .last()
-                .is_none_or(|(last, _)| last.as_slice() < leaf.path.as_slice())
-            {
-                destinations.push((leaf.path, Some(leaf.kind)));
-            } else {
-                match find_sorted_position(&destinations, |(candidate, _)| {
-                    candidate.as_slice().cmp(leaf.path.as_slice())
-                }) {
-                    Ok(_) => return Err(malformed()),
-                    Err(position) => destinations.insert(position, (leaf.path, Some(leaf.kind))),
-                }
-            }
+            destinations.insert_unique(leaf.path, leaf.kind)?;
         }
         let mut bindings = Vec::with_capacity(self.cells.len());
-        let mut addresses: Vec<(ScalarStorageAddressKey, ScalarStorageAddress)> =
-            Vec::with_capacity(self.cells.len());
+        let mut addresses = ScalarAddressTable::with_capacity(self.cells.len());
         for (cell_index, (prepared, original)) in self.cells.iter().enumerate() {
-            let destination_slot = if destinations
-                .get(cell_index)
-                .is_some_and(|(candidate, _)| candidate.as_slice() == prepared.path.as_slice())
-            {
-                Some(cell_index)
-            } else {
-                find_sorted_position(&destinations, |(candidate, _)| {
-                    candidate.as_slice().cmp(prepared.path.as_slice())
-                })
-                .ok()
-            };
             let Some(StorageLeafKind::Scalar {
                 destination,
                 scalar,
                 restriction,
                 stored_scalar,
-            }) = destination_slot.and_then(|slot| destinations[slot].1.take())
+            }) = destinations.take_with_hint(cell_index, &prepared.path)
             else {
                 return Err(reject());
             };
@@ -333,23 +589,19 @@ impl LentScalarArgument {
                     opaque_identity: root.opaque_identity,
                     path: destination_parent.path[..root.path.len() + suffix].to_vec(),
                 };
-                insert_address(
-                    &mut addresses,
-                    ScalarStorageAddressKey::Scalar(home),
-                    original_address,
-                )?;
+                addresses.insert(ScalarStorageAddressKey::Scalar(home), original_address)?;
             }
             if needs_binding {
-                insert_address(&mut addresses, key.clone(), &prepared.address)?;
+                addresses.insert(key.clone(), &prepared.address)?;
                 bindings.push((key, original.clone()));
             } else {
-                insert_address(&mut addresses, key, &prepared.address)?;
+                addresses.insert(key, &prepared.address)?;
             }
         }
-        if destinations.iter().any(|(_, kind)| kind.is_some()) {
+        if destinations.remaining != 0 {
             return Err(malformed());
         }
-        for (key, address) in &addresses {
+        for (_, key, address) in &addresses.entries {
             if let Some(existing) = child.component_borrowed_addresses.get(key)
                 && (self.access != StructuralAccess::SharedBorrow || existing != address)
             {
@@ -370,7 +622,7 @@ impl LentScalarArgument {
                 }
             }
         }
-        for (key, address) in addresses {
+        for (_, key, address) in addresses.entries {
             if !child.component_borrowed_addresses.contains_key(&key) {
                 child.component_borrowed_addresses.insert(key, address)?;
             }
@@ -379,69 +631,57 @@ impl LentScalarArgument {
     }
 }
 
-fn find_sorted_position<T>(
-    entries: &[T],
-    mut cmp: impl FnMut(&T) -> std::cmp::Ordering,
-) -> Result<usize, usize> {
-    let Some(first) = entries.first() else {
-        return Err(0);
-    };
-    match cmp(first) {
-        std::cmp::Ordering::Equal => return Ok(0),
-        std::cmp::Ordering::Greater => return Err(0),
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = entries.len() - 1;
-    if last_index == 0 {
-        return Err(1);
-    }
-    match cmp(&entries[last_index]) {
-        std::cmp::Ordering::Equal => return Ok(last_index),
-        std::cmp::Ordering::Less => return Err(entries.len()),
-        std::cmp::Ordering::Greater => {}
-    }
-    if last_index <= 1 {
-        return Err(1);
-    }
-    match entries[1..last_index].binary_search_by(cmp) {
-        Ok(offset) => Ok(offset + 1),
-        Err(offset) => Err(offset + 1),
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{IntegerSign, IntegerType};
 
-fn insert_address(
-    addresses: &mut Vec<(ScalarStorageAddressKey, ScalarStorageAddress)>,
-    key: ScalarStorageAddressKey,
-    original: &ScalarStorageAddress,
-) -> Result<(), TerminalInterpretError> {
-    match addresses.last() {
-        None => {
-            addresses.push((key, original.clone()));
-            return Ok(());
+    #[test]
+    fn destination_leaf_table_rehashes_and_drains_cleanly() {
+        let scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let mut table = DestinationLeafTable::with_capacity(36);
+        let mut paths = Vec::new();
+        for step in (1u64..=36).rev() {
+            let path = vec![CanonicalStructuralPathSegment::FixedIndex(step)];
+            let endpoint = PrimitiveStorageEndpoint::Scalar(StructuralRuntimePlace {
+                opaque_identity: step,
+                path: Vec::new(),
+            });
+            table
+                .insert_unique(
+                    path.clone(),
+                    StorageLeafKind::Scalar {
+                        destination: endpoint,
+                        scalar,
+                        restriction: None,
+                        stored_scalar: scalar,
+                    },
+                )
+                .unwrap();
+            assert!(
+                table
+                    .insert_unique(
+                        path.clone(),
+                        StorageLeafKind::Scalar {
+                            destination: PrimitiveStorageEndpoint::Scalar(StructuralRuntimePlace {
+                                opaque_identity: step,
+                                path: Vec::new(),
+                            }),
+                            scalar,
+                            restriction: None,
+                            stored_scalar: scalar,
+                        },
+                    )
+                    .is_err()
+            );
+            paths.push(path);
         }
-        Some((last, last_address)) => match last.cmp(&key) {
-            std::cmp::Ordering::Less => {
-                addresses.push((key, original.clone()));
-                return Ok(());
-            }
-            std::cmp::Ordering::Equal => {
-                if last_address != original {
-                    return Err(malformed());
-                }
-                return Ok(());
-            }
-            std::cmp::Ordering::Greater => {}
-        },
+        assert!(table.slots.is_some());
+        assert_eq!(table.remaining, 36);
+        for (step_index, path) in paths.iter().rev().enumerate() {
+            assert!(table.take_with_hint(step_index, path).is_some());
+            assert!(table.take_with_hint(step_index, path).is_none());
+        }
+        assert_eq!(table.remaining, 0);
     }
-    match find_sorted_position(addresses, |(candidate, _)| candidate.cmp(&key)) {
-        Ok(position) => {
-            if &addresses[position].1 != original {
-                return Err(malformed());
-            }
-        }
-        Err(position) => {
-            addresses.insert(position, (key, original.clone()));
-        }
-    }
-    Ok(())
 }
