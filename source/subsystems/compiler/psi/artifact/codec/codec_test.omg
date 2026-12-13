@@ -575,7 +575,7 @@ public trait PublishTests {
 
 // Public contract rows extracted from Rust --emit-psi for
 // f(x: u13, y: i64) -> u13 { x <<% y } and main() { _ = f(3u13, 15i64); }.
-// Reuse the exact callable text, including its owner, and publish each at
+// Derive the callable identities from source paths and publish each at
 // local id 1. The commitment must not depend on a local id or body.
 public machine test_public_contracts(
     bufs: @mutable PublishTestBufs
@@ -583,7 +583,7 @@ public machine test_public_contracts(
     satisfies PublishTests::run
     crashes? Trap
 {
-    let main_name: @[u8] = "named-callable(path(nominal\\(package-owner\\(32:50324885db316856cc83137f5fdeaa02f48209d25a7a176e3b7a42ee8eee64a1\\)\\,path\\(main.omg::main\\)\\)),parameters(),result-dispatch())";
+    let main_name: @[u8] = "main.omg::main";
     let main_digest: [u8; 32] = [
         243,
         103,
@@ -618,7 +618,7 @@ public machine test_public_contracts(
         231,
         101
     ];
-    let shift_name: @[u8] = "named-callable(path(nominal\\(package-owner\\(32:50324885db316856cc83137f5fdeaa02f48209d25a7a176e3b7a42ee8eee64a1\\)\\,path\\(main.omg::f\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(u13\\)\\)\\)\\,parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(i64\\)\\)\\)),result-dispatch())";
+    let shift_name: @[u8] = "main.omg::f";
     let shift_digest: [u8; 32] = [
         110,
         252,
@@ -654,6 +654,40 @@ public machine test_public_contracts(
         138
     ];
     |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.package_key = [
+        0x50,
+        0x32,
+        0x48,
+        0x85,
+        0xdb,
+        0x31,
+        0x68,
+        0x56,
+        0xcc,
+        0x83,
+        0x13,
+        0x7f,
+        0x5f,
+        0xde,
+        0xaa,
+        0x02,
+        0xf4,
+        0x82,
+        0x09,
+        0xd2,
+        0x5a,
+        0x7a,
+        0x17,
+        0x6e,
+        0x3b,
+        0x7a,
+        0x42,
+        0xee,
+        0x8e,
+        0xee,
+        0x64,
+        0xa1
+    ];
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
     let start: u64 = |canon|::push_name_bytes(@mutable bufs.input, main_name);
     bufs.input.blocks.count = 1;
@@ -699,6 +733,13 @@ public machine test_public_contracts(
     require_ok(published_digest(bufs, @shift_digest, 32));
     bufs.input.machines[0].promises.termination = false;
     require_ok(!published_digest(bufs, @shift_digest, 32));
+    bufs.input.machines[0].promises.termination = true;
+    bufs.input.params[0].is_mutable = true;
+    require_ok(!published_digest(bufs, @shift_digest, 32));
+    bufs.input.params[0].is_mutable = false;
+    mutable absent: [u8; 32];
+    bufs.input.package_key = absent;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
 
     machine published_digest(
         bufs: @mutable PublishTestBufs,
@@ -716,14 +757,14 @@ public machine test_public_contracts(
         encoded: @[u8; 65536],
         start: u64,
         expected: @[u8; 32],
-        i: u64
+        offset: u64
     ) -> bool
-        requires start <= 65504, i <= 32
-        terminates by 32 - i
+        requires start <= 65504, offset <= 32
+        terminates by 32 - offset
     {
         transition {
-            i == 32 -> true,
-            i < 32 && encoded[start + i] == expected[i] -> same(encoded, start, expected, i + 1),
+            offset == 32 -> true,
+            offset < 32 && encoded[start + offset] == expected[offset] -> same(encoded, start, expected, offset + 1),
             _ -> false
         }
     }
@@ -738,6 +779,7 @@ public machine test_scalar_leaf_program(
     // A signed shift count, widened result, and Boolean return exercise every
     // operand layout across a sealed public envelope.
     |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.package_key = sample_digest(17u8);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
     let name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::check");
     let word: |scalar|::ScalarType = |scalar|::unsigned_type(13);
@@ -1165,6 +1207,7 @@ public machine test_canonical_publish_roundtrip(
 
     // Positive: unit-return entry machine (floor shape) round-trips cleanly.
     |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.package_key = sample_digest(17u8);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
     bufs.input.blocks.rows[0u64] = |scalar|::ScalarBlock {

@@ -130,83 +130,52 @@ machine resolve_inst_type(
     }
 }
 
-machine push_qualified_decl_name(
+// Source paths are relative to the package. Walk out to the file once,
+// then append each enclosing declaration on the way back to the leaf.
+machine append_declaration_path(
     input: @mutable |canon|::CanonicalPublishInput,
     src: @[u8],
-    decl: |ptab|::Decl,
-    machine_id: u64
-) -> |canon|::PublishedMachineSpec {
-    mutable buf: [u8; 256];
-    let prefix_text: [u8; 6] = "root::";
-    copy_prefix(@mutable buf[..], @prefix_text[..], 0u64);
-    let raw_len: u64 = match decl.name_start <= src.length && decl.name_len <= src.length - decl.name_start && decl.name_len > 0u64 && decl.name_len <= 220u64 {
-        true -> {
-            copy_src_name(@mutable buf[..], 6u64, src, decl.name_start, decl.name_len, 0u64);
-            decl.name_len
-        },
-        _ -> 0u64
-    };
-    let name_len: u64 = match raw_len > 0u64 {
-        true -> 6u64 + raw_len,
-        _ -> {
-            buf[6u64] = 109u8; // 'm'
-            buf[7u64] = (48u64 + (machine_id % 10u64)) as u8;
-            8u64
-        }
-    };
-    let start: u64 = |canon|::push_name_bytes(input, @buf[0u64..name_len]);
-    |canon|::PublishedMachineSpec {
-        promises: |canon|::ScalarPromises { termination: false, .. },
-        id: machine_id,
-        name_start: start,
-        name_len: match start < |canon|::CANONICAL_MAX_NAMES {
-            true -> name_len,
-            _ -> 0u64
-        },
-        first_param: 0u64,
-        param_count: 0u64,
-        first_block: 0,
-        block_count: 0,
-        entry_block: 1,
-        result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unknown_type() }
+    prog: @|pops|::ProgramArena,
+    decl_id: u64,
+    file_id: u64
+) -> bool
+    requires decl_id < |arena|::MAX_DECLS
+    terminates by decl_id
+{
+    let decl: |ptab|::Decl = prog.decls[decl_id];
+    let parent: u64 = decl.parent_decl;
+    transition {
+        decl.file_id != file_id || parent >= decl_id -> false,
+        parent != 0 && !append_declaration_path(input, src, prog, parent, file_id) -> false,
+        parent == 0 && file_id != 0 && !append_file(input, src, prog, file_id) -> false,
+        (parent != 0 || file_id != 0) && |canon|::push_name_bytes(input, "::") == |canon|::CANONICAL_MAX_NAMES -> false,
+        _ -> append_component(input, src, decl.name_start, decl.name_len)
     }
 
-    machine copy_prefix(
-        dest: @mutable [u8],
-        src_prefix: @[u8],
-        byte_index: u64
-    )
-        requires byte_index <= src_prefix.length, src_prefix.length <= dest.length
-        terminates by src_prefix.length - byte_index
-    {
-        transition byte_index < src_prefix.length {
-            true -> {
-                dest[byte_index] = src_prefix[byte_index];
-                copy_prefix(dest, src_prefix, byte_index + 1u64)
-            },
-            _ -> {
-            }
-        }
-    }
-
-    machine copy_src_name(
-        dest: @mutable [u8],
-        dest_offset: u64,
+    machine append_file(
+        input: @mutable |canon|::CanonicalPublishInput,
         src: @[u8],
-        src_offset: u64,
-        count: u64,
-        byte_index: u64
-    )
-        requires byte_index <= count, dest_offset <= dest.length, count <= dest.length - dest_offset, src_offset <= src.length, count <= src.length - src_offset
-        terminates by count - byte_index
-    {
-        transition byte_index < count {
+        prog: @|pops|::ProgramArena,
+        file_id: u64
+    ) -> bool {
+        transition file_id <= prog.file_count && file_id < |ptab|::MAX_FILES {
             true -> {
-                dest[dest_offset + byte_index] = src[src_offset + byte_index];
-                copy_src_name(dest, dest_offset, src, src_offset, count, byte_index + 1u64)
+                let file: |ptab|::SourceFile = prog.files[file_id];
+                append_component(input, src, file.path_start, file.path_len)
             },
-            _ -> {
-            }
+            _ -> false
+        }
+    }
+
+    machine append_component(
+        input: @mutable |canon|::CanonicalPublishInput,
+        src: @[u8],
+        start: u64,
+        length: u64
+    ) -> bool {
+        transition length > 0 && start <= src.length && length <= src.length - start {
+            true -> |canon|::push_name_bytes(input, @src[start..start + length]) < |canon|::CANONICAL_MAX_NAMES,
+            _ -> false
         }
     }
 }
@@ -259,7 +228,18 @@ public machine canonical_stage03_append_checked(
         requires decl_id < |arena|::MAX_DECLS, machine_id >= 1u64, machine_id <= |canon|::CANONICAL_MAX_MACHINES
     {
         let decl: |ptab|::Decl = prog.decls[decl_id];
-        mutable spec: |canon|::PublishedMachineSpec = push_qualified_decl_name(@mutable module.input, src, decl, machine_id);
+        let start: u64 = module.input.name_len;
+        let named: bool = append_declaration_path(@mutable module.input, src, prog, decl_id, decl.file_id);
+        mutable spec: |canon|::PublishedMachineSpec = |canon|::PublishedMachineSpec {
+            id: machine_id,
+            name_start: start,
+            name_len: match named && module.input.name_len > start {
+                true -> module.input.name_len - start,
+                _ -> 0
+            },
+            entry_block: 1,
+            ..
+        };
         let flags: u8 = prog.effects.decl_op_flags[decl_id];
         spec.promises = |canon|::ScalarPromises {
             // A machine promises termination unless its header opts out.
