@@ -104,8 +104,28 @@ impl ValueFamily {
             family: self.clone(),
             rows: vec![default.clone(); self.members.len()],
             overflow: Vec::new(),
+            overflow_slots: None,
             default,
         }
+    }
+}
+
+const OVERFLOW_INLINE_THRESHOLD: usize = 16;
+
+fn overflow_value_hash(value: ValueId) -> usize {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(value) as usize
+}
+
+fn place_overflow_slot(slots: &mut [Option<usize>], value: ValueId, entry_index: usize) {
+    let mask = slots.len() - 1;
+    let mut slot_position = overflow_value_hash(value) & mask;
+    loop {
+        if slots[slot_position].is_none() {
+            slots[slot_position] = Some(entry_index);
+            return;
+        }
+        slot_position = (slot_position + 1) & mask;
     }
 }
 
@@ -115,8 +135,11 @@ pub(crate) struct ValueRows<T> {
     family: ValueFamily,
     /// One row per family member, in member order.
     rows: Vec<T>,
-    /// Rows written for values outside the family, sorted by value.
+    /// Rows written for values outside the family, append-only.
     overflow: Vec<(ValueId, T)>,
+    /// Open-addressed slot index over `overflow`, allocated only past
+    /// `OVERFLOW_INLINE_THRESHOLD` so small contexts stay compact.
+    overflow_slots: Option<Box<[Option<usize>]>>,
     default: T,
 }
 
@@ -128,6 +151,35 @@ impl<T: Clone + Default> Default for ValueRows<T> {
 }
 
 impl<T: Clone> ValueRows<T> {
+    fn find_overflow_position(&self, value: ValueId) -> Option<usize> {
+        if self.overflow.is_empty() {
+            return None;
+        }
+        let Some(slots) = self.overflow_slots.as_deref() else {
+            return self
+                .overflow
+                .iter()
+                .position(|(existing, _)| *existing == value);
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = overflow_value_hash(value) & mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.overflow[entry_index].0 == value {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn rebuild_overflow_slots(&mut self, capacity: usize) {
+        let mut slots = vec![None; capacity].into_boxed_slice();
+        for (entry_index, &(existing, _)) in self.overflow.iter().enumerate() {
+            place_overflow_slot(&mut slots, existing, entry_index);
+        }
+        self.overflow_slots = Some(slots);
+    }
+
     pub(crate) fn get(&self, value: ValueId) -> Option<&T> {
         if !self.family.namespace.contains(&value.get()) {
             return None;
@@ -135,18 +187,10 @@ impl<T: Clone> ValueRows<T> {
         if let Some(position) = self.family.index(value) {
             return self.rows.get(position);
         }
-        if self.overflow.is_empty() {
-            return Some(&self.default);
-        }
-        Some(
-            match self
-                .overflow
-                .binary_search_by_key(&value, |(value, _)| *value)
-            {
-                Ok(position) => &self.overflow[position].1,
-                Err(_) => &self.default,
-            },
-        )
+        Some(match self.find_overflow_position(value) {
+            Some(position) => &self.overflow[position].1,
+            None => &self.default,
+        })
     }
 
     pub(crate) fn get_mut(&mut self, value: ValueId) -> Option<&mut T> {
@@ -156,33 +200,31 @@ impl<T: Clone> ValueRows<T> {
         if let Some(position) = self.family.index(value) {
             return self.rows.get_mut(position);
         }
-        if let Some(&(last_value, _)) = self.overflow.last() {
-            match last_value.cmp(&value) {
-                std::cmp::Ordering::Less => {
-                    self.overflow.push((value, self.default.clone()));
-                    return self.overflow.last_mut().map(|(_, row)| row);
-                }
-                std::cmp::Ordering::Equal => {
-                    return self.overflow.last_mut().map(|(_, row)| row);
-                }
-                std::cmp::Ordering::Greater => {}
-            }
-        } else {
-            self.overflow.push((value, self.default.clone()));
-            return Some(&mut self.overflow[0].1);
+        if let Some(position) = self.find_overflow_position(value) {
+            return Some(&mut self.overflow[position].1);
         }
-        let position = match self
-            .overflow
-            .binary_search_by_key(&value, |(value, _)| *value)
-        {
-            Ok(position) => position,
-            Err(position) => {
-                self.overflow
-                    .insert(position, (value, self.default.clone()));
-                position
+        let entry_index = self.overflow.len();
+        self.overflow.push((value, self.default.clone()));
+        let entry_count = self.overflow.len();
+        if entry_count > OVERFLOW_INLINE_THRESHOLD {
+            match self.overflow_slots.as_deref_mut() {
+                None => {
+                    let capacity = entry_count
+                        .saturating_mul(2)
+                        .max(OVERFLOW_INLINE_THRESHOLD * 2)
+                        .next_power_of_two();
+                    self.rebuild_overflow_slots(capacity);
+                }
+                Some(slots) if entry_count.saturating_mul(4) >= slots.len().saturating_mul(3) => {
+                    let capacity = slots.len().saturating_mul(2);
+                    self.rebuild_overflow_slots(capacity);
+                }
+                Some(slots) => {
+                    place_overflow_slot(slots, value, entry_index);
+                }
             }
-        };
-        Some(&mut self.overflow[position].1)
+        }
+        Some(&mut self.overflow[entry_index].1)
     }
 
     /// Fresh rows over the same family, each reading `default`.
@@ -289,5 +331,49 @@ mod tests {
         assert_eq!(rows.get(value(50)), Some(&0));
         *rows.get_mut(value(50)).unwrap() = 99;
         assert_eq!(rows.get(value(50)), Some(&99));
+    }
+
+    #[test]
+    fn overflow_rows_handle_inline_overwrite_and_open_spill() {
+        let facts = [named(1), named(2)];
+        let family = ValueFamily::of(&Namespace(1..=10_000), &facts);
+        let mut rows = family.rows(0usize);
+
+        // First 16 overflow writes stay inline with zero slot allocation.
+        for offset in (100u64..116u64).rev() {
+            *rows.get_mut(value(offset)).unwrap() = offset as usize * 3;
+        }
+        assert!(rows.overflow_slots.is_none());
+        assert_eq!(rows.overflow.len(), 16);
+        *rows.get_mut(value(105)).unwrap() = 777;
+        assert_eq!(rows.overflow.len(), 16);
+
+        // Overflow writes 17..40 spill into open-addressed slots in descending order.
+        for offset in (200u64..224u64).rev() {
+            *rows.get_mut(value(offset)).unwrap() = offset as usize * 5;
+        }
+        assert!(rows.overflow_slots.is_some());
+        assert_eq!(rows.overflow.len(), 40);
+        *rows.get_mut(value(210)).unwrap() = 888;
+        assert_eq!(rows.overflow.len(), 40);
+
+        for offset in 100u64..116u64 {
+            let expected = if offset == 105 {
+                777
+            } else {
+                offset as usize * 3
+            };
+            assert_eq!(rows.get(value(offset)), Some(&expected));
+        }
+        for offset in 200u64..224u64 {
+            let expected = if offset == 210 {
+                888
+            } else {
+                offset as usize * 5
+            };
+            assert_eq!(rows.get(value(offset)), Some(&expected));
+        }
+        assert_eq!(rows.get(value(5000)), Some(&0));
+        assert_eq!(rows.get(value(10_001)), None);
     }
 }
