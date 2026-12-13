@@ -371,8 +371,7 @@ machine sort_plans_loop(
             insert_plan_step(plans, outer_index, key_plan);
             sort_plans_loop(plans, outer_index + 1, plan_count)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -448,8 +447,7 @@ public machine compact_primitive_plans(
         },
         _ -> {
             match plans_are_sorted(@compacted.plans, 0, filtered_count) {
-                true -> {
-                },
+                true -> {},
                 _ -> {
                     sort_plans_loop(@mutable compacted.plans, 1, filtered_count);
                 }
@@ -1197,8 +1195,7 @@ machine copy_prefix_loop(
             dest_path[copy_index] = source_path[copy_index];
             copy_prefix_loop(source_path, prefix_len, dest_path, copy_index + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1219,8 +1216,7 @@ machine copy_suffix_loop(
             dest_path[prefix_len + copy_index] = suffix_path[copy_index];
             copy_suffix_loop(suffix_path, suffix_len, prefix_len, dest_path, copy_index + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1928,8 +1924,7 @@ machine sort_u64_loop(
             insert_u64_step(values, outer_index, key_value);
             sort_u64_loop(values, outer_index + 1, value_count)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1973,8 +1968,7 @@ machine copy_u64_16_loop(
             dest_values[copy_index] = source_values[copy_index];
             copy_u64_16_loop(source_values, value_count, dest_values, copy_index + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1994,8 +1988,7 @@ machine sort_and_dedup_u64(
         },
         _ -> {
             match u64_list_is_sorted(@out.values, 0, value_count) {
-                true -> {
-                },
+                true -> {},
                 _ -> {
                     sort_u64_loop(@mutable out.values, 1, value_count);
                 }
@@ -2099,8 +2092,7 @@ machine settle_empty_releases_loop(
                 }
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -2347,8 +2339,7 @@ machine settle_accessors_loop(
                 }
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -2404,5 +2395,104 @@ public machine settle_native_accessors(
                 }
             }
         }
+    }
+}
+
+// 1:1 mirror of `access_lifecycles.rs`'s `arena::IdSet` & `static_interrupts.rs`'s `DenseOrdinalSet`:
+// 256-bit inline bitset (4 x u64 words) for dense IDs 0..256, with 16-entry sparse overflow.
+public const DENSE_PLACE_INLINE_BITS: u64 = 256u64;
+public const DENSE_PLACE_OVERFLOW_LIMIT: u64 = 16u64;
+
+public data DensePlaceIdSet [copy] {
+    words: [u64; 4];
+    overflow: [u64; 16];
+    overflow_count: u64;
+}
+
+public machine dense_place_id_set_empty(
+) -> DensePlaceIdSet
+    reaches none
+{
+    zero_value::<DensePlaceIdSet>()
+}
+
+machine dense_place_overflow_contains(
+    set: @DensePlaceIdSet,
+    target_id: u64,
+    entry_index: u64,
+    limit: u64
+) -> bool
+    requires limit <= DENSE_PLACE_OVERFLOW_LIMIT
+    requires entry_index <= limit
+    reaches none
+    terminates by limit - entry_index
+{
+    match entry_index == limit {
+        true -> false,
+        false ->
+            match set.overflow[entry_index] == target_id {
+                true -> true,
+                false -> dense_place_overflow_contains(set, target_id, entry_index + 1u64, limit)
+            }
+    }
+}
+
+public machine dense_place_id_set_contains(
+    set: @DensePlaceIdSet,
+    place_id: u64
+) -> bool
+    reaches none
+{
+    match place_id < DENSE_PLACE_INLINE_BITS {
+        true -> {
+            let word_index: u64 = place_id >> 6u64;
+            let bit_mask: u64 = 1u64 << (place_id & 63u64);
+            (set.words[word_index] & bit_mask) != 0u64
+        },
+        false ->
+            match set.overflow_count > DENSE_PLACE_OVERFLOW_LIMIT {
+                true -> false,
+                false -> dense_place_overflow_contains(set, place_id, 0u64, set.overflow_count)
+            }
+    }
+}
+
+public machine dense_place_id_set_insert(
+    set: @mutable DensePlaceIdSet,
+    place_id: u64
+) -> bool
+    reaches none
+{
+    match place_id < DENSE_PLACE_INLINE_BITS {
+        true -> {
+            let word_index: u64 = place_id >> 6u64;
+            let bit_mask: u64 = 1u64 << (place_id & 63u64);
+            let prior: u64 = set.words[word_index];
+            match (prior & bit_mask) != 0u64 {
+                true -> false,
+                false -> {
+                    set.words[word_index] = prior | bit_mask;
+                    true
+                }
+            }
+        },
+        false ->
+            match set.overflow_count > DENSE_PLACE_OVERFLOW_LIMIT {
+                true -> false,
+                false ->
+                    match dense_place_overflow_contains(set, place_id, 0u64, set.overflow_count) {
+                        true -> false,
+                        false ->
+                            match set.overflow_count >= DENSE_PLACE_OVERFLOW_LIMIT {
+                                true -> false,
+                                false -> {
+                                    let slot: u64 = set.overflow_count;
+                                    set.overflow[slot] = place_id;
+                                    set.overflow_count = slot + 1u64;
+                                    true
+                                }
+                            }
+                    }
+            }
     }
 }

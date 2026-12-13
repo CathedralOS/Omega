@@ -405,3 +405,28 @@ public machine test_settle_native_accessors()
     let fast: |al|::AccessorSettlementResult = |al|::settle_native_accessors(@accessors, 2, @both_settled, 2, @reached, 3);
     require_true(fast.status == |al|::STATUS_OK && fast.skipped_empty_plans_fast_path && fast.settlement_count == 0);
 }
+
+public machine test_dense_place_id_set_inline_and_overflow()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable visited: |al|::DensePlaceIdSet = |al|::dense_place_id_set_empty();
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 0u64));
+    require_true(!|al|::dense_place_id_set_insert(@mutable visited, 0u64));
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 63u64));
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 64u64));
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 255u64));
+    require_true(|al|::dense_place_id_set_contains(@visited, 0u64));
+    require_true(|al|::dense_place_id_set_contains(@visited, 255u64));
+    require_true(!|al|::dense_place_id_set_contains(@visited, 128u64));
+
+    // High place IDs above 255 route cleanly to sparse overflow with dedup.
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 300u64));
+    require_true(!|al|::dense_place_id_set_insert(@mutable visited, 300u64));
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 9000u64));
+    require_true(|al|::dense_place_id_set_contains(@visited, 300u64));
+    require_true(|al|::dense_place_id_set_contains(@visited, 9000u64));
+    require_true(!|al|::dense_place_id_set_contains(@visited, 404u64));
+    require_true(visited.overflow_count == 2u64);
+}

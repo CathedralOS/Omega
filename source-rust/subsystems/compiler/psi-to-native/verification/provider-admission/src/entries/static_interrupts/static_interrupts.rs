@@ -33,17 +33,99 @@ type OperationSite = (MachineId, OperationId);
 mod arrival_helpers;
 mod scopes;
 
-fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
-    if values.last().is_some_and(|last| *last < value) {
-        values.push(value);
-        return true;
-    }
-    match values.binary_search(&value) {
-        Ok(_) => false,
-        Err(index) => {
-            values.insert(index, value);
-            true
+const ORDINAL_INLINE_BITS: usize = 256;
+const ORDINAL_OVERFLOW_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn hash_ordinal(value: u64) -> u64 {
+    std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, value)
+}
+
+#[derive(Default)]
+struct DenseOrdinalSet {
+    inline_words: [u64; 4],
+    overflow_entries: Vec<u64>,
+    overflow_slots: Option<Box<[Option<usize>]>>,
+}
+
+impl DenseOrdinalSet {
+    fn contains(&self, value: u64) -> bool {
+        if value < ORDINAL_INLINE_BITS as u64 {
+            let bit_index = value as usize;
+            return (self.inline_words[bit_index >> 6] & (1u64 << (bit_index & 63))) != 0;
         }
+        let Some(slots) = self.overflow_slots.as_deref() else {
+            return self.overflow_entries.contains(&value);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (hash_ordinal(value) as usize) & slot_mask;
+        while let Some(entry_index) = slots[slot_position] {
+            if self.overflow_entries[entry_index] == value {
+                return true;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        false
+    }
+
+    fn insert(&mut self, value: u64) -> bool {
+        if value < ORDINAL_INLINE_BITS as u64 {
+            let bit_index = value as usize;
+            let word_index = bit_index >> 6;
+            let bit_mask = 1u64 << (bit_index & 63);
+            let prior = self.inline_words[word_index];
+            if (prior & bit_mask) != 0 {
+                return false;
+            }
+            self.inline_words[word_index] = prior | bit_mask;
+            return true;
+        }
+        if self.contains(value) {
+            return false;
+        }
+        let entry_index = self.overflow_entries.len();
+        self.overflow_entries.push(value);
+        if self.overflow_slots.is_some() {
+            if self.overflow_entries.len() * 2
+                > self.overflow_slots.as_ref().map_or(0, |slots| slots.len())
+            {
+                self.rehash_overflow();
+            } else {
+                self.place_overflow_slot(entry_index);
+            }
+        } else if self.overflow_entries.len() > ORDINAL_OVERFLOW_INLINE_LIMIT {
+            self.rehash_overflow();
+        }
+        true
+    }
+
+    fn rehash_overflow(&mut self) {
+        let slot_count = (self.overflow_entries.len() * 2)
+            .next_power_of_two()
+            .max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, &entry_value) in self.overflow_entries.iter().enumerate() {
+            let mut slot_position = (hash_ordinal(entry_value) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.overflow_slots = Some(slots);
+    }
+
+    fn place_overflow_slot(&mut self, entry_index: usize) {
+        let value_hash = hash_ordinal(self.overflow_entries[entry_index]);
+        let Some(slots) = self.overflow_slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (value_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
     }
 }
 
@@ -242,8 +324,8 @@ pub(crate) fn admit(
         }
     }
     let mut admitted = Vec::with_capacity(request.installed_interrupts.len());
-    let mut applications = Vec::with_capacity(request.installed_interrupts.len());
-    let mut placements = Vec::with_capacity(request.installed_interrupts.len());
+    let mut applications = DenseOrdinalSet::default();
+    let mut placements = DenseOrdinalSet::default();
     for proposal in request.installed_interrupts {
         let check = || -> Result<crate::AdmittedCallbackEntry, String> {
             let registration = registrations
@@ -362,8 +444,8 @@ pub(crate) fn admit(
             Ok(admitted_entry)
         };
         let admitted_entry = check().map_err(fail)?;
-        if !insert_unique_sorted(&mut applications, proposal.placement.application_index)
-            || !insert_unique_sorted(&mut placements, proposal.placement_index)
+        if !applications.insert(u64::from(proposal.placement.application_index))
+            || !placements.insert(proposal.placement_index as u64)
         {
             return Err(fail(
                 "entry repeats a checked application or private placement".into(),
@@ -382,7 +464,7 @@ pub(crate) fn admit(
             && registration
                 .callbacks
                 .iter()
-                .any(|row| applications.binary_search(&row.application_index).is_err())
+                .any(|row| !applications.contains(u64::from(row.application_index)))
         {
             return Err(fail(
                 "reached installation is missing a selected handler entry".into(),
@@ -576,4 +658,30 @@ pub(crate) fn settle<'execution>(
         });
     }
     Ok((settlements, mechanisms))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dense_ordinal_set_handles_inline_and_overflow() {
+        let mut set = DenseOrdinalSet::default();
+        for id in [0u64, 63, 64, 255] {
+            assert!(set.insert(id));
+            assert!(!set.insert(id));
+            assert!(set.contains(id));
+        }
+        assert!(!set.contains(128));
+        for step in (0u64..36).rev() {
+            let ordinal = 300 + step * 7;
+            assert!(set.insert(ordinal));
+            assert!(!set.insert(ordinal));
+        }
+        assert!(set.overflow_slots.is_some());
+        for step in 0u64..36 {
+            assert!(set.contains(300 + step * 7));
+        }
+        assert!(!set.contains(9999));
+    }
 }
