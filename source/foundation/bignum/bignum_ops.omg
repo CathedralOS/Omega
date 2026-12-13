@@ -78,11 +78,11 @@ public machine bi_shr_bits(
         a: |bn|::BigInt,
         bits: u64
     ) -> |bn|::BigInt {
-        let ws: u64 = bits / 64;
-        let bs: u64 = bits % 64;
-        let la: u64 = match (a.len as u64) <= 16 {
+        let ws: u64 = bits >> 6u64;
+        let bs: u64 = bits & 63u64;
+        let la: u64 = match (a.len as u64) <= 16u64 {
             true -> a.len as u64,
-            _ -> 16
+            _ -> 16u64
         };
         transition ws >= la {
             true ->
@@ -90,7 +90,40 @@ public machine bi_shr_bits(
                     true -> |bn|::bi_from_i64(-1),
                     _ -> |bn|::bi_zero()
                 },
-            _ -> shift_body(a, ws, bs, la)
+            _ ->
+                match la == 1u64 && bs > 0u64 && bs < 64u64 {
+                    true -> shift_single_limb(a, bs),
+                    _ -> shift_body(a, ws, bs, la)
+                }
+        }
+    }
+
+    machine shift_single_limb(
+        a: |bn|::BigInt,
+        bs: u64
+    ) -> |bn|::BigInt
+        requires bs > 0u64 && bs < 64u64
+    {
+        let limb: u64 = a.limbs[0u64];
+        let shifted: u64 = limb >>(bs as u8);
+        match a.neg == 0 {
+            true -> |bn|::bi_from_u64(shifted),
+            _ -> {
+                let mask: u64 = (1u64 << (bs as u8)) - 1u64;
+                let discarded: bool = (limb & mask) != 0u64;
+                let mag: u64 = match discarded && shifted < 18446744073709551615u64 {
+                    true -> shifted + 1u64,
+                    _ -> shifted
+                };
+                mutable out: |bn|::BigInt = |bn|::bi_from_u64(mag);
+                match out.len > 0 {
+                    true -> {
+                        out.neg = 1;
+                    },
+                    _ -> {}
+                };
+                out
+            }
         }
     }
 
@@ -100,7 +133,7 @@ public machine bi_shr_bits(
         bs: u64,
         la: u64
     ) -> |bn|::BigInt
-        requires la <= 16 && ws < la && bs < 64
+        requires la <= 16u64 && ws < la && bs < 64u64
     {
         let mag: |bn|::BigInt = |bn|::bi_shr_bits_mag(a, bits_from(ws, bs));
         mutable signed: |bn|::BigInt = mag;
@@ -108,8 +141,7 @@ public machine bi_shr_bits(
             true -> {
                 signed.neg = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let discarded: bool = a.neg != 0 && (has_low_words(a, ws, 0) || has_low_bits(a, ws, bs));
         match discarded {
@@ -388,9 +420,25 @@ public machine bi_mul_add_u64(
         factor: u64,
         addend: u64
     ) -> |bn|::BigInt {
-        transition factor == 0 {
+        transition factor == 0u64 || a.len == 0 {
             true -> |bn|::bi_from_u64(addend),
-            _ -> run_mul_add(a, factor, addend)
+            _ ->
+                match a.len == 1 {
+                    true -> {
+                        let p: Mul64Pair = u64_mul_wide(a.limbs[0u64], factor);
+                        let lo: u64 = u64_wrap_add(p.lo, addend);
+                        let c1: u64 = match lo < p.lo {
+                            true -> 1u64,
+                            _ -> 0u64
+                        };
+                        let hi: u64 = u64_wrap_add(p.hi, c1);
+                        match hi == 0u64 {
+                            true -> |bn|::bi_from_u64(lo),
+                            _ -> |bn|::bi_from_u128_parts(lo, hi)
+                        }
+                    },
+                    _ -> run_mul_add(a, factor, addend)
+                }
         }
     }
 
@@ -468,10 +516,18 @@ public machine bi_div_rem_1e9(
 ) -> |bn|::BigInt {
     transition a.overflow != 0 || a.len == 0 {
         true -> {
-            $rem_out = 0;
+            $rem_out = 0u64;
             |bn|::bi_zero()
         },
-        _ -> run_div(a, rem_out)
+        _ ->
+            match a.len == 1 {
+                true -> {
+                    let limb: u64 = a.limbs[0u64];
+                    $rem_out = limb % 1000000000u64;
+                    |bn|::bi_from_u64(limb / 1000000000u64)
+                },
+                _ -> run_div(a, rem_out)
+            }
     }
 
     machine run_div(
@@ -535,31 +591,33 @@ public machine bi_pow10(
     ) -> |bn|::BigInt
         requires e <= 308
     {
-        let table: [u64; 20] = [
-            1u64,
-            10u64,
-            100u64,
-            1000u64,
-            10000u64,
-            100000u64,
-            1000000u64,
-            10000000u64,
-            100000000u64,
-            1000000000u64,
-            10000000000u64,
-            100000000000u64,
-            1000000000000u64,
-            10000000000000u64,
-            100000000000000u64,
-            1000000000000000u64,
-            10000000000000000u64,
-            100000000000000000u64,
-            1000000000000000000u64,
-            10000000000000000000u64
-        ];
-        transition e < 20 {
-            true -> |bn|::bi_from_u64(table[e]),
-            _ -> loop_pow(|bn|::bi_one(), |bn|::bi_from_u64(10), e)
+        transition e < 20u64 {
+            true -> {
+                let table: [u64; 20] = [
+                    1u64,
+                    10u64,
+                    100u64,
+                    1000u64,
+                    10000u64,
+                    100000u64,
+                    1000000u64,
+                    10000000u64,
+                    100000000u64,
+                    1000000000u64,
+                    10000000000u64,
+                    100000000000u64,
+                    1000000000000u64,
+                    10000000000000u64,
+                    100000000000000u64,
+                    1000000000000000u64,
+                    10000000000000000u64,
+                    100000000000000000u64,
+                    1000000000000000000u64,
+                    10000000000000000000u64
+                ];
+                |bn|::bi_from_u64(table[e])
+            },
+            _ -> loop_pow(|bn|::bi_one(), |bn|::bi_from_u64(10u64), e)
         }
     }
 
@@ -648,8 +706,8 @@ public machine bi_cmp_shifted_mag(
                                     match left_bits > right_bits {
                                         true -> |bn|::CMP_GT,
                                         _ -> {
-                                            let word_shift: u64 = right_shift_bits / 64u64;
-                                            let bit_shift: u64 = right_shift_bits % 64u64;
+                                            let word_shift: u64 = right_shift_bits >> 6u64;
+                                            let bit_shift: u64 = right_shift_bits & 63u64;
                                             cmp_down(left, right, rl, word_shift, bit_shift, ll)
                                         }
                                     }

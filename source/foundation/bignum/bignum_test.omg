@@ -174,6 +174,27 @@ machine test_bigint_decimal_and_radix_round_trips(
     require_true(|bn|::bi_eq(|bt|::bi_from_str_radix("777", 8u32), |bn|::bi_from_i64(511)));
     require_true(|bn|::bi_eq(|bt|::bi_from_str_radix("1010", 2u32), |bn|::bi_from_i64(10)));
     require_true(|bt|::bi_from_str_radix("f", 8u32).overflow != 0);
+
+    // Single-limb decimal formatting, mul-add, and div_rem_1e9 fast paths.
+    let r_single: |bt|::BignumWriteResult = |bt|::bi_write_decimal(|bn|::bi_from_i64(-7), @mutable bufs.out[..], 0);
+    require_true(r_single.ok && bytes_equal(@bufs.out[..], r_single.out_len, "-7"));
+    let r_umax: |bt|::BignumWriteResult = |bt|::bi_write_decimal(|bn|::bi_from_u64(18446744073709551615u64), @mutable bufs.out[..], 0);
+    require_true(r_umax.ok && bytes_equal(@bufs.out[..], r_umax.out_len, "18446744073709551615"));
+    let r_neg_umax: |bt|::BignumWriteResult = |bt|::bi_write_decimal(|bn|::bi_negate(|bn|::bi_from_u64(18446744073709551615u64)), @mutable bufs.out[..], 0);
+    require_true(r_neg_umax.ok && bytes_equal(@bufs.out[..], r_neg_umax.out_len, "-18446744073709551615"));
+    require_true(|bn|::bi_eq(|bo|::bi_mul_add_u64(|bn|::bi_zero(), 10u64, 42u64), |bn|::bi_from_u64(42u64)));
+    require_true(|bn|::bi_eq(
+        |bo|::bi_mul_add_u64(|bn|::bi_from_u64(18446744073709551615u64), 18446744073709551615u64, 18446744073709551615u64),
+        |bn|::bi_from_u128_parts(0u64, 18446744073709551615u64)
+    ));
+    mutable rem1e9: u64 = 0u64;
+    let q1e9: |bn|::BigInt = |bo|::bi_div_rem_1e9(|bn|::bi_from_u64(18446744073709551615u64), @mutable rem1e9);
+    require_true(|bn|::bi_eq(q1e9, |bn|::bi_from_u64(18446744073u64)) && rem1e9 == 709551615u64);
+    require_true(|bn|::bi_eq(|bo|::bi_shr_bits(|bn|::bi_from_u64(1024u64), 3u64), |bn|::bi_from_u64(128u64)));
+    require_true(|bn|::bi_eq(
+        |bo|::bi_shr_bits(|bn|::bi_negate(|bn|::bi_from_u64(18446744073709551615u64)), 1u64),
+        |bn|::bi_negate(|bn|::bi_from_u64(9223372036854775808u64))
+    ));
 }
 
 machine test_rational_exact_arithmetic_and_display(
@@ -253,10 +274,12 @@ machine test_rational_ieee_rounding_and_exact_float(
     let huge: |bn|::BigRational = |bt|::br_from_decimal("1e100");
     require_true(|fb|::f32_is_inf_bits(|bn|::br_to_f32_bits(huge, |bn|::IEEE_RNE)));
 
-    // ExactFloat special arithmetic.
-    require_true(|bt|::ef_accepts_decimal("NaN"));
-    require_true(|bt|::ef_accepts_decimal("-infinity"));
-    require_true(!|bt|::ef_accepts_decimal("not_a_float"));
+    // ExactFloat special arithmetic and all 12 special spellings.
+    require_true(|bt|::ef_accepts_decimal("NaN") && |bt|::ef_accepts_decimal("+NaN") && |bt|::ef_accepts_decimal("-NaN"));
+    require_true(|bt|::ef_accepts_decimal("nan") && |bt|::ef_accepts_decimal("+nan") && |bt|::ef_accepts_decimal("-nan"));
+    require_true(|bt|::ef_accepts_decimal("inf") && |bt|::ef_accepts_decimal("+inf") && |bt|::ef_accepts_decimal("-inf"));
+    require_true(|bt|::ef_accepts_decimal("infinity") && |bt|::ef_accepts_decimal("+infinity") && |bt|::ef_accepts_decimal("-infinity"));
+    require_true(!|bt|::ef_accepts_decimal("not_a_float") && !|bt|::ef_accepts_decimal("NaX") && !|bt|::ef_accepts_decimal("+in") && !|bt|::ef_accepts_decimal("-infinitX"));
     let ef_z: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal("0.0");
     let ef_nz: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal("-0.0");
     let ef_one: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal("1.0");
