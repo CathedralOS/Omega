@@ -578,6 +578,38 @@ machine test_later_callback_prefix_reclaims_concrete_slots(
     require_true(opaque.is_opaque && opaque.out_count == 0u64)
 }
 
+machine test_published_write_frame_mappings(
+    bufs: @mutable TestBufs
+)
+    satisfies EffectContractsTests::run
+    crashes? Trap
+{
+    let invoked: |wf|::WriteFrameBinderMapping = |wf|::WriteFrameBinderMapping { kind: |wf|::MAP_INVOKED, .. };
+    bufs.mappings[0u64] = invoked;
+    bufs.mappings[1u64] = invoked;
+    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 0u64, @bufs.mappings[..], 1u64, 1u64) == |wf|::WF_OK);
+    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 0u64, @bufs.mappings[..], 2u64, 1u64) == |wf|::WF_ERR_NOT_NORMALIZED);
+
+    bufs.mappings[0u64] = |wf|::WriteFrameBinderMapping { kind: |wf|::MAP_INVOKED, binder: 1u32, .. };
+    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 0u64, @bufs.mappings[..], 2u64, 2u64) == |wf|::WF_ERR_NOT_NORMALIZED);
+    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 0u64, @bufs.mappings[..], 2u64, 1u64) == |wf|::WF_ERR_NOT_NORMALIZED);
+    require_true(|wf|::validate_published_write_frame_dependency(true, @bufs.paths[..], 0u64, @bufs.mappings[..], 2u64, 0u64) == |wf|::WF_OK);
+
+    // Binder numbers restart when the mapping kind changes.
+    bufs.mappings[1u64] = |wf|::WriteFrameBinderMapping {
+        kind: |wf|::MAP_FORMAL,
+        target: |wf|::WriteFrameTarget { kind: |wf|::WF_OPAQUE, .. },
+        ..
+    };
+    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 0u64, @bufs.mappings[..], 2u64, 2u64) == |wf|::WF_OK);
+    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 0u64, @bufs.mappings[..], 2u64, 1u64) == |wf|::WF_ERR_OUT_OF_TELESCOPE);
+
+    bufs.mappings[0u64] = |wf|::WriteFrameBinderMapping { .. };
+    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 0u64, @bufs.mappings[..], 1u64, 1u64) == |wf|::WF_ERR_NOT_NORMALIZED);
+    bufs.mappings[0u64] = |wf|::WriteFrameBinderMapping { kind: |wf|::MAP_FORMAL, .. };
+    require_true(|wf|::validate_published_write_frame_dependency(false, @bufs.paths[..], 0u64, @bufs.mappings[..], 1u64, 1u64) == |wf|::WF_ERR_NOT_NORMALIZED)
+}
+
 machine fill_digest32(
     val: u8
 ) -> [u8; 32] {

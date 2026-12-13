@@ -280,6 +280,51 @@ fn write_frame_dependency_evaluates_composes_and_absorbs_ceiling() {
 }
 
 #[test]
+fn published_write_frame_mappings_require_order_and_exact_binder_bounds() {
+    use super::{
+        ContractDependency, WriteFrameBinderMapping, WriteFrameDependency, WriteFrameTarget,
+        is_normalized_write_frame_dependency, validate_published_write_frame_dependency,
+    };
+
+    let invoked = |binder| WriteFrameBinderMapping::Invoked { binder };
+    let formal = WriteFrameBinderMapping::Formal {
+        binder: 0,
+        callee_formal: 0,
+        target: WriteFrameTarget::Opaque,
+    };
+    let unordered = Err("published write-frame dependency is not normalized");
+    let outside = Err("published write-frame dependency is outside its exact machine telescope");
+    let validate = |parameters, parameter_count| {
+        let dependency: WriteFrameDependency<u32> = Some(ContractDependency {
+            concrete: Vec::new(),
+            parameters,
+        });
+        let result = validate_published_write_frame_dependency(&dependency, parameter_count);
+        assert_eq!(
+            is_normalized_write_frame_dependency(&dependency),
+            result != unordered
+        );
+        result
+    };
+
+    assert_eq!(validate(vec![], 0), Ok(()));
+    assert_eq!(validate(vec![invoked(0)], 1), Ok(()));
+    assert_eq!(validate(vec![invoked(0), invoked(0)], 1), unordered);
+    assert_eq!(validate(vec![invoked(1), invoked(0)], 2), unordered);
+    assert_eq!(validate(vec![invoked(1), invoked(0)], 1), unordered);
+    assert_eq!(validate(vec![invoked(1), formal.clone()], 2), Ok(()));
+    assert_eq!(validate(vec![invoked(1), formal], 1), outside);
+    assert_eq!(
+        validate(vec![invoked(u32::MAX)], u32::MAX as usize),
+        outside
+    );
+    assert_eq!(
+        validate_published_write_frame_dependency::<u32>(&None, 0),
+        Ok(())
+    );
+}
+
+#[test]
 fn evaluated_writes_skip_covered_suffixes_and_repeated_whole_targets() {
     use super::{
         ContractDependency, WriteFrameBinderMapping, WriteFrameTarget,
