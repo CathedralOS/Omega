@@ -107,49 +107,101 @@ machine occurrence_less(
     }
 }
 
-machine insert_occurrence_step(
+machine sift_down_occurrences(
     items: @mutable [WitnessOccurrence],
-    pos: u64,
-    key: WitnessOccurrence
-) -> u64
-    requires pos < items.length
-    terminates by pos
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_length <= items.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            items[0u64] = key;
-            0u64
-        },
-        false -> {
-            let prev: WitnessOccurrence = items[pos - 1u64];
-            match occurrence_less(key, prev) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < items.length {
+                false -> {},
                 true -> {
-                    items[pos] = prev;
-                    insert_occurrence_step(items, pos - 1u64, key)
-                },
-                false -> {
-                    items[pos] = key;
-                    0u64
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match occurrence_less(items[root_index], items[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < items.length {
+                        true ->
+                            match occurrence_less(items[largest_with_left], items[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: WitnessOccurrence = items[root_index];
+                            items[root_index] = items[largest_index];
+                            items[largest_index] = saved_root;
+                            sift_down_occurrences(items, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_occurrences_loop(
+machine build_occurrences_heap(
     items: @mutable [WitnessOccurrence],
-    len: u64,
-    idx: u64
-) -> u64
-    requires len <= items.length && idx <= len
-    terminates by len - idx
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= items.length
+    requires next_root <= heap_length
+    terminates by next_root
 {
-    match idx == len {
-        true -> 0u64,
+    match next_root == 0u64 {
+        true -> {},
         false -> {
-            let key: WitnessOccurrence = items[idx];
-            _ = insert_occurrence_step(items, idx, key);
-            sort_occurrences_loop(items, len, idx + 1u64)
+            let root_index: u64 = next_root - 1u64;
+            sift_down_occurrences(items, heap_length, root_index, 64u64);
+            build_occurrences_heap(items, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_occurrences_heap(
+    items: @mutable [WitnessOccurrence],
+    heap_length: u64
+)
+    requires heap_length <= items.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_item: WitnessOccurrence = items[0u64];
+            items[0u64] = items[last_index];
+            items[last_index] = top_item;
+            sift_down_occurrences(items, last_index, 0u64, 64u64);
+            extract_occurrences_heap(items, last_index)
+        }
+    }
+}
+
+machine sort_occurrences_heapsort(
+    items: @mutable [WitnessOccurrence],
+    occurrence_count: u64
+)
+    requires occurrence_count <= items.length
+{
+    match occurrence_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_occurrences_heap(items, occurrence_count, occurrence_count / 2u64);
+            extract_occurrences_heap(items, occurrence_count);
         }
     }
 }
@@ -424,7 +476,7 @@ public machine build_witness_binders(
                     match after_openings.ok && occ_len <= scratch_occurrences.length {
                         false -> WitnessBuildResult { error_code: ERR_CAPACITY, type_count: 0u64 },
                         true -> {
-                            _ = sort_occurrences_loop(scratch_occurrences, occ_len, 0u64);
+                            sort_occurrences_heapsort(scratch_occurrences, occ_len);
                             let dummy_first: WitnessOccurrence = WitnessOccurrence {
                                 witness_id: 0u64,
                                 is_opening: false,

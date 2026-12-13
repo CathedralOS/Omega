@@ -106,55 +106,105 @@ machine copy_u64_loop(
             dst[idx] = src[idx];
             copy_u64_loop(src, count, idx + 1u64, dst)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
-machine insert_u64_loop(
+machine sift_down_u64(
     values: @mutable [u64],
-    pos: u64,
-    key: u64
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < values.length
-    terminates by pos
+    requires heap_length <= values.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    transition pos > 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            let prev_idx: u64 = pos - 1u64;
-            let prev: u64 = values[prev_idx];
-            transition prev > key {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < values.length {
+                false -> {},
                 true -> {
-                    values[pos] = prev;
-                    insert_u64_loop(values, prev_idx, key)
-                },
-                false -> {
-                    values[pos] = key;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match values[root_index] < values[left_child] {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < values.length {
+                        true ->
+                            match values[largest_with_left] < values[right_child] {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: u64 = values[root_index];
+                            values[root_index] = values[largest_index];
+                            values[largest_index] = saved_root;
+                            sift_down_u64(values, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
-        },
-        false -> {
-            values[0u64] = key;
         }
     }
 }
 
-machine sort_u64_loop(
+machine build_u64_heap(
     values: @mutable [u64],
-    count: u64,
-    idx: u64
+    heap_length: u64,
+    next_root: u64
 )
-    requires count <= values.length
-    requires idx <= count
-    terminates by count - idx
+    requires heap_length <= values.length
+    requires next_root <= heap_length
+    terminates by next_root
 {
-    transition idx < count {
-        true -> {
-            let key: u64 = values[idx];
-            insert_u64_loop(values, idx, key);
-            sort_u64_loop(values, count, idx + 1u64)
-        },
+    match next_root == 0u64 {
+        true -> {},
         false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_u64(values, heap_length, root_index, 64u64);
+            build_u64_heap(values, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_u64_heap(
+    values: @mutable [u64],
+    heap_length: u64
+)
+    requires heap_length <= values.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_value: u64 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            sift_down_u64(values, last_index, 0u64, 64u64);
+            extract_u64_heap(values, last_index)
+        }
+    }
+}
+
+machine sort_u64_heapsort(
+    values: @mutable [u64],
+    value_count: u64
+)
+    requires value_count <= values.length
+{
+    match value_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_u64_heap(values, value_count, value_count / 2u64);
+            extract_u64_heap(values, value_count);
         }
     }
 }
@@ -263,15 +313,13 @@ machine sort_if_unsorted(
     transition count > 1u64 {
         true -> {
             transition is_sorted_u64_loop(@values[..], count, 0u64) {
-                true -> {
-                },
+                true -> {},
                 false -> {
-                    sort_u64_loop(values, count, 1u64);
+                    sort_u64_heapsort(values, count);
                 }
             }
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
