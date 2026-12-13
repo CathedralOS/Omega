@@ -205,7 +205,8 @@ def check_direct_calls(producer, receiver, root, sources, run, inspected, republ
 
     # Rust accepts each of these genuine named publications. Its v3 envelope
     # carries the same semantic program without the optional v4 provenance
-    # table, allowing the graph workspace to be qualified separately.
+    # table. Both envelopes now reach the 128-machine graph limit. Keep
+    # the old 64/65 boundary to catch regressions in provenance storage.
     for count in (64, 65, 128, 129):
         names = ["caller"] + [f"step{i}" for i in range(1, count)]
         declarations = [f"machine {a}(x: u32) -> u32 {{ {b}(x) }}" for a, b in zip(names, names[1:])]
@@ -220,8 +221,8 @@ def check_direct_calls(producer, receiver, root, sources, run, inspected, republ
         v3.write_bytes(raw[:8] + struct.pack("<H", 3) + raw[10:27] + raw[35:publication])
         if inspected(producer, v3) != reference:
             raise AssertionError(f"v3 envelope changed the {count}-machine reference")
-        for artifact, capacity in ((path, 64), (v3, 128)):
-            if count <= capacity:
+        for artifact in (path, v3):
+            if count <= 128:
                 if inspected(receiver, artifact) != reference:
                     raise AssertionError(f"lost {count}-machine program at {artifact.name}")
             elif receiver != producer:

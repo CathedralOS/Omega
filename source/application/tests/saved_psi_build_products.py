@@ -75,8 +75,9 @@ def check_build_products(producer, receiver, root, run, inspected, republish):
     run(producer, sample, ["--emit-psi", path, "--target", "linux_x86_64", "build.omg"], 0)
     reference = inspected(producer, path)
     if (reference.splitlines()[:1] != ["psi selected_machine=artifact entry=None"]
-            or len(reference.splitlines()) != 2
-            or not reference.splitlines()[1].startswith("psi program_fingerprint=")
+            or len(reference.splitlines()) != 3
+            or reference.splitlines()[1] != "psisync-v6.1 report rows=1 obligations=1 first_row=1 first_tag=255 map=ff"
+            or not reference.splitlines()[2].startswith("psi program_fingerprint=")
             or inspected(receiver, path) != reference):
         raise AssertionError("empty saved Package differs from Rust")
     raw = path.read_bytes()
