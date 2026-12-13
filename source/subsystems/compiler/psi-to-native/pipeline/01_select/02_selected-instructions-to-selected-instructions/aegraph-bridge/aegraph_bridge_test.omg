@@ -13,6 +13,7 @@ use copy_transfer_replay.omg as ctr;
 use algebra_values.omg as av;
 use packed_isolated_replay.omg as pir;
 use packed_regions_replay.omg as prr;
+use correspondence_checks.omg as cc;
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
@@ -3042,4 +3043,247 @@ public machine test_packed_regions_and_literal_transfers_replay(
         @lane_cutoffs[..],
         @mutable bufs.preg_ws
     ) == |prr|::PREG_STATUS_OK);
+}
+
+public machine test_correspondence_binary_facts_and_single_packed(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. `binary.rs`: single-instruction binary choice & effects check.
+    let bin_orig: [|cc|::BinaryRow; 1] = [|cc|::BinaryRow { op_kind: |cc|::BIN_OP_SUB, read_count: 2u8, read0: 10u32, read1: 11u32, uses: 1u32, has_bytes: true, encoded_bytes: 6u32 }];
+    let no_lits: [|cc|::BinaryLiteralEntry; 0] = [];
+    let bin_classes: [|cc|::BinaryGraphClass; 3] = [
+        |cc|::BinaryGraphClass { actions_start: 0u32, actions_len: 1u32 },
+        |cc|::BinaryGraphClass { actions_start: 1u32, actions_len: 1u32 },
+        |cc|::BinaryGraphClass { actions_start: 2u32, actions_len: 1u32 }
+    ];
+    let bin_actions: [|cc|::BinaryGraphAction; 3] = [
+        |cc|::BinaryGraphAction {
+            op_kind: |cc|::BIN_OP_SUB,
+            latency: 1u32,
+            has_bytes: true,
+            encoded_bytes: 6u32,
+            child_count: 2u8,
+            child0: 1u32,
+            child1: 2u32
+        },
+        |cc|::BinaryGraphAction {
+            op_kind: |cc|::BIN_OP_INPUT,
+            latency: 0u32,
+            has_bytes: true,
+            encoded_bytes: 0u32,
+            child_count: 0u8,
+            child0: 0u32,
+            child1: 0u32
+        },
+        |cc|::BinaryGraphAction {
+            op_kind: |cc|::BIN_OP_INPUT,
+            latency: 0u32,
+            has_bytes: true,
+            encoded_bytes: 0u32,
+            child_count: 0u8,
+            child0: 0u32,
+            child1: 0u32
+        }
+    ];
+    let bin_roots: [u32; 1] = [0u32];
+    let bin_leaves: [u32; 2] = [10u32, 11u32];
+    require_true(|cc|::check_binary_region_choice(@bin_orig[..], @no_lits[..], 96u32, @bin_classes[..], @bin_actions[..], @bin_roots[..], @bin_leaves[..]) == |cc|::CORR_STATUS_OK);
+    // Commuting WrappingSubtractI64 operands `[2, 1]` must reject (`MISSING_BINARY_CHOICE`).
+    mutable bin_swapped_sub: [|cc|::BinaryGraphAction; 3] = bin_actions;
+    bin_swapped_sub[0u64].child0 = 2u32;
+    bin_swapped_sub[0u64].child1 = 1u32;
+    require_true(|cc|::check_binary_region_choice(@bin_orig[..], @no_lits[..], 96u32, @bin_classes[..], @bin_swapped_sub[..], @bin_roots[..], @bin_leaves[..]) == |cc|::CORR_STATUS_MISSING_BINARY_CHOICE);
+    // Commuting WrappingAddI64 (x86 4B) succeeds!
+    let add_orig: [|cc|::BinaryRow; 1] = [|cc|::BinaryRow { op_kind: |cc|::BIN_OP_ADD, read_count: 2u8, read0: 10u32, read1: 11u32, uses: 1u32, has_bytes: true, encoded_bytes: 4u32 }];
+    mutable add_swapped: [|cc|::BinaryGraphAction; 3] = bin_swapped_sub;
+    add_swapped[0u64].op_kind = |cc|::BIN_OP_ADD;
+    add_swapped[0u64].encoded_bytes = 4u32;
+    require_true(|cc|::check_binary_region_choice(@add_orig[..], @no_lits[..], 96u32, @bin_classes[..], @add_swapped[..], @bin_roots[..], @bin_leaves[..]) == |cc|::CORR_STATUS_OK);
+    // Binary effects check: Add never clobbers flags; Sub clobbers unit 96 on x86 and nothing on ARM.
+    require_true(|cc|::check_binary_effects(|cc|::BIN_OP_ADD, 96u32, false, 0u32) == |cc|::CORR_STATUS_OK);
+    require_true(|cc|::check_binary_effects(|cc|::BIN_OP_ADD, 96u32, true, 96u32) == |cc|::CORR_STATUS_WRONG_BINARY_CLOBBERS);
+    require_true(|cc|::check_binary_effects(|cc|::BIN_OP_SUB, 96u32, true, 96u32) == |cc|::CORR_STATUS_OK);
+    require_true(|cc|::check_binary_effects(|cc|::BIN_OP_SUB, 96u32, false, 0u32) == |cc|::CORR_STATUS_WRONG_BINARY_CLOBBERS);
+    require_true(|cc|::check_binary_effects(|cc|::BIN_OP_SUB, 97u32, false, 0u32) == |cc|::CORR_STATUS_OK);
+
+    // 2. `facts.rs`: exact proof fact evaluation & commutative/non-commutative comparison.
+    |av|::algebra_reset(@mutable bufs.alg_ws);
+    let vx: |av|::AlgebraValueResult = |av|::algebra_input(@mutable bufs.alg_ws, 1u32);
+    let vy: |av|::AlgebraValueResult = |av|::algebra_input(@mutable bufs.alg_ws, 2u32);
+    let f_add_in: |cc|::ExactFact = |cc|::ExactFact {
+        obligation_id: 1u32,
+        digest0: 11u64,
+        digest1: 22u64,
+        digest2: 33u64,
+        digest3: 44u64,
+        op_kind: |cc|::FACT_OP_ADD,
+        arg0_value_id: vx.value_id,
+        arg1_value_id: vy.value_id
+    };
+    let f_add_comm: |cc|::ExactFact = |cc|::ExactFact {
+        obligation_id: 1u32,
+        digest0: 11u64,
+        digest1: 22u64,
+        digest2: 33u64,
+        digest3: 44u64,
+        op_kind: |cc|::FACT_OP_ADD,
+        arg0_value_id: vy.value_id,
+        arg1_value_id: vx.value_id
+    };
+    let f_sub_in: |cc|::ExactFact = |cc|::ExactFact {
+        obligation_id: 2u32,
+        digest0: 55u64,
+        digest1: 66u64,
+        digest2: 77u64,
+        digest3: 88u64,
+        op_kind: |cc|::FACT_OP_SUB,
+        arg0_value_id: vx.value_id,
+        arg1_value_id: vy.value_id
+    };
+    let ev_a: |av|::AlgebraValueResult = |cc|::evaluate_exact_fact(@mutable bufs.alg_ws, f_add_in);
+    let ev_b: |av|::AlgebraValueResult = |cc|::evaluate_exact_fact(@mutable bufs.alg_ws, f_add_comm);
+    require_true(|av|::algebra_values_equal(@bufs.alg_ws, ev_a.value_id, ev_b.value_id));
+
+    let inc_facts: [|cc|::ExactFact; 2] = [f_add_in, f_sub_in];
+    let ret_facts_ok: [|cc|::ExactFact; 2] = [f_add_comm, f_sub_in];
+    mutable consumed_f: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let cmp_ok: |cc|::FactCompareResult = |cc|::compare_exact_facts(@bufs.alg_ws, @inc_facts[..], @ret_facts_ok[..], @mutable consumed_f[..]);
+    require_true(cmp_ok.status == |cc|::CORR_STATUS_OK && cmp_ok.incoming_count == 2u64 && cmp_ok.retained_count == 2u64 && cmp_ok.commuted_count == 1u64);
+
+    // Commuting ExactSubtractI64 rejects (`FACT_MISMATCH`).
+    let f_sub_swap: |cc|::ExactFact = |cc|::ExactFact {
+        obligation_id: 2u32,
+        digest0: 55u64,
+        digest1: 66u64,
+        digest2: 77u64,
+        digest3: 88u64,
+        op_kind: |cc|::FACT_OP_SUB,
+        arg0_value_id: vy.value_id,
+        arg1_value_id: vx.value_id
+    };
+    let ret_facts_bad: [|cc|::ExactFact; 1] = [f_sub_swap];
+    require_true(|cc|::compare_exact_facts(@bufs.alg_ws, @inc_facts[..], @ret_facts_bad[..], @mutable consumed_f[..]).status == |cc|::CORR_STATUS_FACT_MISMATCH);
+
+    // 3. `packed.rs`: single-instruction 128-bit packed witness (`packed.rs:151` + self-OR -> copy collapse).
+    let p_row: |cc|::SinglePackedRow = |cc|::SinglePackedRow {
+        instruction_id: 81u32,
+        op_kind: |cc|::SPACK_AND_U32X4,
+        read_count: 2u8,
+        read0: 89u32,
+        read1: 90u32,
+        destination: 91u32,
+        uses: 1u32,
+        has_bytes: true,
+        encoded_bytes: 4u32,
+        has_effects: false
+    };
+    let p_leaves: [u32; 2] = [89u32, 90u32];
+    let p_cutoffs: [u64; 2] = [0u64, 0u64];
+    let p_picks: [u32; 3] = [0u32, 0u32, 0u32];
+    let p_roots: [u32; 1] = [0u32];
+    let p_forms: [|cc|::SinglePackedForm; 3] = [
+        |cc|::SinglePackedForm {
+            op_kind: |cc|::SPACK_AND_U32X4,
+            latency: 2u32,
+            has_bytes: true,
+            encoded_bytes: 4u32,
+            child_count: 2u8,
+            child0: 1u32,
+            child1: 2u32
+        },
+        |cc|::SinglePackedForm {
+            op_kind: |cc|::SPACK_VECTOR,
+            latency: 0u32,
+            has_bytes: true,
+            encoded_bytes: 0u32,
+            child_count: 0u8,
+            child0: 0u32,
+            child1: 0u32
+        },
+        |cc|::SinglePackedForm {
+            op_kind: |cc|::SPACK_VECTOR,
+            latency: 0u32,
+            has_bytes: true,
+            encoded_bytes: 0u32,
+            child_count: 0u8,
+            child0: 0u32,
+            child1: 0u32
+        }
+    ];
+    require_true(|cc|::verify_single_packed_instruction(
+        0u16,
+        false,
+        4u32,
+        4u32,
+        p_row,
+        false,
+        p_row,
+        @p_leaves[..],
+        @p_cutoffs[..],
+        @p_picks[..],
+        @p_roots[..],
+        @p_forms[..]
+    ) == |cc|::CORR_STATUS_OK);
+    // Reversed input order `[90, 89]` rejects (`PACKED_INPUT_ORDER`).
+    let p_leaves_rev: [u32; 2] = [90u32, 89u32];
+    require_true(|cc|::verify_single_packed_instruction(
+        0u16,
+        false,
+        4u32,
+        4u32,
+        p_row,
+        false,
+        p_row,
+        @p_leaves_rev[..],
+        @p_cutoffs[..],
+        @p_picks[..],
+        @p_roots[..],
+        @p_forms[..]
+    ) == |cc|::CORR_STATUS_PACKED_INPUT_ORDER);
+    // Self-OR `PackedBitOrU32x4Reg(r5, r5)` rewritten to `PackedCopy128Reg(r5)` succeeds!
+    let or_self: |cc|::SinglePackedRow = |cc|::SinglePackedRow {
+        instruction_id: 90u32,
+        op_kind: |cc|::SPACK_OR_U32X4,
+        read_count: 2u8,
+        read0: 5u32,
+        read1: 5u32,
+        destination: 6u32,
+        uses: 1u32,
+        has_bytes: true,
+        encoded_bytes: 4u32,
+        has_effects: false
+    };
+    let copy_self: |cc|::SinglePackedRow = |cc|::SinglePackedRow {
+        instruction_id: 90u32,
+        op_kind: |cc|::SPACK_COPY_128,
+        read_count: 1u8,
+        read0: 5u32,
+        read1: 0u32,
+        destination: 6u32,
+        uses: 0u32,
+        has_bytes: true,
+        encoded_bytes: 4u32,
+        has_effects: false
+    };
+    let one_leaf: [u32; 1] = [5u32];
+    let one_cutoff: [u64; 1] = [0u64];
+    let one_pick: [u32; 1] = [0u32];
+    let one_form: [|cc|::SinglePackedForm; 1] = [|cc|::SinglePackedForm { op_kind: |cc|::SPACK_VECTOR, latency: 0u32, has_bytes: true, encoded_bytes: 0u32, child_count: 0u8, child0: 0u32, child1: 0u32 }];
+    require_true(|cc|::verify_single_packed_instruction(
+        0u16,
+        true,
+        4u32,
+        4u32,
+        or_self,
+        true,
+        copy_self,
+        @one_leaf[..],
+        @one_cutoff[..],
+        @one_pick[..],
+        @p_roots[..],
+        @one_form[..]
+    ) == |cc|::CORR_STATUS_OK);
 }
