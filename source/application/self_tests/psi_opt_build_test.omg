@@ -1061,6 +1061,55 @@ machine streamed_psi_optimization(
     |fix|::require_true(program.preopt.count == 1 && program.preopt.opt_enabled_mask[1] == |popt|::OPT_CFG_CLEANUP);
 }
 
+machine loop_motion(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    // A constant and its dependent operation are available on entry.
+    // The potentially trapping operation stays in the loop.
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_UNIT;
+    _ = |psi|::open_block(ir, 0);
+    let a: u64 = |psi|::push_val(ir, mk_val(|psi|::VAL_CONST_INT, |psi|::TY_U64, 1), 0);
+    _ = |psi|::push_inst(ir, mk_inst(|psi|::OP_CONST_INT, |psi|::TY_U64, a, 0, 0, 3), 0);
+    let entry: u64 = |psi|::push_inst(ir, mk_inst(|psi|::OP_JUMP, |psi|::TY_UNIT, 0, 2, 0, 0), 0);
+    |fix|::require_true(|psi|::close_block(ir, entry, 0));
+    _ = |psi|::open_block(ir, 0);
+    let b: u64 = |psi|::push_val(ir, mk_val(|psi|::VAL_CONST_INT, |psi|::TY_U64, 3), 0);
+    _ = |psi|::push_inst(ir, mk_inst(|psi|::OP_CONST_INT, |psi|::TY_U64, b, 0, 0, 1), 0);
+    let c: u64 = |psi|::push_val(ir, mk_val(|psi|::VAL_OP_RESULT, |psi|::TY_U64, 4), 0);
+    _ = |psi|::push_inst(ir, mk_inst(|psi|::OP_BIT_XOR, |psi|::TY_U64, c, a, b, 0), 0);
+    let d: u64 = |psi|::push_val(ir, mk_val(|psi|::VAL_OP_RESULT, |psi|::TY_U64, 5), 0);
+    _ = |psi|::push_inst(ir, mk_inst(|psi|::OP_SUB_TRAP, |psi|::TY_U64, d, a, b, 0), 0);
+    // Integer bit operations consume one value. An immediate selects
+    // the operation. The variant input still depends on the subtraction.
+    let e: u64 = |psi|::push_val(ir, mk_val(|psi|::VAL_OP_RESULT, |psi|::TY_U64, 6), 0);
+    _ = |psi|::push_inst(ir, mk_inst(|psi|::OP_INT_BIT_OP, |psi|::TY_U64, e, c, 0, |psi|::BITOP_BSWAP), 0);
+    let f: u64 = |psi|::push_val(ir, mk_val(|psi|::VAL_OP_RESULT, |psi|::TY_U64, 7), 0);
+    _ = |psi|::push_inst(ir, mk_inst(|psi|::OP_INT_BIT_OP, |psi|::TY_U64, f, d, 0, |psi|::BITOP_CTZ), 0);
+    let back: u64 = |psi|::push_inst(ir, mk_inst(|psi|::OP_JUMP, |psi|::TY_UNIT, 0, 2, 0, |psi|::JUMP_ASM_BACKEDGE), 0);
+    |fix|::require_true(|psi|::close_block(ir, back, 0));
+    ir.block_flags[2] = |psi|::BLK_ASM_CYCLE_HEADER;
+    ir.has_m18_ops = 1;
+    ir.ok = ir.err_kind == 0 && ir.err_diag == 0 && ir.inst_count == 8;
+    let disabled: |popt|::PsiOptStats = |s2p_drv|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_LICM, true);
+    |fix|::require_true(disabled.ok && disabled.passes_run == 0 && ir.blocks[1].term_inst == 2);
+    let enabled: |popt|::PsiOptStats = |s2p_drv|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_LICM, false);
+    |fix|::require_true(enabled.ok && enabled.passes_run == |popt|::OPT_LICM);
+    |fix|::require_true(enabled.licm_hoisted == 3 && ir.blocks[1].term_inst == 5 && ir.blocks[1].inst_count == 5 && ir.blocks[2].first_inst == 6
+        && ir.blocks[2].inst_count == 3);
+    |fix|::require_true(ir.vals[2].def_inst == 2 && ir.vals[3].def_inst == 3 && ir.vals[5].def_inst == 4 && ir.insts[4].imm == |psi|::BITOP_BSWAP);
+    |fix|::require_true(ir.insts[5].op == |psi|::OP_JUMP && ir.vals[4].def_inst == 6 && ir.insts[6].op == |psi|::OP_SUB_TRAP && ir.vals[6].def_inst == 7
+        && ir.insts[7].arg0 == d);
+}
+
 machine m25_g1_all_six_psi_passes(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,
