@@ -1,0 +1,900 @@
+// 1:1 Omega port of
+// `source-rust/subsystems/interpreter/host/src/execution/host_imports/host_imports.rs`.
+//
+// Central host import routing, authority validation, capability binding, and
+// priority-ordered dispatch table:
+// - `SortedStructuralTypes` O(log T) binary search with O(1) direct-slot fast path
+// - `HostBoundarySelections` classification (imports vs external completions,
+//   skipping component foreign calls and internal / AccessorScalarAccess builtins)
+// - `admit_exact_foreign_call` & `admit_exact_foreign_call_allowing_crash_routes`
+// - `host_supplies_target`, `validate_hosted_c_coordinate`,
+//   `matches_c_library_symbol`, `matches_platform_c_symbol`
+// - `HostContext::new` mapped-filesystem / native-sponsor confinement gate
+// - `wasm_is_32bit` detection
+// - Builtin realization routing & `BufferedOutput` signature validation
+// - Complete 28-adapter priority-ordered foreign-call dispatch table with
+//   fail-closed error propagation and mapped-directory qualification.
+// Target profiles (`target::TargetProfile`).
+public const DISPATCH_TARGET_OTHER: u8 = 0u8;
+public const DISPATCH_TARGET_LINUX_X64: u8 = 1u8;
+public const DISPATCH_TARGET_LINUX_ARM64: u8 = 2u8;
+public const DISPATCH_TARGET_MACOS_ARM64: u8 = 3u8;
+public const DISPATCH_TARGET_MACOS_X64: u8 = 4u8;
+public const DISPATCH_TARGET_WINDOWS_X64: u8 = 5u8;
+public const DISPATCH_TARGET_WINDOWS_ARM64: u8 = 6u8;
+public const DISPATCH_TARGET_WASM32_WASI: u8 = 7u8;
+public const DISPATCH_TARGET_WASM32_FREESTANDING: u8 = 8u8;
+public const DISPATCH_TARGET_WASM64_WASI: u8 = 9u8;
+public const DISPATCH_TARGET_WASM64_FREESTANDING: u8 = 10u8;
+
+// Foreign locator candidate kinds (`target::ForeignLocatorCandidate`).
+public const LOCATOR_KIND_NONE: u8 = 0u8;
+public const LOCATOR_KIND_ELF_VERSIONED: u8 = 1u8;
+public const LOCATOR_KIND_MACHO_DYLIB: u8 = 2u8;
+public const LOCATOR_KIND_PE_BY_NAME: u8 = 3u8;
+
+// Boundary selection classification (`HostBoundarySelections`).
+public const SELECTION_SKIP: u8 = 0u8;
+public const SELECTION_IMPORT: u8 = 1u8;
+public const SELECTION_EXTERNAL_COMPLETION: u8 = 2u8;
+
+// Realization kinds (`BoundarySettlementRealization` / `BoundaryRealization`).
+public const REALIZATION_COMPONENT_FOREIGN: u8 = 0u8;
+public const REALIZATION_ACCESSOR_SCALAR_ACCESS: u8 = 1u8;
+public const REALIZATION_HOSTED_READ_BYTE: u8 = 2u8;
+public const REALIZATION_LINUX_WRITE_LINE: u8 = 3u8;
+public const REALIZATION_HOSTED_WRITE_BYTE_I32: u8 = 4u8;
+public const REALIZATION_NEAREST_IEEE_FLOAT: u8 = 5u8;
+public const REALIZATION_WASM_INTRINSIC: u8 = 6u8;
+public const REALIZATION_NORMALIZED_FOREIGN_CALL: u8 = 7u8;
+public const REALIZATION_OTHER: u8 = 8u8;
+
+// Output kinds (`host_imports.rs::OutputKind`).
+public const OUTPUT_KIND_NONE: u8 = 0u8;
+public const OUTPUT_KIND_LINE: u8 = 1u8;
+public const OUTPUT_KIND_BYTE: u8 = 2u8;
+
+// Exact foreign-call admission statuses (`admit_exact_foreign_call_with_crash_policy`).
+public const EXACT_CALL_OK: u8 = 0u8;
+public const EXACT_CALL_ERR_INVALID_MECHANISM: u8 = 1u8;
+public const EXACT_CALL_ERR_CALLBACK_MATERIALIZATIONS: u8 = 2u8;
+public const EXACT_CALL_ERR_RESIDUE_OBLIGATIONS: u8 = 3u8;
+public const EXACT_CALL_ERR_NON_NORMAL_COMPLETION: u8 = 4u8;
+public const EXACT_CALL_ERR_BOUNDARY_ENTRY_PLAN: u8 = 5u8;
+
+// Hosted C symbol match status (`matches_c_library_symbol`).
+public const C_SYMBOL_NO_MATCH: u8 = 0u8;
+public const C_SYMBOL_MATCHED: u8 = 1u8;
+public const C_SYMBOL_ERR_INVALID_COORDINATE: u8 = 2u8;
+
+// HostContext creation statuses (`HostContext::new`).
+public const HOST_CONTEXT_OK: u8 = 0u8;
+public const HOST_CONTEXT_ERR_MAPPED_WITH_UNRESTRICTED_SPONSOR: u8 = 1u8;
+
+// Builtin realization dispatch outcomes.
+public const BUILTIN_ROUTE_BUFFERED_OUTPUT: u8 = 0u8;
+public const BUILTIN_ROUTE_NUMERIC_IMPORT: u8 = 1u8;
+public const BUILTIN_ROUTE_WASM_INTRINSIC: u8 = 2u8;
+public const BUILTIN_ROUTE_FOREIGN_DISPATCH: u8 = 3u8;
+public const BUILTIN_ROUTE_ERR_RETIRED_READ_BYTE: u8 = 4u8;
+public const BUILTIN_ROUTE_ERR_MISSING_DEMANDED_IMPORT: u8 = 5u8;
+public const BUILTIN_ROUTE_ERR_UNSUPPORTED_REALIZATION: u8 = 6u8;
+
+// Filesystem delegation kinds for HostContext creation.
+public const CONTEXT_FS_UNPROVIDED: u8 = 0u8;
+public const CONTEXT_FS_STANDARD_STREAMS_ONLY: u8 = 1u8;
+public const CONTEXT_FS_MAPPED: u8 = 2u8;
+public const CONTEXT_FS_HOST_NAMESPACE: u8 = 3u8;
+public const CONTEXT_FS_HOST_DIRECTORY: u8 = 4u8;
+public const CONTEXT_FS_PRIVATE: u8 = 5u8;
+
+// Adapter probe states in the priority-ordered foreign-call dispatch table.
+public const PROBE_NONE: u8 = 0u8;
+public const PROBE_ADMITTED: u8 = 1u8;
+public const PROBE_ERROR: u8 = 2u8;
+
+// Adapter slot indices matching the exact priority order in `host_imports.rs::bind`.
+public const ADAPTER_NONE: u8 = 0u8;
+public const ADAPTER_PROGRAM_LAUNCHER: u8 = 1u8;
+public const ADAPTER_LINUX_COMMAND_LINE: u8 = 2u8;
+public const ADAPTER_MACOS_COMMAND_LINE: u8 = 3u8;
+public const ADAPTER_SYSTEM_TOPOLOGY: u8 = 4u8;
+public const ADAPTER_LINUX_FILESYSTEM: u8 = 5u8;
+public const ADAPTER_PRIVATE_POSIX_LIBC: u8 = 6u8;
+public const ADAPTER_WINDOWS_STDIO_PRIMARY: u8 = 7u8;
+public const ADAPTER_WINDOWS_FILESYSTEM_MAPPED: u8 = 8u8;
+public const ADAPTER_WINDOWS_STDIO_FALLBACK: u8 = 9u8;
+public const ADAPTER_DARWIN_FILESYSTEM_MAPPED: u8 = 10u8;
+public const ADAPTER_NATIVE_PROVIDER_DESCRIPTOR_IO: u8 = 11u8;
+public const ADAPTER_C_INTEGER_WORD: u8 = 12u8;
+public const ADAPTER_ALLOCATION: u8 = 13u8;
+public const ADAPTER_VIRTUAL_MEMORY: u8 = 14u8;
+public const ADAPTER_CLOCK: u8 = 15u8;
+public const ADAPTER_DESCRIPTOR_IO: u8 = 16u8;
+public const ADAPTER_AFFINE_TRANSFORM: u8 = 17u8;
+public const ADAPTER_INTEGER_DIVISION: u8 = 18u8;
+public const ADAPTER_INTEGER_PARSING: u8 = 19u8;
+public const ADAPTER_C_STRING_LENGTH: u8 = 20u8;
+public const ADAPTER_NETWORK_ADDRESS: u8 = 21u8;
+public const ADAPTER_DESCRIPTOR_MODE: u8 = 22u8;
+public const ADAPTER_LINUX_PROCESS_IDENTITY: u8 = 23u8;
+public const ADAPTER_WINDOWS_GUI: u8 = 24u8;
+public const ADAPTER_WINDOWS_NETWORK: u8 = 25u8;
+public const ADAPTER_WINDOWS_COMMAND_LINE: u8 = 26u8;
+public const ADAPTER_WASM_IMPORT: u8 = 27u8;
+public const ADAPTER_NATIVE_PROVIDER_FALLBACK: u8 = 28u8;
+
+public const DISPATCH_STATUS_ADMITTED: u8 = 0u8;
+public const DISPATCH_STATUS_ERR_NO_PROVISION: u8 = 1u8;
+public const DISPATCH_STATUS_ERR_NO_DEMANDED_IMPORT: u8 = 2u8;
+public const DISPATCH_STATUS_ERR_REQUIREMENT_MISMATCH: u8 = 3u8;
+public const DISPATCH_STATUS_ERR_ADAPTER_FAILED: u8 = 4u8;
+public const DISPATCH_STATUS_ERR_DESCRIPTOR_IO_NEEDS_SPONSOR: u8 = 5u8;
+public const DISPATCH_STATUS_ERR_UNMATCHED: u8 = 6u8;
+public const DISPATCH_STATUS_ERR_UNMATCHED_MAPPED: u8 = 7u8;
+
+public const PROBE_TABLE_LENGTH: u64 = 27u64;
+public const NOT_FOUND_INDEX: u64 = 18446744073709551615u64;
+
+public data StructuralTypeLookupResult [copy] {
+    found: bool;
+    row_index: u64;
+    used_direct_slot: bool;
+}
+
+public data ExactForeignCallInput [copy] {
+    has_valid_entry_mechanism: bool;
+    callback_materialization_count: u64;
+    normal_qualification_count: u64;
+    content_guarantee_count: u64;
+    program_local_root_intro_count: u64;
+    crash_route_count: u64;
+    is_normal_return: bool;
+    boundary_entry_plan_valid: bool;
+}
+
+public data HostContextInitResult [copy] {
+    status: u8;
+    sets_sponsor_current_dir: bool;
+    has_host_directory: bool;
+    has_mapped_directories: bool;
+}
+
+public data BuiltinRoutingResult [copy] {
+    route: u8;
+    output_kind: u8;
+}
+
+public data ForeignDispatchOutcome [copy] {
+    status: u8;
+    selected_adapter: u8;
+    failed_adapter: u8;
+}
+
+machine bytes_equal(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool {
+    match left_bytes.length == right_bytes.length {
+        false -> false,
+        true -> compare_loop(left_bytes, right_bytes, 0u64)
+    }
+
+    machine compare_loop(
+        first_slice: @[u8],
+        second_slice: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires first_slice.length == second_slice.length && byte_index <= first_slice.length
+        terminates by first_slice.length - byte_index
+    {
+        transition byte_index < first_slice.length {
+            true ->
+                match first_slice[byte_index] == second_slice[byte_index] {
+                    true -> compare_loop(first_slice, second_slice, byte_index + 1u64),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+}
+
+machine bytes_equal_after_underscore(
+    prefixed_symbol: @[u8],
+    expected_unprefixed: @[u8]
+) -> bool {
+    match prefixed_symbol.length >= 1u64 && prefixed_symbol.length - 1u64 == expected_unprefixed.length {
+        false -> false,
+        true ->
+            match prefixed_symbol[0u64] == 95u8 {
+                false -> false,
+                true -> compare_tail_loop(prefixed_symbol, expected_unprefixed, 0u64)
+            }
+    }
+
+    machine compare_tail_loop(
+        full_symbol: @[u8],
+        expected_tail: @[u8],
+        tail_index: u64
+    ) -> bool
+        requires full_symbol.length >= 1u64 && full_symbol.length - 1u64 == expected_tail.length && tail_index <= expected_tail.length
+        terminates by expected_tail.length - tail_index
+    {
+        transition tail_index < expected_tail.length {
+            true ->
+                match full_symbol[tail_index + 1u64] == expected_tail[tail_index] {
+                    true -> compare_tail_loop(full_symbol, expected_tail, tail_index + 1u64),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+}
+
+// Mirrors `SortedStructuralTypes::unique` (O(1) boundary & direct-slot fast path,
+// O(log T) binary search on the interior slice `1..last_index`).
+public machine lookup_sorted_structural_type(
+    sorted_ids: @[u64],
+    target_id: u64
+) -> StructuralTypeLookupResult {
+    match sorted_ids.length == 0u64 {
+        true -> StructuralTypeLookupResult {
+                found: false,
+                row_index: NOT_FOUND_INDEX,
+                used_direct_slot: false
+            },
+        false -> {
+            let first_id: u64 = sorted_ids[0u64];
+            match target_id < first_id {
+                true -> StructuralTypeLookupResult {
+                        found: false,
+                        row_index: NOT_FOUND_INDEX,
+                        used_direct_slot: false
+                    },
+                false ->
+                    match target_id == first_id {
+                        true -> StructuralTypeLookupResult { found: true, row_index: 0u64, used_direct_slot: false },
+                        false -> {
+                            let last_index: u64 = sorted_ids.length - 1u64;
+                            match last_index == 0u64 {
+                                true -> StructuralTypeLookupResult {
+                                        found: false,
+                                        row_index: NOT_FOUND_INDEX,
+                                        used_direct_slot: false
+                                    },
+                                false -> {
+                                    let last_id: u64 = sorted_ids[last_index];
+                                    match target_id > last_id {
+                                        true -> StructuralTypeLookupResult {
+                                                found: false,
+                                                row_index: NOT_FOUND_INDEX,
+                                                used_direct_slot: false
+                                            },
+                                        false ->
+                                            match target_id == last_id {
+                                                true -> StructuralTypeLookupResult { found: true, row_index: last_index, used_direct_slot: false },
+                                                false ->
+                                                    match last_index <= 1u64 {
+                                                        true -> StructuralTypeLookupResult {
+                                                                found: false,
+                                                                row_index: NOT_FOUND_INDEX,
+                                                                used_direct_slot: false
+                                                            },
+                                                        false -> {
+                                                            let direct_hit: bool = target_id >= 1u64 && (target_id - 1u64) < sorted_ids.length
+                                                                && sorted_ids[target_id - 1u64] == target_id;
+                                                            match direct_hit {
+                                                                true ->
+                                                                    StructuralTypeLookupResult {
+                                                                        found: true,
+                                                                        row_index: target_id - 1u64,
+                                                                        used_direct_slot: true
+                                                                    },
+                                                                false -> binary_search_interior(sorted_ids, last_index, target_id, 1u64, last_index - 1u64)
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine binary_search_interior(
+        ids: @[u64],
+        limit_index: u64,
+        needle: u64,
+        low_index: u64,
+        span: u64
+    ) -> StructuralTypeLookupResult
+        requires limit_index <= ids.length
+        requires low_index <= limit_index
+        requires span <= limit_index - low_index
+        terminates by span
+    {
+        match span == 0u64 {
+            true -> StructuralTypeLookupResult {
+                    found: false,
+                    row_index: NOT_FOUND_INDEX,
+                    used_direct_slot: false
+                },
+            false -> {
+                let span_minus_one: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_minus_one && half < limit_index - low_index {
+                    false -> StructuralTypeLookupResult {
+                            found: false,
+                            row_index: NOT_FOUND_INDEX,
+                            used_direct_slot: false
+                        },
+                    true -> {
+                        let midpoint: u64 = low_index + half;
+                        let candidate_id: u64 = ids[midpoint];
+                        match candidate_id == needle {
+                            true -> StructuralTypeLookupResult { found: true, row_index: midpoint, used_direct_slot: false },
+                            false ->
+                                match candidate_id < needle {
+                                    true -> binary_search_interior(ids, limit_index, needle, midpoint + 1u64, span_minus_one - half),
+                                    false -> binary_search_interior(ids, limit_index, needle, low_index, half)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `HostBoundarySelections::from_provisions` and `executes_internally`.
+public machine classify_host_boundary_provision(
+    realization_kind: u8,
+    executes_boundary_internally: bool,
+    has_external_completion_requirement: bool
+) -> u8 {
+    let skipped: bool = realization_kind == REALIZATION_COMPONENT_FOREIGN || executes_boundary_internally || realization_kind == REALIZATION_ACCESSOR_SCALAR_ACCESS;
+    match skipped {
+        true -> SELECTION_SKIP,
+        false ->
+            match has_external_completion_requirement {
+                true -> SELECTION_EXTERNAL_COMPLETION,
+                false -> SELECTION_IMPORT
+            }
+    }
+}
+
+// Mirrors `admit_exact_foreign_call_with_crash_policy`.
+public machine admit_exact_foreign_call_with_crash_policy(
+    input: ExactForeignCallInput,
+    allow_crash_routes: bool
+) -> u8 {
+    match !input.has_valid_entry_mechanism {
+        true -> EXACT_CALL_ERR_INVALID_MECHANISM,
+        false ->
+            match input.callback_materialization_count != 0u64 {
+                true -> EXACT_CALL_ERR_CALLBACK_MATERIALIZATIONS,
+                false -> {
+                    let has_disallowed_residue: bool = input.normal_qualification_count != 0u64 || input.content_guarantee_count != 0u64 || input.program_local_root_intro_count != 0u64
+                        || (!allow_crash_routes && input.crash_route_count != 0u64);
+                    match has_disallowed_residue {
+                        true -> EXACT_CALL_ERR_RESIDUE_OBLIGATIONS,
+                        false ->
+                            match !input.is_normal_return {
+                                true -> EXACT_CALL_ERR_NON_NORMAL_COMPLETION,
+                                false ->
+                                    match !input.boundary_entry_plan_valid {
+                                        true -> EXACT_CALL_ERR_BOUNDARY_ENTRY_PLAN,
+                                        false -> EXACT_CALL_OK
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine admit_exact_foreign_call(
+    input: ExactForeignCallInput
+) -> u8 {
+    admit_exact_foreign_call_with_crash_policy(input, false)
+}
+
+public machine admit_exact_foreign_call_allowing_crash_routes(
+    input: ExactForeignCallInput
+) -> u8 {
+    admit_exact_foreign_call_with_crash_policy(input, true)
+}
+
+// Mirrors `host_supplies_target`.
+public machine host_supplies_target(
+    target_profile: u8,
+    host_profile: u8
+) -> bool {
+    let is_hosted_target: bool = target_profile == DISPATCH_TARGET_LINUX_X64 || target_profile == DISPATCH_TARGET_LINUX_ARM64 || target_profile == DISPATCH_TARGET_MACOS_ARM64
+        || target_profile == DISPATCH_TARGET_MACOS_X64 || target_profile == DISPATCH_TARGET_WINDOWS_X64 || target_profile == DISPATCH_TARGET_WINDOWS_ARM64;
+    is_hosted_target && target_profile == host_profile
+}
+
+// Mirrors `validate_hosted_c_coordinate`: non-empty and free of embedded NUL bytes.
+public machine validate_hosted_c_coordinate(
+    coordinate_bytes: @[u8]
+) -> bool {
+    match coordinate_bytes.length == 0u64 {
+        true -> false,
+        false -> scan_no_nul(coordinate_bytes, 0u64)
+    }
+
+    machine scan_no_nul(
+        bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index
+    {
+        transition byte_index < bytes.length {
+            false -> true,
+            true ->
+                match bytes[byte_index] == 0u8 {
+                    true -> false,
+                    false -> scan_no_nul(bytes, byte_index + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `matches_c_library_symbol`.
+public machine matches_c_library_symbol(
+    target_profile: u8,
+    locator_kind: u8,
+    locator_object_or_install: @[u8],
+    locator_symbol: @[u8],
+    locator_version: @[u8],
+    expected_symbol: @[u8],
+    expected_darwin_install_name: @[u8],
+    has_windows_library: bool,
+    expected_windows_library: @[u8]
+) -> u8 {
+    match locator_kind == LOCATOR_KIND_NONE {
+        true -> C_SYMBOL_NO_MATCH,
+        false ->
+            match target_profile == DISPATCH_TARGET_LINUX_X64 || target_profile == DISPATCH_TARGET_LINUX_ARM64 {
+                true ->
+                    match !validate_hosted_c_coordinate(expected_symbol) {
+                        true -> C_SYMBOL_ERR_INVALID_COORDINATE,
+                        false ->
+                            match locator_kind != LOCATOR_KIND_ELF_VERSIONED {
+                                true -> C_SYMBOL_NO_MATCH,
+                                false -> {
+                                    let libc_name: [u8; 9] = "libc.so.6";
+                                    let ver_x64: [u8; 11] = "GLIBC_2.2.5";
+                                    let ver_arm64: [u8; 10] = "GLIBC_2.17";
+                                    let version_ok: bool = match target_profile == DISPATCH_TARGET_LINUX_X64 {
+                                        true -> bytes_equal(locator_version, @ver_x64[..]),
+                                        false -> bytes_equal(locator_version, @ver_arm64[..])
+                                    };
+                                    match bytes_equal(locator_object_or_install, @libc_name[..]) && bytes_equal(locator_symbol, expected_symbol)
+                                            && version_ok {
+                                        true -> C_SYMBOL_MATCHED,
+                                        false -> C_SYMBOL_NO_MATCH
+                                    }
+                                }
+                            }
+                    },
+                false ->
+                    match target_profile == DISPATCH_TARGET_MACOS_ARM64 || target_profile == DISPATCH_TARGET_MACOS_X64 {
+                        true ->
+                            match !validate_hosted_c_coordinate(expected_symbol) || !validate_hosted_c_coordinate(expected_darwin_install_name) {
+                                true -> C_SYMBOL_ERR_INVALID_COORDINATE,
+                                false ->
+                                    match locator_kind == LOCATOR_KIND_MACHO_DYLIB && bytes_equal(locator_object_or_install, expected_darwin_install_name)
+                                            && bytes_equal_after_underscore(locator_symbol, expected_symbol) {
+                                        true -> C_SYMBOL_MATCHED,
+                                        false -> C_SYMBOL_NO_MATCH
+                                    }
+                            },
+                        false ->
+                            match target_profile == DISPATCH_TARGET_WINDOWS_X64 || target_profile == DISPATCH_TARGET_WINDOWS_ARM64 {
+                                true ->
+                                    match !has_windows_library {
+                                        true -> C_SYMBOL_NO_MATCH,
+                                        false ->
+                                            match !validate_hosted_c_coordinate(expected_windows_library) || !validate_hosted_c_coordinate(expected_symbol) {
+                                                true -> C_SYMBOL_ERR_INVALID_COORDINATE,
+                                                false ->
+                                                    match locator_kind == LOCATOR_KIND_PE_BY_NAME && bytes_equal(
+                                                            locator_object_or_install,
+                                                            expected_windows_library
+                                                        ) && bytes_equal(locator_symbol, expected_symbol) {
+                                                        true -> C_SYMBOL_MATCHED,
+                                                        false -> C_SYMBOL_NO_MATCH
+                                                    }
+                                            }
+                                    },
+                                false -> C_SYMBOL_NO_MATCH
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `matches_platform_c_symbol`.
+public machine matches_platform_c_symbol(
+    target_profile: u8,
+    host_profile: u8,
+    locator_kind: u8,
+    locator_object_or_install: @[u8],
+    locator_symbol: @[u8],
+    locator_version: @[u8],
+    expected_symbol: @[u8],
+    expected_darwin_install_name: @[u8],
+    has_windows_library: bool,
+    expected_windows_library: @[u8]
+) -> u8 {
+    match locator_kind == LOCATOR_KIND_NONE || !host_supplies_target(target_profile, host_profile) {
+        true -> C_SYMBOL_NO_MATCH,
+        false ->
+            matches_c_library_symbol(
+                target_profile,
+                locator_kind,
+                locator_object_or_install,
+                locator_symbol,
+                locator_version,
+                expected_symbol,
+                expected_darwin_install_name,
+                has_windows_library,
+                expected_windows_library
+            )
+    }
+}
+
+// Mirrors `HostContext::new` confinement and directory-rooting validation.
+public machine validate_host_context_init(
+    filesystem_kind: u8,
+    has_native_provider: bool,
+    has_native_services: bool
+) -> HostContextInitResult {
+    match filesystem_kind == CONTEXT_FS_MAPPED && (has_native_provider || has_native_services) {
+        true ->
+            HostContextInitResult {
+                status: HOST_CONTEXT_ERR_MAPPED_WITH_UNRESTRICTED_SPONSOR,
+                sets_sponsor_current_dir: false,
+                has_host_directory: false,
+                has_mapped_directories: false
+            },
+        false ->
+            HostContextInitResult {
+                status: HOST_CONTEXT_OK,
+                sets_sponsor_current_dir: has_native_provider && filesystem_kind == CONTEXT_FS_HOST_DIRECTORY,
+                has_host_directory: filesystem_kind == CONTEXT_FS_HOST_DIRECTORY,
+                has_mapped_directories: filesystem_kind == CONTEXT_FS_MAPPED
+            }
+    }
+}
+
+// Mirrors `wasm_is_32bit` detection in `host_imports.rs::bind`.
+public machine detect_wasm_is_32bit(
+    provision_targets: @[u8],
+    has_32bit_address_scalar_type: bool
+) -> bool {
+    match has_32bit_address_scalar_type {
+        true -> true,
+        false -> scan_targets(provision_targets, 0u64)
+    }
+
+    machine scan_targets(
+        targets: @[u8],
+        target_index: u64
+    ) -> bool
+        requires target_index <= targets.length
+        terminates by targets.length - target_index
+    {
+        transition target_index < targets.length {
+            false -> false,
+            true -> {
+                let target_value: u8 = targets[target_index];
+                match target_value == DISPATCH_TARGET_WASM32_WASI || target_value == DISPATCH_TARGET_WASM32_FREESTANDING {
+                    true -> true,
+                    false -> scan_targets(targets, target_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors builtin realization dispatch in `host_imports.rs::bind`.
+public machine route_builtin_realization(
+    realization_kind: u8,
+    has_demanded_import: bool
+) -> BuiltinRoutingResult {
+    match realization_kind {
+        2u8 -> BuiltinRoutingResult {
+                route: BUILTIN_ROUTE_ERR_RETIRED_READ_BYTE,
+                output_kind: OUTPUT_KIND_NONE
+            }, // REALIZATION_HOSTED_READ_BYTE
+        3u8 -> BuiltinRoutingResult {
+                route: BUILTIN_ROUTE_BUFFERED_OUTPUT,
+                output_kind: OUTPUT_KIND_LINE
+            }, // REALIZATION_LINUX_WRITE_LINE
+        4u8 -> BuiltinRoutingResult {
+                route: BUILTIN_ROUTE_BUFFERED_OUTPUT,
+                output_kind: OUTPUT_KIND_BYTE
+            }, // REALIZATION_HOSTED_WRITE_BYTE_I32
+        5u8 -> BuiltinRoutingResult {
+                route: BUILTIN_ROUTE_NUMERIC_IMPORT,
+                output_kind: OUTPUT_KIND_NONE
+            }, // REALIZATION_NEAREST_IEEE_FLOAT
+        6u8 -> // REALIZATION_WASM_INTRINSIC
+            match has_demanded_import {
+                true -> BuiltinRoutingResult {
+                        route: BUILTIN_ROUTE_WASM_INTRINSIC,
+                        output_kind: OUTPUT_KIND_NONE
+                    },
+                false -> BuiltinRoutingResult {
+                        route: BUILTIN_ROUTE_ERR_MISSING_DEMANDED_IMPORT,
+                        output_kind: OUTPUT_KIND_NONE
+                    }
+            },
+        7u8 -> // REALIZATION_NORMALIZED_FOREIGN_CALL
+            match has_demanded_import {
+                true -> BuiltinRoutingResult {
+                        route: BUILTIN_ROUTE_FOREIGN_DISPATCH,
+                        output_kind: OUTPUT_KIND_NONE
+                    },
+                false -> BuiltinRoutingResult {
+                        route: BUILTIN_ROUTE_ERR_MISSING_DEMANDED_IMPORT,
+                        output_kind: OUTPUT_KIND_NONE
+                    }
+            },
+        _ -> BuiltinRoutingResult {
+                route: BUILTIN_ROUTE_ERR_UNSUPPORTED_REALIZATION,
+                output_kind: OUTPUT_KIND_NONE
+            }
+    }
+}
+
+// Mirrors `BufferedOutput` signature validation at the end of `host_imports.rs::bind`.
+public machine validate_buffered_output_signature(
+    output_kind: u8,
+    is_normal_return: bool,
+    result_is_unit: bool,
+    scalar_parameter_count: u64,
+    structural_parameter_count: u64,
+    first_scalar_is_i32: bool
+) -> bool {
+    match !is_normal_return || !result_is_unit {
+        true -> false,
+        false ->
+            match output_kind == OUTPUT_KIND_LINE {
+                true -> scalar_parameter_count == 0u64 && structural_parameter_count == 1u64,
+                false ->
+                    match output_kind == OUTPUT_KIND_BYTE {
+                        true -> structural_parameter_count == 0u64 && scalar_parameter_count == 1u64 && first_scalar_is_i32,
+                        false -> false
+                    }
+            }
+    }
+}
+
+// Mirrors the exact priority-ordered adapter binding chain in `host_imports.rs::bind`
+// (lines 705-1017).
+//
+// `adapter_probes` has length `PROBE_TABLE_LENGTH` (27), indexed by `adapter_id - 2`:
+//   [0]  ADAPTER_LINUX_COMMAND_LINE
+//   [1]  ADAPTER_MACOS_COMMAND_LINE
+//   [2]  ADAPTER_SYSTEM_TOPOLOGY
+//   [3]  ADAPTER_LINUX_FILESYSTEM
+//   [4]  ADAPTER_PRIVATE_POSIX_LIBC
+//   [5]  ADAPTER_WINDOWS_STDIO_PRIMARY (fallback = false)
+//   [6]  ADAPTER_WINDOWS_FILESYSTEM_MAPPED
+//   [7]  ADAPTER_WINDOWS_STDIO_FALLBACK (fallback = true)
+//   [8]  ADAPTER_DARWIN_FILESYSTEM_MAPPED
+//   [9]  ADAPTER_NATIVE_PROVIDER_DESCRIPTOR_IO (when filesystem_admitted_descriptor_io is true)
+//   [10] ADAPTER_C_INTEGER_WORD
+//   [11] ADAPTER_ALLOCATION
+//   [12] ADAPTER_VIRTUAL_MEMORY
+//   [13] ADAPTER_CLOCK
+//   [14] ADAPTER_DESCRIPTOR_IO
+//   [15] ADAPTER_AFFINE_TRANSFORM
+//   [16] ADAPTER_INTEGER_DIVISION
+//   [17] ADAPTER_INTEGER_PARSING
+//   [18] ADAPTER_C_STRING_LENGTH
+//   [19] ADAPTER_NETWORK_ADDRESS
+//   [20] ADAPTER_DESCRIPTOR_MODE
+//   [21] ADAPTER_LINUX_PROCESS_IDENTITY
+//   [22] ADAPTER_WINDOWS_GUI
+//   [23] ADAPTER_WINDOWS_NETWORK
+//   [24] ADAPTER_WINDOWS_COMMAND_LINE
+//   [25] ADAPTER_WASM_IMPORT
+//   [26] ADAPTER_NATIVE_PROVIDER_FALLBACK
+public machine dispatch_foreign_host_import_slot(
+    has_demanded_import: bool,
+    program_launcher_probe: u8,
+    has_host_provision: bool,
+    matches_host_requirement: bool,
+    filesystem_admit_failed: bool,
+    filesystem_admitted_descriptor_io: bool,
+    is_mapped_filesystem: bool,
+    adapter_probes: @[u8]
+) -> ForeignDispatchOutcome
+    requires adapter_probes.length == PROBE_TABLE_LENGTH
+{
+    // Step 1: ProgramLauncher is checked BEFORE host provision lookup.
+    match has_demanded_import && program_launcher_probe == PROBE_ERROR {
+        true -> ForeignDispatchOutcome {
+                status: DISPATCH_STATUS_ERR_ADAPTER_FAILED,
+                selected_adapter: ADAPTER_NONE,
+                failed_adapter: ADAPTER_PROGRAM_LAUNCHER
+            },
+        false ->
+            match has_demanded_import && program_launcher_probe == PROBE_ADMITTED {
+                true -> ForeignDispatchOutcome {
+                        status: DISPATCH_STATUS_ADMITTED,
+                        selected_adapter: ADAPTER_PROGRAM_LAUNCHER,
+                        failed_adapter: ADAPTER_NONE
+                    },
+                false ->
+                    match !has_host_provision {
+                        true ->
+                            ForeignDispatchOutcome {
+                                status: DISPATCH_STATUS_ERR_NO_PROVISION,
+                                selected_adapter: ADAPTER_NONE,
+                                failed_adapter: ADAPTER_NONE
+                            },
+                        false ->
+                            match !has_demanded_import {
+                                true ->
+                                    ForeignDispatchOutcome {
+                                        status: DISPATCH_STATUS_ERR_NO_DEMANDED_IMPORT,
+                                        selected_adapter: ADAPTER_NONE,
+                                        failed_adapter: ADAPTER_NONE
+                                    },
+                                false ->
+                                    match !matches_host_requirement {
+                                        true ->
+                                            ForeignDispatchOutcome {
+                                                status: DISPATCH_STATUS_ERR_REQUIREMENT_MISMATCH,
+                                                selected_adapter: ADAPTER_NONE,
+                                                failed_adapter: ADAPTER_NONE
+                                            },
+                                        false ->
+                                            dispatch_priority_range(
+                                                adapter_probes,
+                                                0u64,
+                                                9u64,
+                                                filesystem_admit_failed,
+                                                filesystem_admitted_descriptor_io,
+                                                is_mapped_filesystem
+                                            )
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine dispatch_priority_range(
+        probes: @[u8],
+        probe_index: u64,
+        pre_fs_limit: u64,
+        fs_failed: bool,
+        fs_descriptor_io: bool,
+        mapped_fs: bool
+    ) -> ForeignDispatchOutcome
+        requires probes.length == PROBE_TABLE_LENGTH
+        requires pre_fs_limit == 9u64
+        requires probe_index <= pre_fs_limit
+        terminates by pre_fs_limit - probe_index
+    {
+        transition probe_index < pre_fs_limit {
+            true -> {
+                let probe_state: u8 = probes[probe_index];
+                let adapter_id: u8 = (probe_index + 2u64) as u8;
+                match probe_state == PROBE_ERROR {
+                    true -> ForeignDispatchOutcome {
+                            status: DISPATCH_STATUS_ERR_ADAPTER_FAILED,
+                            selected_adapter: ADAPTER_NONE,
+                            failed_adapter: adapter_id
+                        },
+                    false ->
+                        match probe_state == PROBE_ADMITTED {
+                            true -> ForeignDispatchOutcome {
+                                    status: DISPATCH_STATUS_ADMITTED,
+                                    selected_adapter: adapter_id,
+                                    failed_adapter: ADAPTER_NONE
+                                },
+                            false -> dispatch_priority_range(probes, probe_index + 1u64, pre_fs_limit, fs_failed, fs_descriptor_io, mapped_fs)
+                        }
+                }
+            },
+            false ->
+                // Step 2: context.filesystem.admit(...) & descriptor_io sponsor gate.
+                match fs_failed {
+                    true ->
+                        ForeignDispatchOutcome {
+                            status: DISPATCH_STATUS_ERR_ADAPTER_FAILED,
+                            selected_adapter: ADAPTER_NONE,
+                            failed_adapter: ADAPTER_NATIVE_PROVIDER_DESCRIPTOR_IO
+                        },
+                    false ->
+                        match fs_descriptor_io {
+                            true -> {
+                                let sponsor_probe: u8 = probes[9u64];
+                                match sponsor_probe == PROBE_ERROR {
+                                    true ->
+                                        ForeignDispatchOutcome {
+                                            status: DISPATCH_STATUS_ERR_ADAPTER_FAILED,
+                                            selected_adapter: ADAPTER_NONE,
+                                            failed_adapter: ADAPTER_NATIVE_PROVIDER_DESCRIPTOR_IO
+                                        },
+                                    false ->
+                                        match sponsor_probe == PROBE_ADMITTED {
+                                            true ->
+                                                ForeignDispatchOutcome {
+                                                    status: DISPATCH_STATUS_ADMITTED,
+                                                    selected_adapter: ADAPTER_NATIVE_PROVIDER_DESCRIPTOR_IO,
+                                                    failed_adapter: ADAPTER_NONE
+                                                },
+                                            false ->
+                                                ForeignDispatchOutcome {
+                                                    status: DISPATCH_STATUS_ERR_DESCRIPTOR_IO_NEEDS_SPONSOR,
+                                                    selected_adapter: ADAPTER_NONE,
+                                                    failed_adapter: ADAPTER_NATIVE_PROVIDER_DESCRIPTOR_IO
+                                                }
+                                        }
+                                }
+                            },
+                            false -> dispatch_post_filesystem(probes, 10u64, mapped_fs)
+                        }
+                }
+        }
+    }
+
+    machine dispatch_post_filesystem(
+        probes: @[u8],
+        probe_index: u64,
+        mapped_fs: bool
+    ) -> ForeignDispatchOutcome
+        requires probes.length == PROBE_TABLE_LENGTH
+        requires probe_index <= PROBE_TABLE_LENGTH
+        terminates by PROBE_TABLE_LENGTH - probe_index
+    {
+        transition probe_index < PROBE_TABLE_LENGTH {
+            true -> {
+                let probe_state: u8 = probes[probe_index];
+                let adapter_id: u8 = (probe_index + 2u64) as u8;
+                match probe_state == PROBE_ERROR {
+                    true -> ForeignDispatchOutcome {
+                            status: DISPATCH_STATUS_ERR_ADAPTER_FAILED,
+                            selected_adapter: ADAPTER_NONE,
+                            failed_adapter: adapter_id
+                        },
+                    false ->
+                        match probe_state == PROBE_ADMITTED {
+                            true -> ForeignDispatchOutcome {
+                                    status: DISPATCH_STATUS_ADMITTED,
+                                    selected_adapter: adapter_id,
+                                    failed_adapter: ADAPTER_NONE
+                                },
+                            false -> dispatch_post_filesystem(probes, probe_index + 1u64, mapped_fs)
+                        }
+                }
+            },
+            false ->
+                match mapped_fs {
+                    true ->
+                        ForeignDispatchOutcome {
+                            status: DISPATCH_STATUS_ERR_UNMATCHED_MAPPED,
+                            selected_adapter: ADAPTER_NONE,
+                            failed_adapter: ADAPTER_NONE
+                        },
+                    false -> ForeignDispatchOutcome {
+                            status: DISPATCH_STATUS_ERR_UNMATCHED,
+                            selected_adapter: ADAPTER_NONE,
+                            failed_adapter: ADAPTER_NONE
+                        }
+                }
+        }
+    }
+}

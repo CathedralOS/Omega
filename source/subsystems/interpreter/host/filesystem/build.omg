@@ -1,0 +1,8 @@
+use host_filesystem_test.omg as fs_test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_host_filesystem" };
+    _ = builder.tests.group::<|fs_test|::InterpreterHostFilesystemTests::run>();
+}

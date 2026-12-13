@@ -1,0 +1,984 @@
+// 1:1 Omega port of
+// `source-rust/subsystems/interpreter/host/src/execution/host_imports/filesystem/linux.rs`
+// (and `target/src/linux_filesystem.rs` syscall dispatch table).
+//
+// Resolves Linux x86-64 and arm64 filesystem system call numbers, describes
+// kernel call operand/result/effect contracts, validates LinuxFilesystemWrite
+// and LinuxFilesystemImport admission, checks operand staging invariants
+// (null path address for utimensat, i32 descriptor bounds, metadata extents),
+// and computes status/EBADF/Darwin-errno write/read dispatch results.
+
+use filesystem.omg as fs_core;
+
+// Linux filesystem kernel operations (`target::LinuxFilesystemOperation`).
+public const LINUX_FS_OP_NONE: u8 = 0u8;
+public const LINUX_FS_OP_OPENAT: u8 = 1u8;
+public const LINUX_FS_OP_CLOSE: u8 = 2u8;
+public const LINUX_FS_OP_DUP: u8 = 3u8;
+public const LINUX_FS_OP_LSEEK: u8 = 4u8;
+public const LINUX_FS_OP_MKDIRAT: u8 = 5u8;
+public const LINUX_FS_OP_UNLINKAT: u8 = 6u8;
+public const LINUX_FS_OP_NEWFSTATAT: u8 = 7u8;
+public const LINUX_FS_OP_FSTAT: u8 = 8u8;
+public const LINUX_FS_OP_GETDENTS64: u8 = 9u8;
+public const LINUX_FS_OP_PREAD64: u8 = 10u8;
+public const LINUX_FS_OP_PWRITE64: u8 = 11u8;
+public const LINUX_FS_OP_READLINKAT: u8 = 12u8;
+public const LINUX_FS_OP_FCHMODAT: u8 = 13u8;
+public const LINUX_FS_OP_FCHMOD: u8 = 14u8;
+public const LINUX_FS_OP_RENAMEAT: u8 = 15u8;
+public const LINUX_FS_OP_LINKAT: u8 = 16u8;
+public const LINUX_FS_OP_SYMLINKAT: u8 = 17u8;
+public const LINUX_FS_OP_FTRUNCATE: u8 = 18u8;
+public const LINUX_FS_OP_UTIMENSAT: u8 = 19u8;
+public const LINUX_FS_OP_FSYNC: u8 = 20u8;
+public const LINUX_FS_OP_FDATASYNC: u8 = 21u8;
+public const LINUX_FS_OP_FLOCK: u8 = 22u8;
+public const LINUX_FS_OP_FCHOWNAT: u8 = 23u8;
+public const LINUX_FS_OP_FCHOWN: u8 = 24u8;
+
+// Linux kernel operand categories (`linux.rs::Operand`).
+public const LINUX_OPERAND_NONE: u8 = 0u8;
+public const LINUX_OPERAND_DIRECTORY: u8 = 1u8;
+public const LINUX_OPERAND_DESCRIPTOR: u8 = 2u8;
+public const LINUX_OPERAND_VALUE_I32: u8 = 3u8;
+public const LINUX_OPERAND_VALUE_U32: u8 = 4u8;
+public const LINUX_OPERAND_VALUE_I64: u8 = 5u8;
+public const LINUX_OPERAND_NULL_ADDRESS: u8 = 6u8;
+public const LINUX_OPERAND_PATH: u8 = 7u8;
+public const LINUX_OPERAND_INPUT_32: u8 = 8u8;
+public const LINUX_OPERAND_METADATA: u8 = 9u8;
+public const LINUX_OPERAND_INPUT_VIEW: u8 = 10u8;
+public const LINUX_OPERAND_OUTPUT_VIEW: u8 = 11u8;
+
+// Linux kernel call effects (`linux.rs::Effect`).
+public const LINUX_EFFECT_STATUS: u8 = 0u8;
+public const LINUX_EFFECT_ACQUIRE: u8 = 1u8;
+public const LINUX_EFFECT_CLOSE: u8 = 2u8;
+
+// Linux write/read adapter routing targets.
+public const LINUX_IO_ROUTE_NONE: u8 = 0u8;
+public const LINUX_IO_ROUTE_EBADF_STANDARD_ONLY: u8 = 1u8;
+public const LINUX_IO_ROUTE_ERR_AUTHORITY: u8 = 2u8;
+public const LINUX_IO_ROUTE_PRIVATE_LINUX: u8 = 3u8;
+public const LINUX_IO_ROUTE_PRIVATE_DARWIN: u8 = 4u8;
+public const LINUX_IO_ROUTE_DARWIN_MAPPED: u8 = 5u8;
+public const LINUX_IO_ROUTE_HOST_LINUX: u8 = 6u8;
+
+// LinuxFilesystemImport admission outcomes.
+public const LINUX_ADMIT_NONE: u8 = 0u8;
+public const LINUX_ADMIT_OK: u8 = 1u8;
+public const LINUX_ADMIT_ERR_SHAPE: u8 = 2u8;
+public const LINUX_ADMIT_ERR_EXACT_CALL: u8 = 3u8;
+public const LINUX_ADMIT_ERR_MISSING_LAYOUT: u8 = 4u8;
+
+// Linux invocation validation statuses.
+public const LINUX_INVOKE_OK: u8 = 0u8;
+public const LINUX_INVOKE_ERR_AUTHORITY: u8 = 1u8;
+public const LINUX_INVOKE_ERR_SIGNATURE: u8 = 2u8;
+public const LINUX_INVOKE_ERR_DESCRIPTOR_RANGE: u8 = 3u8;
+public const LINUX_INVOKE_ERR_NONZERO_NULL_ADDRESS: u8 = 4u8;
+public const LINUX_INVOKE_ERR_RESULT_CARRIER: u8 = 5u8;
+
+public const LINUX_EBADF_STATUS: i64 = -9i64;
+public const LINUX_STAT_BYTES_X64: u64 = 144u64;
+public const LINUX_STAT_BYTES_ARM64: u64 = 128u64;
+
+public data LinuxKernelCallSpec [copy] {
+    operation: u8;
+    operand_count: u64;
+    operand_0: u8;
+    operand_1: u8;
+    operand_2: u8;
+    operand_3: u8;
+    operand_4: u8;
+    result_bits: u16;
+    effect: u8;
+}
+
+public data LinuxFilesystemWriteConfig [copy] {
+    admitted: bool;
+    is_darwin: bool;
+    confined: bool;
+    authority_status: u8;
+    standard_streams_only: bool;
+    is_private: bool;
+    has_darwin_mapped: bool;
+}
+
+public data LinuxIoDispatchDecision [copy] {
+    route: u8;
+    immediate_status: i64;
+    sets_darwin_errno: bool;
+}
+
+public data LinuxImportAdmissionResult [copy] {
+    status: u8;
+    operation: u8;
+    is_arm64: bool;
+    effect: u8;
+    captured_count: u64;
+    metadata_extent: u64;
+    authority_status: u8;
+    confined: bool;
+}
+
+// Mirrors `target::LinuxFilesystemOperation::from_syscall`.
+public machine resolve_linux_filesystem_syscall(
+    target_profile: u8,
+    syscall_number: i64
+) -> u8 {
+    match target_profile == |fs_core|::TARGET_LINUX_X64 {
+        true -> resolve_x64_syscall(syscall_number),
+        false ->
+            match target_profile == |fs_core|::TARGET_LINUX_ARM64 {
+                true -> resolve_arm64_syscall(syscall_number),
+                false -> LINUX_FS_OP_NONE
+            }
+    }
+
+    machine resolve_x64_syscall(
+        number: i64
+    ) -> u8 {
+        match number {
+            257i64 -> LINUX_FS_OP_OPENAT,
+            3i64 -> LINUX_FS_OP_CLOSE,
+            32i64 -> LINUX_FS_OP_DUP,
+            8i64 -> LINUX_FS_OP_LSEEK,
+            258i64 -> LINUX_FS_OP_MKDIRAT,
+            263i64 -> LINUX_FS_OP_UNLINKAT,
+            262i64 -> LINUX_FS_OP_NEWFSTATAT,
+            5i64 -> LINUX_FS_OP_FSTAT,
+            217i64 -> LINUX_FS_OP_GETDENTS64,
+            17i64 -> LINUX_FS_OP_PREAD64,
+            18i64 -> LINUX_FS_OP_PWRITE64,
+            267i64 -> LINUX_FS_OP_READLINKAT,
+            268i64 -> LINUX_FS_OP_FCHMODAT,
+            91i64 -> LINUX_FS_OP_FCHMOD,
+            264i64 -> LINUX_FS_OP_RENAMEAT,
+            265i64 -> LINUX_FS_OP_LINKAT,
+            266i64 -> LINUX_FS_OP_SYMLINKAT,
+            77i64 -> LINUX_FS_OP_FTRUNCATE,
+            280i64 -> LINUX_FS_OP_UTIMENSAT,
+            74i64 -> LINUX_FS_OP_FSYNC,
+            75i64 -> LINUX_FS_OP_FDATASYNC,
+            73i64 -> LINUX_FS_OP_FLOCK,
+            260i64 -> LINUX_FS_OP_FCHOWNAT,
+            93i64 -> LINUX_FS_OP_FCHOWN,
+            _ -> LINUX_FS_OP_NONE
+        }
+    }
+
+    machine resolve_arm64_syscall(
+        number: i64
+    ) -> u8 {
+        match number {
+            56i64 -> LINUX_FS_OP_OPENAT,
+            57i64 -> LINUX_FS_OP_CLOSE,
+            23i64 -> LINUX_FS_OP_DUP,
+            62i64 -> LINUX_FS_OP_LSEEK,
+            34i64 -> LINUX_FS_OP_MKDIRAT,
+            35i64 -> LINUX_FS_OP_UNLINKAT,
+            79i64 -> LINUX_FS_OP_NEWFSTATAT,
+            80i64 -> LINUX_FS_OP_FSTAT,
+            61i64 -> LINUX_FS_OP_GETDENTS64,
+            67i64 -> LINUX_FS_OP_PREAD64,
+            68i64 -> LINUX_FS_OP_PWRITE64,
+            78i64 -> LINUX_FS_OP_READLINKAT,
+            53i64 -> LINUX_FS_OP_FCHMODAT,
+            52i64 -> LINUX_FS_OP_FCHMOD,
+            38i64 -> LINUX_FS_OP_RENAMEAT,
+            37i64 -> LINUX_FS_OP_LINKAT,
+            36i64 -> LINUX_FS_OP_SYMLINKAT,
+            46i64 -> LINUX_FS_OP_FTRUNCATE,
+            88i64 -> LINUX_FS_OP_UTIMENSAT,
+            82i64 -> LINUX_FS_OP_FSYNC,
+            83i64 -> LINUX_FS_OP_FDATASYNC,
+            32i64 -> LINUX_FS_OP_FLOCK,
+            54i64 -> LINUX_FS_OP_FCHOWNAT,
+            55i64 -> LINUX_FS_OP_FCHOWN,
+            _ -> LINUX_FS_OP_NONE
+        }
+    }
+}
+
+// Mirrors `linux.rs::metadata_extent`.
+public machine linux_metadata_extent(
+    is_arm64: bool
+) -> u64 {
+    match is_arm64 {
+        true -> LINUX_STAT_BYTES_ARM64,
+        false -> LINUX_STAT_BYTES_X64
+    }
+}
+
+// Mirrors `linux.rs::Operand::structural`.
+public machine linux_operand_is_structural(
+    operand_kind: u8
+) -> bool {
+    operand_kind == LINUX_OPERAND_PATH || operand_kind == LINUX_OPERAND_INPUT_32 || operand_kind == LINUX_OPERAND_METADATA || operand_kind == LINUX_OPERAND_INPUT_VIEW
+        || operand_kind == LINUX_OPERAND_OUTPUT_VIEW
+}
+
+// Mirrors `linux.rs::Operand::captured`.
+public machine linux_operand_is_captured(
+    operand_kind: u8
+) -> bool {
+    operand_kind == LINUX_OPERAND_PATH || operand_kind == LINUX_OPERAND_INPUT_32 || operand_kind == LINUX_OPERAND_METADATA
+}
+
+// Mirrors `linux.rs::Operand::native` byte size.
+public machine linux_operand_native_bytes(
+    operand_kind: u8
+) -> u64 {
+    match operand_kind == LINUX_OPERAND_DIRECTORY || operand_kind == LINUX_OPERAND_DESCRIPTOR || operand_kind == LINUX_OPERAND_VALUE_I32 || operand_kind == LINUX_OPERAND_VALUE_U32 {
+        true -> 4u64,
+        false ->
+            match operand_kind == LINUX_OPERAND_INPUT_VIEW || operand_kind == LINUX_OPERAND_OUTPUT_VIEW {
+                true -> 16u64,
+                false -> 8u64
+            }
+    }
+}
+
+// Mirrors `linux.rs::Operand::formal`.
+public machine linux_operand_formal(
+    operand_kind: u8,
+    is_arm64: bool
+) -> |fs_core|::FormalParameter {
+    match operand_kind == LINUX_OPERAND_DIRECTORY || operand_kind == LINUX_OPERAND_DESCRIPTOR || operand_kind == LINUX_OPERAND_VALUE_I32 {
+        true ->
+            |fs_core|::FormalParameter {
+                kind: |fs_core|::FORMAL_KIND_SIGNED,
+                sign: |fs_core|::SIGN_SIGNED,
+                bits: 32u16,
+                count_or_minimum: 0u64,
+                access: |fs_core|::ACCESS_OWNED,
+                words: 0u64,
+                alignment: 4u16
+            },
+        false ->
+            match operand_kind == LINUX_OPERAND_VALUE_U32 {
+                true ->
+                    |fs_core|::FormalParameter {
+                        kind: |fs_core|::FORMAL_KIND_UNSIGNED,
+                        sign: |fs_core|::SIGN_UNSIGNED,
+                        bits: 32u16,
+                        count_or_minimum: 0u64,
+                        access: |fs_core|::ACCESS_OWNED,
+                        words: 0u64,
+                        alignment: 4u16
+                    },
+                false ->
+                    match operand_kind == LINUX_OPERAND_VALUE_I64 {
+                        true ->
+                            |fs_core|::FormalParameter {
+                                kind: |fs_core|::FORMAL_KIND_SIGNED,
+                                sign: |fs_core|::SIGN_SIGNED,
+                                bits: 64u16,
+                                count_or_minimum: 0u64,
+                                access: |fs_core|::ACCESS_OWNED,
+                                words: 0u64,
+                                alignment: 8u16
+                            },
+                        false ->
+                            match operand_kind == LINUX_OPERAND_NULL_ADDRESS {
+                                true ->
+                                    |fs_core|::FormalParameter {
+                                        kind: |fs_core|::FORMAL_KIND_UNSIGNED,
+                                        sign: |fs_core|::SIGN_UNSIGNED,
+                                        bits: 64u16,
+                                        count_or_minimum: 0u64,
+                                        access: |fs_core|::ACCESS_OWNED,
+                                        words: 0u64,
+                                        alignment: 8u16
+                                    },
+                                false ->
+                                    match operand_kind == LINUX_OPERAND_PATH {
+                                        true ->
+                                            |fs_core|::FormalParameter {
+                                                kind: |fs_core|::FORMAL_KIND_UNSIGNED_WINDOW,
+                                                sign: |fs_core|::SIGN_UNSIGNED,
+                                                bits: 8u16,
+                                                count_or_minimum: 1u64,
+                                                access: |fs_core|::ACCESS_SHARED_BORROW,
+                                                words: 0u64,
+                                                alignment: 1u16
+                                            },
+                                        false ->
+                                            match operand_kind == LINUX_OPERAND_INPUT_32 {
+                                                true ->
+                                                    |fs_core|::FormalParameter {
+                                                        kind: |fs_core|::FORMAL_KIND_UNSIGNED_WINDOW,
+                                                        sign: |fs_core|::SIGN_UNSIGNED,
+                                                        bits: 8u16,
+                                                        count_or_minimum: 32u64,
+                                                        access: |fs_core|::ACCESS_SHARED_BORROW,
+                                                        words: 0u64,
+                                                        alignment: 1u16
+                                                    },
+                                                false ->
+                                                    match operand_kind == LINUX_OPERAND_METADATA {
+                                                        true ->
+                                                            |fs_core|::FormalParameter {
+                                                                kind: |fs_core|::FORMAL_KIND_UNSIGNED_WINDOW,
+                                                                sign: |fs_core|::SIGN_UNSIGNED,
+                                                                bits: 8u16,
+                                                                count_or_minimum: linux_metadata_extent(is_arm64),
+                                                                access: |fs_core|::ACCESS_MUTABLE_BORROW,
+                                                                words: 0u64,
+                                                                alignment: 1u16
+                                                            },
+                                                        false ->
+                                                            match operand_kind == LINUX_OPERAND_INPUT_VIEW {
+                                                                true ->
+                                                                    |fs_core|::FormalParameter {
+                                                                        kind: |fs_core|::FORMAL_KIND_BYTE_VIEW,
+                                                                        sign: |fs_core|::SIGN_UNSIGNED,
+                                                                        bits: 8u16,
+                                                                        count_or_minimum: 0u64,
+                                                                        access: |fs_core|::ACCESS_SHARED_BORROW,
+                                                                        words: 0u64,
+                                                                        alignment: 8u16
+                                                                    },
+                                                                false ->
+                                                                    |fs_core|::FormalParameter {
+                                                                        kind: |fs_core|::FORMAL_KIND_BYTE_VIEW,
+                                                                        sign: |fs_core|::SIGN_UNSIGNED,
+                                                                        bits: 8u16,
+                                                                        count_or_minimum: 0u64,
+                                                                        access: |fs_core|::ACCESS_MUTABLE_BORROW,
+                                                                        words: 0u64,
+                                                                        alignment: 8u16
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `linux.rs::kernel_call`.
+public machine describe_linux_kernel_call(
+    operation: u8
+) -> LinuxKernelCallSpec {
+    match operation {
+        1u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_OPENAT
+                operation: operation,
+                operand_count: 4u64,
+                operand_0: LINUX_OPERAND_DIRECTORY,
+                operand_1: LINUX_OPERAND_PATH,
+                operand_2: LINUX_OPERAND_VALUE_I32,
+                operand_3: LINUX_OPERAND_VALUE_I32,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_ACQUIRE
+            },
+        2u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_CLOSE
+                operation: operation,
+                operand_count: 1u64,
+                operand_0: LINUX_OPERAND_DESCRIPTOR,
+                operand_1: LINUX_OPERAND_NONE,
+                operand_2: LINUX_OPERAND_NONE,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_CLOSE
+            },
+        3u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_DUP
+                operation: operation,
+                operand_count: 1u64,
+                operand_0: LINUX_OPERAND_DESCRIPTOR,
+                operand_1: LINUX_OPERAND_NONE,
+                operand_2: LINUX_OPERAND_NONE,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_ACQUIRE
+            },
+        4u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_LSEEK
+                operation: operation,
+                operand_count: 3u64,
+                operand_0: LINUX_OPERAND_DESCRIPTOR,
+                operand_1: LINUX_OPERAND_VALUE_I64,
+                operand_2: LINUX_OPERAND_VALUE_I32,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 64u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        5u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_MKDIRAT
+                operation: operation,
+                operand_count: 3u64,
+                operand_0: LINUX_OPERAND_DIRECTORY,
+                operand_1: LINUX_OPERAND_PATH,
+                operand_2: LINUX_OPERAND_VALUE_I32,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        6u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_UNLINKAT
+                operation: operation,
+                operand_count: 3u64,
+                operand_0: LINUX_OPERAND_DIRECTORY,
+                operand_1: LINUX_OPERAND_PATH,
+                operand_2: LINUX_OPERAND_VALUE_I32,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        7u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_NEWFSTATAT
+                operation: operation,
+                operand_count: 4u64,
+                operand_0: LINUX_OPERAND_DIRECTORY,
+                operand_1: LINUX_OPERAND_PATH,
+                operand_2: LINUX_OPERAND_METADATA,
+                operand_3: LINUX_OPERAND_VALUE_I32,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        8u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_FSTAT
+                operation: operation,
+                operand_count: 2u64,
+                operand_0: LINUX_OPERAND_DESCRIPTOR,
+                operand_1: LINUX_OPERAND_METADATA,
+                operand_2: LINUX_OPERAND_NONE,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        9u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_GETDENTS64
+                operation: operation,
+                operand_count: 2u64,
+                operand_0: LINUX_OPERAND_DESCRIPTOR,
+                operand_1: LINUX_OPERAND_OUTPUT_VIEW,
+                operand_2: LINUX_OPERAND_NONE,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 64u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        10u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_PREAD64
+                operation: operation,
+                operand_count: 3u64,
+                operand_0: LINUX_OPERAND_DESCRIPTOR,
+                operand_1: LINUX_OPERAND_OUTPUT_VIEW,
+                operand_2: LINUX_OPERAND_VALUE_I64,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 64u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        11u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_PWRITE64
+                operation: operation,
+                operand_count: 3u64,
+                operand_0: LINUX_OPERAND_DESCRIPTOR,
+                operand_1: LINUX_OPERAND_INPUT_VIEW,
+                operand_2: LINUX_OPERAND_VALUE_I64,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 64u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        12u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_READLINKAT
+                operation: operation,
+                operand_count: 3u64,
+                operand_0: LINUX_OPERAND_DIRECTORY,
+                operand_1: LINUX_OPERAND_PATH,
+                operand_2: LINUX_OPERAND_OUTPUT_VIEW,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 64u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        13u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_FCHMODAT
+                operation: operation,
+                operand_count: 3u64,
+                operand_0: LINUX_OPERAND_DIRECTORY,
+                operand_1: LINUX_OPERAND_PATH,
+                operand_2: LINUX_OPERAND_VALUE_U32,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        14u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_FCHMOD
+                operation: operation,
+                operand_count: 2u64,
+                operand_0: LINUX_OPERAND_DESCRIPTOR,
+                operand_1: LINUX_OPERAND_VALUE_U32,
+                operand_2: LINUX_OPERAND_NONE,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        15u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_RENAMEAT
+                operation: operation,
+                operand_count: 4u64,
+                operand_0: LINUX_OPERAND_DIRECTORY,
+                operand_1: LINUX_OPERAND_PATH,
+                operand_2: LINUX_OPERAND_DIRECTORY,
+                operand_3: LINUX_OPERAND_PATH,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        16u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_LINKAT
+                operation: operation,
+                operand_count: 5u64,
+                operand_0: LINUX_OPERAND_DIRECTORY,
+                operand_1: LINUX_OPERAND_PATH,
+                operand_2: LINUX_OPERAND_DIRECTORY,
+                operand_3: LINUX_OPERAND_PATH,
+                operand_4: LINUX_OPERAND_VALUE_I32,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        17u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_SYMLINKAT
+                operation: operation,
+                operand_count: 3u64,
+                operand_0: LINUX_OPERAND_PATH,
+                operand_1: LINUX_OPERAND_DIRECTORY,
+                operand_2: LINUX_OPERAND_PATH,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        18u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_FTRUNCATE
+                operation: operation,
+                operand_count: 2u64,
+                operand_0: LINUX_OPERAND_DESCRIPTOR,
+                operand_1: LINUX_OPERAND_VALUE_I64,
+                operand_2: LINUX_OPERAND_NONE,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        19u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_UTIMENSAT
+                operation: operation,
+                operand_count: 4u64,
+                operand_0: LINUX_OPERAND_DESCRIPTOR,
+                operand_1: LINUX_OPERAND_NULL_ADDRESS,
+                operand_2: LINUX_OPERAND_INPUT_32,
+                operand_3: LINUX_OPERAND_VALUE_I32,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        20u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_FSYNC
+                operation: operation,
+                operand_count: 1u64,
+                operand_0: LINUX_OPERAND_DESCRIPTOR,
+                operand_1: LINUX_OPERAND_NONE,
+                operand_2: LINUX_OPERAND_NONE,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        21u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_FDATASYNC
+                operation: operation,
+                operand_count: 1u64,
+                operand_0: LINUX_OPERAND_DESCRIPTOR,
+                operand_1: LINUX_OPERAND_NONE,
+                operand_2: LINUX_OPERAND_NONE,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        22u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_FLOCK
+                operation: operation,
+                operand_count: 2u64,
+                operand_0: LINUX_OPERAND_DESCRIPTOR,
+                operand_1: LINUX_OPERAND_VALUE_I32,
+                operand_2: LINUX_OPERAND_NONE,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        23u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_FCHOWNAT
+                operation: operation,
+                operand_count: 5u64,
+                operand_0: LINUX_OPERAND_DIRECTORY,
+                operand_1: LINUX_OPERAND_PATH,
+                operand_2: LINUX_OPERAND_VALUE_I32,
+                operand_3: LINUX_OPERAND_VALUE_I32,
+                operand_4: LINUX_OPERAND_VALUE_I32,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        24u8 ->
+            LinuxKernelCallSpec { // LINUX_FS_OP_FCHOWN
+                operation: operation,
+                operand_count: 3u64,
+                operand_0: LINUX_OPERAND_DESCRIPTOR,
+                operand_1: LINUX_OPERAND_VALUE_I32,
+                operand_2: LINUX_OPERAND_VALUE_I32,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 32u16,
+                effect: LINUX_EFFECT_STATUS
+            },
+        _ ->
+            LinuxKernelCallSpec {
+                operation: LINUX_FS_OP_NONE,
+                operand_count: 0u64,
+                operand_0: LINUX_OPERAND_NONE,
+                operand_1: LINUX_OPERAND_NONE,
+                operand_2: LINUX_OPERAND_NONE,
+                operand_3: LINUX_OPERAND_NONE,
+                operand_4: LINUX_OPERAND_NONE,
+                result_bits: 0u16,
+                effect: LINUX_EFFECT_STATUS
+            }
+    }
+}
+
+public machine count_linux_captured_operands(
+    spec: LinuxKernelCallSpec
+) -> u64 {
+    let mut_0: u64 = match spec.operand_count > 0u64 && linux_operand_is_captured(spec.operand_0) {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let mut_1: u64 = match spec.operand_count > 1u64 && linux_operand_is_captured(spec.operand_1) {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let mut_2: u64 = match spec.operand_count > 2u64 && linux_operand_is_captured(spec.operand_2) {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let mut_3: u64 = match spec.operand_count > 3u64 && linux_operand_is_captured(spec.operand_3) {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let mut_4: u64 = match spec.operand_count > 4u64 && linux_operand_is_captured(spec.operand_4) {
+        true -> 1u64,
+        false -> 0u64
+    };
+    mut_0 + mut_1 + mut_2 + mut_3 + mut_4
+}
+
+// Mirrors `linux.rs::matching_host`.
+public machine matching_linux_kernel_host(
+    policy: |fs_core|::FilesystemContextPolicy,
+    is_system_call: bool,
+    target_profile: u8,
+    host_profile: u8
+) -> bool {
+    let is_linux_target: bool = target_profile == |fs_core|::TARGET_LINUX_X64 || target_profile == |fs_core|::TARGET_LINUX_ARM64;
+    is_system_call && is_linux_target && (policy.is_private || target_profile == host_profile)
+}
+
+// Mirrors `linux.rs::authority`.
+public machine check_linux_filesystem_authority(
+    policy: |fs_core|::FilesystemContextPolicy,
+    service_admission_status: u8
+) -> u8 {
+    let namespace_status: u8 = |fs_core|::check_process_namespace(policy);
+    match namespace_status != |fs_core|::NAMESPACE_STATUS_OK {
+        true -> namespace_status,
+        false -> service_admission_status
+    }
+}
+
+// Mirrors `LinuxFilesystemWrite::admit`.
+public machine admit_linux_filesystem_write(
+    policy: |fs_core|::FilesystemContextPolicy,
+    has_darwin_mapped: bool,
+    is_system_call: bool,
+    is_darwin_descriptor_import: bool,
+    target_profile: u8,
+    host_profile: u8,
+    service_admission_status: u8
+) -> LinuxFilesystemWriteConfig {
+    let auth_status: u8 = check_linux_filesystem_authority(policy, service_admission_status);
+    let confined: bool = |fs_core|::is_context_confined(policy);
+    let darwin_private: bool = policy.is_private && is_darwin_descriptor_import;
+    match darwin_private {
+        true ->
+            LinuxFilesystemWriteConfig {
+                admitted: true,
+                is_darwin: true,
+                confined: confined,
+                authority_status: auth_status,
+                standard_streams_only: policy.standard_streams_only,
+                is_private: policy.is_private,
+                has_darwin_mapped: has_darwin_mapped
+            },
+        false -> {
+            let darwin_mapped_match: bool = has_darwin_mapped && is_darwin_descriptor_import && target_profile == host_profile;
+            match darwin_mapped_match {
+                true ->
+                    LinuxFilesystemWriteConfig {
+                        admitted: true,
+                        is_darwin: true,
+                        confined: confined,
+                        authority_status: auth_status,
+                        standard_streams_only: policy.standard_streams_only,
+                        is_private: policy.is_private,
+                        has_darwin_mapped: has_darwin_mapped
+                    },
+                false -> {
+                    let is_linux_syscall: bool = is_system_call && (target_profile == |fs_core|::TARGET_LINUX_X64 || target_profile == |fs_core|::TARGET_LINUX_ARM64);
+                    let streams_match: bool = policy.standard_streams_only && is_linux_syscall;
+                    let host_match: bool = matching_linux_kernel_host(policy, is_system_call, target_profile, host_profile);
+                    LinuxFilesystemWriteConfig {
+                        admitted: streams_match || host_match,
+                        is_darwin: false,
+                        confined: confined,
+                        authority_status: auth_status,
+                        standard_streams_only: policy.standard_streams_only,
+                        is_private: policy.is_private,
+                        has_darwin_mapped: has_darwin_mapped
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `LinuxFilesystemWrite::{write, read}` route selection.
+public machine evaluate_linux_io_dispatch(
+    config: LinuxFilesystemWriteConfig
+) -> LinuxIoDispatchDecision {
+    match !config.admitted {
+        true -> LinuxIoDispatchDecision {
+                route: LINUX_IO_ROUTE_NONE,
+                immediate_status: 0i64,
+                sets_darwin_errno: false
+            },
+        false ->
+            match config.standard_streams_only {
+                true -> LinuxIoDispatchDecision {
+                        route: LINUX_IO_ROUTE_EBADF_STANDARD_ONLY,
+                        immediate_status: LINUX_EBADF_STATUS,
+                        sets_darwin_errno: false
+                    },
+                false ->
+                    match config.authority_status != |fs_core|::NAMESPACE_STATUS_OK {
+                        true -> LinuxIoDispatchDecision {
+                                route: LINUX_IO_ROUTE_ERR_AUTHORITY,
+                                immediate_status: 0i64,
+                                sets_darwin_errno: false
+                            },
+                        false ->
+                            match config.is_private {
+                                true ->
+                                    match config.is_darwin {
+                                        true ->
+                                            LinuxIoDispatchDecision {
+                                                route: LINUX_IO_ROUTE_PRIVATE_DARWIN,
+                                                immediate_status: 0i64,
+                                                sets_darwin_errno: true
+                                            },
+                                        false ->
+                                            LinuxIoDispatchDecision {
+                                                route: LINUX_IO_ROUTE_PRIVATE_LINUX,
+                                                immediate_status: 0i64,
+                                                sets_darwin_errno: false
+                                            }
+                                    },
+                                false ->
+                                    match config.is_darwin && config.has_darwin_mapped {
+                                        true -> LinuxIoDispatchDecision {
+                                                route: LINUX_IO_ROUTE_DARWIN_MAPPED,
+                                                immediate_status: 0i64,
+                                                sets_darwin_errno: true
+                                            },
+                                        false -> LinuxIoDispatchDecision {
+                                                route: LINUX_IO_ROUTE_HOST_LINUX,
+                                                immediate_status: 0i64,
+                                                sets_darwin_errno: false
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `LinuxFilesystemImport::admit`.
+// A status-only (`i32`) call may discard its result (`Unit`); a count or offset (`i64`) may not.
+public machine admit_linux_filesystem_import(
+    policy: |fs_core|::FilesystemContextPolicy,
+    is_system_call: bool,
+    target_profile: u8,
+    host_profile: u8,
+    syscall_number: i64,
+    parameters_match: bool,
+    result_is_unit: bool,
+    result_is_signed_scalar: bool,
+    result_scalar_bits: u16,
+    exact_foreign_call_admitted: bool,
+    captured_layouts_valid: bool,
+    service_admission_status: u8
+) -> LinuxImportAdmissionResult {
+    let empty_result: LinuxImportAdmissionResult = LinuxImportAdmissionResult {
+        status: LINUX_ADMIT_NONE,
+        operation: LINUX_FS_OP_NONE,
+        is_arm64: false,
+        effect: LINUX_EFFECT_STATUS,
+        captured_count: 0u64,
+        metadata_extent: 0u64,
+        authority_status: |fs_core|::NAMESPACE_STATUS_UNSUPPLIED,
+        confined: |fs_core|::is_context_confined(policy)
+    };
+    match !matching_linux_kernel_host(policy, is_system_call, target_profile, host_profile) {
+        true -> empty_result,
+        false -> {
+            let operation: u8 = resolve_linux_filesystem_syscall(target_profile, syscall_number);
+            match operation == LINUX_FS_OP_NONE {
+                true -> empty_result,
+                false -> {
+                    let is_arm64: bool = target_profile == |fs_core|::TARGET_LINUX_ARM64;
+                    let spec: LinuxKernelCallSpec = describe_linux_kernel_call(operation);
+                    let result_matches: bool = match result_is_signed_scalar {
+                        true -> result_scalar_bits == spec.result_bits,
+                        false -> result_is_unit && spec.result_bits == 32u16
+                    };
+                    let auth_status: u8 = check_linux_filesystem_authority(policy, service_admission_status);
+                    let captured_count: u64 = count_linux_captured_operands(spec);
+                    let stat_extent: u64 = linux_metadata_extent(is_arm64);
+                    match !parameters_match || !result_matches {
+                        true ->
+                            LinuxImportAdmissionResult {
+                                status: LINUX_ADMIT_ERR_SHAPE,
+                                operation: operation,
+                                is_arm64: is_arm64,
+                                effect: spec.effect,
+                                captured_count: captured_count,
+                                metadata_extent: stat_extent,
+                                authority_status: auth_status,
+                                confined: |fs_core|::is_context_confined(policy)
+                            },
+                        false ->
+                            match !exact_foreign_call_admitted {
+                                true ->
+                                    LinuxImportAdmissionResult {
+                                        status: LINUX_ADMIT_ERR_EXACT_CALL,
+                                        operation: operation,
+                                        is_arm64: is_arm64,
+                                        effect: spec.effect,
+                                        captured_count: captured_count,
+                                        metadata_extent: stat_extent,
+                                        authority_status: auth_status,
+                                        confined: |fs_core|::is_context_confined(policy)
+                                    },
+                                false ->
+                                    match !captured_layouts_valid {
+                                        true ->
+                                            LinuxImportAdmissionResult {
+                                                status: LINUX_ADMIT_ERR_MISSING_LAYOUT,
+                                                operation: operation,
+                                                is_arm64: is_arm64,
+                                                effect: spec.effect,
+                                                captured_count: captured_count,
+                                                metadata_extent: stat_extent,
+                                                authority_status: auth_status,
+                                                confined: |fs_core|::is_context_confined(policy)
+                                            },
+                                        false ->
+                                            LinuxImportAdmissionResult {
+                                                status: LINUX_ADMIT_OK,
+                                                operation: operation,
+                                                is_arm64: is_arm64,
+                                                effect: spec.effect,
+                                                captured_count: captured_count,
+                                                metadata_extent: stat_extent,
+                                                authority_status: auth_status,
+                                                confined: |fs_core|::is_context_confined(policy)
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `LinuxFilesystemImport::handle_effect_with_buffers` scalar operand
+// validation (i32 bounds on Directory/Descriptor, zero check on NullAddress)
+// and `LinuxFilesystemImport::result` carrier admission check.
+public machine validate_linux_scalar_operand(
+    operand_kind: u8,
+    scalar_value: i64
+) -> u8 {
+    match operand_kind == LINUX_OPERAND_DIRECTORY || operand_kind == LINUX_OPERAND_DESCRIPTOR {
+        true ->
+            match scalar_value < -2147483648i64 || scalar_value > 2147483647i64 {
+                true -> LINUX_INVOKE_ERR_DESCRIPTOR_RANGE,
+                false -> LINUX_INVOKE_OK
+            },
+        false ->
+            match operand_kind == LINUX_OPERAND_NULL_ADDRESS {
+                true ->
+                    match scalar_value != 0i64 {
+                        true -> LINUX_INVOKE_ERR_NONZERO_NULL_ADDRESS,
+                        false -> LINUX_INVOKE_OK
+                    },
+                false -> LINUX_INVOKE_OK
+            }
+    }
+}
+
+// Mirrors `LinuxFilesystemImport::result` signed carrier bounds check.
+public machine validate_linux_result_carrier(
+    result_is_unit: bool,
+    carrier_bits: u16,
+    kernel_status: i64
+) -> u8 {
+    match result_is_unit {
+        true -> LINUX_INVOKE_OK,
+        false ->
+            match carrier_bits == 32u16 {
+                true ->
+                    match kernel_status < -2147483648i64 || kernel_status > 2147483647i64 {
+                        true -> LINUX_INVOKE_ERR_RESULT_CARRIER,
+                        false -> LINUX_INVOKE_OK
+                    },
+                false ->
+                    match carrier_bits == 64u16 {
+                        true -> LINUX_INVOKE_OK,
+                        false -> LINUX_INVOKE_ERR_RESULT_CARRIER
+                    }
+            }
+    }
+}

@@ -1,0 +1,375 @@
+use host_imports_dispatch.omg as hid;
+
+public trait InterpreterHostImportsExtraTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_sorted_structural_types_lookup()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // Dense 1-based IDs hit the O(1) direct-slot fast path for interior elements.
+    let dense_ids: [u64; 6] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64];
+    let first_hit: |hid|::StructuralTypeLookupResult = |hid|::lookup_sorted_structural_type(@dense_ids[..], 1u64);
+    require_true(first_hit.found && first_hit.row_index == 0u64 && !first_hit.used_direct_slot);
+    let last_hit: |hid|::StructuralTypeLookupResult = |hid|::lookup_sorted_structural_type(@dense_ids[..], 6u64);
+    require_true(last_hit.found && last_hit.row_index == 5u64 && !last_hit.used_direct_slot);
+    let direct_hit: |hid|::StructuralTypeLookupResult = |hid|::lookup_sorted_structural_type(@dense_ids[..], 4u64);
+    require_true(direct_hit.found && direct_hit.row_index == 3u64 && direct_hit.used_direct_slot);
+    require_true(!|hid|::lookup_sorted_structural_type(@dense_ids[..], 0u64).found);
+    require_true(!|hid|::lookup_sorted_structural_type(@dense_ids[..], 7u64).found);
+
+    // Sparse sorted IDs fall back to O(log T) interior binary search.
+    let sparse_ids: [u64; 5] = [2u64, 10u64, 25u64, 40u64, 100u64];
+    let bsearch_hit: |hid|::StructuralTypeLookupResult = |hid|::lookup_sorted_structural_type(@sparse_ids[..], 25u64);
+    require_true(bsearch_hit.found && bsearch_hit.row_index == 2u64 && !bsearch_hit.used_direct_slot);
+    require_true(!|hid|::lookup_sorted_structural_type(@sparse_ids[..], 26u64).found);
+    let empty_ids: [u64; 0] = [];
+    require_true(!|hid|::lookup_sorted_structural_type(@empty_ids[..], 1u64).found);
+}
+
+public machine test_boundary_selections_and_exact_foreign_call_policy()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // Component foreign calls, internal boundaries, and AccessorScalarAccess are skipped.
+    require_true(|hid|::classify_host_boundary_provision(|hid|::REALIZATION_COMPONENT_FOREIGN, false, false) == |hid|::SELECTION_SKIP);
+    require_true(|hid|::classify_host_boundary_provision(|hid|::REALIZATION_NORMALIZED_FOREIGN_CALL, true, false) == |hid|::SELECTION_SKIP);
+    require_true(|hid|::classify_host_boundary_provision(|hid|::REALIZATION_ACCESSOR_SCALAR_ACCESS, false, true) == |hid|::SELECTION_SKIP);
+    // Remaining provisions split into external completions vs ordinary imports.
+    require_true(|hid|::classify_host_boundary_provision(|hid|::REALIZATION_NORMALIZED_FOREIGN_CALL, false, true) == |hid|::SELECTION_EXTERNAL_COMPLETION);
+    require_true(|hid|::classify_host_boundary_provision(|hid|::REALIZATION_NORMALIZED_FOREIGN_CALL, false, false) == |hid|::SELECTION_IMPORT);
+
+    // Exact foreign-call admission with and without crash routes.
+    let valid_call: |hid|::ExactForeignCallInput = |hid|::ExactForeignCallInput {
+        has_valid_entry_mechanism: true,
+        callback_materialization_count: 0u64,
+        normal_qualification_count: 0u64,
+        content_guarantee_count: 0u64,
+        program_local_root_intro_count: 0u64,
+        crash_route_count: 0u64,
+        is_normal_return: true,
+        boundary_entry_plan_valid: true
+    };
+    require_true(|hid|::admit_exact_foreign_call(valid_call) == |hid|::EXACT_CALL_OK);
+
+    let with_crash_routes: |hid|::ExactForeignCallInput = |hid|::ExactForeignCallInput {
+        has_valid_entry_mechanism: true,
+        callback_materialization_count: 0u64,
+        normal_qualification_count: 0u64,
+        content_guarantee_count: 0u64,
+        program_local_root_intro_count: 0u64,
+        crash_route_count: 1u64,
+        is_normal_return: true,
+        boundary_entry_plan_valid: true
+    };
+    require_true(|hid|::admit_exact_foreign_call(with_crash_routes) == |hid|::EXACT_CALL_ERR_RESIDUE_OBLIGATIONS);
+    require_true(|hid|::admit_exact_foreign_call_allowing_crash_routes(with_crash_routes) == |hid|::EXACT_CALL_OK);
+
+    let bad_mech: |hid|::ExactForeignCallInput = |hid|::ExactForeignCallInput {
+        has_valid_entry_mechanism: false,
+        callback_materialization_count: 0u64,
+        normal_qualification_count: 0u64,
+        content_guarantee_count: 0u64,
+        program_local_root_intro_count: 0u64,
+        crash_route_count: 0u64,
+        is_normal_return: true,
+        boundary_entry_plan_valid: true
+    };
+    require_true(|hid|::admit_exact_foreign_call(bad_mech) == |hid|::EXACT_CALL_ERR_INVALID_MECHANISM);
+
+    let has_callbacks: |hid|::ExactForeignCallInput = |hid|::ExactForeignCallInput {
+        has_valid_entry_mechanism: true,
+        callback_materialization_count: 1u64,
+        normal_qualification_count: 0u64,
+        content_guarantee_count: 0u64,
+        program_local_root_intro_count: 0u64,
+        crash_route_count: 0u64,
+        is_normal_return: true,
+        boundary_entry_plan_valid: true
+    };
+    require_true(|hid|::admit_exact_foreign_call(has_callbacks) == |hid|::EXACT_CALL_ERR_CALLBACK_MATERIALIZATIONS);
+
+    let non_normal: |hid|::ExactForeignCallInput = |hid|::ExactForeignCallInput {
+        has_valid_entry_mechanism: true,
+        callback_materialization_count: 0u64,
+        normal_qualification_count: 0u64,
+        content_guarantee_count: 0u64,
+        program_local_root_intro_count: 0u64,
+        crash_route_count: 0u64,
+        is_normal_return: false,
+        boundary_entry_plan_valid: true
+    };
+    require_true(|hid|::admit_exact_foreign_call(non_normal) == |hid|::EXACT_CALL_ERR_NON_NORMAL_COMPLETION);
+
+    let bad_plan: |hid|::ExactForeignCallInput = |hid|::ExactForeignCallInput {
+        has_valid_entry_mechanism: true,
+        callback_materialization_count: 0u64,
+        normal_qualification_count: 0u64,
+        content_guarantee_count: 0u64,
+        program_local_root_intro_count: 0u64,
+        crash_route_count: 0u64,
+        is_normal_return: true,
+        boundary_entry_plan_valid: false
+    };
+    require_true(|hid|::admit_exact_foreign_call(bad_plan) == |hid|::EXACT_CALL_ERR_BOUNDARY_ENTRY_PLAN);
+}
+
+public machine test_c_library_symbol_matching_and_host_context()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    require_true(|hid|::host_supplies_target(|hid|::DISPATCH_TARGET_LINUX_X64, |hid|::DISPATCH_TARGET_LINUX_X64));
+    require_true(!|hid|::host_supplies_target(|hid|::DISPATCH_TARGET_LINUX_X64, |hid|::DISPATCH_TARGET_LINUX_ARM64));
+    require_true(!|hid|::host_supplies_target(|hid|::DISPATCH_TARGET_WASM32_WASI, |hid|::DISPATCH_TARGET_WASM32_WASI));
+
+    let empty_bytes: [u8; 0] = [];
+    let nul_bytes: [u8; 3] = [97u8, 0u8, 98u8];
+    let libc: [u8; 9] = "libc.so.6";
+    let strlen_sym: [u8; 6] = "strlen";
+    let ver_225: [u8; 11] = "GLIBC_2.2.5";
+    let ver_217: [u8; 10] = "GLIBC_2.17";
+    let libsys: [u8; 26] = "/usr/lib/libSystem.B.dylib";
+    let darwin_strlen: [u8; 7] = "_strlen";
+    let ucrt: [u8; 12] = "ucrtbase.dll";
+
+    require_true(!|hid|::validate_hosted_c_coordinate(@empty_bytes[..]));
+    require_true(!|hid|::validate_hosted_c_coordinate(@nul_bytes[..]));
+    require_true(|hid|::validate_hosted_c_coordinate(@strlen_sym[..]));
+
+    // Linux glibc x64/arm64 versioned match + negative version twin.
+    require_true(|hid|::matches_c_library_symbol(
+        |hid|::DISPATCH_TARGET_LINUX_X64,
+        |hid|::LOCATOR_KIND_ELF_VERSIONED,
+        @libc[..],
+        @strlen_sym[..],
+        @ver_225[..],
+        @strlen_sym[..],
+        @libsys[..],
+        true,
+        @ucrt[..]
+    ) == |hid|::C_SYMBOL_MATCHED);
+    require_true(|hid|::matches_c_library_symbol(
+        |hid|::DISPATCH_TARGET_LINUX_ARM64,
+        |hid|::LOCATOR_KIND_ELF_VERSIONED,
+        @libc[..],
+        @strlen_sym[..],
+        @ver_217[..],
+        @strlen_sym[..],
+        @libsys[..],
+        true,
+        @ucrt[..]
+    ) == |hid|::C_SYMBOL_MATCHED);
+    require_true(|hid|::matches_c_library_symbol(
+        |hid|::DISPATCH_TARGET_LINUX_ARM64,
+        |hid|::LOCATOR_KIND_ELF_VERSIONED,
+        @libc[..],
+        @strlen_sym[..],
+        @ver_225[..],
+        @strlen_sym[..],
+        @libsys[..],
+        true,
+        @ucrt[..]
+    ) == |hid|::C_SYMBOL_NO_MATCH);
+    require_true(|hid|::matches_c_library_symbol(
+        |hid|::DISPATCH_TARGET_LINUX_X64,
+        |hid|::LOCATOR_KIND_ELF_VERSIONED,
+        @libc[..],
+        @strlen_sym[..],
+        @ver_225[..],
+        @nul_bytes[..],
+        @libsys[..],
+        true,
+        @ucrt[..]
+    ) == |hid|::C_SYMBOL_ERR_INVALID_COORDINATE);
+
+    // Darwin Mach-O `_`-prefixed symbol + platform host gate.
+    require_true(|hid|::matches_platform_c_symbol(
+        |hid|::DISPATCH_TARGET_MACOS_ARM64,
+        |hid|::DISPATCH_TARGET_MACOS_ARM64,
+        |hid|::LOCATOR_KIND_MACHO_DYLIB,
+        @libsys[..],
+        @darwin_strlen[..],
+        @empty_bytes[..],
+        @strlen_sym[..],
+        @libsys[..],
+        false,
+        @empty_bytes[..]
+    ) == |hid|::C_SYMBOL_MATCHED);
+    require_true(|hid|::matches_platform_c_symbol(
+        |hid|::DISPATCH_TARGET_MACOS_ARM64,
+        |hid|::DISPATCH_TARGET_LINUX_X64,
+        |hid|::LOCATOR_KIND_MACHO_DYLIB,
+        @libsys[..],
+        @darwin_strlen[..],
+        @empty_bytes[..],
+        @strlen_sym[..],
+        @libsys[..],
+        false,
+        @empty_bytes[..]
+    ) == |hid|::C_SYMBOL_NO_MATCH);
+
+    // Windows PE match + missing windows library negative twin.
+    require_true(|hid|::matches_c_library_symbol(
+        |hid|::DISPATCH_TARGET_WINDOWS_X64,
+        |hid|::LOCATOR_KIND_PE_BY_NAME,
+        @ucrt[..],
+        @strlen_sym[..],
+        @empty_bytes[..],
+        @strlen_sym[..],
+        @libsys[..],
+        true,
+        @ucrt[..]
+    ) == |hid|::C_SYMBOL_MATCHED);
+    require_true(|hid|::matches_c_library_symbol(
+        |hid|::DISPATCH_TARGET_WINDOWS_X64,
+        |hid|::LOCATOR_KIND_PE_BY_NAME,
+        @ucrt[..],
+        @strlen_sym[..],
+        @empty_bytes[..],
+        @strlen_sym[..],
+        @libsys[..],
+        false,
+        @empty_bytes[..]
+    ) == |hid|::C_SYMBOL_NO_MATCH);
+
+    // HostContext::new confinement gate: Mapped rejects native sponsor or native services.
+    let mapped_bad: |hid|::HostContextInitResult = |hid|::validate_host_context_init(|hid|::CONTEXT_FS_MAPPED, true, false);
+    require_true(mapped_bad.status == |hid|::HOST_CONTEXT_ERR_MAPPED_WITH_UNRESTRICTED_SPONSOR);
+    let mapped_bad_svc: |hid|::HostContextInitResult = |hid|::validate_host_context_init(|hid|::CONTEXT_FS_MAPPED, false, true);
+    require_true(mapped_bad_svc.status == |hid|::HOST_CONTEXT_ERR_MAPPED_WITH_UNRESTRICTED_SPONSOR);
+    let mapped_ok: |hid|::HostContextInitResult = |hid|::validate_host_context_init(|hid|::CONTEXT_FS_MAPPED, false, false);
+    require_true(mapped_ok.status == |hid|::HOST_CONTEXT_OK && mapped_ok.has_mapped_directories && !mapped_ok.sets_sponsor_current_dir);
+    let rooted_ok: |hid|::HostContextInitResult = |hid|::validate_host_context_init(|hid|::CONTEXT_FS_HOST_DIRECTORY, true, false);
+    require_true(rooted_ok.status == |hid|::HOST_CONTEXT_OK && rooted_ok.has_host_directory && rooted_ok.sets_sponsor_current_dir);
+
+    // Wasm32 detection.
+    let wasm64_targets: [u8; 2] = [
+        |hid|::DISPATCH_TARGET_WASM64_WASI,
+        |hid|::DISPATCH_TARGET_LINUX_X64
+    ];
+    let wasm32_targets: [u8; 2] = [
+        |hid|::DISPATCH_TARGET_LINUX_X64,
+        |hid|::DISPATCH_TARGET_WASM32_WASI
+    ];
+    require_true(!|hid|::detect_wasm_is_32bit(@wasm64_targets[..], false));
+    require_true(|hid|::detect_wasm_is_32bit(@wasm64_targets[..], true));
+    require_true(|hid|::detect_wasm_is_32bit(@wasm32_targets[..], false));
+}
+
+public machine test_builtin_routing_and_priority_dispatch_table()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // Builtin realization routing.
+    require_true(|hid|::route_builtin_realization(|hid|::REALIZATION_HOSTED_READ_BYTE, true).route == |hid|::BUILTIN_ROUTE_ERR_RETIRED_READ_BYTE);
+    let write_line: |hid|::BuiltinRoutingResult = |hid|::route_builtin_realization(|hid|::REALIZATION_LINUX_WRITE_LINE, true);
+    require_true(write_line.route == |hid|::BUILTIN_ROUTE_BUFFERED_OUTPUT && write_line.output_kind == |hid|::OUTPUT_KIND_LINE);
+    let write_byte: |hid|::BuiltinRoutingResult = |hid|::route_builtin_realization(|hid|::REALIZATION_HOSTED_WRITE_BYTE_I32, true);
+    require_true(write_byte.route == |hid|::BUILTIN_ROUTE_BUFFERED_OUTPUT && write_byte.output_kind == |hid|::OUTPUT_KIND_BYTE);
+    require_true(|hid|::route_builtin_realization(|hid|::REALIZATION_NEAREST_IEEE_FLOAT, true).route == |hid|::BUILTIN_ROUTE_NUMERIC_IMPORT);
+    require_true(|hid|::route_builtin_realization(|hid|::REALIZATION_WASM_INTRINSIC, false).route == |hid|::BUILTIN_ROUTE_ERR_MISSING_DEMANDED_IMPORT);
+    require_true(|hid|::route_builtin_realization(|hid|::REALIZATION_OTHER, true).route == |hid|::BUILTIN_ROUTE_ERR_UNSUPPORTED_REALIZATION);
+
+    // BufferedOutput signature validation.
+    require_true(|hid|::validate_buffered_output_signature(|hid|::OUTPUT_KIND_LINE, true, true, 0u64, 1u64, false));
+    require_true(!|hid|::validate_buffered_output_signature(|hid|::OUTPUT_KIND_LINE, true, true, 1u64, 1u64, true));
+    require_true(|hid|::validate_buffered_output_signature(|hid|::OUTPUT_KIND_BYTE, true, true, 1u64, 0u64, true));
+    require_true(!|hid|::validate_buffered_output_signature(|hid|::OUTPUT_KIND_BYTE, true, true, 1u64, 0u64, false));
+
+    // Priority dispatch table checks.
+    mutable probes: [u8; 27];
+
+    // 1. ProgramLauncher wins BEFORE provision lookup.
+    let launcher_win: |hid|::ForeignDispatchOutcome = |hid|::dispatch_foreign_host_import_slot(
+        true,
+        |hid|::PROBE_ADMITTED,
+        false,
+        false,
+        false,
+        false,
+        false,
+        @probes[..]
+    );
+    require_true(launcher_win.status == |hid|::DISPATCH_STATUS_ADMITTED && launcher_win.selected_adapter == |hid|::ADAPTER_PROGRAM_LAUNCHER);
+
+    // 2. Missing provision / requirement mismatch fail closed.
+    require_true(|hid|::dispatch_foreign_host_import_slot(true, |hid|::PROBE_NONE, false, true, false, false, false, @probes[..]).status == |hid|::DISPATCH_STATUS_ERR_NO_PROVISION);
+    require_true(|hid|::dispatch_foreign_host_import_slot(true, |hid|::PROBE_NONE, true, false, false, false, false, @probes[..]).status == |hid|::DISPATCH_STATUS_ERR_REQUIREMENT_MISMATCH);
+
+    // 3. Earlier adapter wins over later adapter; earlier error halts search.
+    probes[13u64] = |hid|::PROBE_ADMITTED; // Clock (adapter 15)
+    probes[26u64] = |hid|::PROBE_ADMITTED; // NativeProvider fallback (adapter 28)
+    let clock_wins: |hid|::ForeignDispatchOutcome = |hid|::dispatch_foreign_host_import_slot(
+        true,
+        |hid|::PROBE_NONE,
+        true,
+        true,
+        false,
+        false,
+        false,
+        @probes[..]
+    );
+    require_true(clock_wins.status == |hid|::DISPATCH_STATUS_ADMITTED && clock_wins.selected_adapter == |hid|::ADAPTER_CLOCK);
+
+    probes[4u64] = |hid|::PROBE_ERROR; // PrivatePosixLibc error halts before Clock!
+    let err_halts: |hid|::ForeignDispatchOutcome = |hid|::dispatch_foreign_host_import_slot(
+        true,
+        |hid|::PROBE_NONE,
+        true,
+        true,
+        false,
+        false,
+        false,
+        @probes[..]
+    );
+    require_true(err_halts.status == |hid|::DISPATCH_STATUS_ERR_ADAPTER_FAILED && err_halts.failed_adapter == |hid|::ADAPTER_PRIVATE_POSIX_LIBC);
+
+    // 4. Descriptor I/O filesystem requires matching-host native sponsor.
+    probes[4u64] = |hid|::PROBE_NONE;
+    let desc_io_missing: |hid|::ForeignDispatchOutcome = |hid|::dispatch_foreign_host_import_slot(
+        true,
+        |hid|::PROBE_NONE,
+        true,
+        true,
+        false,
+        true,
+        false,
+        @probes[..]
+    );
+    require_true(desc_io_missing.status == |hid|::DISPATCH_STATUS_ERR_DESCRIPTOR_IO_NEEDS_SPONSOR);
+    probes[9u64] = |hid|::PROBE_ADMITTED;
+    let desc_io_ok: |hid|::ForeignDispatchOutcome = |hid|::dispatch_foreign_host_import_slot(
+        true,
+        |hid|::PROBE_NONE,
+        true,
+        true,
+        false,
+        true,
+        false,
+        @probes[..]
+    );
+    require_true(desc_io_ok.status == |hid|::DISPATCH_STATUS_ADMITTED && desc_io_ok.selected_adapter == |hid|::ADAPTER_NATIVE_PROVIDER_DESCRIPTOR_IO);
+
+    // 5. Unmatched slot reports mapped qualification when filesystem is mapped.
+    probes[9u64] = |hid|::PROBE_NONE;
+    probes[13u64] = |hid|::PROBE_NONE;
+    probes[26u64] = |hid|::PROBE_NONE;
+    require_true(|hid|::dispatch_foreign_host_import_slot(true, |hid|::PROBE_NONE, true, true, false, false, false, @probes[..]).status == |hid|::DISPATCH_STATUS_ERR_UNMATCHED);
+    require_true(|hid|::dispatch_foreign_host_import_slot(true, |hid|::PROBE_NONE, true, true, false, false, true, @probes[..]).status == |hid|::DISPATCH_STATUS_ERR_UNMATCHED_MAPPED);
+}

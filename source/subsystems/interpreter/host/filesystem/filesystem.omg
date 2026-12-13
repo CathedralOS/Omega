@@ -1,0 +1,1738 @@
+// 1:1 Omega port of
+// `source-rust/subsystems/interpreter/host/src/execution/host_imports/filesystem/filesystem.rs`.
+//
+// Manages explicit matching-host filesystem delegation policy, confined
+// namespace classification, isolated guest descriptor tables with lowest-slot
+// reuse and uncertain-close tombstones, formal parameter/signature matching,
+// Linux glibc realpath and Darwin libSystem candidate selection, O_CREAT
+// without-mode validation, path-argument bitmask NUL checking, and
+// guest-to-native descriptor translation.
+
+public const TARGET_OTHER: u8 = 0u8;
+public const TARGET_LINUX_X64: u8 = 1u8;
+public const TARGET_LINUX_ARM64: u8 = 2u8;
+public const TARGET_MACOS_ARM64: u8 = 3u8;
+public const TARGET_MACOS_X64: u8 = 4u8;
+public const TARGET_WINDOWS_X64: u8 = 5u8;
+public const TARGET_WINDOWS_ARM64: u8 = 6u8;
+
+public const DELEGATION_UNPROVIDED: u8 = 0u8;
+public const DELEGATION_STANDARD_STREAMS_ONLY: u8 = 1u8;
+public const DELEGATION_MAPPED: u8 = 2u8;
+public const DELEGATION_HOST_NAMESPACE: u8 = 3u8;
+public const DELEGATION_HOST_DIRECTORY: u8 = 4u8;
+public const DELEGATION_PRIVATE: u8 = 5u8;
+
+public const NAMESPACE_STATUS_OK: u8 = 0u8;
+public const NAMESPACE_STATUS_ROOT_UNOPENABLE: u8 = 1u8;
+public const NAMESPACE_STATUS_UNSUPPLIED: u8 = 2u8;
+public const NAMESPACE_STATUS_UNPROVIDED_SERVICE: u8 = 3u8;
+
+public const DESCRIPTOR_SLOT_EMPTY: u8 = 0u8;
+public const DESCRIPTOR_SLOT_OPEN: u8 = 1u8;
+public const DESCRIPTOR_SLOT_UNCERTAIN: u8 = 2u8;
+
+public const FIRST_GUEST_DESCRIPTOR: i64 = 3i64;
+public const DARWIN_AT_FDCWD: i64 = -2i64;
+public const DARWIN_O_CREAT_FLAG: i64 = 512i64;
+public const MAX_GUEST_DESCRIPTOR_SLOT: u64 = 2147483644u64;
+
+public const DESCRIPTOR_EFFECT_NONE: u8 = 0u8;
+public const DESCRIPTOR_EFFECT_ACQUIRE: u8 = 1u8;
+public const DESCRIPTOR_EFFECT_USE: u8 = 2u8;
+public const DESCRIPTOR_EFFECT_CLOSE: u8 = 3u8;
+public const DESCRIPTOR_EFFECT_DUPLICATE: u8 = 4u8;
+public const DESCRIPTOR_EFFECT_OPEN_AT: u8 = 5u8;
+public const DESCRIPTOR_EFFECT_IO: u8 = 6u8;
+
+public const FORMAL_KIND_SIGNED: u8 = 0u8;
+public const FORMAL_KIND_UNSIGNED: u8 = 1u8;
+public const FORMAL_KIND_UNSIGNED_ARRAY: u8 = 2u8;
+public const FORMAL_KIND_UNSIGNED_WINDOW: u8 = 3u8;
+public const FORMAL_KIND_BYTE_VIEW: u8 = 4u8;
+public const FORMAL_KIND_INTEGER_REFERENCE: u8 = 5u8;
+public const FORMAL_KIND_INTEGER_RECORD: u8 = 6u8;
+public const FORMAL_KIND_SIGNED_RECORD_ARRAY: u8 = 7u8;
+
+public const PARAM_KIND_SCALAR: u8 = 0u8;
+public const PARAM_KIND_STRUCTURAL: u8 = 1u8;
+
+public const SIGN_UNSIGNED: u8 = 0u8;
+public const SIGN_SIGNED: u8 = 1u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const STRUCTURAL_SHAPE_OTHER: u8 = 0u8;
+public const STRUCTURAL_SHAPE_FIXED_ARRAY: u8 = 1u8;
+public const STRUCTURAL_SHAPE_BYTE_VIEW: u8 = 2u8;
+public const STRUCTURAL_SHAPE_INTEGER_REF: u8 = 3u8;
+public const STRUCTURAL_SHAPE_INTEGER_RECORD: u8 = 4u8;
+public const STRUCTURAL_SHAPE_SIGNED_RECORD_ARRAY: u8 = 5u8;
+
+public const LIBC_CALL_NONE: u8 = 0u8;
+public const LIBC_CALL_OPEN: u8 = 1u8;
+public const LIBC_CALL_OPEN_MODE: u8 = 2u8;
+public const LIBC_CALL_CREAT: u8 = 3u8;
+public const LIBC_CALL_CLOSE: u8 = 4u8;
+public const LIBC_CALL_PREAD: u8 = 5u8;
+public const LIBC_CALL_PWRITE: u8 = 6u8;
+public const LIBC_CALL_UNLINK: u8 = 7u8;
+public const LIBC_CALL_RMDIR: u8 = 8u8;
+public const LIBC_CALL_REALPATH: u8 = 9u8;
+public const LIBC_CALL_MKDIR: u8 = 10u8;
+public const LIBC_CALL_RENAME: u8 = 11u8;
+public const LIBC_CALL_LINK: u8 = 12u8;
+public const LIBC_CALL_SYMLINK: u8 = 13u8;
+public const LIBC_CALL_CHMOD: u8 = 14u8;
+public const LIBC_CALL_CHOWN: u8 = 15u8;
+public const LIBC_CALL_LCHOWN: u8 = 16u8;
+public const LIBC_CALL_OPENAT: u8 = 17u8;
+public const LIBC_CALL_UNLINKAT: u8 = 18u8;
+public const LIBC_CALL_FSTATAT: u8 = 19u8;
+public const LIBC_CALL_FSTAT: u8 = 20u8;
+public const LIBC_CALL_FCHMOD: u8 = 21u8;
+public const LIBC_CALL_FCHOWN: u8 = 22u8;
+public const LIBC_CALL_FTRUNCATE: u8 = 23u8;
+public const LIBC_CALL_LSEEK: u8 = 24u8;
+public const LIBC_CALL_FUTIMENS: u8 = 25u8;
+public const LIBC_CALL_FSYNC: u8 = 26u8;
+public const LIBC_CALL_FDATASYNC: u8 = 27u8;
+public const LIBC_CALL_FLOCK: u8 = 28u8;
+public const LIBC_CALL_DUP: u8 = 29u8;
+public const LIBC_CALL_GETDIRENTRIES64: u8 = 30u8;
+public const LIBC_CALL_DESCRIPTOR_IO: u8 = 31u8;
+
+public const LIBC_ADMIT_NONE: u8 = 0u8;
+public const LIBC_ADMIT_OK: u8 = 1u8;
+public const LIBC_ADMIT_ERR_NAMESPACE: u8 = 2u8;
+public const LIBC_ADMIT_ERR_SERVICES: u8 = 3u8;
+public const LIBC_ADMIT_ERR_SIGNATURE: u8 = 4u8;
+
+public const LIBC_ARG_OK: u8 = 0u8;
+public const LIBC_ARG_ERR_NAMESPACE: u8 = 1u8;
+public const LIBC_ARG_ERR_MISSING_FLAGS: u8 = 2u8;
+public const LIBC_ARG_ERR_CREAT_WITHOUT_MODE: u8 = 3u8;
+public const LIBC_ARG_ERR_BAD_DESCRIPTOR: u8 = 4u8;
+public const LIBC_ARG_ERR_STANDARD_STREAM: u8 = 5u8;
+public const LIBC_ARG_ERR_UNCERTAIN_DESCRIPTOR: u8 = 6u8;
+
+public const LIBC_RESULT_OK: u8 = 0u8;
+public const LIBC_RESULT_ERR_BAD_RESULT_TYPE: u8 = 1u8;
+public const LIBC_RESULT_ERR_MISSING_CLOSED_GUEST: u8 = 2u8;
+public const LIBC_RESULT_ERR_EXHAUSTED: u8 = 3u8;
+
+public const NO_FLAGS_WITHOUT_MODE: u64 = 18446744073709551615u64;
+
+public data FilesystemContextPolicy [copy] {
+    supplied: bool;
+    standard_streams_only: bool;
+    mapped: bool;
+    rooted: bool;
+    is_private: bool;
+}
+
+public data GuestDescriptorSlot [copy] {
+    state: u8;
+    native_descriptor: i64;
+}
+
+public data GuestDescriptorTableState [copy] {
+    active_length: u64;
+    first_free_slot: u64;
+}
+
+public data GuestDescriptorAcquireResult [copy] {
+    succeeded: bool;
+    guest_descriptor: i64;
+    table_state: GuestDescriptorTableState;
+}
+
+public data GuestDescriptorLookupResult [copy] {
+    found: bool;
+    state: u8;
+    native_descriptor: i64;
+}
+
+public data FormalParameter [copy] {
+    kind: u8;
+    sign: u8;
+    bits: u16;
+    count_or_minimum: u64;
+    access: u8;
+    words: u64;
+    alignment: u16;
+}
+
+public data ScalarParameterInfo [copy] {
+    is_integer: bool;
+    has_known_width: bool;
+    sign: u8;
+    bits: u16;
+}
+
+public data StructuralParameterInfo [copy] {
+    shape: u8;
+    access: u8;
+    has_view_ceiling: bool;
+    view_ceiling: u8;
+    element_sign: u8;
+    element_bits: u16;
+    element_count: u64;
+    has_literal_length: bool;
+    record_words: u64;
+    record_alignment: u16;
+    layout_matches: bool;
+}
+
+public data LibcCandidateSelection [copy] {
+    matched: bool;
+    call_kind: u8;
+    descriptor_effect: u8;
+    descriptor_scalar_index: u64;
+    allows_current_directory: bool;
+    path_argument_mask: u64;
+    flags_without_mode_index: u64;
+    expected_scalar_count: u64;
+    expected_structural_count: u64;
+    result_is_unsigned: bool;
+    result_bits: u16;
+}
+
+public data LibcFilesystemCallState [copy] {
+    admit_status: u8;
+    call_kind: u8;
+    descriptor_effect: u8;
+    descriptor_scalar_index: u64;
+    allows_current_directory: bool;
+    namespace_admission_status: u8;
+    path_argument_mask: u64;
+    flags_without_mode_index: u64;
+}
+
+public data LibcArgumentTranslation [copy] {
+    status: u8;
+    translated_index: u64;
+    translated_descriptor: i64;
+    has_translation: bool;
+}
+
+public data LibcResultTranslation [copy] {
+    status: u8;
+    result_is_unsigned: bool;
+    signed_result: i64;
+    unsigned_result: u64;
+    table_state: GuestDescriptorTableState;
+}
+
+machine bytes_equal(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool {
+    match left_bytes.length == right_bytes.length {
+        false -> false,
+        true -> compare_bytes_loop(left_bytes, right_bytes, 0u64)
+    }
+
+    machine compare_bytes_loop(
+        first_slice: @[u8],
+        second_slice: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires first_slice.length == second_slice.length && byte_index <= first_slice.length
+        terminates by first_slice.length - byte_index
+    {
+        transition byte_index < first_slice.length {
+            true ->
+                match first_slice[byte_index] == second_slice[byte_index] {
+                    true -> compare_bytes_loop(first_slice, second_slice, byte_index + 1u64),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+}
+
+machine bytes_equal_after_underscore(
+    prefixed_symbol: @[u8],
+    expected_unprefixed: @[u8]
+) -> bool {
+    match prefixed_symbol.length >= 1u64 && prefixed_symbol.length - 1u64 == expected_unprefixed.length {
+        false -> false,
+        true ->
+            match prefixed_symbol[0u64] == 95u8 {
+                false -> false,
+                true -> compare_tail_loop(prefixed_symbol, expected_unprefixed, 0u64)
+            }
+    }
+
+    machine compare_tail_loop(
+        full_symbol: @[u8],
+        expected_tail: @[u8],
+        tail_index: u64
+    ) -> bool
+        requires full_symbol.length >= 1u64 && full_symbol.length - 1u64 == expected_tail.length && tail_index <= expected_tail.length
+        terminates by expected_tail.length - tail_index
+    {
+        transition tail_index < expected_tail.length {
+            true ->
+                match full_symbol[tail_index + 1u64] == expected_tail[tail_index] {
+                    true -> compare_tail_loop(full_symbol, expected_tail, tail_index + 1u64),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+}
+
+// Mirrors `FilesystemContext::new` delegation policy flags.
+public machine new_filesystem_context_policy(
+    delegation_kind: u8,
+    host_directory_opened: bool
+) -> FilesystemContextPolicy {
+    match delegation_kind == DELEGATION_UNPROVIDED {
+        true -> FilesystemContextPolicy {
+                supplied: false,
+                standard_streams_only: false,
+                mapped: false,
+                rooted: false,
+                is_private: false
+            },
+        false ->
+            match delegation_kind == DELEGATION_STANDARD_STREAMS_ONLY {
+                true -> FilesystemContextPolicy {
+                        supplied: false,
+                        standard_streams_only: true,
+                        mapped: false,
+                        rooted: false,
+                        is_private: false
+                    },
+                false ->
+                    match delegation_kind == DELEGATION_PRIVATE {
+                        true -> FilesystemContextPolicy {
+                                supplied: true,
+                                standard_streams_only: false,
+                                mapped: false,
+                                rooted: false,
+                                is_private: true
+                            },
+                        false ->
+                            match delegation_kind == DELEGATION_MAPPED {
+                                true -> FilesystemContextPolicy {
+                                        supplied: true,
+                                        standard_streams_only: false,
+                                        mapped: true,
+                                        rooted: false,
+                                        is_private: false
+                                    },
+                                false ->
+                                    match delegation_kind == DELEGATION_HOST_NAMESPACE {
+                                        true ->
+                                            FilesystemContextPolicy {
+                                                supplied: true,
+                                                standard_streams_only: false,
+                                                mapped: false,
+                                                rooted: false,
+                                                is_private: false
+                                            },
+                                        false ->
+                                            match delegation_kind == DELEGATION_HOST_DIRECTORY {
+                                                true ->
+                                                    FilesystemContextPolicy {
+                                                        supplied: host_directory_opened,
+                                                        standard_streams_only: false,
+                                                        mapped: false,
+                                                        rooted: true,
+                                                        is_private: false
+                                                    },
+                                                false ->
+                                                    FilesystemContextPolicy {
+                                                        supplied: false,
+                                                        standard_streams_only: false,
+                                                        mapped: false,
+                                                        rooted: false,
+                                                        is_private: false
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `FilesystemContext::confined`.
+public machine is_context_confined(
+    policy: FilesystemContextPolicy
+) -> bool {
+    policy.standard_streams_only || policy.is_private || policy.mapped
+}
+
+// Mirrors `FilesystemContext::is_mapped`.
+public machine is_context_mapped(
+    policy: FilesystemContextPolicy
+) -> bool {
+    policy.mapped
+}
+
+// Mirrors `FilesystemContext::process_namespace`.
+public machine check_process_namespace(
+    policy: FilesystemContextPolicy
+) -> u8 {
+    match policy.supplied {
+        true -> NAMESPACE_STATUS_OK,
+        false ->
+            match policy.rooted {
+                true -> NAMESPACE_STATUS_ROOT_UNOPENABLE,
+                false -> NAMESPACE_STATUS_UNSUPPLIED
+            }
+    }
+}
+
+// Mirrors `FilesystemContext::admit_service_ids`. Every requested additional
+// service must be recognized as a canonical toolchain core filesystem service.
+public machine admit_core_filesystem_services(
+    service_is_canonical_filesystem: @[bool]
+) -> u8 {
+    scan_services(service_is_canonical_filesystem, 0u64)
+
+    machine scan_services(
+        flags: @[bool],
+        service_index: u64
+    ) -> u8
+        requires service_index <= flags.length
+        terminates by flags.length - service_index
+    {
+        transition service_index < flags.length {
+            false -> NAMESPACE_STATUS_OK,
+            true ->
+                match flags[service_index] {
+                    true -> scan_services(flags, service_index + 1u64),
+                    false -> NAMESPACE_STATUS_UNPROVIDED_SERVICE
+                }
+        }
+    }
+}
+
+// Mirrors `GuestDescriptorTable::get`.
+public machine lookup_guest_descriptor(
+    slots: @[GuestDescriptorSlot],
+    active_length: u64,
+    guest_descriptor: i64
+) -> GuestDescriptorLookupResult
+    requires active_length <= slots.length
+{
+    match guest_descriptor >= FIRST_GUEST_DESCRIPTOR {
+        false -> GuestDescriptorLookupResult {
+                found: false,
+                state: DESCRIPTOR_SLOT_EMPTY,
+                native_descriptor: -1i64
+            },
+        true -> {
+            let slot_index: u64 = (guest_descriptor - FIRST_GUEST_DESCRIPTOR) as u64;
+            match slot_index < active_length {
+                false -> GuestDescriptorLookupResult {
+                        found: false,
+                        state: DESCRIPTOR_SLOT_EMPTY,
+                        native_descriptor: -1i64
+                    },
+                true -> {
+                    let slot: GuestDescriptorSlot = slots[slot_index];
+                    match slot.state == DESCRIPTOR_SLOT_EMPTY {
+                        true -> GuestDescriptorLookupResult {
+                                found: false,
+                                state: DESCRIPTOR_SLOT_EMPTY,
+                                native_descriptor: -1i64
+                            },
+                        false -> GuestDescriptorLookupResult {
+                                found: true,
+                                state: slot.state,
+                                native_descriptor: slot.native_descriptor
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine acquire_guest_descriptor_scan(
+    slots: @mutable [GuestDescriptorSlot],
+    table_state: GuestDescriptorTableState,
+    native_descriptor: i64,
+    scan_index: u64
+) -> GuestDescriptorAcquireResult
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    requires scan_index <= table_state.active_length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+    terminates by table_state.active_length - scan_index
+{
+    match scan_index < table_state.active_length {
+        true ->
+            match slots[scan_index].state == DESCRIPTOR_SLOT_EMPTY {
+                true ->
+                    match scan_index <= MAX_GUEST_DESCRIPTOR_SLOT {
+                        true -> {
+                            slots[scan_index] = GuestDescriptorSlot {
+                                state: DESCRIPTOR_SLOT_OPEN,
+                                native_descriptor: native_descriptor
+                            };
+                            GuestDescriptorAcquireResult {
+                                succeeded: true,
+                                guest_descriptor: (scan_index as i64) + FIRST_GUEST_DESCRIPTOR,
+                                table_state: GuestDescriptorTableState {
+                                    active_length: table_state.active_length,
+                                    first_free_slot: scan_index + 1u64
+                                }
+                            }
+                        },
+                        false -> GuestDescriptorAcquireResult {
+                                succeeded: false,
+                                guest_descriptor: -1i64,
+                                table_state: table_state
+                            }
+                    },
+                false -> acquire_guest_descriptor_scan(slots, table_state, native_descriptor, scan_index + 1u64)
+            },
+        false ->
+            match table_state.active_length < slots.length && table_state.active_length <= MAX_GUEST_DESCRIPTOR_SLOT {
+                true -> {
+                    let appended_index: u64 = table_state.active_length;
+                    slots[appended_index] = GuestDescriptorSlot {
+                        state: DESCRIPTOR_SLOT_OPEN,
+                        native_descriptor: native_descriptor
+                    };
+                    let next_length: u64 = appended_index + 1u64;
+                    GuestDescriptorAcquireResult {
+                        succeeded: true,
+                        guest_descriptor: (appended_index as i64) + FIRST_GUEST_DESCRIPTOR,
+                        table_state: GuestDescriptorTableState { active_length: next_length, first_free_slot: next_length }
+                    }
+                },
+                false -> GuestDescriptorAcquireResult {
+                        succeeded: false,
+                        guest_descriptor: -1i64,
+                        table_state: table_state
+                    }
+            }
+    }
+}
+
+// Mirrors `GuestDescriptorTable::acquire`.
+public machine acquire_guest_descriptor(
+    slots: @mutable [GuestDescriptorSlot],
+    table_state: GuestDescriptorTableState,
+    native_descriptor: i64
+) -> GuestDescriptorAcquireResult
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+{
+    acquire_guest_descriptor_scan(slots, table_state, native_descriptor, table_state.first_free_slot)
+}
+
+// Mirrors `GuestDescriptorTable::close_succeeded`.
+public machine close_guest_descriptor_succeeded(
+    slots: @mutable [GuestDescriptorSlot],
+    table_state: GuestDescriptorTableState,
+    guest_descriptor: i64
+) -> GuestDescriptorTableState
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    ensures result.active_length <= slots.length
+    ensures result.first_free_slot <= result.active_length
+{
+    match guest_descriptor >= FIRST_GUEST_DESCRIPTOR {
+        false -> table_state,
+        true -> {
+            let slot_index: u64 = (guest_descriptor - FIRST_GUEST_DESCRIPTOR) as u64;
+            match slot_index < table_state.active_length {
+                false -> table_state,
+                true -> {
+                    slots[slot_index] = GuestDescriptorSlot { state: DESCRIPTOR_SLOT_EMPTY, native_descriptor: -1i64 };
+                    match slot_index < table_state.first_free_slot {
+                        true -> GuestDescriptorTableState {
+                                active_length: table_state.active_length,
+                                first_free_slot: slot_index
+                            },
+                        false -> table_state
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `GuestDescriptorTable::mark_uncertain`.
+public machine mark_guest_descriptor_uncertain(
+    slots: @mutable [GuestDescriptorSlot],
+    active_length: u64,
+    guest_descriptor: i64
+)
+    requires active_length <= slots.length
+{
+    match guest_descriptor >= FIRST_GUEST_DESCRIPTOR {
+        false -> {},
+        true -> {
+            let slot_index: u64 = (guest_descriptor - FIRST_GUEST_DESCRIPTOR) as u64;
+            match slot_index < active_length {
+                false -> {},
+                true ->
+                    match slots[slot_index].state != DESCRIPTOR_SLOT_EMPTY {
+                        true -> {
+                            slots[slot_index] = GuestDescriptorSlot { state: DESCRIPTOR_SLOT_UNCERTAIN, native_descriptor: -1i64 };
+                        },
+                        false -> {}
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `glibc_realpath`: glibc versioned `realpath` on Linux x64 (`GLIBC_2.3`)
+// and Linux arm64 (`GLIBC_2.17`).
+public machine matches_glibc_realpath(
+    target_profile: u8,
+    object_name: @[u8],
+    symbol_name: @[u8],
+    version_name: @[u8]
+) -> bool {
+    let expected_object: [u8; 9] = "libc.so.6";
+    let expected_symbol: [u8; 8] = "realpath";
+    match !bytes_equal(object_name, @expected_object[..]) || !bytes_equal(symbol_name, @expected_symbol[..]) {
+        true -> false,
+        false ->
+            match target_profile == TARGET_LINUX_X64 {
+                true -> {
+                    let expected_x64_version: [u8; 9] = "GLIBC_2.3";
+                    bytes_equal(version_name, @expected_x64_version[..])
+                },
+                false ->
+                    match target_profile == TARGET_LINUX_ARM64 {
+                        true -> {
+                            let expected_arm64_version: [u8; 10] = "GLIBC_2.17";
+                            bytes_equal(version_name, @expected_arm64_version[..])
+                        },
+                        false -> false
+                    }
+            }
+    }
+}
+
+// Mirrors `scalar_matches`: requires known width and exact signedness match.
+public machine scalar_matches_formal(
+    scalar_info: ScalarParameterInfo,
+    expected: FormalParameter
+) -> bool {
+    match !scalar_info.is_integer || !scalar_info.has_known_width {
+        true -> false,
+        false ->
+            match expected.kind == FORMAL_KIND_SIGNED {
+                true -> scalar_info.sign == SIGN_SIGNED && scalar_info.bits == expected.bits,
+                false ->
+                    match expected.kind == FORMAL_KIND_UNSIGNED {
+                        true -> scalar_info.sign == SIGN_UNSIGNED && scalar_info.bits == expected.bits,
+                        false -> false
+                    }
+            }
+    }
+}
+
+// Mirrors `matches_parameters` structural branch for each `Formal` variant.
+public machine structural_matches_formal(
+    structural_info: StructuralParameterInfo,
+    expected: FormalParameter
+) -> bool {
+    match structural_info.access != expected.access {
+        true -> false,
+        false ->
+            match expected.kind == FORMAL_KIND_UNSIGNED_WINDOW {
+                true ->
+                    structural_info.shape == STRUCTURAL_SHAPE_FIXED_ARRAY && structural_info.has_literal_length && structural_info.element_count >= expected.count_or_minimum
+                        && structural_info.element_sign == SIGN_UNSIGNED && structural_info.element_bits == expected.bits && structural_info.layout_matches,
+                false ->
+                    match expected.kind == FORMAL_KIND_BYTE_VIEW {
+                        true ->
+                            structural_info.shape == STRUCTURAL_SHAPE_BYTE_VIEW && (!structural_info.has_view_ceiling || structural_info.view_ceiling == expected.access),
+                        false ->
+                            match expected.kind == FORMAL_KIND_INTEGER_REFERENCE {
+                                true ->
+                                    structural_info.shape == STRUCTURAL_SHAPE_INTEGER_REF && structural_info.element_sign == expected.sign && structural_info.element_bits == expected.bits
+                                        && structural_info.layout_matches,
+                                false ->
+                                    match expected.kind == FORMAL_KIND_SIGNED_RECORD_ARRAY {
+                                        true ->
+                                            structural_info.shape == STRUCTURAL_SHAPE_SIGNED_RECORD_ARRAY && structural_info.element_count == expected.count_or_minimum
+                                                && structural_info.record_words == expected.words && structural_info.element_bits == expected.bits
+                                                && structural_info.record_alignment == expected.alignment && structural_info.layout_matches,
+                                        false ->
+                                            match expected.kind == FORMAL_KIND_INTEGER_RECORD {
+                                                true -> structural_info.shape == STRUCTURAL_SHAPE_INTEGER_RECORD && structural_info.layout_matches,
+                                                false ->
+                                                    match expected.kind == FORMAL_KIND_UNSIGNED_ARRAY {
+                                                        true ->
+                                                            structural_info.shape == STRUCTURAL_SHAPE_FIXED_ARRAY && structural_info.element_sign == SIGN_UNSIGNED
+                                                                && structural_info.element_bits == expected.bits && structural_info.element_count == expected.count_or_minimum
+                                                                && structural_info.layout_matches,
+                                                        false -> false
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `matches_parameters`: walks `parameter_order` alongside `expected`.
+public machine matches_formal_parameters(
+    parameter_order: @[u8],
+    scalar_parameters: @[ScalarParameterInfo],
+    structural_parameters: @[StructuralParameterInfo],
+    expected_formals: @[FormalParameter]
+) -> bool {
+    match parameter_order.length != expected_formals.length {
+        true -> false,
+        false -> walk_parameters(parameter_order, scalar_parameters, structural_parameters, expected_formals, 0u64, 0u64, 0u64)
+    }
+
+    machine walk_parameters(
+        order: @[u8],
+        scalars: @[ScalarParameterInfo],
+        structurals: @[StructuralParameterInfo],
+        expected: @[FormalParameter],
+        param_index: u64,
+        scalar_cursor: u64,
+        structural_cursor: u64
+    ) -> bool
+        requires order.length == expected.length
+        requires param_index <= order.length
+        requires scalar_cursor <= scalars.length
+        requires structural_cursor <= structurals.length
+        terminates by order.length - param_index
+    {
+        match param_index < order.length {
+            false -> scalar_cursor == scalars.length && structural_cursor == structurals.length,
+            true ->
+                match order[param_index] == PARAM_KIND_SCALAR {
+                    true ->
+                        match scalar_cursor < scalars.length {
+                            false -> false,
+                            true ->
+                                match scalar_matches_formal(scalars[scalar_cursor], expected[param_index]) {
+                                    false -> false,
+                                    true -> walk_parameters(order, scalars, structurals, expected, param_index + 1u64, scalar_cursor + 1u64, structural_cursor)
+                                }
+                        },
+                    false ->
+                        match order[param_index] == PARAM_KIND_STRUCTURAL {
+                            false -> false,
+                            true ->
+                                match structural_cursor < structurals.length {
+                                    false -> false,
+                                    true ->
+                                        match structural_matches_formal(structurals[structural_cursor], expected[param_index]) {
+                                            false -> false,
+                                            true ->
+                                                walk_parameters(
+                                                    order,
+                                                    scalars,
+                                                    structurals,
+                                                    expected,
+                                                    param_index + 1u64,
+                                                    scalar_cursor,
+                                                    structural_cursor + 1u64
+                                                )
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+// Mirrors `matches_signature`.
+public machine matches_formal_signature(
+    parameter_order: @[u8],
+    scalar_parameters: @[ScalarParameterInfo],
+    structural_parameters: @[StructuralParameterInfo],
+    expected_formals: @[FormalParameter],
+    result_is_scalar: bool,
+    result_scalar: ScalarParameterInfo,
+    expected_result: FormalParameter
+) -> bool {
+    result_is_scalar && scalar_matches_formal(result_scalar, expected_result) && matches_formal_parameters(
+        parameter_order,
+        scalar_parameters,
+        structural_parameters,
+        expected_formals
+    )
+}
+
+// Mirrors `compute_path_argument_mask` loop in `FilesystemContext::admit`.
+public machine compute_path_argument_mask(
+    expected_formals: @[FormalParameter]
+) -> u64 {
+    scan_formals(expected_formals, 0u64, 0u64, 0u64)
+
+    machine scan_formals(
+        formals: @[FormalParameter],
+        formal_index: u64,
+        structural_index: u64,
+        accumulated_mask: u64
+    ) -> u64
+        requires formal_index <= formals.length && structural_index <= formal_index
+        terminates by formals.length - formal_index
+    {
+        transition formal_index < formals.length {
+            false -> accumulated_mask,
+            true -> {
+                let current: FormalParameter = formals[formal_index];
+                match current.kind == FORMAL_KIND_UNSIGNED_ARRAY {
+                    true -> {
+                        let next_mask: u64 = match current.count_or_minimum == 4096u64 && current.bits == 8u16 && current.access == ACCESS_SHARED_BORROW
+                                && structural_index < 64u64 {
+                            true -> accumulated_mask | (1u64 << structural_index),
+                            false -> accumulated_mask
+                        };
+                        scan_formals(formals, formal_index + 1u64, structural_index + 1u64, next_mask)
+                    },
+                    false -> {
+                        let is_other_structural: bool = current.kind == FORMAL_KIND_BYTE_VIEW || current.kind == FORMAL_KIND_UNSIGNED_WINDOW || current.kind == FORMAL_KIND_INTEGER_REFERENCE
+                            || current.kind == FORMAL_KIND_INTEGER_RECORD || current.kind == FORMAL_KIND_SIGNED_RECORD_ARRAY;
+                        let next_structural: u64 = match is_other_structural {
+                            true -> structural_index + 1u64,
+                            false -> structural_index
+                        };
+                        scan_formals(formals, formal_index + 1u64, next_structural, accumulated_mask)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine no_libc_candidate(
+) -> LibcCandidateSelection {
+    LibcCandidateSelection {
+        matched: false,
+        call_kind: LIBC_CALL_NONE,
+        descriptor_effect: DESCRIPTOR_EFFECT_NONE,
+        descriptor_scalar_index: 0u64,
+        allows_current_directory: false,
+        path_argument_mask: 0u64,
+        flags_without_mode_index: NO_FLAGS_WITHOUT_MODE,
+        expected_scalar_count: 0u64,
+        expected_structural_count: 0u64,
+        result_is_unsigned: false,
+        result_bits: 0u16
+    }
+}
+
+machine make_libc_candidate(
+    call_kind: u8,
+    descriptor_effect: u8,
+    allows_current_directory: bool,
+    path_argument_mask: u64,
+    flags_without_mode_index: u64,
+    expected_scalar_count: u64,
+    expected_structural_count: u64,
+    result_is_unsigned: bool,
+    result_bits: u16
+) -> LibcCandidateSelection {
+    LibcCandidateSelection {
+        matched: true,
+        call_kind: call_kind,
+        descriptor_effect: descriptor_effect,
+        descriptor_scalar_index: 0u64,
+        allows_current_directory: allows_current_directory,
+        path_argument_mask: path_argument_mask,
+        flags_without_mode_index: flags_without_mode_index,
+        expected_scalar_count: expected_scalar_count,
+        expected_structural_count: expected_structural_count,
+        result_is_unsigned: result_is_unsigned,
+        result_bits: result_bits
+    }
+}
+
+// Mirrors the complete Darwin `/usr/lib/libSystem.B.dylib` candidate table and
+// Linux glibc `realpath` selection in `FilesystemContext::admit`.
+public machine select_libc_filesystem_candidate(
+    policy: FilesystemContextPolicy,
+    target_profile: u8,
+    host_profile: u8,
+    object_or_install_name: @[u8],
+    symbol_name: @[u8],
+    version_name: @[u8],
+    is_darwin_descriptor_io: bool
+) -> LibcCandidateSelection {
+    match policy.is_private || policy.mapped || target_profile != host_profile {
+        true -> no_libc_candidate(),
+        false -> {
+            let is_linux: bool = target_profile == TARGET_LINUX_X64 || target_profile == TARGET_LINUX_ARM64;
+            let is_darwin: bool = target_profile == TARGET_MACOS_ARM64 || target_profile == TARGET_MACOS_X64;
+            match is_linux {
+                true ->
+                    match matches_glibc_realpath(target_profile, object_or_install_name, symbol_name, version_name) {
+                        true -> make_libc_candidate(LIBC_CALL_REALPATH, DESCRIPTOR_EFFECT_NONE, false, 1u64, NO_FLAGS_WITHOUT_MODE, 0u64, 2u64, true, 64u16),
+                        false -> no_libc_candidate()
+                    },
+                false ->
+                    match !is_darwin {
+                        true -> no_libc_candidate(),
+                        false ->
+                            match is_darwin_descriptor_io && check_process_namespace(policy) == NAMESPACE_STATUS_OK {
+                                true ->
+                                    make_libc_candidate(
+                                        LIBC_CALL_DESCRIPTOR_IO,
+                                        DESCRIPTOR_EFFECT_IO,
+                                        false,
+                                        0u64,
+                                        NO_FLAGS_WITHOUT_MODE,
+                                        0u64,
+                                        0u64,
+                                        false,
+                                        64u16
+                                    ),
+                                false -> select_darwin_libsystem_candidate(object_or_install_name, symbol_name)
+                            }
+                    }
+            }
+        }
+    }
+
+    machine select_darwin_libsystem_candidate(
+        install_name: @[u8],
+        symbol: @[u8]
+    ) -> LibcCandidateSelection {
+        let libsystem: [u8; 26] = "/usr/lib/libSystem.B.dylib";
+        match !bytes_equal(install_name, @libsystem[..]) {
+            true -> no_libc_candidate(),
+            false -> select_darwin_symbol_batch_one(symbol)
+        }
+    }
+
+    machine select_darwin_symbol_batch_one(
+        symbol: @[u8]
+    ) -> LibcCandidateSelection {
+        let sym_open: [u8; 4] = "open";
+        let sym_open_mode: [u8; 6] = "__open";
+        let sym_creat: [u8; 5] = "creat";
+        let sym_close: [u8; 5] = "close";
+        let sym_pread: [u8; 5] = "pread";
+        let sym_pwrite: [u8; 6] = "pwrite";
+        let sym_unlink: [u8; 6] = "unlink";
+        let sym_rmdir: [u8; 5] = "rmdir";
+        let sym_realpath: [u8; 8] = "realpath";
+        let sym_mkdir: [u8; 5] = "mkdir";
+        match bytes_equal_after_underscore(symbol, @sym_open[..]) {
+            true -> make_libc_candidate(LIBC_CALL_OPEN, DESCRIPTOR_EFFECT_ACQUIRE, false, 1u64, 0u64, 1u64, 1u64, false, 32u16),
+            false ->
+                match bytes_equal_after_underscore(symbol, @sym_open_mode[..]) {
+                    true -> make_libc_candidate(LIBC_CALL_OPEN_MODE, DESCRIPTOR_EFFECT_ACQUIRE, false, 1u64, NO_FLAGS_WITHOUT_MODE, 2u64, 1u64, false, 32u16),
+                    false ->
+                        match bytes_equal_after_underscore(symbol, @sym_creat[..]) {
+                            true ->
+                                make_libc_candidate(LIBC_CALL_CREAT, DESCRIPTOR_EFFECT_ACQUIRE, false, 1u64, NO_FLAGS_WITHOUT_MODE, 1u64, 1u64, false, 32u16),
+                            false ->
+                                match bytes_equal_after_underscore(symbol, @sym_close[..]) {
+                                    true ->
+                                        make_libc_candidate(
+                                            LIBC_CALL_CLOSE,
+                                            DESCRIPTOR_EFFECT_CLOSE,
+                                            false,
+                                            0u64,
+                                            NO_FLAGS_WITHOUT_MODE,
+                                            1u64,
+                                            0u64,
+                                            false,
+                                            32u16
+                                        ),
+                                    false ->
+                                        match bytes_equal_after_underscore(symbol, @sym_pread[..]) {
+                                            true ->
+                                                make_libc_candidate(
+                                                    LIBC_CALL_PREAD,
+                                                    DESCRIPTOR_EFFECT_USE,
+                                                    false,
+                                                    0u64,
+                                                    NO_FLAGS_WITHOUT_MODE,
+                                                    2u64,
+                                                    1u64,
+                                                    false,
+                                                    64u16
+                                                ),
+                                            false ->
+                                                match bytes_equal_after_underscore(symbol, @sym_pwrite[..]) {
+                                                    true ->
+                                                        make_libc_candidate(
+                                                            LIBC_CALL_PWRITE,
+                                                            DESCRIPTOR_EFFECT_USE,
+                                                            false,
+                                                            0u64,
+                                                            NO_FLAGS_WITHOUT_MODE,
+                                                            2u64,
+                                                            1u64,
+                                                            false,
+                                                            64u16
+                                                        ),
+                                                    false ->
+                                                        match bytes_equal_after_underscore(symbol, @sym_unlink[..]) {
+                                                            true ->
+                                                                make_libc_candidate(
+                                                                    LIBC_CALL_UNLINK,
+                                                                    DESCRIPTOR_EFFECT_NONE,
+                                                                    false,
+                                                                    1u64,
+                                                                    NO_FLAGS_WITHOUT_MODE,
+                                                                    0u64,
+                                                                    1u64,
+                                                                    false,
+                                                                    32u16
+                                                                ),
+                                                            false ->
+                                                                match bytes_equal_after_underscore(symbol, @sym_rmdir[..]) {
+                                                                    true ->
+                                                                        make_libc_candidate(
+                                                                            LIBC_CALL_RMDIR,
+                                                                            DESCRIPTOR_EFFECT_NONE,
+                                                                            false,
+                                                                            1u64,
+                                                                            NO_FLAGS_WITHOUT_MODE,
+                                                                            0u64,
+                                                                            1u64,
+                                                                            false,
+                                                                            32u16
+                                                                        ),
+                                                                    false ->
+                                                                        match bytes_equal_after_underscore(symbol, @sym_realpath[..]) {
+                                                                            true ->
+                                                                                make_libc_candidate(
+                                                                                    LIBC_CALL_REALPATH,
+                                                                                    DESCRIPTOR_EFFECT_NONE,
+                                                                                    false,
+                                                                                    1u64,
+                                                                                    NO_FLAGS_WITHOUT_MODE,
+                                                                                    0u64,
+                                                                                    2u64,
+                                                                                    true,
+                                                                                    64u16
+                                                                                ),
+                                                                            false ->
+                                                                                match bytes_equal_after_underscore(symbol, @sym_mkdir[..]) {
+                                                                                    true ->
+                                                                                        make_libc_candidate(
+                                                                                            LIBC_CALL_MKDIR,
+                                                                                            DESCRIPTOR_EFFECT_NONE,
+                                                                                            false,
+                                                                                            1u64,
+                                                                                            NO_FLAGS_WITHOUT_MODE,
+                                                                                            1u64,
+                                                                                            1u64,
+                                                                                            false,
+                                                                                            32u16
+                                                                                        ),
+                                                                                    false -> select_darwin_symbol_batch_two(symbol)
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine select_darwin_symbol_batch_two(
+        symbol: @[u8]
+    ) -> LibcCandidateSelection {
+        let sym_rename: [u8; 6] = "rename";
+        let sym_link: [u8; 4] = "link";
+        let sym_symlink: [u8; 7] = "symlink";
+        let sym_chmod: [u8; 5] = "chmod";
+        let sym_chown: [u8; 5] = "chown";
+        let sym_lchown: [u8; 6] = "lchown";
+        let sym_openat: [u8; 6] = "openat";
+        let sym_unlinkat: [u8; 8] = "unlinkat";
+        let sym_fstatat: [u8; 7] = "fstatat";
+        let sym_fstatat64: [u8; 15] = "fstatat$INODE64";
+        match bytes_equal_after_underscore(symbol, @sym_rename[..]) {
+            true -> make_libc_candidate(LIBC_CALL_RENAME, DESCRIPTOR_EFFECT_NONE, false, 3u64, NO_FLAGS_WITHOUT_MODE, 0u64, 2u64, false, 32u16),
+            false ->
+                match bytes_equal_after_underscore(symbol, @sym_link[..]) {
+                    true -> make_libc_candidate(LIBC_CALL_LINK, DESCRIPTOR_EFFECT_NONE, false, 3u64, NO_FLAGS_WITHOUT_MODE, 0u64, 2u64, false, 32u16),
+                    false ->
+                        match bytes_equal_after_underscore(symbol, @sym_symlink[..]) {
+                            true -> make_libc_candidate(LIBC_CALL_SYMLINK, DESCRIPTOR_EFFECT_NONE, false, 3u64, NO_FLAGS_WITHOUT_MODE, 0u64, 2u64, false, 32u16),
+                            false ->
+                                match bytes_equal_after_underscore(symbol, @sym_chmod[..]) {
+                                    true ->
+                                        make_libc_candidate(
+                                            LIBC_CALL_CHMOD,
+                                            DESCRIPTOR_EFFECT_NONE,
+                                            false,
+                                            1u64,
+                                            NO_FLAGS_WITHOUT_MODE,
+                                            1u64,
+                                            1u64,
+                                            false,
+                                            32u16
+                                        ),
+                                    false ->
+                                        match bytes_equal_after_underscore(symbol, @sym_chown[..]) {
+                                            true ->
+                                                make_libc_candidate(
+                                                    LIBC_CALL_CHOWN,
+                                                    DESCRIPTOR_EFFECT_NONE,
+                                                    false,
+                                                    1u64,
+                                                    NO_FLAGS_WITHOUT_MODE,
+                                                    2u64,
+                                                    1u64,
+                                                    false,
+                                                    32u16
+                                                ),
+                                            false ->
+                                                match bytes_equal_after_underscore(symbol, @sym_lchown[..]) {
+                                                    true ->
+                                                        make_libc_candidate(
+                                                            LIBC_CALL_LCHOWN,
+                                                            DESCRIPTOR_EFFECT_NONE,
+                                                            false,
+                                                            1u64,
+                                                            NO_FLAGS_WITHOUT_MODE,
+                                                            2u64,
+                                                            1u64,
+                                                            false,
+                                                            32u16
+                                                        ),
+                                                    false ->
+                                                        match bytes_equal_after_underscore(symbol, @sym_openat[..]) {
+                                                            true ->
+                                                                make_libc_candidate(
+                                                                    LIBC_CALL_OPENAT,
+                                                                    DESCRIPTOR_EFFECT_OPEN_AT,
+                                                                    true,
+                                                                    1u64,
+                                                                    1u64,
+                                                                    2u64,
+                                                                    1u64,
+                                                                    false,
+                                                                    32u16
+                                                                ),
+                                                            false ->
+                                                                match bytes_equal_after_underscore(symbol, @sym_unlinkat[..]) {
+                                                                    true ->
+                                                                        make_libc_candidate(
+                                                                            LIBC_CALL_UNLINKAT,
+                                                                            DESCRIPTOR_EFFECT_USE,
+                                                                            true,
+                                                                            1u64,
+                                                                            NO_FLAGS_WITHOUT_MODE,
+                                                                            2u64,
+                                                                            1u64,
+                                                                            false,
+                                                                            32u16
+                                                                        ),
+                                                                    false ->
+                                                                        match bytes_equal_after_underscore(symbol, @sym_fstatat[..]) || bytes_equal_after_underscore(
+                                                                                symbol,
+                                                                                @sym_fstatat64[..]
+                                                                            ) {
+                                                                            true ->
+                                                                                make_libc_candidate(
+                                                                                    LIBC_CALL_FSTATAT,
+                                                                                    DESCRIPTOR_EFFECT_USE,
+                                                                                    true,
+                                                                                    1u64,
+                                                                                    NO_FLAGS_WITHOUT_MODE,
+                                                                                    2u64,
+                                                                                    2u64,
+                                                                                    false,
+                                                                                    32u16
+                                                                                ),
+                                                                            false -> select_darwin_symbol_batch_three(symbol)
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine select_darwin_symbol_batch_three(
+        symbol: @[u8]
+    ) -> LibcCandidateSelection {
+        let sym_fstat: [u8; 5] = "fstat";
+        let sym_fstat64: [u8; 13] = "fstat$INODE64";
+        let sym_fchmod: [u8; 6] = "fchmod";
+        let sym_fchown: [u8; 6] = "fchown";
+        let sym_ftruncate: [u8; 9] = "ftruncate";
+        let sym_lseek: [u8; 5] = "lseek";
+        let sym_futimens: [u8; 8] = "futimens";
+        let sym_fsync: [u8; 5] = "fsync";
+        let sym_fdatasync: [u8; 9] = "fdatasync";
+        let sym_flock: [u8; 5] = "flock";
+        let sym_dup: [u8; 3] = "dup";
+        let sym_getdirentries: [u8; 17] = "__getdirentries64";
+        match bytes_equal_after_underscore(symbol, @sym_fstat[..]) || bytes_equal_after_underscore(symbol, @sym_fstat64[..]) {
+            true -> make_libc_candidate(LIBC_CALL_FSTAT, DESCRIPTOR_EFFECT_USE, false, 0u64, NO_FLAGS_WITHOUT_MODE, 1u64, 1u64, false, 32u16),
+            false ->
+                match bytes_equal_after_underscore(symbol, @sym_fchmod[..]) {
+                    true -> make_libc_candidate(LIBC_CALL_FCHMOD, DESCRIPTOR_EFFECT_USE, false, 0u64, NO_FLAGS_WITHOUT_MODE, 2u64, 0u64, false, 32u16),
+                    false ->
+                        match bytes_equal_after_underscore(symbol, @sym_fchown[..]) {
+                            true -> make_libc_candidate(LIBC_CALL_FCHOWN, DESCRIPTOR_EFFECT_USE, false, 0u64, NO_FLAGS_WITHOUT_MODE, 3u64, 0u64, false, 32u16),
+                            false ->
+                                match bytes_equal_after_underscore(symbol, @sym_ftruncate[..]) {
+                                    true ->
+                                        make_libc_candidate(
+                                            LIBC_CALL_FTRUNCATE,
+                                            DESCRIPTOR_EFFECT_USE,
+                                            false,
+                                            0u64,
+                                            NO_FLAGS_WITHOUT_MODE,
+                                            2u64,
+                                            0u64,
+                                            false,
+                                            32u16
+                                        ),
+                                    false ->
+                                        match bytes_equal_after_underscore(symbol, @sym_lseek[..]) {
+                                            true ->
+                                                make_libc_candidate(
+                                                    LIBC_CALL_LSEEK,
+                                                    DESCRIPTOR_EFFECT_USE,
+                                                    false,
+                                                    0u64,
+                                                    NO_FLAGS_WITHOUT_MODE,
+                                                    3u64,
+                                                    0u64,
+                                                    false,
+                                                    64u16
+                                                ),
+                                            false ->
+                                                match bytes_equal_after_underscore(symbol, @sym_futimens[..]) {
+                                                    true ->
+                                                        make_libc_candidate(
+                                                            LIBC_CALL_FUTIMENS,
+                                                            DESCRIPTOR_EFFECT_USE,
+                                                            false,
+                                                            0u64,
+                                                            NO_FLAGS_WITHOUT_MODE,
+                                                            1u64,
+                                                            1u64,
+                                                            false,
+                                                            32u16
+                                                        ),
+                                                    false ->
+                                                        match bytes_equal_after_underscore(symbol, @sym_fsync[..]) {
+                                                            true ->
+                                                                make_libc_candidate(
+                                                                    LIBC_CALL_FSYNC,
+                                                                    DESCRIPTOR_EFFECT_USE,
+                                                                    false,
+                                                                    0u64,
+                                                                    NO_FLAGS_WITHOUT_MODE,
+                                                                    1u64,
+                                                                    0u64,
+                                                                    false,
+                                                                    32u16
+                                                                ),
+                                                            false ->
+                                                                match bytes_equal_after_underscore(symbol, @sym_fdatasync[..]) {
+                                                                    true ->
+                                                                        make_libc_candidate(
+                                                                            LIBC_CALL_FDATASYNC,
+                                                                            DESCRIPTOR_EFFECT_USE,
+                                                                            false,
+                                                                            0u64,
+                                                                            NO_FLAGS_WITHOUT_MODE,
+                                                                            1u64,
+                                                                            0u64,
+                                                                            false,
+                                                                            32u16
+                                                                        ),
+                                                                    false ->
+                                                                        match bytes_equal_after_underscore(symbol, @sym_flock[..]) {
+                                                                            true ->
+                                                                                make_libc_candidate(
+                                                                                    LIBC_CALL_FLOCK,
+                                                                                    DESCRIPTOR_EFFECT_USE,
+                                                                                    false,
+                                                                                    0u64,
+                                                                                    NO_FLAGS_WITHOUT_MODE,
+                                                                                    2u64,
+                                                                                    0u64,
+                                                                                    false,
+                                                                                    32u16
+                                                                                ),
+                                                                            false ->
+                                                                                match bytes_equal_after_underscore(symbol, @sym_dup[..]) {
+                                                                                    true ->
+                                                                                        make_libc_candidate(
+                                                                                            LIBC_CALL_DUP,
+                                                                                            DESCRIPTOR_EFFECT_DUPLICATE,
+                                                                                            false,
+                                                                                            0u64,
+                                                                                            NO_FLAGS_WITHOUT_MODE,
+                                                                                            1u64,
+                                                                                            0u64,
+                                                                                            false,
+                                                                                            32u16
+                                                                                        ),
+                                                                                    false ->
+                                                                                        match bytes_equal_after_underscore(symbol, @sym_getdirentries[..]) {
+                                                                                            true ->
+                                                                                                make_libc_candidate(
+                                                                                                    LIBC_CALL_GETDIRENTRIES64,
+                                                                                                    DESCRIPTOR_EFFECT_USE,
+                                                                                                    false,
+                                                                                                    0u64,
+                                                                                                    NO_FLAGS_WITHOUT_MODE,
+                                                                                                    1u64,
+                                                                                                    2u64,
+                                                                                                    false,
+                                                                                                    64u16
+                                                                                                ),
+                                                                                            false -> no_libc_candidate()
+                                                                                        }
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+// Mirrors `FilesystemContext::admit` post-selection namespace, service, and signature gates.
+public machine admit_libc_filesystem_call(
+    policy: FilesystemContextPolicy,
+    selection: LibcCandidateSelection,
+    service_admission_status: u8,
+    signature_matches: bool
+) -> LibcFilesystemCallState {
+    match !selection.matched {
+        true ->
+            LibcFilesystemCallState {
+                admit_status: LIBC_ADMIT_NONE,
+                call_kind: LIBC_CALL_NONE,
+                descriptor_effect: DESCRIPTOR_EFFECT_NONE,
+                descriptor_scalar_index: 0u64,
+                allows_current_directory: false,
+                namespace_admission_status: NAMESPACE_STATUS_UNSUPPLIED,
+                path_argument_mask: 0u64,
+                flags_without_mode_index: NO_FLAGS_WITHOUT_MODE
+            },
+        false ->
+            match check_process_namespace(policy) != NAMESPACE_STATUS_OK {
+                true ->
+                    LibcFilesystemCallState {
+                        admit_status: LIBC_ADMIT_ERR_NAMESPACE,
+                        call_kind: selection.call_kind,
+                        descriptor_effect: selection.descriptor_effect,
+                        descriptor_scalar_index: selection.descriptor_scalar_index,
+                        allows_current_directory: selection.allows_current_directory,
+                        namespace_admission_status: check_process_namespace(policy),
+                        path_argument_mask: selection.path_argument_mask,
+                        flags_without_mode_index: selection.flags_without_mode_index
+                    },
+                false ->
+                    match selection.descriptor_effect != DESCRIPTOR_EFFECT_IO && service_admission_status != NAMESPACE_STATUS_OK {
+                        true ->
+                            LibcFilesystemCallState {
+                                admit_status: LIBC_ADMIT_ERR_SERVICES,
+                                call_kind: selection.call_kind,
+                                descriptor_effect: selection.descriptor_effect,
+                                descriptor_scalar_index: selection.descriptor_scalar_index,
+                                allows_current_directory: selection.allows_current_directory,
+                                namespace_admission_status: service_admission_status,
+                                path_argument_mask: selection.path_argument_mask,
+                                flags_without_mode_index: selection.flags_without_mode_index
+                            },
+                        false ->
+                            match selection.descriptor_effect != DESCRIPTOR_EFFECT_IO && !signature_matches {
+                                true ->
+                                    LibcFilesystemCallState {
+                                        admit_status: LIBC_ADMIT_ERR_SIGNATURE,
+                                        call_kind: selection.call_kind,
+                                        descriptor_effect: selection.descriptor_effect,
+                                        descriptor_scalar_index: selection.descriptor_scalar_index,
+                                        allows_current_directory: selection.allows_current_directory,
+                                        namespace_admission_status: service_admission_status,
+                                        path_argument_mask: selection.path_argument_mask,
+                                        flags_without_mode_index: selection.flags_without_mode_index
+                                    },
+                                false ->
+                                    LibcFilesystemCallState {
+                                        admit_status: LIBC_ADMIT_OK,
+                                        call_kind: selection.call_kind,
+                                        descriptor_effect: selection.descriptor_effect,
+                                        descriptor_scalar_index: selection.descriptor_scalar_index,
+                                        allows_current_directory: selection.allows_current_directory,
+                                        namespace_admission_status: service_admission_status,
+                                        path_argument_mask: selection.path_argument_mask,
+                                        flags_without_mode_index: selection.flags_without_mode_index
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `LibcFilesystemCall::path_argument`.
+public machine is_libc_path_argument(
+    call_state: LibcFilesystemCallState,
+    argument_index: u64
+) -> bool {
+    match argument_index < 64u64 {
+        true -> ((call_state.path_argument_mask >> argument_index) & 1u64) != 0u64,
+        false -> false
+    }
+}
+
+// Mirrors `LibcFilesystemCall::validate_path`.
+public machine validate_libc_path(
+    call_state: LibcFilesystemCallState,
+    argument_index: u64,
+    captured_bytes: @[u8]
+) -> bool {
+    match is_libc_path_argument(call_state, argument_index) {
+        false -> true,
+        true -> contains_nul_byte(captured_bytes, 0u64)
+    }
+
+    machine contains_nul_byte(
+        bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index
+    {
+        transition byte_index < bytes.length {
+            false -> false,
+            true ->
+                match bytes[byte_index] == 0u8 {
+                    true -> true,
+                    false -> contains_nul_byte(bytes, byte_index + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `LibcFilesystemCall::descriptor_io`.
+public machine is_libc_descriptor_io(
+    call_state: LibcFilesystemCallState
+) -> bool {
+    call_state.descriptor_effect == DESCRIPTOR_EFFECT_IO
+}
+
+// Mirrors `LibcFilesystemCall::modeled_stream`.
+public machine is_libc_modeled_stream(
+    call_state: LibcFilesystemCallState,
+    has_first_signed_argument: bool,
+    first_signed_argument: i64
+) -> bool {
+    call_state.descriptor_effect == DESCRIPTOR_EFFECT_IO && has_first_signed_argument && first_signed_argument >= 0i64 && first_signed_argument <= 2i64
+}
+
+// Mirrors `LibcFilesystemCall::arguments`.
+public machine translate_libc_arguments(
+    call_state: LibcFilesystemCallState,
+    slots: @[GuestDescriptorSlot],
+    active_length: u64,
+    signed_arguments: @[i64]
+) -> LibcArgumentTranslation
+    requires active_length <= slots.length
+{
+    match call_state.namespace_admission_status != NAMESPACE_STATUS_OK {
+        true -> LibcArgumentTranslation {
+                status: LIBC_ARG_ERR_NAMESPACE,
+                translated_index: 0u64,
+                translated_descriptor: -1i64,
+                has_translation: false
+            },
+        false -> {
+            let flags_ok: u8 = check_flags_without_mode(call_state.flags_without_mode_index, signed_arguments);
+            match flags_ok != LIBC_ARG_OK {
+                true -> LibcArgumentTranslation {
+                        status: flags_ok,
+                        translated_index: 0u64,
+                        translated_descriptor: -1i64,
+                        has_translation: false
+                    },
+                false -> translate_descriptor_operand(call_state, slots, active_length, signed_arguments)
+            }
+        }
+    }
+
+    machine check_flags_without_mode(
+        flags_index: u64,
+        arguments: @[i64]
+    ) -> u8 {
+        match flags_index == NO_FLAGS_WITHOUT_MODE {
+            true -> LIBC_ARG_OK,
+            false ->
+                match flags_index < arguments.length {
+                    false -> LIBC_ARG_ERR_MISSING_FLAGS,
+                    true ->
+                        match (arguments[flags_index] & DARWIN_O_CREAT_FLAG) != 0i64 {
+                            true -> LIBC_ARG_ERR_CREAT_WITHOUT_MODE,
+                            false -> LIBC_ARG_OK
+                        }
+                }
+        }
+    }
+
+    machine translate_descriptor_operand(
+        state: LibcFilesystemCallState,
+        table_slots: @[GuestDescriptorSlot],
+        table_active_length: u64,
+        arguments: @[i64]
+    ) -> LibcArgumentTranslation
+        requires table_active_length <= table_slots.length
+    {
+        match state.descriptor_effect == DESCRIPTOR_EFFECT_NONE || state.descriptor_effect == DESCRIPTOR_EFFECT_ACQUIRE {
+            true -> LibcArgumentTranslation {
+                    status: LIBC_ARG_OK,
+                    translated_index: 0u64,
+                    translated_descriptor: 0i64,
+                    has_translation: false
+                },
+            false -> {
+                let descriptor_index: u64 = match
+                state.descriptor_effect == DESCRIPTOR_EFFECT_USE {
+                    true -> state.descriptor_scalar_index, false -> 0u64
+                }
+                ;
+                let allows_cwd: bool = state.descriptor_effect == DESCRIPTOR_EFFECT_OPEN_AT || (state.descriptor_effect == DESCRIPTOR_EFFECT_USE
+                    && state.allows_current_directory);
+                match descriptor_index < arguments.length {
+                    false ->
+                        LibcArgumentTranslation {
+                            status: LIBC_ARG_ERR_BAD_DESCRIPTOR,
+                            translated_index: descriptor_index,
+                            translated_descriptor: -1i64,
+                            has_translation: false
+                        },
+                    true -> {
+                        let guest_descriptor: i64 = arguments[descriptor_index];
+                        match guest_descriptor < -2147483648i64 || guest_descriptor > 2147483647i64 {
+                            true ->
+                                LibcArgumentTranslation {
+                                    status: LIBC_ARG_ERR_BAD_DESCRIPTOR,
+                                    translated_index: descriptor_index,
+                                    translated_descriptor: -1i64,
+                                    has_translation: false
+                                },
+                            false ->
+                                match guest_descriptor >= 0i64 && guest_descriptor <= 2i64 {
+                                    true ->
+                                        LibcArgumentTranslation {
+                                            status: LIBC_ARG_ERR_STANDARD_STREAM,
+                                            translated_index: descriptor_index,
+                                            translated_descriptor: -1i64,
+                                            has_translation: false
+                                        },
+                                    false ->
+                                        match allows_cwd && guest_descriptor == DARWIN_AT_FDCWD {
+                                            true ->
+                                                LibcArgumentTranslation {
+                                                    status: LIBC_ARG_OK,
+                                                    translated_index: descriptor_index,
+                                                    translated_descriptor: DARWIN_AT_FDCWD,
+                                                    has_translation: true
+                                                },
+                                            false -> {
+                                                let lookup: GuestDescriptorLookupResult = lookup_guest_descriptor(
+                                                    table_slots,
+                                                    table_active_length,
+                                                    guest_descriptor
+                                                );
+                                                match lookup.found {
+                                                    false ->
+                                                        LibcArgumentTranslation {
+                                                            status: LIBC_ARG_OK,
+                                                            translated_index: descriptor_index,
+                                                            translated_descriptor: -1i64,
+                                                            has_translation: true
+                                                        },
+                                                    true ->
+                                                        match lookup.state == DESCRIPTOR_SLOT_UNCERTAIN {
+                                                            true ->
+                                                                LibcArgumentTranslation {
+                                                                    status: LIBC_ARG_ERR_UNCERTAIN_DESCRIPTOR,
+                                                                    translated_index: descriptor_index,
+                                                                    translated_descriptor: -1i64,
+                                                                    has_translation: false
+                                                                },
+                                                            false ->
+                                                                LibcArgumentTranslation {
+                                                                    status: LIBC_ARG_OK,
+                                                                    translated_index: descriptor_index,
+                                                                    translated_descriptor: lookup.native_descriptor,
+                                                                    has_translation: true
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `LibcFilesystemCall::result`.
+public machine translate_libc_result(
+    call_state: LibcFilesystemCallState,
+    slots: @mutable [GuestDescriptorSlot],
+    table_state: GuestDescriptorTableState,
+    has_closed_guest_argument: bool,
+    closed_guest_argument: i64,
+    result_is_unsigned: bool,
+    signed_result: i64,
+    unsigned_result: u64
+) -> LibcResultTranslation
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+{
+    match call_state.descriptor_effect == DESCRIPTOR_EFFECT_NONE && result_is_unsigned {
+        true ->
+            LibcResultTranslation {
+                status: LIBC_RESULT_OK,
+                result_is_unsigned: true,
+                signed_result: 0i64,
+                unsigned_result: unsigned_result,
+                table_state: table_state
+            },
+        false ->
+            match result_is_unsigned {
+                true ->
+                    LibcResultTranslation {
+                        status: LIBC_RESULT_ERR_BAD_RESULT_TYPE,
+                        result_is_unsigned: true,
+                        signed_result: 0i64,
+                        unsigned_result: unsigned_result,
+                        table_state: table_state
+                    },
+                false ->
+                    match call_state.descriptor_effect == DESCRIPTOR_EFFECT_CLOSE {
+                        true ->
+                            match !has_closed_guest_argument || closed_guest_argument < -2147483648i64 || closed_guest_argument > 2147483647i64 {
+                                true ->
+                                    LibcResultTranslation {
+                                        status: LIBC_RESULT_ERR_MISSING_CLOSED_GUEST,
+                                        result_is_unsigned: false,
+                                        signed_result: signed_result,
+                                        unsigned_result: 0u64,
+                                        table_state: table_state
+                                    },
+                                false ->
+                                    match signed_result == 0i64 {
+                                        true -> {
+                                            let next_state: GuestDescriptorTableState = close_guest_descriptor_succeeded(
+                                                slots,
+                                                table_state,
+                                                closed_guest_argument
+                                            );
+                                            LibcResultTranslation {
+                                                status: LIBC_RESULT_OK,
+                                                result_is_unsigned: false,
+                                                signed_result: 0i64,
+                                                unsigned_result: 0u64,
+                                                table_state: next_state
+                                            }
+                                        },
+                                        false -> {
+                                            mark_guest_descriptor_uncertain(slots, table_state.active_length, closed_guest_argument);
+                                            LibcResultTranslation {
+                                                status: LIBC_RESULT_OK,
+                                                result_is_unsigned: false,
+                                                signed_result: signed_result,
+                                                unsigned_result: 0u64,
+                                                table_state: table_state
+                                            }
+                                        }
+                                    }
+                            },
+                        false ->
+                            match signed_result < 0i64 {
+                                true ->
+                                    LibcResultTranslation {
+                                        status: LIBC_RESULT_OK,
+                                        result_is_unsigned: false,
+                                        signed_result: signed_result,
+                                        unsigned_result: 0u64,
+                                        table_state: table_state
+                                    },
+                                false -> {
+                                    let acquires: bool = call_state.descriptor_effect == DESCRIPTOR_EFFECT_ACQUIRE || call_state.descriptor_effect == DESCRIPTOR_EFFECT_OPEN_AT
+                                        || call_state.descriptor_effect == DESCRIPTOR_EFFECT_DUPLICATE;
+                                    match !acquires {
+                                        true ->
+                                            LibcResultTranslation {
+                                                status: LIBC_RESULT_OK,
+                                                result_is_unsigned: false,
+                                                signed_result: signed_result,
+                                                unsigned_result: 0u64,
+                                                table_state: table_state
+                                            },
+                                        false ->
+                                            match signed_result > 2147483647i64 {
+                                                true ->
+                                                    LibcResultTranslation {
+                                                        status: LIBC_RESULT_ERR_BAD_RESULT_TYPE,
+                                                        result_is_unsigned: false,
+                                                        signed_result: signed_result,
+                                                        unsigned_result: 0u64,
+                                                        table_state: table_state
+                                                    },
+                                                false -> {
+                                                    let acquired: GuestDescriptorAcquireResult = acquire_guest_descriptor(slots, table_state, signed_result);
+                                                    match acquired.succeeded {
+                                                        true ->
+                                                            LibcResultTranslation {
+                                                                status: LIBC_RESULT_OK,
+                                                                result_is_unsigned: false,
+                                                                signed_result: acquired.guest_descriptor,
+                                                                unsigned_result: 0u64,
+                                                                table_state: acquired.table_state
+                                                            },
+                                                        false ->
+                                                            LibcResultTranslation {
+                                                                status: LIBC_RESULT_ERR_EXHAUSTED,
+                                                                result_is_unsigned: false,
+                                                                signed_result: -1i64,
+                                                                unsigned_result: 0u64,
+                                                                table_state: acquired.table_state
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
