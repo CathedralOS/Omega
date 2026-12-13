@@ -1,20 +1,68 @@
-// A template's signature lives in its declaring file. Only concrete machines
-// have an Alpha entry. The template body is checked under its declared bounds.
+// Collect static selections before assigning labels. One retained machine
+// has one body, so distinct selections require further specialization.
+data OmegaCallbackSelection {
+    case Absent;
+    case Single(target: i32);
+    case Multiple;
+}
+
+machine OmegaScalarCompiler::static_callback_target(@mutable self, source: @[u8], call: OmegaCallStatementSyntax) -> i32 {
+    let arg: OmegaStaticMachineArgumentSyntax = self.parser.static_machine_arguments[call.first_machine_argument];
+    transition arg.kind {
+        OmegaStaticMachineArgumentKind::Path{first, count} -> path(first, count)
+        _ -> return -1
+    }
+    machine path(first: i32, count: i32) {
+        transition count == 1 { true -> member(self.parser.members[first]) _ -> return -1 }
+    }
+    machine member(span: OmegaRelativeSpan) {
+        return self.resolve_machine(source, span.start, span.end);
+    }
+}
+
+machine OmegaScalarCompiler::demand_callback(@mutable self, callee: i32, target: i32) {
+    transition target >= 0 { true -> demand() _ -> return }
+    machine demand() {
+        self.demand_machine(target);
+        transition self.demand.selections[callee] {
+            OmegaCallbackSelection::Absent -> select()
+            OmegaCallbackSelection::Single{previous} -> compare(previous)
+            _ -> return
+        }
+    }
+    machine select() { self.demand.selections[callee] = OmegaCallbackSelection::Single(target); }
+    machine compare(previous: i32) {
+        transition previous == target { true -> return _ -> conflict() }
+    }
+    machine conflict() { self.demand.selections[callee] = OmegaCallbackSelection::Multiple; }
+}
+
+// Templates stay abstract until the selected implementation satisfies the
+// declared contract. A specialized entry still requires its static argument.
 data OmegaStaticBody {
     case Concrete;
     case Template(signature: i32);
+    case Specialized(target: i32);
 }
 
 machine OmegaScalarCompiler::concrete_machine(@mutable self, owner: i32) -> i32 {
     transition self.static_bodies[owner] {
-        OmegaStaticBody::Concrete -> return 1
+        OmegaStaticBody::Template{signature} -> return 0
+        _ -> return 1
+    }
+}
+
+machine OmegaScalarCompiler::matches_selection(@mutable self, owner: i32, selected: i32) -> i32 {
+    transition self.static_bodies[owner] {
+        OmegaStaticBody::Concrete -> return selected < 0
+        OmegaStaticBody::Specialized{target} -> return target == selected
         _ -> return 0
     }
 }
 
 machine OmegaScalarCompiler::static_callable_header(@mutable self, row: OmegaMachineStateSyntax) -> i32 {
     transition (row.static_parameter_count == 1) && (row.lexical_parent < 0) &&
-        (row.parameter_count == 0) && (row.has_return_type == 0) && (row.requirement_count == 0) {
+        (row.has_return_type == 0) && (row.requirement_count == 0) {
         true -> binder(self.parser.static_parameters[row.first_static_parameter])
         _ -> return 0
     }
@@ -122,9 +170,40 @@ machine OmegaScalarCompiler::check_static_body(@mutable self, source: @[u8], own
         transition (call.owner_type < 0) && (call.receiver_member_count == 0) && (call.name_member_count == 1) &&
             (call.receiver_starts_at_self == 0) && (call.machine_argument_count == 0) && (call.acknowledgements == 0) &&
             (self.parser.sources.equal_name(source, param.name, self.parser.members[call.target_member]) == 1) {
-            true -> retain(signature)
+            true -> selection(signature)
             _ -> unsupported()
         }
+    }
+    machine selection(signature: i32) {
+        transition self.demand.selections[owner] {
+            OmegaCallbackSelection::Absent -> retain(signature)
+            OmegaCallbackSelection::Single{target} -> candidate(signature, target)
+            _ -> unsupported()
+        }
+    }
+    machine candidate(signature: i32, target: i32) {
+        transition (owner != target) && (self.demand.machines[target] == 1) &&
+            (self.declaration_unit(OmegaDeclarationKind::Machine, owner) == self.declaration_unit(OmegaDeclarationKind::Machine, target)) {
+            true -> implementation(target, self.parser.machine_items[target], self.parser.callable_signatures[signature])
+            _ -> unsupported()
+        }
+    }
+    machine implementation(target: i32, item: OmegaMachineSyntax, contract: OmegaCallableSignatureSyntax) {
+        transition (item.state_count > 0) && (item.is_bodyless == 0) && (item.is_boundary == 0) &&
+            (self.concrete_unit_signature(source, contract) == 1) {
+            true -> compatible(target, item, contract, self.unit_requirement_effects(source, contract.first_clause, contract.clause_count))
+            _ -> unsupported()
+        }
+    }
+    machine compatible(target: i32, item: OmegaMachineSyntax, contract: OmegaCallableSignatureSyntax, flags: i32) {
+        transition self.check_unit_implementation(source, item, -1, contract, flags) {
+            1 -> specialize(target)
+            _ -> return 0
+        }
+    }
+    machine specialize(target: i32) {
+        self.static_bodies[owner] = OmegaStaticBody::Specialized(target);
+        return 1;
     }
     machine retain(signature: i32) {
         self.static_bodies[owner] = OmegaStaticBody::Template(signature);
@@ -185,7 +264,7 @@ machine OmegaScalarCompiler::mutable_signature_parameters(@mutable self, source:
 machine OmegaScalarCompiler::check_mutable_signature_arguments(@mutable self, source: @[u8],
     required: i32, provided: i32, count: i32) -> i32 {
     transition count > 0 {
-        true -> parameter(self.parser.machine_parameters[provided], self.construction.required_carriers[required])
+        true -> parameter(self.parser.machine_parameters[self.parameter_syntax_row(provided)], self.construction.required_carriers[required])
         _ -> return 1
     }
     machine parameter(row: OmegaMachineParameterSyntax, wanted: i32) {

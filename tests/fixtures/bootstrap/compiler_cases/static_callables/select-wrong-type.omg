@@ -1,0 +1,11 @@
+data Cell { value: u8; }
+data Action = machine(cell: @mutable Cell);
+machine apply<const Callback: Action>(item: @mutable Cell) {
+    Callback(item);
+}
+machine write(cell: @mutable u8) { $cell = 42; }
+machine main() -> u8 {
+    mutable result: Cell;
+    apply::<write>(@mutable result);
+    result.value
+}

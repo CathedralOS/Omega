@@ -11,7 +11,7 @@ effect	refuse	1	0	Callback: Action
 diverges	refuse	1	0	Callback: Action
 private	refuse	1	0	Callback: Action
 ordinary	refuse	2	0	apply();
-request	refuse	2	0	apply::<
+request	exit	42
 transfer	refuse	2	0	apply() }
 as-entry	refuse	2	0	main<const
 overlap	refuse	1
@@ -19,3 +19,21 @@ after	refuse	2	0	Callback: Action
 shadow	refuse	2	0	Callback: Action
 shadow-call	refuse	2	0	Callback: Action
 local-error	refuse	2	0	mutable item: Missing
+select-write	exit	42
+select-alternate	exit	43
+select-twice	exit	42
+select-late	exit	42
+select-forwarded	exit	42
+select-bound	exit	42
+select-distinct	refuse	2	0	Callback: Action
+select-plain	refuse	2	0	apply(@mutable result)
+select-wrong-type	refuse	1	0	cell: @mutable u8
+select-wrong-effect	refuse	1	0	crashes? Trap
+select-wrong-arg	refuse	1	0	@mutable result
+select-wrong-arity	refuse	1	0	machine write()
+select-missing	refuse	2	0	apply::<missing>
+select-extra	refuse	2	0	apply::<write,
+select-wrong-ordinary	refuse	2	0	write::<write>
+select-guarded	refuse	2	0	machine write(
+select-wrong-output	refuse	1	0	machine write(
+select-transfer	refuse	2	0	apply(item)
