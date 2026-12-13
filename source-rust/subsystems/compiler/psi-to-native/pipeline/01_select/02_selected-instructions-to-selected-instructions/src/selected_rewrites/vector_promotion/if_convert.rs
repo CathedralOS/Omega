@@ -1178,16 +1178,8 @@ fn replace_vreg_uses(
     if subst.is_empty() {
         return;
     }
-    let resolve = |mut v: VirtualRegisterId| -> VirtualRegisterId {
-        for _ in 0..8 {
-            if let Some(&next) = subst.get(&v) {
-                v = next;
-            } else {
-                break;
-            }
-        }
-        v
-    };
+    let resolve = |v: VirtualRegisterId| -> VirtualRegisterId { resolve_subst_vreg(subst, v) };
+    let resolved_subst_targets = collect_resolved_subst_targets(subst);
     let mut sv_by_vreg: DenseIdMap<VirtualRegisterId, ValueId> =
         DenseIdMap::with_capacity(function.virtual_registers.len());
     for r in &mut function.virtual_registers {
@@ -1198,7 +1190,7 @@ fn replace_vreg_uses(
                 sv_by_vreg.insert(r.id, source_value);
             }
             VirtualRegisterOrigin::InstructionScratch { instruction, .. }
-                if subst.values().any(|&v| resolve(v) == r.id) =>
+                if resolved_subst_targets.contains(r.id.0) =>
             {
                 let sv = alloc_value_id(next_value_id);
                 r.origin = VirtualRegisterOrigin::InstructionResult {
@@ -3022,3 +3014,46 @@ pub(super) fn if_convert_diamonds(
 }
 
 pub(super) use super::flag_reuse::fold_select_flag_reuse;
+
+fn resolve_subst_vreg(
+    subst: &TrackedVregMap<VirtualRegisterId>,
+    mut vreg: VirtualRegisterId,
+) -> VirtualRegisterId {
+    for _ in 0..8 {
+        if let Some(&next) = subst.get(&vreg) {
+            vreg = next;
+        } else {
+            break;
+        }
+    }
+    vreg
+}
+
+fn collect_resolved_subst_targets(subst: &TrackedVregMap<VirtualRegisterId>) -> StampSet {
+    let mut targets = StampSet::new();
+    for &value_vreg in subst.values() {
+        targets.insert(resolve_subst_vreg(subst, value_vreg).0);
+    }
+    targets
+}
+
+#[cfg(test)]
+mod subst_target_set_tests {
+    use super::*;
+
+    #[test]
+    fn resolved_subst_targets_tracks_chain_endpoints_in_linear_time() {
+        let mut subst: TrackedVregMap<VirtualRegisterId> = TrackedVregMap::new();
+        subst.insert(VirtualRegisterId(1), VirtualRegisterId(2));
+        subst.insert(VirtualRegisterId(2), VirtualRegisterId(3));
+        subst.insert(VirtualRegisterId(3), VirtualRegisterId(7));
+        subst.insert(VirtualRegisterId(5), VirtualRegisterId(9));
+        let targets = collect_resolved_subst_targets(&subst);
+        assert!(targets.contains(7));
+        assert!(targets.contains(9));
+        assert!(!targets.contains(1));
+        assert!(!targets.contains(2));
+        assert!(!targets.contains(3));
+        assert!(!targets.contains(5));
+    }
+}

@@ -319,3 +319,18 @@ public machine test_lower_arm_shared_defs_elision_and_remapping()
         && res.out_instructions[1u64].def_vreg == 21u32 && res.remap_valid[6u64] && res.remap_vreg[6u64] == 20u32 && res.remap_valid[5u64] && res.remap_vreg[5u64] == 21u32
         && res.next_vreg_id == 22u32);
 }
+
+public machine test_resolved_subst_targets_mask_tracks_chain_endpoints()
+    satisfies IfConvertTests::run
+    crashes? Trap
+{
+    let none: u32 = |ic|::NO_SUBST_VREG;
+    // Chains: 1 -> 2 -> 3 -> 7, and 5 -> 9.
+    let subst: [u32; 10] = [none, 2u32, 3u32, 7u32, none, 9u32, none, none, none, none];
+    require_true(|ic|::resolve_subst_vreg(@subst[..], 1u32) == 7u32);
+    require_true(|ic|::resolve_subst_vreg(@subst[..], 5u32) == 9u32);
+    require_true(|ic|::resolve_subst_vreg(@subst[..], 4u32) == 4u32);
+    let mask: u64 = |ic|::collect_resolved_subst_targets_mask(@subst[..], 10u64);
+    // Endpoints are v7 (1 << 7 = 128) and v9 (1 << 9 = 512) => 640.
+    require_true(mask == 640u64);
+}

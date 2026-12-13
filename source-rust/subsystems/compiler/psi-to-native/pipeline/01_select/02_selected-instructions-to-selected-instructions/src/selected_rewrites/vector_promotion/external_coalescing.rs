@@ -1002,80 +1002,53 @@ pub(super) fn coalesce_16byte_vector_copies(
     // 1. Track all single-def frame pointers (including escaping Local and
     //    Outgoing/Incoming slots) and general pointer offsets.
     let mut all_frame_ptrs: StampMap<(FrameStorageSlotId, u32)> = StampMap::new();
-    let mut frame_ptr_count = 0usize;
+    let mut frame_roots: Vec<VirtualRegisterId> = Vec::new();
+    let mut frame_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
+    let mut base_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
     let mut base_ptr_map: StampMap<(VirtualRegisterId, u32)> = StampMap::new();
-    let mut base_ptr_count = 0usize;
     for block in &function.blocks {
         for inst in &block.instructions {
-            if let SelectedInstructionKind::FrameAddress { slot, byte_offset } = inst.kind
-                && inst.operands.len() == 1
-                && !is_multi_def(inst.operands[0].virtual_register)
-            {
-                let key = inst.operands[0].virtual_register.0;
-                if !all_frame_ptrs.contains_key(key) {
-                    frame_ptr_count += 1;
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Single pass collects FrameAddress roots and CopyI64/AddressOffset propagation edges.
+            match inst.kind {
+                SelectedInstructionKind::FrameAddress { slot, byte_offset }
+                    if inst.operands.len() == 1
+                        && !is_multi_def(inst.operands[0].virtual_register) =>
+                {
+                    let dst = inst.operands[0].virtual_register;
+                    if !all_frame_ptrs.contains_key(dst.0) {
+                        frame_roots.push(dst);
+                    }
+                    all_frame_ptrs.insert(dst.0, (slot, byte_offset));
                 }
-                all_frame_ptrs.insert(key, (slot, byte_offset));
+                SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if !is_multi_def(dst) {
+                        frame_edges.push((src, dst, 0));
+                        if !is_multi_def(src) {
+                            base_edges.push((src, dst, 0));
+                        }
+                    }
+                }
+                SelectedInstructionKind::AddressOffset { byte_offset }
+                    if inst.operands.len() == 2 =>
+                {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if !is_multi_def(dst) {
+                        frame_edges.push((src, dst, byte_offset));
+                        if !is_multi_def(src) {
+                            base_edges.push((src, dst, byte_offset));
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }
-    for _ in 0..8 {
-        let prev_frame = frame_ptr_count;
-        let prev_base = base_ptr_count;
-        for block in &function.blocks {
-            for inst in &block.instructions {
-                #[allow(clippy::wildcard_enum_match_arm)]
-                // Frame/base pointer propagation tracks only CopyI64 and AddressOffset.
-                match inst.kind {
-                    SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if !is_multi_def(dst) {
-                            if let Some(&orig) = all_frame_ptrs.get(src.0)
-                                && !all_frame_ptrs.contains_key(dst.0)
-                            {
-                                all_frame_ptrs.insert(dst.0, orig);
-                                frame_ptr_count += 1;
-                            }
-                            if !is_multi_def(src) && !base_ptr_map.contains_key(dst.0) {
-                                let (root, off) =
-                                    base_ptr_map.get(src.0).copied().unwrap_or((src, 0));
-                                base_ptr_map.insert(dst.0, (root, off));
-                                base_ptr_count += 1;
-                            }
-                        }
-                    }
-                    SelectedInstructionKind::AddressOffset { byte_offset }
-                        if inst.operands.len() == 2 =>
-                    {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if !is_multi_def(dst) {
-                            if let Some(&(slot, off)) = all_frame_ptrs.get(src.0)
-                                && let Some(sum) = off.checked_add(byte_offset)
-                                && !all_frame_ptrs.contains_key(dst.0)
-                            {
-                                all_frame_ptrs.insert(dst.0, (slot, sum));
-                                frame_ptr_count += 1;
-                            }
-                            if !is_multi_def(src) && !base_ptr_map.contains_key(dst.0) {
-                                let (root, off) =
-                                    base_ptr_map.get(src.0).copied().unwrap_or((src, 0));
-                                if let Some(sum) = off.checked_add(byte_offset) {
-                                    base_ptr_map.insert(dst.0, (root, sum));
-                                    base_ptr_count += 1;
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        if frame_ptr_count == prev_frame && base_ptr_count == prev_base {
-            break;
-        }
-    }
+    propagate_frame_ptrs_worklist(frame_roots, &mut frame_edges, &mut all_frame_ptrs);
+    propagate_base_ptrs_worklist(&mut base_edges, &mut base_ptr_map);
 
     // 2. Seed vector-typed byte ranges on frame slots from 128-bit packed ops
     //    and packed loads/stores. Exclude slots touched by 256-bit vector ops
@@ -1568,28 +1541,17 @@ pub(super) fn coalesce_16byte_vector_copies(
         }
     }
     if vec256_rows.is_some() && !vec256_slots.is_empty() {
-        for _ in 0..8 {
-            let mut changed = false;
-            for q in &all_quads {
-                let src_256 = matches!(q.lo.src_addr, CopyAddr::Frame { slot, .. } if vec256_slots.contains(&slot));
-                let dst_256 = matches!(q.lo.dst_addr, CopyAddr::Frame { slot, .. } if vec256_slots.contains(&slot));
-                if src_256
-                    && !dst_256
-                    && let CopyAddr::Frame { slot, .. } = q.lo.dst_addr
-                {
-                    changed |= vec256_slots.insert(slot);
-                }
-                if dst_256
-                    && !src_256
-                    && let CopyAddr::Frame { slot, .. } = q.lo.src_addr
-                {
-                    changed |= vec256_slots.insert(slot);
-                }
-            }
-            if !changed {
-                break;
+        let mut slot_pairs: Vec<(FrameStorageSlotId, FrameStorageSlotId)> = Vec::new();
+        for quad in &all_quads {
+            if let (CopyAddr::Frame { slot: src_slot, .. }, CopyAddr::Frame { slot: dst_slot, .. }) =
+                (quad.lo.src_addr, quad.lo.dst_addr)
+                && src_slot != dst_slot
+            {
+                slot_pairs.push((src_slot, dst_slot));
+                slot_pairs.push((dst_slot, src_slot));
             }
         }
+        propagate_vec256_slots_worklist(&mut slot_pairs, &mut vec256_slots);
     }
 
     // 6. Rewrite every quad that touches a vector-typed slot into
@@ -2005,4 +1967,175 @@ pub(super) fn coalesce_16byte_vector_copies(
         }
     }
     Ok(true)
+}
+
+fn propagate_frame_ptrs_worklist(
+    mut worklist: Vec<VirtualRegisterId>,
+    edges: &mut [(VirtualRegisterId, VirtualRegisterId, u32)],
+    all_frame_ptrs: &mut StampMap<(FrameStorageSlotId, u32)>,
+) {
+    if worklist.is_empty() || edges.is_empty() {
+        return;
+    }
+    edges.sort_by_key(|edge| edge.0.0);
+    let mut head_index = 0usize;
+    while head_index < worklist.len() {
+        let src_vreg = worklist[head_index];
+        head_index += 1;
+        let Some(&(slot, base_offset)) = all_frame_ptrs.get(src_vreg.0) else {
+            continue;
+        };
+        let start_edge = edges.partition_point(|edge| edge.0.0 < src_vreg.0);
+        for &(edge_src, dst_vreg, byte_offset) in &edges[start_edge..] {
+            if edge_src != src_vreg {
+                break;
+            }
+            if !all_frame_ptrs.contains_key(dst_vreg.0)
+                && let Some(sum) = base_offset.checked_add(byte_offset)
+            {
+                all_frame_ptrs.insert(dst_vreg.0, (slot, sum));
+                worklist.push(dst_vreg);
+            }
+        }
+    }
+}
+
+fn propagate_base_ptrs_worklist(
+    edges: &mut [(VirtualRegisterId, VirtualRegisterId, u32)],
+    base_ptr_map: &mut StampMap<(VirtualRegisterId, u32)>,
+) {
+    if edges.is_empty() {
+        return;
+    }
+    let mut has_incoming = StampSet::new();
+    for &(_, dst_vreg, _) in edges.iter() {
+        has_incoming.insert(dst_vreg.0);
+    }
+    edges.sort_by_key(|edge| edge.0.0);
+    let mut worklist: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
+    let mut seeded_roots = StampSet::new();
+    for &(src_vreg, _, _) in edges.iter() {
+        if !has_incoming.contains(src_vreg.0) && seeded_roots.insert(src_vreg.0) {
+            worklist.push((src_vreg, src_vreg, 0));
+        }
+    }
+    let drain = |worklist: &mut Vec<(VirtualRegisterId, VirtualRegisterId, u32)>,
+                 head_index: &mut usize,
+                 edges: &[(VirtualRegisterId, VirtualRegisterId, u32)],
+                 base_ptr_map: &mut StampMap<(VirtualRegisterId, u32)>| {
+        while *head_index < worklist.len() {
+            let (src_vreg, root_vreg, base_offset) = worklist[*head_index];
+            *head_index += 1;
+            let start_edge = edges.partition_point(|edge| edge.0.0 < src_vreg.0);
+            for &(edge_src, dst_vreg, byte_offset) in &edges[start_edge..] {
+                if edge_src != src_vreg {
+                    break;
+                }
+                if !base_ptr_map.contains_key(dst_vreg.0)
+                    && let Some(sum) = base_offset.checked_add(byte_offset)
+                {
+                    base_ptr_map.insert(dst_vreg.0, (root_vreg, sum));
+                    worklist.push((dst_vreg, root_vreg, sum));
+                }
+            }
+        }
+    };
+    let mut head_index = 0usize;
+    drain(&mut worklist, &mut head_index, edges, base_ptr_map);
+    // Fallback for any disconnected pure cycle where every node has an incoming edge.
+    for &(src_vreg, dst_vreg, _) in edges.iter() {
+        if !base_ptr_map.contains_key(dst_vreg.0) && seeded_roots.insert(src_vreg.0) {
+            worklist.push((src_vreg, src_vreg, 0));
+            drain(&mut worklist, &mut head_index, edges, base_ptr_map);
+        }
+    }
+}
+
+fn propagate_vec256_slots_worklist(
+    slot_pairs: &mut Vec<(FrameStorageSlotId, FrameStorageSlotId)>,
+    vec256_slots: &mut FlatSet<FrameStorageSlotId>,
+) {
+    if vec256_slots.is_empty() || slot_pairs.is_empty() {
+        return;
+    }
+    slot_pairs.sort_unstable();
+    slot_pairs.dedup();
+    let mut worklist: Vec<FrameStorageSlotId> = vec256_slots.iter().copied().collect();
+    let mut head_index = 0usize;
+    while head_index < worklist.len() {
+        let src_slot = worklist[head_index];
+        head_index += 1;
+        let start_edge = slot_pairs.partition_point(|&(left, _)| left < src_slot);
+        for &(left, right) in &slot_pairs[start_edge..] {
+            if left != src_slot {
+                break;
+            }
+            if vec256_slots.insert(right) {
+                worklist.push(right);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod ptr_and_slot_bfs_tests {
+    use super::*;
+
+    #[test]
+    fn frame_base_and_vec256_slot_bfs_propagate_deep_reverse_chains() {
+        let slot_a = FrameStorageSlotId::Local(LocalStorageSlotId::Boundary {
+            operation: semantic_vocabulary::OperationId::new(1).unwrap(),
+        });
+        let slot_b = FrameStorageSlotId::Local(LocalStorageSlotId::Boundary {
+            operation: semantic_vocabulary::OperationId::new(2).unwrap(),
+        });
+        let slot_c = FrameStorageSlotId::Local(LocalStorageSlotId::Boundary {
+            operation: semantic_vocabulary::OperationId::new(3).unwrap(),
+        });
+        let slot_d = FrameStorageSlotId::Local(LocalStorageSlotId::Boundary {
+            operation: semantic_vocabulary::OperationId::new(4).unwrap(),
+        });
+
+        let mut all_frame_ptrs: StampMap<(FrameStorageSlotId, u32)> = StampMap::new();
+        all_frame_ptrs.insert(1, (slot_a, 8));
+        let mut frame_edges = vec![
+            (VirtualRegisterId(3), VirtualRegisterId(4), 16),
+            (VirtualRegisterId(2), VirtualRegisterId(3), 0),
+            (VirtualRegisterId(1), VirtualRegisterId(2), 8),
+        ];
+        propagate_frame_ptrs_worklist(
+            vec![VirtualRegisterId(1)],
+            &mut frame_edges,
+            &mut all_frame_ptrs,
+        );
+        assert_eq!(all_frame_ptrs.get(4), Some(&(slot_a, 32)));
+
+        let mut base_edges = vec![
+            (VirtualRegisterId(12), VirtualRegisterId(13), 16),
+            (VirtualRegisterId(11), VirtualRegisterId(12), 8),
+            (VirtualRegisterId(10), VirtualRegisterId(11), 4),
+        ];
+        let mut base_map: StampMap<(VirtualRegisterId, u32)> = StampMap::new();
+        propagate_base_ptrs_worklist(&mut base_edges, &mut base_map);
+        assert_eq!(base_map.get(11), Some(&(VirtualRegisterId(10), 4)));
+        assert_eq!(base_map.get(12), Some(&(VirtualRegisterId(10), 12)));
+        assert_eq!(base_map.get(13), Some(&(VirtualRegisterId(10), 28)));
+
+        // Undirected slot chain: a -> b -> c <- d (starting from a reaches b, c, d).
+        let mut vec256_slots: FlatSet<FrameStorageSlotId> = FlatSet::new();
+        vec256_slots.insert(slot_a);
+        let mut pairs = vec![
+            (slot_a, slot_b),
+            (slot_b, slot_a),
+            (slot_b, slot_c),
+            (slot_c, slot_b),
+            (slot_d, slot_c),
+            (slot_c, slot_d),
+        ];
+        propagate_vec256_slots_worklist(&mut pairs, &mut vec256_slots);
+        assert!(vec256_slots.contains(&slot_a));
+        assert!(vec256_slots.contains(&slot_b));
+        assert!(vec256_slots.contains(&slot_c));
+        assert!(vec256_slots.contains(&slot_d));
+    }
 }
