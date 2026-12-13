@@ -267,6 +267,49 @@ public machine test_atomic_type_walk_checks_the_last_child_after_repeated_back_e
     }
 }
 
+public machine test_atomic_parameter_positions_require_a_complete_boundary()
+    satisfies SyncProgressAndReachabilityTests::run
+    crashes? Trap
+{
+    mutable types: [|srb|::TypeNode; 3];
+    types[1].type_id = 1;
+    types[1].shape = |srb|::SHAPE_SCALAR;
+    types[2].type_id = 2;
+    types[2].shape = |srb|::SHAPE_ATOMIC_CELL;
+    mutable boundaries: [|srb|::BoundaryDecl; 1];
+    boundaries[0].boundary_id = 7;
+    boundaries[0].has_abi = true;
+    boundaries[0].param_count = 4;
+    boundaries[0].param_0_type = 1;
+    boundaries[0].param_1_type = 1;
+    boundaries[0].param_2_type = 1;
+    // A fourth declared input has no slot in this representation.
+    check(@types[..], @boundaries[..], |srb|::BOUNDARY_FAIL_CLOSED);
+    boundaries[0].param_count = 3;
+    check(@types[..], @boundaries[..], 0);
+    boundaries[0].param_2_type = 0;
+    check(@types[..], @boundaries[..], |srb|::BOUNDARY_FAIL_CLOSED);
+    boundaries[0].param_2_type = 2;
+    check(@types[..], @boundaries[..], 4);
+    boundaries[0].param_0_type = 2;
+    check(@types[..], @boundaries[..], 5);
+    boundaries[0].param_count = 2;
+    check(@types[..], @boundaries[..], 1);
+    boundaries[0].param_count = 0;
+    check(@types[..], @boundaries[..], 0);
+
+    machine check(
+        types: @[|srb|::TypeNode],
+        boundaries: @[|srb|::BoundaryDecl],
+        expected: u64
+    )
+        crashes? Trap
+    {
+        assert_true(|srb|::pure_external_boundary_atomic_param_mask(types, boundaries, 7) == expected);
+        assert_true(|srb|::is_non_atomic_external_boundary(types, boundaries, 7) == (expected == 0u64));
+    }
+}
+
 public machine test_boundary_classification()
     satisfies SyncProgressAndReachabilityTests::run
     crashes? Trap

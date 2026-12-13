@@ -342,95 +342,75 @@ machine type_atomic_walk(
     }
 }
 
-machine boundary_header_pure(
-    types: @[TypeNode],
-    b: BoundaryDecl
-) -> bool {
-    transition (!b.has_abi || b.has_callbacks_or_sync) {
-        true -> false,
-        false -> {
-            let attach_ok: bool = b.attachment_type == 0u64 || !structural_type_may_contain_atomic(types, b.attachment_type);
-            let result_ok: bool = b.result_type == 0u64 || !structural_type_may_contain_atomic(types, b.result_type);
-            attach_ok && result_ok
-        }
-    }
-}
-
-/// 1:1 port of `pure_external_boundary_atomic_param_indices` returning a bitmask
-/// (or `BOUNDARY_FAIL_CLOSED` for `None`).
+/// Set one bit per structural argument that may carry atomic storage.
+/// An incomplete declaration or another observation path fails closed.
 public machine pure_external_boundary_atomic_param_mask(
     types: @[TypeNode],
     boundaries: @[BoundaryDecl],
     boundary_id: u64
 ) -> u64 {
-    let idx: u64 = find_boundary_index(boundaries, 0u64, boundary_id);
-    transition (idx < boundaries.length) {
-        false -> BOUNDARY_FAIL_CLOSED,
-        true -> {
-            let b: BoundaryDecl = boundaries[idx];
-            transition (b.exec_kind == EXEC_HOSTED_OR_NUMERIC) {
-                true -> 0u64,
-                false -> {
-                    transition (!boundary_header_pure(types, b)) {
-                        true -> BOUNDARY_FAIL_CLOSED,
-                        false -> {
-                            let m0: u64 = param_atomic_bit(types, b.param_count > 0u64, b.param_0_type, 1u64);
-                            let m1: u64 = param_atomic_bit(types, b.param_count > 1u64, b.param_1_type, 2u64);
-                            let m2: u64 = param_atomic_bit(types, b.param_count > 2u64, b.param_2_type, 4u64);
-                            m0 | m1 | m2
-                        }
-                    }
-                }
-            }
-        }
-    }
+    scan_atomic_parameters(types, boundaries, boundary_id, false)
 }
 
-machine param_atomic_bit(
-    types: @[TypeNode],
-    active: bool,
-    type_id: u64,
-    bit: u64
-) -> u64 {
-    transition (active && structural_type_may_contain_atomic(types, type_id)) {
-        true -> bit,
-        false -> 0u64
-    }
-}
-
-/// 1:1 port of `is_non_atomic_external_boundary` with short-circuiting param scan.
 public machine is_non_atomic_external_boundary(
     types: @[TypeNode],
     boundaries: @[BoundaryDecl],
     boundary_id: u64
 ) -> bool {
-    let idx: u64 = find_boundary_index(boundaries, 0u64, boundary_id);
-    transition (idx < boundaries.length) {
-        false -> false,
-        true -> {
-            let b: BoundaryDecl = boundaries[idx];
-            transition (b.exec_kind == EXEC_HOSTED_OR_NUMERIC) {
-                true -> true,
-                false -> {
-                    transition (!boundary_header_pure(types, b)) {
-                        true -> false,
-                        false -> {
-                            let p0_bad: bool = b.param_count > 0u64 && structural_type_may_contain_atomic(types, b.param_0_type);
-                            transition (p0_bad) {
-                                true -> false,
-                                false -> {
-                                    let p1_bad: bool = b.param_count > 1u64 && structural_type_may_contain_atomic(types, b.param_1_type);
-                                    transition (p1_bad) {
-                                        true -> false,
-                                        false -> {
-                                            !(b.param_count > 2u64 && structural_type_may_contain_atomic(types, b.param_2_type))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    scan_atomic_parameters(types, boundaries, boundary_id, true) == 0u64
+}
+
+machine scan_atomic_parameters(
+    types: @[TypeNode],
+    boundaries: @[BoundaryDecl],
+    boundary_id: u64,
+    stop_after_first: bool
+) -> u64 {
+    let index: u64 = find_boundary_index(boundaries, 0u64, boundary_id);
+    match {
+        index >= boundaries.length -> BOUNDARY_FAIL_CLOSED,
+        boundaries[index].exec_kind == EXEC_HOSTED_OR_NUMERIC -> 0u64,
+        _ -> {
+            let boundary: BoundaryDecl = boundaries[index];
+            let parameters: [u64; 3] = [
+                boundary.param_0_type,
+                boundary.param_1_type,
+                boundary.param_2_type
+            ];
+            match {
+                !boundary.has_abi || boundary.has_callbacks_or_sync -> BOUNDARY_FAIL_CLOSED,
+                boundary.param_count > parameters.length -> BOUNDARY_FAIL_CLOSED,
+                boundary.attachment_type != 0u64 && structural_type_may_contain_atomic(types, boundary.attachment_type) -> BOUNDARY_FAIL_CLOSED,
+                boundary.result_type != 0u64 && structural_type_may_contain_atomic(types, boundary.result_type) -> BOUNDARY_FAIL_CLOSED,
+                _ -> scan_parameter_types(types, @parameters[..boundary.param_count], 0u64, 0u64, stop_after_first)
+            }
+        }
+    }
+}
+
+machine scan_parameter_types(
+    types: @[TypeNode],
+    parameters: @[u64],
+    index: u64,
+    mask: u64,
+    stop_after_first: bool
+) -> u64
+    requires index <= parameters.length
+    requires parameters.length <= 3u64
+    terminates by parameters.length - index
+{
+    match {
+        index == parameters.length -> mask,
+        parameters[index] == 0u64 -> BOUNDARY_FAIL_CLOSED,
+        _ -> {
+            let observed: bool = structural_type_may_contain_atomic(types, parameters[index]);
+            let next_mask: u64 = match observed {
+                true -> mask | (1u64 << index),
+                false -> mask
+            };
+            match stop_after_first && observed {
+                true -> next_mask,
+                false -> scan_parameter_types(types, parameters, index + 1u64, next_mask, stop_after_first)
             }
         }
     }
