@@ -2250,37 +2250,38 @@ public machine lower_nested_inline_rec_by_did(
             is_sl_str -> |lidx|::lower_slice_arg(src, prog, ts, vi, |psi|::TY_U8, false, base, ir),
             is_sub_sum && |psi|::is_data_type(b_fty) && sum_did_nf > 0 && sum_did_nf < |arena|::MAX_DECLS ->
                 lower_unit_sum_nf(src, prog, ts, vi, is_q_sum, sum_did_nf, fi.type_id, f_pos, base, ir),
-            is_sub_call -> lower_acyclic_leaf_call(src, prog, mono, ts, vi, base, fi.type_id, ir),
+            is_sub_call -> lower_acyclic_leaf_call(src, prog, mono, ts, vi, base, |psi|::TY_NONE, ir),
             is_sub_at -> |lcst|::lower_borrow_expr(src, prog, ts, vi, base, fi.type_id, ir),
-            is_sub_fld -> lower_field_read_ex_mono(src, prog, mono, ts, vi, base, fi.type_id, false, ir),
+            is_sub_fld -> lower_field_read_ex_mono(src, prog, mono, ts, vi, base, |psi|::TY_NONE, false, ir),
             _ -> lower_acyclic_val_expr(src, prog, ts, vi, base, fi.type_id, ir)
         };
-        let sc_res: |lcor|::ExprResult = match {
-            is_sub_call && raw_val.val_id > 0 && raw_val.type_id == |psi|::TY_BOOL && raw_val.next_tok < 4094 && (|lcor|::tok_kind(ts, raw_val.next_tok) == |lex|::TOK_AMP2 || |lcor|::tok_kind(ts, raw_val.next_tok) == |lex|::TOK_PIPE2) ->
-                walk_sc_nf(src, prog, mono, ts, raw_val, base, ir),
-            (is_sub_call || is_sub_fld) && raw_val.val_id > 0 && raw_val.next_tok < 4094 && |lcor|::infix_bp(|lcor|::tok_kind(ts, raw_val.next_tok)) > 0 ->
+        // A projection or call has its own type. Apply its postfix casts
+        // before reducing operators, then check the completed field value.
+        let operand: |lcor|::ExprResult = match is_sub_call || is_sub_fld || is_sl_str || is_sl_lit || is_sl_at_arg {
+            true -> |cursor|::finish_atom(src, prog, ts, raw_val, base, ir),
+            _ -> raw_val
+        };
+        let token: u16 = |lcor|::tok_kind(ts, operand.next_tok);
+        transition {
+            operand.val_id == 0 || (!is_sub_call && !is_sub_fld) -> operand,
+            is_sub_call && operand.type_id == |psi|::TY_BOOL && (token == |lex|::TOK_AMP2 || token == |lex|::TOK_PIPE2) ->
+                walk_sc_nf(src, prog, mono, ts, operand, base, ir),
+            |lcor|::infix_bp(token) > 0 ->
                 lower_acyclic_pratt_from(
                     src,
                     prog,
                     ts,
                     |lcor|::PrattState {
                         mode: 1,
-                        tok: raw_val.next_tok,
-                        val_id: raw_val.val_id,
-                        type_id: raw_val.type_id
+                        tok: operand.next_tok,
+                        val_id: operand.val_id,
+                        type_id: operand.type_id
                     },
                     fi.type_id,
                     base,
                     ir
                 ),
-            _ -> raw_val
-        };
-        match (is_sub_call || is_sub_fld || is_sl_str || is_sl_lit || is_sl_at_arg) && sc_res.val_id > 0 && sc_res.next_tok < 4093 && |lcor|::tok_kind(
-                ts,
-                sc_res.next_tok
-            ) == |lex|::TOK_AS {
-            true -> |lcst|::apply_cast(src, prog, ts, sc_res, fi.type_id, base, ir),
-            _ -> sc_res
+            _ -> operand
         }
         machine lower_unit_sum_nf(
             src: @[u8],
@@ -2392,7 +2393,7 @@ public machine lower_nested_inline_rec_by_did(
             true -> pending.element_type,
             _ -> field.type_id
         };
-        let domains_match: bool = value.val_id > 0 && |psi|::type_domain_mask(prog, value.type_id) == |psi|::type_domain_mask(prog, value_ty);
+        let type_matches: bool = value.val_id > 0 && |lcor|::domain_expectation_matches(prog, value.type_id, value_ty);
         let separator: u16 = |lcor|::tok_kind(ts, value.next_tok);
         let more: bool = array && element < 128 && element + 1 < count;
         let shape_ok: bool = !array || (value.type_id == value_ty && element < count && count <= 128 && stride <= 65536 && start <= 4194304 && value.next_tok < |lex|::TOK_LAST
@@ -2401,7 +2402,7 @@ public machine lower_nested_inline_rec_by_did(
             true -> start + element * stride,
             _ -> start
         };
-        let instruction: u64 = match domains_match && shape_ok {
+        let instruction: u64 = match type_matches && shape_ok {
             true ->
                 |psi|::push_inst(
                     ir,
