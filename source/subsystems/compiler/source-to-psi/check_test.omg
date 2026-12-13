@@ -3465,9 +3465,30 @@ machine test_check_independent_contract_guards_pos(
     let ok7: bool = compile_and_check_mono(@p_dom[..], ts, prog, mono, ir, cs);
 
     // The first occurrence of 1 is past the unformed division. The guard
-    // must own a usable definition before that division can be checked.
+    // must be able to use that same literal before the division checks.
     let shared: @[u8] = "machine inspect(v:u16) requires 10u16 / v > 1 && v >= 1 {} machine main() { inspect(2u16); }";
-    ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && compile_and_check_mono(shared, ts, prog, mono, ir, cs)
+    ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && compile_and_check_mono(shared, ts, prog, mono, ir, cs) && check_decl_id(shared, 1, ts, prog, mono, ir, cs)
+        && single_literal(ir, 1, 1, false)
+
+    machine single_literal(
+        ir: @|psi|::TerminalMachine,
+        i: u64,
+        value: u64,
+        seen: bool
+    ) -> bool
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
+    {
+        transition {
+            i > ir.inst_count || i >= |psi|::MAX_INSTS -> seen,
+            ir.insts[i].op == |psi|::OP_CONST_INT && ir.insts[i].imm == value ->
+                match seen {
+                    true -> false,
+                    _ -> single_literal(ir, i + 1, value, true)
+                },
+            _ -> single_literal(ir, i + 1, value, seen)
+        }
+    }
 }
 
 machine test_check_independent_contract_guards_neg(

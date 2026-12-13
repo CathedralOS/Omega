@@ -1853,7 +1853,7 @@ public machine lower_contract_index_sub(
 }
 
 // A contract group checks its clauses in whichever order establishes
-// their operands. A definition inside a sibling may still be unavailable
+// their operands. A read inside a sibling may still be unavailable
 // when the checker retries this clause. Completed groups and definitions
 // preceding the open group remain available within the current block.
 machine available_to_clause(
@@ -2889,7 +2889,7 @@ public machine lower_leaf_slice(
             true -> {
                 let ins: |psi|::Inst = ir.insts[at];
                 transition ins.op == |psi|::OP_CONST_INT && ins.type_id == ty && ins.arg0 == neg_flag && ins.arg1 == 0 && ins.imm == imm && ir.inst_flags[at] == ir.erased_mode
-                        && ins.dst > 0 && ins.dst < |psi|::MAX_VALS && available_to_clause(ir, at) {
+                        && ins.dst > 0 && ins.dst < |psi|::MAX_VALS {
                     true -> ins.dst,
                     _ -> find_erased_constant(ir, at - 1, imm, neg_flag, ty, remaining - 1)
                 }
