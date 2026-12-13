@@ -1,0 +1,15 @@
+true	exit	1
+false	exit	0
+parameter	exit	1
+comparison	exit	1
+forward	exit	1
+single-bit	exit	1
+signed	exit	42
+narrow	exit	1
+high	exit	42
+too-high	refuse	2
+implicit	refuse	1
+wrong-result	refuse	1
+reverse	refuse	2
+unit	refuse	2
+unproved	refuse	2

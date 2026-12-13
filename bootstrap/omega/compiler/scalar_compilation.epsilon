@@ -3629,7 +3629,10 @@ machine OmegaScalarCompiler::check_value(
     machine carrier_widen(row: OmegaCastExpressionSyntax, target: i32, kind: i32) {
         let from_bits: i32 = omega_unsigned_width(kind);
         let to_bits: i32 = omega_unsigned_width(target);
-        transition ((from_bits > 0) && ((from_bits <= to_bits) || (from_bits < omega_signed_width(target)))) ||
+        // Every admitted integer target represents both Boolean values.
+        // Check the operand as bool, then keep its canonical zero or one.
+        transition (kind == 1) ||
+            ((from_bits > 0) && ((from_bits <= to_bits) || (from_bits < omega_signed_width(target)))) ||
             ((omega_signed_width(kind) > 0) && (omega_signed_width(kind) < omega_signed_width(target))) {
             true -> cast_value(row.value, kind)
             _ -> carrier_narrow(row, target, kind, from_bits, to_bits)
@@ -3845,12 +3848,13 @@ machine OmegaScalarCompiler::possible_word_bits(@mutable self, expression: i32) 
     }
     machine cast_bits(inner: i32) {
         transition omega_unsigned_width(self.cell_types[98304 + expression]) > 0 {
-            true -> cast_signed_bits(inner, self.cell_types[98304 + inner])
+            true -> cast_source_bits(inner, self.cell_types[98304 + inner])
             _ -> return self.possible_word_bits(inner)
         }
     }
-    machine cast_signed_bits(inner: i32, inner_kind: i32) {
+    machine cast_source_bits(inner: i32, inner_kind: i32) {
         transition inner_kind {
+            1 -> return 1
             33 -> return 2147483647
             17 -> return 32767
             9 -> return 127

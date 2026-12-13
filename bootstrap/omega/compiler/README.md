@@ -1071,6 +1071,11 @@ anonymous landing within the supported literal range, and exact widening
 between these carriers. On `u32` or `u64`, `value as T +Trapping` checks
 the carrier conversion and then the destination domain, evaluating the
 operand once. A value already qualified by Trapping must first remove it.
+An explicit cast from `bool` to a supported plain integer checks the operand
+as a Boolean. Its representation is already zero for false and one for true.
+The result needs at most one bit, including for a parameter or a call.
+[Boolean casts](../../../tests/fixtures/bootstrap/compiler_cases/boolean_integer_casts)
+
 An unsigned cast to a narrower carrier through `u32` preserves the value when
 its checked width or a current bound proves it fits. For example, a `u64` below
 4,294,967,296 narrows to `u32`. A Boolean transition can carry the complementary
