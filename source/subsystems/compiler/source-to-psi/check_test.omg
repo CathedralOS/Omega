@@ -6971,6 +6971,37 @@ machine check_track_a_r4_arr_recast(
     require_true(test_check_track_a_r4_arr_recast(ts, prog, mono, ir, cs));
 }
 
+machine check_sum_order(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // The domain parser passes start + offset and start + length
+    // to a scanner that requires its cursor to precede the end.
+    let ordered: @[u8] = "machine accept(a:u64,b:u64) requires a <= b {} machine f(s:u64,l:u64,i:u64) requires s <= 64, l <= 64, i <= l { accept(s + i, s + l) }";
+    require_true(compile_and_check_mono(ordered, ts, prog, mono, ir, cs));
+    let swapped: @[u8] = "machine accept(a:u64,b:u64) requires a <= b {} machine f(s:u64,l:u64,i:u64) requires s <= 64, l <= 64, i <= l { accept(i + s, s + l) }";
+    require_true(compile_and_check_mono(swapped, ts, prog, mono, ir, cs));
+    let branch: @[u8] = "machine accept(a:u64,b:u64) requires a <= b {} machine f(s:u64,l:u64,i:u64) { transition s <= 64 && l <= 64 && i <= l { true -> accept(s+i,s+l), _ -> {} } }";
+    require_true(compile_and_check_mono(branch, ts, prog, mono, ir, cs));
+    let reverse: @[u8] = "machine accept(a:u64,b:u64) requires a <= b {} machine f(s:u64,l:u64,i:u64) requires s <= 64, l <= 64, i <= l { accept(s + l, s + i) }";
+    require_true(!compile_and_check_mono(reverse, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let wrongbase: @[u8] = "machine accept(a:u64,b:u64) requires a <= b {} machine f(s:u64,l:u64,i:u64) requires s <= 64, l <= 64, i <= l { accept(i + l, s + l) }";
+    require_true(!compile_and_check_mono(wrongbase, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let wrapped: @[u8] = "machine accept(a:u64,b:u64) requires a <= b {} machine f(s:u64,l:u64,i:u64) requires i <= l { accept(s +% i, s +% l) }";
+    require_true(!compile_and_check_mono(wrapped, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let mixed: @[u8] = "machine accept(a:u64,b:u64) requires a <= b {} machine f(s:u64,l:u64,i:u64) requires i <= l { accept(s +| i, s +% l) }";
+    require_true(!compile_and_check_mono(mixed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let overflow: @[u8] = "machine accept(a:u64,b:u64) requires a <= b {} machine f(s:u64,l:u64,i:u64) requires i <= l { accept(s + i, s + l) }";
+    require_true(!compile_and_check_mono(overflow, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
+}
+
 machine check_sub_pair_monotonicity(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

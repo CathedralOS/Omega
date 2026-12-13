@@ -1366,9 +1366,11 @@ machine has_rel_le_fast(
     }
 }
 
-// Exact non-wrapping subtraction monotonicity: if `a = a0 - a1` and `b = b0 - b1`
-// with `a0 <= b0` and `b1 <= a1`, then `a <= b`.
-machine chk_sub_pair(
+// An exact difference reverses order in its second operand. Adding
+// the same value to both sides preserves order in either position.
+// The ordinary arithmetic checks establish that each sum fits on
+// the continuing path. A wrapping or clamping sum cannot use this rule.
+machine chk_offset_pair(
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
     a: u64,
@@ -1400,7 +1402,12 @@ machine chk_sub_pair(
     ) -> bool {
         (ins.op == |psi|::OP_SUB_TRAP && ins.imm != |psi|::ARITH_WRAP && ins.imm != |psi|::ARITH_SAT) || (ins.op == |psi|::OP_MATH_BINOP && ins.imm == |psi|::MATH_OP_SUB)
     }
-    machine sub_cmp_le(
+    machine is_exact_add(
+        ins: |psi|::Inst
+    ) -> bool {
+        ins.op == |psi|::OP_ADD_TRAP && (ins.imm == |psi|::ARITH_EXACT || ins.imm == |psi|::ARITH_TRAP)
+    }
+    machine operand_le(
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         x: u64,
@@ -1418,9 +1425,22 @@ machine chk_sub_pair(
         ia: |psi|::Inst,
         ib: |psi|::Inst
     ) -> bool {
-        let ok_ops: bool = is_exact_sub(ia) && is_exact_sub(ib) && ia.arg0 > 0 && ia.arg0 < 1024 && ia.arg1 > 0 && ia.arg1 < 1024 && ib.arg0 > 0
-            && ib.arg0 < 1024 && ib.arg1 > 0 && ib.arg1 < 1024;
-        ok_ops && sub_cmp_le(ir, cs, ia.arg0, ib.arg0) && sub_cmp_le(ir, cs, ib.arg1, ia.arg1)
+        let x: u64 = ia.arg0;
+        let y: u64 = ia.arg1;
+        let u: u64 = ib.arg0;
+        let v: u64 = ib.arg1;
+        transition {
+            x == 0 || x >= |psi|::MAX_VALS || y == 0 || y >= |psi|::MAX_VALS || u == 0 || u >= |psi|::MAX_VALS || v == 0 || v >= |psi|::MAX_VALS -> false,
+            is_exact_sub(ia) && is_exact_sub(ib) -> operand_le(ir, cs, x, u) && operand_le(ir, cs, v, y),
+            ia.type_id != ib.type_id || !is_exact_add(ia) || !is_exact_add(ib) -> false,
+            _ ->
+                (same_leaf_source(ir, cs, x, u) && operand_le(ir, cs, y, v)) || (same_leaf_source(ir, cs, x, v) && operand_le(ir, cs, y, u)) || (same_leaf_source(
+                    ir,
+                    cs,
+                    y,
+                    u
+                ) && operand_le(ir, cs, x, v)) || (same_leaf_source(ir, cs, y, v) && operand_le(ir, cs, x, u))
+        }
     }
 }
 
@@ -1507,7 +1527,12 @@ public machine has_rel_le(
     a: u64,
     b: u64
 ) -> bool {
-    has_rel_le_fast(ir, cs, a, b) || db_prove_diff(ir, cs, a, b, |cint|::SmInt { neg: 0, mag: 0 }) || chk_sub_pair(ir, cs, a, b) || chk_mul_order(ir, cs, a, b)
+    has_rel_le_fast(ir, cs, a, b) || db_prove_diff(ir, cs, a, b, |cint|::SmInt { neg: 0, mag: 0 }) || chk_offset_pair(ir, cs, a, b) || chk_mul_order(
+        ir,
+        cs,
+        a,
+        b
+    )
 }
 
 public data AddressEndpointArguments [copy] {
