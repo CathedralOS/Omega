@@ -52,6 +52,7 @@ impl std::fmt::Display for Evidence {
 
 #[derive(Default)]
 pub(super) struct Coverage {
+    pub(super) shift_catalog: Option<ShiftCatalog>,
     pending: Vec<bindings::Input>,
     pub(super) correspondence: [usize; 2],
     pub(super) proof_tokens: [usize; 3],
@@ -66,6 +67,13 @@ pub(super) struct Coverage {
     observed: Vec<Span>,
     emptied: Vec<Span>,
     totals: [Totals; 2],
+}
+
+#[derive(Default)]
+pub(super) struct ShiftCatalog {
+    pub(super) observed: usize,
+    pub(super) examined: usize,
+    pub(super) failed: usize,
 }
 
 #[derive(Default)]
@@ -322,7 +330,13 @@ impl Coverage {
                 },
                 ..Default::default()
             };
-            if self.pending[index].consume(&span, witness, &mut premises) {
+            let finished = self.pending[index].consume(&span, witness, &mut premises);
+            if arch == "X86_64"
+                && let Some(catalog) = &mut self.shift_catalog
+            {
+                self.pending[index].shifts(&span, witness, region, catalog);
+            }
+            if finished {
                 self.pending.swap_remove(index);
             }
             if let Some(class) = premises.vector_class {

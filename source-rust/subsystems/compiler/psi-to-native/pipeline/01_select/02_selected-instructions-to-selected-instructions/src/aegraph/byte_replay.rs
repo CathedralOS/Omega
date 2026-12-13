@@ -13,7 +13,7 @@ fn bytes(field: &str) -> Option<u32> {
     (field != "?").then(|| field.parse().expect("bad byte count"))
 }
 
-fn graph(key: &str) -> Graph {
+pub(super) fn graph(key: &str) -> Graph {
     if key == "empty" {
         return Graph {
             roots: Vec::new(),
@@ -748,9 +748,15 @@ fn compare_production_traces() {
     let mut packed = 0usize;
     let mut rejected = 0usize;
     let report_evidence = std::env::var_os("OMEGA_DAG_EVIDENCE").as_deref() == Some("1".as_ref());
+    let audit_shifts =
+        std::env::var_os("OMEGA_DAG_SHIFT_CATALOG").is_some_and(|value| value == "1");
+    let mut shifts = super::byte_site_replay::ShiftCatalog::default();
     for (file_index, path) in std::env::split_paths(&traces).enumerate() {
         let mut count = 0;
         let mut coverage = super::byte_site_replay::Coverage::default();
+        if audit_shifts {
+            coverage.shift_catalog = Some(Default::default());
+        }
         let mut failures = 0;
         let input = BufReader::new(std::fs::File::open(&path).unwrap());
         for (offset, line) in input.lines().enumerate() {
@@ -777,6 +783,11 @@ fn compare_production_traces() {
             count += 1;
         }
         let [checked, unsupported] = coverage.correspondence;
+        if let Some(counts) = coverage.shift_catalog.take() {
+            shifts.observed += counts.observed;
+            shifts.examined += counts.examined;
+            shifts.failed += counts.failed;
+        }
         conditional += coverage.conditional;
         transfers += coverage.transfers;
         packed += coverage.packed;
@@ -812,6 +823,16 @@ fn compare_production_traces() {
     }
     if enforce || !arm.visits.is_empty() || arm.uncaptured != 0 {
         arm.replay("arm64", 4, enforce);
+    }
+    if audit_shifts {
+        eprintln!(
+            "DAG shift catalog x86_64 observed={} examined={} skipped={} failed={}",
+            shifts.observed,
+            shifts.examined,
+            shifts.observed - shifts.examined,
+            shifts.failed
+        );
+        assert_eq!(shifts.failed, 0, "incorrect x86 shift alternatives");
     }
     assert_eq!(rejected, 0, "invalid instruction correspondence");
     if std::env::var_os("OMEGA_DAG_REQUIRE_IDENTITY").is_some() {
