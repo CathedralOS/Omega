@@ -265,6 +265,51 @@ that test input reproduced all 750 reference rows on the frozen tree.
 The [hosted import inventory](../../../tests/bootstrap/independent/hosted-imports.sources)
 lists these individual files. Nested packages keep their own Build scopes.
 
+### Native image package in the hosted graph
+
+When the native compiler started using the PE unwind encoder, its
+[Build](../../../source/subsystems/compiler/psi-to-native/build.omg)
+registered `image_pe`. The frozen graph omitted the package. The Epsilon
+probe at `edafc666a4d0` reached byte 33,395,188 in the deployment from
+`b8cb0da05a5a`, the start of the application Build. The reference planner
+reported the missing directory at dependency row 6 of
+`compiler_psi_to_native`. Supplying just the package directory in a copy
+of the frozen tree reproduced all 763 reference plan rows.
+
+The [capture](../../../tests/bootstrap/independent/construct.py) now
+includes the package, its nine Product files and its own
+[Build](../../../source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/build.omg).
+That Build requests `backend_target` and `wire`. Both have independent
+package entries. At `c0e6af55cfb0ceac4a657dee622d30f623a54ea5`, the complete
+packet contained 988 Product and 43 Build files, 42 packages and 85 edges.
+Its 33,921,955 bytes hashed to
+`27896a1262f664b6e74689919f2a1750b23362579bc5ff880efad28e330320fb`.
+The Epsilon plan check returned guest exit 42 with empty stdout after
+1,287.04 seconds. A one-byte truncation returned guest exit 3.
+
+The [native planner replay](../../../tests/bootstrap/independent/replay_hosted_build.py)
+used the Omega source-row reader and planner executable with SHA-256
+`2a11d31905c0cd460eb6abe3dcb9ec2c04ab898e2c48ca339620329817ee3d10`.
+The reference and frozen trees produced identical bytes for all 765 plan
+rows, 18 test-group requests and 104 dependency reach rows.
+
+After the native compiler added `allocate_ipra`, repeat the same procedure
+with revision `1b2331915c1217243a72efa140d75cf736286ecb`. The graph held
+43 packages, 86 edges, 992 Product files and 44 Build files. Its
+34,014,682-byte packet had SHA-256
+`0f244e6dafb1d3c646044e62185c0f57d0fa65e4094257a04f67fbfde7d6a1f3`.
+The reference and frozen trees agreed on all 768 plan rows, 18 test-group
+requests and 105 dependency reach rows. The planner selected 591 Product
+units. Compiling and running that Product is a separate check.
+
+[#15913](https://github.com/CathedralOS/Omega/pull/15913) landed the
+package on main alongside a direct dependency from the native compiler
+to `wire`. At `d0acfcf64546d510ffa89927840636b4fe8fe426`, the graph had
+87 edges. The same native comparison matched 774 plan rows, 18 test-group
+requests and 106 dependency reach rows. It selected 596 Product units.
+The 34,021,288-byte deployment hashed to
+`cec15c8fe4fd927d81aa2364ed490d6357eced42b65720c113e93da91866f693`.
+
 ## 368-unit construction fixed point
 
 The Epsilon bootstrap compiler at `6d8767d89a5bc41483e8785d1e16ba953c207605`
@@ -292,6 +337,36 @@ entry with exit 249, with no output on either failure. Each passed all 16
 authored Build cases against Psi and six provider and process cases against
 Psi, the Alpha reference and the host seed. A separate Rust-built native
 construction application reached the same 319,074-byte fixed point.
+
+### Rebuilding after the Boolean argument changes
+
+The [compiled route](#replaying-the-compiled-route) also reproduced the
+construction compiler after its Boolean argument checks changed. Use
+`1b2331915c1217243a72efa140d75cf736286ecb` for both compiler and deployment.
+It and the earlier hosted capture are on the test branch of
+[#15897](https://github.com/CathedralOS/Omega/pull/15897). Fetch them
+with `git fetch origin pull/15897/head` if the squash history omits them.
+
+The 368 Product files and three Build files formed a 3,965,501-byte
+packet with SHA-256
+`e6ba5e229e2b673f73596f624e6d171affb2a98636a0677262da7851403864ea`.
+The live-pair Gamma compiler image hashed to
+`65853b3f4962e72e824573db4d7bcd26a51481b5147e79e3d3c71ea8e38aef0b`.
+The compiled Epsilon constructor occupied 52,396,032 unsigned bytes
+and hashed to
+`fe02164e8bb4500060b6f3ee54c4838af38e7585b8bc7695946d0b0998166473`.
+
+| Producer | Alpha tape | Bytes | Seconds | SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| Compiled Epsilon bootstrap compiler | `omega-1` | 369,093 | 310.53 | `e5254c92fab63949ef3475ee915c06ded329ae9bf63dff80f55593af17c0c2aa` |
+| `omega-1` | `omega-2` | 338,682 | 1.94 | `09f5533f11171d4a2bdda96b9cd51214af519e2d73096c3f63f241cc19411383` |
+| `omega-2` | `omega-3` | 338,682 | 1.98 | `09f5533f11171d4a2bdda96b9cd51214af519e2d73096c3f63f241cc19411383` |
+
+The first two generations agreed on 209 controls, including 72 programs
+that compiled and ran. Both generations from deployment `edafc666a4d0`
+also compiled the newer packet to the same 338,682 bytes. These checks
+exercise the construction application. The hosted CLI has a different
+entry and a larger language surface.
 
 ### Replaying the compiled route
 
