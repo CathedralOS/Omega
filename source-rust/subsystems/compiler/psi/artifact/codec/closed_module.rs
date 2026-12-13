@@ -23,6 +23,7 @@ pub struct ClosedTerminalModule {
     types: ClosedTypeCatalog,
     bytes: Arc<[u8]>,
     identity: TerminalPsiIdentity,
+    synchronization: crate::SynchronizationReport,
     /// The load account of a module decoded from bytes; `None` for a module
     /// this process produced.
     received: Option<terminal_wire::LoadAccount>,
@@ -94,6 +95,7 @@ impl ClosedTerminalModule {
             program_fingerprint: terminal_wire::sealing::encoded_fingerprint(&module, &bytes),
         };
         Self {
+            synchronization: crate::SynchronizationReport::inspect(&module),
             module: Arc::new(module),
             types,
             bytes: bytes.into(),
@@ -146,6 +148,11 @@ impl ClosedTerminalModule {
             contained,
             ..self.clone()
         })
+    }
+
+    /// Compatibility data only. This cannot authorize interpretation or lowering.
+    pub const fn synchronization_report(&self) -> crate::SynchronizationReport {
+        self.synchronization
     }
 
     pub fn module(&self) -> &TerminalModule {

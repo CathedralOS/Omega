@@ -5,6 +5,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/check_state.omg as chk;
 use {compiler_foundation}/program_tables.omg as ptab;
 use psi.omg;
+use sync-executable/report.omg as sync_report;
 
 // Snapshot the provider choices and scheduling parameters supplied to
 // the checker. A reset or a failed capture leaves no reusable selection.
@@ -187,6 +188,7 @@ machine header(
     requires params < 128, base < 2048, args < 1024, ir.inst_count < 1024, ir.block_count < 512, ir.call_arg_count < 512, ir.place_count < 128, ir.val_count < 1024
 {
     |pops|::ProgressHeader {
+        synchronization: |sync_report|::machine_report(ir),
         first: (base + 1) as u16,
         count: ir.inst_count as u16,
         blocks: ir.block_count as u16,
@@ -391,7 +393,10 @@ public machine bind_local(
     local.owner = 0;
     let did: u64 = ir.decl_id;
     transition {
-        plain(ir, ir.inst_count) -> true,
+        plain(ir, ir.inst_count) -> {
+            local.header.synchronization = |sync_report|::machine_report(ir);
+            true
+        },
         did > 0 && did < 4096 && fits(ir, 0, 0) && ir.inst_count < 1024 && ir.block_count < 512 && ir.call_arg_count < 512 && ir.place_count < 128 && ir.val_count < 1024 && prog.decls[did].param_count < 128 -> {
             local.header = header(ir, prog.decls[did].param_count, 0, 0);
             transition save(@mutable local.insts[..], @mutable local.blocks[..], @mutable local.args[..], ir, 0, 0, 1) {
@@ -692,4 +697,38 @@ public machine extend_assembly(
         }
     };
     accepted
+}
+
+// A closed progress verdict can authorize publication of a saved Psi
+// proposal. Ordinary target code has no certified implementation of the
+// seven explicit worker operations. Check the entire live table, including
+// erased rows and bodies supplied directly to a ready-plan emitter.
+// A known effect still needs an executable category before target lowering.
+public machine target_rows(
+    ir: @|psi|::TerminalMachine
+) -> bool {
+    ordinary(ir, ir.inst_count)
+
+    machine ordinary(
+        ir: @|psi|::TerminalMachine,
+        i: u64
+    ) -> bool
+        terminates by i
+    {
+        transition {
+            i == 0 -> true,
+            i >= |psi|::MAX_INSTS -> false,
+            ir.insts[i].op >= |psi|::OP_LOCK_ACQUIRE && ir.insts[i].op <= |psi|::OP_LOCK_TRY -> false,
+            !|sync_report|::executable_tag(|sync_report|::source_effect(ir.insts[i].op, ir.insts[i].imm)) -> false,
+            _ -> ordinary(ir, i - 1)
+        }
+    }
+}
+
+public machine target_publishable(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    cs: @|chk|::CheckState
+) -> bool {
+    target_rows(ir) && publishable(prog, ir, cs)
 }

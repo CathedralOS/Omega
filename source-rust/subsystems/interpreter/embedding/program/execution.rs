@@ -1,5 +1,54 @@
 use super::*;
 
+// An installed auxiliary entry (for example an ABI calling policy)
+// can share its artifact with the program it prepares. Recompute its
+// complete local call closure from the immutable module. No provider,
+// indirect call, missing body or global obligation can enter this proof.
+pub(super) fn isolated_local_entry(module: &TerminalModule, entry: MachineId) -> bool {
+    use terminal_codec::SynchronizationRow as Row;
+    let root = Some(terminal_psi::TargetMachineCallable::Machine(entry));
+    if module.entry == root {
+        return false;
+    }
+    let mut pending = vec![entry];
+    let mut live = std::collections::BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !live.insert(id) {
+            continue;
+        }
+        let Some(body) = module.machine(id) else {
+            return false;
+        };
+        pending.extend(body.module_invocations().map(|call| call.inputs.callee));
+    }
+    // Validate the proposed set independently of traversal order.
+    // The call iterator includes no-normal transfers and cleanups.
+    if !live.contains(&entry)
+        || !module.machines.iter().all(|body| {
+            !live.contains(&body.id)
+                || body.module_invocations().all(|call| {
+                    live.contains(&call.inputs.callee)
+                        && module.machine(call.inputs.callee).is_some()
+                })
+        })
+    {
+        return false;
+    }
+    let mut local = true;
+    terminal_codec::visit_synchronization_rows_at(module, root, |owner, row| {
+        let Some(body) = owner else {
+            local = false;
+            return;
+        };
+        if matches!(row, Row::Other(255))
+            || live.contains(&body.id) && !matches!(row, Row::Other(0) | Row::MayBlock)
+        {
+            local = false;
+        }
+    });
+    local
+}
+
 /// External code requires host authorization; only its producer may reuse
 /// locally produced code without it.
 fn require_produced(
@@ -731,7 +780,7 @@ impl<'artifact> TerminalProgram<'artifact> {
         } else {
             ProgressStart::Entry(entry)
         };
-        Ok(psi_provider_selections::invocation_progress_failure(
+        let failure = psi_provider_selections::invocation_progress_failure(
             self.program.catalogs.execution_view()?,
             start,
             scope,
@@ -742,7 +791,20 @@ impl<'artifact> TerminalProgram<'artifact> {
                 )) => Some(*machine),
                 _ => None,
             },
-        ))
+        );
+        if failure.is_none()
+            && terminal_codec::first_unreviewed_row(
+                self.module(),
+                Some(terminal_psi::TargetMachineCallable::Machine(entry)),
+            )
+            .is_some()
+            && !isolated_local_entry(self.module(), entry)
+        {
+            return Err(crate::TerminalInterpretError::UnsupportedSemanticVariant(
+                "unreviewed synchronization in executable Psi",
+            ));
+        }
+        Ok(failure)
     }
 
     pub(crate) fn start_execution(

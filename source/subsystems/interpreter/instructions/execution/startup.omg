@@ -39,7 +39,7 @@ public machine start_with_program(
     };
     transition {
         !program.ok || program.entry_machine_id == 0 || !admitted -> Start::InvalidEntry,
-        !|progress|::observations_bounded(program) -> Start::UnprovedProgress,
+        !|progress|::observations_bounded(program, state) -> Start::UnprovedProgress,
         _ -> {
             let slot: u64 = |wire|::find_machine_slot(program, program.entry_machine_id);
             transition slot > 0 && slot < |wire|::PSI_MAX_MACHINES {

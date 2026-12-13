@@ -1,0 +1,169 @@
+// A producer for the PSISYNC v1 execution profile. Only the independent
+// checker decides whether the resulting workers can run safely.
+use psi.omg;
+
+// Header plus at most sixteen workers with 64 opcode/operand pairs each.
+public const CAPACITY: u64 = 9 + 16 * (1 + 2 * 64);
+
+public data Image {
+    bytes: [u8; CAPACITY];
+    ranks: [u8; 15];
+    length: u64;
+    expected: u64;
+    written: u64;
+}
+
+// Leave the worker count invalid until all required bodies are present.
+public machine begin_image(
+    image: @mutable Image,
+    workers: u64
+) -> bool {
+    image.bytes[0] = 80;
+    image.bytes[1] = 83;
+    image.bytes[2] = 73;
+    image.bytes[3] = 83;
+    image.bytes[4] = 89;
+    image.bytes[5] = 78;
+    image.bytes[6] = 67;
+    image.bytes[7] = 1;
+    image.bytes[8] = 0;
+    image.length = 9;
+    image.written = 0;
+    image.expected = workers;
+    workers > 0 && workers <= 16
+}
+
+machine invalidate(
+    image: @mutable Image
+) -> bool {
+    image.bytes[8] = 0;
+    image.expected = 0;
+    image.length = 0;
+    false
+}
+
+machine closed_block(
+    body: @|psi|::TerminalMachine
+) -> bool {
+    let block: |psi|::Block = body.blocks[1];
+    body.ok && body.ret_type == |psi|::TY_UNIT && body.ret_elem_type == 0 && body.place_count == 0 && body.val_count == 0 && body.proof.prop_count == 0
+        && body.old_snap_count == 0 && body.call_arg_count == 0 && body.crossing_count == 0 && body.contract_group_count == 0 && body.contract_conjunct_count == 0
+        && body.block_count == 1 && body.cur_blk == 0 && body.block_flags[1] == 0 && block.first_inst == 1 && body.inst_count >= 1 && block.inst_count == body.inst_count
+        && block.term_inst == body.inst_count
+}
+
+// No implicit effects, erased rows, branch targets, IRQ masking, resets
+// or rank references. Source positions are diagnostic only.
+machine representable(
+    body: @|psi|::TerminalMachine,
+    index: u64
+) -> bool
+    requires index < |psi|::MAX_INSTS
+{
+    let instruction: |psi|::Inst = body.insts[index];
+    let opcode: u8 = instruction.op;
+    transition {
+        body.inst_flags[index] != 0 || body.inst_contract[index] != 0 || body.inst_invoke_bit[index] != 0 || body.inst_field_valid[index] != 0 || body.inst_acc_op[index] != 0 ->
+            false,
+        instruction.type_id != |psi|::TY_UNIT || instruction.dst != 0 || instruction.arg1 != 0 || instruction.imm != 0 -> false,
+        index == body.inst_count -> {
+            opcode == |psi|::OP_RETURN && instruction.arg0 == 0
+        },
+        instruction.arg0 < 1 || instruction.arg0 > 15 -> false,
+        opcode == |psi|::OP_LOCK_ACQUIRE || opcode == |psi|::OP_LOCK_RELEASE || opcode == |psi|::OP_SIGNAL_COMPLETE || opcode == |psi|::OP_SIGNAL_WAIT -> true,
+        _ -> false
+    }
+}
+
+// Both the compact producer and ordinary Psi publication consume complete
+// worker bodies. Validate the exact live span before appending any row.
+public machine supported_worker(
+    body: @|psi|::TerminalMachine
+) -> bool {
+    closed_block(body) && body.inst_count <= 64 && complete_rows(body, body.inst_count)
+
+    machine complete_rows(
+        body: @|psi|::TerminalMachine,
+        index: u64
+    ) -> bool
+        terminates by index
+    {
+        transition {
+            index == 0 -> true,
+            index >= |psi|::MAX_INSTS || !representable(body, index) -> false,
+            _ -> complete_rows(body, index - 1)
+        }
+    }
+}
+
+machine emit_rows(
+    image: @mutable Image,
+    body: @|psi|::TerminalMachine,
+    index: u64
+) -> bool
+    requires index <= 65
+    terminates by 65u64 - index
+{
+    let offset: u64 = image.length;
+    transition {
+        index > body.inst_count -> true,
+        index < 65 && offset < CAPACITY - 1 -> {
+            let instruction: |psi|::Inst = body.insts[index];
+            transition instruction.arg0 <= 15 {
+                true -> {
+                    image.bytes[offset] = instruction.op;
+                    image.bytes[offset + 1] = instruction.arg0 as u8;
+                    image.length = offset + 2;
+                    emit_rows(image, body, index + 1)
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+// Any rejected worker invalidates the whole image, even if the caller
+// attempts to continue with a different worker.
+public machine append_worker(
+    image: @mutable Image,
+    body: @|psi|::TerminalMachine
+) -> bool {
+    let offset: u64 = image.length;
+    let written: u64 = image.written;
+    let count: u64 = body.inst_count;
+    transition written < 16 && written < image.expected && image.expected <= 16 && offset >= 9 && offset < CAPACITY && count <= 64 && supported_worker(body) {
+        true -> {
+            image.bytes[offset] = count as u8;
+            image.length = offset + 1;
+            transition emit_rows(image, body, 1) {
+                true -> {
+                    image.written = written + 1;
+                    true
+                },
+                _ -> invalidate(image)
+            }
+        },
+        _ -> invalidate(image)
+    }
+}
+
+// The returned length selects the exact image prefix. Zero means failure.
+// Ranks travel separately, indexed by lock id minus one. These are
+// untrusted witness bytes and do not alter the executable stream.
+public machine finish_image(
+    image: @mutable Image,
+    ranks: [u8; 15]
+) -> u64 {
+    transition image.expected >= 1 && image.expected <= 16 && image.expected == image.written && image.length >= 12 && image.length <= CAPACITY {
+        true -> {
+            image.ranks = ranks;
+            image.bytes[8] = image.expected as u8;
+            image.length
+        },
+        _ -> {
+            _ = invalidate(image);
+            0
+        }
+    }
+}

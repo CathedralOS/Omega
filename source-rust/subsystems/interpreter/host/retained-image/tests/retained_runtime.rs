@@ -185,6 +185,10 @@ fn retained_execution_preserves_identity_and_resumes_without_decoding() {
             observed.status,
             TerminalExecutionStatus::Complete(TerminalExecutionResult::Unit)
         ));
+        assert_eq!(
+            observed.synchronization_dispatch,
+            normal.synchronization_dispatch
+        );
         assert!(observed.stdout.is_empty());
         assert!(observed.stderr.is_empty());
     }
@@ -198,6 +202,10 @@ fn retained_execution_preserves_identity_and_resumes_without_decoding() {
         Some(terminal_psi::TargetMachineCallable::Machine(id)) => id,
         other => panic!("expected concrete entry machine, got {other:?}"),
     };
+    assert!(normal.synchronization_dispatch.starts_with(&format!(
+        "psisync-v6.2 dispatch entry={} graph=",
+        entry_id.get()
+    )));
     let authorized = authorize_terminal_artifact(
         Arc::new(CanonicalTerminalArtifact::from_bytes(bytes).unwrap()),
         Some(&producer),
@@ -231,6 +239,10 @@ fn retained_execution_preserves_identity_and_resumes_without_decoding() {
             observed.status,
             TerminalExecutionStatus::Complete(TerminalExecutionResult::Unit)
         ));
+        assert_eq!(
+            observed.synchronization_dispatch,
+            normal.synchronization_dispatch
+        );
         assert!(observed.stdout.is_empty());
         assert!(observed.stderr.is_empty());
     }

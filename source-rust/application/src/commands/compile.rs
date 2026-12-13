@@ -192,6 +192,14 @@ impl BuildObserver for CliBuildObserver<'_> {
         scope: &str,
         artifact: &terminal_codec::CanonicalTerminalArtifact,
     ) {
+        if self.arguments.report_file.is_some() {
+            writeln!(
+                self.report,
+                "{} scope={scope}",
+                artifact.closed_module().synchronization_projection()
+            )
+            .unwrap();
+        }
         if self.arguments.dump_psi {
             eprintln!("=== dump-psi ({scope}) ===");
             eprint!(

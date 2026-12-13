@@ -150,8 +150,16 @@ public const P_OP_TASK_CONTROL: u8 = 183;
 public const P_OP_INT_BIT_OP: u8 = 184; // IntegerBitOp (imm: 0=ctz, 1=clz, 2=bswap on u64/u32)
 public const P_OP_IO_CALL: u8 = 185; // Host stream/IO call (OP_IO_CALL)
 public const P_OP_SIMD_PACKED: u8 = 186; // 128-bit checked packed SIMD (OP_SIMD_PACKED)
-public const P_OP_FSQRT: u8 = 188; // scalar square root in the self-hosted interpreter
+// Wire tag 188 means square root with a scalar result in vocabulary 143
+// and lock acquisition without a result in vocabulary 144. Give the
+// arithmetic instruction a distinct in-memory tag. Never publish 192.
+public const P_OP_FSQRT: u8 = 192;
+public const WIRE_FSQRT: u8 = 188;
 public const P_OP_SIMD_PACKED_MEM: u8 = 187; // Memory-backed packed SIMD kernel (OP_SIMD_PACKED_MEM)
+public const P_OP_LOCK_ACQUIRE: u8 = 188;
+public const P_OP_LOCK_RELEASE: u8 = 189;
+public const P_OP_SIGNAL_COMPLETE: u8 = 190;
+public const P_OP_SIGNAL_WAIT: u8 = 191;
 public const P_OP_BYTE_SEQ_PRED: u8 = 104;
 
 // Disjoint high-bit interpreter address namespaces (counts_and_addresses.md):
@@ -218,7 +226,8 @@ public machine native_provider_locator(
                     locator.version_length = version.length;
                     locator.absolute_image = object[0] == 47;
                 },
-                _ -> {}
+                _ -> {
+                }
             };
             locator
         },
@@ -279,7 +288,8 @@ public machine checked_native_provider_signature(
                     signature.result_abi = |provider_abi|::checked_native_value_abi(program, result_type);
                     collect_parameter_abis(program, @mutable signature, 0);
                 },
-                _ -> {}
+                _ -> {
+                }
             };
             signature
         },
@@ -301,7 +311,8 @@ public machine checked_native_provider_signature(
                     _ -> collect_parameter_abis(program, signature, parameter_index + 1)
                 }
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
@@ -327,7 +338,8 @@ public machine checked_native_provider_signature(
                             true -> {
                                 signature.lifetime_parameters = signature.lifetime_parameters | ((1u64 << parameter_index) as u16);
                             },
-                            _ -> {}
+                            _ -> {
+                            }
                         };
                         collect_parameter_types(program, start, count, parameter_index + 1, signature)
                     },
@@ -348,6 +360,7 @@ public data NativeCodeLayout [copy] {
 }
 
 public data PsiModule {
+    synchronization: |pops|::SynchronizationReport;
     build_invocation: bool;
     entry_machine_id: u64;
     progress_root: u64; // Live assembly evidence only. Decoded wire runs its own progress check.
@@ -504,11 +517,13 @@ public machine reset_psi_module(
 ) {
     match m.has_memset_admission || m.has_native_provider_calls {
         true -> clear_live_foreign_calls(m, 0),
-        _ -> {}
+        _ -> {
+        }
     };
     match m.has_native_provider_calls {
         true -> clear_native_provider_signatures(m, 0),
-        _ -> {}
+        _ -> {
+        }
     };
     m.has_memset_admission = false;
     m.has_native_provider_calls = false;
@@ -519,10 +534,12 @@ public machine reset_psi_module(
     m.machine_count = 0;
     m.blk_count = 0;
     m.op_count = 0;
+    m.synchronization = |pops|::SynchronizationReport { .. };
     m.call_arg_count = 0;
     match m.has_decl_sizes {
         true -> zero_dsizes(m, 0),
-        _ -> {}
+        _ -> {
+        }
     };
     m.has_decl_sizes = false;
     m.big_place_count = 0;
@@ -541,7 +558,8 @@ public machine reset_psi_module(
                 m.op_native_provider_import[i] = 0;
                 clear_live_foreign_calls(m, i + 1)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
     machine clear_native_provider_signatures(
@@ -556,7 +574,8 @@ public machine reset_psi_module(
                 module.native_provider_signatures[import_index].requirement = 0;
                 clear_native_provider_signatures(module, import_index + 1)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
     machine zero_dsizes(
@@ -572,12 +591,29 @@ public machine reset_psi_module(
                 m.decl_is_boundary_stub[i] = false;
                 zero_dsizes(m, i + 1)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 }
 
 // --- Closed-sum tag validation helpers ---
+
+public machine is_sync_op(
+    tag: u8
+) -> bool {
+    tag >= P_OP_LOCK_ACQUIRE && tag <= P_OP_SIGNAL_WAIT
+}
+
+public machine valid_sync_payload(
+    destination: u64,
+    result_type: u16,
+    resource: u64,
+    secondary: u64,
+    immediate: u64
+) -> bool {
+    destination == 0 && result_type == |psi|::TY_UNIT && resource >= 1 && resource <= 15 && secondary == 0 && immediate == 0
+}
 
 public machine is_valid_psi_op_tag(
     tag: u8
@@ -689,7 +725,11 @@ public machine is_valid_psi_op_tag(
         185 -> true, // IoCall (console/host stream)
         186 -> true, // SimdPacked (checked packed SIMD)
         187 -> true, // SimdPackedMem
-        188 -> true, // FloatSquareRoot
+        188 -> true, // LockAcquire
+        189 -> true, // LockRelease
+        190 -> true, // SignalComplete
+        191 -> true, // SignalWait
+        192 -> true, // FloatSquareRoot (internal only)
         // Explicitly rejects retired tags 51, 55, 57, 61, 67, 71..74, 76, 80, 82, 87, 109, 110 and all unknown tags:
         _ -> false
     }
@@ -1155,6 +1195,10 @@ public machine map_fir_op_to_psi(
         146 -> P_OP_GDT, // OP_HW_INSTALL (M18)
         150 -> P_OP_FOREIGN_CALL, // OP_FOREIGN_CALL (M18)
         156 -> P_OP_ASM_HALT, // OP_ASM_HALT (M18 -> PSI_OUTCOME_HALTED = 5)
+        170 -> P_OP_LOCK_ACQUIRE,
+        171 -> P_OP_LOCK_RELEASE,
+        172 -> P_OP_SIGNAL_COMPLETE,
+        173 -> P_OP_SIGNAL_WAIT,
         177 -> P_OP_BYTE_SEQ_PRED, // OP_BYTE_OBS
         179 -> P_OP_INT_BIT_OP, // OP_INT_BIT_OP
         _ -> 0
@@ -1166,7 +1210,7 @@ public machine is_erased_fir_op(
 ) -> bool {
     op == |psi|::OP_NOP || (op >= |psi|::OP_ASSUME && op <= |psi|::OP_ASSERT_ENS) || (op >= |psi|::OP_DOMAIN_ASSERT && op <= |psi|::OP_SQUASH_ELIM)
         || op == |psi|::OP_ADDR_BOUND_CHK || op == |psi|::OP_WITNESS_LOAN || op == |psi|::OP_CONTENT_CHECK || op == |psi|::OP_ENTRY_STACK || op == |psi|::OP_CRITICAL_SECTION
-        || op == |psi|::OP_ASM_BEGIN || op == |psi|::OP_ASM_TRANSITION || op == |psi|::OP_ASM_END || (op >= |psi|::OP_QUOTIENT_PROJECT && op <= |psi|::OP_LOCK_TRY)
+        || op == |psi|::OP_ASM_BEGIN || op == |psi|::OP_ASM_TRANSITION || op == |psi|::OP_ASM_END || (op >= |psi|::OP_QUOTIENT_PROJECT && op <= |psi|::OP_PHYS_AUTH_CHK)
         || op == |psi|::OP_MATH_APP
 }
 
@@ -1784,11 +1828,13 @@ public machine reset_shapes(
         true -> {
             st.task_count = 0;
         },
-        _ -> {}
+        _ -> {
+        }
     };
     transition i <= PSI_MAX_MACHINES {
         true -> loop_reset(st, i),
-        _ -> {}
+        _ -> {
+        }
     }
     machine loop_reset(
         st: @mutable PsiExecState,
@@ -1802,7 +1848,8 @@ public machine reset_shapes(
                 st.shapes[idx] = FrameShape { places: 0, values: 0 };
                 loop_reset(st, idx + 1)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
 }
@@ -1848,7 +1895,8 @@ public machine set_val(
             st.val_width[i] = st.result_width;
             st.val_is_ptr[i] = 0;
         },
-        _ -> {}
+        _ -> {
+        }
     };
 }
 public machine get_val_ptr(
@@ -1877,7 +1925,8 @@ public machine set_val_ptr(
         true -> {
             st.val_is_ptr[i] = flag;
         },
-        _ -> {}
+        _ -> {
+        }
     };
 }
 public machine value_width(
@@ -1928,7 +1977,8 @@ public machine set_val_agg(
         true -> {
             st.val_is_agg[i] = flag;
         },
-        _ -> {}
+        _ -> {
+        }
     };
 }
 public machine get_val_agg_size(
@@ -1957,7 +2007,8 @@ public machine set_val_agg_size(
         true -> {
             st.val_agg_size[i] = sz as u32;
         },
-        _ -> {}
+        _ -> {
+        }
     };
 }
 
@@ -2013,7 +2064,8 @@ public machine set_place_ptr(
         true -> {
             st.place_is_ptr[i] = flag;
         },
-        _ -> {}
+        _ -> {
+        }
     };
 }
 
@@ -2085,7 +2137,8 @@ public machine mem_write_le(
     };
     match addr <= PSI_MAX_MEM && addr <= PSI_MAX_MEM - n {
         true -> walk(st, addr, n, 0, v),
-        _ -> {}
+        _ -> {
+        }
     };
     machine walk(
         st: @mutable PsiExecState,
@@ -2099,7 +2152,8 @@ public machine mem_write_le(
     {
         transition k < n && k < 8 && pos < PSI_MAX_MEM {
             true -> step(st, pos, n, k, v),
-            _ -> {}
+            _ -> {
+            }
         }
     }
     machine step(
@@ -2127,7 +2181,8 @@ public machine mem_copy_n(
 ) {
     match n > 0 && dst_addr <= PSI_MAX_MEM && src_addr <= PSI_MAX_MEM && n <= PSI_MAX_MEM - dst_addr && n <= PSI_MAX_MEM - src_addr {
         true -> walk(st, dst_addr, src_addr, n),
-        _ -> {}
+        _ -> {
+        }
     };
     machine walk(
         st: @mutable PsiExecState,
@@ -2140,7 +2195,8 @@ public machine mem_copy_n(
     {
         transition rem > 0 && d < PSI_MAX_MEM && s < PSI_MAX_MEM {
             true -> step(st, d, s, rem),
-            _ -> {}
+            _ -> {
+            }
         }
     }
     machine step(
@@ -2672,7 +2728,8 @@ public machine set_vec_hi(
         true -> {
             st.vec_hi[i] = hi;
         },
-        _ -> {}
+        _ -> {
+        }
     };
 }
 
@@ -2783,7 +2840,8 @@ public machine reset_act_pool(
     {
         transition i < 8 {
             true -> step_p(pool, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
     machine step_p(

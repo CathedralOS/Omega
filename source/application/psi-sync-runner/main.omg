@@ -1,0 +1,88 @@
+// Decode only. A leading zero selects the projection protocol and makes
+// old observer binaries refuse this input before interpreting the module.
+// The following bytes are the exact PSITERM image held by the Lean host.
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire_codec.omg as wire;
+use {omega_interpreter}/psi_wire_sync.omg as sync;
+
+machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+    blocks?
+    terminates?
+{
+    mutable buf: |wire|::PsiBuffer;
+    |wire|::reset_psi_buffer(@mutable buf);
+    buf.ok = true;
+    let selector: |console|::ByteRead = blocks? |console|::Console::read_byte();
+    transition selector {
+        |console|::ByteRead::Byte { value } -> {
+            transition value == 0 {
+                true -> blocks? read(@mutable buf),
+                _ -> |process_exit|::ProcessExit::exit_process(1)
+            }
+        },
+        _ -> |process_exit|::ProcessExit::exit_process(1)
+    }
+    machine read(
+        buf: @mutable |wire|::PsiBuffer
+    )
+        blocks?
+        terminates?
+    {
+        let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
+        transition input {
+            |console|::ByteRead::Error -> |process_exit|::ProcessExit::exit_process(74),
+            |console|::ByteRead::Byte { value } -> blocks? stage(buf, value),
+            |console|::ByteRead::Eof -> project(buf)
+        }
+    }
+    machine stage(
+        buf: @mutable |wire|::PsiBuffer,
+        value: i32
+    )
+        requires value >= 0 && value <= 255
+        blocks?
+        terminates?
+    {
+        let n: u64 = buf.len;
+        transition n < 2362 {
+            true -> {
+                buf.bytes[n] = value as u8;
+                buf.len = n + 1;
+                blocks? read(buf)
+            },
+            _ -> |process_exit|::ProcessExit::exit_process(1)
+        }
+    }
+    machine project(
+        buf: @mutable |wire|::PsiBuffer
+    ) {
+        mutable m: |wire|::PsiModule;
+        transition {
+            !|psi|::decode_psi_module(buf, 2362, @mutable m) -> |process_exit|::ProcessExit::exit_process(1),
+            !|sync|::admission_request(@m, buf) -> |process_exit|::ProcessExit::exit_process(1),
+            _ -> write_request(buf, 0)
+        }
+    }
+}
+
+machine write_request(
+    buf: @|wire|::PsiBuffer,
+    i: u64
+)
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+    requires i <= 138
+    terminates by 138 - i
+{
+    transition {
+        i == buf.len -> |process_exit|::ProcessExit::exit_process(0),
+        i < 138 -> {
+            |console|::Console::write_byte(buf.bytes[i] as i32);
+            write_request(buf, i + 1)
+        },
+        _ -> |process_exit|::ProcessExit::exit_process(1)
+    }
+}

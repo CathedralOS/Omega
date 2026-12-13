@@ -203,6 +203,10 @@ pub(crate) fn emit<'a>(
                 proposal,
                 authorization: retained.authorization(),
             })?;
+        crate::driver::synchronization::admit(
+            artifact.semantic_module(),
+            execution.scope().reach().machines(),
+        )?;
         let scalars = crate::driver::inputs::scalars::complete(
             artifact,
             proposal,

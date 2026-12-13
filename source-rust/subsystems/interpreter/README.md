@@ -5,6 +5,12 @@ Execution follows the verified
 [calls and outcomes](../../../wiki/spec/terminal-psi/calls_and_outcomes.md) and
 [structural ownership](../../../wiki/spec/terminal-psi/ownership.md) rules.
 
+[Hosted execution](host/README.md#serial-admission) inspects the final
+installed instance before its first instruction. The visitor resolves
+providers and completion slots from that instance and uses the selected
+entry for shared test images. Low-level embedders supply their own
+environments. The hosted guarantee does not cover those interfaces.
+
 This crate also owns the live storage ledgers under `memory/`: the
 [extent ledger](memory/extents/) (`extents`),
 [live access checks](memory/storage_access/) (`storage_access`), and
@@ -203,6 +209,15 @@ This crate exposes the public
 hook. `admit` runs a host-authorized artifact
 (`psi_authorization::AuthorizedTerminalArtifact`), while `borrow` and `retain`
 reuse in-process code and reject byte-decoded code; all share immutable code.
+Before direct execution or the first invocation of an instance, the
+interpreter checks private waits and screens the whole module for
+unsupported synchronization. It uses the selected entry and includes
+dormant bodies. A separately selected entry, such as a calling policy
+embedded alongside the program it prepares, can also qualify when its
+entire call closure is local. Every global check and unknown-tag refusal
+still applies. The closure excludes provider calls, exits and indirect
+dispatch. The default entry still requires the complete module screen.
+Provider contracts remain the responsibility of the embedding host.
 Inspection requires no authorization (`CanonicalTerminalArtifact::from_bytes`).
 `instantiate` starts an independent instance without re-decoding via
 `TerminalInstantiation` (scalar/structural inputs, optional admitted

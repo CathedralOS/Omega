@@ -36,7 +36,12 @@ pub use terminal_wire::*;
 mod closed_module;
 mod codec;
 mod observation;
+mod synchronization;
 pub use closed_module::ClosedTerminalModule;
+pub use synchronization::{
+    SynchronizationReport, SynchronizationRow, first_unreviewed_row,
+    visit as visit_synchronization_rows, visit_at as visit_synchronization_rows_at,
+};
 #[path = "entry_receipt/entry_receipt.rs"]
 pub mod entry_receipt;
 pub(crate) use codec::execution_code;

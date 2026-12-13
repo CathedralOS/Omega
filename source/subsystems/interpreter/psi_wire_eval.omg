@@ -3,10 +3,13 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/sync-executable/report.omg as sync_report;
 use {compiler_psi}/progress_evidence.omg as evidence;
+use {compiler_psi}/sync-executable/producer.omg as sync_profile;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/check_state.omg as chk;
 use psi_wire_codec.omg as pw_cod;
+use psi_wire_progress.omg as progress;
 use execution_layouts.omg as layouts;
 // An omitted extent must fit in the slot that alloc_places will reserve.
 const DEFAULT_PLACE_BYTES: u64 = 16;
@@ -109,6 +112,285 @@ public machine r_scalar_type(
     }
 }
 
+// Scan the live tape rather than trusting the summary bit or looking
+// only at block spans. A sync row requires one complete supported worker.
+machine sync_compatible(
+    body: @|psi|::TerminalMachine,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        remaining >= |psi|::MAX_INSTS -> false,
+        remaining < |psi|::MAX_INSTS && body.insts[remaining].op >= |psi|::OP_LOCK_ACQUIRE && body.insts[remaining].op <= |psi|::OP_LOCK_TRY ->
+            |sync_profile|::supported_worker(body),
+        _ -> sync_compatible(body, remaining - 1)
+    }
+}
+
+// Validate the newly appended suffix against the entire checked tape.
+// Walk backward without allocating another copy of either representation.
+// Flags, omitted block spans and early exits cannot hide an obligation.
+machine preserves_synchronization(
+    ir: @|psi|::TerminalMachine,
+    m: @|pw_cod|::PsiModule,
+    base: u64
+) -> bool {
+    ir.inst_count < |psi|::MAX_INSTS && base <= m.op_count && m.op_count < |pw_cod|::PSI_MAX_OPS && compare(ir, m, base, ir.inst_count, m.op_count)
+
+    machine compare(
+        ir: @|psi|::TerminalMachine,
+        m: @|pw_cod|::PsiModule,
+        base: u64,
+        i: u64,
+        j: u64
+    ) -> bool
+        requires i < |psi|::MAX_INSTS, j < |pw_cod|::PSI_MAX_OPS, base <= j
+        terminates by i + j
+    {
+        let inst: |psi|::Inst = ir.insts[i];
+        let source: u8 = match inst.op {
+            |psi|::OP_CALL -> 13,
+            _ -> |sync_report|::source_effect(inst.op, inst.imm)
+        };
+        let saved: u8 = match m.op_tag[j] {
+            |pw_cod|::P_OP_CALL -> 13,
+            |pw_cod|::P_OP_CALL_UNIT -> 13,
+            |pw_cod|::P_OP_BOUND_CALL -> 255,
+            _ -> |sync_report|::saved_tag(m.op_tag[j], m.op_imm[j])
+        };
+        transition {
+            i == 0 && j == base -> true,
+            i > 0 && source == 255 || j > base && saved == 255 -> false,
+            i > 0 && !|sync_report|::tracked(source) -> compare(ir, m, base, i - 1, j),
+            j > base && !|sync_report|::tracked(saved) -> compare(ir, m, base, i, j - 1),
+            i == 0 || j == base || source != saved -> false,
+            (ir.inst_flags[i] & |psi|::INST_ERASED) != 0 -> false,
+            inst.dst != m.op_dst[j] || inst.arg0 != m.op_arg0[j] -> false,
+            source == 13 && (inst.dst > 0) != (m.op_tag[j] == |pw_cod|::P_OP_CALL) -> false,
+            !arguments(ir, m, source, inst.arg1, m.op_arg1[j], inst.imm) -> false,
+            !payload(source, inst.imm, m.op_imm[j]) -> false,
+            _ -> compare(ir, m, base, i - 1, j - 1)
+        }
+    }
+    // Calls and CAS relocate their argument lists. Compare the values,
+    // never the arena offsets. An empty call has no readable offset.
+    machine arguments(
+        ir: @|psi|::TerminalMachine,
+        m: @|pw_cod|::PsiModule,
+        tag: u8,
+        a: u64,
+        b: u64,
+        count: u64
+    ) -> bool {
+        match {
+            tag == 13 -> call_arguments(ir, m, a, b, count),
+            tag != 74 -> a == b,
+            a == 0 || a >= ir.call_arg_count || ir.call_arg_count >= |psi|::MAX_CALL_ARGS -> false,
+            b == 0 || b >= m.call_arg_count || m.call_arg_count >= |pw_cod|::PSI_MAX_CALL_ARGS -> false,
+            _ -> ir.call_args[a] == m.call_args[b] && ir.call_args[a + 1] == m.call_args[b + 1]
+        }
+    }
+    machine call_arguments(
+        ir: @|psi|::TerminalMachine,
+        m: @|pw_cod|::PsiModule,
+        a: u64,
+        b: u64,
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> true,
+            a == 0 || a > ir.call_arg_count || ir.call_arg_count >= |psi|::MAX_CALL_ARGS -> false,
+            b == 0 || b > m.call_arg_count || m.call_arg_count >= |pw_cod|::PSI_MAX_CALL_ARGS -> false,
+            ir.call_args[a] != m.call_args[b] -> false,
+            _ -> call_arguments(ir, m, a + 1, b + 1, count - 1)
+        }
+    }
+    // The wire separates the failure order or RMW selector from the
+    // success order. Event 5 returns the prior value consumed by the
+    // outcome CFG. Event 6 returns a Boolean and is not interchangeable.
+    machine payload(
+        tag: u8,
+        source: u64,
+        wire: u64
+    ) -> bool {
+        match {
+            tag == 74 && ((wire >> 8) & 15) != 5 -> false,
+            tag == 74 || tag == 75 -> (source & 15) == (wire & 255) && ((source >> 4) & 15) == ((wire >> 12) & 15),
+            tag >= 71 && tag <= 73 -> (source & 255) == (wire & 255),
+            _ -> source == wire
+        }
+    }
+}
+
+// Check each live emission while both the original occurrence and its
+// wire slot are known. A process exiting is a terminator, never an operation.
+// The Build host and the native provider installer bind only after append.
+machine service_link(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    m: @|pw_cod|::PsiModule,
+    block: u64,
+    i: u64,
+    previous: u64
+) -> bool
+    requires i < |psi|::MAX_INSTS, block < |pw_cod|::PSI_MAX_BLKS
+{
+    let inst: |psi|::Inst = ir.insts[i];
+    let j: u64 = m.op_count;
+    let exiting: bool = m.blk_term_tag[block] == |pw_cod|::P_TERM_EXIT;
+    transition {
+        inst.op == |psi|::OP_PROCESS_EXIT -> {
+            exiting && m.blk_term_arg0[block] == inst.arg0 && j == previous
+        },
+        exiting || j < previous || j >= |pw_cod|::PSI_MAX_OPS -> {
+            false
+        },
+        j == previous -> {
+            inst.op != |psi|::OP_IO_CALL && inst.op != |psi|::OP_CALL
+        },
+        j != previous + 1 -> {
+            false
+        },
+        _ -> operation(prog, ir, m, i, j)
+    }
+    machine operation(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        m: @|pw_cod|::PsiModule,
+        i: u64,
+        j: u64
+    ) -> bool
+        requires i < |psi|::MAX_INSTS, j < |pw_cod|::PSI_MAX_OPS
+    {
+        let inst: |psi|::Inst = ir.insts[i];
+        let tag: u8 = m.op_tag[j];
+        let slot: u64 = m.op_source_boundary[j] as u64;
+        let call: bool = tag == |pw_cod|::P_OP_CALL || tag == |pw_cod|::P_OP_CALL_UNIT;
+        transition {
+            m.op_build_request[j] != 0 || m.op_native_provider_import[j] != 0 -> {
+                false
+            },
+            (inst.op == |psi|::OP_CALL) != call || tag == |pw_cod|::P_OP_BOUND_CALL -> {
+                false
+            },
+            call -> {
+                binding(prog, ir.inst_contract[i], inst.arg0, slot)
+            },
+            slot != 0 -> {
+                false
+            },
+            inst.op != |psi|::OP_IO_CALL -> {
+                tag != |pw_cod|::P_OP_IO_CALL
+            },
+            _ -> {
+                tag == |pw_cod|::P_OP_IO_CALL && inst.dst == m.op_dst[j] && inst.arg0 == m.op_arg0[j] && inst.arg1 == m.op_arg1[j] && io_selector(
+                    prog,
+                    ir,
+                    inst.arg0,
+                    inst.imm,
+                    m.op_imm[j]
+                )
+            }
+        }
+    }
+    machine io_selector(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        arg: u64,
+        selector: u64,
+        saved: u64
+    ) -> bool {
+        match {
+            selector == 0 || selector > |psi|::IO_ERROR_WRITE_LINE -> false,
+            selector != |psi|::IO_CONSOLE_WRITE -> selector == saved,
+            arg == 0 || arg > ir.val_count || arg >= |psi|::MAX_VALS -> false,
+            |pw_cod|::strip_ir_domains(prog, ir.vals[arg].type_id) == |psi|::TY_SLICE -> saved == selector,
+            _ -> saved == (selector | 65536u64)
+        }
+    }
+    machine binding(
+        prog: @|pops|::ProgramArena,
+        contract: u64,
+        target: u64,
+        slot: u64
+    ) -> bool {
+        let requirement: u64 = match contract == 0 {
+            true -> {
+                target
+            },
+            _ -> contract
+        };
+        match {
+            requirement == 0 || requirement > prog.decl_count || requirement >= |arena|::MAX_DECLS -> {
+                contract == 0 && slot == 0
+            },
+            (prog.decls[requirement].flags & |arena|::FLAG_BOUNDARY_OP) != 0 -> {
+                slot == requirement
+            },
+            _ -> {
+                slot == 0
+            }
+        }
+    }
+}
+
+// A checked service cannot disappear into a gap between blocks or be
+// emitted twice through overlapping spans. The walk may end a block
+// early only after emitting a process exit.
+machine service_spans(
+    ir: @|psi|::TerminalMachine
+) -> bool {
+    ir.inst_count < |psi|::MAX_INSTS && ir.block_count < |psi|::MAX_BLOCKS && visit(ir, ir.inst_count)
+    machine visit(
+        ir: @|psi|::TerminalMachine,
+        i: u64
+    ) -> bool
+        terminates by i
+    {
+        transition {
+            i == 0 -> true,
+            i >= |psi|::MAX_INSTS -> false,
+            _ -> {
+                let op: u8 = ir.insts[i].op;
+                let service: bool = op == |psi|::OP_IO_CALL || op == |psi|::OP_PROCESS_EXIT || op == |psi|::OP_CALL;
+                transition {
+                    service && !unique_owner(ir, i, ir.block_count, false) -> false,
+                    _ -> visit(ir, i - 1)
+                }
+            }
+        }
+    }
+    machine unique_owner(
+        ir: @|psi|::TerminalMachine,
+        i: u64,
+        b: u64,
+        found: bool
+    ) -> bool
+        terminates by b
+    {
+        transition {
+            b == 0 -> found,
+            b >= |psi|::MAX_BLOCKS -> false,
+            _ -> {
+                let block: |psi|::Block = ir.blocks[b];
+                let start: u64 = block.first_inst;
+                let count: u64 = block.inst_count;
+                transition {
+                    count == 0 -> unique_owner(ir, i, b - 1, found),
+                    start == 0 || start > ir.inst_count || count > ir.inst_count - start + 1 -> false,
+                    start <= i && i - start < count && found -> false,
+                    start <= i && i - start < count -> unique_owner(ir, i, b - 1, true),
+                    _ -> unique_owner(ir, i, b - 1, found)
+                }
+            }
+        }
+    }
+}
+
 // --- TerminalMachine -> PsiModule lowering (Pass 3 verified only) ---
 
 public machine append_checked_ir_to_psi(
@@ -117,9 +399,17 @@ public machine append_checked_ir_to_psi(
     cs: @|chk|::CheckState,
     m: @mutable |pw_cod|::PsiModule
 ) -> bool {
+    let base: u64 = m.op_count;
     transition {
         m.build_invocation -> false,
-        ir.ok && |evidence|::publishable(prog, ir, cs) && (m.machine_count == 0 || m.progress_root == cs.replay_root) -> check_cap(prog, ir, cs, m),
+        ir.ok && |evidence|::publishable(prog, ir, cs) && (m.machine_count == 0 || m.progress_root == cs.replay_root) -> {
+            let emitted: bool = check_cap(prog, ir, cs, m);
+            transition {
+                !emitted -> false,
+                preserves_synchronization(ir, m, base) -> true,
+                _ -> fail_m(m, |pw_cod|::PSI_ERR_UNCHECKED)
+            }
+        },
         _ -> fail_m(m, |pw_cod|::PSI_ERR_UNCHECKED)
     }
     machine check_cap(
@@ -128,8 +418,9 @@ public machine append_checked_ir_to_psi(
         cs: @|chk|::CheckState,
         m: @mutable |pw_cod|::PsiModule
     ) -> bool {
-        transition m.machine_count < |pw_cod|::PSI_MAX_MACHINES - 1 && m.blk_count < |pw_cod|::PSI_MAX_BLKS - 1 && ir.decl_id > 0 {
-            true -> check_order(prog, ir, cs, m),
+        transition {
+            !sync_compatible(ir, ir.inst_count) || !service_spans(ir) -> fail_m(m, |pw_cod|::PSI_ERR_UNCHECKED),
+            m.machine_count < |pw_cod|::PSI_MAX_MACHINES - 1 && m.blk_count < |pw_cod|::PSI_MAX_BLKS - 1 && ir.decl_id > 0 -> check_order(prog, ir, cs, m),
             _ -> fail_m(m, |pw_cod|::PSI_ERR_LIMIT)
         }
     }
@@ -356,7 +647,10 @@ public machine append_checked_ir_to_psi(
         m.blk_count = bslot;
         let ok: bool = copy_blk_insts(prog, ir, cs, m, bslot, b.first_inst, b.inst_count);
         transition ok {
-            true -> walk_blks(prog, ir, cs, m, bi + 1),
+            true -> {
+                m.synchronization = |sync_report|::observe(m.synchronization, |sync_report|::saved_terminator(m.blk_term_tag[bslot]));
+                walk_blks(prog, ir, cs, m, bi + 1)
+            },
             _ -> false
         }
     }
@@ -424,7 +718,7 @@ public machine append_checked_ir_to_psi(
             requires bslot < |pw_cod|::PSI_MAX_BLKS, first_i < |psi|::MAX_INSTS, off < |psi|::MAX_INSTS, off < |psi|::MAX_INSTS - first_i
             terminates by 3 * (|psi|::MAX_INSTS - off)
         {
-            transition process_one_inst(prog, ir, cs, m, bslot, first_i + off) {
+            transition process_one_inst(prog, ir, cs, m, bslot, first_i + off, off + 2 == cnt) {
                 true -> walk_i(prog, ir, cs, m, bslot, first_i, cnt, off + 1),
                 _ -> false
             }
@@ -436,15 +730,30 @@ public machine append_checked_ir_to_psi(
         cs: @|chk|::CheckState,
         m: @mutable |pw_cod|::PsiModule,
         bslot: u64,
-        idx: u64
+        idx: u64,
+        penultimate: bool
     ) -> bool
         requires bslot < |pw_cod|::PSI_MAX_BLKS, idx < |psi|::MAX_INSTS
     {
         let flags: u8 = ir.inst_flags[idx];
         let inst: |psi|::Inst = ir.insts[idx];
-        transition (flags & |psi|::INST_ERASED) != 0 {
-            true ->
+        transition {
+            idx == 0 || idx > ir.inst_count -> fail_m(m, |pw_cod|::PSI_ERR_UNCHECKED),
+            (flags & |psi|::INST_ERASED) != 0 && inst.op >= |psi|::OP_LOCK_ACQUIRE && inst.op <= |psi|::OP_LOCK_TRY -> fail_m(m, |pw_cod|::PSI_ERR_UNCHECKED),
+            (flags & |psi|::INST_ERASED) != 0 ->
                 match inst.op {
+                    |psi|::OP_IO_CALL -> fail_m(m, |pw_cod|::PSI_ERR_UNCHECKED),
+                    // An erased Never expression may precede the final trap.
+                    // It cannot hide a live continuation or a second exit.
+                    |psi|::OP_PROCESS_EXIT ->
+                        match penultimate && idx < ir.inst_count && idx < |psi|::MAX_INSTS - 1 {
+                            true ->
+                                match ir.insts[idx + 1].op == |psi|::OP_UNREACHABLE && (ir.inst_flags[idx + 1] & |psi|::INST_ERASED) == 0 {
+                                    true -> true,
+                                    _ -> fail_m(m, |pw_cod|::PSI_ERR_UNCHECKED)
+                                },
+                            _ -> fail_m(m, |pw_cod|::PSI_ERR_UNCHECKED)
+                        },
                     12 -> set_jmp(m, bslot, inst),
                     11 -> {
                         m.blk_term_tag[bslot] = |pw_cod|::P_TERM_JUMP;
@@ -461,6 +770,7 @@ public machine append_checked_ir_to_psi(
                     true -> {
                         m.op_source_boundary[emitted] = source_boundary(prog, ir, idx);
                         m.op_build_request[emitted] = 0;
+                        m.op_native_provider_import[emitted] = 0;
                         let field_info_selector: u64 = match (inst.op == |psi|::OP_FIELD_READ && inst.arg0 < |psi|::MAX_PLACES && ir.places[inst.arg0].type_id == |psi|::TY_FIELD_INFO)
                                 || (inst.op == |psi|::OP_DEREF_FIELD_READ && inst.arg0 < |psi|::MAX_PLACES && ir.places[inst.arg0].elem_type == |psi|::TY_FIELD_INFO) {
                             true -> ir.inst_field_idx[idx] as u64,
@@ -473,12 +783,18 @@ public machine append_checked_ir_to_psi(
                             |psi|::FIELD_INFO_IS_ERASED -> {
                                 m.op_imm[emitted] = 4;
                             },
-                            _ -> {}
+                            _ -> {
+                            }
                         };
                     },
-                    _ -> {}
+                    _ -> {
+                    }
                 };
-                ok
+                transition {
+                    !ok -> false,
+                    service_link(prog, ir, m, bslot, idx, previous) -> true,
+                    _ -> fail_m(m, |pw_cod|::PSI_ERR_UNCHECKED)
+                }
             }
         }
     }
@@ -824,6 +1140,7 @@ public machine append_checked_ir_to_psi(
             _ -> eff_a1
         };
         m.op_imm[oslot] = eff_imm;
+        m.synchronization = |sync_report|::observe(m.synchronization, |sync_report|::saved_tag(ptag, eff_imm));
         m.op_count = oslot;
         let cur_oc: u64 = m.blk_op_count[bslot];
         m.blk_op_count[bslot] = match cur_oc < |pw_cod|::PSI_MAX_OPS {
@@ -1347,8 +1664,10 @@ machine encode_op_row(
     let dst: u64 = m.op_dst[oidx];
     let a0: u64 = m.op_arg0[oidx];
     let a1: u64 = m.op_arg1[oidx];
-    let imm: u64 = |layouts|::execution_immediate(prog, tag, m.op_imm[oidx]);
-    let h0_ok: bool = |pw_cod|::w_u64(out, oidx) && |pw_cod|::w_u8(out, 0);
+    let raw_imm: u64 = m.op_imm[oidx];
+    let imm: u64 = |layouts|::execution_immediate(prog, tag, raw_imm);
+    let valid_payload: bool = !|pw_cod|::is_sync_op(tag) || |pw_cod|::valid_sync_payload(dst, raw_rty, a0, a1, raw_imm);
+    let h0_ok: bool = valid_payload && |pw_cod|::w_u64(out, oidx) && |pw_cod|::w_u8(out, 0);
     let h1_ok: bool = match h0_ok {
         true ->
             match dst > 0 {
@@ -1357,7 +1676,11 @@ machine encode_op_row(
             },
         _ -> false
     };
-    let hdr_ok: bool = h1_ok && |pw_cod|::w_u8(out, tag);
+    let wire_tag: u8 = match tag == |pw_cod|::P_OP_FSQRT {
+        true -> |pw_cod|::WIRE_FSQRT,
+        _ -> tag
+    };
+    let hdr_ok: bool = h1_ok && |pw_cod|::w_u8(out, wire_tag);
     transition hdr_ok {
         true -> emit_payload(m, tag, rty, a0, a1, imm, out),
         _ -> false
@@ -1694,31 +2017,15 @@ public machine decode_op_row(
     let oid: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
     let reach: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
     let rtag: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
-    transition oid.ok && reach.ok && rtag.ok {
-        true -> check_reach(buf, m, reach.val, rtag.val),
-        _ -> false
-    }
-    machine check_reach(
-        buf: @mutable |pw_cod|::PsiBuffer,
-        m: @mutable |pw_cod|::PsiModule,
-        reach: u8,
-        rtag: u8
-    ) -> bool {
-        transition reach <= 1 && rtag <= 2 {
-            true -> read_res(buf, m, rtag),
-            _ -> fail_tag(buf)
-        }
-    }
-    machine read_res(
-        buf: @mutable |pw_cod|::PsiBuffer,
-        m: @mutable |pw_cod|::PsiModule,
-        rtag: u8
-    ) -> bool {
-        transition rtag {
-            0 -> read_op_tag(buf, m, 0, |psi|::TY_UNIT),
-            1 -> read_scalar_res(buf, m),
-            _ -> fail_tag(buf)
-        }
+    // A sync row must have the canonical ID and reach, and no result.
+    // Keep result presence distinct from an explicit scalar with ID zero.
+    let canonical: bool = reach.val == 0 && oid.val > 0 && oid.val - 1 == m.op_count;
+    transition {
+        !(oid.ok && reach.ok && rtag.ok) -> false,
+        reach.val > 1 -> fail_tag(buf),
+        rtag.val == 0 -> read_op_tag(buf, m, 0, |psi|::TY_UNIT, canonical),
+        rtag.val == 1 -> read_scalar_res(buf, m),
+        _ -> fail_tag(buf)
     }
     machine read_scalar_res(
         buf: @mutable |pw_cod|::PsiBuffer,
@@ -1728,7 +2035,7 @@ public machine decode_op_row(
         let rty: |pw_cod|::ReadTy = r_scalar_type(buf);
         let qset: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         transition vid.ok && rty.ok && qset.ok {
-            true -> read_op_tag(buf, m, vid.val, rty.ty),
+            true -> read_op_tag(buf, m, vid.val, rty.ty, false),
             _ -> false
         }
     }
@@ -1736,12 +2043,18 @@ public machine decode_op_row(
         buf: @mutable |pw_cod|::PsiBuffer,
         m: @mutable |pw_cod|::PsiModule,
         dst: u64,
-        rty: u16
+        rty: u16,
+        sync_header: bool
     ) -> bool {
         let t: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
-        transition t.ok {
-            true -> validate_op_tag(buf, m, dst, rty, t.val),
-            _ -> false
+        transition {
+            !t.ok -> false,
+            t.val == |pw_cod|::P_OP_FSQRT -> fail_tag(buf),
+            // The enclosing decoder also checks the vocabulary against the
+            // complete decoded table. A lock can never have a scalar result.
+            t.val == |pw_cod|::WIRE_FSQRT && dst > 0 && |psi|::is_float_type(rty) -> validate_op_tag(buf, m, dst, rty, |pw_cod|::P_OP_FSQRT),
+            !sync_header && |pw_cod|::is_sync_op(t.val) -> fail_tag(buf),
+            _ -> validate_op_tag(buf, m, dst, rty, t.val)
         }
     }
     machine validate_op_tag(
@@ -2199,6 +2512,7 @@ public machine decode_op_row(
         let bad_bitop: bool = tag == |pw_cod|::P_OP_INT_BIT_OP && !|psi|::is_valid_int_bit_op(rty, imm.val);
         transition {
             !(a0.ok && a1.ok && imm.ok && susp.ok) -> false,
+            |pw_cod|::is_sync_op(tag) && (susp.val != 0 || !|pw_cod|::valid_sync_payload(dst, rty, a0.val, a1.val, imm.val)) -> fail_tag(buf),
             bad_act_tag || bad_bobs || bad_bitop -> fail_tag(buf),
             tag == |pw_cod|::P_OP_FSQRT && (!|psi|::is_float_type(rty) || dst == 0 || dst >= |psi|::MAX_VALS || a0.val == 0 || a0.val >= |psi|::MAX_VALS || a1.val != 0 || imm.val != 0) ->
                 fail_tag(buf),
@@ -2219,7 +2533,8 @@ public machine decode_op_row(
     ) -> bool
         requires m.op_count < |pw_cod|::PSI_MAX_OPS - 1
     {
-        transition (sk == 1 || sk == 2) && susp <= 1 {
+        // A saved suspension has no resume plan here. Reject it before projection.
+        transition (sk == 1 || sk == 2) && susp == 0 {
             true -> commit_op(m, dst, rty, tag, a0, a1, imm),
             _ -> fail_tag(buf)
         }
@@ -2240,11 +2555,13 @@ public machine decode_op_row(
         // A decoded operation has no checked source occurrence, even when this arena is reused.
         m.op_source_boundary[oslot] = 0;
         m.op_build_request[oslot] = 0;
+        m.op_native_provider_import[oslot] = 0;
         m.op_res_ty[oslot] = rty;
         m.op_dst[oslot] = dst;
         m.op_arg0[oslot] = a0;
         m.op_arg1[oslot] = a1;
         m.op_imm[oslot] = imm;
+        m.synchronization = |sync_report|::observe(m.synchronization, |sync_report|::saved_tag(tag, imm));
         m.op_count = oslot;
         true
     }
@@ -2307,7 +2624,8 @@ public machine reserve_frame(
                     let end: u64 = st.frame_mem_end[f] as u64;
                     clear_frame_bytes(st, mem_base, end);
                 },
-                _ -> {}
+                _ -> {
+                }
             };
             allocated
         },
@@ -2326,7 +2644,8 @@ public machine reserve_frame(
                 st.mem[pos] = 0;
                 clear_frame_bytes(st, pos + 1, end)
             },
-            _ -> {}
+            _ -> {
+            }
         }
     }
     machine alloc_places(
@@ -2397,7 +2716,8 @@ public machine reserve_frame(
     ) {
         transition slot_p < |pw_cod|::PSI_MAX_SLOTS {
             true -> do_w(st, slot_p, off, sz),
-            _ -> {}
+            _ -> {
+            }
         }
         machine do_w(
             st: @mutable |pw_cod|::PsiExecState,
@@ -2441,7 +2761,8 @@ public machine mem_copy_safe(
     n: u64
 ) {
     transition {
-        n == 0 || dst_addr == src_addr -> {},
+        n == 0 || dst_addr == src_addr -> {
+        },
         dst_addr < src_addr -> |pw_cod|::mem_copy_n(st, dst_addr, src_addr, n),
         _ -> mem_copy_rev(st, dst_addr, src_addr, n)
     }
@@ -2453,7 +2774,8 @@ public machine mem_copy_safe(
     ) {
         match dst_addr <= |pw_cod|::PSI_MAX_MEM && src_addr <= |pw_cod|::PSI_MAX_MEM && n <= |pw_cod|::PSI_MAX_MEM - dst_addr && n <= |pw_cod|::PSI_MAX_MEM - src_addr {
             true -> walk(st, dst_addr, src_addr, n),
-            _ -> {}
+            _ -> {
+            }
         };
         machine walk(
             st: @mutable |pw_cod|::PsiExecState,
@@ -2470,7 +2792,8 @@ public machine mem_copy_safe(
                     st.mem[d + idx] = st.mem[s + idx];
                     walk(st, d, s, idx)
                 },
-                _ -> {}
+                _ -> {
+                }
             }
         }
     }
@@ -2514,7 +2837,8 @@ public machine copy_call_params(
     {
         transition first_ca < |pw_cod|::PSI_MAX_CALL_ARGS && k < cnt && k < 64 && k < |pw_cod|::PSI_MAX_CALL_ARGS - first_ca {
             true -> step(m, st, cf, nf, first_ca, cnt, k),
-            _ -> {}
+            _ -> {
+            }
         }
     }
     machine step(
@@ -2538,7 +2862,8 @@ public machine copy_call_params(
             true -> {
                 st.places_hi[param] = hi;
             },
-            _ -> {}
+            _ -> {
+            }
         };
         match is_agg != 0 {
             true -> {
@@ -3037,7 +3362,8 @@ public machine reset_psi_summary(
     {
         transition i < 32 {
             true -> step_z(s, i),
-            _ -> {}
+            _ -> {
+            }
         }
     }
     machine step_z(
@@ -3175,7 +3501,9 @@ public machine exec_build_host_call(
     let got_ticket: u64 = read_host_arg(m, st, f, first_ca, cnt, 0);
     let a1: u64 = read_host_arg(m, st, f, first_ca, cnt, 1);
     let a2: u64 = read_host_arg(m, st, f, first_ca, cnt, 2);
-    transition cnt >= 1 && host.activation_ticket != 0 && got_ticket == host.activation_ticket {
+    let tag: u8 = m.op_tag[oidx];
+    let call: bool = tag == |pw_cod|::P_OP_CALL || tag == |pw_cod|::P_OP_CALL_UNIT || tag == |pw_cod|::P_OP_BOUND_CALL;
+    transition oidx > 0 && oidx <= m.op_count && |progress|::ordinary_execution(m) && call && cnt >= 1 && host.activation_ticket != 0 && got_ticket == host.activation_ticket {
         true -> dispatch_host(st, f, dst, cid, a1, a2, host),
         _ -> fail_host(host, |chk|::CHK_BUILD_EVAL_TICKET)
     }
@@ -3202,7 +3530,8 @@ public machine exec_build_host_call(
     {
         match dst > 0 {
             true -> |pw_cod|::set_val(st, f, dst, rval),
-            _ -> {}
+            _ -> {
+            }
         };
         |pw_cod|::StepRes { status: 0, exit_code: 0 }
     }
@@ -3444,7 +3773,7 @@ public machine psi_host_read_arg(
     oidx: u64,
     arg_idx: u64
 ) -> u64 {
-    transition f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS {
+    transition f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS && oidx > 0 && oidx <= m.op_count && |progress|::ordinary_execution(m) {
         true -> do_rd(m, st, f, oidx, arg_idx),
         _ -> 0
     }
@@ -3471,9 +3800,10 @@ public machine psi_host_write_ret(
     oidx: u64,
     rval: u64
 ) {
-    transition f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS {
+    transition f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS && oidx > 0 && oidx <= m.op_count && |progress|::ordinary_execution(m) {
         true -> do_wr(m, st, f, oidx, rval),
-        _ -> {}
+        _ -> {
+        }
     }
     machine do_wr(
         m: @|pw_cod|::PsiModule,
@@ -3487,7 +3817,8 @@ public machine psi_host_write_ret(
         let dst: u64 = m.op_dst[oidx];
         match dst > 0 {
             true -> |pw_cod|::set_val(st, f, dst, rval),
-            _ -> {}
+            _ -> {
+            }
         };
     }
 }

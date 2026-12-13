@@ -3,7 +3,9 @@
 // entry. Pure computation can loop. A block pays for every call and for the
 // more expensive branch. Neither a work budget nor a single terminating
 // schedule proves that a retry can make progress.
+use psi_wire_sync.omg as sync_wire;
 use psi_wire_codec.omg as wire;
+use {compiler_psi}/sync-executable/report.omg as sync_report;
 
 const UNPROVED: u64 = 18446744073709551615u64;
 
@@ -336,18 +338,91 @@ machine settle(
     }
 }
 
-public machine observations_bounded(
+// Recheck the actual rows on launch and resume. Neither a cached
+// summary nor a normal vocabulary marker can vouch for an atomic event
+// selector or a terminator. Include dormant blocks in both scans.
+// Only saved opcode 126 is a register observation with a constant true
+// evaluator. Other hardware operations can share its reporting tag.
+machine reviewed(
     module: @|wire|::PsiModule
 ) -> bool {
+    module.op_count < |wire|::PSI_MAX_OPS && module.blk_count < |wire|::PSI_MAX_BLKS && operations(module, module.op_count) && endings(module, module.blk_count)
+    machine operations(
+        module: @|wire|::PsiModule,
+        slot: u64
+    ) -> bool
+        requires slot < |wire|::PSI_MAX_OPS
+        terminates by slot
+    {
+        transition {
+            slot == 0 -> true,
+            module.op_tag[slot] != 126 && !|sync_report|::executable_tag(|sync_report|::saved_tag(module.op_tag[slot], module.op_imm[slot])) -> false,
+            _ -> operations(module, slot - 1)
+        }
+    }
+    machine endings(
+        module: @|wire|::PsiModule,
+        slot: u64
+    ) -> bool
+        requires slot < |wire|::PSI_MAX_BLKS
+        terminates by slot
+    {
+        transition {
+            slot == 0 -> true,
+            !|sync_report|::executable_tag(|sync_report|::saved_terminator(module.blk_term_tag[slot])) -> false,
+            _ -> endings(module, slot - 1)
+        }
+    }
+}
+
+// The general interpreter has no certificate checker. Only the ordinary
+// vocabulary can enter it, including on a separately supplied resume state.
+public machine ordinary_execution(
+    module: @|wire|::PsiModule
+) -> bool {
+    module.ok && live_layout(module) && |wire|::progress_entry_matches(module) && |sync_wire|::vocabulary(module) == |wire|::PSI_VOCAB_MARKER
+        && reviewed(module)
+}
+
+// Startup clears the stack. Resume supplies a live stack whose callers
+// may return into blocks other than the current one. Recompute the proof
+// from the immutable module and check every such continuation.
+public machine observations_bounded(
+    module: @|wire|::PsiModule,
+    state: @|wire|::PsiExecState
+) -> bool {
     match {
-        module.op_count >= |wire|::PSI_MAX_OPS || !live_layout(module) || !|wire|::progress_entry_matches(module) -> false,
+        module.op_count >= |wire|::PSI_MAX_OPS || !ordinary_execution(module) -> false,
         !has_observation(module, module.op_count) -> true,
-        _ -> analyze(module)
+        _ -> analyze(module, state)
     }
     machine analyze(
-        module: @|wire|::PsiModule
+        module: @|wire|::PsiModule,
+        state: @|wire|::PsiExecState
     ) -> bool {
         mutable graph: Graph;
         entry(module, @mutable graph, module.entry_machine_id) != 0 && collect(module, @mutable graph, 0) && settle(module, @mutable graph, module.blk_count)
+            && frames(@graph, state, state.frame_depth)
+    }
+    machine frames(
+        graph: @Graph,
+        state: @|wire|::PsiExecState,
+        depth: u64
+    ) -> bool
+        terminates by depth
+    {
+        transition {
+            depth == 0 -> true,
+            depth > |wire|::PSI_MAX_FRAMES -> false,
+            _ -> {
+                let block: u64 = state.frame_blk[depth - 1];
+                let owner: u64 = state.frame_mid[depth - 1];
+                transition {
+                    block == 0 || block >= |wire|::PSI_MAX_BLKS || owner == 0 -> false,
+                    graph.owner[block] as u64 != owner -> false,
+                    _ -> frames(graph, state, depth - 1)
+                }
+            }
+        }
     }
 }

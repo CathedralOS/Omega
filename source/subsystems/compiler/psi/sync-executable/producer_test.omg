@@ -1,0 +1,306 @@
+use psi.omg;
+use {compiler_foundation}/program_ops.omg as pops;
+use sync-executable/report.omg as sync_report;
+use progress_evidence.omg as evidence;
+use sync-executable/producer.omg;
+
+public trait ProducerTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine start_worker(
+    body: @mutable |psi|::TerminalMachine
+) {
+    |psi|::reset_terminal_machine(body);
+    body.ret_type = |psi|::TY_UNIT;
+    _ = |psi|::open_block(body, 0);
+}
+
+machine emit(
+    body: @mutable |psi|::TerminalMachine,
+    opcode: u8,
+    resource: u64
+) {
+    _ = |psi|::push_inst(body, |psi|::Inst { op: opcode, type_id: |psi|::TY_UNIT, arg0: resource,.. }, 0);
+}
+
+machine end_worker(
+    body: @mutable |psi|::TerminalMachine
+) {
+    let last: u64 = |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT,.. }, 0);
+    _ = |psi|::close_block(body, last, 0);
+    body.ok = true;
+}
+
+machine same_bytes(
+    image: @|producer|::Image,
+    expected: @[u8; 31],
+    index: u64
+) -> bool
+    requires index <= 31
+    terminates by 31u64 - index
+{
+    transition {
+        index >= 31 -> true,
+        index < 31 && image.bytes[index] == expected[index] -> same_bytes(image, expected, index + 1),
+        _ -> false
+    }
+}
+
+machine two_workers()
+    satisfies ProducerTests::run
+    crashes? Trap
+{
+    mutable image: |producer|::Image;
+    mutable body: |psi|::TerminalMachine;
+    require_true(|producer|::begin_image(@mutable image, 2));
+    start_worker(@mutable body);
+    emit(@mutable body, |psi|::OP_LOCK_ACQUIRE, 1);
+    emit(@mutable body, |psi|::OP_LOCK_ACQUIRE, 2);
+    emit(@mutable body, |psi|::OP_LOCK_RELEASE, 2);
+    emit(@mutable body, |psi|::OP_LOCK_RELEASE, 1);
+    end_worker(@mutable body);
+    require_true(|producer|::append_worker(@mutable image, @body));
+    require_true(image.bytes[8] == 0);
+    start_worker(@mutable body);
+    emit(@mutable body, |psi|::OP_LOCK_ACQUIRE, 2);
+    emit(@mutable body, |psi|::OP_LOCK_RELEASE, 2);
+    emit(@mutable body, |psi|::OP_SIGNAL_COMPLETE, 1);
+    emit(@mutable body, |psi|::OP_SIGNAL_WAIT, 1);
+    end_worker(@mutable body);
+    require_true(|producer|::append_worker(@mutable image, @body));
+    let ranks: [u8; 15] = [2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    require_true(|producer|::finish_image(@mutable image, ranks) == 31);
+    let expected: [u8; 31] = [
+        80,
+        83,
+        73,
+        83,
+        89,
+        78,
+        67,
+        1,
+        2,
+        5,
+        170,
+        1,
+        170,
+        2,
+        171,
+        2,
+        171,
+        1,
+        6,
+        0,
+        5,
+        170,
+        2,
+        171,
+        2,
+        172,
+        1,
+        173,
+        1,
+        6,
+        0
+    ];
+    require_true(same_bytes(@image, @expected, 0));
+    require_true(image.ranks[0] == 2 && image.ranks[1] == 1 && image.ranks[14] == 0);
+}
+
+machine unsupported_rows()
+    satisfies ProducerTests::run
+    crashes? Trap
+{
+    mutable image: |producer|::Image;
+    mutable body: |psi|::TerminalMachine;
+    start_worker(@mutable body);
+    emit(@mutable body, |psi|::OP_SIGNAL_COMPLETE, 1);
+    end_worker(@mutable body);
+    require_true(|producer|::begin_image(@mutable image, 2));
+    require_true(|producer|::append_worker(@mutable image, @body));
+    body.insts[1].arg1 = 1;
+    require_true(!|producer|::append_worker(@mutable image, @body));
+    body.insts[1].arg1 = 0;
+    require_true(!|producer|::append_worker(@mutable image, @body));
+    mutable ranks: [u8; 15];
+    require_true(|producer|::finish_image(@mutable image, ranks) == 0 && image.bytes[8] == 0);
+    require_true(|producer|::begin_image(@mutable image, 1));
+    body.insts[1].op = |psi|::OP_LOCK_TRY;
+    require_true(!|producer|::append_worker(@mutable image, @body));
+    require_true(|producer|::begin_image(@mutable image, 1));
+    body.insts[1].op = |psi|::OP_LOCK_ACQUIRE;
+    body.insts[1].arg0 = 257;
+    require_true(!|producer|::append_worker(@mutable image, @body));
+    require_true(|producer|::begin_image(@mutable image, 1));
+    body.insts[1].arg0 = 1;
+    body.blocks[1].term_inst = 1;
+    require_true(!|producer|::append_worker(@mutable image, @body));
+    require_true(|producer|::begin_image(@mutable image, 1));
+    body.blocks[1].term_inst = 2;
+    body.inst_flags[1] = |psi|::INST_ERASED;
+    require_true(!|producer|::append_worker(@mutable image, @body));
+}
+
+// An unreleased acquisition is representable. Only the independent
+// certificate checker can reject this program on safety grounds.
+machine evidence_only()
+    satisfies ProducerTests::run
+    crashes? Trap
+{
+    mutable image: |producer|::Image;
+    mutable body: |psi|::TerminalMachine;
+    mutable ranks: [u8; 15];
+    start_worker(@mutable body);
+    emit(@mutable body, |psi|::OP_LOCK_ACQUIRE, 15);
+    end_worker(@mutable body);
+    require_true(!|producer|::begin_image(@mutable image, 0));
+    require_true(!|producer|::begin_image(@mutable image, 17));
+    require_true(|producer|::begin_image(@mutable image, 2));
+    require_true(|producer|::append_worker(@mutable image, @body));
+    require_true(|producer|::finish_image(@mutable image, ranks) == 0);
+    require_true(|producer|::begin_image(@mutable image, 1));
+    require_true(|producer|::append_worker(@mutable image, @body));
+    require_true(|producer|::finish_image(@mutable image, ranks) == 14);
+    require_true(image.bytes[10] == 170 && image.bytes[11] == 15);
+}
+
+machine target_separation()
+    satisfies ProducerTests::run
+    crashes? Trap
+{
+    mutable body: |psi|::TerminalMachine;
+    start_worker(@mutable body);
+    emit(@mutable body, |psi|::OP_ATOMIC_LOAD, 1);
+    emit(@mutable body, |psi|::OP_ATOMIC_FENCE, 1);
+    end_worker(@mutable body);
+    require_true(|evidence|::target_rows(@body));
+    // Recognized operations without a discharge route are not executable.
+    body.insts[1].op = |psi|::OP_CALL_INDIRECT;
+    require_true(!|evidence|::target_rows(@body));
+    body.insts[1].op = |psi|::OP_IRQ_MASK;
+    require_true(!|evidence|::target_rows(@body));
+    body.insts[1].op = |psi|::OP_IRQ_ACK;
+    require_true(!|evidence|::target_rows(@body));
+    body.insts[1].op = |psi|::OP_CALLBACK_THUNK;
+    require_true(!|evidence|::target_rows(@body));
+    body.insts[1].op = |psi|::OP_FOREIGN_CALL;
+    require_true(!|evidence|::target_rows(@body));
+    body.insts[1].op = |psi|::OP_LOCK_ACQUIRE;
+    require_true(!|evidence|::target_rows(@body));
+    body.insts[1].op = |psi|::OP_LOCK_RELEASE;
+    require_true(!|evidence|::target_rows(@body));
+    body.insts[1].op = |psi|::OP_SIGNAL_COMPLETE;
+    require_true(!|evidence|::target_rows(@body));
+    body.insts[1].op = |psi|::OP_SIGNAL_WAIT;
+    require_true(!|evidence|::target_rows(@body));
+    body.insts[1].op = |psi|::OP_SYNC_CALLBACK;
+    require_true(!|evidence|::target_rows(@body));
+    body.insts[1].op = |psi|::OP_IRQ_LOCK_USE;
+    require_true(!|evidence|::target_rows(@body));
+    body.insts[1].op = |psi|::OP_ATOMIC_LOAD;
+    body.insts[2].op = |psi|::OP_LOCK_TRY;
+    body.inst_flags[2] = 1;
+    require_true(!|evidence|::target_rows(@body));
+    // Both a reserved gap and a future opcode must fail even in erased rows.
+    body.insts[2].op = 107;
+    require_true(!|evidence|::target_rows(@body));
+    body.insts[2].op = 181;
+    require_true(!|evidence|::target_rows(@body));
+    body.insts[2].op = |psi|::OP_TASK_CONTROL;
+    body.insts[2].imm = 257;
+    require_true(!|evidence|::target_rows(@body));
+    body.insts[2].imm = 2;
+    require_true(|evidence|::target_rows(@body));
+    body.insts[2].op = |psi|::OP_ACT_OP;
+    body.insts[2].imm = 17u64 << 8;
+    require_true(!|evidence|::target_rows(@body));
+    body.insts[2].imm = 1u64 << 8;
+    require_true(!|evidence|::target_rows(@body));
+    body.insts[2].imm = 1;
+    body.insts[2].op = |psi|::OP_ATOMIC_FENCE;
+    body.insts[3].op = 255;
+    require_true(!|evidence|::target_rows(@body));
+    body.insts[3].op = |psi|::OP_LOCK_ACQUIRE;
+    require_true(!|evidence|::target_rows(@body));
+    body.inst_count = |psi|::MAX_INSTS;
+    require_true(!|evidence|::target_rows(@body));
+}
+
+machine local_boolean_proposal()
+    satisfies ProducerTests::run
+    crashes? Trap
+{
+    mutable image: |producer|::Image;
+    mutable body: |psi|::TerminalMachine;
+    mutable ranks: [u8; 15];
+    start_worker(@mutable body);
+    emit(@mutable body, |psi|::OP_SIGNAL_COMPLETE, 1);
+    emit(@mutable body, |psi|::OP_SIGNAL_WAIT, 1);
+    end_worker(@mutable body);
+    require_true(|producer|::begin_image(@mutable image, 1));
+    require_true(|producer|::append_worker(@mutable image, @body));
+    require_true(|producer|::finish_image(@mutable image, ranks) == 16);
+    let expected: [u8; 16] = [80, 83, 73, 83, 89, 78, 67, 1, 1, 3, 172, 1, 173, 1, 6, 0];
+    require_true(matches(@image, @expected, 16));
+
+    machine matches(
+        image: @|producer|::Image,
+        expected: @[u8; 16],
+        n: u64
+    ) -> bool
+        requires n <= 16
+        terminates by n
+    {
+        transition {
+            n == 0 -> true,
+            n <= 16 && image.bytes[n - 1] == expected[n - 1] -> matches(image, expected, n - 1),
+            _ -> false
+        }
+    }
+}
+
+machine compatibility_rows()
+    satisfies ProducerTests::run
+    crashes? Trap
+{
+    mutable body: |psi|::TerminalMachine;
+    start_worker(@mutable body);
+    emit(@mutable body, |psi|::OP_CONST_INT, 0);
+    emit(@mutable body, |psi|::OP_ATOMIC_FENCE, 1);
+    emit(@mutable body, |psi|::OP_SIGNAL_WAIT, 1);
+    end_worker(@mutable body);
+    let result: |pops|::SynchronizationReport = |sync_report|::machine_report(@body);
+    require_true(result.rows == 4 && result.obligations == 2 && result.first_row == 2 && result.first_tag == 76);
+    require_true(|sync_report|::source_tag(|psi|::OP_PROCESS_EXIT) == 38 && |sync_report|::saved_terminator(17) == 38);
+    require_true(|sync_report|::saved_terminator(13) == 0 && |sync_report|::saved_terminator(1) == 255 && |sync_report|::saved_terminator(255) == 255);
+    require_true(|sync_report|::source_effect(|psi|::OP_CALL, 0) == 38);
+    require_true(|sync_report|::saved_tag(33, 0) == 38 && |sync_report|::saved_tag(34, 1) == 38);
+    require_true(|sync_report|::saved_tag(35, 0) == 38 && |sync_report|::saved_tag(185, 1) == 38);
+    require_true(|sync_report|::source_tag(170) == 170 && |sync_report|::saved_tag(170, 0) == 0);
+    require_true(|sync_report|::saved_tag(188, 0) == 170 && |sync_report|::saved_tag(192, 0) == 0);
+    require_true(|sync_report|::saved_tag(131, 0) == 121 && |sync_report|::source_effect(124, 0) == 121);
+    require_true(|sync_report|::saved_tag(131, 256) == 255 && |sync_report|::saved_tag(131, 512) == 124);
+    require_true(|sync_report|::saved_tag(131, 1536) == 255 && |sync_report|::saved_tag(131, 4608) == 255);
+    require_true(|sync_report|::saved_tag(183, 1) == 123 && |sync_report|::saved_tag(183, 2) == 123);
+    require_true(|sync_report|::saved_tag(183, 257) == 255 && |sync_report|::saved_tag(183, 3) == 255);
+    require_true(|sync_report|::saved_tag(93, 256) == 71 && |sync_report|::saved_tag(93, 512) == 72);
+    require_true(|sync_report|::saved_tag(93, 768) == 75 && |sync_report|::saved_tag(93, 1024) == 73);
+    require_true(|sync_report|::saved_tag(93, 1280) == 74 && |sync_report|::saved_tag(93, 1536) == 74);
+    require_true(|sync_report|::saved_tag(93, 0) == 255 && |sync_report|::saved_tag(255, 0) == 255 && |sync_report|::source_tag(255) == 255);
+}

@@ -6,6 +6,9 @@
 // (format marker 321, vocabulary marker 143) matching `psi_wire.omg`.
 
 use outcome.omg as results;
+use {omega_interpreter}/psi_wire.omg;
+use {omega_interpreter}/psi_wire_codec.omg as codec;
+use {compiler_psi}/psi.omg;
 
 public const ARTIFACT_CAP: u64 = 4096;
 public const PSI_FORMAT_MARKER: u16 = 321;
@@ -59,42 +62,99 @@ machine w_u64(
     w_u32(buf, (v & 4294967295) as u32) && w_u32(buf, ((v >> 32) & 4294967295) as u32)
 }
 
-// Emit a `PSITERM\0` module containing `machine 1 () -> u8 { return <val>; }`.
+// Both closed products have a single entry and a single block. Match
+// psi_wire_codec.w_scalar_type for an unsigned integer or unit (width 0).
+machine begin_product(
+    out: @mutable ArtifactBuffer,
+    width: u16,
+    operations: u32
+) -> bool {
+    out.len = 0;
+    // PSITERM, vocabulary without synchronization, entry machine 1.
+    w_u8(out, 80) && w_u8(out, 83) && w_u8(out, 73) && w_u8(out, 84) && w_u8(out, 69) && w_u8(out, 82) && w_u8(out, 77) && w_u8(out, 0) && w_u16(
+        out,
+        PSI_FORMAT_MARKER
+    ) && w_u16(out, PSI_VOCAB_MARKER) && w_u8(out, 1) && w_u64(out, 1)
+        // Empty identity, type, slice and provider tables.
+        && w_u32(out, 0) && w_u32(out, 0) && w_u32(out, 0) && w_u32(out, 0)
+        // One anonymous machine, no parameters, one block.
+        && w_u32(out, 1) && w_u64(out, 1) && w_u32(out, 0) && w_u8(out, 2) && w_u8(out, 2) && w_u16(out, width) && w_u32(out, 0) && w_u32(out, 1)
+        && w_u64(out, 1) && w_u32(out, 0) && w_u32(out, operations)
+}
+
 public machine emit_u8_const_psi(
     val: u8,
     out: @mutable ArtifactBuffer
 ) -> bool {
-    out.len = 0;
-    // Header: "PSITERM\0" + format(321) + vocab(143)
-    let hdr_ok: bool = w_u8(out, 80) && w_u8(out, 83) && w_u8(out, 73) && w_u8(out, 84) && w_u8(out, 69) && w_u8(out, 82) && w_u8(out, 77) && w_u8(out, 0)
-        && w_u16(out, PSI_FORMAT_MARKER) && w_u16(out, PSI_VOCAB_MARKER)
-        // 1. Entry optional callable: present(1), machine_id=1
-        && w_u8(out, 1) && w_u64(out, 1)
-        // 2. Identity table (0), 3. Type catalog (0), 4. Providers (0, 0)
-        && w_u32(out, 0) && w_u32(out, 0) && w_u32(out, 0) && w_u32(out, 0)
-        // 5. Machines count = 1
-        && w_u32(out, 1);
-    // Machine row 1: machine_id=1, name_ident=0, ret_type=u8 (tag 1, signed=0, bits=8), 0 params, 1 block
-    let m_ok: bool = hdr_ok && w_u64(out, 1) && w_u32(out, 0) && w_u8(out, 1) && w_u8(out, 0) && w_u16(out, 8) && w_u32(out, 0) && w_u32(out, 1);
-    // Block 1: block_id=1, 0 params, 1 op (P_OP_INT_CONST = 1 -> val_id=1, u8, value=val), terminator Return(17, val_id=1)
-    m_ok && w_u64(out, 1) && w_u32(out, 0) && w_u32(out, 1)
-        // Op 1: op_id=1, reach=0, res_tag=1 (scalar), val_id=1, ty=u8, qual=0, op_tag=1 (INT_CONST), imm=val
-        && w_u64(out, 1) && w_u8(out, 0) && w_u8(out, 1) && w_u64(out, 1) && w_u8(out, 1) && w_u8(out, 0) && w_u16(out, 8) && w_u64(out, 0) && w_u8(out, 1)
-        && w_u64(out, val as u64)
-        // Terminator: Return (tag 17), term_id=1, reach_id=1, has_val=1, val_id=1
-        && w_u8(out, 17) && w_u64(out, 1) && w_u64(out, 1) && w_u8(out, 1) && w_u64(out, 1)
+    begin_product(out, 8, 1)
+        // Operation 1 defines unsigned byte 1 with no qualifier.
+        && w_u64(out, 1) && w_u8(out, 0) && w_u8(out, 1) && w_u64(out, 1) && w_u8(out, 2) && w_u8(out, 2) && w_u16(out, 8) && w_u64(out, 0)
+        // Unsigned integer constant, 128-bit payload, no suspension.
+        && w_u8(out, 1) && w_u8(out, 2) && w_u64(out, val as u64) && w_u64(out, 0) && w_u8(out, 0)
+        // Return value 1 with no cleanup edges.
+        && w_u8(out, 2) && w_u64(out, 1) && w_u64(out, 1) && w_u32(out, 0) && admitted(out, true, val)
 }
 
-// Emit a `PSITERM\0` module containing `machine 1 () { return (); }`.
 public machine emit_unit_psi(
     out: @mutable ArtifactBuffer
 ) -> bool {
-    out.len = 0;
-    let hdr_ok: bool = w_u8(out, 80) && w_u8(out, 83) && w_u8(out, 73) && w_u8(out, 84) && w_u8(out, 69) && w_u8(out, 82) && w_u8(out, 77) && w_u8(out, 0)
-        && w_u16(out, PSI_FORMAT_MARKER) && w_u16(out, PSI_VOCAB_MARKER) && w_u8(out, 1) && w_u64(out, 1) && w_u32(out, 0) && w_u32(out, 0) && w_u32(out, 0)
-        && w_u32(out, 0) && w_u32(out, 1);
-    let m_ok: bool = hdr_ok && w_u64(out, 1) && w_u32(out, 0) && w_u8(out, 0) && w_u32(out, 0) && w_u32(out, 1);
-    m_ok && w_u64(out, 1) && w_u32(out, 0) && w_u32(out, 0) && w_u8(out, 17) && w_u64(out, 1) && w_u64(out, 1) && w_u8(out, 0)
+    // Empty block followed by return-unit with no cleanup edges.
+    begin_product(out, 0, 0) && w_u8(out, 13) && w_u64(out, 1) && w_u32(out, 0) && admitted(out, false, 0)
+}
+
+// Reopen the exact product before reporting completion. The shared
+// decoder checks the end of input and reconstructs the effect report.
+// Only the two closed entry shapes can discharge this obligation.
+public machine admitted(
+    product: @ArtifactBuffer,
+    has_value: bool,
+    value: u8
+) -> bool {
+    mutable bytes: |codec|::PsiBuffer;
+    mutable program: |codec|::PsiModule;
+    copy(product, @mutable bytes, 0);
+    bytes.len == product.len && |psi_wire|::decode_psi_module(@mutable bytes, |codec|::PSI_MAX_BYTES, @mutable program) && program.entry_machine_id == 1
+        && program.machine_count == 1 && program.machine_ids[1] == 1 && program.machine_param_count[1] == 0 && program.blk_count == 1 && program.blk_ids[1] == 1
+        && program.synchronization.obligations == 0 && program.synchronization.first_row == 0 && program.synchronization.first_tag == 0 && match has_value {
+        true ->
+            program.synchronization.rows == 2 && program.op_count == 1 && program.machine_ret_ty[1] == |psi|::TY_U8 && program.op_tag[1] == |codec|::P_OP_INT_CONST
+                && program.op_res_ty[1] == |psi|::TY_U8 && program.op_dst[1] == 1 && program.op_imm[1] == value as u64 && program.blk_term_tag[1] == |codec|::P_TERM_RETURN
+                && program.blk_term_arg0[1] == 1,
+        _ ->
+            program.synchronization.rows == 1 && program.op_count == 0 && program.machine_ret_ty[1] == |psi|::TY_UNIT && program.blk_term_tag[1] == |codec|::P_TERM_RETURN_UNIT
+    }
+    machine copy(
+        src: @ArtifactBuffer,
+        dst: @mutable |codec|::PsiBuffer,
+        i: u64
+    )
+        requires i <= ARTIFACT_CAP
+        terminates by 2 * (ARTIFACT_CAP - i) + 1
+    {
+        transition i < src.len && i < ARTIFACT_CAP {
+            true -> step(src, dst, i),
+            _ -> done(dst, i)
+        }
+    }
+    machine step(
+        src: @ArtifactBuffer,
+        dst: @mutable |codec|::PsiBuffer,
+        i: u64
+    )
+        requires i < ARTIFACT_CAP
+        terminates by 2 * (ARTIFACT_CAP - i)
+    {
+        dst.bytes[i] = src.bytes[i];
+        transition {
+            _ -> copy(src, dst, i + 1)
+        }
+    }
+    machine done(
+        dst: @mutable |codec|::PsiBuffer,
+        i: u64
+    ) {
+        dst.len = i;
+    }
 }
 
 // --- Lightweight Omega parser & checker for `machine main() -> u8 { <expr> }` ---
