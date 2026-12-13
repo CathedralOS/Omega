@@ -4092,14 +4092,6 @@ public machine cli_stream_resolve_layouts(
     |index|::resolve_batch_layouts(src, prog)
 }
 
-public machine cli_stream_prog_near_cap(
-    prog: @|pops|::ProgramArena
-) -> bool
-    terminates?
-{
-    |index|::prog_near_capacity(prog)
-}
-
 public data CliMonoState {
     mt: |mcor|::MonoTable;
 }
