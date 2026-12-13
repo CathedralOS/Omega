@@ -324,6 +324,16 @@ fn published_write_frame_mappings_require_order_and_exact_binder_bounds() {
     );
 }
 
+// A clone corresponds to copying a field into an owned result path.
+#[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
+struct CountedField<'a>(u32, &'a std::cell::Cell<usize>);
+impl Clone for CountedField<'_> {
+    fn clone(&self) -> Self {
+        self.1.set(self.1.get() + 1);
+        Self(self.0, self.1)
+    }
+}
+
 #[test]
 fn evaluated_writes_skip_covered_suffixes_and_repeated_whole_targets() {
     use super::{
@@ -331,18 +341,8 @@ fn evaluated_writes_skip_covered_suffixes_and_repeated_whole_targets() {
         evaluate_write_frame_dependency,
     };
 
-    // A clone corresponds to copying a field into an owned result path.
-    #[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
-    struct Field<'a>(u32, &'a std::cell::Cell<usize>);
-    impl Clone for Field<'_> {
-        fn clone(&self) -> Self {
-            self.1.set(self.1.get() + 1);
-            Self(self.0, self.1)
-        }
-    }
-
     let copies = std::cell::Cell::new(0);
-    let field = |value| Field(value, &copies);
+    let field = |value| CountedField(value, &copies);
     let selected: Vec<_> = (0..64).map(|index| (0, vec![field(index)])).collect();
     let dependency = Some(ContractDependency {
         concrete: vec![(0, vec![field(1)])],
@@ -370,6 +370,107 @@ fn evaluated_writes_skip_covered_suffixes_and_repeated_whole_targets() {
         .unwrap();
     assert_eq!(result, [(0, vec![field(1)]), (2, vec![field(7)])]);
     assert_eq!(copies.get(), 2);
+}
+
+#[test]
+fn substitution_copies_exact_suffixes_and_emits_whole_targets_once() {
+    use super::{
+        ContractDependency, WriteFrameBinderMapping, WriteFrameTarget,
+        substitute_write_frame_dependency,
+    };
+
+    let copies = std::cell::Cell::new(0);
+    let field = |value| CountedField(value, &copies);
+    let mut selected = vec![(0, vec![field(99)])];
+    selected.extend((0..64).map(|index| (3, vec![field(index)])));
+    let dependency = Some(ContractDependency {
+        concrete: Vec::new(),
+        parameters: vec![WriteFrameBinderMapping::Formal {
+            binder: 0,
+            callee_formal: 3,
+            target: WriteFrameTarget::Exact {
+                formal: 1,
+                fields: vec![field(7)],
+            },
+        }],
+    });
+    let callers = [
+        WriteFrameTarget::Whole {
+            formal: 0,
+            fields: vec![field(1)],
+        },
+        WriteFrameTarget::Exact {
+            formal: 2,
+            fields: vec![field(4)],
+        },
+    ];
+    let substitute = |count, max_depth| {
+        substitute_write_frame_dependency(
+            &dependency,
+            |_| &callers,
+            |_| Ok::<_, ()>(Err(Some(&selected[..count]))),
+            max_depth,
+        )
+        .unwrap()
+    };
+    assert_eq!(substitute(1, 3), Some(ContractDependency::default()));
+    assert_eq!(copies.get(), 0);
+    let substituted = substitute(selected.len(), 3).unwrap();
+    assert!(substituted.parameters.is_empty());
+    assert_eq!(substituted.concrete.len(), 65);
+    assert_eq!(substituted.concrete[0], (0, vec![field(1)]));
+    for (index, write) in substituted.concrete[1..].iter().enumerate() {
+        assert_eq!(*write, (2, vec![field(4), field(7), field(index as u32)]));
+    }
+    assert_eq!(copies.get(), 1 + 64 * 3);
+    assert_eq!(substitute(selected.len(), 2), None);
+}
+
+#[test]
+fn substituted_writes_check_composition_before_binding() {
+    use super::{
+        ContractDependency, WriteFrameBinderMapping, WriteFrameTarget,
+        substitute_write_frame_dependency,
+    };
+
+    let dependency = Some(ContractDependency {
+        concrete: Vec::new(),
+        parameters: vec![WriteFrameBinderMapping::Formal {
+            binder: 4,
+            callee_formal: 0,
+            target: WriteFrameTarget::Whole {
+                formal: 0,
+                fields: vec![7u32],
+            },
+        }],
+    });
+    let callers = [
+        WriteFrameTarget::Whole {
+            formal: 2,
+            fields: vec![1],
+        },
+        WriteFrameTarget::Exact {
+            formal: 1,
+            fields: vec![2],
+        },
+    ];
+    let substitute =
+        |depth| substitute_write_frame_dependency(&dependency, |_| &callers, Err, depth);
+    assert_eq!(substitute(1), Ok(None));
+    assert_eq!(substitute(2), Err(4));
+    let forwarded =
+        substitute_write_frame_dependency(&dependency, |_| &callers, |_| Ok::<_, ()>(Ok(9)), 2)
+            .unwrap()
+            .unwrap();
+    let whole = |formal, fields| WriteFrameBinderMapping::Formal {
+        binder: 9,
+        callee_formal: 0,
+        target: WriteFrameTarget::Whole { formal, fields },
+    };
+    assert_eq!(
+        forwarded.parameters,
+        [whole(1, vec![2, 7]), whole(2, vec![1])]
+    );
 }
 
 #[test]

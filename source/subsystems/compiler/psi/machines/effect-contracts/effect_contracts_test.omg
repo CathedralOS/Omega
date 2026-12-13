@@ -251,6 +251,33 @@ machine test_write_frame_path_prefix_minimization_and_compose_target(
     require_true(!c3.ok);
 }
 
+machine test_write_target_composition(
+    bufs: @mutable TestBufs
+)
+    satisfies EffectContractsTests::run
+    crashes? Trap
+{
+    let unused: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { .. };
+    let unknown: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { kind: 255u8, .. };
+    let exact: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { kind: |wf|::WF_EXACT, path: mk_path1(1u32, 2u32) };
+    let whole: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { kind: |wf|::WF_WHOLE, path: mk_path1(0u32, 7u32) };
+    let opaque: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { kind: |wf|::WF_OPAQUE, .. };
+    require_true(!|wf|::compose_target(unused, exact, 4u8).ok);
+    require_true(!|wf|::compose_target(exact, unused, 4u8).ok);
+    require_true(!|wf|::compose_target(whole, unknown, 4u8).ok);
+    require_true(!|wf|::compose_target(unknown, opaque, 4u8).ok);
+
+    let extended: |wf|::ComposeTargetResult = |wf|::compose_target(exact, whole, 2u8);
+    require_true(extended.ok && extended.target.kind == |wf|::WF_WHOLE && extended.target.path.formal == 1u32);
+    require_true(extended.target.path.depth == 2u8 && extended.target.path.f0 == 2u32 && extended.target.path.f1 == 7u32);
+    require_true(!|wf|::compose_target(exact, whole, 1u8).ok);
+    let retained: |wf|::ComposeTargetResult = |wf|::compose_target(whole, exact, 1u8);
+    require_true(retained.ok && retained.target.kind == |wf|::WF_WHOLE && retained.target.path.formal == 0u32);
+    require_true(retained.target.path.depth == 1u8 && retained.target.path.f0 == 7u32);
+    let widened: |wf|::ComposeTargetResult = |wf|::compose_target(whole, opaque, 1u8);
+    require_true(widened.ok && widened.target.kind == |wf|::WF_OPAQUE)
+}
+
 // Test 3: Write-frame dependency evaluation (Exact, Whole, Invoked opaque ceiling) and published validation.
 machine test_write_frame_evaluate_and_published_validation(
     bufs: @mutable TestBufs

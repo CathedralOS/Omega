@@ -323,35 +323,31 @@ public machine extend_path(
     }
 }
 
+machine valid_target_kind(
+    kind: u8
+) -> bool {
+    kind == WF_EXACT || kind == WF_WHOLE || kind == WF_OPAQUE
+}
+
 public machine compose_target(
     caller_target: WriteFrameTarget,
     callee_target: WriteFrameTarget,
     max_depth: u8
 ) -> ComposeTargetResult {
-    let opaque: WriteFrameTarget = WriteFrameTarget { kind: WF_OPAQUE, path: empty_path(0u32) };
-    transition caller_target.kind == WF_OPAQUE || callee_target.kind == WF_OPAQUE {
-        true -> ComposeTargetResult { ok: true, target: opaque },
-        false -> {
-            transition caller_target.kind == WF_WHOLE {
-                true -> ComposeTargetResult { ok: true, target: caller_target },
-                false -> {
-                    let ext: ExtendPathResult = extend_path(caller_target.path.formal, caller_target.path, callee_target.path, max_depth);
-                    transition !ext.ok {
-                        true -> ComposeTargetResult { ok: false, target: opaque },
-                        false -> {
-                            transition callee_target.kind == WF_WHOLE {
-                                true -> ComposeTargetResult {
-                                        ok: true,
-                                        target: WriteFrameTarget { kind: WF_WHOLE, path: ext.path }
-                                    },
-                                false -> ComposeTargetResult {
-                                        ok: true,
-                                        target: WriteFrameTarget { kind: WF_EXACT, path: ext.path }
-                                    }
-                            }
-                        }
+    let opaque: WriteFrameTarget = WriteFrameTarget { kind: WF_OPAQUE, .. };
+    transition {
+        !valid_target_kind(caller_target.kind) || !valid_target_kind(callee_target.kind) -> ComposeTargetResult { target: opaque, .. },
+        caller_target.kind == WF_OPAQUE || callee_target.kind == WF_OPAQUE -> ComposeTargetResult { ok: true, target: opaque },
+        caller_target.kind == WF_WHOLE -> ComposeTargetResult { ok: true, target: caller_target },
+        _ -> {
+            // An exact caller prefixes the fields and preserves the callee's kind.
+            let extended: ExtendPathResult = extend_path(caller_target.path.formal, caller_target.path, callee_target.path, max_depth);
+            transition extended.ok {
+                false -> ComposeTargetResult { target: opaque, .. },
+                true -> ComposeTargetResult {
+                        ok: true,
+                        target: WriteFrameTarget { kind: callee_target.kind, path: extended.path }
                     }
-                }
             }
         }
     }
@@ -577,13 +573,7 @@ public machine evaluate_write_frame_dependency(
 machine valid_mapping_kind(
     mapping: WriteFrameBinderMapping
 ) -> bool {
-    transition {
-        mapping.kind == MAP_INVOKED -> true,
-        mapping.kind != MAP_FORMAL -> false,
-        _ -> {
-            mapping.target.kind == WF_EXACT || mapping.target.kind == WF_WHOLE || mapping.target.kind == WF_OPAQUE
-        }
-    }
+    mapping.kind == MAP_INVOKED || (mapping.kind == MAP_FORMAL && valid_target_kind(mapping.target.kind))
 }
 
 // Report an out-of-range binder only after the entire row is canonical.
