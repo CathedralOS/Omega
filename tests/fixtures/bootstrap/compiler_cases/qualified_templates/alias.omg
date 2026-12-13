@@ -1,0 +1,4 @@
+domain<T> T::Bytes;
+data Item<P> [copy] { value: u8 in Bytes; }
+data Byte = Item<u8>;
+machine main() -> u8 { let x: Byte = Item { value: 42 as +Bytes }; x.value as -Bytes }

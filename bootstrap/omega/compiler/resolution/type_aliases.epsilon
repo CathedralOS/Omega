@@ -286,25 +286,43 @@ machine OmegaScalarCompiler::fixed_record_template(@mutable self, source: @[u8],
     }
     machine field(offset: i32) {
         transition offset < row.field_count {
-            true -> direct(offset, self.parser.type_references[self.parser.data_fields[row.first_field + offset].type_reference])
+            true -> shape(offset, self.parser.type_references[self.parser.data_fields[row.first_field + offset].type_reference])
             _ -> return 1
+        }
+    }
+    // Template sharing proves only independence. Keep the original qualified
+    // field for visibility, carrier resolution, layout and value checking.
+    machine shape(offset: i32, ref: OmegaTypeReferenceSyntax) {
+        transition ref.kind {
+            OmegaTypeReferenceKind::Constrained -> qualification(offset, ref)
+            _ -> direct(offset, ref)
+        }
+    }
+    machine qualification(offset: i32, ref: OmegaTypeReferenceSyntax) {
+        transition self.simple_type_domain(ref) >= 0 {
+            true -> domain_name(offset, ref.payload0, self.parser.type_domains[ref.payload1].name)
+            _ -> return 0
+        }
+    }
+    machine domain_name(offset: i32, base: i32, span: OmegaRelativeSpan) {
+        transition (source[span.start] == '|') ||
+            ((self.parser.sources.identifier(source, span) == 1) &&
+            (self.find_static_binder(source, row.first_static_parameter, row.static_parameter_count,
+                span.start, span.end) < 0)) {
+            true -> direct(offset, self.parser.type_references[base])
+            _ -> return 0
         }
     }
     machine direct(offset: i32, ref: OmegaTypeReferenceSyntax) {
         transition ref.kind {
-            OmegaTypeReferenceKind::Named -> independent(offset, ref, 0)
+            OmegaTypeReferenceKind::Named -> independent(offset, ref)
             _ -> return 0
         }
     }
-    machine independent(offset: i32, ref: OmegaTypeReferenceSyntax, parameter_index: i32) {
-        transition parameter_index < row.static_parameter_count {
-            true -> compare(offset, ref, parameter_index, self.parser.static_parameters[row.first_static_parameter + parameter_index].name)
-            _ -> field(offset + 1)
-        }
-    }
-    machine compare(offset: i32, ref: OmegaTypeReferenceSyntax, parameter_index: i32, span: OmegaRelativeSpan) {
-        transition self.span_equals(source, ref.payload0, ref.payload1, source[span.start..span.end]) {
-            0 -> independent(offset, ref, parameter_index + 1)
+    machine independent(offset: i32, ref: OmegaTypeReferenceSyntax) {
+        transition self.find_static_binder(source, row.first_static_parameter, row.static_parameter_count,
+            ref.payload0, ref.payload1) < 0 {
+            true -> field(offset + 1)
             _ -> return 0
         }
     }

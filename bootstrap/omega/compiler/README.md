@@ -507,7 +507,11 @@ The file directory retains a qualified named carrier until the signature
 or field checker resolves the complete type. Indexed domains such as
 `Run::Live<P, T>` still stop there without granting any access.
 Closed aliases can select a record with one or two unconstrained type
-parameters and named fields independent of those parameters. For example,
+parameters and named fields independent of those parameters. A field may
+carry a single unapplied domain independent of both binders. The template
+check leaves the complete field type in place. Layout still requires a
+supported carrier and qualification, and each write must establish it.
+For example,
 two aliases of `Token<u8>` share one type. An alias of `Token<u32>` has a
 different type even if both records store only a byte. Arguments can name a
 scalar or a non-generic record with an optional predicate-free marker family.
@@ -522,6 +526,7 @@ Public interfaces check visibility of the declaration, carriers and marker
 families. Dependent fields, linear custody, stored lifetimes and explicit
 multiplicity assertions still require additional checking.
 [Direct record applications](../../../tests/fixtures/bootstrap/compiler_cases/record_applications/cases.tsv)
+· [Qualified fields](../../../tests/fixtures/bootstrap/compiler_cases/qualified_templates/cases.tsv)
 · [Closed applications](../../../tests/fixtures/bootstrap/compiler_cases/applied_aliases/cases.tsv)
 · [Transparent aliases](../../../wiki/spec/language/generics.md#transparent-type-aliases)
 

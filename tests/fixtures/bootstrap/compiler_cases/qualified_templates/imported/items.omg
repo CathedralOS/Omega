@@ -1,0 +1,2 @@
+use tags.omg as owner;
+public data Item<P> [copy] { value: u8 in |owner|::Bytes; }
