@@ -1,10 +1,13 @@
-// Build plan for Stage 06 storage lifecycle cleanup epochs and effect classification.
+// Build plan for Stage 06 storage lifecycle cleanup epochs, owned-cleanup
+// materialization/write-ceiling verification, generic storage, and effect classification.
 
 use lifecycle_test.omg as test_mod;
+use owned_cleanup_test.omg as owned_cleanup_test_mod;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_storage_lifecycle" };
     _ = builder.tests.group::<|test_mod|::StorageLifecycleTests::run>();
+    _ = builder.tests.group::<|owned_cleanup_test_mod|::OwnedCleanupTests::run>();
 }
