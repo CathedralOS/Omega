@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -507,22 +506,33 @@ public machine test_sorted_machine_id_insert_and_dep_dedup_fast_paths()
     satisfies Stage05LowerMachineOrderAndRankingTests::run
     crashes? Trap
 {
-    mutable changed: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let r1: |order|::SortedInsertOutcome = |order|::insert_sorted_machine_id(@mutable changed[..], 0u64, 2u64);
+    mutable changed_words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable changed: |order|::ChangedMachineSet = |order|::new_changed_machine_set();
+    assert_true(!|order|::changed_machine_contains(changed, @changed_words[..], 2u64));
+    let r1: |order|::ChangedMarkOutcome = |order|::mark_changed_machine_id(@mutable changed, @mutable changed_words[..], 2u64);
     assert_true(r1.inserted && r1.new_count == 1u64);
-    let r2: |order|::SortedInsertOutcome = |order|::insert_sorted_machine_id(@mutable changed[..], r1.new_count, 5u64);
+    let r2: |order|::ChangedMarkOutcome = |order|::mark_changed_machine_id(@mutable changed, @mutable changed_words[..], 5u64);
     assert_true(r2.inserted && r2.new_count == 2u64);
-    // Duplicate tail ignored in O(1).
-    let r3: |order|::SortedInsertOutcome = |order|::insert_sorted_machine_id(@mutable changed[..], r2.new_count, 5u64);
+    // Duplicate mark ignored in O(1).
+    let r3: |order|::ChangedMarkOutcome = |order|::mark_changed_machine_id(@mutable changed, @mutable changed_words[..], 5u64);
     assert_true(!r3.inserted && r3.new_count == 2u64);
-    // Out-of-order inserts shift into sorted position.
-    let r4: |order|::SortedInsertOutcome = |order|::insert_sorted_machine_id(@mutable changed[..], r3.new_count, 1u64);
-    assert_true(r4.inserted && r4.new_count == 3u64);
-    let r5: |order|::SortedInsertOutcome = |order|::insert_sorted_machine_id(@mutable changed[..], r4.new_count, 3u64);
-    assert_true(r5.inserted && r5.new_count == 4u64);
-    let r6: |order|::SortedInsertOutcome = |order|::insert_sorted_machine_id(@mutable changed[..], r5.new_count, 2u64);
-    assert_true(!r6.inserted && r6.new_count == 4u64);
-    assert_true(changed[0u64] == 1u64 && changed[1u64] == 2u64 && changed[2u64] == 3u64 && changed[3u64] == 5u64);
+    // Out-of-order and cross-word marks (65 and 130) set bits in O(1).
+    let r4: |order|::ChangedMarkOutcome = |order|::mark_changed_machine_id(@mutable changed, @mutable changed_words[..], 1u64);
+    let r5: |order|::ChangedMarkOutcome = |order|::mark_changed_machine_id(@mutable changed, @mutable changed_words[..], 130u64);
+    let r6: |order|::ChangedMarkOutcome = |order|::mark_changed_machine_id(@mutable changed, @mutable changed_words[..], 3u64);
+    let r7: |order|::ChangedMarkOutcome = |order|::mark_changed_machine_id(@mutable changed, @mutable changed_words[..], 65u64);
+    let r8: |order|::ChangedMarkOutcome = |order|::mark_changed_machine_id(@mutable changed, @mutable changed_words[..], 2u64);
+    assert_true(r4.inserted && r5.inserted && r6.inserted && r7.inserted && !r8.inserted);
+    assert_true(changed.any_changed && changed.changed_count == 6u64);
+    assert_true(|order|::changed_machine_contains(changed, @changed_words[..], 1u64));
+    assert_true(|order|::changed_machine_contains(changed, @changed_words[..], 2u64));
+    assert_true(|order|::changed_machine_contains(changed, @changed_words[..], 3u64));
+    assert_true(|order|::changed_machine_contains(changed, @changed_words[..], 5u64));
+    assert_true(|order|::changed_machine_contains(changed, @changed_words[..], 65u64));
+    assert_true(|order|::changed_machine_contains(changed, @changed_words[..], 130u64));
+    assert_true(!|order|::changed_machine_contains(changed, @changed_words[..], 4u64));
+    assert_true(!|order|::changed_machine_contains(changed, @changed_words[..], 64u64));
+    assert_true(!|order|::changed_machine_contains(changed, @changed_words[..], 129u64));
 
     // Guarded sort + dedup on already-sorted deps with duplicates.
     mutable sorted_deps: [u64; 5] = [1u64, 2u64, 2u64, 4u64, 4u64];

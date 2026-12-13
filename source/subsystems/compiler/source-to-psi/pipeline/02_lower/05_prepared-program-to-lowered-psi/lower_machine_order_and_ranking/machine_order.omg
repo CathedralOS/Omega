@@ -976,110 +976,73 @@ public machine plan_then_apply_from_advance_outcomes(
     }
 }
 
-public data SortedInsertOutcome [copy] {
+// 1:1 mirror of Stage 05 `lower/machine_order.rs` dense `arena::IdSet<MachineId>`
+// tracking changed machines in O(1) without O(N^2) sorted-vector shifts.
+
+public data ChangedMachineSet [copy] {
+    any_changed: bool;
+    changed_count: u64;
+}
+
+public data ChangedMarkOutcome [copy] {
     inserted: bool;
     new_count: u64;
 }
 
-machine bsearch_u64_insert_pos(
-    items: @[u64],
-    key: u64,
-    low: u64,
-    high: u64
-) -> u64
-    requires low <= high
-    requires high <= items.length
-    ensures result <= high
-    terminates by high - low
-{
-    match low >= high {
-        true -> low,
+public machine new_changed_machine_set(
+) -> ChangedMachineSet {
+    ChangedMachineSet { any_changed: false, changed_count: 0u64 }
+}
+
+public machine mark_changed_machine_id(
+    set: @mutable ChangedMachineSet,
+    words: @mutable [u64],
+    machine_id: u64
+) -> ChangedMarkOutcome {
+    match machine_id == 0u64 {
+        true -> ChangedMarkOutcome { inserted: false, new_count: set.changed_count },
         false -> {
-            let mid: u64 = low + (high - low) / 2u64;
-            match items[mid] < key {
+            let bit_position: u64 = machine_id - 1u64;
+            let word_index: u64 = bit_position / 64u64;
+            let bit_offset: u64 = bit_position % 64u64;
+            match word_index < words.length {
+                false -> ChangedMarkOutcome { inserted: false, new_count: set.changed_count },
                 true -> {
-                    let next_low: u64 = mid + 1u64;
-                    match high - next_low < high - low {
-                        true -> bsearch_u64_insert_pos(items, key, next_low, high),
-                        false -> high
+                    let bit_mask: u64 = 1u64 << bit_offset;
+                    let current_word: u64 = words[word_index];
+                    match (current_word & bit_mask) != 0u64 {
+                        true -> ChangedMarkOutcome { inserted: false, new_count: set.changed_count },
+                        false -> {
+                            words[word_index] = current_word | bit_mask;
+                            set.any_changed = true;
+                            let next_count: u64 = match set.changed_count < 18446744073709551615u64 {
+                                true -> set.changed_count + 1u64,
+                                false -> set.changed_count
+                            };
+                            set.changed_count = next_count;
+                            ChangedMarkOutcome { inserted: true, new_count: next_count }
+                        }
                     }
-                },
-                false ->
-                    match mid - low < high - low {
-                        true -> bsearch_u64_insert_pos(items, key, low, mid),
-                        false -> low
-                    }
+                }
             }
         }
     }
 }
 
-machine shift_u64_right(
-    items: @mutable [u64],
-    pos: u64,
-    cursor: u64
-) -> bool
-    requires pos <= cursor
-    requires cursor < items.length
-    terminates by cursor - pos
-{
-    match cursor == pos {
-        true -> true,
+public machine changed_machine_contains(
+    set: ChangedMachineSet,
+    words: @[u64],
+    machine_id: u64
+) -> bool {
+    match !set.any_changed || machine_id == 0u64 {
+        true -> false,
         false -> {
-            items[cursor] = items[cursor - 1u64];
-            shift_u64_right(items, pos, cursor - 1u64)
-        }
-    }
-}
-
-// Inserts `id` into sorted `changed[0..count]` with an O(1) monotonic-tail fast path.
-public machine insert_sorted_machine_id(
-    changed: @mutable [u64],
-    count: u64,
-    id: u64
-) -> SortedInsertOutcome
-    requires count <= changed.length
-    ensures result.new_count <= changed.length
-{
-    match count == 0u64 {
-        true ->
-            match count < changed.length {
-                true -> {
-                    changed[0u64] = id;
-                    SortedInsertOutcome { inserted: true, new_count: 1u64 }
-                },
-                false -> SortedInsertOutcome { inserted: false, new_count: count }
-            },
-        false -> {
-            let last: u64 = changed[count - 1u64];
-            match id > last {
-                true ->
-                    match count < changed.length {
-                        true -> {
-                            changed[count] = id;
-                            SortedInsertOutcome { inserted: true, new_count: count + 1u64 }
-                        },
-                        false -> SortedInsertOutcome { inserted: false, new_count: count }
-                    },
-                false ->
-                    match id == last {
-                        true -> SortedInsertOutcome { inserted: false, new_count: count },
-                        false -> {
-                            let pos: u64 = bsearch_u64_insert_pos(@changed[..], id, 0u64, count);
-                            match pos < count && changed[pos] == id {
-                                true -> SortedInsertOutcome { inserted: false, new_count: count },
-                                false ->
-                                    match count < changed.length && pos <= count {
-                                        true -> {
-                                            _ = shift_u64_right(changed, pos, count);
-                                            changed[pos] = id;
-                                            SortedInsertOutcome { inserted: true, new_count: count + 1u64 }
-                                        },
-                                        false -> SortedInsertOutcome { inserted: false, new_count: count }
-                                    }
-                            }
-                        }
-                    }
+            let bit_position: u64 = machine_id - 1u64;
+            let word_index: u64 = bit_position / 64u64;
+            let bit_offset: u64 = bit_position % 64u64;
+            match word_index < words.length {
+                false -> false,
+                true -> (words[word_index] & (1u64 << bit_offset)) != 0u64
             }
         }
     }
@@ -1202,8 +1165,7 @@ public machine dedup_sorted_deps(
         false -> {
             let sorted: bool = is_sorted_deps_loop(@deps[..], count, 1u64);
             match sorted {
-                true -> {
-                },
+                true -> {},
                 false -> {
                     _ = sort_deps_loop(deps, count, 1u64);
                 }
@@ -1299,8 +1261,7 @@ machine copy_u64_slice_loop(
     terminates by copy_len - cursor_index
 {
     transition cursor_index >= copy_len {
-        true -> {
-        },
+        true -> {},
         false -> {
             dest_buf[cursor_index] = source_buf[cursor_index];
             copy_u64_slice_loop(source_buf, dest_buf, copy_len, cursor_index + 1u64)
