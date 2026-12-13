@@ -3,7 +3,7 @@
 //
 // Encodes and decodes storage-related block operation wire formats:
 // EstablishReference (+ ReferenceStorageView), optional-segment opcodes,
-// ElementViewRead (whole vs projected descriptor), WriteOnlyPrimitiveStore,
+// ElementViewRead opcodes (records in ../element_view_reads.omg), WriteOnlyPrimitiveStore,
 // and StoreStructuralField disposition/streaming opcodes.
 
 public const OK: u32 = 0u32;
@@ -12,10 +12,6 @@ public const ERR_UNEXPECTED_END: u32 = 2u32;
 public const ERR_ZERO_IDENTITY: u32 = 3u32;
 public const ERR_WINDOW_CARRIES_SCALAR: u32 = 4u32;
 public const ERR_INVALID_STORAGE_VIEW: u32 = 5u32;
-public const ERR_REQUIRES_SHARED_OBSERVATION: u32 = 6u32;
-public const ERR_NEEDS_ONE_DESCRIPTOR: u32 = 7u32;
-public const ERR_NONCANONICAL_PROJECTED_DESCRIPTOR: u32 = 8u32;
-public const ERR_EMPTY_PROJECTED_STEPS: u32 = 9u32;
 public const ERR_STREAMING_REQUIRES_REPLACE: u32 = 10u32;
 public const ERR_INVALID_DISPOSITION: u32 = 11u32;
 
@@ -36,11 +32,6 @@ public const OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED: u8 = 116u8;
 public const OP_STORE_STRUCTURAL_FIELD_VACANT: u8 = 78u8;
 public const OP_STORE_STRUCTURAL_FIELD_REPLACE: u8 = 118u8;
 public const OP_STORE_STRUCTURAL_FIELD_STREAMING: u8 = 157u8;
-
-public const ACCESS_OWNED: u8 = 1u8;
-public const ACCESS_SHARED_BORROW: u8 = 2u8;
-public const ACCESS_MUTABLE_BORROW: u8 = 3u8;
-public const ACCESS_WRITE_ONLY_BORROW: u8 = 4u8;
 
 public const DISPOSITION_VACANT: u8 = 0u8;
 public const DISPOSITION_REPLACE_DISCARDABLE: u8 = 1u8;
@@ -81,22 +72,6 @@ public data DecodeStorageViewSpec [copy] {
     code: u32;
     offset: u64;
     value: ReferenceStorageViewSpec;
-}
-
-public data ElementViewReadDescriptor [copy] {
-    is_projected_descriptor: bool;
-    slot_id: u64;
-    access: u8;
-    descriptor_step_count: u32;
-    index_val: u64;
-    length_val: u64;
-    obligation_id: u64;
-}
-
-public data DecodeElementViewReadDescriptor [copy] {
-    code: u32;
-    offset: u64;
-    value: ElementViewReadDescriptor;
 }
 
 public data OpcodeSelection [copy] {
@@ -418,266 +393,6 @@ public machine select_store_structural_field_opcode(
                         false -> OpcodeSelection { code: OK, opcode: OP_STORE_STRUCTURAL_FIELD_REPLACE },
                         true -> OpcodeSelection { code: OK, opcode: OP_STORE_STRUCTURAL_FIELD_STREAMING }
                     }
-            }
-    }
-}
-
-// Mirrors Rust `encode_element_view_read` / `decode_element_view_read`
-// whole-descriptor (nonzero u64) vs projected-descriptor (0u64 + count=1 + arg)
-// wire framing without allocating an intermediate argument vector.
-public machine encode_element_view_read_header(
-    buf: @mutable [u8],
-    offset: u64,
-    desc: ElementViewReadDescriptor,
-    projected_element: bool
-) -> WireCursor {
-    match desc.access != ACCESS_SHARED_BORROW {
-        true -> WireCursor { code: ERR_REQUIRES_SHARED_OBSERVATION, offset: offset },
-        false ->
-            match desc.slot_id == 0u64 || desc.index_val == 0u64 || desc.length_val == 0u64 || desc.obligation_id == 0u64 {
-                true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
-                false -> {
-                    let opcode: u8 = match projected_element {
-                        false -> OP_ELEMENT_VIEW_READ,
-                        true -> OP_ELEMENT_VIEW_READ_PROJECTED
-                    };
-                    let r0: WireCursor = write_u8(buf, offset, opcode);
-                    match r0.code == OK {
-                        false -> r0,
-                        true -> {
-                            let r_src: WireCursor = match desc.descriptor_step_count == 0u32 {
-                                true -> write_u64_le(buf, r0.offset, desc.slot_id),
-                                false -> {
-                                    let r_z: WireCursor = write_u64_le(buf, r0.offset, 0u64);
-                                    match r_z.code == OK {
-                                        false -> r_z,
-                                        true -> {
-                                            let r_c: WireCursor = write_u32_le(buf, r_z.offset, 1u32);
-                                            match r_c.code == OK {
-                                                false -> r_c,
-                                                true -> {
-                                                    let r_p: WireCursor = write_u64_le(buf, r_c.offset, desc.slot_id);
-                                                    match r_p.code == OK {
-                                                        false -> r_p,
-                                                        true -> {
-                                                            let r_a: WireCursor = write_u8(buf, r_p.offset, desc.access);
-                                                            match r_a.code == OK {
-                                                                false -> r_a,
-                                                                true -> write_u32_le(buf, r_a.offset, desc.descriptor_step_count)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            };
-                            match r_src.code == OK {
-                                false -> r_src,
-                                true -> {
-                                    let r_idx: WireCursor = write_u64_le(buf, r_src.offset, desc.index_val);
-                                    match r_idx.code == OK {
-                                        false -> r_idx,
-                                        true -> {
-                                            let r_len: WireCursor = write_u64_le(buf, r_idx.offset, desc.length_val);
-                                            match r_len.code == OK {
-                                                false -> r_len,
-                                                true -> write_u64_le(buf, r_len.offset, desc.obligation_id)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-    }
-}
-
-public machine decode_element_view_read_header(
-    buf: @[u8],
-    offset: u64
-) -> DecodeElementViewReadDescriptor {
-    let fallback: ElementViewReadDescriptor = ElementViewReadDescriptor {
-        is_projected_descriptor: false,
-        slot_id: 0u64,
-        access: 0u8,
-        descriptor_step_count: 0u32,
-        index_val: 0u64,
-        length_val: 0u64,
-        obligation_id: 0u64
-    };
-    let r_first: ReadU64 = read_u64_le(buf, offset);
-    match r_first.code == OK {
-        false -> DecodeElementViewReadDescriptor { code: r_first.code, offset: offset, value: fallback },
-        true ->
-            match r_first.value != 0u64 {
-                true -> {
-                    let r_idx: ReadU64 = read_u64_le(buf, r_first.offset);
-                    match r_idx.code == OK {
-                        false -> DecodeElementViewReadDescriptor { code: r_idx.code, offset: offset, value: fallback },
-                        true ->
-                            match r_idx.value == 0u64 {
-                                true -> DecodeElementViewReadDescriptor { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
-                                false -> {
-                                    let r_len: ReadU64 = read_u64_le(buf, r_idx.offset);
-                                    match r_len.code == OK {
-                                        false -> DecodeElementViewReadDescriptor { code: r_len.code, offset: offset, value: fallback },
-                                        true ->
-                                            match r_len.value == 0u64 {
-                                                true -> DecodeElementViewReadDescriptor { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
-                                                false -> {
-                                                    let r_ob: ReadU64 = read_u64_le(buf, r_len.offset);
-                                                    match r_ob.code == OK {
-                                                        false -> DecodeElementViewReadDescriptor { code: r_ob.code, offset: offset, value: fallback },
-                                                        true ->
-                                                            match r_ob.value == 0u64 {
-                                                                true ->
-                                                                    DecodeElementViewReadDescriptor { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
-                                                                false ->
-                                                                    DecodeElementViewReadDescriptor {
-                                                                        code: OK,
-                                                                        offset: r_ob.offset,
-                                                                        value: ElementViewReadDescriptor {
-                                                                            is_projected_descriptor: false,
-                                                                            slot_id: r_first.value,
-                                                                            access: ACCESS_SHARED_BORROW,
-                                                                            descriptor_step_count: 0u32,
-                                                                            index_val: r_idx.value,
-                                                                            length_val: r_len.value,
-                                                                            obligation_id: r_ob.value
-                                                                        }
-                                                                    }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                    }
-                },
-                false -> {
-                    let r_cnt: ReadU32 = read_u32_le(buf, r_first.offset);
-                    match r_cnt.code == OK {
-                        false -> DecodeElementViewReadDescriptor { code: r_cnt.code, offset: offset, value: fallback },
-                        true ->
-                            match r_cnt.value != 1u32 {
-                                true -> DecodeElementViewReadDescriptor {
-                                        code: ERR_NEEDS_ONE_DESCRIPTOR,
-                                        offset: offset,
-                                        value: fallback
-                                    },
-                                false -> {
-                                    let r_slot: ReadU64 = read_u64_le(buf, r_cnt.offset);
-                                    match r_slot.code == OK {
-                                        false -> DecodeElementViewReadDescriptor { code: r_slot.code, offset: offset, value: fallback },
-                                        true ->
-                                            match r_slot.value == 0u64 {
-                                                true -> DecodeElementViewReadDescriptor { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
-                                                false -> {
-                                                    let r_acc: ReadU8 = read_u8(buf, r_slot.offset);
-                                                    match r_acc.code == OK {
-                                                        false -> DecodeElementViewReadDescriptor { code: r_acc.code, offset: offset, value: fallback },
-                                                        true -> {
-                                                            let r_steps: ReadU32 = read_u32_le(buf, r_acc.offset);
-                                                            match r_steps.code == OK {
-                                                                false -> DecodeElementViewReadDescriptor { code: r_steps.code, offset: offset, value: fallback },
-                                                                true ->
-                                                                    match r_steps.value == 0u32 || r_acc.value != ACCESS_SHARED_BORROW {
-                                                                        true ->
-                                                                            DecodeElementViewReadDescriptor {
-                                                                                code: ERR_NONCANONICAL_PROJECTED_DESCRIPTOR,
-                                                                                offset: offset,
-                                                                                value: fallback
-                                                                            },
-                                                                        false -> {
-                                                                            let r_idx: ReadU64 = read_u64_le(buf, r_steps.offset);
-                                                                            match r_idx.code == OK {
-                                                                                false ->
-                                                                                    DecodeElementViewReadDescriptor {
-                                                                                        code: r_idx.code,
-                                                                                        offset: offset,
-                                                                                        value: fallback
-                                                                                    },
-                                                                                true ->
-                                                                                    match r_idx.value == 0u64 {
-                                                                                        true ->
-                                                                                            DecodeElementViewReadDescriptor {
-                                                                                                code: ERR_ZERO_IDENTITY,
-                                                                                                offset: offset,
-                                                                                                value: fallback
-                                                                                            },
-                                                                                        false -> {
-                                                                                            let r_len: ReadU64 = read_u64_le(buf, r_idx.offset);
-                                                                                            match r_len.code == OK {
-                                                                                                false ->
-                                                                                                    DecodeElementViewReadDescriptor {
-                                                                                                        code: r_len.code,
-                                                                                                        offset: offset,
-                                                                                                        value: fallback
-                                                                                                    },
-                                                                                                true ->
-                                                                                                    match r_len.value == 0u64 {
-                                                                                                        true ->
-                                                                                                            DecodeElementViewReadDescriptor {
-                                                                                                                code: ERR_ZERO_IDENTITY,
-                                                                                                                offset: offset,
-                                                                                                                value: fallback
-                                                                                                            },
-                                                                                                        false -> {
-                                                                                                            let r_ob: ReadU64 = read_u64_le(buf, r_len.offset);
-                                                                                                            match r_ob.code == OK {
-                                                                                                                false ->
-                                                                                                                    DecodeElementViewReadDescriptor {
-                                                                                                                        code: r_ob.code,
-                                                                                                                        offset: offset,
-                                                                                                                        value: fallback
-                                                                                                                    },
-                                                                                                                true ->
-                                                                                                                    match r_ob.value == 0u64 {
-                                                                                                                        true ->
-                                                                                                                            DecodeElementViewReadDescriptor {
-                                                                                                                                code: ERR_ZERO_IDENTITY,
-                                                                                                                                offset: offset,
-                                                                                                                                value: fallback
-                                                                                                                            },
-                                                                                                                        false ->
-                                                                                                                            DecodeElementViewReadDescriptor {
-                                                                                                                                code: OK,
-                                                                                                                                offset: r_ob.offset,
-                                                                                                                                value: ElementViewReadDescriptor {
-                                                                                                                                    is_projected_descriptor: true,
-                                                                                                                                    slot_id: r_slot.value,
-                                                                                                                                    access: r_acc.value,
-                                                                                                                                    descriptor_step_count: r_steps.value,
-                                                                                                                                    index_val: r_idx.value,
-                                                                                                                                    length_val: r_len.value,
-                                                                                                                                    obligation_id: r_ob.value
-                                                                                                                                }
-                                                                                                                            }
-                                                                                                                    }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                    }
-                }
             }
     }
 }
