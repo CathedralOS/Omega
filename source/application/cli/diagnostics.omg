@@ -805,9 +805,10 @@ machine append_check_message(
         requires start <= src.length, remaining <= src.length - start
         terminates by remaining
     {
-        match remaining > 0 && start < src.length {
-            true -> src[start] >= 32 && src[start] != 127 && printable(src, start + 1, remaining - 1),
-            _ -> true
+        transition {
+            remaining == 0 -> true,
+            start >= src.length || src[start] < 32 || src[start] == 127 -> false,
+            _ -> printable(src, start + 1, remaining - 1)
         }
     }
 }
