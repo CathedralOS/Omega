@@ -18,3 +18,7 @@ lexer-normalized-exponent	exit	42
 two-sided-guard	exit	42
 negative-under-upper-guard	refuse	2
 wide-under-lower-guard	refuse	2
+payload-transfer	exit	42
+payload-wrong-case	refuse	2	0	accept(value)
+payload-tighter-floor	refuse	2	0	accept(value)
+payload-tighter-ceiling	refuse	2	0	accept(value)

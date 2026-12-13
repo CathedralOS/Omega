@@ -1,0 +1,22 @@
+data Reading
+    requires (self in Reading::Empty) || (self in Reading::Raw) ||
+        ((self in Reading::Sample) && (self.value >= 0 && self.value <= 63))
+{
+    case Empty;
+    case Sample(value: i32);
+    case Raw(value: i32);
+}
+
+machine main() -> u8 {
+    let reading: Reading = Reading::Sample { value: 0 };
+    transition reading {
+        Reading::Sample { value } -> accept(value),
+        _ -> 0
+    }
+}
+
+machine accept(word: i32) -> u8
+    requires word >= 1 && word <= 63
+{
+    transition word == 42 { true -> 42, _ -> 0 }
+}
