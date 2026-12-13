@@ -1,4 +1,7 @@
 machine Main::inspect(@mutable self, source: @[u8], offset: i32) {
+    self.scanner.validate_lexical(source);
+    assert self.scanner.accepted == 1;
+    assert self.scanner.next_cursor == source.len;
     self.scanner.scan_at(source, offset);
     transition self.scanner.has_token {
         1 -> check_kind()
