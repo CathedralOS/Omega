@@ -87,6 +87,7 @@ impl AccessFields {
             Vec::with_capacity(layout.entries.len());
         let mut has_numbered = false;
         let mut strictly_sorted = true;
+        let mut non_decreasing = true;
         for entry in &layout.entries {
             reject_when! { entry.field.is_empty() => "layout field name cannot be empty" }
             let field_name = entry.field.as_str();
@@ -97,16 +98,20 @@ impl AccessFields {
                 }
                 None => CanonicalFieldIdentity::Positional(field_name),
             };
-            if strictly_sorted
-                && let Some((prior_identity, _)) = canonical_fields.last()
-                && *prior_identity >= identity
-            {
-                strictly_sorted = false;
+            if let Some((prior_identity, _)) = canonical_fields.last() {
+                match prior_identity.cmp(&identity) {
+                    std::cmp::Ordering::Less => {}
+                    std::cmp::Ordering::Equal => strictly_sorted = false,
+                    std::cmp::Ordering::Greater => {
+                        strictly_sorted = false;
+                        non_decreasing = false;
+                    }
+                }
             }
             canonical_fields.push((identity, field_name));
         }
         if !strictly_sorted && canonical_fields.len() > 1 {
-            if !canonical_fields.is_sorted_by(|left, right| left.0 <= right.0) {
+            if !non_decreasing {
                 canonical_fields.sort_unstable_by(|left, right| left.0.cmp(&right.0));
             }
             let mut unique_len = 0usize;
@@ -133,23 +138,49 @@ impl AccessFields {
         // compacted into `canonical_fields`, so checking conflicts over the
         // deduplicated slice covers every distinct `(field_name, identity)` pair.
         if has_numbered && canonical_fields.len() > 1 {
-            let mut presentation_identities: Vec<(&str, CanonicalFieldIdentity<'_>)> =
-                canonical_fields
-                    .iter()
-                    .map(|&(identity, field_name)| (field_name, identity))
-                    .collect();
-            if !presentation_identities.is_sorted_by(|left, right| left.0 <= right.0) {
-                presentation_identities.sort_unstable_by(|left, right| left.0.cmp(right.0));
+            let mut names_non_decreasing = true;
+            let mut first_adjacent_conflict = None;
+            for pair in canonical_fields.windows(2) {
+                let (prior_id, prior_name) = pair[0];
+                let (next_id, next_name) = pair[1];
+                match prior_name.cmp(next_name) {
+                    std::cmp::Ordering::Less => {}
+                    std::cmp::Ordering::Equal => {
+                        if first_adjacent_conflict.is_none() && prior_id != next_id {
+                            first_adjacent_conflict = Some((prior_id, next_id, next_name));
+                        }
+                    }
+                    std::cmp::Ordering::Greater => {
+                        names_non_decreasing = false;
+                        break;
+                    }
+                }
             }
-            for pair in presentation_identities.windows(2) {
-                let (prior_name, prior_id) = pair[0];
-                let (next_name, next_id) = pair[1];
-                if prior_name == next_name && prior_id != next_id {
+            if names_non_decreasing {
+                if let Some((prior_id, next_id, next_name)) = first_adjacent_conflict {
                     return Err(AccessPlanDiagnostic(format!(
                         "layout field `{next_name}` identifies both {} and {}",
                         canonical_field_identity_label(&prior_id),
                         canonical_field_identity_label(&next_id),
                     )));
+                }
+            } else {
+                let mut presentation_identities: Vec<(&str, CanonicalFieldIdentity<'_>)> =
+                    canonical_fields
+                        .iter()
+                        .map(|&(identity, field_name)| (field_name, identity))
+                        .collect();
+                presentation_identities.sort_unstable_by(|left, right| left.0.cmp(right.0));
+                for pair in presentation_identities.windows(2) {
+                    let (prior_name, prior_id) = pair[0];
+                    let (next_name, next_id) = pair[1];
+                    if prior_name == next_name && prior_id != next_id {
+                        return Err(AccessPlanDiagnostic(format!(
+                            "layout field `{next_name}` identifies both {} and {}",
+                            canonical_field_identity_label(&prior_id),
+                            canonical_field_identity_label(&next_id),
+                        )));
+                    }
                 }
             }
         }

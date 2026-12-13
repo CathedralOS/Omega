@@ -418,6 +418,12 @@ public machine logical_extent_covers_effect(
     }
 }
 
+data ExternalWriteScan [copy] {
+    status: u8;
+    has_destructive: bool;
+    atomic_count: u64;
+}
+
 // Validates external write units, destructive access units (descriptors and regions),
 // and atomic mixed-width transfer container exclusivity.
 public machine validate_unit_exclusivity(
@@ -427,15 +433,18 @@ public machine validate_unit_exclusivity(
 ) -> u8
     reaches none
 {
-    let ext_status: u8 = check_external_writes(descriptors, all_fragments, 0u64);
-    transition ext_status != |af|::ADM_OK {
-        true -> ext_status,
+    let scan: ExternalWriteScan = check_external_writes(descriptors, all_fragments, 0u64, false, 0u64);
+    transition scan.status != |af|::ADM_OK {
+        true -> scan.status,
         _ -> {
-            let dest_status: u8 = check_destructive_descriptors(descriptors, all_fragments, regions, 0u64);
+            let dest_status: u8 = match scan.has_destructive {
+                true -> check_destructive_descriptors(descriptors, all_fragments, regions, 0u64),
+                false -> |af|::ADM_OK
+            };
             transition dest_status != |af|::ADM_OK {
                 true -> dest_status,
                 _ -> {
-                    let atom_status: u8 = match descriptors.length > 1u64 {
+                    let atom_status: u8 = match scan.atomic_count > 1u64 {
                         true -> check_atomic_units(descriptors, 0u64),
                         false -> |af|::ADM_OK
                     };
@@ -468,24 +477,40 @@ public machine validate_unit_exclusivity(
     machine check_external_writes(
         descs: @[|af|::FieldAccessDescriptor],
         all_frags: @[|af|::LogicalFieldFragment],
-        idx: u64
-    ) -> u8
-        requires idx <= descs.length
+        descriptor_index: u64,
+        has_destructive: bool,
+        atomic_count: u64
+    ) -> ExternalWriteScan
+        requires descriptor_index <= descs.length && atomic_count <= descriptor_index
         reaches none
-        terminates by descs.length - idx
+        terminates by descs.length - descriptor_index
     {
-        transition idx < descs.length {
-            false -> |af|::ADM_OK,
+        transition descriptor_index < descs.length {
+            false -> ExternalWriteScan {
+                    status: |af|::ADM_OK,
+                    has_destructive: has_destructive,
+                    atomic_count: atomic_count
+                },
             true -> {
-                let d: |af|::FieldAccessDescriptor = descs[idx];
+                let d: |af|::FieldAccessDescriptor = descs[descriptor_index];
+                let next_has_destructive: bool = has_destructive || d.permissions.take;
+                let next_atomic_count: u64 = match d.observation == |af|::OBS_ATOMIC {
+                    true -> atomic_count + 1u64,
+                    false -> atomic_count
+                };
                 transition d.observation == |af|::OBS_EXTERNAL && d.permissions.write {
                     true -> {
                         transition descriptor_covers_effect(d, all_frags) {
-                            false -> |af|::ADM_PARTIAL_EXTERNAL_WRITE,
-                            true -> check_external_writes(descs, all_frags, idx + 1u64)
+                            false ->
+                                ExternalWriteScan {
+                                    status: |af|::ADM_PARTIAL_EXTERNAL_WRITE,
+                                    has_destructive: next_has_destructive,
+                                    atomic_count: next_atomic_count
+                                },
+                            true -> check_external_writes(descs, all_frags, descriptor_index + 1u64, next_has_destructive, next_atomic_count)
                         }
                     },
-                    _ -> check_external_writes(descs, all_frags, idx + 1u64)
+                    _ -> check_external_writes(descs, all_frags, descriptor_index + 1u64, next_has_destructive, next_atomic_count)
                 }
             }
         }
@@ -763,8 +788,7 @@ public machine encode_field_access_bytes(
                 b[idx] = 0u8;
                 zero_32(b, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -787,8 +811,7 @@ public machine encode_field_access_bytes(
                 };
                 write_atomic_bits(b, mask, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -818,8 +841,7 @@ machine put_le_u64(
                 out[offset + idx] = ((value >> shift) & 255u64) as u8;
                 put_step(out, offset, value, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
