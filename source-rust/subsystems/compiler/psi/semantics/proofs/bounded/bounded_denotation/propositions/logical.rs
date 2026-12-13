@@ -2,28 +2,54 @@ use super::denotation::FlatIndexMap;
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct SyntaxKey(usize);
+struct SyntaxKey(u32);
 
-#[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum LogicalSyntax {
-    Conjunction(Vec<SyntaxKey>),
-    Disjunction(Vec<SyntaxKey>),
-    Implication(SyntaxKey, SyntaxKey),
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LogicalKind {
+    Conjunction,
+    Disjunction,
+    Implication,
+}
+
+#[derive(Clone, Copy)]
+struct LogicalEntry {
+    kind: LogicalKind,
+    start: u32,
+    len: u32,
+    key: SyntaxKey,
 }
 
 #[derive(Default)]
 pub(super) struct LogicalTable {
     atoms: FlatIndexMap<Proposition, SyntaxKey>,
-    logical: FlatIndexMap<LogicalSyntax, SyntaxKey>,
+    key_pool: Vec<SyntaxKey>,
+    logical_entries: Vec<LogicalEntry>,
+    logical_buckets: Vec<u32>,
     terms: Vec<Option<TermHandle>>,
 }
 
 impl LogicalTable {
+    #[inline]
+    fn hash_logical(kind: LogicalKind, children: &[SyntaxKey]) -> usize {
+        let mut h: u64 = match kind {
+            LogicalKind::Conjunction => 0x9e37_79b9_7f4a_7c15,
+            LogicalKind::Disjunction => 0xbf58_476d_1ce4_e5b9,
+            LogicalKind::Implication => 0x94d0_49bb_1331_11eb,
+        };
+        h ^= (children.len() as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+        for &child in children {
+            h = h.rotate_left(5) ^ (child.0 as u64);
+            h = h.wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        (h ^ (h >> 32)) as usize
+    }
+
     fn alloc(&mut self) -> SyntaxKey {
-        let syntax_key = SyntaxKey(self.terms.len());
+        let syntax_key = SyntaxKey(u32::try_from(self.terms.len()).expect("syntax key count"));
         self.terms.push(None);
         syntax_key
     }
+
     fn intern_atom(&mut self, proposition: &Proposition) -> SyntaxKey {
         if let Some(&syntax_key) = self.atoms.get(proposition) {
             return syntax_key;
@@ -32,97 +58,119 @@ impl LogicalTable {
         self.atoms.insert(proposition.clone(), syntax_key);
         syntax_key
     }
-    fn intern_logical(&mut self, syntax: LogicalSyntax) -> SyntaxKey {
-        if let Some(&syntax_key) = self.logical.get(&syntax) {
-            return syntax_key;
+
+    fn grow_logical_buckets(&mut self, new_cap: usize) {
+        self.logical_buckets.clear();
+        self.logical_buckets.resize(new_cap, 0);
+        let mask = new_cap - 1;
+        for (entry_idx, entry) in self.logical_entries.iter().enumerate() {
+            let start = entry.start as usize;
+            let end = start + entry.len as usize;
+            let mut slot = Self::hash_logical(entry.kind, &self.key_pool[start..end]) & mask;
+            while self.logical_buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            self.logical_buckets[slot] = (entry_idx + 1) as u32;
         }
-        let syntax_key = self.alloc();
-        self.logical.insert(syntax, syntax_key);
-        syntax_key
     }
-    fn get(&self, syntax_key: Option<SyntaxKey>) -> Option<TermHandle> {
-        syntax_key.and_then(|syntax_key| self.terms[syntax_key.0])
+
+    fn intern_logical(&mut self, kind: LogicalKind, children: &[SyntaxKey]) -> SyntaxKey {
+        if self.logical_buckets.is_empty()
+            || (self.logical_entries.len() + 1) * 10 >= self.logical_buckets.len() * 7
+        {
+            let new_cap = (self.logical_buckets.len() * 2).max(8);
+            self.grow_logical_buckets(new_cap);
+        }
+        let mask = self.logical_buckets.len() - 1;
+        let mut slot = Self::hash_logical(kind, children) & mask;
+        loop {
+            let bucket = self.logical_buckets[slot];
+            if bucket == 0 {
+                let syntax_key = self.alloc();
+                let start = u32::try_from(self.key_pool.len()).expect("syntax pool count");
+                let len = u32::try_from(children.len()).expect("logical arity");
+                self.key_pool.extend_from_slice(children);
+                self.logical_entries.push(LogicalEntry {
+                    kind,
+                    start,
+                    len,
+                    key: syntax_key,
+                });
+                self.logical_buckets[slot] = self.logical_entries.len() as u32;
+                return syntax_key;
+            }
+            let entry = self.logical_entries[(bucket - 1) as usize];
+            if entry.kind == kind && entry.len as usize == children.len() {
+                let start = entry.start as usize;
+                if &self.key_pool[start..start + children.len()] == children {
+                    return entry.key;
+                }
+            }
+            slot = (slot + 1) & mask;
+        }
     }
-    fn publish(&mut self, syntax_key: Option<SyntaxKey>, term: TermHandle) {
-        let slot = &mut self.terms[syntax_key.expect("valid arity").0];
+
+    #[inline]
+    fn get(&self, syntax_key: SyntaxKey) -> Option<TermHandle> {
+        self.terms[syntax_key.0 as usize]
+    }
+
+    #[inline]
+    fn publish(&mut self, syntax_key: SyntaxKey, term: TermHandle) {
+        let slot = &mut self.terms[syntax_key.0 as usize];
         debug_assert!(slot.is_none() || *slot == Some(term));
         *slot = Some(term);
     }
 }
 
-struct Node<'a> {
-    prop: &'a Proposition,
-    key: Option<SyntaxKey>,
-    children: Vec<usize>,
+#[derive(Clone, Copy)]
+enum Work<'a> {
+    Enter(&'a Proposition),
+    Close(LogicalKind, usize),
 }
 
-fn prepare<'a>(t: &mut LogicalTable, root: &'a Proposition) -> (Vec<Node<'a>>, usize) {
-    enum Work<'a> {
-        Enter(&'a Proposition),
-        Close(&'a Proposition, usize),
+struct InlineStack<T: Copy, const N: usize> {
+    inline: [T; N],
+    inline_len: usize,
+    overflow: Vec<T>,
+}
+
+impl<T: Copy, const N: usize> InlineStack<T, N> {
+    #[inline]
+    fn new(fill: T) -> Self {
+        Self {
+            inline: [fill; N],
+            inline_len: 0,
+            overflow: Vec::new(),
+        }
     }
-    let (mut nodes, mut done, mut stack) = (
-        Vec::<Node<'a>>::new(),
-        Vec::<usize>::new(),
-        vec![Work::Enter(root)],
-    );
-    while let Some(w) = stack.pop() {
-        let node = match w {
-            Work::Enter(p) => match p {
-                Proposition::Conjunction(cs) | Proposition::Disjunction(cs) if cs.len() >= 2 => {
-                    stack.push(Work::Close(p, cs.len()));
-                    stack.extend(cs.iter().rev().map(Work::Enter));
-                    continue;
-                }
-                Proposition::Conjunction(_) | Proposition::Disjunction(_) => Node {
-                    prop: p,
-                    key: None,
-                    children: Vec::new(),
-                },
-                Proposition::Implication {
-                    premise,
-                    conclusion,
-                } => {
-                    stack.push(Work::Close(p, 2));
-                    stack.push(Work::Enter(conclusion));
-                    stack.push(Work::Enter(premise));
-                    continue;
-                }
-                _ => Node {
-                    prop: p,
-                    key: Some(t.intern_atom(p)),
-                    children: Vec::new(),
-                },
-            },
-            Work::Close(p, count) => {
-                let children = done.split_off(done.len() - count);
-                let key = children
-                    .iter()
-                    .map(|&c| nodes[c].key)
-                    .collect::<Option<Vec<_>>>()
-                    .map(|ks| {
-                        let s = match p {
-                            Proposition::Conjunction(_) => LogicalSyntax::Conjunction(ks),
-                            Proposition::Disjunction(_) => LogicalSyntax::Disjunction(ks),
-                            Proposition::Implication { .. } => {
-                                LogicalSyntax::Implication(ks[0], ks[1])
-                            }
-                            _ => unreachable!(),
-                        };
-                        t.intern_logical(s)
-                    });
-                Node {
-                    prop: p,
-                    key,
-                    children,
-                }
-            }
-        };
-        done.push(nodes.len());
-        nodes.push(node);
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.inline_len + self.overflow.len()
     }
-    assert_eq!(done.len(), 1);
-    (nodes, done[0])
+
+    #[inline]
+    fn push(&mut self, item: T) {
+        if self.overflow.is_empty() && self.inline_len < N {
+            self.inline[self.inline_len] = item;
+            self.inline_len += 1;
+        } else {
+            self.overflow.push(item);
+        }
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Option<T> {
+        if let Some(item) = self.overflow.pop() {
+            Some(item)
+        } else if self.inline_len > 0 {
+            self.inline_len -= 1;
+            Some(self.inline[self.inline_len])
+        } else {
+            None
+        }
+    }
 }
 
 pub(super) fn denote(
@@ -134,70 +182,118 @@ pub(super) fn denote(
         Proposition::Conjunction(_) | Proposition::Disjunction(_) | Proposition::Implication { .. }
     ) {
         let key = d.denotations.intern_atom(prop);
-        if let Some(term) = d.denotations.get(Some(key)) {
+        if let Some(term) = d.denotations.get(key) {
             return Ok(term);
         }
         let term = d.denote_leaf(prop)?;
-        d.denotations.publish(Some(key), term);
+        d.denotations.publish(key, term);
         return Ok(term);
     }
-    let (nodes, root) = prepare(&mut d.denotations, prop);
-    let mut pending: Vec<(usize, usize, Vec<TermHandle>)> = Vec::new();
-    let mut current_node_index = root;
-    'enter: loop {
-        let node = &nodes[current_node_index];
-        let mut constructed_term = if let Some(term) = d.denotations.get(node.key) {
-            term
-        } else {
-            match node.prop {
-                Proposition::Conjunction(cs) if cs.len() < 2 => {
-                    return Err(BoundedDenotationError::ProofEvidence(
-                        ProofError::RuleConclusionMismatch("conjunction arity"),
-                    ));
+
+    let mut work: InlineStack<Work<'_>, 32> = InlineStack::new(Work::Enter(prop));
+    work.push(Work::Enter(prop));
+    let mut values: InlineStack<(SyntaxKey, TermHandle), 16> =
+        InlineStack::new((SyntaxKey(0), TermHandle::invalid()));
+
+    while let Some(item) = work.pop() {
+        match item {
+            Work::Enter(p) => match p {
+                Proposition::Conjunction(cs) => {
+                    if cs.len() < 2 {
+                        return Err(BoundedDenotationError::ProofEvidence(
+                            ProofError::RuleConclusionMismatch("conjunction arity"),
+                        ));
+                    }
+                    work.push(Work::Close(LogicalKind::Conjunction, cs.len()));
+                    for child in cs.iter().rev() {
+                        work.push(Work::Enter(child));
+                    }
                 }
-                Proposition::Disjunction(cs) if cs.len() < 2 => {
-                    return Err(BoundedDenotationError::ProofEvidence(
-                        ProofError::RuleConclusionMismatch("disjunction arity"),
-                    ));
+                Proposition::Disjunction(cs) => {
+                    if cs.len() < 2 {
+                        return Err(BoundedDenotationError::ProofEvidence(
+                            ProofError::RuleConclusionMismatch("disjunction arity"),
+                        ));
+                    }
+                    work.push(Work::Close(LogicalKind::Disjunction, cs.len()));
+                    for child in cs.iter().rev() {
+                        work.push(Work::Enter(child));
+                    }
                 }
-                Proposition::Conjunction(_)
-                | Proposition::Disjunction(_)
-                | Proposition::Implication { .. } => {
-                    pending.push((
-                        current_node_index,
-                        1,
-                        Vec::with_capacity(node.children.len()),
-                    ));
-                    current_node_index = node.children[0];
-                    continue 'enter;
+                Proposition::Implication {
+                    premise,
+                    conclusion,
+                } => {
+                    work.push(Work::Close(LogicalKind::Implication, 2));
+                    work.push(Work::Enter(conclusion));
+                    work.push(Work::Enter(premise));
                 }
                 _ => {
-                    let term = d.denote_leaf(node.prop)?;
-                    d.denotations.publish(node.key, term);
-                    term
+                    let key = d.denotations.intern_atom(p);
+                    let term = if let Some(term) = d.denotations.get(key) {
+                        term
+                    } else {
+                        let term = d.denote_leaf(p)?;
+                        d.denotations.publish(key, term);
+                        term
+                    };
+                    values.push((key, term));
                 }
+            },
+            Work::Close(kind, count) => {
+                let (key, term) = if count <= 16 {
+                    let mut child_keys = [SyntaxKey(0); 16];
+                    let mut child_terms = [TermHandle::invalid(); 16];
+                    for idx in (0..count).rev() {
+                        let (k, t) = values.pop().expect("logical child");
+                        child_keys[idx] = k;
+                        child_terms[idx] = t;
+                    }
+                    let key = d.denotations.intern_logical(kind, &child_keys[..count]);
+                    let term = if let Some(term) = d.denotations.get(key) {
+                        term
+                    } else {
+                        let term = match kind {
+                            LogicalKind::Conjunction => {
+                                d.conjunction_terms_slice(&child_terms[..count])
+                            }
+                            LogicalKind::Disjunction => {
+                                d.disjunction_terms_slice(&child_terms[..count])
+                            }
+                            LogicalKind::Implication => d.pi(child_terms[0], child_terms[1]),
+                        };
+                        d.denotations.publish(key, term);
+                        term
+                    };
+                    (key, term)
+                } else {
+                    let mut child_keys = vec![SyntaxKey(0); count];
+                    let mut child_terms = vec![TermHandle::invalid(); count];
+                    for idx in (0..count).rev() {
+                        let (k, t) = values.pop().expect("logical child");
+                        child_keys[idx] = k;
+                        child_terms[idx] = t;
+                    }
+                    let key = d.denotations.intern_logical(kind, &child_keys);
+                    let term = if let Some(term) = d.denotations.get(key) {
+                        term
+                    } else {
+                        let term = match kind {
+                            LogicalKind::Conjunction => d.conjunction_terms_slice(&child_terms),
+                            LogicalKind::Disjunction => d.disjunction_terms_slice(&child_terms),
+                            LogicalKind::Implication => d.pi(child_terms[0], child_terms[1]),
+                        };
+                        d.denotations.publish(key, term);
+                        term
+                    };
+                    (key, term)
+                };
+                values.push((key, term));
             }
-        };
-        loop {
-            let Some((parent_node_index, mut next_child_index, mut child_terms)) = pending.pop()
-            else {
-                return Ok(constructed_term);
-            };
-            child_terms.push(constructed_term);
-            let node = &nodes[parent_node_index];
-            if next_child_index < node.children.len() {
-                current_node_index = node.children[next_child_index];
-                next_child_index += 1;
-                pending.push((parent_node_index, next_child_index, child_terms));
-                continue 'enter;
-            }
-            constructed_term = match node.prop {
-                Proposition::Conjunction(_) => d.conjunction_terms(child_terms),
-                Proposition::Disjunction(_) => d.disjunction_terms(child_terms),
-                Proposition::Implication { .. } => d.pi(child_terms[0], child_terms[1]),
-                _ => unreachable!(),
-            };
-            d.denotations.publish(node.key, constructed_term);
         }
     }
+
+    let (_, root_term) = values.pop().expect("root proposition term");
+    debug_assert_eq!(values.len(), 0);
+    Ok(root_term)
 }

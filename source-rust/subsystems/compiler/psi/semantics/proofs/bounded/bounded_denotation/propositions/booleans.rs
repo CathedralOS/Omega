@@ -669,30 +669,56 @@ impl Denotation {
         {
             return Some(a);
         }
-        let cs: &[TermHandle] = match self.arena.get(term) {
-            Term::Apply { function, argument } => &[function, argument],
-            Term::Id { ty, left, right } => &[left, right, ty],
+        let cs: [TermHandle; 4];
+        let len: usize;
+        match *self.arena.get_ref(term) {
+            Term::Apply { function, argument } => {
+                cs = [
+                    function,
+                    argument,
+                    TermHandle::invalid(),
+                    TermHandle::invalid(),
+                ];
+                len = 2;
+            }
+            Term::Id { ty, left, right } => {
+                cs = [left, right, ty, TermHandle::invalid()];
+                len = 3;
+            }
             Term::Pi { domain, codomain }
             | Term::Sigma { domain, codomain }
             | Term::Lambda {
                 domain,
                 body: codomain,
-            } => &[domain, codomain],
+            } => {
+                cs = [
+                    domain,
+                    codomain,
+                    TermHandle::invalid(),
+                    TermHandle::invalid(),
+                ];
+                len = 2;
+            }
             Term::CaseTwo {
                 motive,
                 zero_branch,
                 one_branch,
                 scrutinee,
-            } => &[scrutinee, zero_branch, one_branch, motive],
+            } => {
+                cs = [scrutinee, zero_branch, one_branch, motive];
+                len = 4;
+            }
             _ => return None,
-        };
-        cs.iter().find_map(|&c| self.first_boolean_atom(c, rem))
+        }
+        cs[..len]
+            .iter()
+            .find_map(|&c| self.first_boolean_atom(c, rem))
     }
 
     pub(super) fn neutral_atom_is_two(&self, mut atom: TermHandle) -> bool {
         let mut apps = 0u32;
         let head = loop {
-            match self.arena.get(atom) {
+            match *self.arena.get_ref(atom) {
                 Term::Apply { function, .. } => {
                     apps = match apps.checked_add(1) {
                         Some(n) => n,
@@ -713,7 +739,7 @@ impl Denotation {
         };
         let mut ty = d.ty;
         for _ in 0..apps {
-            let Term::Pi { codomain, .. } = self.arena.get(ty) else {
+            let Term::Pi { codomain, .. } = *self.arena.get_ref(ty) else {
                 return false;
             };
             ty = codomain;
@@ -758,7 +784,7 @@ impl Denotation {
                 return BooleanEval::Unsupported;
             };
             *rem = r;
-            match self.arena.get(term) {
+            match *self.arena.get_ref(term) {
                 Term::TwoZero => return BooleanEval::Literal(false),
                 Term::TwoOne => return BooleanEval::Literal(true),
                 Term::Constant { declaration, .. } => {
@@ -806,7 +832,7 @@ impl Denotation {
                 return BooleanHead::Unsupported;
             };
             *rem = r;
-            match self.arena.get(term) {
+            match *self.arena.get_ref(term) {
                 Term::Lambda { body, .. } => return BooleanHead::Lambda(body),
                 Term::Constant { declaration, .. } => {
                     if self.boolean_equality.is_valid()
@@ -815,7 +841,7 @@ impl Denotation {
                             .declarations
                             .get(declaration as usize)
                             .and_then(|d| d.body)
-                        && let Term::Lambda { body, .. } = self.arena.get(body)
+                        && let Term::Lambda { body, .. } = *self.arena.get_ref(body)
                     {
                         return BooleanHead::Lambda(body);
                     }
@@ -855,77 +881,84 @@ impl Denotation {
     }
 
     pub(super) fn term_children(orig: &Term) -> Option<([TermHandle; 4], usize, bool)> {
+        let (_, cs, len, binds) = Self::term_children_with_kind(orig)?;
+        Some((cs, len, binds))
+    }
+
+    pub(super) fn term_children_with_kind(
+        orig: &Term,
+    ) -> Option<(TermRebuildKind, [TermHandle; 4], usize, bool)> {
         let z = TermHandle::invalid();
         Some(match *orig {
             Term::Apply {
                 function: a,
                 argument: b,
-            } => ([a, b, z, z], 2, false),
+            } => (TermRebuildKind::Apply, [a, b, z, z], 2, false),
             Term::Id {
                 ty: a,
                 left: b,
                 right: c,
-            } => ([a, b, c, z], 3, false),
+            } => (TermRebuildKind::Id, [a, b, c, z], 3, false),
             Term::Pi {
                 domain: a,
                 codomain: b,
-            }
-            | Term::Sigma {
+            } => (TermRebuildKind::Pi, [a, b, z, z], 2, true),
+            Term::Sigma {
                 domain: a,
                 codomain: b,
-            }
-            | Term::Lambda { domain: a, body: b } => ([a, b, z, z], 2, true),
+            } => (TermRebuildKind::Sigma, [a, b, z, z], 2, true),
+            Term::Lambda { domain: a, body: b } => (TermRebuildKind::Lambda, [a, b, z, z], 2, true),
             Term::CaseTwo {
                 motive: a,
                 zero_branch: b,
                 one_branch: c,
                 scrutinee: d,
-            } => ([a, b, c, d], 4, false),
+            } => (TermRebuildKind::CaseTwo, [a, b, c, d], 4, false),
             _ => return None,
         })
     }
 
-    pub(super) fn rebuild_term(
+    #[inline]
+    pub(super) fn rebuild_term_kind(
         &mut self,
-        orig: &Term,
+        kind: TermRebuildKind,
+        orig_children: [TermHandle; 4],
         orig_h: TermHandle,
         c: [TermHandle; 4],
     ) -> TermHandle {
-        let built = match orig {
-            Term::Apply { .. } => Term::Apply {
+        if c == orig_children {
+            return orig_h;
+        }
+        let built = match kind {
+            TermRebuildKind::Apply => Term::Apply {
                 function: c[0],
                 argument: c[1],
             },
-            Term::Id { .. } => Term::Id {
+            TermRebuildKind::Id => Term::Id {
                 ty: c[0],
                 left: c[1],
                 right: c[2],
             },
-            Term::Pi { .. } => Term::Pi {
+            TermRebuildKind::Pi => Term::Pi {
                 domain: c[0],
                 codomain: c[1],
             },
-            Term::Sigma { .. } => Term::Sigma {
+            TermRebuildKind::Sigma => Term::Sigma {
                 domain: c[0],
                 codomain: c[1],
             },
-            Term::Lambda { .. } => Term::Lambda {
+            TermRebuildKind::Lambda => Term::Lambda {
                 domain: c[0],
                 body: c[1],
             },
-            Term::CaseTwo { .. } => Term::CaseTwo {
+            TermRebuildKind::CaseTwo => Term::CaseTwo {
                 motive: c[0],
                 zero_branch: c[1],
                 one_branch: c[2],
                 scrutinee: c[3],
             },
-            _ => unreachable!(),
         };
-        if built == *orig {
-            orig_h
-        } else {
-            self.arena.insert(built)
-        }
+        self.arena.insert(built)
     }
 
     pub(super) fn rewrite_atom(
@@ -936,15 +969,30 @@ impl Denotation {
         mode: AtomRewrite,
         rem: &mut u64,
     ) -> Option<TermHandle> {
+        let mut memo = AtomRewriteTable::default();
+        self.rewrite_atom_memo(term, atom, depth, mode, rem, &mut memo)
+    }
+
+    fn rewrite_atom_memo(
+        &mut self,
+        term: TermHandle,
+        atom: TermHandle,
+        depth: u32,
+        mode: AtomRewrite,
+        rem: &mut u64,
+        memo: &mut AtomRewriteTable,
+    ) -> Option<TermHandle> {
         *rem = rem.checked_sub(1)?;
-        if self.arena.structurally_equal(term, atom) {
+        if term == atom
+            || (!self.arena.is_all_valid_and_interned()
+                && self.arena.structurally_equal(term, atom))
+        {
             return Some(match mode {
                 AtomRewrite::Binder => self.var(depth),
                 AtomRewrite::Literal(l) => l,
             });
         }
-        let orig = self.arena.get(term);
-        match orig {
+        let (kind, orig_cs, len, binds) = match *self.arena.get_ref(term) {
             Term::Variable(i) => {
                 return Some(match mode {
                     AtomRewrite::Binder if i >= depth => self.var(i.checked_add(1)?),
@@ -959,18 +1007,124 @@ impl Denotation {
             | Term::TwoOne => {
                 return Some(term);
             }
-            _ => {}
+            _ => Self::term_children_with_kind(self.arena.get_ref(term))?,
+        };
+        let key = (term.arena_index(), depth);
+        if let Some(prior) = memo.get(key) {
+            return Some(prior);
         }
-        let (mut cs, len, binds) = Self::term_children(&orig)?;
+        let mut cs = orig_cs;
         for (idx, slot) in cs[..len].iter_mut().enumerate() {
             let d = if binds && idx == 1 {
                 depth.checked_add(1)?
             } else {
                 depth
             };
-            *slot = self.rewrite_atom(*slot, atom, d, mode, rem)?;
+            *slot = self.rewrite_atom_memo(*slot, atom, d, mode, rem, memo)?;
         }
-        Some(self.rebuild_term(&orig, term, cs))
+        let rebuilt = self.rebuild_term_kind(kind, orig_cs, term, cs);
+        memo.insert(key, rebuilt);
+        Some(rebuilt)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TermRebuildKind {
+    Apply,
+    Id,
+    Pi,
+    Sigma,
+    Lambda,
+    CaseTwo,
+}
+
+#[derive(Default)]
+struct AtomRewriteTable {
+    entries: Vec<((u32, u32), TermHandle)>,
+    buckets: Vec<u32>,
+}
+
+impl AtomRewriteTable {
+    #[inline]
+    fn hash_slot(key: (u32, u32)) -> usize {
+        let packed = (key.0 as u64) | ((key.1 as u64) << 32);
+        let mixed = packed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    #[inline]
+    fn get(&self, key: (u32, u32)) -> Option<TermHandle> {
+        if self.buckets.is_empty() {
+            for &(k, v) in &self.entries {
+                if k == key {
+                    return Some(v);
+                }
+            }
+            return None;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_slot(key) & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == 0 {
+                return None;
+            }
+            let (k, v) = self.entries[(entry - 1) as usize];
+            if k == key {
+                return Some(v);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, key: (u32, u32), value: TermHandle) {
+        if self.buckets.is_empty() {
+            for (k, v) in &mut self.entries {
+                if *k == key {
+                    *v = value;
+                    return;
+                }
+            }
+            if self.entries.len() < 8 {
+                self.entries.push((key, value));
+                return;
+            }
+            self.grow_buckets(32);
+        }
+        if (self.entries.len() + 1) * 2 > self.buckets.len() {
+            let new_len = (self.buckets.len() * 2).max(32);
+            self.grow_buckets(new_len);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_slot(key) & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == 0 {
+                self.entries.push((key, value));
+                self.buckets[slot] = self.entries.len() as u32;
+                return;
+            }
+            let entry_index = (entry - 1) as usize;
+            if self.entries[entry_index].0 == key {
+                self.entries[entry_index].1 = value;
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn grow_buckets(&mut self, new_len: usize) {
+        self.buckets.clear();
+        self.buckets.resize(new_len, 0);
+        let mask = new_len - 1;
+        for (index, &(key, _)) in self.entries.iter().enumerate() {
+            let mut slot = Self::hash_slot(key) & mask;
+            while self.buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = (index + 1) as u32;
+        }
     }
 }
 

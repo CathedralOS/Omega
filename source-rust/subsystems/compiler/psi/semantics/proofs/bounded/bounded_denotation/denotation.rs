@@ -181,6 +181,54 @@ pub(super) struct DeclarationIdentityKey {
     carriers: Vec<TermHandle>,
 }
 
+/// Maps declaration indices to closed mathematical integer values without
+/// allocating a dense prefix-sized vector when local numerals start after a
+/// shared checked integer prefix.
+#[derive(Default)]
+pub(super) struct ClosedMathValues {
+    base_len: u32,
+    prefix: FlatIndexMap<u32, BigInt>,
+    local: Vec<Option<BigInt>>,
+}
+
+impl ClosedMathValues {
+    pub(super) fn with_base_len(base_len: u32) -> Self {
+        Self {
+            base_len,
+            prefix: FlatIndexMap::default(),
+            local: Vec::new(),
+        }
+    }
+
+    pub(super) fn record(&mut self, pos: u32, value: BigInt) {
+        if pos < self.base_len {
+            self.prefix.insert(pos, value);
+            return;
+        }
+        let local_index = (pos - self.base_len) as usize;
+        if self.local.len() <= local_index {
+            self.local.resize(local_index + 1, None);
+        }
+        self.local[local_index] = Some(value);
+    }
+
+    #[inline]
+    pub(super) fn get(&self, pos: u32) -> Option<&BigInt> {
+        if pos < self.base_len {
+            self.prefix.get(&pos)
+        } else {
+            self.local
+                .get((pos - self.base_len) as usize)
+                .and_then(Option::as_ref)
+        }
+    }
+
+    #[inline]
+    pub(super) fn contains(&self, pos: u32) -> bool {
+        self.get(pos).is_some()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct DenotationTables {
     meaning_carriers: FlatIndexMap<IeeeFloatFormat, u32>,
@@ -214,7 +262,7 @@ pub(super) struct DenotationTables {
     pub(super) pow2_literal_eqs:
         FlatIndexMap<u64, (TermHandle, TermHandle, TermHandle, TermHandle)>,
     pub(super) math_terms: FlatIndexMap<MathTermKey, u32>,
-    pub(super) closed_math_values: Vec<Option<BigInt>>,
+    pub(super) closed_math_values: ClosedMathValues,
     pub(super) scalar_integer_terms: FlatIndexMap<ScalarTerm, u32>,
     pub(super) indexed_reads: FlatIndexMap<
         (
@@ -228,7 +276,6 @@ pub(super) struct DenotationTables {
     pub(super) integer_operation_by_decl: FlatIndexMap<u32, IntegerOperation>,
 
     pub(super) carrier_bounds: FlatIndexMap<(ScalarTerm, bool), u32>,
-    pub(super) constants: Vec<Option<TermHandle>>,
 }
 
 pub(super) struct Denotation {
@@ -277,6 +324,11 @@ impl Denotation {
         let two = arena.insert(Term::Two);
         let two_zero = arena.insert(Term::TwoZero);
         let two_one = arena.insert(Term::TwoOne);
+        let prefix_decl_len = u32::try_from(declarations.len()).unwrap_or(u32::MAX);
+        let tables = DenotationTables {
+            closed_math_values: ClosedMathValues::with_base_len(prefix_decl_len),
+            ..Default::default()
+        };
         Self {
             arena,
             type_zero,
@@ -286,7 +338,7 @@ impl Denotation {
             boolean_equality: TermHandle::invalid(),
             declarations,
             decisions: FlatIndexMap::default(),
-            tables: DenotationTables::default(),
+            tables,
             denotations: logical::LogicalTable::default(),
             data: data_subjects::DataSubjectTables::default(),
         }
@@ -352,39 +404,31 @@ impl Denotation {
     }
 
     pub(super) fn constant(&mut self, decl: u32) -> TermHandle {
-        let declaration_index = decl as usize;
-        if let Some(&Some(constant_term)) = self.tables.constants.get(declaration_index) {
-            return constant_term;
-        }
-        let constant_term = self.arena.insert(Term::Constant {
+        self.arena.insert(Term::Constant {
             declaration: decl,
             levels: Vec::new(),
-        });
-        if self.tables.constants.len() <= declaration_index {
-            self.tables.constants.resize(declaration_index + 1, None);
-        }
-        self.tables.constants[declaration_index] = Some(constant_term);
-        constant_term
+        })
     }
 
     pub(super) fn record_closed_math_value(&mut self, pos: u32, value: BigInt) {
-        let declaration_index = pos as usize;
-        if self.tables.closed_math_values.len() <= declaration_index {
-            self.tables
-                .closed_math_values
-                .resize(declaration_index + 1, None);
-        }
-        self.tables.closed_math_values[declaration_index] = Some(value);
+        self.tables.closed_math_values.record(pos, value);
+    }
+
+    #[inline]
+    pub(super) fn closed_math_value_ref(&self, term: TermHandle) -> Option<&BigInt> {
+        let Term::Constant { declaration, .. } = *self.arena.get_ref(term) else {
+            return None;
+        };
+        self.tables.closed_math_values.get(declaration)
+    }
+
+    #[inline]
+    pub(super) fn has_closed_math_value(&self, term: TermHandle) -> bool {
+        self.closed_math_value_ref(term).is_some()
     }
 
     pub(super) fn closed_math_value(&self, term: TermHandle) -> Option<BigInt> {
-        let Term::Constant { declaration, .. } = self.arena.get(term) else {
-            return None;
-        };
-        self.tables
-            .closed_math_values
-            .get(declaration as usize)
-            .and_then(Clone::clone)
+        self.closed_math_value_ref(term).cloned()
     }
 
     pub(super) fn interned_slot(
@@ -1526,15 +1570,15 @@ impl Denotation {
         &self,
         term: TermHandle,
     ) -> Option<(TermHandle, TermHandle, TermHandle)> {
-        match self.arena.get(term) {
+        match *self.arena.get_ref(term) {
             Term::Id { ty, left, right } => Some((ty, left, right)),
             _ => None,
         }
     }
 
     pub(super) fn integer_relation(&self, term: TermHandle) -> Option<IntegerRelation> {
-        match self.arena.get(term) {
-            Term::Id { ty, left, right } => match self.arena.get(ty) {
+        match *self.arena.get_ref(term) {
+            Term::Id { ty, left, right } => match *self.arena.get_ref(ty) {
                 Term::Constant { declaration, .. } if Some(declaration) == self.tables.integer => {
                     Some(IntegerRelation::Equality { left, right })
                 }
@@ -1543,11 +1587,11 @@ impl Denotation {
             Term::Apply {
                 function,
                 argument: right,
-            } => match self.arena.get(function) {
+            } => match *self.arena.get_ref(function) {
                 Term::Apply {
                     function: rel,
                     argument: left,
-                } => match self.arena.get(rel) {
+                } => match *self.arena.get_ref(rel) {
                     Term::Constant { declaration, .. }
                         if Some(declaration) == self.tables.integer_less_than =>
                     {
