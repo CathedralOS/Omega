@@ -26,6 +26,14 @@ unmerged commits and no pull request are deleted only with
 `include_unmerged_no_pr`. The run summary and uploaded artifact list every
 branch by category.
 
+## LAN VM advisory and qualification runs
+
+No GitHub Actions workflow uses self-hosted runners. Advisory cross-revision
+complexity reports run via `mbx xtask vm complexity` or the pure-Omega
+[complexity runner](../complexity/README.md) (`tools/complexity/build.omg`),
+and Wasm/Psi differential qualification runs on the LAN VMs through
+`mbx xtask vm qualify` under `~/omega-agent/bin/vm-heavy`.
+
 ## Administration
 
 Branch and ruleset protection for `main` lives in GitHub repository settings,
