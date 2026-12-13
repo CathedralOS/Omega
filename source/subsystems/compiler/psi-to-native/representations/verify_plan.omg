@@ -380,22 +380,18 @@ public machine verify_regalloc_plan(
         terminates by 2 * (512 - bi)
     {
         let b: |psi|::Block = ir.blocks[bi];
-        let s: u64 = match b.first_inst < 1024 {
-            true -> b.first_inst,
-            _ -> 0
-        };
-        let c: u64 = match b.inst_count <= 1024 {
-            true -> b.inst_count,
-            _ -> 0
-        };
-        let end_i: u64 = match s + c <= 1024 {
-            true -> (s + c),
-            _ -> 1024
-        };
-        let ri: PlanVerifyResult = walk_insts(prog, ir, plan, s, end_i);
-        transition ri.ok {
-            true -> walk_blocks(prog, ir, plan, bi + 1),
-            _ -> ri
+        let s: u64 = b.first_inst;
+        let c: u64 = b.inst_count;
+        transition {
+            c == 0 -> walk_blocks(prog, ir, plan, bi + 1),
+            s == 0 || s > ir.inst_count || c > 1024 || s + c > ir.inst_count + 1 -> pv_fail(PV_ERR_LIMITS, bi),
+            _ -> {
+                let ri: PlanVerifyResult = walk_insts(prog, ir, plan, s, s + c);
+                transition ri.ok {
+                    true -> walk_blocks(prog, ir, plan, bi + 1),
+                    _ -> ri
+                }
+            }
         }
     }
 
@@ -538,9 +534,7 @@ public machine verify_regalloc_plan(
     ) -> bool
         requires vid < 1024
     {
-        let di: u64 = ir.vals[vid].def_inst;
-        let erased_def: bool = di > 0 && di < |psi|::MAX_INSTS && (ir.inst_flags[di] & |psi|::INST_ERASED) != 0;
-        plan.val_def[vid] > 0 || erased_def || |psi|::is_erased_type(prog, ir.vals[vid].type_id)
+        plan.val_def[vid] > 0 || |psi|::is_erased_type(prog, ir.vals[vid].type_id)
     }
 
     machine chk_op_vals(
@@ -583,6 +577,7 @@ public machine verify_regalloc_plan(
                     _ -> pv_fail(PV_ERR_BAD_VAL_ID, idx)
                 },
             !val_is_defined(prog, ir, plan, vid) && !poly_place_ok -> pv_fail(PV_ERR_UNDEF_VAL, vid),
+            !poly_place_ok && plan.val_def[vid] > 0 && idx >(plan.val_last_use[vid] as u64) -> pv_fail(PV_ERR_BAD_VAL_INTERVAL, vid),
             _ -> chk_op_vals(prog, ir, plan, idx, op, ops, k + 1)
         }
     }
@@ -639,6 +634,7 @@ public machine verify_regalloc_plan(
             vid == 0 -> walk_ca(prog, ir, plan, idx, first, cnt, k + 1),
             vid > ir.val_count || vid >= 1024 -> pv_fail(PV_ERR_BAD_VAL_ID, idx),
             !val_is_defined(prog, ir, plan, vid) -> pv_fail(PV_ERR_UNDEF_VAL, vid),
+            plan.val_def[vid] > 0 && idx >(plan.val_last_use[vid] as u64) -> pv_fail(PV_ERR_BAD_VAL_INTERVAL, vid),
             _ -> walk_ca(prog, ir, plan, idx, first, cnt, k + 1)
         }
     }
@@ -668,7 +664,7 @@ public machine verify_regalloc_plan(
         pg_mask: u32,
         pf_mask: u32
     ) -> PlanVerifyResult
-        requires ir.val_count < 1024, plan.spill_slot_count <= 2048, v <= 1024
+        requires ir.val_count < 1024, ir.inst_count < 1024, plan.spill_slot_count <= 2048, v <= 1024
         terminates by 4 * (1024 - v) + 3
     {
         transition v <= ir.val_count && v < 1024 {
@@ -685,7 +681,7 @@ public machine verify_regalloc_plan(
         pg_mask: u32,
         pf_mask: u32
     ) -> PlanVerifyResult
-        requires ir.val_count < 1024, plan.spill_slot_count <= 2048, v < 1024
+        requires ir.val_count < 1024, ir.inst_count < 1024, plan.spill_slot_count <= 2048, v < 1024
         terminates by 4 * (1024 - v) + 2
     {
         let d: u16 = plan.val_def[v];
@@ -720,16 +716,26 @@ public machine verify_regalloc_plan(
         pg_mask: u32,
         pf_mask: u32
     ) -> PlanVerifyResult
-        requires ir.val_count < 1024, plan.spill_slot_count <= 2048, v < 1024
+        requires ir.val_count < 1024, ir.inst_count < 1024, plan.spill_slot_count <= 2048, v < 1024
         terminates by 4 * (1024 - v) + 1
     {
-        transition d > u {
+        let d64: u64 = d as u64;
+        let u64v: u64 = u as u64;
+        transition d > u || d64 > ir.inst_count || u64v > ir.inst_count || d64 >= 1024 {
             true -> pv_fail(PV_ERR_BAD_VAL_INTERVAL, v),
-            _ ->
-                match r != |ra|::REG_NONE {
-                    true -> chk_reg_val(prog, ir, plan, v, d, u, r, f, s, is_fused_or_folded, is_fp, pg_mask, pf_mask),
-                    _ -> chk_spill_val(prog, ir, plan, v, s, is_fused_or_folded, pg_mask, pf_mask)
+            _ -> {
+                let def_ins: |psi|::Inst = ir.insts[d64];
+                let def_erased: bool = (ir.inst_flags[d64] & |psi|::INST_ERASED) != 0;
+                let def_ok: bool = !def_erased && def_ins.dst == v && |intr|::op_defines_val(def_ins.op);
+                transition !def_ok {
+                    true -> pv_fail(PV_ERR_BAD_VAL_INTERVAL, v),
+                    _ ->
+                        match r != |ra|::REG_NONE {
+                            true -> chk_reg_val(prog, ir, plan, v, d, u, r, f, s, is_fused_or_folded, is_fp, pg_mask, pf_mask),
+                            _ -> chk_spill_val(prog, ir, plan, v, s, is_fused_or_folded, pg_mask, pf_mask)
+                        }
                 }
+            }
         }
     }
 
@@ -748,7 +754,7 @@ public machine verify_regalloc_plan(
         pg_mask: u32,
         pf_mask: u32
     ) -> PlanVerifyResult
-        requires ir.val_count < 1024, plan.spill_slot_count <= 2048, v < 1024
+        requires ir.val_count < 1024, ir.inst_count < 1024, plan.spill_slot_count <= 2048, v < 1024
         terminates by 4 * (1024 - v)
     {
         let b: u32 = |ra|::bit_u32(r);
@@ -792,7 +798,7 @@ public machine verify_regalloc_plan(
         pg_mask: u32,
         pf_mask: u32
     ) -> PlanVerifyResult
-        requires ir.val_count < 1024, plan.spill_slot_count <= 2048, v < 1024
+        requires ir.val_count < 1024, ir.inst_count < 1024, plan.spill_slot_count <= 2048, v < 1024
         terminates by 4 * (1024 - v)
     {
         let is_2slot: bool = is_simd_2slot_val(prog, ir, v);
@@ -838,8 +844,7 @@ public machine verify_regalloc_plan(
     {
         transition i < 32 {
             true -> do_z32(arr, i),
-            _ -> {
-            }
+            _ -> {}
         }
         machine do_z32(
             arr: @mutable [u16; 32],
@@ -865,8 +870,7 @@ public machine verify_regalloc_plan(
     {
         transition i < lim && i < 2048 {
             true -> do_zs(arr, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
         machine do_zs(
             arr: @mutable [u16; 2048],

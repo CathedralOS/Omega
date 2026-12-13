@@ -137,8 +137,10 @@ public machine verify_installation_admission(
     {
         let self_bit: u16 = 1u16 << (i as u8);
         let mask_i: u16 = tbl.sim_mask[i];
-        transition tbl.reentrant[i] == 0 && (mask_i & self_bit) != 0 {
-            true -> inst_fail(INST_REASON_NON_REENTRANT, i as u8),
+        let oob_bits: bool = n < 16 && (mask_i >>(n as u8)) != 0u16;
+        transition {
+            tbl.reentrant[i] == 0 && (mask_i & self_bit) != 0 -> inst_fail(INST_REASON_NON_REENTRANT, i as u8),
+            oob_bits -> inst_fail(INST_REASON_SIM_ASYMMETRIC, i as u8),
             _ ->
                 match check_sym(tbl, i, 0, n, mask_i) {
                     true -> check_handlers(tbl, i + 1, n),

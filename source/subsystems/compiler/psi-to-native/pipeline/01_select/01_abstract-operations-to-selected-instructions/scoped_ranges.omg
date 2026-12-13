@@ -1191,7 +1191,11 @@ machine transfer_inst(
         match ins.op {
             1u8 -> {
                 let is_sig: bool = |psi|::is_signed_type(ins.type_id);
-                let c: |vr|::I128 = i128_from_const_bits(ins.imm, is_sig);
+                let bits: u64 = match ins.arg0 != 0u64 {
+                    true -> 0u64 -% ins.imm,
+                    _ -> ins.imm
+                };
+                let c: |vr|::I128 = i128_from_const_bits(bits, is_sig);
                 let tight: |vr|::OptValueRange = |vr|::value_range_intersect(|vr|::ValueRange { min: c, max: c }, car);
                 match tight.some {
                     true -> tight.value,
