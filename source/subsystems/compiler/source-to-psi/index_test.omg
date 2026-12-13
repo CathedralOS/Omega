@@ -1128,6 +1128,44 @@ machine write(
     }
 }
 
+machine index_missing_operands(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    reject("machine f() { let x: u32 = ; }", 27, tokens, program);
+    reject("machine f() { g(,); }", 16, tokens, program);
+    reject("machine f() { g(1,,2); }", 18, tokens, program);
+    reject("machine f() { let x: u32 = 0; x + }", 34, tokens, program);
+    reject("machine f() { g(1 +, 2); }", 19, tokens, program);
+    reject("machine f() { g(1 +); }", 19, tokens, program);
+    reject("machine f() { let a: [u8; 2] = [1,2 +]; }", 37, tokens, program);
+    reject("machine f() { let a: [u8; 2] = [,1]; }", 32, tokens, program);
+    reject("machine f() { g(1 +%); }", 20, tokens, program);
+    reject("machine f() { g(1 |); }", 19, tokens, program);
+    reject("machine f() { g(1 >>%); }", 21, tokens, program);
+    reject("machine f() { x = }", 18, tokens, program);
+    reject("machine f() { match a { true -> , _ -> 1 } }", 32, tokens, program);
+    require_true(|index|::scan_file("machine f() { g(); g(1, /* trailing */ ); g(1 +% 2); }", tokens, program));
+    require_true(|index|::scan_file("machine f() { let x: Box<Box<u8>>; g::<Box<u8>,u16>(); }", tokens, program));
+    require_true(|index|::scan_file("machine f() { let x: @[u8] = @s[..]; g(1, _); }", tokens, program));
+
+    machine reject(
+        source: @[u8],
+        position: u64,
+        tokens: @mutable |lex|::TokenStream,
+        program: @mutable |pops|::ProgramArena
+    )
+        crashes? Trap
+        terminates?
+    {
+        require_true(!|index|::scan_file(source, tokens, program) && program.err_kind == |tables|::CHK_EXPECTED_EXPRESSION && program.err_pos == position);
+    }
+}
+
 machine index_body_delimiters(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena
@@ -1173,6 +1211,15 @@ machine index_delimiters_between_windows(
     require_true(|index|::scan_file(@source[..], tokens, program));
     source[4115] = 93;
     require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_pos == 4115);
+
+    // After 1022 calls the '+' is token 4095. The first token of the
+    // next window must supply its operand, even across a refill.
+    write(@mutable source[4102..4119], "let x:u8=1+;    }", 0);
+    require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_EXPECTED_EXPRESSION && program.err_pos == 4113);
+    source[4113] = 50;
+    source[4114] = 59;
+    require_true(|index|::scan_file(@source[..], tokens, program));
+    write(@mutable source[4102..4106], "g();", 0);
 
     // The chunked path must reject an incomplete code point even in a
     // comment after the last declaration.

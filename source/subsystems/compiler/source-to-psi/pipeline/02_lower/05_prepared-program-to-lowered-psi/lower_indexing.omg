@@ -1,5 +1,6 @@
 // Pass 2 contract leaf, field-path resolution, slice-arg, and index-read lowering.
 use {omega_source}/lexer.omg as lex;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/infix.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
@@ -5532,7 +5533,7 @@ public machine lower_idx_expr(
             true -> pending.frames[depth - 1],
             _ -> |lcor|::ExprFrame { .. }
         };
-        let power: u8 = |lcor|::infix_bp(kind);
+        let power: u8 = |infix|::binding_power(kind);
         transition {
             value.val_id == 0 -> value,
             kind == |lex|::TOK_AS && top.kind != |lcor|::FRM_BINOP && value.next_tok < 4092 && |psi|::type_domain_mask(prog, value.type_id) == 0 && |lcor|::tok_kind(ts, value.next_tok + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, value.next_tok + 2) == |lex|::TOK_RPAREN -> {

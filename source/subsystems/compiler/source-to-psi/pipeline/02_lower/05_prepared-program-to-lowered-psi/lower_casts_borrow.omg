@@ -1,5 +1,6 @@
 // Pass 2 casts, field reads, borrows, M10 ranking capture/checks, and layout accessors.
 use {omega_source}/lexer.omg as lex;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/infix.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
@@ -7159,7 +7160,7 @@ public machine pratt_after_atom(
     terminates?
 {
     let k: u16 = |lcor|::tok_kind(ts, st.tok);
-    let bp: u8 = |lcor|::infix_bp(k);
+    let bp: u8 = |infix|::binding_power(k);
     let sp: u64 = stk.sp;
     transition {
         k == |lex|::TOK_IN && st.tok < 4090 -> membership_operand(src, prog, ts, st, base, stk, ir),
