@@ -1611,6 +1611,8 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "operation_evidence",
             "image_macho",
             "image_pe",
+            "native_image",
+            "native_image_elf",
         ],
         "compiler_psi_to_native must not depend on omega_source, compiler_source_to_psi, or interpreter",
     ),
@@ -1788,6 +1790,14 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/ipra",
         "allocate_ipra",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image",
+        "native_image",
+    ),
+    (
+        "source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf",
+        "native_image_elf",
     ),
     (
         "source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho",

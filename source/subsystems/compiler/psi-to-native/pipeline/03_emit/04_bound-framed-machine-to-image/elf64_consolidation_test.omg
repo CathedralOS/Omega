@@ -1,0 +1,517 @@
+// Focused positive and negative tests for Stage 1 ELF64 (x86-64 and AArch64)
+// consolidation onto `{native_image_elf}` and shared helpers.
+
+use {wire}/codec_bytes.omg as cb;
+use {compiler_foundation}/arena_slab.omg as slab;
+use {native_image_elf}/static_executable.omg as se;
+use {native_image_elf}/dynamic_tables.omg as dt;
+use {native_image_elf}/shared_component.omg as sc;
+use representations/output_buffer.omg as obuf;
+use pipeline/03_emit/04_bound-framed-machine-to-image/emit_arm64.omg as a64;
+use pipeline/03_emit/04_bound-framed-machine-to-image/elf64.omg;
+use pipeline/03_emit/04_bound-framed-machine-to-image/elf64_arm64.omg as elf64_a64;
+use pipeline/03_emit/04_bound-framed-machine-to-image/unwind_debug.omg as ud;
+
+public data Elf64ConsolidationBufs {
+    out: |obuf|::OutputBuffer;
+    elf_x64: |elf64|::Elf64Image;
+    elf_a64: |elf64_a64|::Elf64Arm64Image;
+    ut: |ud|::UnwindTable;
+    lm: |ud|::LineMapTable;
+    slab_bytes: [u8; 16384];
+    spec: |elf64|::ElfLinkSpec;
+}
+
+public data Elf64ConsolidationTestFn = machine(bufs: @mutable Elf64ConsolidationBufs) crashes? Trap;
+
+public machine with_elf64_consolidation_bufs<const Test: Elf64ConsolidationTestFn>()
+    crashes? Trap
+{
+    mutable bufs: Elf64ConsolidationBufs;
+    Test(@mutable bufs);
+}
+
+public trait Elf64ConsolidationTests {
+    machine run(
+        bufs: @mutable Elf64ConsolidationBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine rd_u8_at(
+    buf: @[u8],
+    base: u64,
+    delta: u64
+) -> u8 {
+    transition base <= buf.length && delta < buf.length - base {
+        true -> buf[base + delta],
+        _ -> 0u8
+    }
+}
+
+machine rd_u16(
+    buf: @[u8],
+    off: u64
+) -> u16 {
+    transition buf.length >= 2u64 && off <= buf.length - 2u64 {
+        true -> |cb|::u16_from_le_bytes(buf[off], buf[off + 1u64]),
+        _ -> 0u16
+    }
+}
+
+machine rd_u16_at(
+    buf: @[u8],
+    base: u64,
+    delta: u64
+) -> u16 {
+    transition base <= buf.length && delta <= buf.length - base {
+        true -> rd_u16(buf, base + delta),
+        _ -> 0u16
+    }
+}
+
+machine rd_u32(
+    buf: @[u8],
+    off: u64
+) -> u32 {
+    transition buf.length >= 4u64 && off <= buf.length - 4u64 {
+        true -> |cb|::u32_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64]),
+        _ -> 0u32
+    }
+}
+
+machine rd_u32_at(
+    buf: @[u8],
+    base: u64,
+    delta: u64
+) -> u32 {
+    transition base <= buf.length && delta <= buf.length - base {
+        true -> rd_u32(buf, base + delta),
+        _ -> 0u32
+    }
+}
+
+machine rd_u64(
+    buf: @[u8],
+    off: u64
+) -> u64 {
+    transition buf.length >= 8u64 && off <= buf.length - 8u64 {
+        true ->
+            |cb|::u64_from_le_bytes(
+                buf[off],
+                buf[off + 1u64],
+                buf[off + 2u64],
+                buf[off + 3u64],
+                buf[off + 4u64],
+                buf[off + 5u64],
+                buf[off + 6u64],
+                buf[off + 7u64]
+            ),
+        _ -> 0u64
+    }
+}
+
+machine rd_u64_at(
+    buf: @[u8],
+    base: u64,
+    delta: u64
+) -> u64 {
+    transition base <= buf.length && delta <= buf.length - base {
+        true -> rd_u64(buf, base + delta),
+        _ -> 0u64
+    }
+}
+
+machine bytes_eq_at(
+    buf: @[u8],
+    off: u64,
+    want: @[u8]
+) -> bool {
+    transition off <= buf.length && want.length <= buf.length - off {
+        true -> walk(buf, off, want, 0u64),
+        _ -> false
+    }
+
+    machine walk(
+        buf: @[u8],
+        off: u64,
+        want: @[u8],
+        i: u64
+    ) -> bool
+        requires off <= buf.length, want.length <= buf.length - off, i <= want.length
+        terminates by want.length - i
+    {
+        transition i < want.length {
+            true ->
+                match buf[off + i] == want[i] {
+                    true -> walk(buf, off, want, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine test_static_elf64_x64_and_arm64(
+    bufs: @mutable Elf64ConsolidationBufs
+)
+    satisfies Elf64ConsolidationTests::run
+    crashes? Trap
+{
+    // x86-64 static executable: mov eax, 42; ret; nop; nop
+    |obuf|::reset_output(@mutable bufs.out);
+    bufs.out.bytes[0] = 184u8;
+    bufs.out.bytes[1] = 42u8;
+    bufs.out.bytes[2] = 0u8;
+    bufs.out.bytes[3] = 0u8;
+    bufs.out.bytes[4] = 0u8;
+    bufs.out.bytes[5] = 195u8;
+    bufs.out.bytes[6] = 144u8;
+    bufs.out.bytes[7] = 144u8;
+    bufs.out.len = 8u64;
+    bufs.out.decl_emitted[1] = 1u8;
+    bufs.out.decl_offsets[1] = 0u64;
+    bufs.out.ok = true;
+
+    require_ok(|elf64|::emit_elf64(@bufs.out, 1u64, @mutable bufs.elf_x64));
+    require_ok(bufs.elf_x64.ok && bufs.elf_x64.len == 142u64);
+    require_ok(bufs.elf_x64.bytes[0] == 127u8 && bufs.elf_x64.bytes[1] == 69u8 && bufs.elf_x64.bytes[2] == 76u8 && bufs.elf_x64.bytes[3] == 70u8);
+    require_ok(bufs.elf_x64.bytes[4] == 2u8 && bufs.elf_x64.bytes[5] == 1u8 && bufs.elf_x64.bytes[6] == 1u8);
+    require_ok(rd_u16(@bufs.elf_x64.bytes[..], 16u64) == |se|::ET_EXEC);
+    require_ok(rd_u16(@bufs.elf_x64.bytes[..], 18u64) == |se|::EM_X86_64);
+    require_ok(rd_u32(@bufs.elf_x64.bytes[..], 20u64) == |se|::EV_CURRENT);
+    require_ok(rd_u64(@bufs.elf_x64.bytes[..], 24u64) == |se|::IMAGE_BASE + 120u64);
+    require_ok(rd_u64(@bufs.elf_x64.bytes[..], 32u64) == |se|::ELF_HEADER_SIZE);
+    require_ok(rd_u16(@bufs.elf_x64.bytes[..], 52u64) == 64u16);
+    require_ok(rd_u16(@bufs.elf_x64.bytes[..], 54u64) == 56u16);
+    require_ok(rd_u16(@bufs.elf_x64.bytes[..], 56u64) == 1u16);
+    // Phdr 0: PT_LOAD, PF_R | PF_X, p_align = 4096.
+    require_ok(rd_u32(@bufs.elf_x64.bytes[..], 64u64) == |se|::PT_LOAD);
+    require_ok(rd_u32(@bufs.elf_x64.bytes[..], 68u64) == (|se|::PF_R | |se|::PF_X));
+    require_ok(rd_u64(@bufs.elf_x64.bytes[..], 80u64) == |se|::IMAGE_BASE);
+    require_ok(rd_u64(@bufs.elf_x64.bytes[..], 96u64) == 142u64);
+    require_ok(rd_u64(@bufs.elf_x64.bytes[..], 104u64) == 142u64);
+    require_ok(rd_u64(@bufs.elf_x64.bytes[..], 112u64) == 4096u64);
+    // Exact `_start` stub at 120..134 and code at 134..142.
+    require_ok(bufs.elf_x64.bytes[120] == 232u8 && rd_u32(@bufs.elf_x64.bytes[..], 121u64) == 9u32);
+    require_ok(bufs.elf_x64.bytes[125] == 137u8 && bufs.elf_x64.bytes[126] == 199u8 && bufs.elf_x64.bytes[127] == 184u8);
+    require_ok(rd_u32(@bufs.elf_x64.bytes[..], 128u64) == 60u32 && bufs.elf_x64.bytes[132] == 15u8 && bufs.elf_x64.bytes[133] == 5u8);
+    require_ok(bufs.elf_x64.bytes[134] == 184u8 && bufs.elf_x64.bytes[135] == 42u8 && bufs.elf_x64.bytes[139] == 195u8);
+
+    // Negative twin: external DLL import reloc rejected by static ELF64 emitter.
+    bufs.out.has_dll_import = 1u8;
+    require_ok(!|elf64|::emit_elf64(@bufs.out, 1u64, @mutable bufs.elf_x64) && !bufs.elf_x64.ok && bufs.elf_x64.len == 0u64);
+
+    // AArch64 static executable: movz x0, #42; ret
+    |obuf|::reset_output(@mutable bufs.out);
+    _ = |cb|::write_u32(@mutable bufs.out.bytes[..], 0u64, |a64|::enc_movz(|a64|::REG_X0, 42u32, 0u32));
+    _ = |cb|::write_u32(@mutable bufs.out.bytes[..], 4u64, |a64|::enc_ret());
+    bufs.out.len = 8u64;
+    bufs.out.decl_emitted[1] = 1u8;
+    bufs.out.decl_offsets[1] = 0u64;
+    bufs.out.ok = true;
+
+    require_ok(|elf64_a64|::emit_elf64_arm64(@bufs.out, 1u64, @mutable bufs.elf_a64));
+    require_ok(bufs.elf_a64.ok && bufs.elf_a64.len == 144u64);
+    require_ok(rd_u16(@bufs.elf_a64.bytes[..], 16u64) == |se|::ET_EXEC);
+    require_ok(rd_u16(@bufs.elf_a64.bytes[..], 18u64) == |se|::EM_AARCH64);
+    require_ok(rd_u64(@bufs.elf_a64.bytes[..], 24u64) == |se|::IMAGE_BASE + 120u64);
+    require_ok(rd_u64(@bufs.elf_a64.bytes[..], 96u64) == 144u64);
+    require_ok(rd_u64(@bufs.elf_a64.bytes[..], 112u64) == 65536u64);
+    // Exact AArch64 `_start` stub at 120..136 and code at 136..144.
+    require_ok(rd_u32(@bufs.elf_a64.bytes[..], 120u64) == |a64|::enc_bl(4u32));
+    require_ok(rd_u32(@bufs.elf_a64.bytes[..], 124u64) == |a64|::enc_movz(|a64|::REG_X8, 94u32, 0u32));
+    require_ok(rd_u32(@bufs.elf_a64.bytes[..], 128u64) == |a64|::enc_svc(0u32));
+    require_ok(rd_u32(@bufs.elf_a64.bytes[..], 132u64) == |a64|::enc_brk(0u32));
+    require_ok(rd_u32(@bufs.elf_a64.bytes[..], 136u64) == |a64|::enc_movz(|a64|::REG_X0, 42u32, 0u32));
+    require_ok(rd_u32(@bufs.elf_a64.bytes[..], 140u64) == |a64|::enc_ret());
+
+    // Negative twins (ARM64): external IAT reloc and unaligned code length rejected.
+    bufs.out.has_iat_fixup = 1u8;
+    require_ok(!|elf64_a64|::emit_elf64_arm64(@bufs.out, 1u64, @mutable bufs.elf_a64) && !bufs.elf_a64.ok);
+    bufs.out.has_iat_fixup = 0u8;
+    bufs.out.len = 6u64;
+    require_ok(!|elf64_a64|::emit_elf64_arm64(@bufs.out, 1u64, @mutable bufs.elf_a64) && !bufs.elf_a64.ok);
+}
+
+public machine test_dynamic_multi_sector_elf64(
+    bufs: @mutable Elf64ConsolidationBufs
+)
+    satisfies Elf64ConsolidationTests::run
+    crashes? Trap
+{
+    let code: [u8; 8] = [184u8, 7u8, 0u8, 0u8, 0u8, 195u8, 144u8, 144u8];
+    let rdata: [u8; 16] = "hello-elf64-dyn!";
+    mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16384u64, 0u32);
+    let lay: |elf64|::Elf64DynamicLayout = |elf64|::emit_elf64_dynamic(@code[..], 8u64, 0u64, @rdata[..], 16u64, @mutable view, @mutable bufs.slab_bytes[..]);
+
+    require_ok(lay.ok && view.ok);
+    require_ok(lay.entry_vaddr == |se|::IMAGE_BASE + 176u64);
+    require_ok(lay.text_seg_size == 198u64);
+    require_ok(lay.rdata_file_off == 4096u64);
+    require_ok(lay.rdata_vaddr == |se|::IMAGE_BASE + 4096u64);
+    require_ok(lay.rdata_size == 16u64);
+    require_ok(lay.total_file_bytes == 4112u64 && view.len == 4112u64);
+    // 2 Phdrs: RX .text at 64, RO .rdata at 120.
+    require_ok(rd_u16(@bufs.slab_bytes[..], 16u64) == |se|::ET_EXEC);
+    require_ok(rd_u16(@bufs.slab_bytes[..], 18u64) == |se|::EM_X86_64);
+    require_ok(rd_u16(@bufs.slab_bytes[..], 56u64) == 2u16);
+    require_ok(rd_u32(@bufs.slab_bytes[..], 64u64) == |se|::PT_LOAD && rd_u32(@bufs.slab_bytes[..], 68u64) == (|se|::PF_R | |se|::PF_X));
+    require_ok(rd_u64(@bufs.slab_bytes[..], 96u64) == 198u64 && rd_u64(@bufs.slab_bytes[..], 112u64) == 4096u64);
+    require_ok(rd_u32(@bufs.slab_bytes[..], 120u64) == |se|::PT_LOAD && rd_u32(@bufs.slab_bytes[..], 124u64) == |se|::PF_R);
+    require_ok(rd_u64(@bufs.slab_bytes[..], 128u64) == 4096u64 && rd_u64(@bufs.slab_bytes[..], 136u64) == |se|::IMAGE_BASE + 4096u64);
+    require_ok(rd_u64(@bufs.slab_bytes[..], 152u64) == 16u64 && rd_u64(@bufs.slab_bytes[..], 168u64) == 4096u64);
+    require_ok(bufs.slab_bytes[176] == 232u8 && rd_u32(@bufs.slab_bytes[..], 177u64) == 9u32);
+    require_ok(bytes_eq_at(@bufs.slab_bytes[..], 190u64, @code[..]));
+    require_ok(bytes_eq_at(@bufs.slab_bytes[..], 4096u64, @rdata[..]));
+
+    // Negative twin: capacity smaller than total_file_bytes fails closed.
+    mutable small_view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 2048u64, 0u32);
+    let bad_lay: |elf64|::Elf64DynamicLayout = |elf64|::emit_elf64_dynamic(
+        @code[..],
+        8u64,
+        0u64,
+        @rdata[..],
+        16u64,
+        @mutable small_view,
+        @mutable bufs.slab_bytes[..]
+    );
+    require_ok(!bad_lay.ok && !small_view.ok && small_view.err_code == |slab|::SLAB_ERR_CAPACITY);
+}
+
+public machine test_debug_elf64_x64_and_arm64(
+    bufs: @mutable Elf64ConsolidationBufs
+)
+    satisfies Elf64ConsolidationTests::run
+    crashes? Trap
+{
+    let fname: [u8; 8] = "main.omg";
+    let want_shstr: [u8; 39] = "\0.text\0.eh_frame\0.debug_line\0.shstrtab\0";
+
+    // x86-64 debug ELF64 with 5 section headers.
+    |obuf|::reset_output(@mutable bufs.out);
+    bufs.out.bytes[0] = 184u8;
+    bufs.out.bytes[1] = 1u8;
+    bufs.out.bytes[2] = 0u8;
+    bufs.out.bytes[3] = 0u8;
+    bufs.out.bytes[4] = 0u8;
+    bufs.out.bytes[5] = 195u8;
+    bufs.out.bytes[6] = 144u8;
+    bufs.out.bytes[7] = 144u8;
+    bufs.out.len = 8u64;
+    bufs.out.decl_emitted[1] = 1u8;
+    bufs.out.decl_offsets[1] = 0u64;
+    bufs.out.ok = true;
+
+    |ud|::reset_unwind_table(@mutable bufs.ut);
+    |ud|::reset_line_map(@mutable bufs.lm);
+    require_ok(|ud|::record_unwind_fn(@mutable bufs.ut, 1u32, 0u32, 8u32, 0u16, 0u32, 0u32, |ud|::FRAME_REG_NONE, 1u8));
+    require_ok(|ud|::record_line_entry(@mutable bufs.lm, 0u32, 1u32, 1u16, 1u16));
+
+    require_ok(|elf64|::emit_elf64_debug(@bufs.out, 1u64, @bufs.ut, @bufs.lm, @fname[..], @mutable bufs.elf_x64));
+    require_ok(bufs.elf_x64.ok);
+    let x_shoff: u64 = rd_u64(@bufs.elf_x64.bytes[..], 40u64);
+    require_ok(x_shoff <= 65472u64 && x_shoff + 320u64 == bufs.elf_x64.len);
+    require_ok(rd_u16(@bufs.elf_x64.bytes[..], 18u64) == |se|::EM_X86_64);
+    require_ok(rd_u16(@bufs.elf_x64.bytes[..], 58u64) == 64u16 && rd_u16(@bufs.elf_x64.bytes[..], 60u64) == 5u16 && rd_u16(@bufs.elf_x64.bytes[..], 62u64) == 4u16);
+    // Shdr[1]: .text, Shdr[2]: .eh_frame, Shdr[3]: .debug_line, Shdr[4]: .shstrtab
+    require_ok(rd_u32_at(@bufs.elf_x64.bytes[..], x_shoff, 64u64) == 1u32 && rd_u64_at(@bufs.elf_x64.bytes[..], x_shoff, 96u64) == 22u64);
+    require_ok(rd_u64_at(@bufs.elf_x64.bytes[..], x_shoff, 112u64) == 16u64);
+    require_ok(rd_u32_at(@bufs.elf_x64.bytes[..], x_shoff, 128u64) == 7u32 && rd_u64_at(@bufs.elf_x64.bytes[..], x_shoff, 136u64) == |se|::SHF_ALLOC);
+    require_ok(rd_u32_at(@bufs.elf_x64.bytes[..], x_shoff, 192u64) == 17u32 && rd_u32_at(@bufs.elf_x64.bytes[..], x_shoff, 196u64) == 1u32);
+    let x_stroff: u64 = rd_u64_at(@bufs.elf_x64.bytes[..], x_shoff, 280u64);
+    require_ok(rd_u32_at(@bufs.elf_x64.bytes[..], x_shoff, 256u64) == 29u32 && rd_u32_at(@bufs.elf_x64.bytes[..], x_shoff, 260u64) == 3u32);
+    require_ok(rd_u64_at(@bufs.elf_x64.bytes[..], x_shoff, 288u64) == 39u64);
+    require_ok(bytes_eq_at(@bufs.elf_x64.bytes[..], x_stroff, @want_shstr[..]));
+
+    // Negative twin (x64 debug): decl 0 rejected.
+    require_ok(!|elf64|::emit_elf64_debug(@bufs.out, 0u64, @bufs.ut, @bufs.lm, @fname[..], @mutable bufs.elf_x64) && !bufs.elf_x64.ok);
+
+    // AArch64 debug ELF64 sharing `emit_elf64_debug_common`.
+    |obuf|::reset_output(@mutable bufs.out);
+    _ = |cb|::write_u32(@mutable bufs.out.bytes[..], 0u64, |a64|::enc_movz(|a64|::REG_X0, 1u32, 0u32));
+    _ = |cb|::write_u32(@mutable bufs.out.bytes[..], 4u64, |a64|::enc_ret());
+    bufs.out.len = 8u64;
+    bufs.out.decl_emitted[1] = 1u8;
+    bufs.out.decl_offsets[1] = 0u64;
+    bufs.out.ok = true;
+
+    require_ok(|elf64_a64|::emit_elf64_arm64_debug(@bufs.out, 1u64, @bufs.ut, @bufs.lm, @fname[..], @mutable bufs.elf_a64));
+    require_ok(bufs.elf_a64.ok);
+    let a_shoff: u64 = rd_u64(@bufs.elf_a64.bytes[..], 40u64);
+    require_ok(a_shoff <= 65472u64 && a_shoff + 320u64 == bufs.elf_a64.len);
+    require_ok(rd_u16(@bufs.elf_a64.bytes[..], 18u64) == |se|::EM_AARCH64);
+    require_ok(rd_u64(@bufs.elf_a64.bytes[..], 112u64) == 65536u64);
+    require_ok(rd_u16(@bufs.elf_a64.bytes[..], 60u64) == 5u16 && rd_u16(@bufs.elf_a64.bytes[..], 62u64) == 4u16);
+    require_ok(rd_u64_at(@bufs.elf_a64.bytes[..], a_shoff, 96u64) == 24u64 && rd_u64_at(@bufs.elf_a64.bytes[..], a_shoff, 112u64) == 4u64);
+    let a_stroff: u64 = rd_u64_at(@bufs.elf_a64.bytes[..], a_shoff, 280u64);
+    require_ok(bytes_eq_at(@bufs.elf_a64.bytes[..], a_stroff, @want_shstr[..]));
+
+    // Negative twin (ARM64 debug): decl 0 rejected.
+    require_ok(!|elf64_a64|::emit_elf64_arm64_debug(@bufs.out, 0u64, @bufs.ut, @bufs.lm, @fname[..], @mutable bufs.elf_a64) && !bufs.elf_a64.ok);
+}
+
+public machine test_linked_elf64_x64_and_arm64(
+    bufs: @mutable Elf64ConsolidationBufs
+)
+    satisfies Elf64ConsolidationTests::run
+    crashes? Trap
+{
+    // 1. x86-64 ET_EXEC with needed lib, versioned import, export, and call patch.
+    |elf64|::elf_link_spec_init(false, false, @mutable bufs.spec);
+    require_ok(|elf64|::elf_link_add_needed(@mutable bufs.spec, "libc.so.6"));
+    let imp0: u8 = |elf64|::elf_link_add_import(@mutable bufs.spec, "puts", "GLIBC_2.2.5");
+    require_ok(imp0 == 0u8);
+    require_ok(|elf64|::elf_link_add_export(@mutable bufs.spec, "my_fn", 0u32));
+    require_ok(|elf64|::elf_link_add_call_patch(@mutable bufs.spec, 0u32, 0u8));
+
+    let x_code: [u8; 8] = [232u8, 0u8, 0u8, 0u8, 0u8, 195u8, 144u8, 144u8];
+    mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16384u64, 0u32);
+    let x_lay: |elf64|::Elf64LinkedLayout = |elf64|::emit_elf64_linked(@bufs.spec, @x_code[..], 8u64, 0u64, @mutable view, @mutable bufs.slab_bytes[..]);
+    require_ok(x_lay.ok && view.ok && x_lay.phnum == 5u16 && x_lay.has_ver);
+    require_ok(rd_u16(@bufs.slab_bytes[..], 16u64) == |se|::ET_EXEC && rd_u16(@bufs.slab_bytes[..], 18u64) == |se|::EM_X86_64);
+    require_ok(rd_u32(@bufs.slab_bytes[..], 64u64) == |se|::PT_INTERP);
+    require_ok(bytes_eq_at(@bufs.slab_bytes[..], x_lay.interp_off, "/lib64/ld-linux-x86-64.so.2"));
+    // Verify got_plt[0] == dynamic_vaddr.
+    require_ok(rd_u64_at(@bufs.slab_bytes[..], x_lay.got_plt_off, 0u64) == x_lay.dynamic_vaddr);
+    // Verify `.hash` (nbucket=1, nchain=3, bucket0=1, chains=[0, 2, 0]).
+    require_ok(rd_u32_at(@bufs.slab_bytes[..], x_lay.hash_off, 0u64) == 1u32 && rd_u32_at(@bufs.slab_bytes[..], x_lay.hash_off, 4u64) == 3u32);
+    require_ok(rd_u32_at(@bufs.slab_bytes[..], x_lay.hash_off, 8u64) == 1u32);
+    require_ok(rd_u32_at(@bufs.slab_bytes[..], x_lay.hash_off, 12u64) == 0u32);
+    require_ok(rd_u32_at(@bufs.slab_bytes[..], x_lay.hash_off, 16u64) == 2u32);
+    require_ok(rd_u32_at(@bufs.slab_bytes[..], x_lay.hash_off, 20u64) == 0u32);
+    // Verify `.gnu.hash` preserves bloom_shift = 6, symoffset = 2, bucket0 = 2, chain[0] = hash("my_fn") | 1.
+    let exp_name: [u8; 5] = "my_fn";
+    let exp_gh: u32 = |elf64|::elf_gnu_hash(@exp_name[..], 0u64, 5u64);
+    require_ok(rd_u32_at(@bufs.slab_bytes[..], x_lay.gnu_hash_off, 0u64) == 1u32);
+    require_ok(rd_u32_at(@bufs.slab_bytes[..], x_lay.gnu_hash_off, 4u64) == 2u32);
+    require_ok(rd_u32_at(@bufs.slab_bytes[..], x_lay.gnu_hash_off, 8u64) == 1u32);
+    require_ok(rd_u32_at(@bufs.slab_bytes[..], x_lay.gnu_hash_off, 12u64) == 6u32);
+    require_ok(rd_u64_at(@bufs.slab_bytes[..], x_lay.gnu_hash_off, 16u64) != 0u64);
+    require_ok(rd_u32_at(@bufs.slab_bytes[..], x_lay.gnu_hash_off, 24u64) == 2u32);
+    require_ok(rd_u32_at(@bufs.slab_bytes[..], x_lay.gnu_hash_off, 28u64) == (exp_gh | 1u32));
+    // Verify `.dynsym` (import at 1, export at 2) and `.rela.plt` (R_X86_64_JUMP_SLOT).
+    require_ok(rd_u8_at(@bufs.slab_bytes[..], x_lay.dynsym_off, 28u64) == 18u8 && rd_u16_at(@bufs.slab_bytes[..], x_lay.dynsym_off, 30u64) == 0u16);
+    require_ok(rd_u8_at(@bufs.slab_bytes[..], x_lay.dynsym_off, 52u64) == 18u8 && rd_u16_at(@bufs.slab_bytes[..], x_lay.dynsym_off, 54u64) == 1u16);
+    require_ok(x_lay.base_vaddr == |se|::IMAGE_BASE && x_lay.user_code_off <= 16384u64 && rd_u64_at(@bufs.slab_bytes[..], x_lay.dynsym_off, 56u64) == x_lay.base_vaddr + x_lay.user_code_off);
+    require_ok(x_lay.got_plt_vaddr <= 16777216u64 && rd_u64_at(@bufs.slab_bytes[..], x_lay.rela_plt_off, 0u64) == x_lay.got_plt_vaddr + 24u64);
+    require_ok(rd_u64_at(@bufs.slab_bytes[..], x_lay.rela_plt_off, 8u64) == ((1u64 << 32u64) | |sc|::R_X86_64_JUMP_SLOT));
+    // Verify `.gnu.version` and `.gnu.version_r`.
+    let ver_str: [u8; 11] = "GLIBC_2.2.5";
+    require_ok(rd_u16_at(@bufs.slab_bytes[..], x_lay.versym_off, 2u64) == 2u16 && rd_u16_at(@bufs.slab_bytes[..], x_lay.versym_off, 4u64) == 1u16);
+    require_ok(rd_u16_at(@bufs.slab_bytes[..], x_lay.verneed_off, 0u64) == 1u16 && rd_u16_at(@bufs.slab_bytes[..], x_lay.verneed_off, 2u64) == 1u16);
+    require_ok(rd_u32_at(@bufs.slab_bytes[..], x_lay.verneed_off, 8u64) == 16u32);
+    require_ok(rd_u32_at(@bufs.slab_bytes[..], x_lay.verneed_off, 16u64) == |elf64|::elf_sysv_hash(@ver_str[..], 0u64, 11u64));
+    require_ok(rd_u16_at(@bufs.slab_bytes[..], x_lay.verneed_off, 22u64) == 2u16);
+
+    // 2. x86-64 ET_DYN shared library with SONAME and 2 exports.
+    |elf64|::elf_link_spec_init(true, false, @mutable bufs.spec);
+    require_ok(|elf64|::elf_link_set_soname(@mutable bufs.spec, "libdemo.so.1"));
+    require_ok(|elf64|::elf_link_add_needed(@mutable bufs.spec, "libc.so.6"));
+    require_ok(|elf64|::elf_link_add_import(@mutable bufs.spec, "puts", "GLIBC_2.2.5") == 0u8);
+    require_ok(|elf64|::elf_link_add_export(@mutable bufs.spec, "alpha", 0u32));
+    require_ok(|elf64|::elf_link_add_export(@mutable bufs.spec, "beta", 4u32));
+
+    mutable so_view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16384u64, 0u32);
+    let so_lay: |elf64|::Elf64LinkedLayout = |elf64|::emit_elf64_linked(@bufs.spec, @x_code[..], 8u64, 0u64, @mutable so_view, @mutable bufs.slab_bytes[..]);
+    require_ok(so_lay.ok && so_view.ok && so_lay.phnum == 4u16 && so_lay.base_vaddr == 0u64 && so_lay.entry_vaddr == 0u64);
+    require_ok(rd_u16(@bufs.slab_bytes[..], 16u64) == |se|::ET_DYN);
+    // Two export chains: first has stop bit 0 cleared, second has stop bit 0 set.
+    require_ok((rd_u32_at(@bufs.slab_bytes[..], so_lay.gnu_hash_off, 28u64) & 1u32) == 0u32);
+    require_ok((rd_u32_at(@bufs.slab_bytes[..], so_lay.gnu_hash_off, 32u64) & 1u32) == 1u32);
+    // DT_SONAME row immediately follows 1 DT_NEEDED row in `.dynamic`.
+    require_ok(rd_u64_at(@bufs.slab_bytes[..], so_lay.dynamic_off, 0u64) == |dt|::DT_NEEDED);
+    require_ok(rd_u64_at(@bufs.slab_bytes[..], so_lay.dynamic_off, 16u64) == |sc|::DT_SONAME);
+
+    // 3. AArch64 ET_EXEC verifying `got_plt[0] == lay.dynamic_vaddr`, R_AARCH64_JUMP_SLOT, and bloom_shift = 6.
+    |elf64|::elf_link_spec_init(false, true, @mutable bufs.spec);
+    require_ok(|elf64|::elf_link_add_needed(@mutable bufs.spec, "libc.so.6"));
+    require_ok(|elf64|::elf_link_add_import(@mutable bufs.spec, "puts", "GLIBC_2.17") == 0u8);
+    require_ok(|elf64|::elf_link_add_export(@mutable bufs.spec, "a64_fn", 0u32));
+    require_ok(|elf64|::elf_link_add_call_patch(@mutable bufs.spec, 0u32, 0u8));
+
+    mutable a_code: [u8; 8];
+    _ = |cb|::write_u32(@mutable a_code[..], 0u64, |a64|::enc_bl(0u32));
+    _ = |cb|::write_u32(@mutable a_code[..], 4u64, |a64|::enc_ret());
+    mutable a_view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16384u64, 0u32);
+    let a_lay: |elf64|::Elf64LinkedLayout = |elf64_a64|::emit_elf64_arm64_linked(
+        @bufs.spec,
+        @a_code[..],
+        8u64,
+        0u64,
+        @mutable a_view,
+        @mutable bufs.slab_bytes[..]
+    );
+    require_ok(a_lay.ok && a_view.ok && a_lay.phnum == 5u16);
+    require_ok(rd_u16(@bufs.slab_bytes[..], 16u64) == |se|::ET_EXEC && rd_u16(@bufs.slab_bytes[..], 18u64) == |se|::EM_AARCH64);
+    require_ok(rd_u64(@bufs.slab_bytes[..], 168u64) == 65536u64);
+    require_ok(rd_u64_at(@bufs.slab_bytes[..], a_lay.got_plt_off, 0u64) == a_lay.dynamic_vaddr);
+    require_ok(rd_u64_at(@bufs.slab_bytes[..], a_lay.got_plt_off, 24u64) == a_lay.plt_vaddr);
+    require_ok(rd_u64_at(@bufs.slab_bytes[..], a_lay.rela_plt_off, 8u64) == ((1u64 << 32u64) | |sc|::R_AARCH64_JUMP_SLOT));
+    require_ok(rd_u32_at(@bufs.slab_bytes[..], a_lay.gnu_hash_off, 12u64) == 6u32);
+
+    // Negative twins: alignment, PT_INTERP, hash bounds, and tiny capacity.
+    require_ok(|elf64|::validate_elf_load_align_64k(65536u64) && !|elf64|::validate_elf_load_align_64k(4096u64) && !|elf64|::validate_elf_load_align_64k(98304u64));
+    require_ok(|elf64_a64|::validate_elf_arm64_load_align_64k(65536u64) && !|elf64_a64|::validate_elf_arm64_load_align_64k(4096u64));
+    require_ok(|elf64|::validate_elf_pt_interp("/lib64/ld-linux-x86-64.so.2") && !|elf64|::validate_elf_pt_interp("/lib64/ld-bad.so.2"));
+    require_ok(|elf64_a64|::validate_elf_arm64_pt_interp("/lib/ld-linux-aarch64.so.1") && !|elf64_a64|::validate_elf_arm64_pt_interp("/lib/ld-wrong.so.1"));
+    require_ok(|elf64|::elf_sysv_hash(@exp_name[..], 10u64, 1u64) == 0u32 && |elf64|::elf_gnu_hash(@exp_name[..], 10u64, 1u64) == 5381u32);
+
+    mutable tiny_view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 256u64, 0u32);
+    let fail_a: |elf64|::Elf64LinkedLayout = |elf64_a64|::emit_elf64_arm64_linked(
+        @bufs.spec,
+        @a_code[..],
+        8u64,
+        0u64,
+        @mutable tiny_view,
+        @mutable bufs.slab_bytes[..]
+    );
+    require_ok(!fail_a.ok && !tiny_view.ok && tiny_view.err_code == |slab|::SLAB_ERR_CAPACITY);
+}
+
+public machine test_stream_headers_x64_and_arm64(
+    bufs: @mutable Elf64ConsolidationBufs
+)
+    satisfies Elf64ConsolidationTests::run
+    crashes? Trap
+{
+    // x86-64 134-byte stream header prefix.
+    mutable xv: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 256u64, 0u32);
+    let xn: u64 = |elf64|::write_elf64_stream_header(4096u64, 0u64, @mutable xv, @mutable bufs.slab_bytes[..]);
+    require_ok(xn == 134u64 && xv.ok && xv.len == 134u64);
+    require_ok(rd_u16(@bufs.slab_bytes[..], 16u64) == |se|::ET_EXEC && rd_u16(@bufs.slab_bytes[..], 18u64) == |se|::EM_X86_64);
+    require_ok(rd_u64(@bufs.slab_bytes[..], 24u64) == |se|::IMAGE_BASE + 120u64);
+    require_ok(rd_u64(@bufs.slab_bytes[..], 96u64) == 4230u64 && rd_u64(@bufs.slab_bytes[..], 112u64) == 4096u64);
+    require_ok(bufs.slab_bytes[120] == 232u8 && rd_u32(@bufs.slab_bytes[..], 121u64) == 9u32 && bufs.slab_bytes[133] == 5u8);
+
+    mutable x_bad: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 100u64, 0u32);
+    require_ok(|elf64|::write_elf64_stream_header(4096u64, 0u64, @mutable x_bad, @mutable bufs.slab_bytes[..]) == 0u64 && !x_bad.ok);
+
+    // AArch64 136-byte stream header prefix.
+    mutable av: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 256u64, 0u32);
+    let an: u64 = |elf64_a64|::write_elf64_arm64_stream_header(4096u64, 0u64, @mutable av, @mutable bufs.slab_bytes[..]);
+    require_ok(an == 136u64 && av.ok && av.len == 136u64);
+    require_ok(rd_u16(@bufs.slab_bytes[..], 16u64) == |se|::ET_EXEC && rd_u16(@bufs.slab_bytes[..], 18u64) == |se|::EM_AARCH64);
+    require_ok(rd_u64(@bufs.slab_bytes[..], 24u64) == |se|::IMAGE_BASE + 120u64);
+    require_ok(rd_u64(@bufs.slab_bytes[..], 96u64) == 4232u64 && rd_u64(@bufs.slab_bytes[..], 112u64) == 65536u64);
+    require_ok(rd_u32(@bufs.slab_bytes[..], 120u64) == |a64|::enc_bl(4u32));
+    require_ok(rd_u32(@bufs.slab_bytes[..], 124u64) == |a64|::enc_movz(|a64|::REG_X8, 94u32, 0u32));
+    require_ok(rd_u32(@bufs.slab_bytes[..], 128u64) == |a64|::enc_svc(0u32));
+    require_ok(rd_u32(@bufs.slab_bytes[..], 132u64) == |a64|::enc_brk(0u32));
+
+    mutable a_bad: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 134u64, 0u32);
+    require_ok(|elf64_a64|::write_elf64_arm64_stream_header(4096u64, 0u64, @mutable a_bad, @mutable bufs.slab_bytes[..]) == 0u64 && !a_bad.ok);
+}
