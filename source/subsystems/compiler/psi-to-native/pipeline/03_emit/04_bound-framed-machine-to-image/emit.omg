@@ -4155,21 +4155,19 @@ public machine emit_x64_with_ready_plan(
             },
             _ -> {}
         };
-        let self_tail: bool = idx < 1023 && is_self_tail;
-        let sibling_tail: bool = idx < 1023 && is_tail;
+        let self_tail: bool = idx < |psi|::MAX_INSTS - 1 && is_self_tail;
+        let sibling_tail: bool = idx < |psi|::MAX_INSTS - 1 && is_tail;
         let ok: bool = match {
             erased -> true,
             self_tail -> emit_self_tail_loop_x64(prog, ir, plan, |xops|::val_base(ir), ins, out),
             sibling_tail -> emit_tail_call_plan(prog, ir, plan, |xops|::val_base(ir), ins, abi, cs_base_off, out),
             _ -> dispatch(prog, ir, plan, blk_id, native_instruction, abi, sret_save_off, inst_sret_off, cs_base_off, out)
         };
-        let step_count: u64 = match self_tail || sibling_tail {
-            true -> 2,
-            _ -> 1
-        };
-        transition ok && idx + step_count <= |psi|::MAX_INSTS {
-            true -> walk_insts(prog, ir, plan, blk_id, idx + step_count, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
-            _ -> |obuf|::reject_instruction(out, ins.op, ins.src_tok)
+        transition {
+            !ok -> |obuf|::reject_instruction(out, ins.op, ins.src_tok),
+            idx < |psi|::MAX_INSTS - 1 && (self_tail || sibling_tail) ->
+                walk_insts(prog, ir, plan, blk_id, idx + 2, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out),
+            _ -> walk_insts(prog, ir, plan, blk_id, idx + 1, end_idx, start_fix, abi, sret_save_off, call_sret_off, cs_base_off, out)
         }
     }
 
