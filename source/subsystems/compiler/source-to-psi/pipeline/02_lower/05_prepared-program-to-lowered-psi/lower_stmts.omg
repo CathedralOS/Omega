@@ -484,6 +484,26 @@ public machine lower_match_expr(
     requires i < 4088
     terminates?
 {
+    lower_match_into(src, prog, mono, prov, ts, i, base, expected_ty, 0, ir)
+}
+
+// A nonzero destination is a fresh unnamed place for the joining arms.
+// Otherwise the first returning arm chooses storage for the result.
+machine lower_match_into(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    base: u64,
+    expected_ty: u16,
+    destination: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    requires i < 4088
+    terminates?
+{
     let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
     let is_guard_match: bool = |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LBRACE;
     let is_place_subj: bool = |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_LBRACE;
@@ -494,7 +514,7 @@ public machine lower_match_expr(
     let is_tail: bool = |lcor|::tok_kind(ts, i) == |lex|::TOK_TRANSITION;
     let init_rp: u64 = match is_tail {
         true -> 999999,
-        _ -> 0
+        _ -> destination
     };
     let pid: u64 = match is_place_subj {
         true -> |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, i + 1, base), |lcor|::tok_len(ts, i + 1)),
@@ -6262,12 +6282,34 @@ public machine lower_let(
     ) -> u64
         terminates?
     {
-        let rhs: |lcor|::ExprResult = match expr_i < 4094 && |lcor|::tok_kind(ts, expr_i) == |lex|::TOK_LBRACE {
-            true -> |lmat|::lower_block_expr(src, prog, mono, prov, ts, expr_i, base, ty, ir),
+        // Plain scalar storage is fully determined by the binding. Other
+        // results can require arm-specific element, domain or loan metadata.
+        let direct: bool = ir.erased_mode == 0 && (|psi|::int_bit_width(ty) != 0 || |psi|::is_float_type(ty)) && expr_i < 4088 && |lcor|::tok_kind(ts, expr_i) == |lex|::TOK_MATCH;
+        let destination: u64 = match direct {
+            true -> |llfp|::alloc_match_res_place(src, prog, ty, elem_ty, n_pos, ir),
+            false -> 0
+        };
+        let rhs: |lcor|::ExprResult = match {
+            direct && destination > 0 && expr_i < 4088 -> lower_match_into(src, prog, mono, prov, ts, expr_i, base, ty, destination, ir),
+            direct -> |lcor|::err_expr_d(ir, 193, n_pos),
+            expr_i < 4094 && |lcor|::tok_kind(ts, expr_i) == |lex|::TOK_LBRACE -> |lmat|::lower_block_expr(src, prog, mono, prov, ts, expr_i, base, ty, ir),
             _ -> lower_expr_top(src, prog, mono, prov, ts, expr_i, base, ty, ir)
         };
         transition rhs.val_id > 0 && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI {
-            true -> push_local(src, prog, rhs.next_tok + 1, n_pos, n_len, mut_flag, writable_referent, ty, elem_ty, rhs.val_id, ir),
+            true -> {
+                transition destination > 0 && destination < |psi|::MAX_PLACES && rhs.type_id == ty {
+                    true -> {
+                        // The subject and arms cannot refer to the new binding.
+                        // Publish its name and mutability only after the join.
+                        ir.places[destination].name_start = n_pos;
+                        ir.places[destination].name_len = n_len;
+                        ir.places[destination].mutable_flag = mut_flag;
+                        |psi|::index_place(src, ir, destination);
+                        rhs.next_tok + 1
+                    },
+                    _ -> push_local(src, prog, rhs.next_tok + 1, n_pos, n_len, mut_flag, writable_referent, ty, elem_ty, rhs.val_id, ir)
+                }
+            },
             _ -> |lcor|::fail_zero_d(ir, 193, n_pos)
         }
     }
