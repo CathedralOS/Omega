@@ -4339,6 +4339,27 @@ machine check_recursive_rank_forwarding(
     require_true(!compile_and_check_mono(stuck, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
 }
 
+machine check_acknowledged_rank_forwarding(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let blocking: @[u8] = "machine count(remaining:u64) -> u64 blocks? terminates by remaining { transition remaining > 0 { true -> blocks? step(remaining), _ -> 0 } machine step(left:u64) -> u64 blocks? requires left > 0 { blocks? count(left - 1) } }";
+    require_true(compile_and_check_mono(blocking, ts, prog, mono, ir, cs));
+    let suspending: @[u8] = "machine count(remaining:u64) -> u64 suspends? terminates by remaining { transition remaining > 0 { true -> suspends? step(remaining), _ -> 0 } machine step(left:u64) -> u64 suspends? requires left > 0 { suspends? count(left - 1) } }";
+    require_true(compile_and_check_mono(suspending, ts, prog, mono, ir, cs));
+    let combined: @[u8] = "machine count(remaining:u64) -> u64 suspends? blocks? terminates by remaining { transition remaining > 0 { true -> suspends? blocks? step(remaining), _ -> 0 } machine step(left:u64) -> u64 suspends? blocks? requires left > 0 { suspends? blocks? count(left - 1) } }";
+    require_true(compile_and_check_mono(combined, ts, prog, mono, ir, cs));
+    let stuck: @[u8] = "machine count(remaining:u64) -> u64 suspends? terminates by remaining { transition remaining > 0 { true -> suspends? step(remaining), _ -> 0 } machine step(left:u64) -> u64 suspends? requires left > 0 { suspends? count(left) } }";
+    require_true(!compile_and_check_mono(stuck, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
+}
+
 machine check_unsigned_distance_endpoints(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
