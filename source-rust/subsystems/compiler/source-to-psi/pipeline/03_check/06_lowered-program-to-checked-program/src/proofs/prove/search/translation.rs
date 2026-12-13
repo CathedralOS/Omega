@@ -906,17 +906,19 @@ impl<'a> Prover<'a> {
                 _ => None,
             }
         }
+        let math_eq_indices = self.bound_facts.math_equalities();
+        if math_eq_indices.is_empty() {
+            return None;
+        }
         let mut starts: Vec<usize> = Vec::new();
         let mut ends: Vec<usize> = Vec::new();
-        for (index, fact) in self.facts.iter().enumerate() {
-            let prop = fact.proposition();
-            if matches!(prop, Proposition::IntegerMathEqual(..)) {
-                if other(prop, &first).is_some() {
-                    starts.push(index);
-                }
-                if other(prop, &second).is_some() {
-                    ends.push(index);
-                }
+        for &index in math_eq_indices {
+            let prop = self.facts[index].proposition();
+            if other(prop, &first).is_some() {
+                starts.push(index);
+            }
+            if other(prop, &second).is_some() {
+                ends.push(index);
             }
         }
         if starts.is_empty() || ends.is_empty() {
@@ -1152,7 +1154,9 @@ impl<'a> Prover<'a> {
             (IntegerMathTerm::IntegerLiteral(_), term) => (term, false),
             _ => return None,
         };
-        for index in 0..self.facts.len() {
+        let math_eq_count = self.bound_facts.math_equalities().len();
+        for pos in 0..math_eq_count {
+            let index = self.bound_facts.math_equalities()[pos];
             let Proposition::IntegerMathEqual(first, second) = self.facts[index].proposition()
             else {
                 continue;

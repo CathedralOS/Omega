@@ -271,10 +271,13 @@ impl Prover<'_> {
         &mut self,
         goal: &Proposition,
     ) -> Option<ProofNode> {
-        let mut formats: Vec<_> = self
-            .facts
+        let ieee_indices = self.bound_facts.ieee_float_facts();
+        if ieee_indices.is_empty() {
+            return None;
+        }
+        let mut formats: Vec<_> = ieee_indices
             .iter()
-            .filter_map(|fact| match fact.proposition() {
+            .filter_map(|&index| match self.facts[index].proposition() {
                 Proposition::ScalarIeeeFloatComparison { format, .. } => Some(*format),
                 Proposition::Implication { premise, .. } => match premise.as_ref() {
                     Proposition::ScalarIeeeFloatComparison { format, .. } => Some(*format),
@@ -295,12 +298,10 @@ impl Prover<'_> {
         // The fixed fact roster is indexed and each format's graph prepared
         // once; all complement and literal-cycle queries reuse those indexes.
         // Only float comparisons can ever match `prove_positive`.
-        let mut exact: Vec<(&Proposition, usize)> = self
-            .facts
+        let mut exact: Vec<(&Proposition, usize)> = ieee_indices
             .iter()
-            .enumerate()
-            .filter_map(|(index, fact)| {
-                let proposition = fact.proposition();
+            .filter_map(|&index| {
+                let proposition = self.facts[index].proposition();
                 matches!(proposition, Proposition::ScalarIeeeFloatComparison { .. })
                     .then_some((proposition, index))
             })
@@ -333,7 +334,7 @@ impl Prover<'_> {
             self.ieee_order_from_graph(positive, graph)
         };
         let mut attempted_cycles = AttemptedCycleSet::new();
-        for index in 0..self.facts.len() {
+        for &index in ieee_indices {
             if self.facts[index].axiom.is_some() {
                 continue;
             }
@@ -456,8 +457,8 @@ impl Prover<'_> {
         for &term in extra_literals {
             record_literal(term);
         }
-        for (index, fact) in self.facts.iter().enumerate() {
-            for edge in order_edges(fact.proposition(), format)
+        for &index in self.bound_facts.ieee_float_facts() {
+            for edge in order_edges(self.facts[index].proposition(), format)
                 .into_iter()
                 .flatten()
             {
@@ -557,13 +558,13 @@ impl Prover<'_> {
             .into_iter()
             .filter(|term| matches!(term, ScalarTerm::IeeeFloatLiteral(_)))
             .collect();
-        for (index, fact) in self.facts.iter().enumerate() {
+        for &index in self.bound_facts.ieee_float_facts() {
             if let Proposition::ScalarIeeeFloatComparison {
                 kind: IeeeFloatComparisonKind::Equal,
                 format: actual,
                 left,
                 right,
-            } = fact.proposition()
+            } = self.facts[index].proposition()
                 && actual == format
             {
                 raw_edges.push((left, right, false, Step::Fact(index)));

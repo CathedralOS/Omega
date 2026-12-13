@@ -40,7 +40,8 @@ use semantic_vocabulary::{
 };
 
 use super::super::{
-    Direction, ProofNode, Prover, Unproven, chain_math, ends, flip, node, primitive, translate,
+    BoundFactCursor, Direction, ProofNode, Prover, Unproven, chain_math, ends, flip, node,
+    primitive, translate,
 };
 
 /// Returns true if `integer` uses `2^N - 1` or `±2^(N-1)` power-of-two bounds
@@ -338,7 +339,18 @@ impl Prover<'_> {
             value: *id,
         };
         bounds.extend(self.carrier_endpoint(&value, integer, direction));
-        for index in 0..self.facts.len() {
+        let tracked = self.bound_facts.tracks_value(*id);
+        let mut cursor = BoundFactCursor::default();
+        let mut linear_index = 0usize;
+        while let Some(index) = if tracked {
+            self.bound_facts.next(*id, &mut cursor)
+        } else if linear_index < self.facts.len() {
+            let next_index = linear_index;
+            linear_index += 1;
+            Some(next_index)
+        } else {
+            None
+        } {
             let axiom = self.facts[index].axiom;
             let relevant = match self.facts[index].proposition() {
                 Proposition::Equal(left, ScalarTerm::Integer { .. }) => left == subject,
@@ -587,7 +599,7 @@ impl Prover<'_> {
         target_type: IntegerType,
         literal: &ScalarTerm,
     ) -> Option<(ScalarTerm, ValueId, Vec<Arc<ProofNode>>)> {
-        for index in 0..self.facts.len() {
+        for &index in self.bound_facts.exact_cast_definitions() {
             let Proposition::Equal(
                 cast_val @ ScalarTerm::Value { id: cast_id, .. },
                 ScalarTerm::IntegerExactCast {
@@ -609,10 +621,21 @@ impl Prover<'_> {
                     vec![self.facts[index].proof_arc(&self.facts)],
                 ));
             }
-            let ScalarTerm::Value { .. } = operand.as_ref() else {
+            let ScalarTerm::Value { id: operand_id, .. } = operand.as_ref() else {
                 continue;
             };
-            for lit_index in 0..self.facts.len() {
+            let tracked = self.bound_facts.tracks_value(*operand_id);
+            let mut cursor = BoundFactCursor::default();
+            let mut linear_index = 0usize;
+            while let Some(lit_index) = if tracked {
+                self.bound_facts.next(*operand_id, &mut cursor)
+            } else if linear_index < self.facts.len() {
+                let next_index = linear_index;
+                linear_index += 1;
+                Some(next_index)
+            } else {
+                None
+            } {
                 let Proposition::Equal(lit_val, rhs) = self.facts[lit_index].proposition() else {
                     continue;
                 };
