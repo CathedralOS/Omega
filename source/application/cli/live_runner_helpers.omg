@@ -401,6 +401,7 @@ public machine load_failure(
 public machine report_compiler_fail(
     cmd_name: @[u8],
     path: @[u8],
+    src: @[u8],
     fallback_stage: @[u8],
     ts: @|lex|::TokenStream,
     prog: @|pops|::ProgramArena,
@@ -424,7 +425,7 @@ public machine report_compiler_fail(
     |console|::Console::write(" pos=");
     write_u64(pos);
     |console|::Console::write(" msg=");
-    write_msg(code, |diag|::check_error_carrier(prog, ir, cs), fallback_stage);
+    write_msg(src, |diag|::checked_message(code, prog, ir, cs), fallback_stage);
 
     machine write_stage(
         ts: @|lex|::TokenStream,
@@ -446,17 +447,18 @@ public machine report_compiler_fail(
     }
 
     machine write_msg(
-        code: u8,
-        carrier: u16,
+        src: @[u8],
+        detail: |diag|::CheckMessage,
         fallback_stage: @[u8]
     )
         reaches |process_authority|::StandardOutput
         terminates?
     {
+        let code: u8 = detail.code;
         transition code != 0 {
             true -> {
                 mutable message: |diag|::DiagBuffer;
-                let ok: bool = |diag|::format_check_message(code, carrier, @mutable message);
+                let ok: bool = |diag|::format_check_message(src, detail, @mutable message);
                 match ok && message.len <= 1024 {
                     true -> |console|::Console::write_line(@message.bytes[0..message.len]),
                     _ -> |console|::Console::write_line(|diag|::chk_message(code))
@@ -483,14 +485,15 @@ public machine stream_failure_stage(
 }
 
 machine write_check_message(
-    code: u8,
-    carrier: u16
+    src: @[u8],
+    detail: |diag|::CheckMessage
 )
     reaches |process_authority|::StandardError
     terminates?
 {
+    let code: u8 = detail.code;
     mutable message: |diag|::DiagBuffer;
-    let ok: bool = |diag|::format_check_message(code, carrier, @mutable message);
+    let ok: bool = |diag|::format_check_message(src, detail, @mutable message);
     transition ok && message.len <= 1024 {
         true -> |stderr_svc|::ErrorConsole::write(@message.bytes[0..message.len]),
         _ -> |stderr_svc|::ErrorConsole::write(|diag|::chk_message(code))
@@ -512,7 +515,7 @@ machine write_stream_failure_message(
                 true -> carrier,
                 _ -> |psi|::TY_NONE
             };
-            write_check_message(code, checked_carrier);
+            write_check_message("", |diag|::CheckMessage { code: code, carrier: checked_carrier,.. });
             |stderr_svc|::ErrorConsole::write_line("")
         },
         _ -> |stderr_svc|::ErrorConsole::write_line("failed")
@@ -879,7 +882,11 @@ public machine report_project_failure(
 {
     let failure: CompilerFailure = compiler_failure(ts, prog, ir, cs);
     let site: |diag|::SourceSite = project_site(pool, failure.position);
-    report_err_compiler_fail(cmd_name, path, fallback_stage, failure.code, site.offset, ts, prog, ir, cs);
+    let src: @[u8] = match pool.len <= |pl_pool|::POOL_CAP {
+        true -> @pool.buf[0..pool.len],
+        _ -> ""
+    };
+    report_err_compiler_fail(cmd_name, path, src, fallback_stage, failure.code, site.offset, ts, prog, ir, cs);
     match site.found {
         true -> {
             write_project_site(pool, site.file, failure.position);
@@ -895,6 +902,7 @@ public machine report_project_failure(
 public machine report_err_compiler_fail(
     cmd_name: @[u8],
     path: @[u8],
+    src: @[u8],
     fallback_stage: @[u8],
     code: u8,
     pos: u64,
@@ -921,7 +929,7 @@ public machine report_err_compiler_fail(
         true -> ir.insts[cs.err_inst].op as u64,
         _ -> 0
     };
-    write_msg(code, |diag|::check_error_carrier(prog, ir, cs), ir.err_diag as u64, cs.err_inst, chk_op, fallback_stage);
+    write_msg(src, |diag|::checked_message(code, prog, ir, cs), ir.err_diag as u64, cs.err_inst, chk_op, fallback_stage);
     match cs.err_kind == |cst|::CHK_INDEX_EXPANSION_INCOMPLETE {
         true -> {
             |stderr_svc|::ErrorConsole::write("product expansion requires ");
@@ -955,8 +963,8 @@ public machine report_err_compiler_fail(
     }
 
     machine write_msg(
-        code: u8,
-        carrier: u16,
+        src: @[u8],
+        detail: |diag|::CheckMessage,
         ir_diag: u64,
         chk_inst: u64,
         chk_op: u64,
@@ -965,11 +973,12 @@ public machine report_err_compiler_fail(
         reaches |process_authority|::StandardError
         terminates?
     {
+        let code: u8 = detail.code;
         match ir_diag > 0 && ir_diag <= 255 && (code == 0 || code == |cst|::CHK_BAD_IR) {
             true -> |stderr_svc|::ErrorConsole::write(lowering_detail(ir_diag as u8)),
             _ ->
                 match code != 0 {
-                    true -> write_check_message(code, carrier),
+                    true -> write_check_message(src, detail),
                     _ -> |stderr_svc|::ErrorConsole::write(fallback_stage)
                 }
         };

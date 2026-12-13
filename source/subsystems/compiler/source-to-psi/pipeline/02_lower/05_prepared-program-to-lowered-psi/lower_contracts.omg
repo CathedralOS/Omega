@@ -5321,14 +5321,44 @@ public machine emit_decl_contracts_imm_sub(
         requires fc < |arena|::MAX_CONTRACTS, cc <= 32, k < 32, slot < |arena|::MAX_CONTRACTS
         terminates?
     {
+        let before: u64 = ir.inst_count;
         let c: |ptab|::ContractSpan = prog.contracts[slot];
         let ok: bool = match c.kind == want_kind {
             true -> emit_one_contract_chunks(src, prog, c.kind, c.start, c.len, emit_op, assert_imm, mode, subst_did, subst_ca, res_vid, rval_sub, err_pos, ir),
             _ -> true
         };
+        let after: u64 = ir.inst_count;
+        match ok && c.kind == want_kind && emit_op == |psi|::OP_ASSERT_REQ {
+            true -> attribute(ir, before, after, slot),
+            _ -> {}
+        };
         transition ok {
             true -> walk(src, prog, fc, cc, k + 1, want_kind, emit_op, assert_imm, mode, subst_did, subst_ca, res_vid, rval_sub, err_pos, ir),
             _ -> false
+        }
+    }
+
+    // One source clause can expand into several assertions. Keep its slot on
+    // each one, preserving any inner obligation already attributed by lowering.
+    machine attribute(
+        ir: @mutable |psi|::TerminalMachine,
+        before: u64,
+        last: u64,
+        slot: u64
+    )
+        terminates by last
+    {
+        transition last > before && last > 0 && last < |psi|::MAX_INSTS {
+            true -> {
+                match ir.insts[last].op == |psi|::OP_ASSERT_REQ && ir.inst_contract[last] == 0 {
+                    true -> {
+                        ir.inst_contract[last] = slot;
+                    },
+                    _ -> {}
+                };
+                attribute(ir, before, last - 1, slot)
+            },
+            _ -> {}
         }
     }
 }

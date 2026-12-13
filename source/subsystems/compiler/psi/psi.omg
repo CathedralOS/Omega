@@ -2666,7 +2666,7 @@ public data TerminalMachine {
     inst_field_idx: [u16; 1024]; // 0-based semantic field index for AccessPolicy checks
     inst_field_valid: [u8; 1024]; // 1 if inst_field_idx[i] was explicitly recorded
     inst_acc_op: [u8; 1024]; // 0=direct, 1=read, 2=take, 3=write, 4=swap, 5=atomic, 6=view_borrow
-    inst_contract: [u64; 1024]; // Parallel boundary contract DeclId for OP_CALL (0 = use callee DeclId).
+    inst_contract: [u64; 1024]; // OP_CALL boundary DeclId (0 uses callee), OP_ASSERT_REQ source contract slot (0 if synthetic).
     inst_invoke_bit: [u8; 1024]; // Parallel 1-based callback invoke bit (1..63, 0 = none).
     inst_count: u64; // Always <= 1023.
     erased_mode: u8; // Flags inherited by each instruction emitted in the current proof context.
