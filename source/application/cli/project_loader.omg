@@ -1,5 +1,6 @@
 use cli/build_imports.omg;
 use cli/project_capture.omg as capture;
+use cli/project_selection.omg as selection;
 use {compiler_build_inputs_anonymous_owner}/anonymous_owner.omg as owner;
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
@@ -1569,6 +1570,13 @@ public machine load_project_from_disk(
 {
     |pl_pool|::project_pool_init(pool);
     pool.requested_target = request.target;
+    match request.capture_owner {
+        true -> {
+            pool.sibling_build = |capture|::SiblingBuild::Missing;
+        },
+        _ -> {
+        }
+    };
     |arena|::reset_program(prog);
     |arena|::reset_stream_decl_index(sidx);
     let located: bool = blocks? |pl_stm|::find_library_root(pool);
@@ -1590,7 +1598,7 @@ public machine load_project_from_disk(
     loaded
 
     machine publication_owner(
-        pool: @|pl_pool|::ProjectPool
+        pool: @mutable |pl_pool|::ProjectPool
     ) -> |capture|::PublicationOwner
         requires pool.len <= |pl_pool|::POOL_CAP
         blocks?
@@ -1605,7 +1613,7 @@ public machine load_project_from_disk(
             pool.is_build && pool.pkg_count != 1 -> |capture|::PublicationOwner::Unsupported,
             pool.is_build && length > 0 && name <= pool.len && length <= pool.len - name && dir <= pool.len && size <= pool.len - dir ->
                 blocks? |capture|::local_owner(@pool.buf[name..name + length], @pool.buf[dir..dir + size]),
-            !pool.is_build && !pool.has_sibling_build && pool.has_lib_root -> {
+            !pool.is_build && pool.has_lib_root -> {
                 let result: |owner|::OwnerDigestResult = blocks? default_root_owner(pool);
                 transition result.status {
                     |owner|::ANON_OWNER_OK -> |capture|::PublicationOwner::Selected { key: result.digest },
@@ -1620,7 +1628,7 @@ public machine load_project_from_disk(
     // A default Build without dependency registrations can seal the
     // selected source graph as soon as the file queue is exhausted.
     machine default_root_owner(
-        pool: @|pl_pool|::ProjectPool
+        pool: @mutable |pl_pool|::ProjectPool
     ) -> |owner|::OwnerDigestResult
         requires pool.len <= |pl_pool|::POOL_CAP
         blocks?
@@ -1629,10 +1637,12 @@ public machine load_project_from_disk(
     {
         mutable selected: |capture|::Selection;
         selected.count = 0;
+        selected.end = pool.len;
         let base: u64 = pool.library_root_start;
         let root_length: u64 = pool.library_root_len;
-        transition base <= |pl_pool|::POOL_CAP && root_length <= |pl_pool|::POOL_CAP - base && blocks? retain_selected(pool, @mutable selected, 0) {
-            true -> blocks? |capture|::default_owner(@mutable selected, @pool.buf[0..pool.len], @pool.buf[base..base + root_length]),
+        transition base <= |pl_pool|::POOL_CAP && root_length <= |pl_pool|::POOL_CAP - base && blocks? retain_selected(pool, @mutable selected, 0)
+                && blocks? |selection|::complete(pool, @mutable selected) {
+            true -> blocks? |capture|::default_owner(@mutable selected, @pool.buf[..], @pool.buf[base..base + root_length]),
             _ -> |owner|::OwnerDigestResult { status: |owner|::ANON_OWNER_NOT_SELECTED, .. }
         }
     }
@@ -1897,7 +1907,15 @@ public machine load_project_from_disk(
             reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
             terminates?
         {
-            pool.has_sibling_build = true;
+            match pool.sibling_build {
+                |capture|::SiblingBuild::Missing -> {
+                    let saved: |capture|::SiblingBuild = |selection|::retain_sibling(@mutable pool.buf[..], s0, l0, depth);
+                    pool.sibling_build = saved;
+                },
+                _ -> {
+                    pool.sibling_build = |capture|::SiblingBuild::Unsupported;
+                }
+            };
             |lex|::reset_tokens(ts);
             let lex_ok: bool = |lex|::lex_slice(@pool.buf[s0..s0 + l0], ts);
             mutable uses: |pl_pool|::BuildUseMap;

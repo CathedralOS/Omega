@@ -81,7 +81,15 @@ public machine local_owner(
     }
 }
 
-const MAX_FILES: u64 = 1024;
+// The loader reads a sibling Build before it indexes the Product. Preserve
+// the exact input it consulted across reuse of the Build scratch buffer.
+public data SiblingBuild [copy] {
+    case Missing;
+    case Retained(start: u64, length: u64);
+    case Unsupported;
+}
+
+public const MAX_FILES: u64 = 1024;
 const MAX_BYTES: u64 = 2097152;
 const MAX_PATH: u64 = 1024;
 
@@ -403,8 +411,9 @@ machine sort_entries(
 // into that exact inventory, including the ancestor directory of each member.
 // A new read of a source path could name different bytes from those checked.
 public data Selection {
-    rows: [|tree|::TreeEntryRef; 1024];
+    rows: [|tree|::TreeEntryRef; MAX_FILES];
     count: u64;
+    end: u64;
 }
 
 public machine retain_file(

@@ -1,0 +1,393 @@
+// Complete the anonymous source inventory selected by local project preparation.
+// The loader already indexed the Product graph. Follow optional companions for
+// identity only, without publishing their declarations or adding execution roots.
+use cli/project_capture.omg as capture;
+use cli/project_loader_pool.omg as pool;
+use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
+use {build_input_trees}/staged_output_tree.omg as tree;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as index;
+use {omega_source}/lexer.omg as lex;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/collections/byte_observation.omg as obs;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+use {wire}/codec_bytes.omg as bytes;
+
+// Direct source reads stop at DIRECT_LIMIT. Streaming owns this space only
+// after it discards the direct image and its publication selection.
+public machine retain_sibling(
+    buf: @mutable [u8],
+    start: u64,
+    len: u64,
+    depth: u64
+) -> |capture|::SiblingBuild {
+    let dst: u64 = |pool|::DIRECT_LIMIT;
+    transition depth == 0 && start <= buf.length && len <= buf.length - start && start <= dst && len <= dst - start && dst <= buf.length && len <= buf.length - dst {
+        true -> {
+            copy(buf, start, dst, len, 0);
+            |capture|::SiblingBuild::Retained { start: dst, length: len }
+        },
+        _ -> |capture|::SiblingBuild::Unsupported
+    }
+    machine copy(
+        buf: @mutable [u8],
+        start: u64,
+        dst: u64,
+        len: u64,
+        i: u64
+    )
+        requires start <= buf.length, len <= buf.length - start, dst <= buf.length, len <= buf.length - dst, i <= len
+        terminates by len - i
+    {
+        transition i < len {
+            true -> {
+                let byte: u8 = buf[start + i];
+                buf[dst + i] = byte;
+                copy(buf, start, dst, len, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine complete(
+    project: @mutable |pool|::ProjectPool,
+    selected: @mutable |capture|::Selection
+) -> bool
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    let start: u64 = project.pkg_dir_start[0];
+    let len: u64 = project.pkg_dir_len[0];
+    let sibling: |capture|::SiblingBuild = project.sibling_build;
+    let original: u64 = selected.count;
+    mutable dir: [u8; 512];
+    let base: |bytes|::WriteResult = match start <= |pool|::POOL_CAP && len <= |pool|::POOL_CAP - start {
+        true -> |bytes|::write_bytes(@mutable dir[..], 0, @project.buf[start..start + len]),
+        _ -> |bytes|::WriteResult { ok: false, .. }
+    };
+    transition base.ok && len <= 512 {
+        true -> blocks? finish(@dir[..len], @mutable project.buf[..], selected, sibling, original),
+        _ -> false
+    }
+}
+
+machine finish(
+    dir: @[u8],
+    buf: @mutable [u8],
+    selected: @mutable |capture|::Selection,
+    sibling: |capture|::SiblingBuild,
+    original: u64
+) -> bool
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    let seeded: bool = match sibling {
+        |capture|::SiblingBuild::Missing -> blocks? include(dir, buf, selected, "build.omg"),
+        |capture|::SiblingBuild::Retained { start, length } -> {
+            match start >= selected.end && start <= buf.length && length <= buf.length - start {
+                true -> {
+                    selected.end = start + length;
+                    blocks? admit(dir, buf, selected, "build.omg", start, length)
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    };
+    mutable tokens: |lex|::TokenStream;
+    seeded && blocks? include(dir, buf, selected, "main.omg") && blocks? walk(dir, buf, selected, original, @mutable tokens, 0)
+}
+
+machine walk(
+    dir: @[u8],
+    buf: @mutable [u8],
+    selected: @mutable |capture|::Selection,
+    original: u64,
+    tokens: @mutable |lex|::TokenStream,
+    i: u64
+) -> bool
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    transition {
+        i == selected.count -> true,
+        i < selected.count && i < |capture|::MAX_FILES -> {
+            let row: |tree|::TreeEntryRef = selected.rows[i];
+            let s: u64 = row.payload_start;
+            let n: u64 = row.payload_len;
+            let ok: bool = match {
+                row.kind == |tree|::ENTRY_DIRECTORY -> true,
+                s <= buf.length && n <= buf.length - s -> {
+                    let imports: bool = match i < original {
+                        true -> true,
+                        _ -> {
+                            |lex|::reset_tokens(tokens);
+                            |lex|::lex_slice(@buf[s..s + n], tokens) && blocks? follow_imports(dir, buf, selected, tokens, s, n, 1)
+                        }
+                    };
+                    imports && blocks? literals(dir, buf, selected, s, s + n, 0)
+                },
+                _ -> false
+            };
+            transition ok {
+                true -> blocks? walk(dir, buf, selected, original, tokens, i + 1),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine follow_imports(
+    dir: @[u8],
+    buf: @mutable [u8],
+    selected: @mutable |capture|::Selection,
+    tokens: @|lex|::TokenStream,
+    start: u64,
+    len: u64,
+    i: u64
+) -> bool
+    requires start <= buf.length, len <= buf.length - start
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    transition {
+        i > tokens.count -> true,
+        i >= 4092 || i >= |lex|::TOK_CAP -> false,
+        |pool|::is_import_use_tok(tokens, i) -> {
+            let parsed: |index|::ParsedImport = |index|::parse_import(@buf[start..start + len], tokens, i);
+            let b: |index|::ImportBinding = parsed.binding;
+            transition parsed.error == 0 && parsed.next > i && (b.root_len > 0 || (b.rel_start <= len && b.rel_len <= len - b.rel_start && blocks? relative(
+                    dir,
+                    buf,
+                    selected,
+                    start + b.rel_start,
+                    b.rel_len
+                ))) {
+                true -> blocks? follow_imports(dir, buf, selected, tokens, start, len, parsed.next),
+                _ -> false
+            }
+        },
+        _ -> blocks? follow_imports(dir, buf, selected, tokens, start, len, i + 1)
+    }
+}
+
+// Local preparation also selects quoted relative .omg references, such
+// as interpreted Build entries. Positions are absolute buffer offsets.
+machine literals(
+    dir: @[u8],
+    buf: @mutable [u8],
+    selected: @mutable |capture|::Selection,
+    i: u64,
+    end: u64,
+    opening: u64
+) -> bool
+    requires end <= buf.length
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    transition {
+        i >= end -> true,
+        buf[i] != 34 -> blocks? literals(dir, buf, selected, i + 1, end, opening),
+        opening == 0 -> blocks? literals(dir, buf, selected, i + 1, end, i + 1),
+        opening <= i && blocks? relative(dir, buf, selected, opening, i - opening) -> blocks? literals(dir, buf, selected, i + 1, end, 0),
+        _ -> false
+    }
+}
+
+machine relative(
+    dir: @[u8],
+    buf: @mutable [u8],
+    selected: @mutable |capture|::Selection,
+    start: u64,
+    len: u64
+) -> bool
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    mutable rel: [u8; 512];
+    transition {
+        start > buf.length || len > buf.length - start -> false,
+        len < 4 || @buf[start + len - 4..start + len] != ".omg" -> true,
+        !|declarations|::source_snapshot_relative_is_canonical(@buf[start..start + len], false) -> true,
+        len <= 512 -> {
+            let written: |bytes|::WriteResult = |bytes|::write_bytes(@mutable rel[..], 0, @buf[start..start + len]);
+            written.ok && blocks? include(dir, buf, selected, @rel[..len])
+        },
+        _ -> false
+    }
+}
+
+machine contains(
+    buf: @[u8],
+    selected: @|capture|::Selection,
+    name: @[u8],
+    i: u64
+) -> bool
+    requires i <= |capture|::MAX_FILES
+    terminates by |capture|::MAX_FILES - i
+{
+    transition i < selected.count && i < |capture|::MAX_FILES {
+        true -> {
+            let row: |tree|::TreeEntryRef = selected.rows[i];
+            let s: u64 = row.path_start;
+            transition row.path_len == name.length && s <= buf.length && name.length <= buf.length - s && @buf[s..s + name.length] == name {
+                true -> true,
+                _ -> contains (buf, selected, name, i + 1)
+            }
+        },
+        _ -> false
+    }
+}
+
+// Do not follow symbolic links in optional input paths, including their
+// ancestors. A missing optional member contributes no entry to the tree.
+data Member [copy] {
+    case File(expected: u64);
+    case Missing;
+    case Invalid;
+}
+
+machine probe(
+    path: @[u8],
+    i: u64
+) -> Member
+    blocks?
+    reaches |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    transition {
+        i > path.length -> Member::Invalid,
+        i < path.length && path[i] != 47 -> blocks? probe(path, i + 1),
+        i <= path.length -> {
+            let result: |fs|::MetadataResult = blocks? metadata(@path[..i]);
+            transition result {
+                |fs|::MetadataResult::Ok { meta } ->
+                    match {
+                        i < path.length && |fs|::metadata_is_dir(@meta) -> blocks? probe(path, i + 1),
+                        i == path.length && |fs|::metadata_is_file(@meta) && meta.length >= 0 -> Member::File { expected: meta.length as u64 },
+                        _ -> Member::Invalid
+                    },
+                |fs|::MetadataResult::Error { kind } ->
+                    match kind {
+                        |fs|::ErrorKind::NotFound -> Member::Missing,
+                        _ -> Member::Invalid
+                    }
+            }
+        },
+        _ -> Member::Invalid
+    }
+}
+
+machine metadata(
+    path: @[u8]
+) -> |fs|::MetadataResult
+    blocks?
+    reaches |auth|::FilesystemMetadataQuery
+{
+    transition |obs|::no_nul(path) {
+        true -> blocks? inspect(path),
+        _ -> |fs|::MetadataResult::Error { kind: |fs|::ErrorKind::InvalidInput }
+    }
+
+    machine inspect(
+        path: @[u8]
+    ) -> |fs|::MetadataResult
+        requires |obs|::no_nul(path)
+        blocks?
+        reaches |auth|::FilesystemMetadataQuery
+    {
+        blocks? |fs|::Filesystem::symlink_metadata(path as + |paths|::Path)
+    }
+}
+
+machine include(
+    dir: @[u8],
+    buf: @mutable [u8],
+    selected: @mutable |capture|::Selection,
+    name: @[u8]
+) -> bool
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    contains (buf, selected, name, 0) || blocks? admit(dir, buf, selected, name, 0, 0)
+}
+
+machine admit(
+    dir: @[u8],
+    buf: @mutable [u8],
+    selected: @mutable |capture|::Selection,
+    name: @[u8],
+    retained: u64,
+    length: u64
+) -> bool
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    mutable disk: [u8; 1024];
+    let base: |bytes|::WriteResult = |bytes|::write_bytes(@mutable disk[..], 0, dir);
+    let end: |bytes|::WriteResult = |bytes|::write_bytes(@mutable disk[..], base.next_pos, name);
+    transition base.ok && end.ok && end.next_pos <= 1024 {
+        true -> {
+            let path: @[u8] = @disk[..end.next_pos];
+            let member: Member = blocks? probe(path, dir.length);
+            transition member {
+                Member::Missing -> (retained == 0),
+                Member::Invalid -> false,
+                Member::File { expected } -> blocks? append(buf, selected, name, path, retained, length, expected)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine append(
+    buf: @mutable [u8],
+    selected: @mutable |capture|::Selection,
+    name: @[u8],
+    path: @[u8],
+    retained: u64,
+    length: u64,
+    expected: u64
+) -> bool
+    blocks?
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemMetadataQuery
+    terminates?
+{
+    let start: u64 = selected.end;
+    let written: |bytes|::WriteResult = |bytes|::write_bytes(buf, start, name);
+    let at: u64 = written.next_pos;
+    transition written.ok && at <= buf.length {
+        true -> {
+            let data: u64 = match retained == 0 {
+                true -> at,
+                _ -> retained
+            };
+            let len: u64 = match retained == 0 {
+                true -> blocks? |pool|::read_complete_build_source(path, @mutable buf[at..]),
+                _ -> length
+            };
+            transition len == expected && len <= buf.length - at && blocks? |capture|::retain_file(selected, buf, path, start, name.length, data, len) {
+                true -> {
+                    selected.end = match retained == 0 {
+                        true -> at + len,
+                        _ -> at
+                    };
+                    true
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}

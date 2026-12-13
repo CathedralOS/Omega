@@ -23,7 +23,7 @@ public const META_CAP: u64 = 32768;
 // Direct mode owns 256 KiB of source independently of metadata. Reserve
 // one byte for the EOF probe after the last complete direct input.
 public const DIRECT_SOURCE_CAP: u64 = 262144;
-const DIRECT_LIMIT: u64 = META_CAP + DIRECT_SOURCE_CAP + 1;
+public const DIRECT_LIMIT: u64 = META_CAP + DIRECT_SOURCE_CAP + 1;
 // Once discovery is complete, streaming reuses the direct source region.
 // File imports reset per file. Indexed constant spans live across all files.
 public const CONSTANT_BASE: u64 = META_CAP + 32768;
@@ -126,7 +126,7 @@ public data ProjectPool {
 
     // Resolved project entry metadata
     is_build: bool;
-    has_sibling_build: bool;
+    sibling_build: |capture|::SiblingBuild;
     root_owner: |capture|::PublicationOwner;
     entry_fid: u64;
     entry_pool_fidx: u64;
@@ -264,7 +264,7 @@ public machine project_pool_init(
     pool.pkg_count = 0;
     pool.file_count = 0;
     pool.is_build = false;
-    pool.has_sibling_build = false;
+    pool.sibling_build = |capture|::SiblingBuild::Unsupported;
     pool.root_owner = |capture|::PublicationOwner::Unsupported;
     pool.entry_fid = 0;
     pool.entry_pool_fidx = 0;
