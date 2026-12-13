@@ -106,6 +106,7 @@ pub(crate) struct NativeCallingResults {
     target: target::TargetProfile,
     artifact: [u8; 32],
     by_binding: Vec<((semantic_vocabulary::BoundaryMachineId, [u8; 32]), usize)>,
+    by_binding_ordered: bool,
     pub(crate) applications: Vec<calling_conventions::BoundaryCallingApplication>,
 }
 
@@ -133,6 +134,7 @@ pub(crate) fn native_calling_results(
         target: profile,
         artifact,
         by_binding: Vec::with_capacity(bindings.len()),
+        by_binding_ordered: true,
         applications: Vec::with_capacity(bindings.len()),
     };
     if bindings.is_empty() {
@@ -312,6 +314,7 @@ pub(crate) fn native_calling_results(
             result.retain(origin, application);
         }
     }
+    result.finalize_bindings();
     Ok(result)
 }
 
@@ -402,21 +405,41 @@ impl NativeCallingResults {
                 self.applications.push(application);
                 self.applications.len() - 1
             });
-        if self
-            .by_binding
-            .last()
-            .is_none_or(|&(last, _)| last < origin)
+        self.record_binding_slot(origin, index);
+    }
+
+    fn record_binding_slot(
+        &mut self,
+        origin: (semantic_vocabulary::BoundaryMachineId, [u8; 32]),
+        application_index: usize,
+    ) {
+        if let Some(&(last_origin, _)) = self.by_binding.last()
+            && last_origin >= origin
         {
-            self.by_binding.push((origin, index));
+            self.by_binding_ordered = false;
+        }
+        self.by_binding.push((origin, application_index));
+    }
+
+    fn finalize_bindings(&mut self) {
+        if self.by_binding_ordered {
             return;
         }
-        match self
-            .by_binding
-            .binary_search_by_key(&origin, |&(key, _)| key)
-        {
-            Ok(pos) => self.by_binding[pos].1 = index,
-            Err(pos) => self.by_binding.insert(pos, (origin, index)),
+        self.by_binding.sort_by_key(|&(origin, _)| origin);
+        let mut write_index = 0usize;
+        for read_index in 0..self.by_binding.len() {
+            if read_index + 1 < self.by_binding.len()
+                && self.by_binding[read_index].0 == self.by_binding[read_index + 1].0
+            {
+                continue;
+            }
+            if write_index != read_index {
+                self.by_binding[write_index] = self.by_binding[read_index];
+            }
+            write_index += 1;
         }
+        self.by_binding.truncate(write_index);
+        self.by_binding_ordered = true;
     }
 }
 
@@ -488,6 +511,39 @@ mod tests {
                 "trait-application(UnselectedBoundary)",
             )
             .expect("unrelated owner has no selected policy")
+        );
+    }
+
+    #[test]
+    fn finalize_bindings_sorts_out_of_order_entries_and_keeps_latest_duplicate() {
+        use super::NativeCallingResults;
+        use semantic_vocabulary::BoundaryMachineId;
+
+        let boundary_one = BoundaryMachineId::new(1).expect("nonzero boundary");
+        let boundary_two = BoundaryMachineId::new(2).expect("nonzero boundary");
+        let digest_a = [1u8; 32];
+        let digest_b = [2u8; 32];
+
+        let mut results = NativeCallingResults {
+            target: target::TargetProfile::host(),
+            artifact: [0u8; 32],
+            by_binding: Vec::new(),
+            by_binding_ordered: true,
+            applications: Vec::new(),
+        };
+        results.record_binding_slot((boundary_two, digest_b), 10);
+        results.record_binding_slot((boundary_one, digest_a), 20);
+        results.record_binding_slot((boundary_two, digest_a), 30);
+        results.record_binding_slot((boundary_one, digest_a), 40);
+        results.finalize_bindings();
+
+        assert_eq!(
+            results.by_binding,
+            vec![
+                ((boundary_one, digest_a), 40),
+                ((boundary_two, digest_a), 30),
+                ((boundary_two, digest_b), 10),
+            ]
         );
     }
 }

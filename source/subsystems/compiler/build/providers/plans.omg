@@ -477,7 +477,7 @@ machine sort_row_indices(
     init_identity(order, n, 0u64);
     match n <= 1u64 || is_already_sorted(rows, n, 1u64) {
         true -> done(),
-        _ -> insertion_sort(rows, order, n, 1u64)
+        _ -> heapsort_row_indices(rows, order, n)
     }
 
     machine done() {
@@ -518,49 +518,122 @@ machine sort_row_indices(
         }
     }
 
-    machine insertion_sort(
+    machine row_index_less(
         rs: @[ProviderPlanRowRecord],
-        ord: @mutable [u64],
-        n: u64,
-        i: u64
-    )
-        requires n <= rs.length && n <= ord.length && i <= n
-        terminates by n - i
-    {
-        transition i < n {
+        left_row_index: u64,
+        right_row_index: u64
+    ) -> bool {
+        match left_row_index < rs.length && right_row_index < rs.length {
+            false -> left_row_index < right_row_index,
             true -> {
-                let key_idx: u64 = ord[i];
-                shift_down(rs, ord, key_idx, i);
-                insertion_sort(rs, ord, n, i + 1u64)
-            },
-            _ -> done()
+                let cmp: i8 = cmp_plan_row_canonical(@rs[left_row_index], @rs[right_row_index]);
+                match cmp == CMP_LESS {
+                    true -> true,
+                    false -> cmp == CMP_EQUAL && left_row_index < right_row_index
+                }
+            }
         }
     }
 
-    machine shift_down(
+    machine sift_down_row_indices(
         rs: @[ProviderPlanRowRecord],
         ord: @mutable [u64],
-        key_idx: u64,
-        j: u64
+        heap_length: u64,
+        root_index: u64,
+        steps_remaining: u64
     )
-        requires j < ord.length
-        terminates by j
+        requires heap_length <= ord.length
+        requires root_index < heap_length
+        terminates by steps_remaining
     {
-        transition j > 0u64 {
+        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+            false -> done(),
             true -> {
-                let prev_idx: u64 = ord[j - 1u64];
-                match prev_idx < rs.length && key_idx < rs.length && cmp_plan_row_canonical(@rs[prev_idx], @rs[key_idx]) == CMP_GREATER {
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                match left_child < heap_length && left_child < ord.length {
+                    false -> done(),
                     true -> {
-                        ord[j] = prev_idx;
-                        shift_down(rs, ord, key_idx, j - 1u64)
-                    },
-                    _ -> {
-                        ord[j] = key_idx;
+                        let right_child: u64 = left_child + 1u64;
+                        let largest_with_left: u64 = match row_index_less(rs, ord[root_index], ord[left_child]) {
+                            true -> left_child,
+                            false -> root_index
+                        };
+                        let largest_index: u64 = match right_child < heap_length && right_child < ord.length {
+                            true ->
+                                match row_index_less(rs, ord[largest_with_left], ord[right_child]) {
+                                    true -> right_child,
+                                    false -> largest_with_left
+                                },
+                            false -> largest_with_left
+                        };
+                        match largest_index == root_index {
+                            true -> done(),
+                            false -> {
+                                let saved_root: u64 = ord[root_index];
+                                ord[root_index] = ord[largest_index];
+                                ord[largest_index] = saved_root;
+                                sift_down_row_indices(rs, ord, heap_length, largest_index, steps_remaining - 1u64)
+                            }
+                        }
                     }
                 }
-            },
-            _ -> {
-                ord[0u64] = key_idx;
+            }
+        }
+    }
+
+    machine build_row_indices_heap(
+        rs: @[ProviderPlanRowRecord],
+        ord: @mutable [u64],
+        heap_length: u64,
+        next_root: u64
+    )
+        requires heap_length <= ord.length
+        requires next_root <= heap_length
+        terminates by next_root
+    {
+        match next_root == 0u64 {
+            true -> done(),
+            false -> {
+                let root_index: u64 = next_root - 1u64;
+                sift_down_row_indices(rs, ord, heap_length, root_index, 64u64);
+                build_row_indices_heap(rs, ord, heap_length, root_index)
+            }
+        }
+    }
+
+    machine extract_row_indices_heap(
+        rs: @[ProviderPlanRowRecord],
+        ord: @mutable [u64],
+        heap_length: u64
+    )
+        requires heap_length <= ord.length
+        terminates by heap_length
+    {
+        match heap_length <= 1u64 {
+            true -> done(),
+            false -> {
+                let last_index: u64 = heap_length - 1u64;
+                let top_row_index: u64 = ord[0u64];
+                ord[0u64] = ord[last_index];
+                ord[last_index] = top_row_index;
+                sift_down_row_indices(rs, ord, last_index, 0u64, 64u64);
+                extract_row_indices_heap(rs, ord, last_index)
+            }
+        }
+    }
+
+    machine heapsort_row_indices(
+        rs: @[ProviderPlanRowRecord],
+        ord: @mutable [u64],
+        row_count: u64
+    )
+        requires row_count <= rs.length && row_count <= ord.length
+    {
+        match row_count <= 1u64 {
+            true -> done(),
+            false -> {
+                build_row_indices_heap(rs, ord, row_count, row_count / 2u64);
+                extract_row_indices_heap(rs, ord, row_count)
             }
         }
     }
