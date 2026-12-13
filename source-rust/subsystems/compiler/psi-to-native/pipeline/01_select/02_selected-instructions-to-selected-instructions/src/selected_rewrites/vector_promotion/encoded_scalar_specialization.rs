@@ -996,21 +996,7 @@ pub(super) fn specialize_encoded_scalar_codecs(
             }
         }
         if !forwarded_view_edges.is_empty() {
-            loop {
-                let mut changed = false;
-                for &(caller_index, caller_view, callee_index, callee_view) in &forwarded_view_edges
-                {
-                    if !view_mutated_at_8[caller_index].contains(&caller_view)
-                        && view_mutated_at_8[callee_index].contains(&callee_view)
-                    {
-                        view_mutated_at_8[caller_index].insert(caller_view);
-                        changed = true;
-                    }
-                }
-                if !changed {
-                    break;
-                }
-            }
+            propagate_view_mutated_worklist(&mut forwarded_view_edges, &mut view_mutated_at_8);
         }
     }
 
@@ -1427,5 +1413,67 @@ pub(super) fn specialize_encoded_scalar_codecs(
             block.instructions = out;
         }
         functions[f_idx].virtual_registers.extend(added_vregs);
+    }
+}
+
+/// O((V + E) log E) reverse-edge worklist BFS for propagating `entry_view_mutated_at_8`
+/// backward from callees to callers along forwarded view-register call edges.
+fn propagate_view_mutated_worklist(
+    forwarded_view_edges: &mut [(usize, RegisterViewId, usize, RegisterViewId)],
+    view_mutated_at_8: &mut [FlatSet<RegisterViewId>],
+) {
+    if !forwarded_view_edges
+        .is_sorted_by_key(|&(_, _, callee_idx, callee_view)| (callee_idx, callee_view))
+    {
+        forwarded_view_edges
+            .sort_unstable_by_key(|&(_, _, callee_idx, callee_view)| (callee_idx, callee_view));
+    }
+    let mut worklist: Vec<(usize, RegisterViewId)> = Vec::new();
+    for (fn_index, mutated_views) in view_mutated_at_8.iter().enumerate() {
+        for &view in mutated_views.iter() {
+            worklist.push((fn_index, view));
+        }
+    }
+    while let Some((callee_index, callee_view)) = worklist.pop() {
+        let start = forwarded_view_edges.partition_point(|&(_, _, edge_callee, edge_view)| {
+            (edge_callee, edge_view) < (callee_index, callee_view)
+        });
+        for &(caller_index, caller_view, edge_callee, edge_view) in &forwarded_view_edges[start..] {
+            if edge_callee != callee_index || edge_view != callee_view {
+                break;
+            }
+            if !view_mutated_at_8[caller_index].contains(&caller_view) {
+                view_mutated_at_8[caller_index].insert(caller_view);
+                worklist.push((caller_index, caller_view));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod view_mutation_worklist_tests {
+    use super::{FlatSet, RegisterViewId, propagate_view_mutated_worklist};
+
+    #[test]
+    fn view_mutation_worklist_propagates_across_chains_and_cycles() {
+        let v1 = RegisterViewId(1);
+        let v2 = RegisterViewId(2);
+        let v3 = RegisterViewId(3);
+        let v4 = RegisterViewId(4);
+        // fn0(v1) -> fn1(v2) -> fn2(v3); cycle fn1(v2) -> fn0(v1); unrelated fn0(v4) -> fn2(v4).
+        let mut edges = vec![
+            (0, v1, 1, v2),
+            (1, v2, 2, v3),
+            (1, v2, 0, v1),
+            (0, v4, 2, v4),
+        ];
+        let mut mutated = vec![FlatSet::new(), FlatSet::new(), FlatSet::new()];
+        mutated[2].insert(v3);
+        propagate_view_mutated_worklist(&mut edges, &mut mutated);
+        assert!(mutated[2].contains(&v3));
+        assert!(mutated[1].contains(&v2));
+        assert!(mutated[0].contains(&v1));
+        assert!(!mutated[0].contains(&v4));
+        assert!(!mutated[2].contains(&v4));
     }
 }

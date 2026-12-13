@@ -163,13 +163,11 @@ machine mark_indirect_dirty_loop(
                 true -> {
                     may_dirty_ymm[function_index] = true;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             mark_indirect_dirty_loop(functions, function_count, function_index + 1u64, may_dirty_ymm)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -219,12 +217,10 @@ machine propagate_dirty_fixpoint(
             let changed: bool = propagate_dirty_edges_once(edges, edge_count, 0u64, function_count, may_dirty_ymm, false);
             match changed {
                 true -> propagate_dirty_fixpoint(edges, edge_count, function_count, remaining_rounds - 1u64, may_dirty_ymm),
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -245,13 +241,11 @@ machine mark_internal_callers_loop(
                 true -> {
                     has_internal_caller[callee_index] = true;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             mark_internal_callers_loop(edges, edge_count, edge_index + 1u64, function_count, has_internal_caller)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -280,8 +274,7 @@ machine seed_foreign_returns_loop(
             };
             seed_foreign_returns_loop(functions, function_count, function_index + 1u64, has_execution_contracts, has_internal_caller, returns_to_foreign)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -331,12 +324,10 @@ machine propagate_tail_returns_fixpoint(
             let changed: bool = propagate_tail_returns_once(edges, edge_count, 0u64, function_count, returns_to_foreign, false);
             match changed {
                 true -> propagate_tail_returns_fixpoint(edges, edge_count, function_count, remaining_rounds - 1u64, returns_to_foreign),
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -364,8 +355,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns(
                 true -> {
                     propagate_tail_returns_fixpoint(edges, edge_count, function_count, function_count, @mutable analysis.returns_to_foreign);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             analysis
         }
@@ -390,8 +380,7 @@ machine copy_block_items_loop(
             dest_items[item_index] = source_items[item_index];
             copy_block_items_loop(source_items, item_count, item_index + 1u64, dest_items)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -439,8 +428,7 @@ machine shift_items_right_loop(
             out_items[move_cursor] = out_items[prev_index];
             shift_items_right_loop(out_items, insert_index, prev_index)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -724,12 +712,10 @@ machine scan_movemask_fusion_loop(
                                                 chain_mask: inst_bit
                                             };
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             scan_movemask_fusion_loop(
                                 input_items,
@@ -762,12 +748,10 @@ machine scan_movemask_fusion_loop(
                                                         chain_mask: src_entry.chain_mask | inst_bit
                                                     };
                                                 },
-                                                _ -> {
-                                                }
+                                                _ -> {}
                                             };
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                     scan_movemask_fusion_loop(
                                         input_items,
@@ -1083,6 +1067,371 @@ public machine fuse_movemask_bitwise_block(
                 next_vreg_id,
                 false
             )
+        }
+    }
+}
+
+// =========================================================================
+// O(F + E) CSR BFS mirror of `propagate_dirty_ymm_backward_bfs` and
+// `propagate_foreign_returns_forward_bfs` in `vector_promotion.rs`.
+// =========================================================================
+
+public machine propagate_module_ymm_dirty_and_foreign_returns_bfs(
+    functions: @[ModuleFunctionVzeroupperInfo; 16],
+    function_count: u64,
+    edges: @[CallGraphEdge; 32],
+    edge_count: u64,
+    has_execution_contracts: bool
+) -> ModuleVzeroupperAnalysis
+    requires function_count <= MAX_MODULE_FUNCTIONS && edge_count <= MAX_CALL_EDGES
+{
+    mutable analysis: ModuleVzeroupperAnalysis;
+    let any_dirty: bool = seed_dirty_ymm_loop(functions, function_count, 0u64, @mutable analysis.may_dirty_ymm, false);
+    analysis.any_dirty_ymm = any_dirty;
+    match !any_dirty {
+        true -> analysis,
+        false -> {
+            mark_indirect_dirty_loop(functions, function_count, 0u64, @mutable analysis.may_dirty_ymm);
+
+            // Build reverse CSR `caller_offsets`/`caller_targets` for direct calls.
+            mutable caller_counts: [u64; 16];
+            mutable caller_offsets: [u64; 17];
+            mutable caller_targets: [u64; 32];
+            zero_counts_16(@mutable caller_counts, function_count, 0u64);
+            caller_offsets[0u64] = 0u64;
+            count_reverse_callers(edges, edge_count, function_count, @mutable caller_counts, 0u64);
+            prefix_sum_16(@caller_counts, @mutable caller_offsets, function_count, 0u64);
+            copy_cursors_16(@caller_offsets, @mutable caller_counts, function_count, 0u64);
+            scatter_reverse_callers(edges, edge_count, function_count, @mutable caller_counts, @mutable caller_targets, 0u64);
+
+            mutable worklist: [u64; 16];
+            let dirty_seed_len: u64 = seed_true_flags_16(@analysis.may_dirty_ymm, function_count, @mutable worklist, 0u64, 0u64);
+            drain_csr_bfs(
+                @caller_offsets,
+                @caller_targets,
+                function_count,
+                @mutable analysis.may_dirty_ymm,
+                @mutable worklist,
+                dirty_seed_len,
+                function_count + 1u64
+            );
+
+            mutable has_internal_caller: [bool; 16];
+            mark_internal_callers_loop(edges, edge_count, 0u64, function_count, @mutable has_internal_caller);
+            seed_foreign_returns_loop(functions, function_count, 0u64, has_execution_contracts, @has_internal_caller, @mutable analysis.returns_to_foreign);
+            match has_execution_contracts {
+                true -> {
+                    // Build forward CSR `tail_offsets`/`tail_targets` for tail calls.
+                    mutable tail_counts: [u64; 16];
+                    mutable tail_offsets: [u64; 17];
+                    mutable tail_targets: [u64; 32];
+                    zero_counts_16(@mutable tail_counts, function_count, 0u64);
+                    tail_offsets[0u64] = 0u64;
+                    count_tail_callees(edges, edge_count, function_count, @mutable tail_counts, 0u64);
+                    prefix_sum_16(@tail_counts, @mutable tail_offsets, function_count, 0u64);
+                    copy_cursors_16(@tail_offsets, @mutable tail_counts, function_count, 0u64);
+                    scatter_tail_callees(edges, edge_count, function_count, @mutable tail_counts, @mutable tail_targets, 0u64);
+
+                    let tail_seed_len: u64 = seed_true_flags_16(@analysis.returns_to_foreign, function_count, @mutable worklist, 0u64, 0u64);
+                    drain_csr_bfs(
+                        @tail_offsets,
+                        @tail_targets,
+                        function_count,
+                        @mutable analysis.returns_to_foreign,
+                        @mutable worklist,
+                        tail_seed_len,
+                        function_count + 1u64
+                    );
+                },
+                false -> {}
+            };
+            analysis
+        }
+    }
+
+    machine zero_counts_16(
+        counts: @mutable [u64; 16],
+        n: u64,
+        idx: u64
+    )
+        requires n <= MAX_MODULE_FUNCTIONS && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> {},
+            true -> {
+                counts[idx] = 0u64;
+                zero_counts_16(counts, n, idx + 1u64)
+            }
+        }
+    }
+
+    machine count_reverse_callers(
+        edges: @[CallGraphEdge; 32],
+        edge_count: u64,
+        n: u64,
+        counts: @mutable [u64; 16],
+        edge_index: u64
+    )
+        requires edge_count <= MAX_CALL_EDGES && edge_index <= edge_count && n <= MAX_MODULE_FUNCTIONS
+        terminates by edge_count - edge_index
+    {
+        transition edge_index < edge_count {
+            false -> {},
+            true -> {
+                let edge: CallGraphEdge = edges[edge_index];
+                transition edge.caller_index < n && edge.callee_index < n {
+                    true -> {
+                        let existing: u64 = counts[edge.callee_index];
+                        transition existing < MAX_CALL_EDGES {
+                            true -> {
+                                counts[edge.callee_index] = existing + 1u64;
+                                count_reverse_callers(edges, edge_count, n, counts, edge_index + 1u64)
+                            },
+                            false -> count_reverse_callers(edges, edge_count, n, counts, edge_index + 1u64)
+                        }
+                    },
+                    false -> count_reverse_callers(edges, edge_count, n, counts, edge_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine count_tail_callees(
+        edges: @[CallGraphEdge; 32],
+        edge_count: u64,
+        n: u64,
+        counts: @mutable [u64; 16],
+        edge_index: u64
+    )
+        requires edge_count <= MAX_CALL_EDGES && edge_index <= edge_count && n <= MAX_MODULE_FUNCTIONS
+        terminates by edge_count - edge_index
+    {
+        transition edge_index < edge_count {
+            false -> {},
+            true -> {
+                let edge: CallGraphEdge = edges[edge_index];
+                transition edge.is_tail_call && edge.caller_index < n && edge.callee_index < n {
+                    true -> {
+                        let existing: u64 = counts[edge.caller_index];
+                        transition existing < MAX_CALL_EDGES {
+                            true -> {
+                                counts[edge.caller_index] = existing + 1u64;
+                                count_tail_callees(edges, edge_count, n, counts, edge_index + 1u64)
+                            },
+                            false -> count_tail_callees(edges, edge_count, n, counts, edge_index + 1u64)
+                        }
+                    },
+                    false -> count_tail_callees(edges, edge_count, n, counts, edge_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine prefix_sum_16(
+        counts: @[u64; 16],
+        offsets: @mutable [u64; 17],
+        n: u64,
+        idx: u64
+    )
+        requires n <= MAX_MODULE_FUNCTIONS && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> {},
+            true -> {
+                let prev_off: u64 = offsets[idx];
+                let cnt: u64 = counts[idx];
+                transition prev_off <= MAX_CALL_EDGES && cnt <= MAX_CALL_EDGES {
+                    true -> {
+                        offsets[idx + 1u64] = prev_off + cnt;
+                        prefix_sum_16(counts, offsets, n, idx + 1u64)
+                    },
+                    false -> {
+                        offsets[idx + 1u64] = MAX_CALL_EDGES;
+                        prefix_sum_16(counts, offsets, n, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_cursors_16(
+        offsets: @[u64; 17],
+        cursors: @mutable [u64; 16],
+        n: u64,
+        idx: u64
+    )
+        requires n <= MAX_MODULE_FUNCTIONS && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> {},
+            true -> {
+                cursors[idx] = offsets[idx];
+                copy_cursors_16(offsets, cursors, n, idx + 1u64)
+            }
+        }
+    }
+
+    machine scatter_reverse_callers(
+        edges: @[CallGraphEdge; 32],
+        edge_count: u64,
+        n: u64,
+        cursors: @mutable [u64; 16],
+        targets: @mutable [u64; 32],
+        edge_index: u64
+    )
+        requires edge_count <= MAX_CALL_EDGES && edge_index <= edge_count && n <= MAX_MODULE_FUNCTIONS
+        terminates by edge_count - edge_index
+    {
+        transition edge_index < edge_count {
+            false -> {},
+            true -> {
+                let edge: CallGraphEdge = edges[edge_index];
+                transition edge.caller_index < n && edge.callee_index < n {
+                    true -> {
+                        let write_pos: u64 = cursors[edge.callee_index];
+                        transition write_pos < MAX_CALL_EDGES {
+                            true -> {
+                                targets[write_pos] = edge.caller_index;
+                                cursors[edge.callee_index] = write_pos + 1u64;
+                                scatter_reverse_callers(edges, edge_count, n, cursors, targets, edge_index + 1u64)
+                            },
+                            false -> scatter_reverse_callers(edges, edge_count, n, cursors, targets, edge_index + 1u64)
+                        }
+                    },
+                    false -> scatter_reverse_callers(edges, edge_count, n, cursors, targets, edge_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scatter_tail_callees(
+        edges: @[CallGraphEdge; 32],
+        edge_count: u64,
+        n: u64,
+        cursors: @mutable [u64; 16],
+        targets: @mutable [u64; 32],
+        edge_index: u64
+    )
+        requires edge_count <= MAX_CALL_EDGES && edge_index <= edge_count && n <= MAX_MODULE_FUNCTIONS
+        terminates by edge_count - edge_index
+    {
+        transition edge_index < edge_count {
+            false -> {},
+            true -> {
+                let edge: CallGraphEdge = edges[edge_index];
+                transition edge.is_tail_call && edge.caller_index < n && edge.callee_index < n {
+                    true -> {
+                        let write_pos: u64 = cursors[edge.caller_index];
+                        transition write_pos < MAX_CALL_EDGES {
+                            true -> {
+                                targets[write_pos] = edge.callee_index;
+                                cursors[edge.caller_index] = write_pos + 1u64;
+                                scatter_tail_callees(edges, edge_count, n, cursors, targets, edge_index + 1u64)
+                            },
+                            false -> scatter_tail_callees(edges, edge_count, n, cursors, targets, edge_index + 1u64)
+                        }
+                    },
+                    false -> scatter_tail_callees(edges, edge_count, n, cursors, targets, edge_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine seed_true_flags_16(
+        flags: @[bool; 16],
+        n: u64,
+        worklist: @mutable [u64; 16],
+        idx: u64,
+        len: u64
+    ) -> u64
+        requires n <= MAX_MODULE_FUNCTIONS && idx <= n && len <= MAX_MODULE_FUNCTIONS
+        ensures result <= MAX_MODULE_FUNCTIONS
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> len,
+            true -> {
+                transition len < MAX_MODULE_FUNCTIONS {
+                    false -> len,
+                    true ->
+                        match flags[idx] {
+                            true -> {
+                                worklist[len] = idx;
+                                seed_true_flags_16(flags, n, worklist, idx + 1u64, len + 1u64)
+                            },
+                            false -> seed_true_flags_16(flags, n, worklist, idx + 1u64, len)
+                        }
+                }
+            }
+        }
+    }
+
+    machine push_unmarked_neighbors(
+        targets: @[u64; 32],
+        cursor: u64,
+        end_pos: u64,
+        n: u64,
+        flags: @mutable [bool; 16],
+        worklist: @mutable [u64; 16],
+        stack_len: u64
+    ) -> u64
+        requires cursor <= end_pos && end_pos <= MAX_CALL_EDGES && n <= MAX_MODULE_FUNCTIONS && stack_len <= MAX_MODULE_FUNCTIONS
+        ensures result <= MAX_MODULE_FUNCTIONS
+        terminates by end_pos - cursor
+    {
+        transition cursor < end_pos {
+            false -> stack_len,
+            true -> {
+                let neighbor: u64 = targets[cursor];
+                transition neighbor < n && stack_len < MAX_MODULE_FUNCTIONS {
+                    false -> push_unmarked_neighbors(targets, cursor + 1u64, end_pos, n, flags, worklist, stack_len),
+                    true ->
+                        match !flags[neighbor] {
+                            true -> {
+                                flags[neighbor] = true;
+                                worklist[stack_len] = neighbor;
+                                push_unmarked_neighbors(targets, cursor + 1u64, end_pos, n, flags, worklist, stack_len + 1u64)
+                            },
+                            false -> push_unmarked_neighbors(targets, cursor + 1u64, end_pos, n, flags, worklist, stack_len)
+                        }
+                }
+            }
+        }
+    }
+
+    machine drain_csr_bfs(
+        offsets: @[u64; 17],
+        targets: @[u64; 32],
+        n: u64,
+        flags: @mutable [bool; 16],
+        worklist: @mutable [u64; 16],
+        stack_len: u64,
+        budget: u64
+    )
+        requires n <= MAX_MODULE_FUNCTIONS && stack_len <= MAX_MODULE_FUNCTIONS
+        terminates by budget
+    {
+        transition stack_len == 0u64 || budget == 0u64 {
+            true -> {},
+            false -> {
+                let top: u64 = stack_len - 1u64;
+                let node: u64 = worklist[top];
+                transition node < n {
+                    false -> drain_csr_bfs(offsets, targets, n, flags, worklist, top, budget - 1u64),
+                    true -> {
+                        let start_off: u64 = offsets[node];
+                        let end_off: u64 = offsets[node + 1u64];
+                        let next_len: u64 = match start_off <= end_off && end_off <= MAX_CALL_EDGES {
+                            true -> push_unmarked_neighbors(targets, start_off, end_off, n, flags, worklist, top),
+                            false -> top
+                        };
+                        drain_csr_bfs(offsets, targets, n, flags, worklist, next_len, budget - 1u64)
+                    }
+                }
+            }
         }
     }
 }

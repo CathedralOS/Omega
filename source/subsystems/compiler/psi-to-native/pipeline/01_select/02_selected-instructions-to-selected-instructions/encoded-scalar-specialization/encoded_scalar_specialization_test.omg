@@ -122,6 +122,43 @@ public machine test_view_mutation_propagation_and_local_slot_safety()
     |ess|::propagate_view_mutated_at_8(@forward_edges[..], @mutable zero_masks[..]);
     require_true(zero_masks[0u64] == 0u64 && zero_masks[1u64] == 0u64 && zero_masks[2u64] == 0u64);
 
+    // Sorted reverse-edge worklist BFS agrees with `propagate_view_mutated_at_8` on chains + cycles.
+    // Sorted by `(callee_function, callee_view)`:
+    //   (fn1, v2) -> (fn0, v1)  [callee=(0,1)]
+    //   (fn0, v1) -> (fn1, v2)  [callee=(1,2)]
+    //   (fn1, v2) -> (fn2, v3)  [callee=(2,3)]
+    //   (fn0, v4) -> (fn2, v4)  [callee=(2,4)]
+    let sorted_edges: [|ess|::ForwardedViewEdge; 4] = [
+        |ess|::ForwardedViewEdge {
+            caller_function: 1u32,
+            caller_view: 2u32,
+            callee_function: 0u32,
+            callee_view: 1u32
+        },
+        |ess|::ForwardedViewEdge {
+            caller_function: 0u32,
+            caller_view: 1u32,
+            callee_function: 1u32,
+            callee_view: 2u32
+        },
+        |ess|::ForwardedViewEdge {
+            caller_function: 1u32,
+            caller_view: 2u32,
+            callee_function: 2u32,
+            callee_view: 3u32
+        },
+        |ess|::ForwardedViewEdge {
+            caller_function: 0u32,
+            caller_view: 4u32,
+            callee_function: 2u32,
+            callee_view: 4u32
+        }
+    ];
+    mutable wl_masks: [u64; 3] = [0u64, 0u64, 8u64];
+    mutable wl_buf: [|ess|::ViewWorkItem; 16];
+    |ess|::propagate_view_mutated_at_8_sorted_worklist(@sorted_edges[..], @mutable wl_masks[..], @mutable wl_buf[..]);
+    require_true(wl_masks[2u64] == 8u64 && wl_masks[1u64] == 4u64 && wl_masks[0u64] == 2u64);
+
     // Binary-search lower-bound lookup over caller-sorted OutgoingArgTransfer rows.
     let blank_origin: |ess|::PtrOrigin = |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_NONE, id: 0u32, offset: 0u32 };
     let sorted_transfers: [|ess|::OutgoingArgTransfer; 3] = [
