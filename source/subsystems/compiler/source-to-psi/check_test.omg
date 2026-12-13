@@ -6605,6 +6605,31 @@ machine check_scalar_types_in_contracts(
     require_true(!compile_and_check_mono(shadowed, ts, prog, mono, ir, cs));
 }
 
+machine check_partial_conformer_contracts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let edge_ensures: @[u8] = "trait Step { machine run(x: u64) -> u64 requires x <= 8 ensures result <= 8; } machine run(n: u64) -> u64 satisfies Step::run ensures result <= 8 { n }";
+    require_true(compile_and_check_mono(edge_ensures, ts, prog, mono, ir, cs));
+    let edge_violate: @[u8] = "trait Step { machine run(x: u64) -> u64 requires x <= 8 ensures result <= 8; } machine run(n: u64) -> u64 satisfies Step::run ensures result <= 8 { 9 }";
+    require_true(!compile_and_check_mono(edge_violate, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+    let edge_requires: @[u8] = "trait Step { machine run(x: u64) -> u64 requires x <= 8 ensures result == x; } machine run(n: u64) -> u64 satisfies Step::run requires n <= 8 { 0 }";
+    require_true(!compile_and_check_mono(edge_requires, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+    let edge_positive: @[u8] = "trait Step { machine run(x: u64) -> u64 requires x <= 8 ensures result == x; } machine run(n: u64) -> u64 satisfies Step::run requires n <= 8 { n }";
+    require_true(compile_and_check_mono(edge_positive, ts, prog, mono, ir, cs));
+    let edge_both: @[u8] = "trait Step { machine run(x: u64) -> u64 requires x <= 8 ensures result == x; } machine run(n: u64) -> u64 satisfies Step::run requires n <= 8 ensures result == n { n }";
+    require_true(compile_and_check_mono(edge_both, ts, prog, mono, ir, cs));
+    let edge_wider: @[u8] = "trait Step { machine run(x: u64) -> u64 requires x <= 8 ensures result <= 8; } machine run(n: u64) -> u64 satisfies Step::run requires n <= 12 { n }";
+    require_true(!compile_and_check_mono(edge_wider, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+}
+
 machine check_m7_traits_satisfies_and_dispatch(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

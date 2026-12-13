@@ -5213,71 +5213,21 @@ public machine emit_decl_contracts_imm_sub(
             true -> |psi|::INST_ERASED | |psi|::INST_CONTRACT_OBSERVATION,
             _ -> |psi|::INST_ERASED
         };
-        let own_ok: bool = match d.contract_count > 0 && d.first_contract < |arena|::MAX_CONTRACTS && d.contract_count <= 32 {
-            true -> {
-                let first_conj: u64 = ir.contract_conjunct_count as u64;
-                let saved_sequential: bool = ir.sequential_contract;
-                let ic0: u64 = ir.inst_count;
-                let start_inst: u64 = match ic0 < |psi|::MAX_INSTS {
-                    true -> ic0 + 1,
-                    _ -> 0
-                };
-                let is_assert: bool = eff_op == |psi|::OP_ASSERT_REQ || eff_op == |psi|::OP_ASSERT_ENS || eff_op == |psi|::OP_PROOF_ASSERT;
-                let ok: bool = walk(
-                    src,
-                    prog,
-                    d.first_contract,
-                    d.contract_count,
-                    first_conj,
-                    0,
-                    want_kind,
-                    eff_op,
-                    assert_imm,
-                    mode,
-                    subst_did,
-                    subst_ca,
-                    res_vid,
-                    rval_sub,
-                    err_pos,
-                    ir
-                );
-                match ok {
-                    true -> |psi|::finalize_contract_group(ir, first_conj, start_inst, is_assert),
-                    _ -> {}
-                };
-                ir.sequential_contract = saved_sequential;
-                ok
-            },
-            _ -> true
-        };
-        let inh_sig: u64 = match own_ok && d.kind == |arena|::DECL_MACHINE && d.contract_count == 0 && d.alias_type_len > 0 {
+        // A declared conformer inherits each omitted kind independently.
+        // Use the selected signature's formal positions for inherited text.
+        let inherited: u64 = match d.kind == |arena|::DECL_MACHINE && d.alias_type_len > 0 && |arena|::count_decl_contracts(prog, d, want_kind) == 0 {
             true -> resolve_machine_satisfies_sig(prog, did),
             _ -> 0
         };
-        transition inh_sig > 0 && inh_sig != did && inh_sig < |arena|::MAX_DECLS {
-            true -> emit_inh(src, prog, inh_sig, want_kind, eff_op, assert_imm, mode, subst_ca, res_vid, rval_sub, err_pos, ir),
-            _ -> own_ok
-        }
-    }
-    machine emit_inh(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        sig_did: u64,
-        want_kind: u8,
-        eff_op: u8,
-        assert_imm: u64,
-        mode: u8,
-        subst_ca: u64,
-        res_vid: u64,
-        rval_sub: @|mcor|::TypeSubst,
-        err_pos: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> bool
-        requires sig_did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let sd: |ptab|::Decl = prog.decls[sig_did];
-        transition sd.contract_count > 0 && sd.first_contract < |arena|::MAX_CONTRACTS && sd.contract_count <= 32 {
+        let owner: |ptab|::Decl = match inherited > 0 && inherited < |arena|::MAX_DECLS {
+            true -> prog.decls[inherited],
+            _ -> d
+        };
+        let formals: u64 = match inherited > 0 {
+            true -> inherited,
+            _ -> subst_did
+        };
+        transition owner.contract_count > 0 && owner.first_contract < |arena|::MAX_CONTRACTS && owner.contract_count <= 32 {
             true -> {
                 let first_conj: u64 = ir.contract_conjunct_count as u64;
                 let saved_sequential: bool = ir.sequential_contract;
@@ -5290,15 +5240,15 @@ public machine emit_decl_contracts_imm_sub(
                 let ok: bool = walk(
                     src,
                     prog,
-                    sd.first_contract,
-                    sd.contract_count,
+                    owner.first_contract,
+                    owner.contract_count,
                     first_conj,
                     0,
                     want_kind,
                     eff_op,
                     assert_imm,
                     mode,
-                    sig_did,
+                    formals,
                     subst_ca,
                     res_vid,
                     rval_sub,
