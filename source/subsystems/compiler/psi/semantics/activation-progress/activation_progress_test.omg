@@ -416,3 +416,26 @@ public machine test_inter_machine_unranked_call_cycle()
         64u64
     ) == |ap|::STATUS_OK);
 }
+
+public machine test_tarjan_unranked_call_cycle_scc()
+    satisfies ActivationProgressTests::run
+    crashes? Trap
+{
+    // 0 (ranked) <-> 1 (ranked) -> 2 (unranked) -> 3 (ranked) -> 4 (unranked)
+    let offsets: [u64; 6] = [0u64, 1u64, 3u64, 4u64, 5u64, 5u64];
+    let targets: [u64; 5] = [1u64, 0u64, 2u64, 3u64, 4u64];
+    let unranked_ok: [bool; 5] = [false, false, true, false, true];
+    require_true(!|ap|::has_unranked_call_cycle_scc(@unranked_ok[..], @offsets[..], @targets[..]));
+
+    // Making node 1 unranked turns 0 <-> 1 into an unranked call cycle.
+    let unranked_bad: [bool; 5] = [false, true, true, false, true];
+    require_true(|ap|::has_unranked_call_cycle_scc(@unranked_bad[..], @offsets[..], @targets[..]));
+
+    // Self-loop on unranked node 2 is detected; self-loop on ranked node 2 is allowed.
+    let self_offsets: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
+    let self_targets: [u64; 3] = [1u64, 2u64, 2u64];
+    let self_unranked: [bool; 3] = [false, false, true];
+    let self_ranked: [bool; 3] = [false, false, false];
+    require_true(|ap|::has_unranked_call_cycle_scc(@self_unranked[..], @self_offsets[..], @self_targets[..]));
+    require_true(!|ap|::has_unranked_call_cycle_scc(@self_ranked[..], @self_offsets[..], @self_targets[..]));
+}
