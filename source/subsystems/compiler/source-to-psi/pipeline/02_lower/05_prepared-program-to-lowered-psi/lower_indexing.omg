@@ -651,6 +651,7 @@ machine lower_contract_plain_leaf(
             (bty == |psi|::TY_ARRAY || (is_br && ir.borrowed_array_params[pid])) && |lcor|::span_eq(src, f_pos, f_len, @kw_len[..]) ->
                 emit_const_len(prog, i + 3, p.field_count, exp_ty, pos, ir),
             bty == |psi|::TY_SLICE && |lcor|::span_eq(src, f_pos, f_len, @kw_len[..]) -> emit_sl_len(prog, i + 3, pid, exp_ty, pos, ir),
+            rec_ty == |psi|::TY_FIELD_INFO -> |lcor|::emit_field_info_scalar(|lcor|::field_info_selector(src, f_pos, f_len), pid, is_br, exp_ty, i + 3, pos, ir),
             rec_ty == |psi|::TY_CODE_LAYOUT -> emit_cl_contract_field(src, prog, ts, i, pid, f_pos, f_len, is_br, exp_ty, pos, base, ir),
             |psi|::is_layout_storage_type(rec_ty) -> {
                 let did: u64 = |lcor|::resolve_ls_or_data_did(prog, rec_ty);
@@ -3510,8 +3511,7 @@ machine try_qual_call(
             true -> {
                 ir.erased_mode = |psi|::INST_ERASED;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let vid: u64 = match ok_rp && exact {
             true -> |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, a.val_id, b.val_id, 0, pos, ir),
@@ -4216,8 +4216,7 @@ public machine lower_slice_arg(
             true -> {
                 ir.val_elem_types[er.val_id] = eff_elem;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         er
     }
@@ -7076,8 +7075,7 @@ public machine lower_index_read(
             true -> {
                 ir.val_elem_types[vid] = in_et;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition iid > 0 {
             true -> |lcor|::ExprResult { val_id: vid, type_id: ety, next_tok: next_i },
@@ -7247,8 +7245,7 @@ machine bind_one_rec_pat_field(
             true -> {
                 ir.val_elem_types[vid] = ety1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let ck: u8 = |lcor|::type_copy_kind(prog, fi.type_id);
         let pid: u64 = match vid > 0 {
@@ -7278,8 +7275,7 @@ machine bind_one_rec_pat_field(
             true -> {
                 ir.borrowed_array_params[pid] = true;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let sid: u64 = match pid > 0 {
             true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: fi.type_id, dst: pid, arg0: vid, arg1: 0, imm: 0, src_tok: b_pos }, b_pos),
@@ -7463,8 +7459,7 @@ machine bind_sum_value(
         true -> {
             ir.val_elem_types[vid] = be;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let pid: u64 = match vid > 0 {
         true ->
@@ -7760,8 +7755,7 @@ public machine lower_let_rec_destructure(
             true -> {
                 ir.place_consumed[pid] = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition end_b > 0 && mv_ok {
             true -> next_i,
@@ -7838,8 +7832,7 @@ public machine finish_checked_subslice(
                 true -> {
                     ir.val_elem_types[result.val_id] = element_type;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             result
         },
@@ -8683,15 +8676,13 @@ machine lower_content_identity(
     match predicate_value > 0 && !is_interval && subst_call_args == 0 && result_value > 0 && left_term.count == 1 && left_term.input_place > 0
             && left_term.domain_mask != 0 && left_term.counted_projection > 0 && left_term.counted_projection == right_term.counted_projection {
         true -> bind_counted_result(ir, left_term, right_term, result_value, predicate_value),
-        _ -> {
-        }
+        _ -> {}
     };
     match is_interval && predicate_value > 0 && left_term.domain_mask != 0 && left_term.domain_mask == right_term.domain_mask {
         true -> {
             ir.content_conserved_mask = ir.content_conserved_mask | left_term.domain_mask;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     ir.erased_mode = saved_erasure;
     let call_site_rp: u64 = match is_interval && predicate_value == 0 && subst_call_args > 0 {
@@ -8756,12 +8747,10 @@ machine lower_content_identity(
                         ir.insts[first_cast].arg1 = predicate;
                         ir.insts[second_cast].arg1 = predicate;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         machine projection_read(
             ir: @|psi|::TerminalMachine,

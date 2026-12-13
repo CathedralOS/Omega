@@ -8,25 +8,26 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_psi}/semantics/integer_operations.omg as integers;
 
-public const EVAL_MAX_FNS: u64 = 16;
+public const EVAL_MAX_FNS: u64 = 64;
 public const EVAL_MEM_BYTES: u64 = 196608;
 public const EVAL_MAX_STEPS: u64 = 20000;
 public const EVAL_MAX_FRAMES: u64 = 16;
 
 public data EvalIrPool {
+    checked_boolean: bool;
     fn_count: u64;
-    fn_decl_id: [u64; 16];
-    fn_first_blk: [u16; 16];
-    fn_blk_cnt: [u16; 16];
-    fn_first_place: [u16; 16];
-    fn_place_cnt: [u16; 16];
-    fn_first_val: [u16; 16];
-    fn_val_cnt: [u16; 16];
-    fn_first_inst: [u16; 16];
-    fn_inst_cnt: [u16; 16];
-    fn_first_carg: [u16; 16];
-    fn_carg_cnt: [u16; 16];
-    fn_ret_type: [u16; 16];
+    fn_decl_id: [u64; 64];
+    fn_first_blk: [u16; 64];
+    fn_blk_cnt: [u16; 64];
+    fn_first_place: [u16; 64];
+    fn_place_cnt: [u16; 64];
+    fn_first_val: [u16; 64];
+    fn_val_cnt: [u16; 64];
+    fn_first_inst: [u16; 64];
+    fn_inst_cnt: [u16; 64];
+    fn_first_carg: [u16; 64];
+    fn_carg_cnt: [u16; 64];
+    fn_ret_type: [u16; 64];
 
     blk_count: u64;
     place_count: u64;
@@ -38,6 +39,8 @@ public data EvalIrPool {
     places: [|psi|::Place; 512];
     vals: [|psi|::Val; 1024];
     insts: [|psi|::Inst; 1024];
+    inst_flags: [u8; 1024];
+    field_selectors: [u16; 1024];
     call_args: [u64; 512];
     call_arg_offs: [u64; 512];
 }
@@ -47,6 +50,7 @@ public machine reset_eval_pool(
 )
     terminates?
 {
+    pool.checked_boolean = false;
     pool.fn_count = 0;
     pool.blk_count = 0;
     pool.place_count = 0;
@@ -69,7 +73,7 @@ public machine find_fn_in_pool(
     ) -> u64
         terminates?
     {
-        transition i < pool.fn_count && i < 16 {
+        transition i < pool.fn_count && i < EVAL_MAX_FNS {
             true -> step(pool, did, i),
             _ -> 255
         }
@@ -79,7 +83,7 @@ public machine find_fn_in_pool(
         did: u64,
         i: u64
     ) -> u64
-        requires i < 16
+        requires i < EVAL_MAX_FNS
         terminates?
     {
         transition pool.fn_decl_id[i] == did {
@@ -108,10 +112,10 @@ public machine add_ir_to_pool(
     let nv: u64 = ir.val_count;
     let ni: u64 = ir.inst_count;
     let nc: u64 = ir.call_arg_count;
-    let fit: bool = fc < 16 && bc <= 256 && nb <= 256 - bc && pc <= 512 && np <= 512 - pc && vc <= 1024 && nv <= 1024 - vc && ic <= 1024 && ni <= 1024 - ic
-        && cc <= 512 && nc <= 512 - cc;
+    let fit: bool = (pool.checked_boolean || fc < 16) && fc < EVAL_MAX_FNS && bc <= 256 && nb <= 256 - bc && pc <= 512 && np <= 512 - pc && vc <= 1024
+        && nv <= 1024 - vc && ic <= 1024 && ni <= 1024 - ic && cc <= 512 && nc <= 512 - cc;
     transition {
-        existing < 16 -> existing,
+        existing < EVAL_MAX_FNS -> existing,
         fit -> commit(pool, did, ir, fc, bc, pc, vc, ic, cc, nb, np, nv, ni, nc),
         _ -> 255
     }
@@ -131,7 +135,7 @@ public machine add_ir_to_pool(
         ni: u64,
         nc: u64
     ) -> u64
-        requires fc < 16, bc <= 256, nb <= 256 - bc, pc <= 512, np <= 512 - pc, vc <= 1024, nv <= 1024 - vc, ic <= 1024, ni <= 1024 - ic, cc <= 512, nc <= 512 - cc
+        requires fc < EVAL_MAX_FNS, bc <= 256, nb <= 256 - bc, pc <= 512, np <= 512 - pc, vc <= 1024, nv <= 1024 - vc, ic <= 1024, ni <= 1024 - ic, cc <= 512, nc <= 512 - cc
         terminates?
     {
         pool.fn_decl_id[fc] = did;
@@ -171,8 +175,7 @@ public machine add_ir_to_pool(
     {
         transition k < cnt && k < 255 && base + k < 256 {
             true -> step_b(pool, ir, base, cnt, k),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_b(
             pool: @mutable EvalIrPool,
@@ -202,8 +205,7 @@ public machine add_ir_to_pool(
     {
         transition k < cnt && k < 127 && base + k < 512 {
             true -> step_p(pool, ir, base, cnt, k),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_p(
             pool: @mutable EvalIrPool,
@@ -233,8 +235,7 @@ public machine add_ir_to_pool(
     {
         transition k < cnt && k < 1023 && base + k < 1024 {
             true -> step_v(pool, ir, base, cnt, k),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_v(
             pool: @mutable EvalIrPool,
@@ -264,8 +265,7 @@ public machine add_ir_to_pool(
     {
         transition k < cnt && k < 1023 && base + k < 1024 {
             true -> step_i(pool, ir, base, cnt, k),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_i(
             pool: @mutable EvalIrPool,
@@ -278,6 +278,8 @@ public machine add_ir_to_pool(
             terminates?
         {
             pool.insts[base + k] = ir.insts[k + 1];
+            pool.inst_flags[base + k] = ir.inst_flags[k + 1];
+            pool.field_selectors[base + k] = ir.inst_field_idx[k + 1];
             transition {
                 _ -> cp_insts(pool, ir, base, cnt, k + 1)
             }
@@ -295,8 +297,7 @@ public machine add_ir_to_pool(
     {
         transition k < cnt && k < 511 && base + k < 512 {
             true -> step_c(pool, ir, base, cnt, k),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_c(
             pool: @mutable EvalIrPool,
@@ -686,8 +687,7 @@ machine mem_alloc(
     {
         transition i < end && i < EVAL_MEM_BYTES {
             true -> step_z(vm, i, end),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_z(
             vm: @mutable PlanVm,
@@ -810,8 +810,7 @@ machine mem_write_u64(
     };
     transition addr <= EVAL_MEM_BYTES && w <= EVAL_MEM_BYTES - addr {
         true -> walk_wr(vm, addr, val, w, 0),
-        _ -> {
-        }
+        _ -> {}
     }
     machine walk_wr(
         vm: @mutable PlanVm,
@@ -825,8 +824,7 @@ machine mem_write_u64(
     {
         transition k < w && k < 8 && addr + k < EVAL_MEM_BYTES {
             true -> step_wr(vm, addr, val, w, k),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_wr(
             vm: @mutable PlanVm,
@@ -856,8 +854,7 @@ machine mem_copy(
 {
     transition dst <= EVAL_MEM_BYTES && src_a <= EVAL_MEM_BYTES && len <= EVAL_MEM_BYTES - dst && len <= EVAL_MEM_BYTES - src_a {
         true -> walk_cp(vm, dst, src_a, len, 0),
-        _ -> {
-        }
+        _ -> {}
     }
     machine walk_cp(
         vm: @mutable PlanVm,
@@ -871,8 +868,7 @@ machine mem_copy(
     {
         transition k < len && k < EVAL_MEM_BYTES && dst + k < EVAL_MEM_BYTES && src_a + k < EVAL_MEM_BYTES {
             true -> step_cp(vm, dst, src_a, len, k),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_cp(
             vm: @mutable PlanVm,
@@ -1344,7 +1340,7 @@ machine vm_push_frame(
     terminates?
 {
     let sp: u64 = vm.sp;
-    transition sp < EVAL_MAX_FRAMES && fn_slot < pool.fn_count && fn_slot < 16 {
+    transition sp < EVAL_MAX_FRAMES && fn_slot < pool.fn_count && fn_slot < EVAL_MAX_FNS {
         true -> init_f(prog, pool, vm, sp, fn_slot, arg_vals, argc, ret_dst_vid, ret_ty),
         _ -> false
     }
@@ -1359,7 +1355,7 @@ machine vm_push_frame(
         ret_dst_vid: u64,
         ret_ty: u16
     ) -> bool
-        requires sp < EVAL_MAX_FRAMES, fn_slot < 16
+        requires sp < EVAL_MAX_FRAMES, fn_slot < EVAL_MAX_FNS
         terminates?
     {
         let pc: u64 = pool.fn_place_cnt[fn_slot] as u64;
@@ -1388,7 +1384,7 @@ machine vm_push_frame(
         ret_dst_vid: u64,
         ret_ty: u16
     ) -> bool
-        requires sp < EVAL_MAX_FRAMES, fn_slot < 16, pbase < 512, pc < 512 - pbase, rbase < 2048, vc < 2048 - rbase
+        requires sp < EVAL_MAX_FRAMES, fn_slot < EVAL_MAX_FNS, pbase < 512, pc < 512 - pbase, rbase < 2048, vc < 2048 - rbase
         terminates?
     {
         let f_pl: u64 = pool.fn_first_place[fn_slot] as u64;
@@ -1458,7 +1454,10 @@ machine vm_push_frame(
         terminates?
     {
         let pl: |psi|::Place = pool.places[f_pl + k];
-        let sz: u64 = vm_type_size(prog, pl.type_id, pl.elem_type, pl.field_count);
+        let sz: u64 = match pl.type_id == |psi|::TY_FIELD_INFO && pl.field_count == 4 {
+            true -> 24,
+            _ -> vm_type_size(prog, pl.type_id, pl.elem_type, pl.field_count)
+        };
         let is_param: bool = pl.kind == |psi|::PLACE_PARAM;
         let has_arg: bool = is_param && param_k < argc && param_k < arg_vals.length;
         let av: u64 = match has_arg {
@@ -1473,8 +1472,7 @@ machine vm_push_frame(
         let pslot: u64 = (pbase + k) + 1;
         match pslot < 512 {
             true -> wr_pa(vm, pslot, addr),
-            _ -> {
-            }
+            _ -> {}
         };
         let next_pk: u64 = match is_param && param_k < argc {
             true -> param_k + 1,
@@ -1482,8 +1480,7 @@ machine vm_push_frame(
         };
         match has_arg && !alias_agg {
             true -> init_param(prog, vm, pl, addr, sz, av),
-            _ -> {
-            }
+            _ -> {}
         };
         transition addr > 0 || sz == 0 {
             true -> walk_alloc(prog, pool, vm, f_pl, pc, pbase, arg_vals, argc, k + 1, next_pk),
@@ -1788,8 +1785,7 @@ machine vm_try_core_call(
         let ok_plan: bool = plan_ptr > 0 && cur_rc < 32;
         match ok_plan {
             true -> mem_write_u64(vm, vm_add_off(plan_ptr, cnt_off), cur_rc + 1, 8),
-            _ -> {
-            }
+            _ -> {}
         };
         let is_reg: bool = p1_l > 0 && span_has_ident(src, p1_s, p1_l, "AccessRegion");
         let is_ts: bool = p1_l > 0 && span_has_ident(src, p1_s, p1_l, "TypeSchema");
@@ -2029,8 +2025,7 @@ machine vm_try_core_call(
                 mem_write_u64(vm, vm_add_off(buf, find_member_off(src, prog, tf_did, "pointer_alignment")), 8, 8);
                 mem_write_u64(vm, vm_add_off(buf, find_member_off(src, prog, tf_did, "little_endian")), 1, 1);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         vm.reg[dst_slot] = buf;
         buf > 0
@@ -2068,8 +2063,7 @@ machine vm_try_core_call(
                 mem_copy(vm, vm_add_off(buf, find_member_off(src, prog, ap_did, "issuance")), iss_ptr, iss_sz);
                 mem_write_u64(vm, vm_add_off(buf, find_member_off(src, prog, ap_did, "field_count")), 0, 8);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         vm.reg[dst_slot] = buf;
         buf > 0
@@ -2111,6 +2105,38 @@ machine vm_try_core_call(
 }
 
 // Run PlanVm until root frame returns or EVAL_MAX_STEPS exhausted.
+public data BooleanEvaluation [copy] {
+    ok: bool;
+    value: u64;
+    steps: u64;
+}
+
+// Only checked, effect-free bodies are admitted by the driver. Their calls
+// must resolve to actual bodies in this pool, including reflection visitors.
+public machine evaluate_checked_boolean(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    pool: @EvalIrPool
+) -> BooleanEvaluation
+    terminates?
+{
+    mutable vm: PlanVm;
+    vm.ok = true;
+    let arguments: [u64; 1] = [0u64];
+    let pushed: bool = pool.checked_boolean && pool.fn_count > 0 && pool.fn_ret_type[0] == |psi|::TY_BOOL && vm_push_frame(
+        program,
+        pool,
+        @mutable vm,
+        0,
+        @arguments[..],
+        0,
+        0,
+        |psi|::TY_BOOL
+    );
+    let ok: bool = pushed && run_vm(source, program, pool, @mutable vm) && vm.ret_val <= 1;
+    BooleanEvaluation { ok: ok, value: vm.ret_val, steps: vm.steps }
+}
+
 machine run_vm(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -2148,7 +2174,7 @@ machine run_vm(
     {
         vm.steps = vm.steps + 1;
         let fr: EvalFrame = vm.frames[top];
-        let fn_ok: bool = fr.fn_slot < 16;
+        let fn_ok: bool = fr.fn_slot < EVAL_MAX_FNS;
         let f_in: u64 = match fn_ok {
             true -> (pool.fn_first_inst[fr.fn_slot] as u64),
             _ -> 0
@@ -2189,7 +2215,7 @@ machine run_vm(
         fr: EvalFrame,
         islot: u64
     ) -> bool
-        requires top < EVAL_MAX_FRAMES, fr.fn_slot < 16, fr.inst_idx <= 1024, islot < 1024
+        requires top < EVAL_MAX_FRAMES, fr.fn_slot < EVAL_MAX_FNS, fr.inst_idx <= 1024, islot < 1024
         terminates?
     {
         let ins: |psi|::Inst = pool.insts[islot];
@@ -2212,6 +2238,102 @@ machine run_vm(
         let operation: u8 = ins.op;
         let shift: bool = operation == |psi|::OP_SHL || operation == |psi|::OP_SHR;
         transition {
+            pool.checked_boolean && (pool.inst_flags[islot] & |psi|::INST_ERASED) != 0 && operation != |psi|::OP_JUMP -> {
+                match operation == |psi|::OP_BRANCH {
+                    true -> jump_blk(pool, vm, top, f_bk, ins.imm),
+                    _ -> {}
+                };
+                walk(src, prog, pool, vm)
+            },
+            pool.checked_boolean && (|psi|::int_bit_width(|psi|::strip_domains(prog, ins.type_id)) > 64 || |psi|::is_float_type(|psi|::strip_domains(prog, ins.type_id))) ->
+                fail_vm(vm, 214),
+            pool.checked_boolean && operation == |psi|::OP_MAKE_CASE && (ins.type_id != |psi|::TY_U8 || ins.imm > 255 || ins.arg1 > 16 || (ins.arg1 > 0 && ins.arg0 == 0)) ->
+                fail_vm(vm, 215),
+            pool.checked_boolean && (operation == |psi|::OP_DEREF_FIELD_READ || operation == |psi|::OP_FIELD_READ) && reads_field_info(pool, f_pl, ins) -> {
+                let address: u64 = read_pa(vm, pb, ins.arg0);
+                let base: u64 = match operation == |psi|::OP_DEREF_FIELD_READ {
+                    true -> mem_read_u64(vm, address, 8, false),
+                    _ -> address
+                };
+                let handle: u64 = mem_read_u64(vm, base, 8, false);
+                let selector: u64 = pool.field_selectors[islot] as u64;
+                transition base > 0 && project_info(prog, vm, rb, ins, handle, selector) {
+                    true -> walk(src, prog, pool, vm),
+                    _ -> fail_vm(vm, 206)
+                }
+            },
+            pool.checked_boolean && (operation == |psi|::OP_SLICE_READ || operation == |psi|::OP_SLICE_WRITE) -> {
+                let write: bool = operation == |psi|::OP_SLICE_WRITE;
+                let header: u64 = read_pa(
+                    vm,
+                    pb,
+                    match write {
+                        true -> ins.dst,
+                        _ -> ins.arg0
+                    }
+                );
+                let index: u64 = match write {
+                    true -> a0v,
+                    _ -> a1v
+                };
+                let address: u64 = mem_read_u64(vm, header, 8, false);
+                let count: u64 = mem_read_u64(vm, vm_add_off(header, 8), 8, false);
+                let stride: u64 = vm_elem_stride(prog, ins.type_id);
+                let size: u64 = vm_type_size(prog, ins.type_id, 0, 1);
+                let aggregate: bool = vm_is_agg_ty(prog, ins.type_id, 0, 1);
+                transition header > 0 && address > 0 && address <= EVAL_MEM_BYTES && index < count && count <= EVAL_MEM_BYTES && size > 0 && size <= stride
+                        && stride <= EVAL_MEM_BYTES && count * stride <= EVAL_MEM_BYTES - address {
+                    true -> {
+                        let element: u64 = vm_add_off(address, index * stride);
+                        match {
+                            write && aggregate -> mem_copy(vm, element, a1v, size),
+                            write -> mem_write_u64(vm, element, a1v, size),
+                            aggregate -> set_reg(vm, rb, ins.dst, element),
+                            _ -> {
+                                let value: u64 = mem_read_u64(vm, element, size, false);
+                                set_reg(vm, rb, ins.dst, value);
+                            }
+                        };
+                        walk(src, prog, pool, vm)
+                    },
+                    _ -> fail_vm(vm, 216)
+                }
+            },
+            pool.checked_boolean && operation == |psi|::OP_MAKE_SUBSLICE -> {
+                let start: u64 = read_reg_off(vm, rb, (ins.imm >> 16) & 65535);
+                let end: u64 = read_reg_off(vm, rb, ins.imm & 65535);
+                let array: |psi|::Place = get_place(pool, f_pl, ins.arg0);
+                let stride: u64 = vm_elem_stride(prog, array.elem_type);
+                let address: u64 = read_pa(vm, pb, ins.arg0);
+                let data_address: u64 = match |psi|::is_borrow_type(array.type_id) {
+                    true -> mem_read_u64(vm, address, 8, false),
+                    _ -> address
+                };
+                let header: u64 = read_pa(vm, pb, ins.arg1);
+                transition (|psi|::is_borrow_type(array.type_id) || array.type_id == |psi|::TY_ARRAY) && data_address > 0 && header > 0 && start <= end
+                        && end <= array.field_count && end <= 256 && stride > 0 && stride <= 4096 && data_address <= EVAL_MEM_BYTES && end * stride <= EVAL_MEM_BYTES - data_address {
+                    true -> {
+                        mem_write_u64(vm, header, data_address + start * stride, 8);
+                        mem_write_u64(vm, vm_add_off(header, 8), end - start, 8);
+                        set_reg(vm, rb, ins.dst, header);
+                        walk(src, prog, pool, vm)
+                    },
+                    _ -> fail_vm(vm, 207)
+                }
+            },
+            pool.checked_boolean && operation == |psi|::OP_RECAST && ins.imm == |psi|::ACCESS_SHARED && ins.type_id == |psi|::TY_BORROW && a0v > 0 && a0v < EVAL_MEM_BYTES -> {
+                // An admitted shared reinterpretation preserves the address.
+                // Its subsequent dereference reads the destination carrier.
+                set_reg(vm, rb, ins.dst, a0v);
+                walk(src, prog, pool, vm)
+            },
+            pool.checked_boolean && operation == |psi|::OP_RECAST && (ins.imm >> 8) == |psi|::RECAST_FLAG_SLICE_TO_ARR -> {
+                let array_address: u64 = mem_read_u64(vm, a0v, 8, false);
+                set_reg(vm, rb, ins.dst, array_address);
+                walk(src, prog, pool, vm)
+            },
+            pool.checked_boolean && operation == |psi|::OP_REFLECT_QUERY && ins.imm != |psi|::REFLECT_Q_FIELD -> fail_vm(vm, 208),
+            pool.checked_boolean && operation == |psi|::OP_CALL && ins.imm > 16 -> fail_vm(vm, 209),
             shift || operation == |psi|::OP_ADD_TRAP || operation == |psi|::OP_SUB_TRAP || operation == |psi|::OP_MUL_TRAP || operation == |psi|::OP_DIV_TRAP || operation == |psi|::OP_MOD_TRAP || operation == |psi|::OP_NEG_TRAP || operation == |psi|::OP_ADD_WRAP || operation == |psi|::OP_SUB_WRAP -> {
                 let carrier: u16 = |psi|::strip_domains(prog, ins.type_id);
                 let computed: |integers|::IntegerResult = match shift {
@@ -2230,6 +2352,45 @@ machine run_vm(
                         set_reg(vm, rb, ins.dst, computed.value);
                         walk(src, prog, pool, vm)
                     }
+                }
+            },
+            pool.checked_boolean && (operation == |psi|::OP_CMP_LT || operation == |psi|::OP_CMP_LE || operation == |psi|::OP_CMP_EQ || operation == |psi|::OP_CMP_NEQ) -> {
+                let left_type: u16 = value_type(prog, pool, fr.fn_slot, ins.arg0);
+                let right_type: u16 = value_type(prog, pool, fr.fn_slot, ins.arg1);
+                let left_width: u64 = |psi|::int_bit_width(left_type);
+                let right_width: u64 = |psi|::int_bit_width(right_type);
+                let booleans: bool = left_type == |psi|::TY_BOOL && right_type == |psi|::TY_BOOL && (operation == |psi|::OP_CMP_EQ || operation == |psi|::OP_CMP_NEQ);
+                let integers: bool = left_type != |psi|::TY_BOOL && right_type != |psi|::TY_BOOL && left_width > 0 && left_width <= 64 && right_width > 0
+                    && right_width <= 64;
+                transition booleans || integers {
+                    true -> {
+                        let left: u64 = |integers|::extend(a0v, left_width, |psi|::is_signed_type(left_type));
+                        let right: u64 = |integers|::extend(a1v, right_width, |psi|::is_signed_type(right_type));
+                        let left_negative: bool = |psi|::is_signed_type(left_type) && (left >> 63) != 0;
+                        let right_negative: bool = |psi|::is_signed_type(right_type) && (right >> 63) != 0;
+                        let equal: bool = left_negative == right_negative && left == right;
+                        let less: bool = match left_negative == right_negative {
+                            true -> left < right,
+                            _ -> left_negative
+                        };
+                        let result: bool = match operation {
+                            |psi|::OP_CMP_EQ -> equal,
+                            |psi|::OP_CMP_NEQ -> !equal,
+                            |psi|::OP_CMP_LE -> less || equal,
+                            _ -> less
+                        };
+                        set_reg(
+                            vm,
+                            rb,
+                            ins.dst,
+                            match result {
+                                true -> 1,
+                                _ -> 0
+                            }
+                        );
+                        walk(src, prog, pool, vm)
+                    },
+                    _ -> fail_vm(vm, 210)
                 }
             },
             operation == |psi|::OP_CMP_LT || operation == |psi|::OP_CMP_LE -> {
@@ -2256,6 +2417,68 @@ machine run_vm(
         }
     }
 
+    machine reads_field_info(
+        pool: @EvalIrPool,
+        first_place: u64,
+        instruction: |psi|::Inst
+    ) -> bool
+        terminates?
+    {
+        let place: |psi|::Place = get_place(pool, first_place, instruction.arg0);
+        place.type_id == |psi|::TY_FIELD_INFO || (|psi|::is_borrow_type(place.type_id) && place.elem_type == |psi|::TY_FIELD_INFO)
+    }
+    machine project_info(
+        program: @|pops|::ProgramArena,
+        vm: @mutable PlanVm,
+        register_base: u64,
+        instruction: |psi|::Inst,
+        handle: u64,
+        selector: u64
+    ) -> bool
+        terminates?
+    {
+        let declaration: u64 = handle >> 16;
+        let position: u64 = handle & 65535;
+        transition declaration > 0 && declaration <= program.decl_count && declaration < |arena|::MAX_DECLS {
+            true -> {
+                let first: u64 = program.decls[declaration].first_member;
+                let member: u64 = member_index(first, position);
+                transition position < program.decls[declaration].member_count && member < |arena|::MAX_MEMBERS && selector > 0 && selector <= |psi|::FIELD_INFO_STABLE_NUMBER
+                        && selector - 1 == instruction.arg1 {
+                    true -> {
+                        let number: bool = program.layout_plans.member_has_stable_id[member] != 0;
+                        let value: u64 = match selector {
+                            |psi|::FIELD_INFO_DECLARATION_POSITION -> position,
+                            |psi|::FIELD_INFO_IS_ERASED ->
+                                match vm_member_is_erased(program, member) {
+                                    true -> 1,
+                                    _ -> 0
+                                },
+                            |psi|::FIELD_INFO_HAS_STABLE_NUMBER ->
+                                match number {
+                                    true -> 1,
+                                    _ -> 0
+                                },
+                            _ -> program.layout_plans.member_stable_id[member]
+                        };
+                        set_reg(vm, register_base, instruction.dst, value);
+                        true
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    machine member_index(
+        first: u64,
+        position: u64
+    ) -> u64 {
+        transition first < |arena|::MAX_MEMBERS && position < |arena|::MAX_MEMBERS - first {
+            true -> (first + position),
+            _ -> (|arena|::MAX_MEMBERS)
+        }
+    }
     machine value_type(
         program: @|pops|::ProgramArena,
         pool: @EvalIrPool,
@@ -2291,7 +2514,7 @@ machine run_vm(
         a0v: u64,
         a1v: u64
     ) -> bool
-        requires top < EVAL_MAX_FRAMES, fr.fn_slot < 16, fr.inst_idx <= 1024
+        requires top < EVAL_MAX_FRAMES, fr.fn_slot < EVAL_MAX_FNS, fr.inst_idx <= 1024
         terminates?
     {
         transition ins.op {
@@ -2398,6 +2621,7 @@ machine run_vm(
                 set_reg(vm, rb, ins.dst, sv25);
                 walk(src, prog, pool, vm)
             }, // OP_SELECT
+            _ if pool.checked_boolean -> fail_vm(vm, 211),
             _ -> walk(src, prog, pool, vm)
         }
     }
@@ -2416,7 +2640,7 @@ machine run_vm(
         a0v: u64,
         a1v: u64
     ) -> bool
-        requires top < EVAL_MAX_FRAMES, fr.fn_slot < 16, fr.inst_idx <= 1024
+        requires top < EVAL_MAX_FRAMES, fr.fn_slot < EVAL_MAX_FNS, fr.inst_idx <= 1024
         terminates?
     {
         transition ins.op {
@@ -2562,7 +2786,10 @@ machine run_vm(
                 let pa54: u64 = read_pa(vm, pb, ins.arg0);
                 let ba: u64 = mem_read_u64(vm, pa54, 8, false);
                 let sz: u64 = vm_type_size(prog, ins.type_id, 0, 1);
-                let rv54: u64 = mem_read_u64(vm, ba, sz, false);
+                let rv54: u64 = match pool.checked_boolean && vm_is_agg_ty(prog, ins.type_id, 0, 1) {
+                    true -> ba,
+                    _ -> mem_read_u64(vm, ba, sz, false)
+                };
                 set_reg(vm, rb, ins.dst, rv54);
                 walk(src, prog, pool, vm)
             }, // OP_DEREF_READ
@@ -2570,7 +2797,10 @@ machine run_vm(
                 let pa55: u64 = read_pa(vm, pb, ins.dst);
                 let ba: u64 = mem_read_u64(vm, pa55, 8, false);
                 let sz: u64 = vm_type_size(prog, ins.type_id, 0, 1);
-                mem_write_u64(vm, ba, a0v, sz);
+                match pool.checked_boolean && vm_is_agg_ty(prog, ins.type_id, 0, 1) {
+                    true -> mem_copy(vm, ba, a0v, sz),
+                    _ -> mem_write_u64(vm, ba, a0v, sz)
+                };
                 walk(src, prog, pool, vm)
             }, // OP_DEREF_WRITE
             85 -> {
@@ -2581,6 +2811,7 @@ machine run_vm(
                 exec_reflect_query(src, prog, vm, rb, ins);
                 walk(src, prog, pool, vm)
             }, // OP_REFLECT_QUERY
+            _ if pool.checked_boolean -> fail_vm(vm, 212),
             _ -> walk(src, prog, pool, vm)
         }
     }
@@ -2679,8 +2910,7 @@ machine run_vm(
     {
         match v > 0 && rb < 2048 && v < 2048 - rb {
             true -> wr(vm, rb + v, val),
-            _ -> {
-            }
+            _ -> {}
         }
         machine wr(
             vm: @mutable PlanVm,
@@ -2787,8 +3017,7 @@ machine run_vm(
     {
         transition dst <= EVAL_MEM_BYTES && len <= EVAL_MEM_BYTES - dst {
             true -> walk_z(vm, dst, len, 0),
-            _ -> {
-            }
+            _ -> {}
         }
         machine walk_z(
             vm: @mutable PlanVm,
@@ -2801,8 +3030,7 @@ machine run_vm(
         {
             transition k < len && k < EVAL_MEM_BYTES && dst + k < EVAL_MEM_BYTES {
                 true -> step_z(vm, dst, len, k),
-                _ -> {
-                }
+                _ -> {}
             }
             machine step_z(
                 vm: @mutable PlanVm,
@@ -3037,7 +3265,18 @@ machine run_vm(
             true -> raw_st,
             _ -> vm_elem_stride(prog, ety)
         };
-        let base_a: u64 = vm_add_off(pa, foff);
+        let address: u64 = match pool.checked_boolean && |psi|::is_borrow_type(pl.type_id) {
+            true -> mem_read_u64(vm, pa, 8, false),
+            _ -> pa
+        };
+        let base_a: u64 = vm_add_off(address, foff);
+        match pool.checked_boolean && (address == 0 || idx >= alen || alen > 256 || esz == 0 || esz > 4096) {
+            true -> {
+                vm.ok = false;
+                vm.err_kind = 213;
+            },
+            _ -> {}
+        };
         let eaddr: u64 = match idx < alen && alen <= 256 && esz <= 4096 {
             true -> vm_add_off(base_a, idx * esz),
             _ -> base_a
@@ -3086,7 +3325,18 @@ machine run_vm(
             true -> raw_st,
             _ -> vm_elem_stride(prog, ety)
         };
-        let base_a: u64 = vm_add_off(pa, foff);
+        let address: u64 = match pool.checked_boolean && |psi|::is_borrow_type(pl.type_id) {
+            true -> mem_read_u64(vm, pa, 8, false),
+            _ -> pa
+        };
+        let base_a: u64 = vm_add_off(address, foff);
+        match pool.checked_boolean && (address == 0 || idx >= alen || alen > 256 || esz == 0 || esz > 4096) {
+            true -> {
+                vm.ok = false;
+                vm.err_kind = 213;
+            },
+            _ -> {}
+        };
         let eaddr: u64 = match idx < alen && alen <= 256 && esz <= 4096 {
             true -> vm_add_off(base_a, idx * esz),
             _ -> base_a
@@ -3157,11 +3407,10 @@ machine run_vm(
         gather_args(pool, vm, rb, f_ca, ins.arg1, argc, @mutable args, 0);
         let fn_slot: u64 = find_fn_in_pool(pool, ins.arg0);
         let cur_fr: EvalFrame = vm.frames[top];
-        let is_tail: bool = fn_slot < 16 && next_is_tail_ret(pool, cur_fr, ins.dst);
+        let is_tail: bool = fn_slot < EVAL_MAX_FNS && next_is_tail_ret(pool, cur_fr, ins.dst);
         transition {
-            vm_try_core_call(src, prog, vm, ins.arg0, @args[..], argc, ins.dst, rb) -> {
-            },
-            fn_slot < 16 && is_tail -> {
+            !pool.checked_boolean && vm_try_core_call(src, prog, vm, ins.arg0, @args[..], argc, ins.dst, rb) -> {},
+            fn_slot < EVAL_MAX_FNS && is_tail -> {
                 vm.sp = top;
                 vm.place_top = cur_fr.place_base;
                 vm.reg_top = cur_fr.reg_base;
@@ -3176,11 +3425,10 @@ machine run_vm(
                     }
                 }
             },
-            fn_slot < 16 -> {
+            fn_slot < EVAL_MAX_FNS -> {
                 let rty: u16 = pool.fn_ret_type[fn_slot];
                 match vm_push_frame(prog, pool, vm, fn_slot, @args[..], argc, ins.dst, rty) {
-                    true -> {
-                    },
+                    true -> {},
                     _ -> {
                         vm.ok = false;
                         vm.err_kind = 203;
@@ -3199,7 +3447,7 @@ machine run_vm(
         ) -> bool
             terminates?
         {
-            let fn_ok: bool = fr.fn_slot < 16;
+            let fn_ok: bool = fr.fn_slot < EVAL_MAX_FNS;
             let f_in: u64 = match fn_ok {
                 true -> (pool.fn_first_inst[fr.fn_slot] as u64),
                 _ -> 0
@@ -3251,8 +3499,7 @@ machine run_vm(
             };
             transition k < argc && k < 16 && f_ca <= 512 && off_a <= 512 - f_ca && k < 512 - (f_ca + off_a) {
                 true -> step_g(pool, vm, rb, f_ca, first_a, argc, args, k, (f_ca + off_a) + k),
-                _ -> {
-                }
+                _ -> {}
             }
             machine step_g(
                 pool: @EvalIrPool,
@@ -3284,7 +3531,7 @@ machine run_vm(
         f_ca: u64,
         ins: |psi|::Inst
     )
-        requires fr.fn_slot < 16
+        requires fr.fn_slot < EVAL_MAX_FNS
         terminates?
     {
         let da: u64 = read_pa(vm, fr.place_base, ins.dst);
@@ -3298,12 +3545,10 @@ machine run_vm(
                 mem_write_u64(vm, da, ins.imm, 1);
                 match ins.arg0 > 0 && ins.arg1 > 0 && ins.arg1 <= 16 {
                     true -> write_fields(prog, pool, vm, f_ca, off_a, f_vl, fr.reg_base, da, ins.arg1, 0),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         machine write_fields(
             prog: @|pops|::ProgramArena,
@@ -3322,8 +3567,7 @@ machine run_vm(
         {
             transition k < fc && k < 16 && f_ca <= 512 && off_a <= 512 - f_ca && k < 512 - (f_ca + off_a) {
                 true -> step_wf(prog, pool, vm, f_ca, off_a, f_vl, rb, da, fc, k, (f_ca + off_a) + k),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine step_wf(
@@ -3366,8 +3610,7 @@ machine run_vm(
                         true -> mem_copy(vm, faddr, val, sz),
                         _ -> mem_write_u64(vm, faddr, val, sz)
                     },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> write_fields(prog, pool, vm, f_ca, off_a, f_vl, rb, da, fc, k + 1)
@@ -3582,8 +3825,7 @@ machine build_schema_in_vm(
     {
         transition k < fcnt && fm <= |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS - fm {
             true -> step_ff(prog, vm, fm, fcnt, fbase, sf_sz, fk_off, fsz_off, fal_off, fid_off, fnum_off, fknd_off, fls_off, k, fm + k),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_ff(
             prog: @|pops|::ProgramArena,
@@ -3634,8 +3876,7 @@ machine build_schema_in_vm(
                         },
                         _ -> mem_write_u64(vm, vm_add_off(entry, fid_off), 0, 1)
                     },
-                _ -> {
-                }
+                _ -> {}
             };
             match fnum_off > 0 {
                 true ->
@@ -3648,18 +3889,15 @@ machine build_schema_in_vm(
                         },
                         8
                     ),
-                _ -> {
-                }
+                _ -> {}
             };
             match fknd_off > 0 {
                 true -> mem_write_u64(vm, vm_add_off(entry, fknd_off), fknd, 1),
-                _ -> {
-                }
+                _ -> {}
             };
             match fls_off > 0 {
                 true -> mem_write_u64(vm, vm_add_off(entry, fls_off), fls, 1),
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> fill_fields(prog, vm, fm, fcnt, fbase, sf_sz, fk_off, fsz_off, fal_off, fid_off, fnum_off, fknd_off, fls_off, k + 1)
@@ -3726,10 +3964,19 @@ public machine eval_and_commit_layout_plan_code(
         let saddr: u64 = build_schema_in_vm(src, prog, @mutable vm, tdid);
         let taddr: u64 = build_target_in_vm(src, prog, @mutable vm);
         let args: [u64; 2] = [saddr, taddr];
-        let pushed: bool = fn_slot < 16 && saddr > 0 && taddr > 0 && vm_push_frame(prog, pool, @mutable vm, fn_slot, @args[..], 2, 0, pool.fn_ret_type[fn_slot]);
+        let pushed: bool = fn_slot < EVAL_MAX_FNS && saddr > 0 && taddr > 0 && vm_push_frame(
+            prog,
+            pool,
+            @mutable vm,
+            fn_slot,
+            @args[..],
+            2,
+            0,
+            pool.fn_ret_type[fn_slot]
+        );
         let ran: bool = pushed && run_vm(src, prog, pool, @mutable vm);
         transition {
-            fn_slot >= 16 -> 702,
+            fn_slot >= EVAL_MAX_FNS -> 702,
             saddr == 0 -> 703,
             taddr == 0 -> 704,
             !pushed -> 705,
@@ -4458,8 +4705,7 @@ public machine eval_and_commit_layout_plan_code(
                     cov[off + i] = 255;
                     walk_m(cov, off, sz, i + 1)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -4481,8 +4727,7 @@ public machine eval_and_commit_layout_plan_code(
         {
             transition k < width && k < 64 && bit_lo < 4096 {
                 true -> step_b(cov, bit_lo, width, k, bit_lo + k),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine step_b(
@@ -4501,8 +4746,7 @@ public machine eval_and_commit_layout_plan_code(
                 true -> {
                     cov[byte_i] = cov[byte_i] | ((1u64 << bit_i) as u8);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> walk_b(cov, bit_lo, width, k + 1)
@@ -4662,13 +4906,11 @@ public machine eval_and_commit_layout_plan_code(
                             prog.types[i].align = al;
                             prog.types[i].layout_flags = lfl;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     walk_t(prog, plan_id, sz, al, lfl, i + 1)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine walk_arr(
@@ -4684,13 +4926,11 @@ public machine eval_and_commit_layout_plan_code(
                     let etid: u64 = prog.types[i].elem_ty as u64;
                     match prog.types[i].kind == |arena|::TYK_ARRAY && etid > 0 && etid < |arena|::MAX_TYPES {
                         true -> upd_arr(prog, i, etid),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     walk_arr(prog, sz, al, i + 1)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine upd_arr(
@@ -4708,8 +4948,7 @@ public machine eval_and_commit_layout_plan_code(
                     prog.types[i].align = te.align;
                     prog.types[i].layout_flags = te.layout_flags;
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine resync_builtin_plans(
@@ -4724,13 +4963,11 @@ public machine eval_and_commit_layout_plan_code(
                     let btd: u64 = prog.layout_plans.plan_target_decl[bp] as u64;
                     match (pk == 1 || pk == 2) && btd > 0 && btd < |arena|::MAX_DECLS {
                         true -> recompute_bp(prog, bp, pk, btd),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     resync_builtin_plans(prog, bp + 1)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine recompute_bp(
@@ -4747,8 +4984,7 @@ public machine eval_and_commit_layout_plan_code(
             let ec: u64 = prog.layout_plans.plan_entry_count[bp] as u64;
             match fe > 0 && fe < 256 && ec < 256 && fe + ec < 256 && d.first_member <= |arena|::MAX_MEMBERS && d.member_count <= 64 && d.first_member + d.member_count <= |arena|::MAX_MEMBERS {
                 true -> walk_bp(prog, bp, pk, btd, d.first_member, d.member_count, fe, ec, 0, 0, 0, 1, 0, |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine walk_bp(
@@ -4829,8 +5065,7 @@ public machine eval_and_commit_layout_plan_code(
                 true -> {
                     prog.layout_plans.entry_offset[fe + ei] = off;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let n_ei: u64 = match !is_er && ei < ec {
                 true -> ei + 1,
@@ -4953,7 +5188,7 @@ public machine eval_and_commit_access_plan(
         vm.ok = true;
         let saddr: u64 = build_type_schema_in_vm(src, prog, @mutable vm, tdid);
         let args: [u64; 1] = [saddr];
-        let pushed: bool = fn_slot < 16 && saddr > 0 && vm_push_frame(prog, pool, @mutable vm, fn_slot, @args[..], 1, 0, pool.fn_ret_type[fn_slot]);
+        let pushed: bool = fn_slot < EVAL_MAX_FNS && saddr > 0 && vm_push_frame(prog, pool, @mutable vm, fn_slot, @args[..], 1, 0, pool.fn_ret_type[fn_slot]);
         let ran: bool = pushed && run_vm(src, prog, pool, @mutable vm);
         transition ran && vm.ret_val > 0 {
             true -> commit_ap(src, prog, @vm, dom_bit, tdid, vm.ret_val),
@@ -5059,8 +5294,7 @@ public machine eval_and_commit_access_plan(
                 prog.access_policies.field_first[dom_bit] = first_af;
                 prog.access_policies.field_count[dom_bit] = fcnt as u8;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let ok_cr: bool = ok_w && commit_caller_rules(prog, vm, dom_bit, tdid, 0);
         transition ok_cr {
@@ -5518,8 +5752,7 @@ public machine eval_and_commit_access_plan(
                             true -> {
                                 prog.access_policies.field_first[dom_bit] = slot;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         prog.access_policies.field_count[dom_bit] = (cur_fc + 1) as u8;
                         true

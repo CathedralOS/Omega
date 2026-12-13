@@ -5626,6 +5626,148 @@ machine check_named_boolean_constants(
     require_true(!compile_and_check_mono(@not_boolean[..], ts, prog, mono, ir, cs) && ir.err_kind == |cst|::CHK_CONST_NOT_MATERIALIZABLE);
 }
 
+machine check_closed_boolean_procedures(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let computed: @[u8] = "const READY: bool = choose(); machine caller() { gate(READY); } machine gate(ok: bool) requires ok {} machine choose() -> bool { let count: i64 = 3; smaller(2u64, count) } machine smaller(left: u64, right: i64) -> bool { left < right }";
+    require_true(|drv|::check_source(computed, tokens, program, body, state) && state.ok);
+    let reversed: @[u8] = "const READY: bool = choose(); machine caller() { gate(READY); } machine gate(ok: bool) requires ok {} machine choose() -> bool { let count: i64 = 0 - 3; smaller(2u64, count) } machine smaller(left: u64, right: i64) -> bool { left < right }";
+    require_true(!|drv|::check_source(reversed, tokens, program, body, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
+machine refuse_closed_boolean_wrong_carrier(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let wrong_carrier: @[u8] = "const READY: bool = choose(); machine caller() -> bool { READY } machine choose() -> u64 { let count: u64 = 1; count }";
+    require_true(!|drv|::check_source(wrong_carrier, tokens, program, body, state) && body.err_kind == |cst|::CHK_CONST_NOT_MATERIALIZABLE);
+}
+
+machine refuse_closed_boolean_bad_call(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let bad_call: @[u8] = "const READY: bool = choose(); machine caller() -> bool { READY } machine choose() -> bool { test(false) } machine test(value: bool) -> bool requires value { true }";
+    require_true(!|drv|::check_source(bad_call, tokens, program, body, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
+machine refuse_closed_boolean_partial(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let partial: @[u8] = "const READY: bool = choose(); machine caller() -> bool { READY } machine choose() -> bool { let count: i64 = 2; test(count) } machine test(value: i64) -> bool terminates? { value == 2 }";
+    require_true(!|drv|::check_source(partial, tokens, program, body, state) && body.err_kind == |cst|::CHK_CONST_NOT_MATERIALIZABLE);
+}
+
+machine check_closed_reflection(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let numbered: @[u8] = "const READY: bool = choose(); machine caller() { gate(READY); } machine gate(ok: bool) requires ok {} data Packet { #51 count: u32; } data Capture { valid: bool; } machine choose() -> bool { mutable capture: Capture; |reflect|::inspect_record_fields::<Packet, observe>(@mutable capture); capture.valid } machine observe<Kind>(capture: @mutable Capture, info: @FieldInfo) { capture.valid = info.has_stable_number && !info.is_erased && info.stable_number == 51u64 && info.declaration_position == 0u64; }";
+    require_true(|drv|::check_source(numbered, tokens, program, body, state) && state.ok);
+    let changed: @[u8] = "const READY: bool = choose(); machine caller() { gate(READY); } machine gate(ok: bool) requires ok {} data Packet { #52 count: u32; } data Capture { valid: bool; } machine choose() -> bool { mutable capture: Capture; |reflect|::inspect_record_fields::<Packet, observe>(@mutable capture); capture.valid } machine observe<Kind>(capture: @mutable Capture, info: @FieldInfo) { capture.valid = info.has_stable_number && !info.is_erased && info.stable_number == 51u64 && info.declaration_position == 0u64; }";
+    require_true(!|drv|::check_source(changed, tokens, program, body, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
+machine check_closed_aggregate_snapshots(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let reference_copy: @[u8] = "const READY: bool = choose(); machine caller() { gate(READY); } machine gate(ok: bool) requires ok {} data Packet [copy] { count: u32; } machine choose() -> bool { mutable first: Packet; first.count = 51u32; pick(@mutable first) } machine pick(first: @mutable Packet) -> bool { let saved: Packet = $first; first.count = 52u32; saved.count == 51u32 && first.count == 52u32 }";
+    require_true(|drv|::check_source(reference_copy, tokens, program, body, state) && state.ok);
+    let reference_alias: @[u8] = "const READY: bool = choose(); machine caller() { gate(READY); } machine gate(ok: bool) requires ok {} data Packet [copy] { count: u32; } machine choose() -> bool { mutable first: Packet; first.count = 51u32; pick(@mutable first) } machine pick(first: @mutable Packet) -> bool { let saved: Packet = $first; first.count = 52u32; saved.count == 52u32 && first.count == 52u32 }";
+    require_true(!|drv|::check_source(reference_alias, tokens, program, body, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let element_copy: @[u8] = "const READY: bool = choose(); machine caller() { gate(READY); } machine gate(ok: bool) requires ok {} data Packet [copy] { count: u32; } machine choose() -> bool { mutable list: [Packet; 1]; list[0] = Packet { count: 51u32 }; let saved: Packet = pick(@list[..]); list[0] = Packet { count: 52u32 }; saved.count == 51u32 } machine pick(items: @[Packet]) -> Packet requires items.length == 1u64 { items[0] }";
+    require_true(|drv|::check_source(element_copy, tokens, program, body, state) && state.ok);
+    let element_alias: @[u8] = "const READY: bool = choose(); machine caller() { gate(READY); } machine gate(ok: bool) requires ok {} data Packet [copy] { count: u32; } machine choose() -> bool { mutable list: [Packet; 1]; list[0] = Packet { count: 51u32 }; let saved: Packet = pick(@list[..]); list[0] = Packet { count: 52u32 }; saved.count == 52u32 } machine pick(items: @[Packet]) -> Packet requires items.length == 1u64 { items[0] }";
+    require_true(!|drv|::check_source(element_alias, tokens, program, body, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
+machine check_nested_array_values(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let complete: @[u8] = "data Value [copy] { items: [i32; 2]; } data Packet [copy] { value: Value; } data Result { case Valid(packet: Packet); } machine create(left: i64, right: i64) -> Result requires left >= 0 && left < 7 && right >= 0 && right < 7 { Result::Valid { packet: Packet { value: Value { items: [left as i32, right as i32] } } } }";
+    require_true(compile_and_check_mono(complete, tokens, program, mono, body, state));
+    let missing: @[u8] = "data Value [copy] { items: [i32; 2]; } data Packet [copy] { value: Value; } data Result { case Valid(packet: Packet); } machine create(left: i64, right: i64) -> Result requires left >= 0 && left < 7 && right >= 0 && right < 7 { Result::Valid { packet: Packet { value: Value { items: [left as i32] } } } }";
+    require_true(!compile_and_check_mono(missing, tokens, program, mono, body, state) && !body.ok);
+    let too_many: @[u8] = "data Value [copy] { items: [i32; 2]; } data Packet [copy] { value: Value; } data Result { case Valid(packet: Packet); } machine create(left: i64, right: i64) -> Result requires left >= 0 && left < 7 && right >= 0 && right < 7 { Result::Valid { packet: Packet { value: Value { items: [left as i32, right as i32, 0] } } } }";
+    require_true(!compile_and_check_mono(too_many, tokens, program, mono, body, state) && !body.ok);
+}
+
+machine check_mutable_field_views(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let mutable_field: @[u8] = "data Context<'view> { slots: @'view mutable [u8]; } machine use_slots() { mutable buffer: [u8; 3]; mutable context: Context = Context { slots: @mutable buffer[..] }; handle(@mutable context.slots[..]); } machine handle(view: @mutable [u8]) {}";
+    require_true(compile_and_check_mono(mutable_field, tokens, program, mono, body, state));
+    let conflict: @[u8] = "data Context<'view> { slots: @'view mutable [u8]; } machine use_slots() { mutable buffer: [u8; 3]; mutable context: Context = Context { slots: @mutable buffer[..] }; handle(@mutable context.slots[..], @mutable context.slots[..]); } machine handle(view: @mutable [u8], other: @mutable [u8]) {}";
+    require_true(!compile_and_check_mono(conflict, tokens, program, mono, body, state) && state.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    let through_parameter: @[u8] = "data Context<'view> { slots: @'view mutable [u8]; } machine use_slots(context: @mutable Context) { handle(@mutable context.slots[..]); } machine handle(view: @mutable [u8]) {}";
+    require_true(compile_and_check_mono(through_parameter, tokens, program, mono, body, state));
+    let parameter_conflict: @[u8] = "data Context<'view> { slots: @'view mutable [u8]; } machine use_slots(context: @mutable Context) { handle(@mutable context.slots[..], @mutable context.slots[..]); } machine handle(view: @mutable [u8], second: @mutable [u8]) {}";
+    require_true(!compile_and_check_mono(parameter_conflict, tokens, program, mono, body, state) && state.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    let shared: @[u8] = "data Context<'view> { slots: @'view [u8]; } machine use_slots() { mutable buffer: [u8; 3]; mutable context: Context = Context { slots: @buffer[..] }; handle(@mutable context.slots[..]); } machine handle(view: @mutable [u8]) {}";
+    require_true(!compile_and_check_mono(shared, tokens, program, mono, body, state) && !body.ok);
+}
+
 machine check_type_equality_clause_boundaries(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

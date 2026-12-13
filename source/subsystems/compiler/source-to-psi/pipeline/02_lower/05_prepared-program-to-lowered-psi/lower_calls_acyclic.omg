@@ -83,8 +83,7 @@ public machine lower_slice_field_arg(
                 true -> {
                     ir.val_elem_types[value.val_id] = field_type.elem_type;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             value
         },
@@ -138,8 +137,7 @@ machine lower_acyclic_leaf_or_const(
                     ir.err_diag = saved_diag;
                     ir.err_pos = saved_pos;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             rc
         }
@@ -836,8 +834,7 @@ public machine resolve_overload_by_args(
                 true -> {
                     prog.mods.active_fid = d.file_id;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let pti: |lcor|::ParamTypeInfo = match d.first_param == 0 {
                 true -> |lcor|::ParamTypeInfo {
@@ -1232,8 +1229,7 @@ public machine resolve_overload_by_args(
                             true -> {
                                 prog.mods.active_fid = d.file_id;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         let r: |lcor|::ParamTypeInfo = |lcor|::resolve_type_subst(src, prog, mono, d.ret_type_start, d.ret_type_len, @empty_s, 0);
                         prog.mods.active_fid = saved_fid;
@@ -1862,6 +1858,17 @@ public machine lower_nested_inline_rec_by_did(
             _ -> NestedRecordHeader { declaration: 0, first_field_token: 0 }
         };
         transition {
+            fi.found && fi.type_id == |psi|::TY_ARRAY && vi < 4092 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, vi + 1) != |lex|::TOK_RBRACKET -> {
+                let end: u64 = store_array_elements(src, prog, ts, vi + 1, field, base, ir);
+                let next: u64 = match end < |lex|::TOK_LAST && |lcor|::tok_kind(ts, end) == |lex|::TOK_COMMA {
+                    true -> end + 1,
+                    _ -> end
+                };
+                transition end > vi && next >= end {
+                    true -> walk_nf(src, prog, mono, ts, next, pid, did, ty, ck, pos, base, fields, depth, ir),
+                    _ -> |lcor|::err_expr_d(ir, 134, f_pos)
+                }
+            },
             nested.declaration > 0 && nested.declaration < |arena|::MAX_DECLS && depth < 32 -> {
                 fields[depth] = field;
                 alloc_nf(
@@ -1884,6 +1891,101 @@ public machine lower_nested_inline_rec_by_did(
                 let value: |lcor|::ExprResult = lower_field_value(src, prog, mono, ts, cur, fi, f_pos, base, ir);
                 store_nf(src, prog, mono, ts, field, value, base, fields, depth, ir)
             }
+        }
+    }
+    // A nested record initializer already owns the destination. Keep one
+    // ownership slot for the array and establish it only at the final write.
+    machine store_array_elements(
+        source: @[u8],
+        program: @mutable |pops|::ProgramArena,
+        tokens: @|lex|::TokenStream,
+        first: u64,
+        pending: PendingRecordField,
+        base: u64,
+        body: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        let field: |lcor|::FieldInfo = pending.field;
+        let count: u64 = |lcst|::array_member_count(program, field);
+        let array: u64 = match field.member_slot > 0 && field.member_slot < |arena|::MAX_MEMBERS {
+            true -> program.members[field.member_slot].type_id as u64,
+            _ -> 0
+        };
+        transition count > 0 && count <= 128 && array > 0 && array < |arena|::MAX_TYPES && field.byte_off <= 4194304 {
+            true -> {
+                let size: u64 = program.types[array].byte_size;
+                let stride: u64 = size / count;
+                let element: u64 = program.types[array].elem_ty as u64;
+                let carrier: u16 = match element > 0 && element < |arena|::MAX_TYPES {
+                    true -> |lcor|::resolve_type_entry_to_psi(program, element),
+                    _ -> |psi|::TY_NONE
+                };
+                transition |psi|::int_bit_width(carrier) > 0 && stride > 0 && stride <= 8 && stride == |psi|::scalar_byte_size(carrier) && size % count == 0 {
+                    true -> elements(source, program, tokens, first, pending, base, carrier, stride, count, 0, body),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+    machine elements(
+        source: @[u8],
+        program: @mutable |pops|::ProgramArena,
+        tokens: @|lex|::TokenStream,
+        token: u64,
+        pending: PendingRecordField,
+        base: u64,
+        carrier: u16,
+        stride: u64,
+        count: u64,
+        index: u64,
+        body: @mutable |psi|::TerminalMachine
+    ) -> u64
+        requires stride <= 8, count <= 128
+        terminates?
+    {
+        let field: |lcor|::FieldInfo = pending.field;
+        transition {
+            index == count && token < |lex|::TOK_LAST && |lcor|::tok_kind(tokens, token) == |lex|::TOK_RBRACKET -> (token + 1),
+            index < count && token < |lex|::TOK_LAST && field.byte_off <= 4194304 -> {
+                let element: |lcor|::ExprResult = lower_acyclic_val_expr(source, program, tokens, token, base, carrier, body);
+                let separator: u16 = |lcor|::tok_kind(tokens, element.next_tok);
+                let valid: bool = element.val_id > 0 && element.type_id == carrier && element.next_tok > token && element.next_tok < |lex|::TOK_LAST
+                    && (separator == |lex|::TOK_COMMA || separator == |lex|::TOK_RBRACKET);
+                let instruction: u64 = match valid {
+                    true ->
+                        |psi|::push_inst(
+                            body,
+                            |psi|::Inst {
+                                op: |psi|::OP_FIELD_WRITE,
+                                type_id: carrier,
+                                dst: pending.place,
+                                arg0: element.val_id,
+                                arg1: field.leaf_slot,
+                                imm: field.byte_off + index * stride,
+                                src_tok: pending.field_position
+                            },
+                            pending.field_position
+                        ),
+                    _ -> 0
+                };
+                match instruction > 0 && instruction < |psi|::MAX_INSTS && index + 1 < count {
+                    true -> {
+                        body.inst_flags[instruction] = body.inst_flags[instruction] | |psi|::INST_ARR_FIELD_INIT;
+                    },
+                    _ -> {}
+                };
+                let next: u64 = match separator == |lex|::TOK_COMMA && element.next_tok < |lex|::TOK_LAST {
+                    true -> element.next_tok + 1,
+                    _ -> element.next_tok
+                };
+                transition instruction > 0 {
+                    true -> elements(source, program, tokens, next, pending, base, carrier, stride, count, index + 1, body),
+                    _ -> 0
+                }
+            },
+            _ -> 0
         }
     }
     machine lower_field_value(
@@ -3194,8 +3296,7 @@ machine lower_acyclic_call_body(
             true -> {
                 ir.erased_mode = |psi|::INST_ERASED;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let record: bool = cur < 4092 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_LBRACE;
         let qualified_record: bool = cur < 4089 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT
@@ -3274,8 +3375,7 @@ public machine stamp_projected_borrow(
         true -> {
             ir.val_elem_types[vid] = |llfp|::resolve_member_borrow_elem_in_file(src, prog, field.member_slot, file);
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -3514,8 +3614,7 @@ machine lower_call_result_field_at(
     stamp_projected_borrow(src, prog, d.file_id, fi, vid, ir);
     match vid > 0 && op == |psi|::OP_MOVE && res.type_id == bty && |psi|::is_data_type(bty) && |psi|::type_cleanup_decl(prog, res.type_id) == 0 {
         true -> |lcst|::mark_call_result_projection(ir, pid),
-        _ -> {
-        }
+        _ -> {}
     };
     transition vid > 0 && (expected_ty == |psi|::TY_NONE || exp_b == f_b) && |lcst|::retain_field_domains(src, prog, fi.type_id, vid, f_pos, ir) {
         true -> |lcor|::ExprResult { val_id: vid, type_id: fi.type_id, next_tok: res.next_tok + 2 },
@@ -3765,8 +3864,7 @@ public machine lower_acyclic_call(
             true -> {
                 ir.erased_mode = |psi|::INST_ERASED;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let raw_ar: |lcor|::ExprResult = match base_pti == |psi|::TY_SLICE {
             true ->
@@ -4086,8 +4184,7 @@ public machine lower_atomic_member_mono(
             true -> {
                 ir.val_elem_types[bv] = carrier;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let bp: u64 = |psi|::push_place(
             ir,
@@ -4587,6 +4684,8 @@ public machine lower_field_read_ex_mono(
     transition {
         !active || is_len -> |lcst|::lower_field_read_ex(src, prog, ts, i, base, expected_ty, force_move, ir),
         |psi|::is_atomic_type(rec_ty) -> run_direct_atomic(src, prog, mono, ts, i + 1, v_pos, pid, rec_ty, is_deref, expected_ty, base, ir),
+        rec_ty == |psi|::TY_FIELD_INFO && |lcor|::field_info_selector(src, f_pos, f_len) != 0 ->
+            |lcor|::emit_field_info_scalar(|lcor|::field_info_selector(src, f_pos, f_len), pid, is_deref, expected_ty, i + 3, v_pos, ir),
         rec_ty == |psi|::TY_FIELD_INFO -> run_field_info_proj(src, ts, i, v_pos, f_pos, f_len, pid, is_deref, expected_ty, base, ir),
         chain_carrier != 0 -> run_chain_atomic(src, prog, mono, ts, i + 1, v_pos, pid, rec_ty, is_deref, expected_ty, base, ir),
         is_br_chain -> run_borrow_field_chain(src, prog, mono, ts, pid, is_deref, br_fp, v_pos, expected_ty, base, 0, ir),
@@ -4608,8 +4707,6 @@ public machine lower_field_read_ex_mono(
         requires i < 4093
         terminates?
     {
-        let is_u64_f: bool = |lcor|::span_eq(src, f_pos, f_len, "declaration_position") || |lcor|::span_eq(src, f_pos, f_len, "stable_number");
-        let is_bool_f: bool = |lcor|::span_eq(src, f_pos, f_len, "has_stable_number") || |lcor|::span_eq(src, f_pos, f_len, "is_erased");
         let is_str_f: bool = |lcor|::span_eq(src, f_pos, f_len, "member_identity") || |lcor|::span_eq(src, f_pos, f_len, "case_identity") || |lcor|::span_eq(
             src,
             f_pos,
@@ -4624,8 +4721,7 @@ public machine lower_field_read_ex_mono(
         let is_str_len: bool = is_str_f && i < 4090 && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT
             && |lcor|::span_eq(src, |lcor|::tok_abs_start(ts, i + 4, base), |lcor|::tok_len(ts, i + 4), "length");
         let rty: u16 = match {
-            is_u64_f || is_str_len -> |psi|::TY_U64,
-            is_bool_f -> |psi|::TY_BOOL,
+            is_str_len -> |psi|::TY_U64,
             is_str_f -> |psi|::TY_SLICE,
             _ -> |psi|::TY_NONE
         };
@@ -4642,25 +4738,11 @@ public machine lower_field_read_ex_mono(
             true -> |lcor|::emit_val_inst_local(op, rty, pid, 0, 0, pos, ir),
             _ -> 0
         };
-        let selector: u64 = match {
-            |lcor|::span_eq(src, f_pos, f_len, "declaration_position") -> |psi|::FIELD_INFO_DECLARATION_POSITION,
-            |lcor|::span_eq(src, f_pos, f_len, "is_erased") -> |psi|::FIELD_INFO_IS_ERASED,
-            _ -> 0
-        };
-        match vid > 0 && selector > 0 {
-            true -> {
-                let instruction_index: u64 = ir.inst_count;
-                |lcor|::stamp_inst_field(ir, instruction_index, selector, |psi|::ACC_OP_READ);
-            },
-            _ -> {
-            }
-        };
         match vid > 0 && vid < |psi|::MAX_VALS && rty == |psi|::TY_SLICE {
             true -> {
                 ir.val_elem_types[vid] = |psi|::TY_U8;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition vid > 0 {
             true -> |lcor|::ExprResult { val_id: vid, type_id: rty, next_tok: next_i },
@@ -4728,8 +4810,7 @@ public machine lower_field_read_ex_mono(
             true -> {
                 ir.val_elem_types[br_v] = ety;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let br_p: u64 = match br_v > 0 {
             true ->
@@ -4795,8 +4876,7 @@ public machine lower_field_read_ex_mono(
                         let read_instruction: u64 = ir.inst_count;
                         |lcor|::stamp_inst_field(ir, read_instruction, prog.layout_plans.entry_field_key[layout_entry] as u64, |psi|::ACC_OP_READ)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match fv > 0 {
                     true -> |lcor|::ExprResult { val_id: fv, type_id: nfp.type_id, next_tok: nfp.next_tok },
@@ -4919,8 +4999,7 @@ public machine resolve_ia_arr_member_ety(
             true -> {
                 prog.mods.active_fid = prog.decls[owner_did].file_id;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let pti: |lcor|::ParamTypeInfo = |lcor|::resolve_type_subst(src, prog, mono, m.type_start, m.type_len, @empty_s, 0);
         prog.mods.active_fid = saved_fid;

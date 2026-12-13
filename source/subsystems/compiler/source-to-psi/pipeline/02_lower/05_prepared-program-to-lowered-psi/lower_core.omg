@@ -4005,6 +4005,64 @@ public machine first_policy_dom_bit(
     }
 }
 
+public machine field_info_selector(
+    source: @[u8],
+    start: u64,
+    length: u64
+) -> u64
+    terminates?
+{
+    transition {
+        span_eq(source, start, length, "declaration_position") -> |psi|::FIELD_INFO_DECLARATION_POSITION,
+        span_eq(source, start, length, "is_erased") -> |psi|::FIELD_INFO_IS_ERASED,
+        span_eq(source, start, length, "has_stable_number") -> |psi|::FIELD_INFO_HAS_STABLE_NUMBER,
+        span_eq(source, start, length, "stable_number") -> |psi|::FIELD_INFO_STABLE_NUMBER,
+        _ -> 0
+    }
+}
+
+// Keep the logical field separate from its packed runtime storage.
+public machine emit_field_info_scalar(
+    selector: u64,
+    place: u64,
+    dereference: bool,
+    expected: u16,
+    next: u64,
+    position: u64,
+    body: @mutable |psi|::TerminalMachine
+) -> ExprResult
+    terminates?
+{
+    let carrier: u16 = match {
+        selector == |psi|::FIELD_INFO_DECLARATION_POSITION || selector == |psi|::FIELD_INFO_STABLE_NUMBER -> |psi|::TY_U64,
+        selector == |psi|::FIELD_INFO_IS_ERASED || selector == |psi|::FIELD_INFO_HAS_STABLE_NUMBER -> |psi|::TY_BOOL,
+        _ -> |psi|::TY_NONE
+    };
+    let operation: u8 = match dereference {
+        true -> |psi|::OP_DEREF_FIELD_READ,
+        false -> |psi|::OP_FIELD_READ
+    };
+    // The visitor receives a borrow of a descriptor followed by the optional
+    // stable number. Only the packed first word can travel as a scalar.
+    let offset: u64 = match selector {
+        |psi|::FIELD_INFO_HAS_STABLE_NUMBER -> 8,
+        |psi|::FIELD_INFO_STABLE_NUMBER -> 16,
+        _ -> 0
+    };
+    let value: u64 = match selector > 0 && carrier != |psi|::TY_NONE && (expected == |psi|::TY_NONE || expected == carrier) && (offset == 0 || dereference) {
+        true -> emit_val_inst_local(operation, carrier, place, selector - 1, offset, position, body),
+        false -> 0
+    };
+    transition value > 0 {
+        true -> {
+            let instruction: u64 = body.inst_count;
+            stamp_inst_field(body, instruction, selector, |psi|::ACC_OP_READ);
+            ExprResult { val_id: value, type_id: carrier, next_tok: next }
+        },
+        false -> err_expr_d(body, 202, position)
+    }
+}
+
 public machine stamp_inst_field(
     ir: @mutable |psi|::TerminalMachine,
     iid: u64,
