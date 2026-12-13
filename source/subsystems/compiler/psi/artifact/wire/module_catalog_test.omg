@@ -840,24 +840,30 @@ public machine test_portable_entry_links(
     {
         let offsets: PopulatedModuleOffsets = put_module_with_types(@mutable buffers.encoded[..], 1, 7, false, entry);
         let length: u64 = offsets.total_length;
-        require_true(length <= buffers.encoded.length);
-        let result: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
-            @buffers.encoded[..length],
-            @mutable buffers.identity_slots[..],
-            @mutable buffers.tables
-        );
-        match expected {
-            true -> {
-                require_true(result.status == |codec|::CODEC_OK && result.next == length);
-                require_true(result.counts.machine_count == 2 && result.counts.concrete_reach_count == 1);
-            },
+        transition length <= 4096 {
             false -> {
-                require_true(result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
-                require_true(result.failed_section == |catalog|::SECTION_SEMANTIC_PREFIX && result.failed_offset == 0);
-                require_true(result.next == 0 && result.identity_count == 0);
-                verify_zero_counts(result.counts);
+                crash Trap;
+            },
+            true -> {
+                let result: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+                    @buffers.encoded[..length],
+                    @mutable buffers.identity_slots[..],
+                    @mutable buffers.tables
+                );
+                match expected {
+                    true -> {
+                        require_true(result.status == |codec|::CODEC_OK && result.next == length);
+                        require_true(result.counts.machine_count == 2 && result.counts.concrete_reach_count == 1);
+                    },
+                    false -> {
+                        require_true(result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+                        require_true(result.failed_section == |catalog|::SECTION_SEMANTIC_PREFIX && result.failed_offset == 0);
+                        require_true(result.next == 0 && result.identity_count == 0);
+                        verify_zero_counts(result.counts);
+                    }
+                };
             }
-        };
+        }
     }
 }
 
