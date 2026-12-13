@@ -44,6 +44,45 @@ fn input_parameter<'module>(
         .map_err(TerminalInterpretError::AccessViewInput)
 }
 
+// Admission orders inputs strictly by (machine, runtime_position).
+fn machine_access_view_inputs(
+    inputs: &[TerminalAccessViewInput],
+    machine: MachineId,
+) -> &[TerminalAccessViewInput] {
+    let start = inputs.partition_point(|row| row.machine < machine);
+    let tail = &inputs[start..];
+    &tail[..tail.partition_point(|row| row.machine == machine)]
+}
+
+fn record_access_view_establishment(
+    inputs: &[TerminalAccessViewInput],
+    handles: &mut [usize],
+    input: &TerminalAccessViewInput,
+    index: usize,
+) -> Result<(), TerminalInterpretError> {
+    let slot = inputs
+        .binary_search_by_key(&input.runtime_position, |row| row.runtime_position)
+        .ok()
+        .filter(|&slot| inputs[slot] == *input)
+        .ok_or(
+            TerminalInterpretError::AccessViewInputEstablishmentUnexpected {
+                machine: input.machine,
+                position: input.position,
+            },
+        )?;
+    if handles[slot] != 0 {
+        return Err(
+            TerminalInterpretError::AccessViewInputEstablishmentDuplicate {
+                machine: input.machine,
+                position: input.position,
+            },
+        );
+    }
+    // A zero slot has no custody. All other handles index the caller's slice.
+    handles[slot] = index + 1;
+    Ok(())
+}
+
 pub(crate) fn establish_access_view_inputs(
     module: &TerminalModule,
     entry: MachineId,
@@ -51,42 +90,17 @@ pub(crate) fn establish_access_view_inputs(
     structural_arguments: &[TerminalStructuralValue],
 ) -> Result<crate::SortedIdMap<TerminalAccessViewInput, AccessViewOccurrence>, TerminalInterpretError>
 {
-    let entry_rows = module
-        .access
-        .access_view_inputs
-        .iter()
-        .filter(|row| row.machine == entry)
-        .map(|row| input_parameter(module, row).map(|parameter| (row, parameter)))
-        .collect::<Result<Vec<_>, _>>()?;
+    let entry_rows = machine_access_view_inputs(&module.access.access_view_inputs, entry);
     if entry_rows.is_empty() && establishments.is_empty() {
         return Ok(crate::SortedIdMap::new());
     }
-    let expected_inputs: crate::SortedIdSet<&TerminalAccessViewInput> =
-        entry_rows.iter().map(|(row, _)| *row).collect();
-    let mut establishment_by_input: crate::SortedIdMap<
-        &TerminalAccessViewInput,
-        &TerminalAccessViewEstablishment,
-    > = crate::SortedIdMap::new();
-    for establishment in establishments {
-        if !expected_inputs.contains(&&establishment.input) {
-            return Err(
-                TerminalInterpretError::AccessViewInputEstablishmentUnexpected {
-                    machine: establishment.input.machine,
-                    position: establishment.input.position,
-                },
-            );
-        }
-        if establishment_by_input
-            .insert(&establishment.input, establishment)
-            .is_some()
-        {
-            return Err(
-                TerminalInterpretError::AccessViewInputEstablishmentDuplicate {
-                    machine: establishment.input.machine,
-                    position: establishment.input.position,
-                },
-            );
-        }
+    // Validate every declaration before inspecting any supplied custody.
+    for row in entry_rows {
+        input_parameter(module, row)?;
+    }
+    let mut handles = vec![0; entry_rows.len()];
+    for (index, establishment) in establishments.iter().enumerate() {
+        record_access_view_establishment(entry_rows, &mut handles, &establishment.input, index)?;
         let referent = &establishment.referent;
         terminal_semantics::validate_access_view_referent(
             module,
@@ -101,17 +115,15 @@ pub(crate) fn establish_access_view_inputs(
             error => TerminalInterpretError::AccessViewReferent(error),
         })?;
     }
-    let entry_machine = if entry_rows.is_empty() {
-        None
-    } else {
-        Some(module.machine(entry).ok_or(malformed())?)
-    };
+    let entry_machine = module.machine(entry).ok_or(malformed())?;
     let mut occurrences: crate::SortedIdMap<TerminalAccessViewInput, AccessViewOccurrence> =
         crate::SortedIdMap::new();
-    for (row, parameter) in entry_rows {
-        let Some(&establishment) = establishment_by_input.get(&row) else {
-            return Err(TerminalInterpretError::AccessViewInputsRequireCustody);
-        };
+    for (row, handle) in entry_rows.iter().zip(handles) {
+        let index = handle
+            .checked_sub(1)
+            .ok_or(TerminalInterpretError::AccessViewInputsRequireCustody)?;
+        let establishment = &establishments[index];
+        let parameter = &entry_machine.structural_parameters[row.runtime_position as usize];
         let referent = StructuralRuntimePlace::from(&establishment.referent);
         for (previous_row, previous) in &occurrences {
             if (exclusive(row.access) || exclusive(previous_row.access))
@@ -146,7 +158,7 @@ pub(crate) fn establish_access_view_inputs(
                 TerminalInterpretError::AccessViewInputEstablishmentAliasing(view.opaque_identity),
             );
         }
-        let entry_machine = entry_machine.ok_or(malformed())?;
+
         if structural_arguments
             .iter()
             .zip(&entry_machine.structural_parameters)
@@ -201,12 +213,7 @@ impl crate::engine::execution::TerminalExecution<'_> {
         let callee_machine = module.machine(callee);
         let mut bound: crate::SortedIdMap<TerminalAccessViewInput, AccessViewOccurrence> =
             crate::SortedIdMap::new();
-        for row in module
-            .access
-            .access_view_inputs
-            .iter()
-            .filter(|row| row.machine == callee)
-        {
+        for row in machine_access_view_inputs(&module.access.access_view_inputs, callee) {
             let parameter = input_parameter(module, row)?;
             let argument = arguments
                 .get(row.runtime_position as usize)
@@ -330,4 +337,54 @@ impl crate::engine::execution::TerminalExecution<'_> {
         }
         Ok(bound)
     }
+}
+
+#[test]
+fn access_view_slots_preserve_input_identity_and_custody() {
+    use terminal_psi::TerminalIdentityIndex;
+    let machine = MachineId::new(2).unwrap();
+    let input = |machine, runtime_position| TerminalAccessViewInput {
+        machine,
+        position: 20 - runtime_position,
+        runtime_position,
+        carrier_identity: TerminalIdentityIndex(1),
+        source_machine_identity: TerminalIdentityIndex(2),
+        source_state_identity: TerminalIdentityIndex(3),
+        source_parameter_identity: TerminalIdentityIndex(4),
+        access: StructuralAccess::SharedBorrow,
+        binding_is_const: true,
+        binding_is_mutable: false,
+        view_identity: TerminalIdentityIndex(5),
+        policy_identity: TerminalIdentityIndex(6),
+        policy_plan_machine_identity: TerminalIdentityIndex(7),
+        schema_identity: TerminalIdentityIndex(8),
+        placement_report_fingerprint: 1,
+        placement_commitment: [1; 32],
+    };
+    let rows = [
+        input(MachineId::new(1).unwrap(), 0),
+        input(machine, 0),
+        input(machine, 7),
+        input(MachineId::new(3).unwrap(), 0),
+    ];
+    let inputs = machine_access_view_inputs(&rows, machine);
+    assert_eq!(inputs, &rows[1..3]);
+    assert!(machine_access_view_inputs(&rows, MachineId::new(4).unwrap()).is_empty());
+    let mut handles = [0; 2];
+    record_access_view_establishment(inputs, &mut handles, &rows[2], 0).unwrap();
+    assert_eq!(handles, [0, 1]);
+    let mut changed = rows[2].clone();
+    changed.policy_identity = TerminalIdentityIndex(9);
+    for unexpected in [&changed, &rows[0], &input(machine, 3)] {
+        assert!(matches!(
+            record_access_view_establishment(inputs, &mut handles, unexpected, 1),
+            Err(TerminalInterpretError::AccessViewInputEstablishmentUnexpected { .. })
+        ));
+    }
+    assert!(matches!(
+        record_access_view_establishment(inputs, &mut handles, &rows[2], 1),
+        Err(TerminalInterpretError::AccessViewInputEstablishmentDuplicate { .. })
+    ));
+    record_access_view_establishment(inputs, &mut handles, &rows[1], 1).unwrap();
+    assert_eq!(handles, [2, 1]);
 }
