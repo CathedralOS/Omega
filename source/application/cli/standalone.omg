@@ -4289,9 +4289,9 @@ public machine cli_stream_opt_and_check_prov(
     transition |chk|::check_machine_prov(prog, prov, ir, cs) {
         true -> {
             record_excl_facts_from_ir(src, prog, ir, cs, did, ef);
-            // Keep the existing streaming budget. Disabled emission still
-            // records the original verdict and publishes the unchanged body.
-            let disabled: u64 = match disable_opt || ir.block_count >= 256 {
+            // Named rollbacks are already projected onto the streamed program.
+            // Only an explicit full rollback can disable the remaining selection.
+            let disabled: u64 = match disable_opt {
                 true -> |popt|::OPT_ALL_MASK,
                 _ -> 0
             };
