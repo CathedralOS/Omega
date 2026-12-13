@@ -358,12 +358,19 @@ machine OmegaScalarCompiler::public_type(@mutable self, source: @[u8], index: i3
     let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
     transition row.kind {
         OmegaTypeReferenceKind::Named -> named(row)
+        OmegaTypeReferenceKind::Applied -> application(row)
         OmegaTypeReferenceKind::Unit -> return OmegaTypeVisibility::Public
         OmegaTypeReferenceKind::Reference -> return self.public_type(source, row.payload0)
         OmegaTypeReferenceKind::FixedArray -> return self.public_type(source, row.payload0)
         OmegaTypeReferenceKind::Slice -> return self.public_type(source, row.payload0)
         OmegaTypeReferenceKind::Constrained -> qualifier(row)
         _ -> return OmegaTypeVisibility::Private
+    }
+    machine application(row: OmegaTypeReferenceSyntax) {
+        transition (self.aliases_ready == 1) && (self.record_application(source, row, 1) > 0) {
+            true -> return OmegaTypeVisibility::Public
+            _ -> return OmegaTypeVisibility::Private
+        }
     }
     machine qualifier(row: OmegaTypeReferenceSyntax) {
         transition self.simple_type_domain(row) >= 0 {

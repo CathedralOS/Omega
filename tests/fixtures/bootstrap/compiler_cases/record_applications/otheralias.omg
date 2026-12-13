@@ -1,0 +1,4 @@
+data Token<T> [copy] { value: u8; }
+data Words = Token<u32>;
+machine read(x: Token<u8>) -> u8 { x.value }
+machine main() -> u8 { read(Words { value: 42 }) }

@@ -1,0 +1,2 @@
+public data Token<T> [copy] { value: u8; }
+public machine read(x: @Token<u8>) -> u8 { x.value }

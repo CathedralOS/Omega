@@ -1,0 +1,5 @@
+domain<T> T::Page;
+public data Token<P, T> [copy] { value: u8; }
+data Byte = Token<u8 in Page, u8>;
+public machine read(x: Token<u8 in Page, u8>) -> u8 { x.value }
+machine main() -> u8 { read(Byte { value: 42 }) }

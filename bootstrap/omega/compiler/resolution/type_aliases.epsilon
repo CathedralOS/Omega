@@ -51,59 +51,14 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
     machine target(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax) {
         transition ref.kind {
             OmegaTypeReferenceKind::Named -> named(index, row, ref, 0)
-            OmegaTypeReferenceKind::Applied -> application(index, row, self.parser.type_references[ref.payload0], ref.payload1)
+            OmegaTypeReferenceKind::Applied -> application(index, row, self.record_application(source, ref, row.is_public))
             OmegaTypeReferenceKind::Constrained -> constrained(index, row, ref)
             OmegaTypeReferenceKind::Callable -> signature(index, row, self.parser.callable_signatures[ref.payload0])
             _ -> unsupported(row.start)
         }
     }
-    // Applications are left-associated. Resolve every argument before
-    // switching files, including those which do not affect storage.
-    machine application(index: i32, row: OmegaTypeAliasSyntax, base: OmegaTypeReferenceSyntax, last: i32) {
-        transition base.kind {
-            OmegaTypeReferenceKind::Named -> constructor(index, row, base, last, -1)
-            OmegaTypeReferenceKind::Applied -> constructor(index, row, self.parser.type_references[base.payload0], base.payload1, last)
-            _ -> unsupported(row.start)
-        }
-    }
-    machine constructor(index: i32, row: OmegaTypeAliasSyntax, base: OmegaTypeReferenceSyntax, first: i32, second: i32) {
-        transition base.kind {
-            OmegaTypeReferenceKind::Named -> lookup(index, row, first, second,
-                self.resolve_declaration(source, base.payload0, base.payload1, OmegaDeclarationKind::Data))
-            _ -> unsupported(row.start)
-        }
-    }
-    machine lookup(index: i32, row: OmegaTypeAliasSyntax, first: i32, second: i32, owner: i32) {
-        transition (owner >= 0) && (self.demand.types[owner] == 1) {
-            true -> arity(index, row, first, second, owner)
-            _ -> unsupported(row.start)
-        }
-    }
-    machine arity(index: i32, row: OmegaTypeAliasSyntax, first: i32, second: i32, owner: i32) {
-        let count: i32 = self.parser.data_items[owner].static_parameter_count;
-        transition ((count == 1) && (second < 0)) || ((count == 2) && (second >= 0)) {
-            true -> visible_owner(index, row, first, second, owner)
-            _ -> unsupported(row.start)
-        }
-    }
-    machine visible_owner(index: i32, row: OmegaTypeAliasSyntax, first: i32, second: i32, owner: i32) {
-        transition (row.is_public == 0) || (self.declaration_public(OmegaDeclarationKind::Data, owner) == 1) {
-            true -> arguments(index, row, owner, self.closed_record_argument(source, first, row.is_public),
-                self.closed_record_argument(source, second, row.is_public))
-            _ -> rejected(row.start)
-        }
-    }
-    machine arguments(index: i32, row: OmegaTypeAliasSyntax, owner: i32, first: i32, second: i32) {
-        transition (first < 0) || (second < 0) {
-            true -> rejected(row.start)
-            _ -> checked_arguments(index, row, owner, first, second)
-        }
-    }
-    machine checked_arguments(index: i32, row: OmegaTypeAliasSyntax, owner: i32, first: i32, second: i32) {
-        transition (first > 0) && (second > 0) {
-            true -> bound(index, self.intern_record_application(owner, first, second))
-            _ -> unsupported(row.start)
-        }
+    machine application(index: i32, row: OmegaTypeAliasSyntax, carrier: i32) {
+        transition carrier < 0 { true -> rejected(row.start) _ -> bound(index, carrier) }
     }
     // Resolve the family in this file while its imports are still loaded.
     // The carrier may be a forward link, so save the resolved family until
@@ -355,6 +310,76 @@ machine OmegaScalarCompiler::fixed_record_template(@mutable self, source: @[u8],
     }
 }
 
+// Applications are left-associated. Resolve every argument before
+// switching files, including those which do not affect storage.
+machine OmegaScalarCompiler::record_application(
+    @mutable self, source: @[u8], ref: OmegaTypeReferenceSyntax, expose: i32
+) -> i32 {
+    transition true { true -> application(self.parser.type_references[ref.payload0], ref.payload1) }
+    machine application(base: OmegaTypeReferenceSyntax, last: i32) {
+        transition base.kind {
+            OmegaTypeReferenceKind::Named -> constructor(base, last, -1)
+            OmegaTypeReferenceKind::Applied -> constructor(self.parser.type_references[base.payload0], base.payload1, last)
+            _ -> return 0
+        }
+    }
+    machine constructor(base: OmegaTypeReferenceSyntax, first: i32, second: i32) {
+        transition base.kind {
+            OmegaTypeReferenceKind::Named -> lookup(first, second,
+                self.resolve_declaration(source, base.payload0, base.payload1, OmegaDeclarationKind::Data))
+            _ -> return 0
+        }
+    }
+    machine lookup(first: i32, second: i32, owner: i32) {
+        transition (owner >= 0) && (self.demand.types[owner] == 1) {
+            true -> arity(first, second, owner)
+            _ -> return 0
+        }
+    }
+    machine arity(first: i32, second: i32, owner: i32) {
+        let count: i32 = self.parser.data_items[owner].static_parameter_count;
+        transition ((count == 1) && (second < 0)) || ((count == 2) && (second >= 0)) {
+            true -> visible_owner(first, second, owner)
+            _ -> return 0
+        }
+    }
+    machine visible_owner(first: i32, second: i32, owner: i32) {
+        transition (expose == 0) || (self.declaration_public(OmegaDeclarationKind::Data, owner) == 1) {
+            true -> arguments(owner, self.closed_record_argument(source, first, expose),
+                self.closed_record_argument(source, second, expose))
+            _ -> return -1
+        }
+    }
+    machine arguments(owner: i32, first: i32, second: i32) {
+        transition (first < 0) || (second < 0) {
+            true -> return -1
+            _ -> checked_arguments(owner, first, second)
+        }
+    }
+    machine checked_arguments(owner: i32, first: i32, second: i32) {
+        transition (first > 0) && (second > 0) {
+            true -> return self.intern_record_application(owner, first, second)
+            _ -> return 0
+        }
+    }
+}
+
+// Direct uses can first occur during signature or body checking. Layout
+// then already belongs to the checked declaration. Earlier uses in aliases
+// and field headers go through the ordinary layout pass as well.
+machine OmegaScalarCompiler::direct_record(@mutable self, source: @[u8], ref: OmegaTypeReferenceSyntax) -> i32 {
+    transition self.aliases_ready {
+        1 -> return self.record_application(source, ref, 0)
+        _ -> return 0
+    }
+}
+
+machine OmegaScalarCompiler::share_record_layout(@mutable self, slot: i32, owner: i32) {
+    self.data_layouts[slot] = self.data_layouts[owner];
+    self.data_sizes[slot] = self.data_sizes[owner];
+    self.data_copy[slot] = self.data_copy[owner];
+}
+
 // The optional family is part of the argument identity. Each of the
 // 4096 families occupies a band wider than the largest record carrier.
 // Negative means a private name escaped. Zero means unsupported.
@@ -441,6 +466,7 @@ machine OmegaScalarCompiler::intern_record_application(@mutable self, owner: i32
         self.construction.data_lifetime_counts[slot] = 0;
         self.construction.data_empty[slot] = 0;
         self.demand.types[slot] = 1;
+        self.share_record_layout(slot, owner);
         self.application_count = self.application_count + 1;
         return 100000 + slot;
     }
