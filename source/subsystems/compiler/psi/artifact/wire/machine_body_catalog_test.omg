@@ -323,8 +323,8 @@ machine build_rich_structural_machine(
     // Field 10: content_partition_compositions (0 entries)
     require_ok(|wire|::write_len(@mutable writer, buffer, 0u64));
 
-    // Field 11: entry = block 1
-    require_ok(|wire|::write_id(@mutable writer, buffer, 1u64));
+    // Field 11: block 2 is the entry. Block 1 takes structural parameters.
+    require_ok(|wire|::write_id(@mutable writer, buffer, 2u64));
 
     // Field 12: blocks (4 blocks, 10 operations total)
     require_ok(|wire|::write_len(@mutable writer, buffer, 4u64));
@@ -687,7 +687,7 @@ public machine test_rich_structural_machine_and_all_truncations()
             require_true(decoded.row.blocks_end == body_length);
             require_true(decoded.row.machine_id == 7u64);
             require_true(decoded.row.assembly_target == |catalog|::ASSEMBLY_TARGET_X86_64);
-            require_true(decoded.row.entry_block == 1u64);
+            require_true(decoded.row.entry_block == 2u64);
             require_true(decoded.row.structural_place_count == 3u64);
             require_true(decoded.row.call_formation_count == 2u64);
             require_true(decoded.row.loan_completion_count == 1u64);
@@ -716,6 +716,103 @@ machine check_every_truncated_prefix(
             check_every_truncated_prefix(encoded, prefix_length + 1u64, full_length)
         },
         _ -> {}
+    }
+}
+
+// ============================================================================
+// Test the local order and entry rules independently of the module tables.
+// The entry is the second block and the block IDs need not be consecutive.
+// ============================================================================
+
+public machine test_block_order_and_structural_parameter_positions()
+    satisfies MachineBodyCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 256];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 255u8));
+    let start: u64 = writer.offset;
+    write_minimal_machine_header(@mutable writer, @mutable buffer[..], 5u64, 0u8, 9u64);
+    require_ok(|wire|::write_len(@mutable writer, @mutable buffer[..], 2u64));
+    let first: u64 = writer.offset;
+    write_block_header(@mutable writer, @mutable buffer[..], 3u64, 2u64);
+    let position: u64 = write_parameter(@mutable writer, @mutable buffer[..], 10u64, 0u32);
+    let following: u64 = write_parameter(@mutable writer, @mutable buffer[..], 11u64, 1u32);
+    write_return(@mutable writer, @mutable buffer[..], 1u64);
+    let second: u64 = writer.offset;
+    write_block_header(@mutable writer, @mutable buffer[..], 9u64, 0u64);
+    write_return(@mutable writer, @mutable buffer[..], 2u64);
+    let end: u64 = writer.offset;
+    require_true(end <= buffer.length && start < end && first < end && position < end && following < end && second < end);
+    let valid: |catalog|::MachineBodyPrefixResult = |catalog|::decode_machine_body_prefix(@buffer[..end], start);
+    require_true(valid.status == |codec|::CODEC_OK && valid.next == end && valid.row.block_count == 2u64 && valid.row.entry_block == 9u64);
+
+    buffer[second] = 3u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[..end], start), |codec|::CODEC_ERR_NON_CANONICAL_ORDER, start);
+    buffer[second] = 2u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[..end], start), |codec|::CODEC_ERR_NON_CANONICAL_ORDER, start);
+    buffer[second] = 9u8;
+
+    buffer[position] = 1u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[..end], start), |codec|::CODEC_ERR_NON_CANONICAL_ORDER, start);
+    buffer[position] = 0u8;
+    buffer[following] = 0u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[..end], start), |codec|::CODEC_ERR_NON_CANONICAL_ORDER, start);
+    buffer[following] = 2u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[..end], start), |codec|::CODEC_ERR_NON_CANONICAL_ORDER, start);
+    buffer[following] = 1u8;
+
+    buffer[first] = 9u8;
+    buffer[second] = 12u8;
+    require_error_result(|catalog|::decode_machine_body_prefix(@buffer[..end], start), |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, start);
+
+    machine write_block_header(
+        writer: @mutable |wire|::WireWriter,
+        bytes: @mutable [u8],
+        block: u64,
+        structural_count: u64
+    )
+        crashes? Trap
+    {
+        require_ok(|wire|::write_id(writer, bytes, block));
+        require_ok(|wire|::write_len(writer, bytes, 0u64)); // scalar parameters
+        require_ok(|wire|::write_len(writer, bytes, 0u64)); // erased scalars
+        require_ok(|wire|::write_len(writer, bytes, 0u64)); // erased proofs
+        require_ok(|wire|::write_len(writer, bytes, structural_count));
+    }
+
+    machine write_parameter(
+        writer: @mutable |wire|::WireWriter,
+        bytes: @mutable [u8],
+        place: u64,
+        position: u32
+    ) -> u64
+        crashes? Trap
+    {
+        require_ok(|wire|::write_id(writer, bytes, place));
+        let offset: u64 = writer.offset;
+        require_ok(|wire|::write_u32(writer, bytes, position));
+        require_ok(|wire|::write_id(writer, bytes, 1u64));
+        require_ok(|wire|::write_u8(writer, bytes, 1u8)); // Unrestricted
+        require_ok(|wire|::write_u8(writer, bytes, 3u8)); // MutableBorrow
+        require_ok(|wire|::write_len(writer, bytes, 0u64));
+        require_ok(|wire|::write_len(writer, bytes, 0u64));
+        require_ok(|wire|::write_len(writer, bytes, 0u64));
+        offset
+    }
+
+    machine write_return(
+        writer: @mutable |wire|::WireWriter,
+        bytes: @mutable [u8],
+        edge: u64
+    )
+        crashes? Trap
+    {
+        require_ok(|wire|::write_len(writer, bytes, 0u64)); // operations
+        require_ok(|wire|::write_u8(writer, bytes, 13u8)); // ReturnUnit
+        require_ok(|wire|::write_id(writer, bytes, edge));
+        require_ok(|wire|::write_len(writer, bytes, 0u64));
+        require_ok(|wire|::write_bool(writer, bytes, false));
     }
 }
 

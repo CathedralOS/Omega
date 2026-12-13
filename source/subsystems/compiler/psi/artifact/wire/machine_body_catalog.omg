@@ -746,7 +746,7 @@ machine decode_blocks_list(
         true -> block_count.status,
         false -> {
             summary.block_count = block_count.value;
-            decode_block_rows(reader, bytes, summary, block_count.value)
+            decode_block_rows(reader, bytes, summary, block_count.value, 0u64)
         }
     }
 }
@@ -755,32 +755,37 @@ machine decode_block_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     summary: @mutable MachineBodyRow,
-    remaining_blocks: u64
+    remaining_blocks: u64,
+    previous_block: u64
 ) -> u8
     terminates by remaining_blocks
 {
     match remaining_blocks == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let block_status: u8 = decode_single_block(reader, bytes, summary);
+            // IDs may have gaps. Strict order also excludes nonadjacent duplicates.
+            let block: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            let is_entry: bool = block.value == summary.entry_block;
+            let block_status: u8 = match {
+                block.status != |codec|::CODEC_OK -> block.status,
+                block.value <= previous_block -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                _ -> decode_block_contents(reader, bytes, summary, is_entry)
+            };
             match block_status != |codec|::CODEC_OK {
                 true -> block_status,
-                false -> decode_block_rows(reader, bytes, summary, remaining_blocks - 1u64)
+                false -> decode_block_rows(reader, bytes, summary, remaining_blocks - 1u64, block.value)
             }
         }
     }
 }
 
-machine decode_single_block(
+machine decode_block_contents(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    summary: @mutable MachineBodyRow
+    summary: @mutable MachineBodyRow,
+    is_entry: bool
 ) -> u8 {
-    let block_id_status: u8 = |wire|::read_id(reader, bytes).status;
-    let params_status: u8 = match block_id_status == |codec|::CODEC_OK {
-        true -> skip_value_declarations(reader, bytes),
-        false -> block_id_status
-    };
+    let params_status: u8 = skip_value_declarations(reader, bytes);
     let erased_scalars_status: u8 = match params_status == |codec|::CODEC_OK {
         true -> skip_value_declarations(reader, bytes),
         false -> params_status
@@ -790,7 +795,7 @@ machine decode_single_block(
         false -> erased_scalars_status
     };
     let structural_params_status: u8 = match erased_proofs_status == |codec|::CODEC_OK {
-        true -> skip_structural_parameters(reader, bytes),
+        true -> decode_block_parameters(reader, bytes, is_entry),
         false -> erased_proofs_status
     };
     match structural_params_status != |codec|::CODEC_OK {
@@ -906,30 +911,40 @@ machine skip_proof_formal_rows(
     }
 }
 
-machine skip_structural_parameters(
+machine decode_block_parameters(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    is_entry: bool
 ) -> u8 {
     let parameter_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 34u64);
-    match parameter_count.status != |codec|::CODEC_OK {
-        true -> parameter_count.status,
-        false -> skip_structural_parameter_rows(reader, bytes, parameter_count.value)
+    transition {
+        parameter_count.status != |codec|::CODEC_OK -> parameter_count.status,
+        is_entry && parameter_count.value != 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> decode_block_parameter_rows(reader, bytes, parameter_count.value, 0u64)
     }
 }
 
-machine skip_structural_parameter_rows(
+machine decode_block_parameter_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    remaining_parameters: u64
+    parameter_count: u64,
+    index: u64
 ) -> u8
-    terminates by remaining_parameters
+    requires index <= parameter_count
+    terminates by parameter_count - index
 {
-    match remaining_parameters == 0u64 {
+    match index >= parameter_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let place_status: u8 = |wire|::read_id(reader, bytes).status;
             let position_status: u8 = match place_status == |codec|::CODEC_OK {
-                true -> |wire|::read_u32(reader, bytes).status,
+                true -> {
+                    let position: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+                    match position.status == |codec|::CODEC_OK && (position.value as u64) != index {
+                        true -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                        false -> position.status
+                    }
+                },
                 false -> place_status
             };
             let type_status: u8 = match position_status == |codec|::CODEC_OK {
@@ -958,7 +973,7 @@ machine skip_structural_parameter_rows(
             };
             match additional_status != |codec|::CODEC_OK {
                 true -> additional_status,
-                false -> skip_structural_parameter_rows(reader, bytes, remaining_parameters - 1u64)
+                false -> decode_block_parameter_rows(reader, bytes, parameter_count, index + 1u64)
             }
         }
     }
