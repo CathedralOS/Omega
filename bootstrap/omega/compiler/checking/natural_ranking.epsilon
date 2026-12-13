@@ -1081,7 +1081,7 @@ machine OmegaScalarCompiler::is_bundled_nat_type(@mutable self, source: @[u8], s
     }
     machine import_row(owner: i32, binding: i32, member: OmegaRelativeSpan) {
         transition binding >= 0 {
-            true -> target_unit(self.imported_file(source, self.parser.uses[binding], owner), member)
+            true -> target_unit(self.import_target(source, owner, binding), member)
             _ -> return 0
         }
     }

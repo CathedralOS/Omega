@@ -243,8 +243,24 @@ machine OmegaScalarCompiler::validate_imports(@mutable self, source: @[u8], buil
     }
     machine address(index: i32, previous_owner: i32, first: i32, row: OmegaUseSyntax) {
         let owner: i32 = self.parser.sources.unit_at(row.start);
-        transition (owner >= 0) && ((self.imported_file(source, row, owner) >= 0) ||
-            ((owner == build_unit) && (self.build_dependency_import(source, row) == 1))) {
+        transition owner >= 0 {
+            true -> target(index, previous_owner, first, row, owner, self.imported_file(source, row, owner))
+            _ -> fail(row.start)
+        }
+    }
+    machine target(index: i32, previous_owner: i32, first: i32, row: OmegaUseSyntax, owner: i32, unit: i32) {
+        transition (build_unit < 0) && (unit >= 0) && (self.construction.active == 1) &&
+            (owner == self.parser.unit_index) {
+            true -> bind(index, previous_owner, first, row, owner, unit)
+            _ -> ordinary(index, previous_owner, first, row, owner, unit)
+        }
+    }
+    machine bind(index: i32, previous_owner: i32, first: i32, row: OmegaUseSyntax, owner: i32, unit: i32) {
+        self.bind_import(owner, index, unit);
+        transition true { true -> scope(index, row, previous_owner, owner, first) }
+    }
+    machine ordinary(index: i32, previous_owner: i32, first: i32, row: OmegaUseSyntax, owner: i32, unit: i32) {
+        transition (unit >= 0) || ((owner == build_unit) && (self.build_dependency_import(source, row) == 1)) {
             true -> scope(index, row, previous_owner, owner, first)
             _ -> fail(row.start)
         }

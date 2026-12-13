@@ -172,7 +172,7 @@ machine OmegaScalarCompiler::no_nul_domain(@mutable self, source: @[u8], index: 
     }
     machine imported(owner: i32, name: OmegaRelativeSpan, binding: i32) {
         transition (binding >= 0) && (self.span_equals(source, name.start, name.end, "no_nul") == 1) {
-            true -> supplier(self.imported_file(source, self.parser.uses[binding], owner))
+            true -> supplier(self.import_target(source, owner, binding))
             _ -> return 0
         }
     }

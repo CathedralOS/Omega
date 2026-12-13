@@ -67,6 +67,42 @@ machine Main::directory(@mutable self, source: @[u8], failure: i32) {
     machine offset() { assert self.compiler.parser.diagnostic_start == failure; }
 }
 
+// The same file-local alias and row zero refer to different owners. Revisit
+// a after loading b, then change only a's target for the next invocation.
+machine Main::bindings(@mutable self, source: @[u8], expected: i32) {
+    self.compiler.entry_unit = 0;
+    self.compiler.parser.sources.unit_count = 3;
+    self.unit(0, 23, 52);
+    self.unit(1, 52, 81);
+    self.unit(2, 81, 95);
+    assert self.compiler.parser.sources.valid(source) == 1;
+    self.compiler.reset_construction_directory();
+    self.compiler.parser.sources.demand_active = 0;
+    self.compiler.index_construction_units(source, "a");
+    assert self.compiler.construction.active == 1;
+    self.compiler.index_product_declarations(source);
+    self.compiler.load_construction_unit(0);
+    assert self.compiler.import_target(source, 0, 0) == expected;
+    assert self.compiler.validate_imports(source, -1) == 1;
+    self.compiler.load_construction_unit(1);
+    assert self.compiler.validate_imports(source, -1) == 1;
+    assert self.compiler.construction.bound_imports == 2;
+    assert self.compiler.import_target(source, 1, 0) == 0;
+    self.compiler.load_construction_unit(0);
+    assert self.compiler.import_target(source, 0, 0) == expected;
+    // Put this import at the last retained ordinal, then immediately
+    // beyond it. Both must resolve to the original target.
+    self.compiler.construction.units[0].import_count = 16383;
+    self.compiler.construction.bound_imports = 16383;
+    assert self.compiler.validate_imports(source, -1) == 1;
+    assert self.compiler.construction.bound_imports == 16384;
+    assert self.compiler.import_target(source, 0, 0) == expected;
+    self.compiler.construction.units[0].import_count = 16384;
+    assert self.compiler.validate_imports(source, -1) == 1;
+    assert self.compiler.construction.bound_imports == 16384;
+    assert self.compiler.import_target(source, 0, 0) == expected;
+}
+
 machine Main::main(@mutable self) {
     self.compiler.parser.sources.package_count = 1;
     self.compiler.parser.sources.packages[0].name.end = 3;
@@ -112,5 +148,7 @@ machine Main::main(@mutable self) {
     self.directory("appa.omgb.omgc.omgd.omgmachine a(){}\"machine b(){}\"\"use b.omg;use a.omg;", 36);
     self.directory("appa.omgb.omgc.omgd.omgmachine a(){} machine b(){}\"\"use b.omg;use a.omg;", 50);
     self.directory(good, -1);
+    self.bindings("appa.omgb.omgc.omgd.omguse b.omg as x;machine a(){} use a.omg as x;machine b(){} machine c(){} ", 1);
+    self.bindings("appa.omgb.omgc.omgd.omguse c.omg as x;machine a(){} use a.omg as x;machine b(){} machine c(){} ", 2);
     self.console.exit_process(42);
 }
