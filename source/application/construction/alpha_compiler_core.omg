@@ -45,6 +45,13 @@ const EXPR_U64_ONLY: u64 = 9;
 public const LARGE_I32: u64 = 10;
 public const LARGE_U32: u64 = 11;
 public const LARGE_U64: u64 = 12;
+// Only a value in [-2147483647, 2147483647] can be negated as i32.
+// Keep a separate fact for untyped computations and immutable i32 locals.
+const COMPUTED_INTEGER: u64 = 13;
+const BOUNDED_INTEGER: u64 = 14;
+public const NEGATABLE_I32: u64 = 15;
+public const MINIMUM_I32: u64 = 25;
+const WIDE_LITERAL: u64 = 26;
 
 // Parameter shapes below MAX_DATAS identify records. MAX_DATAS denotes
 // an unclassified scalar. Integer constraints precede the concrete types
@@ -1069,26 +1076,61 @@ public machine integer_kind(
         value != normalized_limb(value) -> EXPR_U64_ONLY,
         value > 2147483648 -> UNSIGNED_WIDE,
         value == 2147483648 -> EXPR_I32_BOUNDARY,
-        value > 255 -> WIDE_INTEGER,
+        value > 255 -> WIDE_LITERAL,
         _ -> EXPR_INTEGER
     }
+}
+
+machine small_literal(
+    kind: u64
+) -> bool {
+    kind == EXPR_LITERAL_ZERO || kind == EXPR_INTEGER
+}
+
+machine can_negate(
+    kind: u64
+) -> bool {
+    small_literal(kind) || kind == WIDE_LITERAL || kind == BOUNDED_INTEGER || kind == NEGATABLE_I32 || kind == LARGE_I32
 }
 
 machine negate_operand(
     st: @mutable CompilerState
 ) {
     let kind: u64 = st.last_expr_kind;
-    // A direct -0 remains polymorphic. Only the magnitude of the
-    // signed minimum can exceed i32::MAX under a single minus.
-    match kind != EXPR_I32_BOUNDARY {
-        true -> check_scalar_value(st, SCALAR_I32),
+    // Only a directly negated literal can use the extra unit of magnitude
+    // in the signed minimum. A call's return type alone gives no lower bound.
+    transition {
+        kind == EXPR_LITERAL_ZERO -> {
+            st.last_expr_kind = EXPR_INTEGER;
+        },
+        kind == EXPR_I32_BOUNDARY -> {
+            st.last_expr_kind = MINIMUM_I32;
+        },
+        can_negate(kind) -> {
+            st.last_expr_kind = LARGE_I32;
+        },
+        _ -> set_err(st, ERR_TYPING)
+    }
+}
+
+// Only the destination of a simple immutable initializer can keep this
+// fact. Later writes, calls and match arms need their own range proofs.
+public machine remember_i32_initializer(
+    st: @mutable CompilerState
+) {
+    let count: u64 = st.v_count;
+    match count > 0 && count <= MAX_VARS && can_negate(st.last_expr_kind) {
+        true -> {
+            let index: u64 = count - 1;
+            match st.v_kind[index] == SCALAR_I32 && st.v_mutable[index] == 0 {
+                true -> {
+                    st.v_kind[index] = NEGATABLE_I32;
+                },
+                _ -> {}
+            };
+        },
         _ -> {}
     };
-    let result: u64 = match kind == EXPR_LITERAL_ZERO {
-        true -> EXPR_INTEGER,
-        _ -> LARGE_I32
-    };
-    st.last_expr_kind = result;
 }
 
 machine lex_str(
@@ -1819,9 +1861,10 @@ public machine scalar_shape(
     kind: u64
 ) -> u64 {
     transition {
-        kind == EXPR_LITERAL_ZERO -> EXPR_INTEGER,
+        kind == EXPR_LITERAL_ZERO || kind == COMPUTED_INTEGER || kind == BOUNDED_INTEGER -> EXPR_INTEGER,
+        kind == WIDE_LITERAL -> WIDE_INTEGER,
         kind == EXPR_I32_BOUNDARY -> UNSIGNED_WIDE,
-        kind == LARGE_I32 -> SCALAR_I32,
+        kind == LARGE_I32 || kind == MINIMUM_I32 || kind == NEGATABLE_I32 -> SCALAR_I32,
         kind == LARGE_U32 -> SCALAR_U32,
         kind == LARGE_U64 || kind == EXPR_U64_ONLY -> SCALAR_U64,
         kind >= EXPR_INTEGER && kind <= SCALAR_BOOL -> kind,
@@ -2667,22 +2710,41 @@ machine apply_top_op_ok(
     };
     match k >= OPK_EQ && k <= OPK_MOD {
         true -> {
-            apply_binop(st, k);
+            apply_binop(st, k, a);
         },
         _ -> {}
     };
 }
 
+// The difference of two nonnegative i32 literals cannot reach the
+// signed minimum. Even the product of two byte-sized literals fits.
+// Do not transfer either operand's bound to an arbitrary result.
+machine arithmetic_kind(
+    k: u64,
+    left: u64,
+    right: u64
+) -> u64 {
+    let small_left: bool = small_literal(left);
+    let small_right: bool = small_literal(right);
+    transition {
+        small_left && small_right -> BOUNDED_INTEGER,
+        k == OPK_SUB && (small_left || left == WIDE_LITERAL) && (small_right || right == WIDE_LITERAL) -> BOUNDED_INTEGER,
+        _ -> COMPUTED_INTEGER
+    }
+}
+
 machine apply_binop(
     st: @mutable CompilerState,
-    k: u64
+    k: u64,
+    left: u64
 ) {
+    let result: u64 = arithmetic_kind(k, left, st.last_expr_kind);
     emit_pop(st, 1);
     match k == OPK_ADD {
         true -> {
             emit_rr(st, OP_ADD, 1, 0);
             emit_rr(st, OP_MOV, 0, 1);
-            st.last_expr_kind = EXPR_INTEGER;
+            st.last_expr_kind = result;
         },
         _ -> {}
     };
@@ -2690,7 +2752,7 @@ machine apply_binop(
         true -> {
             emit_rr(st, OP_SUB, 1, 0);
             emit_rr(st, OP_MOV, 0, 1);
-            st.last_expr_kind = EXPR_INTEGER;
+            st.last_expr_kind = result;
         },
         _ -> {}
     };
@@ -2698,7 +2760,7 @@ machine apply_binop(
         true -> {
             emit_rr(st, OP_MUL, 1, 0);
             emit_rr(st, OP_MOV, 0, 1);
-            st.last_expr_kind = EXPR_INTEGER;
+            st.last_expr_kind = result;
         },
         _ -> {}
     };
@@ -2706,7 +2768,7 @@ machine apply_binop(
         true -> {
             emit_rr(st, OP_DIV, 1, 0);
             emit_rr(st, OP_MOV, 0, 1);
-            st.last_expr_kind = EXPR_INTEGER;
+            st.last_expr_kind = result;
         },
         _ -> {}
     };
@@ -2714,7 +2776,7 @@ machine apply_binop(
         true -> {
             emit_rr(st, OP_MOD, 1, 0);
             emit_rr(st, OP_MOV, 0, 1);
-            st.last_expr_kind = EXPR_INTEGER;
+            st.last_expr_kind = result;
         },
         _ -> {}
     };
@@ -2944,6 +3006,17 @@ public machine compile_cast_tail(
     }
 }
 
+machine cast_kind(
+    target: u64,
+    source: u64
+) -> u64 {
+    transition {
+        target == 0 -> WIDE_INTEGER,
+        target == SCALAR_I32 && (can_negate(source) || source == SCALAR_U8 || source == SCALAR_BOOL) -> NEGATABLE_I32,
+        _ -> target
+    }
+}
+
 machine compile_cast_step(
     st: @mutable CompilerState
 ) {
@@ -2987,8 +3060,8 @@ machine compile_cast_step(
             match target == SCALAR_U8 {
                 true -> {
                     let kind: u64 = st.last_expr_kind;
-                    match kind == WIDE_INTEGER || kind == UNSIGNED_WIDE || kind == EXPR_I32_BOUNDARY || kind == EXPR_U64_ONLY || kind == LARGE_I32
-                            || kind == LARGE_U32 || kind == LARGE_U64 {
+                    match kind == WIDE_INTEGER || kind == WIDE_LITERAL || kind == MINIMUM_I32 || kind == UNSIGNED_WIDE || kind == EXPR_I32_BOUNDARY
+                            || kind == EXPR_U64_ONLY || kind == LARGE_I32 || kind == LARGE_U32 || kind == LARGE_U64 {
                         true -> set_err(st, ERR_TYPING),
                         _ -> {}
                     };
@@ -2997,10 +3070,7 @@ machine compile_cast_step(
                 },
                 _ -> {}
             };
-            let result: u64 = match target == 0 {
-                true -> WIDE_INTEGER,
-                _ -> target
-            };
+            let result: u64 = cast_kind(target, st.last_expr_kind);
             st.last_expr_kind = result;
         }
     };

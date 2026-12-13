@@ -1,0 +1,8 @@
+machine main() -> u8 {
+    let x: i32 = read();
+    let y: i32 = x;
+    let n: i32 = -y;
+    42
+}
+
+machine read() -> i32 { 1 }

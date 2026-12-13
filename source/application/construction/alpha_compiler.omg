@@ -890,7 +890,10 @@ machine expr_var_access(
     let dtype: u64 = st.v_dtype[vi];
     let exclusive: bool = st.v_access[vi] == |acor|::EXCLUSIVE;
     |acor|::check_record_read(st, vi);
-    let scalar: u64 = scalar_read_kind(kind);
+    let scalar: u64 = match kind == |acor|::NEGATABLE_I32 {
+        true -> kind,
+        _ -> scalar_read_kind(kind)
+    };
     match scalar == 0 {
         true -> set_operand(st, dtype, exclusive),
         _ -> {
@@ -1188,7 +1191,8 @@ machine expr_push_binop(
         },
         _ -> {
             |acor|::emit_push(st, 0);
-            |acor|::op_push(st, bop, 0, 0, 0);
+            let left: u64 = st.last_expr_kind;
+            |acor|::op_push(st, bop, left, 0, 0);
         }
     };
     transition {
@@ -1897,6 +1901,7 @@ machine compile_let(
                 _ -> {
                     compile_value(st);
                     check_initializer(st, exclusive, kind, record);
+                    |acor|::remember_i32_initializer(st);
                     |acor|::emit_slot_addr(st, 1, off);
                     |acor|::emit_rr(st, |acor|::OP_STORE, 1, 0);
                     |acor|::expect(st, |acor|::TK_SEMI);
@@ -2741,8 +2746,13 @@ machine add_integer_const(
         negative && magnitude != 0 -> {
             let zero: u64 = 0;
             let value: u64 = ((zero as + |numeric_policy|::Wrapping) - magnitude) as - |numeric_policy|::Wrapping;
-            |acor|::add_const(st, s, l, value, |acor|::LARGE_I32 as u8);
+            let tag: u8 = match magnitude == 2147483648 {
+                true -> |acor|::MINIMUM_I32 as u8,
+                _ -> |acor|::LARGE_I32 as u8
+            };
+            |acor|::add_const(st, s, l, value, tag);
         },
+        signed && magnitude <= 255 -> |acor|::add_const(st, s, l, magnitude, |acor|::NEGATABLE_I32 as u8),
         magnitude == (magnitude % 256 + 256) % 256 && kind <= |acor|::SCALAR_U64 -> |acor|::add_const(st, s, l, magnitude, kind as u8),
         kind == |acor|::SCALAR_I32 -> |acor|::add_const(st, s, l, magnitude, |acor|::LARGE_I32 as u8),
         kind == |acor|::SCALAR_U32 -> |acor|::add_const(st, s, l, magnitude, |acor|::LARGE_U32 as u8),
