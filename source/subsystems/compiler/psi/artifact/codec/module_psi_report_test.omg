@@ -653,6 +653,24 @@ public machine test_module_report_populated_and_fail_closed(
 {
     let sem_len: u64 = build_populated_semantic(@mutable bufs.semantic[..], false);
     let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
+    let inspected: |report|::ReportWriteResult = |report|::inspect_non_scalar(@bufs.artifact[0..art_len], |cm|::default_load_limits(), @mutable bufs.report[..]);
+    let n: u64 = inspected.written;
+    require_ok(inspected.ok && n > 0 && n <= bufs.report.length);
+    match n > 0 && n <= bufs.report.length {
+        true -> {
+            mutable offset: u64 = 0;
+            expect_segment(@bufs.report[0..n], @mutable offset, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n");
+            let short: |report|::ReportWriteResult = |report|::inspect_non_scalar(
+                @bufs.artifact[0..art_len],
+                |cm|::default_load_limits(),
+                @mutable bufs.report[0..n - 1]
+            );
+            require_ok(!short.ok && short.written == 0);
+        },
+        _ -> {}
+    };
+    let invalid: |report|::ReportWriteResult = |report|::inspect_non_scalar(@bufs.artifact[0..1], |cm|::default_load_limits(), @mutable bufs.report[..]);
+    require_ok(!invalid.ok && invalid.written == 0);
     match |mi|::read(
             @bufs.artifact[0u64..art_len],
             |cm|::default_load_limits(),
@@ -789,6 +807,8 @@ public machine test_module_report_proof_sealed(
 {
     let sem_len: u64 = build_populated_semantic(@mutable bufs.semantic[..], true);
     let art_len: u64 = wrap_v4_artifact(bufs, sem_len, true);
+    let refused: |report|::ReportWriteResult = |report|::inspect_non_scalar(@bufs.artifact[0..art_len], |cm|::default_load_limits(), @mutable bufs.report[..]);
+    require_ok(!refused.ok && refused.written == 0);
     match |mi|::read(
             @bufs.artifact[0u64..art_len],
             |cm|::default_load_limits(),

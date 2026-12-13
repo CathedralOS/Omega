@@ -1,5 +1,6 @@
 use cli/saved_psi_input.omg as input;
 use {psi_artifact_codec}/scalar_inspection.omg as inspect;
+use {psi_artifact_codec}/module_psi_report.omg as module_report;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_codec}/closed_module.omg as closed;
 use {wire}/codec_bytes.omg as codec;
@@ -24,10 +25,12 @@ public data Workspace {
     parameters: [|scalar|::ScalarValue; 1024];
     operations: [|scalar|::ScalarOperation; 2048];
     arguments: [u64; 1024];
+    report: [u8; 65536];
 }
 
 public data SavedInput {
     case Portable(program: |inspect|::ScalarProgram);
+    case ModuleReport(written: u64);
     case InterpreterModule(used: u64, digest: |key|::Digest32);
     case Refused(reason: Refusal);
 }
@@ -107,7 +110,7 @@ public machine decode(
             transition {
                 status != |cli|::EXIT_COMPLETE -> SavedInput::Refused { reason: Refusal::Verification { status: status } },
                 private_module -> decode_interpreter(data, digest, @mutable workspace.interpreter),
-                _ -> decode_portable(data, workspace)
+                _ -> decode_portable(data, plan.cmd == |cli|::SCMD_PSI_INSPECT && plan.inspect_artifact_len > 0 && plan.profile_len == 0, workspace)
             }
         }
     }
@@ -129,12 +132,23 @@ machine decode_interpreter(
 
 machine decode_portable(
     data: @[u8],
+    allow_report: bool,
     workspace: @mutable Workspace
 ) -> SavedInput {
     let limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
     match |inspect|::read_with_arguments(data, limits, @mutable workspace.parameters[..], @mutable workspace.operations[..], @mutable workspace.arguments[..]) {
         |inspect|::Inspection::Program { summary } -> SavedInput::Portable { program: summary },
-        |inspect|::Inspection::UnsupportedShape -> SavedInput::Refused { reason: Refusal::UnsupportedShape },
+        |inspect|::Inspection::UnsupportedShape ->
+            match allow_report {
+                true -> {
+                    let result: |module_report|::ReportWriteResult = |module_report|::inspect_non_scalar(data, limits, @mutable workspace.report[..]);
+                    match result.ok && result.written > 0 && result.written <= workspace.report.length {
+                        true -> SavedInput::ModuleReport { written: result.written },
+                        _ -> SavedInput::Refused { reason: Refusal::UnsupportedShape }
+                    }
+                },
+                _ -> SavedInput::Refused { reason: Refusal::UnsupportedShape }
+            },
         |inspect|::Inspection::RecordRefusal { reason } -> SavedInput::Refused { reason: Refusal::Records { detail: reason } }
     }
 }
