@@ -105,7 +105,16 @@ fn clone_integer_math_bounded(term: &IntegerMathTerm, depth: u8) -> IntegerMathT
 impl Clone for IntegerMathTerm {
     #[inline]
     fn clone(&self) -> Self {
-        clone_integer_math_bounded(self, INLINE_CLONE_DEPTH)
+        match self {
+            IntegerMathTerm::IntegerLiteral(literal_value) => {
+                IntegerMathTerm::IntegerLiteral(*literal_value)
+            }
+            IntegerMathTerm::MathValue { source_type, value } => IntegerMathTerm::MathValue {
+                source_type: *source_type,
+                value: *value,
+            },
+            _ => clone_integer_math_bounded(self, INLINE_CLONE_DEPTH),
+        }
     }
 }
 
@@ -198,7 +207,26 @@ fn clone_scalar_term_bounded(term: &ScalarTerm, depth: u8) -> ScalarTerm {
 impl Clone for ScalarTerm {
     #[inline]
     fn clone(&self) -> Self {
-        clone_scalar_term_bounded(self, INLINE_CLONE_DEPTH)
+        match self {
+            ScalarTerm::Value { id, scalar_type } => ScalarTerm::Value {
+                id: *id,
+                scalar_type: *scalar_type,
+            },
+            ScalarTerm::Integer { scalar_type, value } => ScalarTerm::Integer {
+                scalar_type: *scalar_type,
+                value: *value,
+            },
+            ScalarTerm::Boolean(value) => ScalarTerm::Boolean(*value),
+            ScalarTerm::Application {
+                application,
+                scalar_type,
+            } => ScalarTerm::Application {
+                application: *application,
+                scalar_type: *scalar_type,
+            },
+            ScalarTerm::IeeeFloatLiteral(value) => ScalarTerm::IeeeFloatLiteral(*value),
+            _ => clone_scalar_term_bounded(self, INLINE_CLONE_DEPTH),
+        }
     }
 }
 

@@ -21,6 +21,65 @@ const fn is_atomic_proposition(proposition: &Proposition) -> bool {
     )
 }
 
+#[inline]
+fn is_trivial_drop_proposition(proposition: &Proposition) -> bool {
+    match proposition {
+        Proposition::Conjunction(items) | Proposition::Disjunction(items) => items.is_empty(),
+        Proposition::Implication { .. }
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. } => false,
+        _ => true,
+    }
+}
+
+fn drop_proposition_bounded(node: &mut Proposition, depth: u8) {
+    if depth == 0 {
+        drop_proposition_iterative(node);
+        return;
+    }
+    match node {
+        Proposition::Conjunction(items) | Proposition::Disjunction(items) => {
+            for item in items.iter_mut() {
+                if !is_trivial_drop_proposition(item) {
+                    drop_proposition_bounded(item, depth - 1);
+                }
+            }
+            items.clear();
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => {
+            if !is_trivial_drop_proposition(premise) {
+                drop_proposition_bounded(premise, depth - 1);
+                if !is_trivial_drop_proposition(premise) {
+                    *premise.as_mut() = Proposition::Truth;
+                }
+            }
+            if !is_trivial_drop_proposition(conclusion) {
+                drop_proposition_bounded(conclusion, depth - 1);
+                if !is_trivial_drop_proposition(conclusion) {
+                    *conclusion.as_mut() = Proposition::Truth;
+                }
+            }
+        }
+        Proposition::IsMere(inner)
+        | Proposition::Squash(inner)
+        | Proposition::Boxed(inner)
+        | Proposition::Universal { body: inner, .. }
+            if !is_trivial_drop_proposition(inner) =>
+        {
+            drop_proposition_bounded(inner, depth - 1);
+            if !is_trivial_drop_proposition(inner) {
+                *inner.as_mut() = Proposition::Truth;
+            }
+        }
+        _ => {}
+    }
+}
+
 #[cold]
 fn drop_proposition_iterative(root: &mut Proposition) {
     fn take_children(node: &mut Proposition, pending: &mut Vec<Proposition>) {
@@ -85,25 +144,26 @@ impl Drop for Proposition {
     fn drop(&mut self) {
         match self {
             Proposition::Conjunction(items) | Proposition::Disjunction(items) => {
-                if items.iter().any(|item| !is_atomic_proposition(item)) {
-                    drop_proposition_iterative(self);
+                if items.iter().any(|item| !is_trivial_drop_proposition(item)) {
+                    drop_proposition_bounded(self, INLINE_PROP_DEPTH);
                 }
             }
             Proposition::Implication {
                 premise,
                 conclusion,
             } => {
-                if !is_atomic_proposition(premise) || !is_atomic_proposition(conclusion) {
-                    drop_proposition_iterative(self);
+                if !is_trivial_drop_proposition(premise) || !is_trivial_drop_proposition(conclusion)
+                {
+                    drop_proposition_bounded(self, INLINE_PROP_DEPTH);
                 }
             }
             Proposition::IsMere(inner)
             | Proposition::Squash(inner)
             | Proposition::Boxed(inner)
             | Proposition::Universal { body: inner, .. }
-                if !is_atomic_proposition(inner) =>
+                if !is_trivial_drop_proposition(inner) =>
             {
-                drop_proposition_iterative(self);
+                drop_proposition_bounded(self, INLINE_PROP_DEPTH);
             }
             _ => {}
         }
@@ -340,6 +400,9 @@ fn eq_proposition_bounded(left: &Proposition, right: &Proposition, depth: u8) ->
     if std::ptr::eq(left, right) {
         return true;
     }
+    if std::mem::discriminant(left) != std::mem::discriminant(right) {
+        return false;
+    }
     if depth == 0 {
         return eq_proposition_iterative(left, right);
     }
@@ -458,6 +521,12 @@ fn eq_proposition_bounded(left: &Proposition, right: &Proposition, depth: u8) ->
 impl PartialEq for Proposition {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
+        if std::ptr::eq(self, other) {
+            return true;
+        }
+        if std::mem::discriminant(self) != std::mem::discriminant(other) {
+            return false;
+        }
         eq_proposition_bounded(self, other, INLINE_PROP_DEPTH)
     }
 }

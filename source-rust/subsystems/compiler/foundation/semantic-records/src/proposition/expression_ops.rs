@@ -45,6 +45,107 @@ const fn is_scalar_term_leaf(term: &ScalarTerm) -> bool {
     )
 }
 
+#[inline]
+fn is_trivial_drop_scalar_term(term: &ScalarTerm) -> bool {
+    match term {
+        ScalarTerm::DeclarationApplication { arguments, .. } => arguments.is_empty(),
+        ScalarTerm::StructuralRead { path, .. } => path.is_empty(),
+        _ => is_scalar_term_leaf(term),
+    }
+}
+
+fn drop_integer_math_bounded(node: &mut IntegerMathTerm, depth: u8) {
+    if depth == 0 {
+        drop_integer_math_iterative(node);
+        return;
+    }
+    use IntegerMathTerm::*;
+    match node {
+        IntegerLiteral(_) | MathValue { .. } | Embed(_) => {}
+        Add(left, right)
+        | Subtract(left, right)
+        | Multiply(left, right)
+        | Quotient(left, right)
+        | Remainder(left, right)
+        | ShiftLeft {
+            value: left,
+            count: right,
+        } => {
+            if !is_integer_math_leaf(left) {
+                drop_integer_math_bounded(left, depth - 1);
+                *left.as_mut() = IntegerMathTerm::literal(crate::IntegerValue::Unsigned(0));
+            }
+            if !is_integer_math_leaf(right) {
+                drop_integer_math_bounded(right, depth - 1);
+                *right.as_mut() = IntegerMathTerm::literal(crate::IntegerValue::Unsigned(0));
+            }
+        }
+    }
+}
+
+fn drop_scalar_term_bounded(node: &mut ScalarTerm, depth: u8) {
+    if depth == 0 {
+        drop_scalar_term_iterative(node);
+        return;
+    }
+    match node {
+        ScalarTerm::Application { .. }
+        | ScalarTerm::IeeeFloatLiteral(_)
+        | ScalarTerm::Value { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::Integer { .. }
+        | ScalarTerm::ByteSequencePredicate { .. }
+        | ScalarTerm::WideInteger { .. } => {}
+        ScalarTerm::DeclarationApplication { arguments, .. } => {
+            for argument in arguments.iter_mut() {
+                if !is_trivial_drop_scalar_term(argument) {
+                    drop_scalar_term_bounded(argument, depth - 1);
+                }
+            }
+            arguments.clear();
+        }
+        ScalarTerm::StructuralRead { path, .. } => {
+            for segment in path.iter_mut() {
+                if let ScalarReadProjection::Index(index) = segment
+                    && !is_trivial_drop_scalar_term(index)
+                {
+                    drop_scalar_term_bounded(index, depth - 1);
+                    if !is_trivial_drop_scalar_term(index) {
+                        *index.as_mut() = ScalarTerm::Boolean(false);
+                    }
+                }
+            }
+            path.clear();
+        }
+        crate::scalar_term_unary_operand!(operand) => {
+            if !is_trivial_drop_scalar_term(operand) {
+                drop_scalar_term_bounded(operand, depth - 1);
+                if !is_trivial_drop_scalar_term(operand) {
+                    *operand.as_mut() = ScalarTerm::Boolean(false);
+                }
+            }
+        }
+        crate::scalar_term_binary_operands!(left, right) => {
+            if !is_trivial_drop_scalar_term(left) {
+                drop_scalar_term_bounded(left, depth - 1);
+                if !is_trivial_drop_scalar_term(left) {
+                    *left.as_mut() = ScalarTerm::Boolean(false);
+                }
+            }
+            if !is_trivial_drop_scalar_term(right) {
+                drop_scalar_term_bounded(right, depth - 1);
+                if !is_trivial_drop_scalar_term(right) {
+                    *right.as_mut() = ScalarTerm::Boolean(false);
+                }
+            }
+        }
+    }
+}
+
 #[cold]
 fn drop_integer_math_iterative(root: &mut IntegerMathTerm) {
     fn take_children(node: &mut IntegerMathTerm, pending: &mut Vec<IntegerMathTerm>) {
@@ -119,7 +220,7 @@ impl Drop for IntegerMathTerm {
                 if is_integer_math_leaf(left) && is_integer_math_leaf(right) {
                     return;
                 }
-                drop_integer_math_iterative(self);
+                drop_integer_math_bounded(self, INLINE_DEPTH);
             }
         }
     }
@@ -222,28 +323,31 @@ impl Drop for ScalarTerm {
             | ScalarTerm::ByteSequencePredicate { .. }
             | ScalarTerm::WideInteger { .. } => {}
             crate::scalar_term_unary_operand!(operand) => {
-                if !is_scalar_term_leaf(operand) {
-                    drop_scalar_term_iterative(self);
+                if !is_trivial_drop_scalar_term(operand) {
+                    drop_scalar_term_bounded(self, INLINE_DEPTH);
                 }
             }
             crate::scalar_term_binary_operands!(left, right) => {
-                if !is_scalar_term_leaf(left) || !is_scalar_term_leaf(right) {
-                    drop_scalar_term_iterative(self);
+                if !is_trivial_drop_scalar_term(left) || !is_trivial_drop_scalar_term(right) {
+                    drop_scalar_term_bounded(self, INLINE_DEPTH);
                 }
             }
             ScalarTerm::DeclarationApplication { arguments, .. } => {
-                if arguments.iter().any(|arg| !is_scalar_term_leaf(arg)) {
-                    drop_scalar_term_iterative(self);
+                if arguments
+                    .iter()
+                    .any(|arg| !is_trivial_drop_scalar_term(arg))
+                {
+                    drop_scalar_term_bounded(self, INLINE_DEPTH);
                 }
             }
             ScalarTerm::StructuralRead { path, .. } => {
                 if path.iter().any(|segment| {
                     matches!(
                         segment,
-                        ScalarReadProjection::Index(index) if !is_scalar_term_leaf(index)
+                        ScalarReadProjection::Index(index) if !is_trivial_drop_scalar_term(index)
                     )
                 }) {
-                    drop_scalar_term_iterative(self);
+                    drop_scalar_term_bounded(self, INLINE_DEPTH);
                 }
             }
         }
@@ -1183,7 +1287,36 @@ fn eq_scalar_term_bounded(left: &ScalarTerm, right: &ScalarTerm, depth: u8) -> b
 impl PartialEq for ScalarTerm {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
-        eq_scalar_term_bounded(self, other, INLINE_DEPTH)
+        if std::ptr::eq(self, other) {
+            return true;
+        }
+        if std::mem::discriminant(self) != std::mem::discriminant(other) {
+            return false;
+        }
+        match (self, other) {
+            (
+                ScalarTerm::Value {
+                    id: id1,
+                    scalar_type: t1,
+                },
+                ScalarTerm::Value {
+                    id: id2,
+                    scalar_type: t2,
+                },
+            ) => id1 == id2 && t1 == t2,
+            (
+                ScalarTerm::Integer {
+                    scalar_type: t1,
+                    value: v1,
+                },
+                ScalarTerm::Integer {
+                    scalar_type: t2,
+                    value: v2,
+                },
+            ) => t1 == t2 && v1 == v2,
+            (ScalarTerm::Boolean(a), ScalarTerm::Boolean(b)) => a == b,
+            _ => eq_scalar_term_bounded(self, other, INLINE_DEPTH),
+        }
     }
 }
 

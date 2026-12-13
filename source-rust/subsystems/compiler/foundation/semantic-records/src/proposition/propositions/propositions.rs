@@ -401,6 +401,7 @@ pub struct PropositionContext {
     structural_places: Vec<(PlaceId, StructuralPlaceKind)>,
 }
 
+#[inline]
 fn find_sorted_id<K: Copy + Ord, V>(
     entries: &[(K, V)],
     target: K,
@@ -445,12 +446,14 @@ fn find_sorted_id<K: Copy + Ord, V>(
 }
 
 impl PropositionContext {
+    #[inline]
     fn value_type(&self, id: ValueId) -> Option<ScalarType> {
         find_sorted_id(&self.value_types, id, ValueId::get)
             .ok()
             .map(|index| self.value_types[index].1)
     }
 
+    #[inline]
     fn place_kind(&self, id: PlaceId) -> Option<StructuralPlaceKind> {
         find_sorted_id(&self.structural_places, id, PlaceId::get)
             .ok()
@@ -913,7 +916,26 @@ impl PropositionContext {
 
     #[inline]
     fn validate_term(&self, term: &ScalarTerm) -> Result<(), PropositionError> {
-        self.validate_term_bounded(term, INLINE_PROP_VALIDATE_DEPTH)
+        match term {
+            ScalarTerm::Value { id, scalar_type } => {
+                let Some(expected) = self.value_type(*id) else {
+                    return Err(PropositionError::UnknownValue(*id));
+                };
+                if expected != *scalar_type {
+                    return Err(PropositionError::ValueTypeMismatch {
+                        id: *id,
+                        expected,
+                        actual: *scalar_type,
+                    });
+                }
+                Ok(())
+            }
+            ScalarTerm::Boolean(_)
+            | crate::scalar_integer_literal!()
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::Application { .. } => Ok(()),
+            _ => self.validate_term_bounded(term, INLINE_PROP_VALIDATE_DEPTH),
+        }
     }
 
     fn validate_term_bounded(&self, term: &ScalarTerm, depth: u8) -> Result<(), PropositionError> {
