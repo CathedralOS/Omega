@@ -508,38 +508,97 @@ fn type_needs_claims(types: &[terminal_psi::StructuralTypeDeclaration]) -> Optio
     if !needs.iter().any(|&flag| flag) {
         return Some(needs);
     }
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (slot, decl) in types.iter().enumerate() {
-            if needs[slot] {
-                continue;
+    let type_count = types.len();
+    let mut reverse_edges: Vec<(usize, usize)> = Vec::new();
+    for (parent_slot, decl) in types.iter().enumerate() {
+        if needs[parent_slot] {
+            continue;
+        }
+        let mut hit_missing_child = false;
+        let edge_start = reverse_edges.len();
+        for (_, field) in decl.shape.fields_with_case() {
+            if !field.relevance.is_erased()
+                && let StructuralFieldType::Structural(child) = field.field_type
+            {
+                let child_slot = (child.get() as usize).wrapping_sub(1);
+                if child_slot < type_count {
+                    reverse_edges.push((child_slot, parent_slot));
+                } else {
+                    hit_missing_child = true;
+                    break;
+                }
             }
-            let child_needs = |child: StructuralTypeId| {
-                needs
-                    .get((child.get() as usize).wrapping_sub(1))
-                    .copied()
-                    .unwrap_or(true)
-            };
-            let hit = decl.shape.fields_with_case().any(|(_, field)| {
-                !field.relevance.is_erased()
-                    && matches!(
-                        field.field_type,
-                        StructuralFieldType::Structural(child) if child_needs(child)
-                    )
-            }) || match decl.shape {
+        }
+        if !hit_missing_child {
+            let direct_child = match decl.shape {
                 StructuralTypeShape::FixedArray { element, .. }
-                | StructuralTypeShape::ElementView { element, .. } => child_needs(element),
-                StructuralTypeShape::Reference { referent, .. } => child_needs(referent),
-                _ => false,
+                | StructuralTypeShape::ElementView { element, .. } => Some(element),
+                StructuralTypeShape::Reference { referent, .. } => Some(referent),
+                _ => None,
             };
-            if hit {
-                needs[slot] = true;
-                changed = true;
+            if let Some(child) = direct_child {
+                let child_slot = (child.get() as usize).wrapping_sub(1);
+                if child_slot < type_count {
+                    reverse_edges.push((child_slot, parent_slot));
+                } else {
+                    hit_missing_child = true;
+                }
+            }
+        }
+        if hit_missing_child {
+            reverse_edges.truncate(edge_start);
+            needs[parent_slot] = true;
+        }
+    }
+    propagate_claim_bearing_types_bfs(type_count, &reverse_edges, &mut needs);
+    Some(needs)
+}
+
+fn propagate_claim_bearing_types_bfs(
+    type_count: usize,
+    child_to_parent_edges: &[(usize, usize)],
+    needs: &mut [bool],
+) {
+    if type_count == 0 || child_to_parent_edges.is_empty() {
+        return;
+    }
+    let mut parent_counts = vec![0usize; type_count];
+    for &(child_slot, _) in child_to_parent_edges {
+        parent_counts[child_slot] += 1;
+    }
+    let mut parent_offsets = Vec::with_capacity(type_count + 1);
+    let mut running_offset = 0usize;
+    for &count in &parent_counts {
+        parent_offsets.push(running_offset);
+        running_offset += count;
+    }
+    parent_offsets.push(running_offset);
+    let mut parent_targets = vec![0usize; running_offset];
+    let mut write_cursors = parent_offsets[..type_count].to_vec();
+    for &(child_slot, parent_slot) in child_to_parent_edges {
+        let cursor = write_cursors[child_slot];
+        parent_targets[cursor] = parent_slot;
+        write_cursors[child_slot] = cursor + 1;
+    }
+
+    let mut worklist: Vec<usize> = needs
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, &flag)| flag.then_some(slot))
+        .collect();
+    let mut head_index = 0usize;
+    while head_index < worklist.len() {
+        let child_slot = worklist[head_index];
+        head_index += 1;
+        for &parent_slot in
+            &parent_targets[parent_offsets[child_slot]..parent_offsets[child_slot + 1]]
+        {
+            if !needs[parent_slot] {
+                needs[parent_slot] = true;
+                worklist.push(parent_slot);
             }
         }
     }
-    Some(needs)
 }
 
 fn type_flag(flags: &[bool], ty: StructuralTypeId) -> bool {
@@ -1359,5 +1418,14 @@ mod tests {
         assert_eq!(sets.get(0).unwrap(), [id(1), id(2)]);
         assert!(sets.get(1).unwrap().is_empty());
         assert_eq!(sets.get(2).unwrap(), [id(1)]);
+    }
+
+    #[test]
+    fn claim_bearing_type_bfs_propagates_reverse_chains_and_cycles() {
+        // Reverse chain 5 (seed) <- 4 <- 3 <- 2 <- 1 <- 0; clean cycle 6 <-> 7.
+        let edges = [(5, 4), (4, 3), (3, 2), (2, 1), (1, 0), (6, 7), (7, 6)];
+        let mut needs = [false, false, false, false, false, true, false, false];
+        propagate_claim_bearing_types_bfs(8, &edges, &mut needs);
+        assert_eq!(needs, [true, true, true, true, true, true, false, false]);
     }
 }

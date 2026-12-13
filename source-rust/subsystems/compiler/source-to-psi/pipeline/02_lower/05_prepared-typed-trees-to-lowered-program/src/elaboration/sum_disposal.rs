@@ -44,36 +44,91 @@ fn type_contains_case_cleanup(types: &[StructuralTypeDeclaration]) -> Option<Vec
     if !contains.iter().any(|&flag| flag) {
         return Some(contains);
     }
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (slot, declaration) in types.iter().enumerate() {
-            if contains[slot] {
-                continue;
+    let type_count = types.len();
+    let mut reverse_edges: Vec<(usize, usize)> = Vec::new();
+    for (parent_slot, declaration) in types.iter().enumerate() {
+        if contains[parent_slot] {
+            continue;
+        }
+        let mut hit_missing_child = false;
+        let edge_start = reverse_edges.len();
+        for (_, field) in declaration.shape.fields_with_case() {
+            if !field.relevance.is_erased()
+                && let terminal_psi::StructuralFieldType::Structural(child) = field.field_type
+            {
+                let child_slot = (child.get() as usize).wrapping_sub(1);
+                if child_slot < type_count {
+                    reverse_edges.push((child_slot, parent_slot));
+                } else {
+                    hit_missing_child = true;
+                    break;
+                }
             }
-            let child_has = |child: StructuralTypeId| {
-                contains
-                    .get((child.get() as usize).wrapping_sub(1))
-                    .copied()
-                    .unwrap_or(true)
-            };
-            let hit = declaration.shape.fields_with_case().any(|(_, field)| {
-                !field.relevance.is_erased()
-                    && matches!(
-                        field.field_type,
-                        terminal_psi::StructuralFieldType::Structural(child) if child_has(child)
-                    )
-            }) || matches!(
-                declaration.shape,
-                StructuralTypeShape::FixedArray { element, .. } if child_has(element)
-            );
-            if hit {
-                contains[slot] = true;
-                changed = true;
+        }
+        if !hit_missing_child
+            && let StructuralTypeShape::FixedArray { element, .. } = declaration.shape
+        {
+            let child_slot = (element.get() as usize).wrapping_sub(1);
+            if child_slot < type_count {
+                reverse_edges.push((child_slot, parent_slot));
+            } else {
+                hit_missing_child = true;
+            }
+        }
+        if hit_missing_child {
+            reverse_edges.truncate(edge_start);
+            contains[parent_slot] = true;
+        }
+    }
+    propagate_reverse_type_flags_bfs(type_count, &reverse_edges, &mut contains);
+    Some(contains)
+}
+
+fn propagate_reverse_type_flags_bfs(
+    type_count: usize,
+    child_to_parent_edges: &[(usize, usize)],
+    flags: &mut [bool],
+) {
+    if type_count == 0 || child_to_parent_edges.is_empty() {
+        return;
+    }
+    let mut parent_counts = vec![0usize; type_count];
+    for &(child_slot, _) in child_to_parent_edges {
+        parent_counts[child_slot] += 1;
+    }
+    let mut parent_offsets = Vec::with_capacity(type_count + 1);
+    let mut running_offset = 0usize;
+    for &count in &parent_counts {
+        parent_offsets.push(running_offset);
+        running_offset += count;
+    }
+    parent_offsets.push(running_offset);
+    let mut parent_targets = vec![0usize; running_offset];
+    let mut write_cursors = parent_offsets[..type_count].to_vec();
+    for &(child_slot, parent_slot) in child_to_parent_edges {
+        let cursor = write_cursors[child_slot];
+        parent_targets[cursor] = parent_slot;
+        write_cursors[child_slot] = cursor + 1;
+    }
+
+    let mut worklist: Vec<usize> = flags
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, &flagged)| flagged.then_some(slot))
+        .collect();
+    let mut head_index = 0usize;
+    while head_index < worklist.len() {
+        let child_slot = worklist[head_index];
+        head_index += 1;
+        for &parent_slot in
+            &parent_targets[parent_offsets[child_slot]..parent_offsets[child_slot + 1]]
+        {
+            if !flags[parent_slot] {
+                flags[parent_slot] = true;
+                worklist.push(parent_slot);
             }
         }
     }
-    Some(contains)
 }
 
 fn machine_may_need_case_cleanup(machine: &TerminalMachine, type_has: Option<&[bool]>) -> bool {
@@ -676,5 +731,14 @@ mod tests {
                 },
             });
         assert!(machine_may_need_case_cleanup(&plain_machine, Some(&flags)));
+    }
+
+    #[test]
+    fn reverse_type_flags_bfs_propagates_chains_cycles_and_preserves_clean_types() {
+        // Reverse-ordered chain: 4 (seed) <- 3 <- 2 <- 1 <- 0; clean island 5 <-> 6.
+        let edges = [(4, 3), (3, 2), (2, 1), (1, 0), (5, 6), (6, 5)];
+        let mut flags = [false, false, false, false, true, false, false];
+        propagate_reverse_type_flags_bfs(7, &edges, &mut flags);
+        assert_eq!(flags, [true, true, true, true, true, false, false]);
     }
 }

@@ -19,8 +19,7 @@ machine fail_if(
         true -> {
             crash Trap;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -67,8 +66,7 @@ machine fill_duplicate_roots(
     terminates by count
 {
     transition count > 0u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             roots[count - 1u64] = 1u64;
             fill_duplicate_roots(roots, count - 1u64)
@@ -103,8 +101,7 @@ machine fill_service_chain(
     terminates by count
 {
     transition count > 0u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             let index: u64 = count - 1u64;
             let parent_count: u64 = match index > 0u64 {
@@ -230,8 +227,7 @@ machine init_call_chain(
     terminates by machines.length - index
 {
     transition index < machines.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let leaf: bool = index + 1u64 == machines.length;
             let calls: u64 = match leaf {
@@ -816,8 +812,7 @@ machine fill_repeated_calls(
     terminates by remaining
 {
     transition remaining > 0u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             callees[remaining - 1u64] = 2u64;
             fill_repeated_calls(callees, remaining - 1u64)
@@ -896,8 +891,7 @@ machine initialize_claim_batch(
     terminates by machines.length - index
 {
     transition index < machines.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let identity: u64 = index + 1u64;
             let calls: u64 = match index == 0u64 {
@@ -1069,8 +1063,7 @@ machine check_claim_identity(
     };
     match first_id == 1u64 {
         true -> fail_if(ordinals[0].machine_id != 77u64 || ordinals[0].ordinal != 88u64),
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -1313,4 +1306,24 @@ public machine test_calling_roster_and_visited_type_refs_fast_paths()
     let r4: |psc|::VisitedInsertResult = |psc|::insert_visited_type_ref(@mutable visited[..], r3.new_count, 20u64);
     fail_if(r4.status != |psc|::VISITED_ALREADY_SEEN || r4.new_count != 3u64);
     fail_if(visited[0u64] != 10u64 || visited[1u64] != 20u64 || visited[2u64] != 30u64);
+}
+
+public machine test_claim_bearing_types_reverse_parent_bfs()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    // Reverse chain 5 (seed) <- 4 <- 3 <- 2 <- 1 <- 0; clean cycle 6 <-> 7.
+    let edges: [|clm|::ClaimTypeEdge; 7] = [
+        |clm|::ClaimTypeEdge { child_slot: 5u64, parent_slot: 4u64 },
+        |clm|::ClaimTypeEdge { child_slot: 4u64, parent_slot: 3u64 },
+        |clm|::ClaimTypeEdge { child_slot: 3u64, parent_slot: 2u64 },
+        |clm|::ClaimTypeEdge { child_slot: 2u64, parent_slot: 1u64 },
+        |clm|::ClaimTypeEdge { child_slot: 1u64, parent_slot: 0u64 },
+        |clm|::ClaimTypeEdge { child_slot: 6u64, parent_slot: 7u64 },
+        |clm|::ClaimTypeEdge { child_slot: 7u64, parent_slot: 6u64 }
+    ];
+    mutable needs: [bool; 8] = [false, false, false, false, false, true, false, false];
+    |clm|::propagate_claim_bearing_types_bfs(8u64, @edges[..], @mutable needs[..]);
+    fail_if(!needs[0u64] || !needs[1u64] || !needs[2u64] || !needs[3u64] || !needs[4u64] || !needs[5u64]);
+    fail_if(needs[6u64] || needs[7u64]);
 }
