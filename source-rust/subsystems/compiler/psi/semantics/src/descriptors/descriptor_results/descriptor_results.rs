@@ -123,7 +123,7 @@ pub(crate) use invocation::{
     public_result_slots_indexed, writable_descriptor_slots_indexed,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DescriptorCallOrigin {
     Invocation {
         carrier_type: StructuralTypeId,
@@ -187,7 +187,7 @@ pub fn native_code_layout_regions(
     })
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DescriptorSourceOrigin {
     OwnerBacking(dataflow::OwnerBacking<DescriptorSourceOrigin>),
     Provider(DescriptorProviderOrigin<DescriptorSourceOrigin>),
@@ -232,7 +232,7 @@ impl DescriptorSourceOrigin {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DescriptorProviderOutput {
     /// An exact row in the boundary's `reference_outputs` table.
     Stored(u32),
@@ -249,7 +249,7 @@ impl DescriptorProviderOutput {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DescriptorProviderOrigin<Dependency> {
     pub boundary: semantic_vocabulary::BoundaryMachineId,
     pub output: DescriptorProviderOutput,
@@ -263,13 +263,13 @@ pub struct DescriptorProviderOrigin<Dependency> {
     pub is_access_view: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DescriptorLifetimeDebt<Origin> {
     pub origin: Origin,
     pub access: StructuralAccess,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DescriptorInvocationSite {
     pub machine: MachineId,
     pub owner: DescriptorInvocationOwner,

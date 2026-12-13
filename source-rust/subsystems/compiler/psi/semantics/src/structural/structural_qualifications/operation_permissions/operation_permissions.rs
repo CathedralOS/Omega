@@ -13,114 +13,119 @@ use crate::descriptor_results::{
 use crate::module_analyses::DescriptorRowView;
 use access_vocabulary::AccessOperation;
 
-/// Keep small tables and ascending runs in key order. Once a large
-/// table needs an interior insertion, shift only offsets. Subjects carry
-/// paths and caller lists and can be much wider than their row indices.
+use std::hash::{BuildHasher, Hash};
+
+const FLAT_MAP_INLINE_LIMIT: usize = 16;
+
+/// Hash-prefiltered inline-16-to-open-addressed flat table for permission
+/// answers, callers, and visited subjects. Comparing the 64-bit hash before
+/// full `Subject` equality avoids deep path comparisons on misses and gives
+/// O(1) lookup and insertion once a table grows past the inline threshold.
 struct FlatMap<K, V> {
-    entries: Vec<(K, V)>,
-    order: Vec<usize>,
+    rows: Vec<(u64, K, V)>,
+    slots: Option<Box<[Option<usize>]>>,
 }
 
 impl<K, V> Default for FlatMap<K, V> {
     fn default() -> Self {
         Self {
-            entries: Vec::new(),
-            order: Vec::new(),
+            rows: Vec::new(),
+            slots: None,
         }
     }
 }
 
-impl<K: Ord, V> FlatMap<K, V> {
+impl<K: Eq + Hash, V> FlatMap<K, V> {
+    #[inline]
+    fn key_hash(key: &K) -> u64 {
+        arena::BuildIndexHasher.hash_one(key)
+    }
+
     fn get(&self, key: &K) -> Option<&V> {
-        if !self.order.is_empty() {
-            let position = self.ordered_position(key).ok()?;
-            return Some(&self.entries[self.order[position]].1);
-        }
-        let (first_key, first_value) = self.entries.first()?;
-        match key.cmp(first_key) {
-            std::cmp::Ordering::Less => return None,
-            std::cmp::Ordering::Equal => return Some(first_value),
-            std::cmp::Ordering::Greater => {}
-        }
-        let last_index = self.entries.len() - 1;
-        let (last_key, last_value) = &self.entries[last_index];
-        match key.cmp(last_key) {
-            std::cmp::Ordering::Greater => return None,
-            std::cmp::Ordering::Equal => return Some(last_value),
-            std::cmp::Ordering::Less => {}
-        }
-        if last_index <= 1 {
-            return None;
-        }
-        self.entries[1..last_index]
-            .binary_search_by(|(candidate, _)| candidate.cmp(key))
-            .ok()
-            .map(|index| &self.entries[1 + index].1)
-    }
-
-    fn ordered_position(&self, key: &K) -> Result<usize, usize> {
-        self.order
-            .binary_search_by(|&row| self.entries[row].0.cmp(key))
-    }
-
-    fn insert_indexed(&mut self, key: K, value: V) {
-        match self.ordered_position(&key) {
-            Ok(position) => self.entries[self.order[position]].1 = value,
-            Err(position) => {
-                self.order.insert(position, self.entries.len());
-                self.entries.push((key, value));
+        let key_hash = Self::key_hash(key);
+        if let Some(slots) = &self.slots {
+            let mask = slots.len() - 1;
+            let mut slot_index = (key_hash as usize) & mask;
+            loop {
+                let row_index = slots[slot_index]?;
+                let (existing_hash, existing_key, existing_value) = &self.rows[row_index];
+                if *existing_hash == key_hash && existing_key == key {
+                    return Some(existing_value);
+                }
+                slot_index = (slot_index + 1) & mask;
             }
         }
+        self.rows
+            .iter()
+            .find_map(|(existing_hash, existing_key, existing_value)| {
+                (*existing_hash == key_hash && existing_key == key).then_some(existing_value)
+            })
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (row_index, (entry_hash, _, _)) in self.rows.iter().enumerate() {
+            let mut slot_index = (*entry_hash as usize) & mask;
+            while slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            slots[slot_index] = Some(row_index);
+        }
+        self.slots = Some(slots);
     }
 
     fn insert(&mut self, key: K, value: V) {
-        if !self.order.is_empty() {
-            return self.insert_indexed(key, value);
+        let key_hash = Self::key_hash(&key);
+        if let Some(slots) = &mut self.slots {
+            let mask = slots.len() - 1;
+            let mut slot_index = (key_hash as usize) & mask;
+            loop {
+                match slots[slot_index] {
+                    None => {
+                        let row_index = self.rows.len();
+                        self.rows.push((key_hash, key, value));
+                        if self.rows.len() * 10 >= slots.len() * 7 {
+                            let next_slot_count = slots.len() * 2;
+                            self.rebuild_slots(next_slot_count);
+                        } else {
+                            slots[slot_index] = Some(row_index);
+                        }
+                        return;
+                    }
+                    Some(row_index) => {
+                        let (existing_hash, existing_key, existing_value) =
+                            &mut self.rows[row_index];
+                        if *existing_hash == key_hash && *existing_key == key {
+                            *existing_value = value;
+                            return;
+                        }
+                        slot_index = (slot_index + 1) & mask;
+                    }
+                }
+            }
         }
-        let Some((last_key, last_value)) = self.entries.last_mut() else {
-            self.entries.push((key, value));
-            return;
-        };
-        match (*last_key).cmp(&key) {
-            std::cmp::Ordering::Less => {
-                self.entries.push((key, value));
+
+        for (existing_hash, existing_key, existing_value) in &mut self.rows {
+            if *existing_hash == key_hash && *existing_key == key {
+                *existing_value = value;
                 return;
             }
-            std::cmp::Ordering::Equal => {
-                *last_value = value;
-                return;
-            }
-            std::cmp::Ordering::Greater => {}
         }
-        if self.entries.len() >= 32 {
-            self.order.extend(0..self.entries.len());
-            return self.insert_indexed(key, value);
-        }
-        match key.cmp(&self.entries[0].0) {
-            std::cmp::Ordering::Less => {
-                self.entries.insert(0, (key, value));
-                return;
-            }
-            std::cmp::Ordering::Equal => {
-                self.entries[0].1 = value;
-                return;
-            }
-            std::cmp::Ordering::Greater => {}
-        }
-        let last_index = self.entries.len() - 1;
-        if last_index <= 1 {
-            self.entries.insert(1, (key, value));
-            return;
-        }
-        match self.entries[1..last_index].binary_search_by(|(candidate, _)| candidate.cmp(&key)) {
-            Ok(index) => self.entries[1 + index].1 = value,
-            Err(index) => self.entries.insert(1 + index, (key, value)),
+        self.rows.push((key_hash, key, value));
+        if self.rows.len() > FLAT_MAP_INLINE_LIMIT {
+            let initial_slot_count = (self.rows.len() * 2)
+                .next_power_of_two()
+                .max(FLAT_MAP_INLINE_LIMIT * 4);
+            self.rebuild_slots(initial_slot_count);
         }
     }
 
     fn clear(&mut self) {
-        self.entries.clear();
-        self.order.clear();
+        self.rows.clear();
+        if let Some(slots) = &mut self.slots {
+            slots.fill(None);
+        }
     }
 }
 
@@ -273,7 +278,7 @@ struct SubjectCallers {
     has_empty_actuals: bool,
 }
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct Subject {
     machine: MachineId,
     position: DescriptorPosition,
@@ -285,13 +290,13 @@ struct Subject {
     /// applies to this argument even if the realization uses a bare formal.
     public_input: Option<PublicInput>,
 }
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct PublicInput {
     contract: PublicRequirement,
     ordinal: usize,
     selected: Vec<StructuralPathSegment>,
 }
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum PublicRequirement {
     Checked(semantic_vocabulary::ContractId),
     Boundary(semantic_vocabulary::BoundaryMachineId),
@@ -3428,16 +3433,20 @@ mod flat_map_tests {
     #[test]
     fn permission_answers_keep_their_keys_when_the_index_takes_over() {
         let mut answers = FlatMap::default();
-        for key in 0..128 {
+        for key in 0..16 {
             answers.insert(key * 2, Some(key));
         }
-        assert!(answers.order.is_empty());
+        assert!(answers.slots.is_none());
+        for key in 16..128 {
+            answers.insert(key * 2, Some(key));
+        }
+        assert!(answers.slots.is_some());
         // Insert into every gap in reverse order. None is a pending
         // judgment, distinct from an absent key or a completed answer.
         for key in (0..128).rev() {
             answers.insert(key * 2 + 1, None);
         }
-        assert_eq!(answers.order.len(), 256);
+        assert_eq!(answers.rows.len(), 256);
         for key in 0..128 {
             assert_eq!(answers.get(&(key * 2)), Some(&Some(key)));
             assert_eq!(answers.get(&(key * 2 + 1)), Some(&None));
