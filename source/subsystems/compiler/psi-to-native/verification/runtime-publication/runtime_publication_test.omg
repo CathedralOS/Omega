@@ -345,3 +345,200 @@ public machine test_callable_and_native_runtime_plan_admission()
     req_bad_adapter.physical_adapter_psi = psi_other;
     require_true(|rp|::admit_native_runtime_plan(@req_bad_adapter, @inp).status == |rp|::PROV_ERR_ADMITTED_ENTRY_MISMATCH);
 }
+
+public machine test_sorted_component_index_and_external_binding_index()
+    satisfies RuntimePublicationTests::run
+    crashes? Trap
+{
+    // 1. Sorted component lookup key (> 4 components exercises O(log P) bucket search)
+    // and generation-stamped seen_marks O(1) duplicate detection.
+    let psi_root: [u8; 32] = "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr";
+    let psi_1: [u8; 32] = "11111111111111111111111111111111";
+    let psi_2: [u8; 32] = "22222222222222222222222222222222";
+    let psi_3: [u8; 32] = "33333333333333333333333333333333";
+    let psi_4: [u8; 32] = "44444444444444444444444444444444";
+    let psi_5: [u8; 32] = "55555555555555555555555555555555";
+    let loc_1: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let loc_2: [u8; 32] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let loc_3: [u8; 32] = "cccccccccccccccccccccccccccccccc";
+    let loc_4: [u8; 32] = "dddddddddddddddddddddddddddddddd";
+    let loc_5: [u8; 32] = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+
+    let sorted_comps: [|pub_mod|::RuntimeComponentView; 5] = [
+        make_component(psi_root, 10u64, psi_1, loc_1, 64u64, 0u64, 1u64),
+        make_component(psi_1, 20u64, psi_2, loc_2, 64u64, 1u64, 1u64),
+        make_component(psi_2, 30u64, psi_3, loc_3, 64u64, 2u64, 1u64),
+        make_component(psi_3, 40u64, psi_4, loc_4, 64u64, 3u64, 1u64),
+        make_component(psi_4, 50u64, psi_5, loc_5, 64u64, 0u64, 0u64)
+    ];
+    require_true(|pub_mod|::components_sorted_by_lookup_key(@sorted_comps[..]));
+    let unsorted_comps: [|pub_mod|::RuntimeComponentView; 2] = [sorted_comps[2u64], sorted_comps[0u64]];
+    require_true(!|pub_mod|::components_sorted_by_lookup_key(@unsorted_comps[..]));
+
+    let root_calls: [|pub_mod|::ComponentCallProvision; 1] = [make_call(10u64, psi_1, loc_1, 64u64)];
+    let chain_calls: [|pub_mod|::ComponentCallProvision; 4] = [
+        make_call(20u64, psi_2, loc_2, 64u64),
+        make_call(30u64, psi_3, loc_3, 64u64),
+        make_call(40u64, psi_4, loc_4, 64u64),
+        make_call(50u64, psi_5, loc_5, 64u64)
+    ];
+    mutable states: [u8; 8];
+    mutable stack_idx: [u64; 16];
+    mutable stack_ret: [bool; 16];
+    mutable scratch: [u64; 8];
+    require_true(|pub_mod|::validate_component_roster(
+        psi_root,
+        @root_calls[..],
+        @sorted_comps[..],
+        @chain_calls[..],
+        @mutable states[..],
+        @mutable stack_idx[..],
+        @mutable stack_ret[..],
+        @mutable scratch[..]
+    ) == |pub_mod|::ROSTER_OK);
+
+    // Generation-stamped duplicate call detection with sorted lookup.
+    let dup_calls: [|pub_mod|::ComponentCallProvision; 2] = [root_calls[0u64], root_calls[0u64]];
+    mutable seen_marks: [u32; 8];
+    let sel_ok: |pub_mod|::SelectIndicesResult = |pub_mod|::select_component_indices_indexed(
+        psi_root,
+        @root_calls[..],
+        @sorted_comps[..],
+        true,
+        @mutable seen_marks[..],
+        1u32,
+        @mutable scratch[..]
+    );
+    require_true(sel_ok.status == |pub_mod|::ROSTER_OK && sel_ok.count == 1u64 && scratch[0u64] == 0u64);
+    let sel_dup: |pub_mod|::SelectIndicesResult = |pub_mod|::select_component_indices_indexed(
+        psi_root,
+        @dup_calls[..],
+        @sorted_comps[..],
+        true,
+        @mutable seen_marks[..],
+        2u32,
+        @mutable scratch[..]
+    );
+    require_true(sel_dup.status == |pub_mod|::ROSTER_ERR_DUPLICATE_CALL);
+
+    // 2. Sorted boundary & host requirement lookups match linear behavior.
+    let sorted_boundaries: [u64; 4] = [10u64, 50u64, 100u64, 200u64];
+    let dup_boundaries: [u64; 3] = [10u64, 100u64, 100u64];
+    require_true(|rp|::lookup_unique_boundary_sorted(@sorted_boundaries[..], 100u64) == |rp|::PROV_OK);
+    require_true(|rp|::lookup_unique_boundary_sorted(@sorted_boundaries[..], 75u64) == |rp|::PROV_ERR_MISSING_BOUNDARY);
+    require_true(|rp|::lookup_unique_boundary_sorted(@dup_boundaries[..], 100u64) == |rp|::PROV_ERR_DUPLICATE_BOUNDARY);
+
+    let contract: [u8; 32] = "cccccccccccccccccccccccccccccccc";
+    let sorted_reqs: [|rp|::HostRequirementRow; 3] = [
+        |rp|::HostRequirementRow {
+            boundary_id: 10u64,
+            boundary_identity_hash: 1u64,
+            selected_requirement_hash: 2u64,
+            source_contract: contract,
+            binding_hash: 3u64,
+            has_calling_app: true,
+            has_native_adapter: false
+        },
+        |rp|::HostRequirementRow {
+            boundary_id: 50u64,
+            boundary_identity_hash: 11u64,
+            selected_requirement_hash: 22u64,
+            source_contract: contract,
+            binding_hash: 33u64,
+            has_calling_app: true,
+            has_native_adapter: true
+        },
+        |rp|::HostRequirementRow {
+            boundary_id: 90u64,
+            boundary_identity_hash: 41u64,
+            selected_requirement_hash: 42u64,
+            source_contract: contract,
+            binding_hash: 43u64,
+            has_calling_app: false,
+            has_native_adapter: false
+        }
+    ];
+    require_true(|rp|::host_requirements_sorted_by_boundary(@sorted_reqs[..]));
+    let unsorted_reqs: [|rp|::HostRequirementRow; 2] = [sorted_reqs[2u64], sorted_reqs[0u64]];
+    require_true(!|rp|::host_requirements_sorted_by_boundary(@unsorted_reqs[..]));
+    require_true(|rp|::matches_host_requirement_sorted(@sorted_reqs[..], 50u64, 11u64, 22u64, contract, 33u64));
+    require_true(!|rp|::matches_host_requirement_sorted(@sorted_reqs[..], 50u64, 11u64, 99u64, contract, 33u64));
+    require_true(!|rp|::matches_host_requirement_sorted(@sorted_reqs[..], 75u64, 11u64, 22u64, contract, 33u64));
+    let dup_reqs: [|rp|::HostRequirementRow; 2] = [sorted_reqs[1u64], sorted_reqs[1u64]];
+    require_true(!|rp|::matches_host_requirement_sorted(@dup_reqs[..], 50u64, 11u64, 22u64, contract, 33u64));
+
+    // 3. ExternalBindingIndex sorted vs linear equivalence (wildcard, plan-pinned, collision, duplicates, miss).
+    let ext_rows: [|rp|::ExternalBindingTargetRow; 7] = [
+        |rp|::ExternalBindingTargetRow {
+            requirement_hash: 100u64,
+            has_plan_identity: false,
+            plan_identity: 0u64,
+            row_index: 10u64
+        },
+        |rp|::ExternalBindingTargetRow {
+            requirement_hash: 100u64,
+            has_plan_identity: true,
+            plan_identity: 7u64,
+            row_index: 11u64
+        },
+        |rp|::ExternalBindingTargetRow {
+            requirement_hash: 200u64,
+            has_plan_identity: true,
+            plan_identity: 7u64,
+            row_index: 20u64
+        },
+        |rp|::ExternalBindingTargetRow {
+            requirement_hash: 200u64,
+            has_plan_identity: true,
+            plan_identity: 9u64,
+            row_index: 21u64
+        },
+        |rp|::ExternalBindingTargetRow {
+            requirement_hash: 300u64,
+            has_plan_identity: false,
+            plan_identity: 0u64,
+            row_index: 30u64
+        },
+        |rp|::ExternalBindingTargetRow {
+            requirement_hash: 300u64,
+            has_plan_identity: false,
+            plan_identity: 0u64,
+            row_index: 31u64
+        },
+        |rp|::ExternalBindingTargetRow {
+            requirement_hash: 400u64,
+            has_plan_identity: true,
+            plan_identity: 5u64,
+            row_index: 40u64
+        }
+    ];
+    // Wildcard alone matches plan 8 on req 100.
+    let e1_lin: |rp|::ExternalBindingMatchResult = |rp|::external_binding_unique_match_linear(@ext_rows[..], 100u64, 8u64);
+    let e1_srt: |rp|::ExternalBindingMatchResult = |rp|::external_binding_unique_match_sorted(@ext_rows[..], 100u64, 8u64);
+    require_true(e1_lin.status == |rp|::PROV_OK && e1_lin.found && e1_lin.row_index == 10u64);
+    require_true(e1_srt.status == e1_lin.status && e1_srt.found == e1_lin.found && e1_srt.row_index == e1_lin.row_index);
+
+    // Wildcard + plan-pinned 7 collide on req 100 -> ambiguous.
+    let e2_lin: |rp|::ExternalBindingMatchResult = |rp|::external_binding_unique_match_linear(@ext_rows[..], 100u64, 7u64);
+    let e2_srt: |rp|::ExternalBindingMatchResult = |rp|::external_binding_unique_match_sorted(@ext_rows[..], 100u64, 7u64);
+    require_true(e2_lin.status == |rp|::PROV_ERR_AMBIGUOUS_CALLING_APP && e2_srt.status == e2_lin.status);
+
+    // Distinct plan-pinned rows on req 200 select uniquely; unpinned plan 8 misses.
+    let e3_lin: |rp|::ExternalBindingMatchResult = |rp|::external_binding_unique_match_linear(@ext_rows[..], 200u64, 9u64);
+    let e3_srt: |rp|::ExternalBindingMatchResult = |rp|::external_binding_unique_match_sorted(@ext_rows[..], 200u64, 9u64);
+    require_true(e3_lin.status == |rp|::PROV_OK && e3_lin.found && e3_lin.row_index == 21u64);
+    require_true(e3_srt.status == e3_lin.status && e3_srt.found == e3_lin.found && e3_srt.row_index == e3_lin.row_index);
+
+    let e4_lin: |rp|::ExternalBindingMatchResult = |rp|::external_binding_unique_match_linear(@ext_rows[..], 200u64, 8u64);
+    let e4_srt: |rp|::ExternalBindingMatchResult = |rp|::external_binding_unique_match_sorted(@ext_rows[..], 200u64, 8u64);
+    require_true(e4_lin.status == |rp|::PROV_OK && !e4_lin.found && e4_srt.status == e4_lin.status && !e4_srt.found);
+
+    // Duplicate wildcard on req 300 -> ambiguous.
+    let e5_lin: |rp|::ExternalBindingMatchResult = |rp|::external_binding_unique_match_linear(@ext_rows[..], 300u64, 1u64);
+    let e5_srt: |rp|::ExternalBindingMatchResult = |rp|::external_binding_unique_match_sorted(@ext_rows[..], 300u64, 1u64);
+    require_true(e5_lin.status == |rp|::PROV_ERR_AMBIGUOUS_CALLING_APP && e5_srt.status == e5_lin.status);
+
+    // Missing requirement 999 -> PROV_OK, found == false.
+    let e6_srt: |rp|::ExternalBindingMatchResult = |rp|::external_binding_unique_match_sorted(@ext_rows[..], 999u64, 1u64);
+    require_true(e6_srt.status == |rp|::PROV_OK && !e6_srt.found);
+}
