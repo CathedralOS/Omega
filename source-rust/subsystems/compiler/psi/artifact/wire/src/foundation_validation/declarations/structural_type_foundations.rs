@@ -14,12 +14,14 @@ macro_rules! extent {
 }
 
 pub(crate) struct StructuralCatalog<'a> {
+    identities: &'a terminal_psi::TerminalIdentityTable,
     pub(crate) structural_types: &'a [StructuralTypeDeclaration],
     pub(crate) structural_referents: &'a [terminal_psi::StructuralReferentIdentity],
 }
 impl<'a> From<&'a TerminalModule> for StructuralCatalog<'a> {
     fn from(module: &'a TerminalModule) -> Self {
         Self {
+            identities: &module.identities,
             structural_types: &module.types.structural_types,
             structural_referents: &module.types.structural_referents,
         }
@@ -200,6 +202,7 @@ pub(crate) fn validate_catalog_type_shape(
                 );
             }
             require_unique_nonempty_identities(
+                module.identities,
                 fields.iter().map(|field| field.identity),
                 "structural field identity",
             )?;
@@ -292,11 +295,13 @@ pub(crate) fn validate_catalog_type_shape(
                 return malformed("structural sum must declare at least one case");
             }
             require_unique_nonempty_identities(
+                module.identities,
                 cases.iter().map(|case| case.identity),
                 "structural case identity",
             )?;
             for case in cases {
                 require_unique_nonempty_identities(
+                    module.identities,
                     case.fields.iter().map(|field| field.identity),
                     "structural case payload field identity",
                 )?;
@@ -317,15 +322,18 @@ pub(crate) fn validate_catalog_type_shape(
                 return malformed("mixed structural type must declare at least one case");
             }
             require_unique_nonempty_identities(
+                module.identities,
                 fields.iter().map(|field| field.identity),
                 "mixed structural field identity",
             )?;
             require_unique_nonempty_identities(
+                module.identities,
                 cases.iter().map(|case| case.identity),
                 "mixed structural case identity",
             )?;
             for case in cases {
                 require_unique_nonempty_identities(
+                    module.identities,
                     case.fields.iter().map(|field| field.identity),
                     "mixed structural case payload field identity",
                 )?;
@@ -497,7 +505,8 @@ mod authored_storage_envelope_tests {
 
     #[test]
     fn a_whole_field_and_a_low_transfer_byte_overlap_according_to_the_target() {
-        let module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+        let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+        module.identities = crate::semantic_module::entry_tests::identity_table(3);
         let field = |id, storage| StructuralFieldDeclaration {
             declaration_identity: Default::default(),
             inline_carrier: None,
