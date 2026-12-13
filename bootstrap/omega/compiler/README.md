@@ -347,12 +347,14 @@ The directory retains imports with the rest of each file's syntax. The
 ordinary resolver checks the whole file, including aliases on either side
 of a declaration. A subsequent visit reuses the original spans.
 
-Build lookup and pooled Product parsing validate each demanded source while following imports. Once
-every queued unit passes, the parser reads those same immutable ranges in
-source order within the same call. If any unit fails, the parser repeats the
-lexical checks in source order to report the same first error as an ordinary
-parse. Directory probes, retries and separate parser calls validate their own
-views. Within a single deployment graph walk, successive Builds reuse each
+Build lookup and Product parsing validate each demanded source while
+following imports. Once every queued unit passes, the first parse reads
+those same immutable ranges in source order within the same call. This
+applies both to a pooled parse and to the initial file directory probe.
+If any unit fails, the parser repeats the lexical checks in source order
+to report the same first error as an ordinary parse. Standalone probes,
+retries and separate parser calls validate their own views. Within a
+single deployment graph walk, successive Builds reuse each
 Product file's successful lexical check and the position of its last `use`
 keyword. They resolve the imports again and build independent demand queues.
 The temporary Build slot always gets a fresh check. Returning from graph
