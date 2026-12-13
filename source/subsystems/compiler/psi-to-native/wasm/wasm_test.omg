@@ -55,8 +55,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -1649,4 +1648,41 @@ public machine test_wasm_stackifier_flat_scope_opens_and_rpo_pred_csr(
     require_ok(pred_offsets[3u64] == 3u64 && pred_offsets[4u64] == 4u64);
     require_ok(pred_nodes[0u64] == 0u64 && pred_nodes[1u64] == 2u64);
     require_ok(pred_nodes[2u64] == 1u64 && pred_nodes[3u64] == 2u64);
+}
+
+public machine test_wasm_stackifier_scope_crossing_dsu(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    let _touch: u64 = bufs.topo_order[0u64];
+    // Matches Rust `forward_span_crossings_dsu_matches_naive_fixpoint` Case 1:
+    // Loops: [1..=4], [2..=4], [5..=7]
+    // Forward spans (by close_pos = k_pos - 1): [0..=1], [3..=4], [4..=5], [6..=6], [6..=8]
+    let loops: [|cfg|::ScopeSpan; 3] = [
+        |cfg|::ScopeSpan { start_pos: 1u64, end_pos: 4u64 },
+        |cfg|::ScopeSpan { start_pos: 2u64, end_pos: 4u64 },
+        |cfg|::ScopeSpan { start_pos: 5u64, end_pos: 7u64 }
+    ];
+    mutable fwd_spans: [|cfg|::ScopeSpan; 5] = [
+        |cfg|::ScopeSpan { start_pos: 0u64, end_pos: 1u64 },
+        |cfg|::ScopeSpan { start_pos: 3u64, end_pos: 4u64 },
+        |cfg|::ScopeSpan { start_pos: 4u64, end_pos: 5u64 },
+        |cfg|::ScopeSpan { start_pos: 6u64, end_pos: 6u64 },
+        |cfg|::ScopeSpan { start_pos: 6u64, end_pos: 8u64 }
+    ];
+    mutable loop_min_start: [u64; 10] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable parent: [u64; 10] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    |cfg|::resolve_forward_span_crossings_dsu(10u64, @loops[..], 3u64, @mutable fwd_spans[..], 5u64, @mutable loop_min_start[..], @mutable parent[..]);
+    // [0..=1] stays 0; [3..=4] stays 3 (loop [1..=4] has end == 4, not < 4);
+    // [4..=5] crosses loop [1..=4] -> 1, then touches [0..=1] -> 0!
+    // [6..=6] stays 6 (end == 6, nothing covers 6 with end < 6);
+    // [6..=8] crosses loop [5..=7] -> 5, then crosses widened [0..=5] -> 0!
+    require_ok(fwd_spans[0u64].start_pos == 0u64);
+    require_ok(fwd_spans[1u64].start_pos == 3u64);
+    require_ok(fwd_spans[2u64].start_pos == 0u64);
+    require_ok(fwd_spans[3u64].start_pos == 6u64);
+    require_ok(fwd_spans[4u64].start_pos == 0u64);
 }

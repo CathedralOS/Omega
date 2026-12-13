@@ -693,3 +693,242 @@ public machine build_rpo_predecessors_csr(
     scatter_rpo_preds_loop(node_count, edge_list, edge_count, write_cursors, pred_nodes, 0u64);
     total_preds
 }
+
+// Interval `[start_pos ..= end_pos]` for a loop scope or `[open_pos ..= target_pos - 1]` for a forward block.
+public data ScopeSpan [copy] {
+    start_pos: u64;
+    end_pos: u64;
+}
+
+machine init_dsu_identity_loop(
+    parent: @mutable [u64],
+    loop_min_start: @mutable [u64],
+    node_count: u64,
+    pos: u64
+)
+    requires node_count <= parent.length
+    requires node_count <= loop_min_start.length
+    requires pos <= node_count
+    terminates by node_count - pos
+{
+    transition pos >= node_count {
+        true -> {},
+        false -> {
+            parent[pos] = pos;
+            loop_min_start[pos] = NO_ENTRY_NODE;
+            init_dsu_identity_loop(parent, loop_min_start, node_count, pos + 1u64)
+        }
+    }
+}
+
+machine scatter_loop_min_starts_loop(
+    loops: @[ScopeSpan],
+    loop_count: u64,
+    node_count: u64,
+    loop_min_start: @mutable [u64],
+    loop_index: u64
+)
+    requires loop_count <= loops.length
+    requires node_count <= loop_min_start.length
+    requires loop_index <= loop_count
+    terminates by loop_count - loop_index
+{
+    transition loop_index >= loop_count {
+        true -> {},
+        false -> {
+            let span: ScopeSpan = loops[loop_index];
+            match span.end_pos < node_count && span.start_pos < loop_min_start[span.end_pos] {
+                true -> {
+                    loop_min_start[span.end_pos] = span.start_pos;
+                },
+                false -> {}
+            };
+            scatter_loop_min_starts_loop(loops, loop_count, node_count, loop_min_start, loop_index + 1u64)
+        }
+    }
+}
+
+machine find_leftmost_root_loop(
+    parent: @[u64],
+    node_count: u64,
+    node: u64,
+    fuel: u64
+) -> u64
+    requires node_count <= parent.length
+    requires node < node_count
+    ensures result < node_count
+    terminates by fuel
+{
+    transition fuel == 0u64 {
+        true -> node,
+        false -> {
+            let next_node: u64 = parent[node];
+            match next_node == node || next_node >= node_count {
+                true -> node,
+                false -> find_leftmost_root_loop(parent, node_count, next_node, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine compress_leftmost_path_loop(
+    parent: @mutable [u64],
+    node_count: u64,
+    node: u64,
+    root: u64,
+    fuel: u64
+)
+    requires node_count <= parent.length
+    requires node < node_count
+    requires root < node_count
+    terminates by fuel
+{
+    transition fuel == 0u64 {
+        true -> {},
+        false -> {
+            let next_node: u64 = parent[node];
+            match next_node == root || next_node >= node_count {
+                true -> {},
+                false -> {
+                    parent[node] = root;
+                    compress_leftmost_path_loop(parent, node_count, next_node, root, fuel - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine find_leftmost_position_dsu(
+    parent: @mutable [u64],
+    node_count: u64,
+    node: u64
+) -> u64
+    requires node_count <= parent.length
+    requires node < node_count
+    ensures result < node_count
+{
+    let root: u64 = find_leftmost_root_loop(@parent[..], node_count, node, node_count);
+    compress_leftmost_path_loop(parent, node_count, node, root, node_count);
+    root
+}
+
+machine merge_half_open_leftmost_loop(
+    parent: @mutable [u64],
+    node_count: u64,
+    target: u64,
+    current: u64
+)
+    requires node_count <= parent.length
+    requires target < node_count
+    requires current < node_count
+    terminates by current
+{
+    transition current <= target {
+        true -> {},
+        false -> {
+            parent[current] = target;
+            let next_cur: u64 = find_leftmost_position_dsu(parent, node_count, current - 1u64);
+            match next_cur < current {
+                true -> merge_half_open_leftmost_loop(parent, node_count, target, next_cur),
+                false -> {}
+            }
+        }
+    }
+}
+
+machine sweep_forward_span_crossings_loop(
+    node_count: u64,
+    close_pos: u64,
+    span_cursor: u64,
+    fwd_count: u64,
+    loop_min_start: @[u64],
+    parent: @mutable [u64],
+    fwd_spans: @mutable [ScopeSpan]
+)
+    requires node_count <= loop_min_start.length
+    requires node_count <= parent.length
+    requires fwd_count <= fwd_spans.length
+    requires close_pos <= node_count
+    requires span_cursor <= fwd_count
+    terminates by node_count - close_pos
+{
+    transition close_pos >= node_count {
+        true -> {},
+        false -> {
+            let loop_start: u64 = loop_min_start[close_pos];
+            match span_cursor < fwd_count {
+                true -> {
+                    let span: ScopeSpan = fwd_spans[span_cursor];
+                    match span.end_pos == close_pos && span.start_pos < node_count {
+                        true -> {
+                            let settled_open: u64 = find_leftmost_position_dsu(parent, node_count, span.start_pos);
+                            fwd_spans[span_cursor] = ScopeSpan { start_pos: settled_open, end_pos: close_pos };
+                            let merge_start: u64 = match settled_open < loop_start {
+                                true -> settled_open,
+                                false -> loop_start
+                            };
+                            match merge_start < close_pos {
+                                true -> {
+                                    let target: u64 = find_leftmost_position_dsu(parent, node_count, merge_start);
+                                    let current: u64 = find_leftmost_position_dsu(parent, node_count, close_pos);
+                                    merge_half_open_leftmost_loop(parent, node_count, target, current);
+                                },
+                                false -> {}
+                            };
+                            sweep_forward_span_crossings_loop(node_count, close_pos + 1u64, span_cursor + 1u64, fwd_count, loop_min_start, parent, fwd_spans)
+                        },
+                        false -> {
+                            match loop_start < close_pos && loop_start < node_count {
+                                true -> {
+                                    let target: u64 = find_leftmost_position_dsu(parent, node_count, loop_start);
+                                    let current: u64 = find_leftmost_position_dsu(parent, node_count, close_pos);
+                                    merge_half_open_leftmost_loop(parent, node_count, target, current);
+                                },
+                                false -> {}
+                            };
+                            sweep_forward_span_crossings_loop(node_count, close_pos + 1u64, span_cursor, fwd_count, loop_min_start, parent, fwd_spans)
+                        }
+                    }
+                },
+                false -> {
+                    match loop_start < close_pos && loop_start < node_count {
+                        true -> {
+                            let target: u64 = find_leftmost_position_dsu(parent, node_count, loop_start);
+                            let current: u64 = find_leftmost_position_dsu(parent, node_count, close_pos);
+                            merge_half_open_leftmost_loop(parent, node_count, target, current);
+                        },
+                        false -> {}
+                    };
+                    sweep_forward_span_crossings_loop(node_count, close_pos + 1u64, span_cursor, fwd_count, loop_min_start, parent, fwd_spans)
+                }
+            }
+        }
+    }
+}
+
+// Single-pass O(N * alpha(N)) monotone left-jump DSU resolving all loop/forward and
+// forward/forward interval crossings (`fwd_spans` sorted by strictly increasing `end_pos`).
+// 1:1 mirror of `resolve_forward_span_crossings` in `stackifier.rs`.
+public machine resolve_forward_span_crossings_dsu(
+    node_count: u64,
+    loops: @[ScopeSpan],
+    loop_count: u64,
+    fwd_spans: @mutable [ScopeSpan],
+    fwd_count: u64,
+    loop_min_start_scratch: @mutable [u64],
+    parent_scratch: @mutable [u64]
+)
+    requires node_count <= loop_min_start_scratch.length
+    requires node_count <= parent_scratch.length
+    requires loop_count <= loops.length
+    requires fwd_count <= fwd_spans.length
+{
+    match node_count == 0u64 || fwd_count == 0u64 {
+        true -> {},
+        false -> {
+            init_dsu_identity_loop(parent_scratch, loop_min_start_scratch, node_count, 0u64);
+            scatter_loop_min_starts_loop(loops, loop_count, node_count, loop_min_start_scratch, 0u64);
+            sweep_forward_span_crossings_loop(node_count, 0u64, 0u64, fwd_count, @loop_min_start_scratch[..], parent_scratch, fwd_spans);
+        }
+    }
+}
