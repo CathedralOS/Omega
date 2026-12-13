@@ -511,3 +511,75 @@ public machine value_record_contains(
         }
     }
 }
+
+// Ascending-ID iteration over a dense `ValueRecordSet` bitset, mirroring
+// `Program::self_containing: arena::IdSet<StructuralTypeId>` (`laws.rs`,
+// `signature.rs`) while skipping empty 64-bit words in O(1).
+
+machine collect_word_bits_ascending_step(
+    word_bits: u64,
+    base_record_id: u64,
+    bit_offset: u64,
+    out_ids: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires base_record_id <= 18446744073709551551u64
+    requires bit_offset <= 64u64
+    requires out_len <= out_ids.length
+    ensures result <= out_ids.length
+    terminates by 64u64 - bit_offset
+{
+    transition bit_offset == 64u64 {
+        true -> out_len,
+        false -> {
+            let shifted_mask: u64 = 1u64 << bit_offset;
+            match (word_bits & shifted_mask) != 0u64 && out_len < out_ids.length {
+                true -> {
+                    out_ids[out_len] = base_record_id + bit_offset;
+                    collect_word_bits_ascending_step(word_bits, base_record_id, bit_offset + 1u64, out_ids, out_len + 1u64)
+                },
+                false -> collect_word_bits_ascending_step(word_bits, base_record_id, bit_offset + 1u64, out_ids, out_len)
+            }
+        }
+    }
+}
+
+machine collect_record_set_words_ascending_step(
+    words: @[u64],
+    word_index: u64,
+    out_ids: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires word_index <= words.length
+    requires out_len <= out_ids.length
+    ensures result <= out_ids.length
+    terminates by words.length - word_index
+{
+    transition word_index == words.length {
+        true -> out_len,
+        false -> {
+            let current_word: u64 = words[word_index];
+            match current_word == 0u64 || word_index > 288230376151711742u64 {
+                true -> collect_record_set_words_ascending_step(words, word_index + 1u64, out_ids, out_len),
+                false -> {
+                    let base_record_id: u64 = word_index * 64u64 + 1u64;
+                    let next_len: u64 = collect_word_bits_ascending_step(current_word, base_record_id, 0u64, out_ids, out_len);
+                    collect_record_set_words_ascending_step(words, word_index + 1u64, out_ids, next_len)
+                }
+            }
+        }
+    }
+}
+
+public machine collect_record_set_ids_ascending(
+    set: ValueRecordSet,
+    words: @[u64],
+    out_ids: @mutable [u64]
+) -> u64
+    ensures result <= out_ids.length
+{
+    match !set.any_recorded {
+        true -> 0u64,
+        false -> collect_record_set_words_ascending_step(words, 0u64, out_ids, 0u64)
+    }
+}

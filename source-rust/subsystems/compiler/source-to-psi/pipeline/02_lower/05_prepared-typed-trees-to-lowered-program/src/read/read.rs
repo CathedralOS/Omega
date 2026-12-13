@@ -531,8 +531,8 @@ pub(crate) struct Program<'t> {
     /// True when reading mathematical declarations (`crate::mathematics`), which
     /// allows self-containing data and lowers no executable code.
     pub(crate) mathematical: bool,
-    /// Self-containing mathematical records in ID order (no runtime storage).
-    pub(crate) self_containing: Vec<StructuralTypeId>,
+    /// Self-containing mathematical records as a dense ID bitset (no runtime storage).
+    pub(crate) self_containing: arena::IdSet<StructuralTypeId>,
     /// Active data-index and payload binders while reading indexed-family clauses
     /// (`families::index_place`).
     pub(crate) data_indices: Vec<(
@@ -914,7 +914,7 @@ impl<'t> Program<'t> {
             package_schemas: Vec::new(),
             resolving: Vec::new(),
             mathematical: false,
-            self_containing: Vec::new(),
+            self_containing: arena::IdSet::new(),
             data_indices: Vec::new(),
             lifetime_owner: SymbolHandle::invalid(),
             region_tuples: vec![Vec::new()],

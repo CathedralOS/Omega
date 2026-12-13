@@ -271,3 +271,30 @@ public machine test_value_records_dense_bitset()
     assert_true(!|vi|::value_record_contains(set, @words[..], 64u64));
     assert_true(!|vi|::value_record_contains(set, @words[..], 129u64));
 }
+
+public machine test_self_containing_record_set_ascending_iteration()
+    satisfies Stage05StoragePlacesMembersAndIndicesTests::run
+    crashes? Trap
+{
+    mutable words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable self_containing: |vi|::ValueRecordSet = |vi|::new_value_record_set();
+    assert_true(|vi|::mark_value_record_id(@mutable self_containing, @mutable words[..], 131u64));
+    assert_true(|vi|::mark_value_record_id(@mutable self_containing, @mutable words[..], 64u64));
+    assert_true(|vi|::mark_value_record_id(@mutable self_containing, @mutable words[..], 2u64));
+    assert_true(|vi|::mark_value_record_id(@mutable self_containing, @mutable words[..], 65u64));
+    assert_true(!|vi|::mark_value_record_id(@mutable self_containing, @mutable words[..], 64u64));
+
+    let snap: |vi|::ValueRecordSet = |vi|::ValueRecordSet {
+        any_recorded: self_containing.any_recorded,
+        record_count: self_containing.record_count
+    };
+    mutable ordered: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let emitted: u64 = |vi|::collect_record_set_ids_ascending(snap, @words[..], @mutable ordered[..]);
+    assert_true(emitted == 4u64);
+    assert_true(ordered[0u64] == 2u64);
+    assert_true(ordered[1u64] == 64u64);
+    assert_true(ordered[2u64] == 65u64);
+    assert_true(ordered[3u64] == 131u64);
+    assert_true(|vi|::value_record_contains(snap, @words[..], 64u64));
+    assert_true(!|vi|::value_record_contains(snap, @words[..], 63u64));
+}

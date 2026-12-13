@@ -345,9 +345,7 @@ impl Program<'_> {
             erased: Vec::new(),
         };
         let record = self.push_record_row(record_type, source);
-        if let Err(position) = self.self_containing.binary_search(&record) {
-            self.self_containing.insert(position, record);
-        }
+        self.self_containing.insert(record);
         self.value_records.insert(record);
         self.families.push(FamilyRecord {
             record,
@@ -532,7 +530,7 @@ impl Program<'_> {
                 Ok(FamilyDomain::Integer(integer))
             }
             ValueType::Record(record, ..)
-                if self.self_containing.binary_search(&record).is_ok()
+                if self.self_containing.contains(record)
                     && self.families.iter().all(|family| family.record != record) =>
             {
                 Ok(FamilyDomain::Data(record))

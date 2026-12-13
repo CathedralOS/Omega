@@ -865,7 +865,7 @@ impl<'p> Converter<'p, '_> {
         let Some(&ValueType::Record(record, ..)) = signature.parameters.get(subject) else {
             return Ok(None);
         };
-        if self.program.self_containing.binary_search(&record).is_err() {
+        if !self.program.self_containing.contains(record) {
             return Ok(None);
         }
         let entry = self.data(machine, record)?;

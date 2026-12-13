@@ -542,7 +542,7 @@ impl Program<'_> {
         };
         if let Some(record) = known {
             // Self-containing mathematical records reuse their reserved ID without re-checking.
-            if self.self_containing.binary_search(&record).is_ok() {
+            if self.self_containing.contains(record) {
                 return Ok(ValueType::record(record));
             }
             // Re-check cached descriptor-only records when first used as executable values.
@@ -662,9 +662,7 @@ impl Program<'_> {
                 erased: Vec::new(),
             };
             let record = self.push_record_row(record_type, source);
-            if let Err(position) = self.self_containing.binary_search(&record) {
-                self.self_containing.insert(position, record);
-            }
+            self.self_containing.insert(record);
             Some(record)
         } else {
             None
@@ -1192,5 +1190,23 @@ mod tests {
         assert!(!records.contains(StructuralTypeId::new(2).unwrap()));
         assert!(!records.contains(StructuralTypeId::new(64).unwrap()));
         assert!(!records.contains(StructuralTypeId::new(129).unwrap()));
+    }
+
+    #[test]
+    fn self_containing_idset_iterates_in_ascending_id_order() {
+        let mut self_containing: arena::IdSet<StructuralTypeId> = arena::IdSet::new();
+        let r2 = StructuralTypeId::new(2).unwrap();
+        let r64 = StructuralTypeId::new(64).unwrap();
+        let r65 = StructuralTypeId::new(65).unwrap();
+        let r131 = StructuralTypeId::new(131).unwrap();
+
+        for record in [r131, r64, r2, r65, r64] {
+            self_containing.insert(record);
+        }
+
+        let ordered: Vec<StructuralTypeId> = self_containing.iter().collect();
+        assert_eq!(ordered, vec![r2, r64, r65, r131]);
+        assert!(self_containing.contains(r64));
+        assert!(!self_containing.contains(StructuralTypeId::new(63).unwrap()));
     }
 }
