@@ -2,7 +2,53 @@
 //! costs. Never infer the population from the number of price observations.
 mod bindings;
 
-type Audit<'line> = (&'line str, &'line str, Result<(), String>);
+type Audit<'line> = (&'line str, &'line str, Result<Evidence, String>);
+
+/// Keep the verdict for this occurrence separate from the running totals.
+/// Only a direct check yields exact-operation counts.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Evidence {
+    Scalar([usize; 3]),
+    Packed([usize; 3]),
+    Transfer,
+    Conditional,
+    Unsupported,
+}
+
+impl Evidence {
+    fn record(self, coverage: &mut Coverage) {
+        match self {
+            Self::Scalar(counts) | Self::Packed(counts) => {
+                coverage.correspondence[0] += 1;
+                coverage.packed += usize::from(matches!(self, Self::Packed(_)));
+                for (total, count) in coverage.proof_tokens.iter_mut().zip(counts) {
+                    *total += count;
+                }
+            }
+            Self::Transfer => {
+                coverage.transfers += 1;
+                coverage.correspondence[0] += 1;
+            }
+            Self::Conditional | Self::Unsupported => {
+                coverage.conditional += usize::from(matches!(self, Self::Conditional));
+                coverage.correspondence[1] += 1;
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for Evidence {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (kind, [input, retained, commuted]) = match self {
+            Self::Scalar(counts) => ("scalar", counts),
+            Self::Packed(counts) => ("packed", counts),
+            Self::Transfer => return output.write_str("transfer - - -"),
+            Self::Conditional => return output.write_str("conditional - - -"),
+            Self::Unsupported => return output.write_str("unsupported - - -"),
+        };
+        write!(output, "{kind} {input} {retained} {commuted}")
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Coverage {
@@ -261,7 +307,6 @@ impl Coverage {
                 start: fields.next().unwrap().parse().unwrap(),
                 width: fields.next().unwrap().parse().unwrap(),
             };
-            let mut verdict = Ok(());
             let observation = fields.next().unwrap();
             let (witness, region) = observation.split_once(' ').expect("missing witness");
             let index = self
@@ -286,31 +331,25 @@ impl Coverage {
                     "unexpected vector register class"
                 );
             }
-            match verify(witness, span.width, region, &premises, false) {
-                Ok([input, retained, commuted]) => {
-                    self.correspondence[0] += 1;
-                    self.packed += usize::from(premises.vector_class.is_some());
-                    self.proof_tokens[0] += input;
-                    self.proof_tokens[1] += retained;
-                    self.proof_tokens[2] += commuted;
-                }
+            let verdict = match verify(witness, span.width, region, &premises, false) {
+                Ok(counts) if premises.vector_class.is_some() => Ok(Evidence::Packed(counts)),
+                Ok(counts) => Ok(Evidence::Scalar(counts)),
                 Err(Failure::Invalid("distinct external operands"))
                     if transfers::verify(witness, span.width, region, &premises).is_ok() =>
                 {
-                    self.transfers += 1;
-                    self.correspondence[0] += 1;
+                    Ok(Evidence::Transfer)
                 }
-                Err(Failure::Unsupported) => self.correspondence[1] += 1,
+                Err(Failure::Unsupported) => Ok(Evidence::Unsupported),
                 Err(Failure::Invalid(_))
                     if !premises.entries.is_empty()
                         && verify(witness, span.width, region, &premises, true).is_ok() =>
                 {
-                    self.conditional += 1;
-                    self.correspondence[1] += 1;
+                    Ok(Evidence::Conditional)
                 }
-                Err(Failure::Invalid(reason)) => {
-                    verdict = Err(format!("{span:?} {reason}: {observation}"));
-                }
+                Err(Failure::Invalid(reason)) => Err(format!("{span:?} {reason}: {observation}")),
+            };
+            if let Ok(evidence) = &verdict {
+                evidence.record(self);
             }
             if region.starts_with("rewrite ") && region.ends_with(" 0 empty/ empty") {
                 self.emptied.push(span.clone());
@@ -603,6 +642,77 @@ impl Coverage {
 #[cfg(test)]
 mod tests {
     use super::Coverage;
+
+    #[test]
+    fn evidence_distinguishes_a_missing_count_from_zero() {
+        use super::Evidence::*;
+        let mut coverage = Coverage::default();
+        for (verdict, row) in [
+            (Scalar([4, 3, 1]), "scalar 4 3 1"),
+            (Packed([0; 3]), "packed 0 0 0"),
+            (Transfer, "transfer - - -"),
+            (Conditional, "conditional - - -"),
+            (Unsupported, "unsupported - - -"),
+        ] {
+            assert_eq!(verdict.to_string(), row);
+            verdict.record(&mut coverage);
+        }
+        assert_eq!(coverage.correspondence, [3, 2]);
+        assert_eq!(coverage.proof_tokens, [4, 3, 1]);
+        assert_eq!(coverage.packed, 1);
+        assert_eq!(coverage.transfers, 1);
+        assert_eq!(coverage.conditional, 1);
+    }
+
+    #[test]
+    fn a_bound_only_explanation_receives_no_identity_credit() {
+        let inspect = |bound: &str, proposal: &str| {
+            let mut coverage = Coverage::default();
+            coverage.read(&format!(
+                "DAGPASS2 1 X86_64 7 p0,t1, 0~0~u64~EntryParameter{{source_value:ValueId(1),parameter_index:0}}~Some(FunctionParameter(0))~None~{bound};1~0~u64~Scratch~None~None~;!ZeroExtendU32~0,~1,~;~~~;!u1,"
+            ));
+            let (_, _, verdict) = coverage.audit(&format!(
+                "DAGBYTES4 X86_64 1 0 0 1 0![]!!0~ZeroExtendU32~0.0.Use,1.0.Def,~1~2~[]~[]~[]~;!0,!= keep 2 2 {proposal}",
+            )).unwrap();
+            assert_eq!(coverage.correspondence[0], 0);
+            assert_eq!(coverage.proof_tokens, [0; 3]);
+            (verdict, coverage.conditional)
+        };
+        let (limited, count) = inspect("1:0:255", "0/,0 0 input~0@0");
+        assert_eq!(limited.unwrap().to_string(), "conditional - - -");
+        assert_eq!(count, 1);
+        let (wider, count) = inspect("1:0:4294967296", "0/,0 0 input~0@0");
+        assert!(wider.unwrap_err().contains("graph output differs"));
+        assert_eq!(count, 0);
+        let (missing, count) = inspect("1:0:255", "uncaptured");
+        assert_eq!(missing.unwrap().to_string(), "unsupported - - -");
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn transfer_evidence_preserves_the_selected_operand_even_for_equal_bits() {
+        let inspect = |source: usize| {
+            let mut coverage = Coverage::default();
+            let literal = "MaterializeI64{value:Unsigned(1)}";
+            let registers = (0..3)
+                .map(|index| format!("{index}~0~u64~Scratch~None~None~;"))
+                .collect::<String>();
+            coverage.read(&format!(
+                "DAGPASS2 1 X86_64 7 b0,b1,p2,t3, {registers}!{literal}~~0,~;{literal}~~1,~;SelectI64{{condition:NotEqual}}~0,1,~2,~;~~~;!u2,"
+            ));
+            let (_, _, verdict) = coverage.audit(&format!(
+                "DAGBYTES4 X86_64 1 0 2 1 0![RegisterUnitId(96)]!0=1,1=1,!2~SelectI64{{condition:NotEqual}}~0.0.Use,1.0.Use,2.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;!0,1,!2~CopyI64~{source}.0.Use,2.0.Def,~0~3~[]~[]~[]~; rewrite 7 3 1/,0,0 0 Const(1)~1@5;input~0@0;input~0@0"
+            )).unwrap();
+            assert_eq!(coverage.proof_tokens, [0; 3]);
+            (verdict, coverage.correspondence, coverage.transfers)
+        };
+        let (permitted, checked, transfers) = inspect(0);
+        assert_eq!(permitted.unwrap().to_string(), "transfer - - -");
+        assert_eq!((checked, transfers), ([1, 0], 1));
+        let (substituted, checked, transfers) = inspect(1);
+        assert!(substituted.is_err());
+        assert_eq!((checked, transfers), ([0, 0], 0));
+    }
 
     const MIXED_OPERANDS: &str = concat!(
         "0~0~u64~Scratch~None~None~;1~0~u64~Scratch~None~None~;2~0~u64~Scratch~None~None~;",
