@@ -96,27 +96,28 @@ fn axis_term(
 
 fn join_substituted_forwarded(
     target: &mut ContractDependency<bool, Vec<u32>>,
-    callee_app: &ClosedReachApplication,
+    callee_application: &ClosedReachApplication,
     bindings: &[(u32, u32)],
     axis: usize,
     binder_bounds: &impl Fn(u32) -> Option<[bool; 5]>,
 ) -> Result<(), &'static str> {
-    let callee_term = axis_term(callee_app, axis);
+    let callee_term = axis_term(callee_application, axis);
     if callee_term.concrete {
         target.concrete = true;
         target.parameters.clear();
         return Ok(());
     }
     for &callee_binder in &callee_term.parameters {
-        if let Ok(position) = bindings.binary_search_by_key(&callee_binder, |(c, _)| *c) {
+        if let Ok(position) = bindings.binary_search_by_key(&callee_binder, |&(source, _)| source) {
             let caller_binder = bindings[position].1;
             let bound = binder_bounds(caller_binder)
                 .ok_or("forwarded callback lost its caller machine binder")?;
-            if bound[axis] && !target.concrete {
-                target.parameters.push(caller_binder);
+            if bound[axis] {
+                target.insert_parameter(caller_binder);
             }
         } else {
-            let Some(ClosedReachParameter::Machine(binding)) = callee_app.parameter(callee_binder)
+            let Some(ClosedReachParameter::Machine(binding)) =
+                callee_application.parameter(callee_binder)
             else {
                 return Err("forwarded callee dependency is outside its machine telescope");
             };
@@ -173,17 +174,17 @@ pub fn direct_with_forwarded(
     let own_crashes = direct_machine_crashes(machine);
     let mut fixed = [false, false, own_crashes[0], own_crashes[1], false];
     let mut include = |flags: [bool; 5]| {
-        for (dst, src) in fixed.iter_mut().zip(flags) {
-            *dst |= src;
+        for (effect, contribution) in fixed.iter_mut().zip(flags) {
+            *effect |= contribution;
         }
     };
     for call in machine.module_invocations() {
         if let Some(binder) = call.static_reach_binding {
             let bound =
                 binder_bounds(binder).ok_or("worker call lost its declared callable binder")?;
-            for (term, may) in terms.iter_mut().zip(bound) {
-                if may && !term.concrete {
-                    term.parameters.push(binder);
+            for (term, possible) in terms.iter_mut().zip(bound) {
+                if possible {
+                    term.insert_parameter(binder);
                 }
             }
         } else if call.inputs.required_contract.is_none()
@@ -333,8 +334,6 @@ pub fn direct_with_forwarded(
             terms[axis] = false.into();
         } else if fixed[axis] || (axis < 4 && !terms[axis].possible() && published[axis]) {
             terms[axis] = true.into();
-        } else {
-            terms[axis].normalize();
         }
     }
     Ok(terms)
@@ -394,4 +393,50 @@ fn is_sorted_subset(required: &[u32], published: &[u32]) -> bool {
         pub_index += 1;
     }
     true
+}
+
+#[test]
+fn forwarded_operational_binders_share_the_direct_row() {
+    let mut application = ClosedReachApplication {
+        template_identity: terminal_psi::TerminalIdentityIndex(1),
+        template_base_commitment: [0; 32],
+        template_commitment: [0; 32],
+        specialization_commitment: [0; 32],
+        suspension_dependency: ContractDependency {
+            concrete: false,
+            parameters: vec![0, 1, 2],
+        },
+        blocking_dependency: true.into(),
+        crash_dependencies: Default::default(),
+        termination_dependency: false.into(),
+        write_frame_dependency: None,
+        parameter_kinds: Vec::new(),
+        telescope: Vec::new(),
+        capture: None,
+        reach_dependency: Default::default(),
+        calls: Vec::new(),
+        forwarded_calls: Vec::new(),
+    };
+    let bindings = [(0, 2), (1, 0), (2, 2)];
+    let bounds = |_| Some([true; 5]);
+    let mut target = ContractDependency {
+        concrete: false,
+        parameters: Vec::with_capacity(2),
+    };
+    target.insert_parameter(2);
+    let capacity = target.parameters.capacity();
+    for _ in 0..32 {
+        join_substituted_forwarded(&mut target, &application, &bindings, 0, &bounds).unwrap();
+    }
+    assert_eq!(target.parameters.capacity(), capacity);
+    assert_eq!(target.parameters, [0, 2]);
+    join_substituted_forwarded(&mut target, &application, &bindings, 1, &bounds).unwrap();
+    assert!(target.concrete && target.parameters.is_empty());
+
+    // An absorbed row still has to validate subsequent binder references.
+    application.suspension_dependency.parameters.push(3);
+    assert_eq!(
+        join_substituted_forwarded(&mut target, &application, &bindings, 0, &bounds),
+        Err("forwarded callee dependency is outside its machine telescope")
+    );
 }
