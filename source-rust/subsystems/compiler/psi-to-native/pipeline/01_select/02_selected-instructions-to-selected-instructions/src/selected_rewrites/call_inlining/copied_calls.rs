@@ -121,6 +121,46 @@ impl Source {
                 .blocks
                 .get(first_block + offset)
                 .ok_or("missing copied block")?;
+            if let Some(edge) = self.tail_edge
+                && matches!(
+                    source.terminator,
+                    SelectedTerminator::Return { .. } | SelectedTerminator::TailCall { .. }
+                )
+            {
+                let instruction = match (&source.terminator, &copy.terminator) {
+                    (
+                        SelectedTerminator::Return { .. },
+                        SelectedTerminator::Return {
+                            instruction,
+                            psi_return_edge,
+                        },
+                    )
+                    | (
+                        SelectedTerminator::TailCall { .. },
+                        SelectedTerminator::TailCall {
+                            instruction,
+                            psi_return_edge,
+                        },
+                    ) if *psi_return_edge == edge => instruction,
+                    _ => return Err("wrong tail return edge"),
+                };
+                let expected = self
+                    .instruction
+                    .provenance
+                    .work
+                    .iter()
+                    .filter(|settlement| {
+                        settlement.site == operation_evidence::provenance::PsiProvenance::Edge(edge)
+                    });
+                let actual = &instruction.provenance;
+                if actual.operations.as_slice() != [enclosing]
+                    || actual.edges.as_slice() != [edge]
+                    || !actual.obligations.is_empty()
+                    || !actual.work.iter().eq(expected)
+                {
+                    return Err("changed tail exit provenance");
+                }
+            }
             let mut copied_calls = calls(copy);
             for original in calls(source) {
                 let copied = copied_calls.next().ok_or("missing call occurrence")?;

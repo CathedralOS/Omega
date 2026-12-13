@@ -1,6 +1,7 @@
 //! Audit the prefix left by a consumed call. The selected use at a fixed ABI
 //! view, not the inliner's argument plan, identifies the source register.
 use super::Source;
+use operation_evidence::provenance::PsiProvenance;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterConstraintKey, RegisterOperandAccess};
 use selected_instructions::{
@@ -28,8 +29,13 @@ impl Source {
             .blocks
             .get(self.first_block + entry)
             .ok_or("missing cloned entry")?;
-        if !matches!(&prefix.terminator, SelectedTerminator::Jump { successor, .. }
-            if successor.block == destination.id && successor.source_target == self.source_block
+        if !matches!(&prefix.terminator, SelectedTerminator::Jump { instruction, successor }
+            if instruction.kind == Kind::Jump
+                && instruction.provenance.operations.as_slice() == [operation]
+                && instruction.provenance.work.is_empty()
+                && instruction.provenance.obligations.is_empty()
+                && instruction.provenance.edges.is_empty()
+                && successor.block == destination.id && successor.source_target == self.source_block
                 && successor.role == selected_instructions::SelectedSuccessorRole::OperationContinuation { operation }
                 && successor.psi_edge.is_none() && successor.bindings.is_empty()
                 && successor.structural_bindings.is_empty() && successor.structural_case.is_none()
@@ -71,12 +77,28 @@ impl Source {
             }
             let mut source = actual.virtual_register;
             let mut transfer = copies.next().ok_or("missing parameter copy")?;
+            let call = &self.instruction.provenance;
+            let exit = self.tail_edge.map(PsiProvenance::Edge);
+            let work = call
+                .work
+                .iter()
+                .filter(|item| first && Some(item.site) != exit);
+            if !transfer.provenance.work.iter().eq(work) {
+                return Err("changed parameter work");
+            }
+            let edges = call
+                .edges
+                .iter()
+                .copied()
+                .filter(|edge| first && Some(*edge) != self.tail_edge);
+            if !transfer.provenance.edges.iter().copied().eq(edges.clone()) {
+                return Err("changed parameter edges");
+            }
             let expected = if first {
                 self.instruction.provenance.obligations.as_slice()
             } else {
                 &[]
             };
-            first = false;
             if transfer.provenance.obligations != expected {
                 return Err("changed parameter obligations");
             }
@@ -154,6 +176,12 @@ impl Source {
                 source = temporary;
                 scratch += 1;
                 transfer = copies.next().ok_or("missing parameter conversion")?;
+                if !transfer.provenance.work.is_empty() {
+                    return Err("changed conversion work");
+                }
+                if !transfer.provenance.edges.iter().copied().eq(edges) {
+                    return Err("changed conversion edges");
+                }
                 if transfer.provenance.obligations != expected {
                     return Err("changed conversion obligations");
                 }
@@ -161,6 +189,7 @@ impl Source {
             } else {
                 return Err("missing parameter transfer class");
             };
+            first = false;
             let position = self.first_register + index;
             let target = VirtualRegisterId(position as u32);
             check_step(transfer, source, target, kind, key, operation, environment)?;
