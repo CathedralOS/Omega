@@ -4,6 +4,8 @@ Twenty functions in this experiment acquired a chordless cycle when allocation r
 
 **Keep the original graph and the equality links available for analysis. Check chordality where a solver needs it.** Making chordality a mandatory condition of allocation admission would reject valid problems. A solver can exploit a verified elimination order on one relation while handling the remaining constraints explicitly.
 
+The [production follow-up](allocation_production.md) checks the same minima and witnesses after changing the allocator, then measures the effect on emitted code.
+
 ## What changed in the graphs
 
 The [first study](allocation_research.md) reported width on the graph of register domains after mandatory equalities. We rebuilt all 12 program and target combinations from the same revision, `685b80e24dd3`, with additional tracing. All 12 image hashes matched. We added the binary-heap Dijkstra sample, stack VM, finite-horizon controller and two programs with 24 and 48 live call results. Windows x86-64 ran locally and macOS ARM64 ran on a LAN Mac. Each target contributes a separate instance, including library code.
