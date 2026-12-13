@@ -260,6 +260,41 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         transition right.kind {
             OmegaExpressionKind::Integer -> scan_word(kind, row)
             OmegaExpressionKind::Path -> path_or_const(kind, row)
+            OmegaExpressionKind::Binary -> record_sum_eq(kind, row, self.parser.binary_expressions[right.payload0])
+            _ -> return
+        }
+    }
+    machine record_sum_eq(kind: i32, row: OmegaBinaryExpressionSyntax, add: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Equal -> record_sum_eq_add(kind, add)
+            _ -> return
+        }
+    }
+    machine record_sum_eq_add(kind: i32, add: OmegaBinaryExpressionSyntax) {
+        transition add.operator {
+            OmegaBinaryOperatorKind::Add -> record_sum_eq_cap(kind, add)
+            _ -> return
+        }
+    }
+    machine record_sum_eq_cap(kind: i32, add: OmegaBinaryExpressionSyntax) {
+        transition self.result_field_bound_total < 4096 {
+            true -> record_sum_eq_left(kind, add, self.resolve_exit_sum_operand(source, state_index, add.left, kind))
+            _ -> return
+        }
+    }
+    machine record_sum_eq_left(kind: i32, add: OmegaBinaryExpressionSyntax, a_enc: i32) {
+        transition a_enc >= 0 {
+            true -> record_sum_eq_right(a_enc, self.resolve_exit_sum_operand(source, state_index, add.right, kind))
+            _ -> return
+        }
+    }
+    machine record_sum_eq_right(a_enc: i32, b_enc: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        let a_slot: i32 = a_enc / 2;
+        let b_slot: i32 = b_enc / 2;
+        let mask: i32 = (a_enc & 1) + ((b_enc & 1) * 2);
+        transition (b_enc >= 0) && (a_slot >= first) && (b_slot >= first) {
+            true -> push_nested_field_bound(a_slot - first, -2, b_slot - first, 5, mask)
             _ -> return
         }
     }
@@ -909,6 +944,33 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
             OmegaBinaryOperatorKind::Less -> scalar_param_upper(kind, row.right, 1)
             OmegaBinaryOperatorKind::GreaterEqual -> scalar_param_lower(kind, row.right, 0)
             OmegaBinaryOperatorKind::Greater -> scalar_param_lower(kind, row.right, 1)
+            OmegaBinaryOperatorKind::Equal -> scalar_sum_eq(kind, self.parser.expressions[row.right])
+            _ -> return 0
+        }
+    }
+    machine scalar_sum_eq(kind: i32, right: OmegaExpressionSyntax) {
+        transition right.kind {
+            OmegaExpressionKind::Binary -> scalar_sum_eq_add(kind, self.parser.binary_expressions[right.payload0])
+            _ -> return 0
+        }
+    }
+    machine scalar_sum_eq_add(kind: i32, add: OmegaBinaryExpressionSyntax) {
+        transition add.operator {
+            OmegaBinaryOperatorKind::Add -> scalar_sum_eq_left(kind, add,
+                self.resolve_exit_sum_operand(source, state_index, add.left, kind))
+            _ -> return 0
+        }
+    }
+    machine scalar_sum_eq_left(kind: i32, add: OmegaBinaryExpressionSyntax, a_enc: i32) {
+        transition a_enc >= 0 {
+            true -> scalar_sum_eq_right(a_enc, self.resolve_exit_sum_operand(source, state_index, add.right, kind))
+            _ -> return 0
+        }
+    }
+    machine scalar_sum_eq_right(a_enc: i32, b_enc: i32) {
+        transition b_enc >= 0 {
+            true -> return self.call_matches_result_sum_eq(source, state_index, before, target,
+                first_arg, arg_count, a_enc / 2, a_enc & 1, b_enc / 2, b_enc & 1)
             _ -> return 0
         }
     }
@@ -1247,6 +1309,40 @@ machine OmegaScalarCompiler::prove_result_predicate(
         transition right.kind {
             OmegaExpressionKind::Integer -> scan_word(row, kind, is_result, root, off, ext, field)
             OmegaExpressionKind::Path -> path_or_const(row, kind, is_result, root, off, ext, field)
+            OmegaExpressionKind::Binary -> sum_eq(row, self.parser.binary_expressions[right.payload0], kind, is_result)
+            _ -> unsupported()
+        }
+    }
+    machine sum_eq(row: OmegaBinaryExpressionSyntax, add: OmegaBinaryExpressionSyntax, kind: i32, is_result: i32) {
+        transition is_result {
+            1 -> sum_eq_op(row, add, kind)
+            _ -> unsupported()
+        }
+    }
+    machine sum_eq_op(row: OmegaBinaryExpressionSyntax, add: OmegaBinaryExpressionSyntax, kind: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Equal -> sum_eq_add(add, kind)
+            _ -> unsupported()
+        }
+    }
+    machine sum_eq_add(add: OmegaBinaryExpressionSyntax, kind: i32) {
+        transition add.operator {
+            OmegaBinaryOperatorKind::Add -> sum_eq_left(add, kind,
+                self.resolve_exit_sum_operand(source, state_index, add.left, kind))
+            _ -> unsupported()
+        }
+    }
+    machine sum_eq_left(add: OmegaBinaryExpressionSyntax, kind: i32, a_enc: i32) {
+        transition a_enc >= 0 {
+            true -> sum_eq_right(a_enc, self.resolve_exit_sum_operand(source, state_index, add.right, kind))
+            _ -> unsupported()
+        }
+    }
+    machine sum_eq_right(a_enc: i32, b_enc: i32) {
+        transition (b_enc >= 0) &&
+            (self.prove_result_param_sum_eq(source, state_index, before, result_expression,
+                a_enc / 2, a_enc & 1, b_enc / 2, b_enc & 1, self.value_guard.condition, self.value_guard.truth, 8) == 1) {
+            true -> return 1
             _ -> unsupported()
         }
     }
@@ -2773,3 +2869,155 @@ machine OmegaScalarCompiler::is_result_binding(@mutable self, source: @[u8], exp
     }
     machine name(span: OmegaRelativeSpan) { return self.span_equals(source, span.start, span.end, "result"); }
 }
+
+machine OmegaScalarCompiler::resolve_exit_sum_operand(
+    @mutable self, source: @[u8], state_index: i32, expr: i32, kind: i32
+) -> i32 {
+    let slot: i32 = self.resolve_exit_upper_param(source, state_index, expr, kind);
+    transition slot >= 0 {
+        true -> return slot * 2
+        _ -> check_slice()
+    }
+    machine check_slice() {
+        transition kind == 64 {
+            true -> slice_slot(self.resolve_exit_upper_slice(source, state_index, expr))
+            _ -> return -1
+        }
+    }
+    machine slice_slot(sslot: i32) {
+        transition sslot >= 0 {
+            true -> return sslot * 2 + 1
+            _ -> return -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::call_matches_result_sum_eq(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    callee: i32, first_arg: i32, arg_count: i32,
+    a_slot: i32, a_is_slice: i32, b_slot: i32, b_is_slice: i32
+) -> i32 {
+    transition (callee >= 0) && (callee < 16384) &&
+        (self.preserve_entry_place(state_index, before, a_slot, a_is_slice * 8) == 1) &&
+        (self.preserve_entry_place(state_index, before, b_slot, b_is_slice * 8) == 1) {
+        true -> scan(0)
+        _ -> return 0
+    }
+    machine scan(offset: i32) {
+        transition offset < self.result_field_bound_count[callee] {
+            true -> check(offset, self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> return 0
+        }
+    }
+    machine check(offset: i32, b: OmegaResultFieldBound) {
+        transition (b.field == -2) && (b.is_slice_len == 5) &&
+            (b.outer_field >= 0) && (b.outer_field < arg_count) &&
+            (b.param_offset >= 0) && (b.param_offset < arg_count) {
+            true -> check_args(offset, self.parser.call_arguments[first_arg + b.outer_field],
+                self.parser.call_arguments[first_arg + b.param_offset], b.strict & 1, (b.strict / 2) & 1)
+            _ -> scan(offset + 1)
+        }
+    }
+    machine check_args(offset: i32, arg1: i32, arg2: i32, ca_slice: i32, cb_slice: i32) {
+        transition ((self.sum_eq_arg_matches(arg1, a_slot, a_is_slice, ca_slice) == 1) &&
+                    (self.sum_eq_arg_matches(arg2, b_slot, b_is_slice, cb_slice) == 1)) ||
+                   ((self.sum_eq_arg_matches(arg1, b_slot, b_is_slice, ca_slice) == 1) &&
+                    (self.sum_eq_arg_matches(arg2, a_slot, a_is_slice, cb_slice) == 1)) {
+            true -> return 1
+            _ -> scan(offset + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::sum_eq_arg_matches(
+    @mutable self, arg: i32, slot: i32, want_slice: i32, callee_slice: i32
+) -> i32 {
+    transition want_slice == callee_slice {
+        true -> dispatch()
+        _ -> return 0
+    }
+    machine dispatch() {
+        transition want_slice {
+            1 -> return self.arg_forwards_slice(arg, slot)
+            _ -> return self.entry_rank_operand(self.immutable_value_source(arg), slot)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::prove_result_param_sum_eq(
+    @mutable self, source: @[u8], state_index: i32, before: i32, value: i32,
+    a_slot: i32, a_is_slice: i32, b_slot: i32, b_is_slice: i32,
+    guard: i32, truth: i32, depth: i32
+) -> i32 {
+    transition (depth > 0) && (value >= 0) &&
+        (self.preserve_entry_place(state_index, before, a_slot, a_is_slice * 8) == 1) &&
+        (self.preserve_entry_place(state_index, before, b_slot, b_is_slice * 8) == 1) {
+        true -> unwrap(self.immutable_value_source(value))
+        _ -> return 0
+    }
+    machine unwrap(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::ExactAddition -> add_row(self.parser.binary_expressions[self.value_payloads[origin]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> word_row(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> word_row(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::Call -> call_row(self.value_payloads[origin],
+                self.parser.call_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::MatchExpr -> match_arms(self.parser.expressions[origin])
+            OmegaCheckedValueKind::CaseMatch -> case_arms(self.parser.expressions[origin])
+            _ -> return 0
+        }
+    }
+    machine word_row(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> add_row(row)
+            _ -> return 0
+        }
+    }
+    machine add_row(row: OmegaBinaryExpressionSyntax) {
+        return ((self.sum_eq_expr_matches(row.left, a_slot, a_is_slice) == 1) &&
+                (self.sum_eq_expr_matches(row.right, b_slot, b_is_slice) == 1)) ||
+               ((self.sum_eq_expr_matches(row.left, b_slot, b_is_slice) == 1) &&
+                (self.sum_eq_expr_matches(row.right, a_slot, a_is_slice) == 1));
+    }
+    machine call_row(callee: i32, crow: OmegaCallExpressionSyntax) {
+        return self.call_matches_result_sum_eq(source, state_index, before, callee,
+            crow.first_argument, crow.argument_count, a_slot, a_is_slice, b_slot, b_is_slice);
+    }
+    machine match_arms(node: OmegaExpressionSyntax) {
+        transition (node.payload1 >= 0) &&
+            (self.prove_result_param_sum_eq(source, state_index, before, node.payload1,
+                a_slot, a_is_slice, b_slot, b_is_slice, guard, truth, depth - 1) == 1) {
+            true -> next_arm(node.payload0)
+            _ -> return 0
+        }
+    }
+    machine case_arms(node: OmegaExpressionSyntax) {
+        transition node.payload1 >= 0 {
+            true -> match_arms(node)
+            _ -> next_arm(node.payload0)
+        }
+    }
+    machine next_arm(index: i32) {
+        transition index >= 0 {
+            true -> check_arm(self.parser.match_arms[index])
+            _ -> return 1
+        }
+    }
+    machine check_arm(arm: OmegaValueMatchArm) {
+        transition self.prove_result_param_sum_eq(source, state_index, before, arm.value,
+            a_slot, a_is_slice, b_slot, b_is_slice, guard, truth, depth - 1) {
+            1 -> next_arm(arm.next_arm)
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::sum_eq_expr_matches(
+    @mutable self, expr: i32, slot: i32, is_slice: i32
+) -> i32 {
+    transition is_slice {
+        1 -> return self.slice_length_operand(expr, slot)
+        _ -> return self.entry_rank_operand(self.immutable_value_source(expr), slot)
+    }
+}
+

@@ -10303,7 +10303,63 @@ machine OmegaScalarCompiler::prove_place_bound(
         let first: i32 = self.state_first_parameter(state_index);
         transition (minimum <= 0) && (maximum >= 0) && (omega_unsigned_width(kind) > 0) && (field < 0) {
             true -> entry_guard_next(first, first + self.state_parameter_count(state_index))
+            _ -> slice_floor_start(first)
+        }
+    }
+    // If a preserved slice length has a parameter or enclosing immutable local
+    // bounded above by `root.length` and below by `minimum`, then `root.length >= minimum`.
+    machine slice_floor_start(first: i32) {
+        transition (minimum >= 1) && (maximum < 0) && (offset == 8) && (field < 0) &&
+            (root < 16384) && (omega_unsigned_width(kind) > 0) &&
+            (omega_slice_element(self.parameter_types[root]) > 0) {
+            true -> slice_floor_param(first, first + self.state_parameter_count(state_index))
             _ -> return 0
+        }
+    }
+    machine slice_floor_param(slot: i32, end: i32) {
+        transition slot < end {
+            true -> slice_floor_param_check(slot, end, self.parameter_types[slot])
+            _ -> slice_floor_local(0, self.parser.machine_states[self.local_state_row(state_index)].first_statement)
+        }
+    }
+    machine slice_floor_param_check(slot: i32, end: i32, slot_type: i32) {
+        transition (slot != root) && (omega_unsigned_width(slot_type) > 0) &&
+            (self.preserve_entry_place(state_index, before, slot, 0) == 1) &&
+            (self.entry_order_path(state_index, slot, 0, root, 8, -1, 0) == 1) &&
+            (self.prove_place_bound(source, state_index, before, slot, 0, -1, slot_type, minimum, -1, guard, truth) == 1) {
+            true -> return 1
+            _ -> slice_floor_param(slot + 1, end)
+        }
+    }
+    machine slice_floor_local(stmt_off: i32, base: i32) {
+        transition stmt_off < before {
+            true -> slice_floor_stmt(stmt_off, base, self.parser.statements[base + stmt_off])
+            _ -> return 0
+        }
+    }
+    machine slice_floor_stmt(stmt_off: i32, base: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::LocalData -> slice_floor_decl(stmt_off, base, row.item_index,
+                self.parser.local_data_statements[row.item_index])
+            _ -> slice_floor_local(stmt_off + 1, base)
+        }
+    }
+    machine slice_floor_decl(stmt_off: i32, base: i32, lslot: i32, decl: OmegaLocalDataStatementSyntax) {
+        transition decl.role {
+            OmegaLocalBindingRole::Declared -> slice_floor_vis(stmt_off, base, lslot, decl)
+            _ -> slice_floor_local(stmt_off + 1, base)
+        }
+    }
+    machine slice_floor_vis(stmt_off: i32, base: i32, lslot: i32, decl: OmegaLocalDataStatementSyntax) {
+        let lkind: i32 = self.cell_types[16384 + lslot];
+        transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) &&
+            ((decl.arm_scope < 0) || (base + before < self.parser.arm_scope_ends[decl.arm_scope])) &&
+            (omega_unsigned_width(lkind) > 0) &&
+            (self.prove_index_at_length(source, state_index, self.local_befores[lslot], decl.initial_value, root,
+                self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], 0) == 1) &&
+            (self.prove_place_bound(source, state_index, before, 16384 + lslot, 0, -1, lkind, minimum, -1, guard, truth) == 1) {
+            true -> return 1
+            _ -> slice_floor_local(stmt_off + 1, base)
         }
     }
     machine entry_guard_next(slot: i32, end: i32) {
