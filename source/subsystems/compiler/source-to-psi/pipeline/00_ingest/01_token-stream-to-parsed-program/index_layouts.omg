@@ -40,6 +40,7 @@ public machine scan_variant_paren_fields(
         transition {
             k == |lex|::TOK_RPAREN && cur < 4094 && |icor|::tok_kind(ts, cur + 1) == |lex|::TOK_SEMI ->
                 |icor|::VariantPayloadRes { next_tok: cur + 2, field_count: fc },
+            k == |lex|::TOK_RPAREN && cur < |lex|::TOK_LAST -> |icor|::VariantPayloadRes { next_tok: cur + 1, field_count: fc },
             is_ret && |icor|::tok_kind(ts, cur + 3) == |lex|::TOK_COMMA -> {
                 let next_c: u64 = cur + 4;
                 transition next_c <= 4096 && (4096u64 - next_c) < (4096u64 - cur) {

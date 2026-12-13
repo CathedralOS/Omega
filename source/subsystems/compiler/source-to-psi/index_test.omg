@@ -55,10 +55,10 @@ machine test_index_neg_malformed(
 ) -> bool
     terminates?
 {
-    // 1. Unclosed brace  2. Bad top-level  3. Missing ';' in data  4. `public use`
+    // 1. Unclosed brace  2. Bad top-level  3. Comma after a data field  4. `public use`
     let s1: [u8; 28] = "machine bad() -> u8 { { 42 }";
     let s2: [u8; 10] = "let x = 1;";
-    let s3: [u8; 20] = "data Bad { a: u32 } ";
+    let s3: [u8; 20] = "data Bad { a: u32, }";
     let s4: [u8; 17] = "public use a.omg;";
     let r1: bool = !|index|::scan_file(@s1[..], ts, prog) && !prog.ok && prog.err_pos == 20 && ts.count == 0;
     let r2: bool = !|index|::scan_file(@s2[..], ts, prog) && !prog.ok && prog.err_pos == 0 && ts.count == 0;
@@ -829,6 +829,37 @@ machine index_lifecycle_example(
     terminates?
 {
     require_true(|index|::lifecycle_example(ts, prog));
+}
+
+machine index_optional_data_semicolons(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|index|::scan_file("data Bad { a: u32 } ", ts, prog) && prog.member_count == 1);
+    require_true(|index|::scan_file("data Row { a: u8 b: [u8; 3] c: u16; d: u32 } machine f() {}", ts, prog));
+    require_true(prog.decl_count == 2 && prog.decls[1].member_count == 4 && prog.decls[2].kind == |arena|::DECL_MACHINE);
+    require_true(prog.members[1].type_len == 2 && prog.members[2].type_len == 7 && prog.members[3].type_len == 3 && prog.members[4].type_len == 3);
+    require_true(|index|::scan_file("data Row { a: u8 case: u16 }", ts, prog) && prog.member_count == 2);
+    require_true(|index|::scan_file("data Row { #1 a: u8 #2 b: u16 }", ts, prog) && prog.member_count == 2);
+    require_true(|index|::scan_file("data Row { a: u8 b [erased]: Nat }", ts, prog) && prog.member_count == 2);
+
+    require_true(|index|::scan_file("data Choice { case Empty case Item(value: u8) case Other; case Last(n: u16) }", ts, prog));
+    require_true(prog.variant_count == 4 && prog.variants[1].field_count == 0 && prog.variants[2].field_count == 1);
+    require_true(prog.variants[3].tag == 2 && prog.variants[4].field_count == 1 && prog.variants[4].first_field == 2);
+    require_true(|index|::scan_file("data Kind { #1 case A #2 case B }", ts, prog) && prog.variants[1].tag == 1 && prog.variants[2].tag == 2);
+    require_true(|index|::scan_file("data Outer { name: u8 state: data State { case A case B } count: u8 }", ts, prog));
+    require_true(prog.decl_count == 2 && prog.decls[1].parent_decl == 2 && prog.decls[2].member_count == 3);
+    require_true(|index|::scan_file("data Outer { state: data State { case A; case B; } }", ts, prog));
+
+    require_true(!|index|::scan_file("data Bad { a: u8 b: }", ts, prog));
+    require_true(!|index|::scan_file("data Bad { a: u8;; }", ts, prog));
+    require_true(!|index|::scan_file("data Bad { a: u8 b: ; c: u8 }", ts, prog));
+    require_true(!|index|::scan_file("data Bad { case A, case B }", ts, prog));
+    require_true(!|index|::scan_file("data Bad { case A(x: u8) B }", ts, prog));
 }
 
 machine index_file(
