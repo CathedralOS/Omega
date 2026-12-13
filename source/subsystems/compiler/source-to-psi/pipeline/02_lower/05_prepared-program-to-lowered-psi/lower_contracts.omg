@@ -482,14 +482,72 @@ public machine lower_contract_arith(
     lower_contract_arith_sub(src, prog, ts, i, base, expected_ty, subst_did, subst_ca, res_vid, @es, ir)
 }
 
+// Only strictly increasing binding powers remain pending. Both contract
+// readers use the expression parser's precedence and reduce ties left to right.
+data PendingArithmetic [copy] {
+    count: u64;
+    left: [|lcor|::ExprResult; 8];
+    operator_kind: [u16; 8];
+    position: [u64; 8];
+}
+
+machine reduce_arithmetic(
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::SmallTokenStream,
+    pending: @mutable PendingArithmetic,
+    left: |lcor|::ExprResult,
+    right: |lcor|::ExprResult,
+    operator_kind: u16,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let slot: u64 = pending.count;
+    transition slot < 8 && left.val_id > 0 && right.val_id > 0 {
+        true -> {
+            pending.left[slot] = left;
+            pending.operator_kind[slot] = operator_kind;
+            pending.position[slot] = position;
+            pending.count = slot + 1;
+            let next: u64 = arithmetic_precedence(|lcor|::ctok_kind(ts, right.next_tok));
+            reduce(prog, pending, slot, right, next, ir)
+        },
+        _ -> |lcor|::err_expr_d(ir, 114, position)
+    }
+    machine reduce(
+        prog: @|pops|::ProgramArena,
+        pending: @mutable PendingArithmetic,
+        slot: u64,
+        right: |lcor|::ExprResult,
+        next: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires slot < 8
+        terminates?
+    {
+        let operation: u16 = pending.operator_kind[slot];
+        transition arithmetic_precedence(operation) >= next {
+            true -> {
+                let value: |lcor|::ExprResult = emit_arith_op(prog, pending.left[slot], right, operation, pending.position[slot], ir);
+                pending.count = slot;
+                transition slot > 0 && value.val_id > 0 {
+                    true -> reduce(prog, pending, slot - 1, value, next, ir),
+                    _ -> value
+                }
+            },
+            _ -> right
+        }
+    }
+}
+
 machine arithmetic_precedence(
     k: u16
 ) -> u64
-    ensures result <= 2
+    terminates?
 {
-    transition {
-        k == |lex|::TOK_PLUS || k == |lex|::TOK_MINUS -> 1,
-        k == |lex|::TOK_STAR || k == |lex|::TOK_SLASH || k == |lex|::TOK_PERCENT -> 2,
+    transition |lcor|::contract_arithmetic_operator(k) {
+        true -> |lcor|::infix_bp(k) as u64,
         _ -> 0
     }
 }
@@ -510,28 +568,20 @@ machine emit_arith_op(
     let rm: u64 = operand_policy(prog, ir, rhs.val_id);
     let mask: u64 = lm | rm;
     let is_m: bool = |psi|::is_math_num_type(left);
-    let op: u8 = match is_m {
-        true -> |psi|::OP_MATH_BINOP,
-        _ ->
-            match k == |lex|::TOK_PLUS {
-                true -> |psi|::OP_ADD_TRAP,
-                _ ->
-                    match k == |lex|::TOK_MINUS {
-                        true -> |psi|::OP_SUB_TRAP,
-                        _ ->
-                            match k == |lex|::TOK_STAR {
-                                true -> |psi|::OP_MUL_TRAP,
-                                _ ->
-                                    match k == |lex|::TOK_PERCENT {
-                                        true -> |psi|::OP_MOD_TRAP,
-                                        _ -> |psi|::OP_DIV_TRAP
-                                    }
-                            }
-                    }
-            }
+    let is_bit: bool = k == |lex|::TOK_AMP || k == |lex|::TOK_PIPE || k == |lex|::TOK_CARET;
+    let op: u8 = match {
+        is_m -> |psi|::OP_MATH_BINOP,
+        k == |lex|::TOK_AMP -> |psi|::OP_BIT_AND,
+        k == |lex|::TOK_PIPE -> |psi|::OP_BIT_OR,
+        k == |lex|::TOK_CARET -> |psi|::OP_BIT_XOR,
+        k == |lex|::TOK_PLUS -> |psi|::OP_ADD_TRAP,
+        k == |lex|::TOK_MINUS -> |psi|::OP_SUB_TRAP,
+        k == |lex|::TOK_STAR -> |psi|::OP_MUL_TRAP,
+        k == |lex|::TOK_PERCENT -> |psi|::OP_MOD_TRAP,
+        _ -> |psi|::OP_DIV_TRAP
     };
-    let imm: u64 = match is_m {
-        true ->
+    let imm: u64 = match {
+        is_m ->
             match k == |lex|::TOK_PLUS {
                 true -> |psi|::MATH_OP_ADD,
                 _ ->
@@ -548,6 +598,7 @@ machine emit_arith_op(
                             }
                     }
             },
+        is_bit -> 0,
         _ -> |psi|::policy_mode_from_mask(mask)
     };
     let out_ty: u16 = match {
@@ -555,7 +606,8 @@ machine emit_arith_op(
         is_m || mask == 0 -> left,
         _ -> |psi|::lookup_qual_type(prog, left, mask)
     };
-    let vid: u64 = match (!is_m || imm > 0) && rhs.val_id > 0 && left == right && out_ty != |psi|::TY_NONE && !|arena|::has_policy_conflict(mask) {
+    let vid: u64 = match (!is_bit || |psi|::int_bit_width(left) > 0) && (!is_m || imm > 0) && rhs.val_id > 0 && left == right && out_ty != |psi|::TY_NONE
+            && !|arena|::has_policy_conflict(mask) {
         true -> |lcor|::emit_val_inst_local(op, out_ty, acc.val_id, rhs.val_id, imm, pos, ir),
         _ -> 0
     };
@@ -584,8 +636,8 @@ machine operand_policy(
 // One frame per open group, bounded by the compact token stream. The
 // operator following a pending value is the token at its next_tok.
 data ArithmeticGroup [copy] {
-    sum: |lcor|::ExprResult;
-    product: |lcor|::ExprResult;
+    previous: |lcor|::ExprResult;
+    pending: PendingArithmetic;
     literals: u64;
     operand: u64;
     expected: u16;
@@ -595,9 +647,10 @@ machine arithmetic_group(
     expected: u16
 ) -> ArithmeticGroup {
     let empty: |lcor|::ExprResult = |lcor|::ExprResult { val_id: 0, type_id: 0, next_tok: 0 };
+    mutable pending: PendingArithmetic;
     ArithmeticGroup {
-        sum: empty,
-        product: empty,
+        previous: empty,
+        pending: pending,
         literals: 0,
         operand: 0,
         expected: expected
@@ -647,22 +700,6 @@ machine group_input(
     }
 }
 
-machine combine_pending(
-    prog: @|pops|::ProgramArena,
-    ts: @|lex|::SmallTokenStream,
-    base: u64,
-    lhs: |lcor|::ExprResult,
-    rhs: |lcor|::ExprResult,
-    ir: @mutable |psi|::TerminalMachine
-) -> |lcor|::ExprResult
-    terminates?
-{
-    transition lhs.val_id > 0 && rhs.val_id > 0 {
-        true -> emit_arith_op(prog, lhs, rhs, |lcor|::ctok_kind(ts, lhs.next_tok), |lcor|::ctok_abs_start(ts, lhs.next_tok, base), ir),
-        _ -> rhs
-    }
-}
-
 machine reduce_operand(
     prog: @|pops|::ProgramArena,
     ts: @|lex|::SmallTokenStream,
@@ -673,20 +710,23 @@ machine reduce_operand(
 ) -> |lcor|::ExprResult
     terminates?
 {
-    let product: |lcor|::ExprResult = combine_pending(prog, ts, base, group.product, operand, ir);
-    let precedence: u64 = arithmetic_precedence(|lcor|::ctok_kind(ts, operand.next_tok));
-    transition precedence == 2 {
-        true -> {
-            group.product = product;
-            product
-        },
-        _ -> {
-            let sum: |lcor|::ExprResult = combine_pending(prog, ts, base, group.sum, product, ir);
-            group.product = |lcor|::ExprResult { val_id: 0, type_id: 0, next_tok: 0 };
-            group.sum = sum;
-            sum
-        }
-    }
+    let previous: |lcor|::ExprResult = group.previous;
+    let value: |lcor|::ExprResult = match previous.val_id > 0 && operand.val_id > 0 {
+        true ->
+            reduce_arithmetic(
+                prog,
+                ts,
+                @mutable group.pending,
+                previous,
+                operand,
+                |lcor|::ctok_kind(ts, previous.next_tok),
+                |lcor|::ctok_abs_start(ts, previous.next_tok, base),
+                ir
+            ),
+        _ -> operand
+    };
+    group.previous = value;
+    value
 }
 
 machine apply_operand(
@@ -3486,10 +3526,10 @@ machine lower_predicate_atom(
                     true -> 3,
                     _ -> 1
                 };
-                let operator: u16 = |lcor|::ctok_kind(@tokens, left_token + 1);
+                let operator_kind: u16 = |lcor|::ctok_kind(@tokens, left_token + 1);
                 let right_token: u64 = left_token + 2;
-                let comparison: bool = operator == |lex|::TOK_LT || operator == |lex|::TOK_LE || operator == |lex|::TOK_GT || operator == |lex|::TOK_GE
-                    || operator == |lex|::TOK_EQ2 || operator == |lex|::TOK_NEQ;
+                let comparison: bool = operator_kind == |lex|::TOK_LT || operator_kind == |lex|::TOK_LE || operator_kind == |lex|::TOK_GT || operator_kind == |lex|::TOK_GE
+                    || operator_kind == |lex|::TOK_EQ2 || operator_kind == |lex|::TOK_NEQ;
                 transition lexed && (tokens.count == 3 || negated) && comparison && |lcor|::ctok_kind(@tokens, left_token) == |lex|::TOK_IDENT
                         && |lcor|::ctok_kind(@tokens, right_token) == |lex|::TOK_IDENT {
                     true -> {
