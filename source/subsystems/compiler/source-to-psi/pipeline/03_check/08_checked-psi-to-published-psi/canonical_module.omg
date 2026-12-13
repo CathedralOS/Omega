@@ -140,16 +140,62 @@ machine append_declaration_path(
     file_id: u64
 ) -> bool
     requires decl_id < |arena|::MAX_DECLS
-    terminates by decl_id
 {
-    let decl: |ptab|::Decl = prog.decls[decl_id];
-    let parent: u64 = decl.parent_decl;
+    mutable lineage: [u16; 4096];
+    let depth: u64 = collect(prog, file_id, decl_id, @mutable lineage, 0);
     transition {
-        decl.file_id != file_id || parent >= decl_id -> false,
-        parent != 0 && !append_declaration_path(input, src, prog, parent, file_id) -> false,
-        parent == 0 && file_id != 0 && !append_file(input, src, prog, file_id) -> false,
-        (parent != 0 || file_id != 0) && |canon|::push_name_bytes(input, "::") == |canon|::CANONICAL_MAX_NAMES -> false,
-        _ -> append_component(input, src, decl.name_start, decl.name_len)
+        depth == 0 || depth > |arena|::MAX_DECLS -> false,
+        file_id != 0 && !append_file(input, src, prog, file_id) -> false,
+        _ -> append_names(input, src, prog, @lineage, depth, file_id != 0)
+    }
+
+    machine collect(
+        prog: @|pops|::ProgramArena,
+        file_id: u64,
+        current: u64,
+        lineage: @mutable [u16; 4096],
+        depth: u64
+    ) -> u64
+        requires current < |arena|::MAX_DECLS
+        terminates by current
+    {
+        transition {
+            current == 0 -> depth,
+            depth >= |arena|::MAX_DECLS || prog.decls[current].file_id != file_id -> 0,
+            _ -> {
+                let parent: u64 = prog.decls[current].parent_decl;
+                lineage[depth] = current as u16;
+                transition parent < current {
+                    true -> collect(prog, file_id, parent, lineage, depth + 1),
+                    _ -> 0
+                }
+            }
+        }
+    }
+
+    machine append_names(
+        input: @mutable |canon|::CanonicalPublishInput,
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        lineage: @[u16; 4096],
+        depth: u64,
+        separator: bool
+    ) -> bool
+        requires depth <= |arena|::MAX_DECLS
+        terminates by depth
+    {
+        transition {
+            depth == 0 -> true,
+            separator && |canon|::push_name_bytes(input, "::") == |canon|::CANONICAL_MAX_NAMES -> false,
+            _ -> {
+                let current: u64 = lineage[depth - 1] as u64;
+                transition {
+                    current == 0 || current >= |arena|::MAX_DECLS -> false,
+                    !append_component(input, src, prog.decls[current].name_start, prog.decls[current].name_len) -> false,
+                    _ -> append_names(input, src, prog, lineage, depth - 1, true)
+                }
+            }
+        }
     }
 
     machine append_file(
