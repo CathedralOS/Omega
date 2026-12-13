@@ -1,8 +1,9 @@
-(def epsilon_delta_state_name ((source EpsilonSourceView) (state EpsilonState)) Bytes
+; A private state starts at a unique byte in the checked source. The st_
+; prefix separates its base-62 label from local binders and exported names.
+(def epsilon_delta_state_name ((state EpsilonState)) Bytes
   (match state
     ((EpsilonStateSyntax start end name parameters body)
-      (bytes_concat (epsilon_emit_generated "state" start)
-        (bytes_concat "_" (epsilon_emit_name source name))))))
+      (bytes_concat "st_" (epsilon_emit_coordinate start)))))
 
 ; Lift machine parameter values; each state owns its distinct lexical inputs.
 ; Exact checked bindings select the captured variables without a name lookup.
@@ -128,6 +129,6 @@
               (match state
                 ((EpsilonStateSyntax stateStart stateEnd stateName parameters body)
                   (epsilon_delta_arguments context
-                    (EpsilonDeltaStateTarget (epsilon_delta_state_name source state)
+                    (EpsilonDeltaStateTarget (epsilon_delta_state_name state)
                       (epsilon_delta_machine_captures source declaration))
                     parameters arguments ""))))))))))

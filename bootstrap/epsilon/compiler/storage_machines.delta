@@ -93,7 +93,7 @@
                                     captureSignature (epsilon_pool_spaced pool (epsilon_delta_stored_signature pool source parameters)
                                       in_store_out)))
                                   (epsilon_delta_append (EpsilonDeltaCompiled (epsilon_delta_stored_function pool
-                                    (epsilon_delta_state_name source state) signature
+                                    (epsilon_delta_state_name state) signature
                                     (epsilon_delta_stored_bind_parameters pool source (epsilon_delta_context_writes context) parameters ep_input_store inlineBody)))
                                     (EpsilonDeltaCompiled definitions))))
                               ((EpsilonDeltaBlockRejected reason offset) (EpsilonDeltaRejected reason offset))

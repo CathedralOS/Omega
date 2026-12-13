@@ -46,7 +46,7 @@
                 ((EpsilonDeltaCompiled text)
                   (let signature Bytes (bytes_concat captures parameterText)
                     (EpsilonDeltaCompiled (bytes_concat "(def "
-                      (bytes_concat (epsilon_delta_state_name (epsilon_delta_context_source context) state)
+                      (bytes_concat (epsilon_delta_state_name state)
                         (bytes_concat " (" (bytes_concat signature
                           (bytes_concat ") EpsilonCompiledOutcome\n" (bytes_concat text ")\n")))))))))
                 ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
