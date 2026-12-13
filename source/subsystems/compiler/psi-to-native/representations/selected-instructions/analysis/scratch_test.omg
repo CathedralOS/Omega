@@ -53,8 +53,7 @@ machine push_rev_range(
             _ = |sc|::sorted_scratch_push_raw(s, rem - 1u64);
             push_rev_range(s, rem - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -72,6 +71,75 @@ machine check_range_contains(
                 true -> check_range_contains(s, i + 1u64, n),
                 _ -> false
             },
+        _ -> true
+    }
+}
+
+machine insert_overflow_batch_map(
+    m: @mutable |sc|::StampMap,
+    offset: u64,
+    limit: u64
+)
+    requires offset <= limit && limit <= 40u64
+    terminates by limit - offset
+{
+    transition offset < limit {
+        true -> {
+            let key: u32 = (10000u64 + offset * 7u64) as u32;
+            _ = |sc|::stamp_map_insert(m, key, offset * 10u64);
+            insert_overflow_batch_map(m, offset + 1u64, limit)
+        },
+        _ -> {}
+    }
+}
+
+machine remove_even_overflow_batch(
+    m: @mutable |sc|::StampMap,
+    offset: u64,
+    limit: u64
+) -> bool
+    requires offset <= limit && limit <= 40u64
+    terminates by limit - offset
+{
+    transition offset < limit {
+        true -> {
+            let key: u32 = (10000u64 + offset * 7u64) as u32;
+            match (offset & 1u64) == 0u64 {
+                true -> {
+                    let removed: |sc|::ScratchOptionalU64 = |sc|::stamp_map_remove(m, key);
+                    match removed.present && removed.value == offset * 10u64 {
+                        true -> remove_even_overflow_batch(m, offset + 1u64, limit),
+                        _ -> false
+                    }
+                },
+                _ -> remove_even_overflow_batch(m, offset + 1u64, limit)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine verify_overflow_batch_after_remove(
+    m: @|sc|::StampMap,
+    offset: u64,
+    limit: u64
+) -> bool
+    requires offset <= limit && limit <= 40u64
+    terminates by limit - offset
+{
+    transition offset < limit {
+        true -> {
+            let key: u32 = (10000u64 + offset * 7u64) as u32;
+            let got: |sc|::ScratchOptionalU64 = |sc|::stamp_map_get(m, key);
+            let ok: bool = match (offset & 1u64) == 0u64 {
+                true -> !got.present && !|sc|::stamp_map_contains_key(m, key),
+                _ -> got.present && got.value == offset * 10u64 && |sc|::stamp_map_contains_key(m, key)
+            };
+            match ok {
+                true -> verify_overflow_batch_after_remove(m, offset + 1u64, limit),
+                _ -> false
+            }
+        },
         _ -> true
     }
 }
@@ -152,6 +220,13 @@ public machine test_stamp_set_map_and_sorted_scratch(
     require_true(bufs.map.generation == 1u32);
     require_true(!|sc|::stamp_map_contains_key(@bufs.map, 5u32));
     require_true(!|sc|::stamp_map_get(@bufs.map, 5u32).present);
+
+    // StampMap open-addressed overflow cluster + backward-shift deletion
+    insert_overflow_batch_map(@mutable bufs.map, 0u64, 36u64);
+    require_true(remove_even_overflow_batch(@mutable bufs.map, 0u64, 36u64));
+    require_true(verify_overflow_batch_after_remove(@bufs.map, 0u64, 36u64));
+    |sc|::stamp_map_clear(@mutable bufs.map);
+    require_true(!|sc|::stamp_map_contains_key(@bufs.map, 10007u32));
 
     // SortedScratchSet: small linear scan + large binary search after sort
     |sc|::sorted_scratch_init(@mutable bufs.sorted);
