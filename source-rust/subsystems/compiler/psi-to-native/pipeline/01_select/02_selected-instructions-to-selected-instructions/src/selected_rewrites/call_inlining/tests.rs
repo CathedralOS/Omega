@@ -1730,6 +1730,7 @@ fn check_float_inline(target: NativeTarget, direct: bool) {
         let CallerAndCallee {
             mut caller,
             mut callee,
+            caller_op,
             ..
         } = caller_and_callee(&environment);
         {
@@ -1741,6 +1742,11 @@ fn check_float_inline(target: NativeTarget, direct: bool) {
             cc.virtual_registers[1].class = float_class;
         }
         let call_inst = &mut caller.blocks[0].instructions[0];
+        let charge = WorkSettlement {
+            site: PsiProvenance::Operation(caller_op),
+            units: 7,
+        };
+        call_inst.provenance.work.push(charge);
         call_inst.constraint = float_call_row.key;
         call_inst.operands[0].class = float_class;
         call_inst.operands[0].fixed_view = Some(arg_view);
@@ -1799,6 +1805,14 @@ fn check_float_inline(target: NativeTarget, direct: bool) {
             assert_eq!(copy.operands[1].virtual_register, VirtualRegisterId(3));
         }
         assert_eq!(witness.check(&expanded, &callee, &environment), Ok(()));
+        let copies = &expanded.blocks[0].instructions;
+        assert_eq!(copies[0].provenance.work, [charge]);
+        let mut changed = expanded.clone();
+        changed.blocks[0].instructions[0].provenance.clear_work();
+        assert_eq!(
+            witness.check(&changed, &callee, &environment),
+            Err("changed parameter work")
+        );
         if direct {
             let verify = |body: &SelectedFunction| witness.check(body, &callee, &environment);
             let mut changed = expanded.clone();
@@ -1819,6 +1833,16 @@ fn check_float_inline(target: NativeTarget, direct: bool) {
             });
             assert_eq!(verify(&expanded), Err("changed parameter receiver"));
         } else {
+            assert!(copies[1].provenance.work.is_empty());
+            let mut duplicate = expanded.clone();
+            duplicate.blocks[0].instructions[1]
+                .provenance
+                .work
+                .push(charge);
+            assert_eq!(
+                witness.check(&duplicate, &callee, &environment),
+                Err("changed conversion work")
+            );
             let mut changed = expanded.clone();
             changed.blocks[0].instructions[1].operands[0].virtual_register = VirtualRegisterId(0);
             assert_eq!(
@@ -1836,6 +1860,13 @@ fn check_float_inline(target: NativeTarget, direct: bool) {
         inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
         assert!(functions[0].calls.is_empty());
         assert!(functions[0].ids_are_positions());
+        let settled = functions[0]
+            .instructions()
+            .flat_map(|instruction| &instruction.provenance.work)
+            .filter(|settlement| settlement.site == charge.site)
+            .copied()
+            .collect::<Vec<_>>();
+        assert_eq!(settled, [charge]);
         assert!(
             functions[0]
                 .instructions()
@@ -3325,6 +3356,43 @@ fn inlines_tail_call_splitting_return_edge_and_entry_work_provenance_and_refuses
         ],
         ..Default::default()
     });
+    let mut expanded = build_pair(valid_prov.clone());
+    let leaf = expanded.pop().unwrap();
+    let mut middle = expanded.pop().unwrap();
+    let site = super::CallSitePosition::TailCall;
+    let witness = super::copied_calls::Source::capture(&middle, 0, site).unwrap();
+    let inline_env = super::baseline_simd::build_inline_env(&environment).unwrap();
+    assert!(
+        super::try_inline_call_site(&mut middle, &leaf, 0, site, 1, &mut 0, &inline_env).unwrap()
+    );
+    let verify = |body: &SelectedFunction| witness.check(body, &leaf, &environment);
+    assert_eq!(verify(&middle), Ok(()));
+    let mut changed = middle.clone();
+    changed.blocks[0].instructions[0].provenance.work[1].site = PsiProvenance::Edge(mid_ret_edge);
+    assert_eq!(verify(&changed), Err("changed parameter work"));
+    let mut changed = middle.clone();
+    changed.blocks[0].instructions[0]
+        .provenance
+        .edges
+        .push(mid_ret_edge);
+    assert_eq!(verify(&changed), Err("changed parameter edges"));
+    let SelectedTerminator::Return { instruction, .. } = &mut middle.blocks[1].terminator else {
+        unreachable!()
+    };
+    instruction.provenance.work[0].units += 1;
+    assert_eq!(verify(&middle), Err("changed tail exit provenance"));
+
+    for defect in 0..3 {
+        let mut invalid = valid_prov.clone();
+        match defect {
+            0 => invalid.work[2].units = 0,
+            1 => invalid.work.push(valid_prov.work[2]),
+            _ => invalid.edges.retain(|edge| *edge != mid_ret_edge),
+        }
+        let mut functions = build_pair(invalid);
+        inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+        assert_eq!(functions[1].calls.len(), 1);
+    }
     let mut positive = build_pair(valid_prov);
     inline_and_simplify(&mut positive, &environment, |_| false).unwrap();
 

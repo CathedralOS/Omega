@@ -414,6 +414,10 @@ fn emit_value_copy(
         provenance.clone(),
         to_bits_row,
     )?);
+    // The pair transports one argument. Both steps name the same subjects,
+    // but only the first step settles the call's logical work.
+    let mut provenance = provenance;
+    provenance.clear_work();
     let from_id = alloc_inst_id();
     out.push(instruction_from_row(
         from_id,

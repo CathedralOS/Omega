@@ -21,6 +21,11 @@ pub(super) fn split_call_site_provenance(
     call_op: OperationId,
     tail_return_edge: Option<EdgeId>,
 ) -> Option<SplitCallProvenance> {
+    // Check the unsplit input. Return-edge work leaves the entry candidate,
+    // so checking that candidate alone misses malformed exit settlements.
+    if !call_inst.provenance.work_settles_only_claimed_sites() {
+        return None;
+    }
     if let Some(psi_return_edge) = tail_return_edge {
         let mut entry_edges = Vec::new();
         for &edge in &call_inst.provenance.edges {
@@ -62,13 +67,13 @@ pub(super) fn split_call_site_provenance(
         });
     }
 
+    if !call_inst.provenance.edges.is_empty() {
+        return None;
+    }
     let entry =
         if call_inst.provenance.work.is_empty() && call_inst.provenance.obligations.is_empty() {
             None
         } else {
-            if !call_inst.provenance.edges.is_empty() {
-                return None;
-            }
             let candidate =
                 SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
                     operations: vec![call_op],
