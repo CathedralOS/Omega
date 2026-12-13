@@ -762,7 +762,7 @@ pub(crate) struct Prover<'a> {
     /// built lazily once per `Prover` so `ranges::landing` runs in O(1).
     literal_landings: std::cell::OnceCell<CandidateMap<&'a ScalarTerm, usize>>,
     float_meaning_index: std::cell::OnceCell<floats::float_meaning::FloatMeaningIndex>,
-    float_integer_equalities: floats::float_integer::Equalities,
+    float_integer_equalities: std::cell::OnceCell<floats::float_integer::Equalities>,
     /// Checked definitions for transport: Boolean values, literals, exact
     /// initial-content aliases, and semantic integer expressions retaining
     /// their selected arithmetic meaning, each citing its prepared fact.
@@ -1417,7 +1417,6 @@ impl<'a> Prover<'a> {
             Some(&mut branch),
         );
         let implications = ImplicationConclusions::new(&facts);
-        let float_integer_equalities = floats::float_integer::Equalities::new(&facts);
         let transport = crate::known::TransportInputs::new(equations.len());
         let exact_facts = ExactFacts::new(&facts);
         #[cfg(test)]
@@ -1449,7 +1448,7 @@ impl<'a> Prover<'a> {
             facts,
             exact_facts,
             implications,
-            float_integer_equalities,
+            float_integer_equalities: std::cell::OnceCell::new(),
             literal_landings: std::cell::OnceCell::new(),
             float_meaning_index: std::cell::OnceCell::new(),
             equations,

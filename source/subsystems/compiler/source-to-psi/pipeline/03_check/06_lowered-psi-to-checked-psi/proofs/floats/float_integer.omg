@@ -1,0 +1,263 @@
+// Stage 06: Float-to-integer conversion equality and precondition lookup.
+//
+// 1:1 Omega port of `06_lowered-program-to-checked-program/src/proofs/prove/floats/float_integer.rs`:
+// sorts and deduplicates `(key, fact_index)` tables keeping the earliest fact index per key,
+// probes sorted tables in O(log N), and plans direct precondition discharge vs candidate
+// subject substitution.
+
+public const GOAL_EXACT: u8 = 1u8;
+public const GOAL_COMPARISON: u8 = 2u8;
+public const GOAL_OTHER: u8 = 3u8;
+
+public const PLAN_NONE: u8 = 0u8;
+public const PLAN_DIRECT_PRECONDITION: u8 = 1u8;
+public const PLAN_SUBSTITUTE_ONE: u8 = 2u8;
+public const PLAN_SUBSTITUTE_TWO: u8 = 3u8;
+
+public const NO_FACT_INDEX: u64 = 18446744073709551615u64;
+
+public data FloatIntKeyRow [copy] {
+    key: u64;
+    fact_index: u64;
+}
+
+public data FloatIntGoal [copy] {
+    kind: u8;
+    goal_key: u64;
+    left_subject: u64;
+    right_subject: u64;
+}
+
+public data FloatIntCandidatePlan [copy] {
+    kind: u8;
+    primary_fact: u64;
+    secondary_fact: u64;
+}
+
+machine row_precedes(
+    left: FloatIntKeyRow,
+    right: FloatIntKeyRow
+) -> bool {
+    left.key < right.key || (left.key == right.key && left.fact_index < right.fact_index)
+}
+
+machine insert_sorted_row(
+    pos: u64,
+    value: FloatIntKeyRow,
+    rows: @mutable [FloatIntKeyRow]
+)
+    requires pos < rows.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            rows[0u64] = value;
+        },
+        false -> {
+            let prev: FloatIntKeyRow = rows[pos - 1u64];
+            match row_precedes(value, prev) {
+                true -> {
+                    rows[pos] = prev;
+                    insert_sorted_row(pos - 1u64, value, rows)
+                },
+                false -> {
+                    rows[pos] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_key_rows(
+    row_index: u64,
+    row_count: u64,
+    rows: @mutable [FloatIntKeyRow]
+)
+    requires row_index <= row_count
+    requires row_count <= rows.length
+    terminates by row_count - row_index
+{
+    match row_index >= row_count {
+        true -> {},
+        false -> {
+            let value: FloatIntKeyRow = rows[row_index];
+            insert_sorted_row(row_index, value, rows);
+            sort_key_rows(row_index + 1u64, row_count, rows)
+        }
+    }
+}
+
+machine dedup_earliest_key_rows(
+    read_index: u64,
+    row_count: u64,
+    write_count: u64,
+    rows: @mutable [FloatIntKeyRow]
+) -> u64
+    requires read_index <= row_count
+    requires write_count <= read_index
+    requires row_count <= rows.length
+    ensures result <= row_count
+    terminates by row_count - read_index
+{
+    match read_index >= row_count {
+        true -> write_count,
+        false -> {
+            let candidate: FloatIntKeyRow = rows[read_index];
+            let keep: bool = match write_count == 0u64 {
+                true -> true,
+                false -> rows[write_count - 1u64].key != candidate.key
+            };
+            match keep {
+                true -> {
+                    rows[write_count] = candidate;
+                    dedup_earliest_key_rows(read_index + 1u64, row_count, write_count + 1u64, rows)
+                },
+                false -> dedup_earliest_key_rows(read_index + 1u64, row_count, write_count, rows)
+            }
+        }
+    }
+}
+
+// Sort rows by `(key, fact_index)` ascending and deduplicate keeping the earliest `fact_index`
+// for each distinct `key`, mirroring Rust `Equalities::from_propositions` 1:1.
+public machine compact_earliest_key_rows(
+    rows: @mutable [FloatIntKeyRow],
+    row_count: u64
+) -> u64
+    requires row_count <= rows.length
+    ensures result <= row_count
+{
+    match row_count <= 1u64 {
+        true -> row_count,
+        false -> {
+            sort_key_rows(1u64, row_count, rows);
+            dedup_earliest_key_rows(0u64, row_count, 0u64, rows)
+        }
+    }
+}
+
+machine lower_bound_key_row(
+    sorted_rows: @[FloatIntKeyRow],
+    target_key: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index && high_index <= sorted_rows.length
+    ensures result >= low_index && result <= high_index
+    terminates by remaining_steps
+{
+    transition low_index < high_index && remaining_steps > 0u64 {
+        false -> low_index,
+        true -> {
+            let span: u64 = high_index - low_index;
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half;
+                    match sorted_rows[mid_index].key < target_key {
+                        true -> lower_bound_key_row(sorted_rows, target_key, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                        false -> lower_bound_key_row(sorted_rows, target_key, low_index, mid_index, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(log N) lookup of the earliest `fact_index` registered for `target_key`.
+public machine find_earliest_fact_by_key(
+    sorted_rows: @[FloatIntKeyRow],
+    row_count: u64,
+    target_key: u64
+) -> u64
+    requires row_count <= sorted_rows.length
+{
+    let pos: u64 = lower_bound_key_row(sorted_rows, target_key, 0u64, row_count, row_count);
+    match pos < row_count && sorted_rows[pos].key == target_key {
+        true -> sorted_rows[pos].fact_index,
+        false -> NO_FACT_INDEX
+    }
+}
+
+// Plan float-integer conversion discharge mirroring `Prover::float_integer_conversion`:
+// direct precondition match takes priority; otherwise select subject equality candidates
+// (1 for `IeeeFloatIntegerExact`, up to 2 for `ScalarIeeeFloatComparison`).
+public machine plan_float_integer_conversion(
+    goal: FloatIntGoal,
+    sorted_preconditions: @[FloatIntKeyRow],
+    precondition_count: u64,
+    sorted_subjects: @[FloatIntKeyRow],
+    subject_count: u64
+) -> FloatIntCandidatePlan
+    requires precondition_count <= sorted_preconditions.length
+    requires subject_count <= sorted_subjects.length
+{
+    let direct: u64 = find_earliest_fact_by_key(sorted_preconditions, precondition_count, goal.goal_key);
+    match direct != NO_FACT_INDEX {
+        true -> FloatIntCandidatePlan {
+                kind: PLAN_DIRECT_PRECONDITION,
+                primary_fact: direct,
+                secondary_fact: NO_FACT_INDEX
+            },
+        false ->
+            match goal.kind == GOAL_EXACT {
+                true -> {
+                    let left_fact: u64 = find_earliest_fact_by_key(sorted_subjects, subject_count, goal.left_subject);
+                    match left_fact != NO_FACT_INDEX {
+                        true -> FloatIntCandidatePlan {
+                                kind: PLAN_SUBSTITUTE_ONE,
+                                primary_fact: left_fact,
+                                secondary_fact: NO_FACT_INDEX
+                            },
+                        false -> FloatIntCandidatePlan {
+                                kind: PLAN_NONE,
+                                primary_fact: NO_FACT_INDEX,
+                                secondary_fact: NO_FACT_INDEX
+                            }
+                    }
+                },
+                false ->
+                    match goal.kind == GOAL_COMPARISON {
+                        true -> {
+                            let left_fact: u64 = find_earliest_fact_by_key(sorted_subjects, subject_count, goal.left_subject);
+                            let right_fact: u64 = find_earliest_fact_by_key(sorted_subjects, subject_count, goal.right_subject);
+                            match left_fact != NO_FACT_INDEX {
+                                true ->
+                                    match right_fact != NO_FACT_INDEX {
+                                        true -> FloatIntCandidatePlan {
+                                                kind: PLAN_SUBSTITUTE_TWO,
+                                                primary_fact: left_fact,
+                                                secondary_fact: right_fact
+                                            },
+                                        false -> FloatIntCandidatePlan {
+                                                kind: PLAN_SUBSTITUTE_ONE,
+                                                primary_fact: left_fact,
+                                                secondary_fact: NO_FACT_INDEX
+                                            }
+                                    },
+                                false ->
+                                    match right_fact != NO_FACT_INDEX {
+                                        true -> FloatIntCandidatePlan {
+                                                kind: PLAN_SUBSTITUTE_ONE,
+                                                primary_fact: right_fact,
+                                                secondary_fact: NO_FACT_INDEX
+                                            },
+                                        false -> FloatIntCandidatePlan {
+                                                kind: PLAN_NONE,
+                                                primary_fact: NO_FACT_INDEX,
+                                                secondary_fact: NO_FACT_INDEX
+                                            }
+                                    }
+                            }
+                        },
+                        false -> FloatIntCandidatePlan {
+                                kind: PLAN_NONE,
+                                primary_fact: NO_FACT_INDEX,
+                                secondary_fact: NO_FACT_INDEX
+                            }
+                    }
+            }
+    }
+}
