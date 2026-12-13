@@ -129,22 +129,83 @@ machine name_slice_eq(
     }
 }
 
+// Returns -1i8 if a < b, 0i8 if a == b, 1i8 if a > b, or 2i8 if either slice is out of bounds.
+machine name_slice_cmp(
+    a: |rv|::SliceRange,
+    b: |rv|::SliceRange,
+    pool: @[u8]
+) -> i8 {
+    transition a.start <= a.end && a.end <= pool.length && b.start <= b.end && b.end <= pool.length {
+        true -> |rv|::bytes_cmp(pool[a.start..a.end], pool[b.start..b.end]),
+        _ -> 2i8
+    }
+}
+
 machine unique_unit_names(
     units: @[|rv|::RegisterUnit],
     pool: @[u8],
     outer_index: u64
 ) -> bool
     requires outer_index <= units.length
-    terminates by units.length - outer_index
 {
-    transition outer_index < units.length {
+    match outer_index < units.length {
+        false -> true,
         true -> {
-            transition has_dup(units, pool, outer_index, outer_index + 1u64) {
-                true -> false,
-                _ -> unique_unit_names(units, pool, outer_index + 1u64)
+            let order_state: u8 = scan_strict(units, pool, outer_index);
+            match order_state == 0u8 {
+                true -> true,
+                false ->
+                    match order_state == 1u8 {
+                        true -> false,
+                        false -> scan_outer(units, pool, outer_index)
+                    }
             }
-        },
-        _ -> true
+        }
+    }
+
+    // 0u8 = strictly ascending (unique), 1u8 = adjacent duplicate, 2u8 = unsorted.
+    machine scan_strict(
+        units: @[|rv|::RegisterUnit],
+        pool: @[u8],
+        element_index: u64
+    ) -> u8
+        requires element_index < units.length
+        terminates by units.length - element_index
+    {
+        let next_index: u64 = element_index + 1u64;
+        transition next_index < units.length {
+            false -> 0u8,
+            true -> {
+                let cmp: i8 = name_slice_cmp(units[element_index].name, units[next_index].name, pool);
+                match cmp == -1i8 {
+                    true -> scan_strict(units, pool, next_index),
+                    false ->
+                        match cmp == 0i8 {
+                            true -> 1u8,
+                            false -> 2u8
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_outer(
+        units: @[|rv|::RegisterUnit],
+        pool: @[u8],
+        scan_index: u64
+    ) -> bool
+        requires scan_index <= units.length
+        terminates by units.length - scan_index
+    {
+        transition scan_index < units.length {
+            true -> {
+                transition has_dup(units, pool, scan_index, scan_index + 1u64) {
+                    true -> false,
+                    _ -> scan_outer(units, pool, scan_index + 1u64)
+                }
+            },
+            _ -> true
+        }
     }
 
     machine has_dup(
@@ -174,16 +235,64 @@ machine unique_view_names(
     outer_index: u64
 ) -> bool
     requires outer_index <= views.length
-    terminates by views.length - outer_index
 {
-    transition outer_index < views.length {
+    match outer_index < views.length {
+        false -> true,
         true -> {
-            transition has_dup(views, pool, outer_index, outer_index + 1u64) {
-                true -> false,
-                _ -> unique_view_names(views, pool, outer_index + 1u64)
+            let order_state: u8 = scan_strict(views, pool, outer_index);
+            match order_state == 0u8 {
+                true -> true,
+                false ->
+                    match order_state == 1u8 {
+                        true -> false,
+                        false -> scan_outer(views, pool, outer_index)
+                    }
             }
-        },
-        _ -> true
+        }
+    }
+
+    machine scan_strict(
+        views: @[|rv|::RegisterView],
+        pool: @[u8],
+        element_index: u64
+    ) -> u8
+        requires element_index < views.length
+        terminates by views.length - element_index
+    {
+        let next_index: u64 = element_index + 1u64;
+        transition next_index < views.length {
+            false -> 0u8,
+            true -> {
+                let cmp: i8 = name_slice_cmp(views[element_index].name, views[next_index].name, pool);
+                match cmp == -1i8 {
+                    true -> scan_strict(views, pool, next_index),
+                    false ->
+                        match cmp == 0i8 {
+                            true -> 1u8,
+                            false -> 2u8
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_outer(
+        views: @[|rv|::RegisterView],
+        pool: @[u8],
+        scan_index: u64
+    ) -> bool
+        requires scan_index <= views.length
+        terminates by views.length - scan_index
+    {
+        transition scan_index < views.length {
+            true -> {
+                transition has_dup(views, pool, scan_index, scan_index + 1u64) {
+                    true -> false,
+                    _ -> scan_outer(views, pool, scan_index + 1u64)
+                }
+            },
+            _ -> true
+        }
     }
 
     machine has_dup(
@@ -213,16 +322,64 @@ machine unique_class_names(
     outer_index: u64
 ) -> bool
     requires outer_index <= classes.length
-    terminates by classes.length - outer_index
 {
-    transition outer_index < classes.length {
+    match outer_index < classes.length {
+        false -> true,
         true -> {
-            transition has_dup(classes, pool, outer_index, outer_index + 1u64) {
-                true -> false,
-                _ -> unique_class_names(classes, pool, outer_index + 1u64)
+            let order_state: u8 = scan_strict(classes, pool, outer_index);
+            match order_state == 0u8 {
+                true -> true,
+                false ->
+                    match order_state == 1u8 {
+                        true -> false,
+                        false -> scan_outer(classes, pool, outer_index)
+                    }
             }
-        },
-        _ -> true
+        }
+    }
+
+    machine scan_strict(
+        classes: @[|rv|::RegisterClass],
+        pool: @[u8],
+        element_index: u64
+    ) -> u8
+        requires element_index < classes.length
+        terminates by classes.length - element_index
+    {
+        let next_index: u64 = element_index + 1u64;
+        transition next_index < classes.length {
+            false -> 0u8,
+            true -> {
+                let cmp: i8 = name_slice_cmp(classes[element_index].name, classes[next_index].name, pool);
+                match cmp == -1i8 {
+                    true -> scan_strict(classes, pool, next_index),
+                    false ->
+                        match cmp == 0i8 {
+                            true -> 1u8,
+                            false -> 2u8
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_outer(
+        classes: @[|rv|::RegisterClass],
+        pool: @[u8],
+        scan_index: u64
+    ) -> bool
+        requires scan_index <= classes.length
+        terminates by classes.length - scan_index
+    {
+        transition scan_index < classes.length {
+            true -> {
+                transition has_dup(classes, pool, scan_index, scan_index + 1u64) {
+                    true -> false,
+                    _ -> scan_outer(classes, pool, scan_index + 1u64)
+                }
+            },
+            _ -> true
+        }
     }
 
     machine has_dup(
@@ -252,16 +409,64 @@ machine unique_conv_names(
     outer_index: u64
 ) -> bool
     requires outer_index <= convs.length
-    terminates by convs.length - outer_index
 {
-    transition outer_index < convs.length {
+    match outer_index < convs.length {
+        false -> true,
         true -> {
-            transition has_dup(convs, pool, outer_index, outer_index + 1u64) {
-                true -> false,
-                _ -> unique_conv_names(convs, pool, outer_index + 1u64)
+            let order_state: u8 = scan_strict(convs, pool, outer_index);
+            match order_state == 0u8 {
+                true -> true,
+                false ->
+                    match order_state == 1u8 {
+                        true -> false,
+                        false -> scan_outer(convs, pool, outer_index)
+                    }
             }
-        },
-        _ -> true
+        }
+    }
+
+    machine scan_strict(
+        convs: @[PreservationConvention],
+        pool: @[u8],
+        element_index: u64
+    ) -> u8
+        requires element_index < convs.length
+        terminates by convs.length - element_index
+    {
+        let next_index: u64 = element_index + 1u64;
+        transition next_index < convs.length {
+            false -> 0u8,
+            true -> {
+                let cmp: i8 = name_slice_cmp(convs[element_index].name, convs[next_index].name, pool);
+                match cmp == -1i8 {
+                    true -> scan_strict(convs, pool, next_index),
+                    false ->
+                        match cmp == 0i8 {
+                            true -> 1u8,
+                            false -> 2u8
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_outer(
+        convs: @[PreservationConvention],
+        pool: @[u8],
+        scan_index: u64
+    ) -> bool
+        requires scan_index <= convs.length
+        terminates by convs.length - scan_index
+    {
+        transition scan_index < convs.length {
+            true -> {
+                transition has_dup(convs, pool, scan_index, scan_index + 1u64) {
+                    true -> false,
+                    _ -> scan_outer(convs, pool, scan_index + 1u64)
+                }
+            },
+            _ -> true
+        }
     }
 
     machine has_dup(
@@ -291,16 +496,64 @@ machine unique_res_names(
     outer_index: u64
 ) -> bool
     requires outer_index <= res.length
-    terminates by res.length - outer_index
 {
-    transition outer_index < res.length {
+    match outer_index < res.length {
+        false -> true,
         true -> {
-            transition has_dup(res, pool, outer_index, outer_index + 1u64) {
-                true -> false,
-                _ -> unique_res_names(res, pool, outer_index + 1u64)
+            let order_state: u8 = scan_strict(res, pool, outer_index);
+            match order_state == 0u8 {
+                true -> true,
+                false ->
+                    match order_state == 1u8 {
+                        true -> false,
+                        false -> scan_outer(res, pool, outer_index)
+                    }
             }
-        },
-        _ -> true
+        }
+    }
+
+    machine scan_strict(
+        res: @[RegisterReservationOverlay],
+        pool: @[u8],
+        element_index: u64
+    ) -> u8
+        requires element_index < res.length
+        terminates by res.length - element_index
+    {
+        let next_index: u64 = element_index + 1u64;
+        transition next_index < res.length {
+            false -> 0u8,
+            true -> {
+                let cmp: i8 = name_slice_cmp(res[element_index].name, res[next_index].name, pool);
+                match cmp == -1i8 {
+                    true -> scan_strict(res, pool, next_index),
+                    false ->
+                        match cmp == 0i8 {
+                            true -> 1u8,
+                            false -> 2u8
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_outer(
+        res: @[RegisterReservationOverlay],
+        pool: @[u8],
+        scan_index: u64
+    ) -> bool
+        requires scan_index <= res.length
+        terminates by res.length - scan_index
+    {
+        transition scan_index < res.length {
+            true -> {
+                transition has_dup(res, pool, scan_index, scan_index + 1u64) {
+                    true -> false,
+                    _ -> scan_outer(res, pool, scan_index + 1u64)
+                }
+            },
+            _ -> true
+        }
     }
 
     machine has_dup(
@@ -406,9 +659,57 @@ machine check_ordered_views(
     ordered: @[u16],
     view_count: u64
 ) -> PhysicalModelValidationResult {
-    transition has_dup(ordered, 0u64) {
+    let duplicate: bool = match |rv|::u16_slice_is_strictly_sorted(ordered) {
+        true -> false,
+        false -> {
+            mutable seen: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+            let bitset_state: u8 = check_bitset(ordered, @mutable seen, 0u64);
+            match bitset_state == 0u8 {
+                true -> false,
+                false ->
+                    match bitset_state == 1u8 {
+                        true -> true,
+                        false -> has_dup(ordered, 0u64)
+                    }
+            }
+        }
+    };
+    transition duplicate {
         true -> fail_model(REG_MODEL_ERR_NON_CANONICAL_VIEW_SET, 0u16),
         _ -> check_known(ordered, view_count, 0u64)
+    }
+
+    // 0u8 = all < 256 and unique, 1u8 = duplicate found, 2u8 = encountered view >= 256 (fallback).
+    machine check_bitset(
+        vals: @[u16],
+        seen: @mutable [u64; 4],
+        element_index: u64
+    ) -> u8
+        requires element_index <= vals.length
+        terminates by vals.length - element_index
+    {
+        transition element_index < vals.length {
+            false -> 0u8,
+            true -> {
+                let view_id: u16 = vals[element_index];
+                match view_id >= 256u16 {
+                    true -> 2u8,
+                    false -> {
+                        let view_u64: u64 = view_id as u64;
+                        let word_index: u64 = view_u64 / 64u64;
+                        let bit_index: u64 = view_u64 % 64u64;
+                        let mask: u64 = 1u64 << bit_index;
+                        match (seen[word_index] & mask) != 0u64 {
+                            true -> 1u8,
+                            false -> {
+                                seen[word_index] = seen[word_index] | mask;
+                                check_bitset(vals, seen, element_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine has_dup(
@@ -463,8 +764,7 @@ machine clear_flags(
             flags[flag_index] = false;
             clear_flags(flags, count, flag_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -482,8 +782,7 @@ machine mark_flags(
             set_if_in_bounds(flags, unit_slot);
             mark_flags(flags, set, element_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine set_if_in_bounds(
@@ -494,8 +793,7 @@ machine mark_flags(
             true -> {
                 flags[unit_slot] = true;
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

@@ -435,23 +435,26 @@ fn validate_sequential_ids(
     Ok(())
 }
 
-fn unique_names<'a>(names: impl Iterator<Item = &'a str>) -> bool {
-    let mut sorted: Vec<&'a str> = Vec::with_capacity(names.size_hint().0);
+fn unique_names<'a>(names: impl Iterator<Item = &'a str> + Clone) -> bool {
+    let mut count = 0usize;
+    let mut previous: Option<&'a str> = None;
     let mut strictly_ascending = true;
-    for name in names {
-        if let Some(&last) = sorted.last() {
-            if last == name {
-                return false;
-            }
-            if last > name {
-                strictly_ascending = false;
+    for name in names.clone() {
+        count += 1;
+        if let Some(last) = previous {
+            match last.cmp(name) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => return false,
+                std::cmp::Ordering::Greater => strictly_ascending = false,
             }
         }
-        sorted.push(name);
+        previous = Some(name);
     }
-    if strictly_ascending || sorted.len() <= 1 {
+    if strictly_ascending || count <= 1 {
         return true;
     }
+    let mut sorted: Vec<&'a str> = Vec::with_capacity(count);
+    sorted.extend(names);
     sorted.sort_unstable();
     !sorted.windows(2).any(|pair| pair[0] == pair[1])
 }

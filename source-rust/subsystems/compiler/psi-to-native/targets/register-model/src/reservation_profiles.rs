@@ -112,10 +112,8 @@ pub fn validate_register_reservation_profile(
             };
             reserved_units.extend_from_slice(&overlay.units);
         }
-        if reserved_units.len() > 1 {
-            if !reserved_units.is_sorted() {
-                reserved_units.sort_unstable();
-            }
+        if reserved_units.windows(2).any(|pair| pair[0] >= pair[1]) {
+            reserved_units.sort_unstable();
             reserved_units.dedup();
         }
         reserved_units
@@ -137,10 +135,8 @@ pub fn validate_register_reservation_profile(
 
 pub fn sorted_units(units: impl IntoIterator<Item = RegisterUnitId>) -> Vec<RegisterUnitId> {
     let mut units = units.into_iter().collect::<Vec<_>>();
-    if units.len() > 1 {
-        if !units.is_sorted() {
-            units.sort_unstable();
-        }
+    if units.windows(2).any(|pair| pair[0] >= pair[1]) {
+        units.sort_unstable();
         units.dedup();
     }
     units
