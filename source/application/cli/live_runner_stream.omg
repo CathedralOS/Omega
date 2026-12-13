@@ -949,15 +949,15 @@ machine begin_build(
             };
             let cleaned: bool = opened && blocks? |executable_output|::discard(@scratch);
             let published: bool = blocks? |executable_output|::finish(@image, out_path as + |fshost|::Path, rc == 0 && cleaned);
-            match published {
-                true -> 0,
-                _ -> {
-                    match !opened || !cleaned || rc == 0 {
-                        true -> |lr_hlp|::report_err_simple("build", path, "cannot finish streaming output"),
-                        _ -> {}
-                    };
+            // Refusing a publication still disposes both temporary files.
+            // Preserve the compiler's verdict when cleanup succeeds.
+            match {
+                published -> 0,
+                !opened || !cleaned || rc == 0 -> {
+                    |lr_hlp|::report_err_simple("build", path, "cannot finish streaming output");
                     1
-                }
+                },
+                _ -> rc
             }
         },
         _ -> {
