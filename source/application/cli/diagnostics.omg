@@ -36,6 +36,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
+use {compiler_source_to_psi}/pipeline/03_check/06_lowered-program-to-checked-program/check_intervals.omg as intervals;
 
 public data LineSpan [copy] {
     line: u32;
@@ -682,6 +683,7 @@ machine diag_push_repeat(
 // Only numeric evidence survives reuse of a source window and its machine.
 public data CheckEvidence [copy] {
     carrier: u16;
+    exact_result: |intervals|::SmOpt;
     required_terms: u64;
     term_limit: u64;
     obligation: u64;
@@ -699,15 +701,15 @@ public machine check_evidence(
                 obligation: cs.err_inst,
                 ..
             },
-        _ -> CheckEvidence { carrier: check_error_carrier(prog, ir, cs), .. }
+        _ -> arithmetic_evidence(prog, ir, cs)
     }
 }
 
-machine check_error_carrier(
+machine arithmetic_evidence(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
-) -> u16 {
+) -> CheckEvidence {
     let inst: u64 = cs.err_inst;
     transition inst > 0 && inst < |psi|::MAX_INSTS && inst <= ir.inst_count {
         true -> {
@@ -719,12 +721,20 @@ machine check_error_carrier(
                 |cst|::CHK_SUB_UNDERFLOW -> op.op == |psi|::OP_SUB_TRAP,
                 _ -> false
             };
-            transition cs.err_kind == |cst|::CHK_SHIFT_RESULT_RANGE || (arithmetic && op.imm == |psi|::ARITH_EXACT) {
-                true -> |psi|::strip_domains(prog, op.type_id),
-                _ -> |psi|::TY_NONE
+            transition {
+                arithmetic && op.imm == |psi|::ARITH_EXACT -> {
+                    let carrier: u16 = |psi|::strip_domains(prog, op.type_id);
+                    CheckEvidence {
+                        carrier: carrier,
+                        exact_result: |intervals|::exact_range_failure(ir, cs, op, carrier),
+                        ..
+                    }
+                },
+                cs.err_kind == |cst|::CHK_SHIFT_RESULT_RANGE -> CheckEvidence { carrier: |psi|::strip_domains(prog, op.type_id), .. },
+                _ -> CheckEvidence { .. }
             }
         },
-        _ -> |psi|::TY_NONE
+        _ -> CheckEvidence { .. }
     }
 }
 
@@ -1093,7 +1103,7 @@ machine append_check_message(
             diag_push_slice(out, "exact arithmetic") && (!caller || append_owner(src, message, target, out)) && append_overflow_carrier(
                 message.evidence.carrier,
                 out
-            ) && diag_push_slice(out, ": the operands are not provably in range"),
+            ) && append_arithmetic_reason(message.evidence, out),
         code == |cst|::CHK_SHIFT_RESULT_RANGE && |psi|::int_bit_width(message.evidence.carrier) > 0 ->
             diag_push_slice(out, "exact left shift") && append_overflow_carrier(message.evidence.carrier, out) && diag_push_slice(
                 out,
@@ -1146,6 +1156,39 @@ machine append_check_message(
             start >= src.length || src[start] < 32 || src[start] == 127 -> false,
             _ -> printable(src, start + 1, remaining - 1)
         }
+    }
+}
+
+machine append_arithmetic_reason(
+    evidence: CheckEvidence,
+    out: @mutable DiagBuffer
+) -> bool {
+    let value: |intervals|::SmInt = evidence.exact_result.val;
+    transition evidence.exact_result.ok {
+        true ->
+            diag_push_slice(out, ": the operands' bounds exceed the carrier (constant checking: scalar range condition, bounds ") && append_bounds(
+                value,
+                value,
+                out
+            ) && diag_push_slice(out, " lie outside ") && append_bounds(
+                |intervals|::carrier_min(evidence.carrier),
+                |intervals|::carrier_max_sm(evidence.carrier),
+                out
+            ) && diag_push_slice(out, ")"),
+        _ -> diag_push_slice(out, ": the operands are not provably in range")
+    }
+    machine append_bounds(
+        lower: |intervals|::SmInt,
+        upper: |intervals|::SmInt,
+        out: @mutable DiagBuffer
+    ) -> bool {
+        diag_push_slice(out, "[") && append_integer(lower, out) && diag_push_slice(out, ", ") && append_integer(upper, out) && diag_push_slice(out, "]")
+    }
+    machine append_integer(
+        value: |intervals|::SmInt,
+        out: @mutable DiagBuffer
+    ) -> bool {
+        (value.neg == 0 || diag_push_slice(out, "-")) && diag_push_u64(out, value.mag)
     }
 }
 

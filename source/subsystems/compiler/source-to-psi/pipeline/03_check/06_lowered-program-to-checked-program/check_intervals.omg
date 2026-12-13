@@ -2064,6 +2064,43 @@ public machine is_const_int_val(
     }
 }
 
+// Preserve the result of a failed scalar range check only when its
+// operands each have one value. An unproved interval or a result wider
+// than SmInt is insufficient evidence for an exact diagnostic.
+public machine exact_range_failure(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    ins: |psi|::Inst,
+    carrier: u16
+) -> SmOpt {
+    let unknown: SmOpt = SmOpt { ok: false, .. };
+    let left: u64 = ins.arg0;
+    let right: u64 = ins.arg1;
+    transition ins.imm == |psi|::ARITH_EXACT && |psi|::int_bit_width(carrier) > 1 && left < |psi|::MAX_VALS && is_const_int_val(ir, cs, left) {
+        true -> {
+            let a: SmInt = sm_make(cs.val_lo_neg[left], cs.val_lo[left]);
+            let result_value: SmOpt = match {
+                ins.op == |psi|::OP_NEG_TRAP -> sm_sub_checked(SmInt { .. }, a),
+                right < |psi|::MAX_VALS && is_const_int_val(ir, cs, right) -> {
+                    let b: SmInt = sm_make(cs.val_lo_neg[right], cs.val_lo[right]);
+                    match ins.op {
+                        |psi|::OP_ADD_TRAP -> sm_add_checked(a, b),
+                        |psi|::OP_SUB_TRAP -> sm_sub_checked(a, b),
+                        |psi|::OP_MUL_TRAP -> sm_mul_checked(a, b),
+                        _ -> unknown
+                    }
+                },
+                _ -> unknown
+            };
+            match result_value.ok && (sm_lt(result_value.val, carrier_min(carrier)) || sm_lt(carrier_max_sm(carrier), result_value.val)) {
+                true -> result_value,
+                _ -> unknown
+            }
+        },
+        _ -> unknown
+    }
+}
+
 public machine val_lo_ge(
     cs: @|cst|::CheckState,
     v: u64,
