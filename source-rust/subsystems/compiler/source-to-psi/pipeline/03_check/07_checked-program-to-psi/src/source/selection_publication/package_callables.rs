@@ -3,9 +3,21 @@ use super::declarations::CallableScope;
 use crate::source_state::TypedTrees;
 use crate::source_state::expression::ExpressionNode;
 use crate::source_state::references::type_reference_inputs;
-use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+use crate::source_state::types::TypeReferenceNode;
 use diagnostics::Diagnostic;
 use symbols::SymbolHandle;
+
+#[inline]
+const fn symbol_sort_key(handle: SymbolHandle) -> (u32, u32) {
+    (handle.arena_index(), handle.generation())
+}
+
+#[inline]
+pub(super) const fn package_binding_sort_key(
+    binding: (SymbolHandle, SymbolHandle),
+) -> ((u32, u32), (u32, u32)) {
+    (symbol_sort_key(binding.0), symbol_sort_key(binding.1))
+}
 
 /// A field signature retains its declaration's lexical scope. A package projection
 /// or construction can additionally supply exact abstract types to that signature.
@@ -26,8 +38,11 @@ pub(super) fn retain_bindings(
                 continue;
             };
             let owners = states.get_or_insert_with(*symbol, Vec::new)?;
-            if !owners.contains(&opening.state) {
-                owners.push(opening.state);
+            let state_key = symbol_sort_key(opening.state);
+            if let Err(insert_pos) =
+                owners.binary_search_by_key(&state_key, |&existing| symbol_sort_key(existing))
+            {
+                owners.insert(insert_pos, opening.state);
                 has_witness_owners = true;
             }
         }
@@ -35,17 +50,18 @@ pub(super) fn retain_bindings(
     if !has_witness_owners {
         return Ok(());
     }
-    let mut retain_callable = |field: TypeReferenceHandle,
-                               callable: SymbolHandle,
-                               state: SymbolHandle,
-                               witness: SymbolHandle|
+    let mut record_binding = |callable: SymbolHandle,
+                              state: SymbolHandle,
+                              witness: SymbolHandle|
      -> Result<(), Diagnostic> {
-        if typed.type_reference_mentions_any(field, &[witness]) {
-            let row = contracts.get_or_insert_with(callable, CallableScope::default)?;
-            let binding = (state, witness);
-            if !row.package_bindings.contains(&binding) {
-                row.package_bindings.push(binding);
-            }
+        let row = contracts.get_or_insert_with(callable, CallableScope::default)?;
+        let binding = (state, witness);
+        let binding_key = package_binding_sort_key(binding);
+        if let Err(insert_pos) = row
+            .package_bindings
+            .binary_search_by_key(&binding_key, |&existing| package_binding_sort_key(existing))
+        {
+            row.package_bindings.insert(insert_pos, binding);
         }
         Ok(())
     };
@@ -60,8 +76,9 @@ pub(super) fn retain_bindings(
         for &(_, witness) in &opening.witnesses {
             if let TypeReferenceNode::Named { symbol, .. } =
                 typed.type_reference_table.type_reference(witness)
+                && typed.type_reference_mentions_any(field.result_type, &[*symbol])
             {
-                retain_callable(field.result_type, callable, opening.state, *symbol)?;
+                record_binding(callable, opening.state, *symbol)?;
             }
         }
     }
@@ -90,9 +107,11 @@ pub(super) fn retain_bindings(
         for &substitution in &package.witnesses {
             for symbol in type_reference_inputs(typed, substitution).symbols {
                 if let Some(owners) = states.get(&symbol) {
-                    for &state in owners {
-                        for &(field_type, callable) in &callable_fields {
-                            retain_callable(field_type, callable, state, symbol)?;
+                    for &(field_type, callable) in &callable_fields {
+                        if typed.type_reference_mentions_any(field_type, &[symbol]) {
+                            for &state in owners {
+                                record_binding(callable, state, symbol)?;
+                            }
                         }
                     }
                 }
