@@ -222,46 +222,92 @@ machine is_positions_sorted(
     }
 }
 
-machine shift_pos_down(
+machine sift_down_positions(
     pos: @mutable [InstrPos; 32],
-    k: u64,
-    item: InstrPos
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires k < MAX_INSTRS
-    terminates by k
+    requires heap_len <= MAX_INSTRS && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition k > 0 {
-        true ->
-            match pos[k - 1].instr_id > item.instr_id {
+    transition steps_remaining > 0u64 {
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < MAX_INSTRS {
                 true -> {
-                    pos[k] = pos[k - 1];
-                    shift_pos_down(pos, k - 1, item)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < MAX_INSTRS && pos[right_child].instr_id > pos[left_child].instr_id {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < MAX_INSTRS && pos[largest_child].instr_id > pos[root_index].instr_id {
+                        true -> {
+                            let tmp: InstrPos = pos[root_index];
+                            pos[root_index] = pos[largest_child];
+                            pos[largest_child] = tmp;
+                            sift_down_positions(pos, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                _ -> {
-                    pos[k] = item;
-                }
-            },
-        _ -> {
-            pos[0] = item;
-        }
+                false -> {}
+            }
+        },
+        false -> {}
     }
 }
 
-machine insertion_sort_positions(
+machine build_positions_heap(
     pos: @mutable [InstrPos; 32],
-    n: u64,
-    i: u64
+    count: u64,
+    remaining: u64
 )
-    requires n <= MAX_INSTRS && i <= n
-    terminates by n - i
+    requires count <= MAX_INSTRS && remaining <= count
+    terminates by remaining
 {
-    transition i < n {
+    transition remaining > 0u64 {
         true -> {
-            let item: InstrPos = pos[i];
-            shift_pos_down(pos, i, item);
-            insertion_sort_positions(pos, n, i + 1)
+            let node_index: u64 = remaining - 1u64;
+            sift_down_positions(pos, count, node_index, count);
+            build_positions_heap(pos, count, node_index)
         },
-        _ -> {}
+        false -> {}
+    }
+}
+
+machine extract_positions_heap(
+    pos: @mutable [InstrPos; 32],
+    heap_len: u64
+)
+    requires heap_len <= MAX_INSTRS
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_item: InstrPos = pos[0u64];
+            pos[0u64] = pos[last_index];
+            pos[last_index] = top_item;
+            sift_down_positions(pos, last_index, 0u64, last_index);
+            extract_positions_heap(pos, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_positions_heapsort(
+    pos: @mutable [InstrPos; 32],
+    count: u64
+)
+    requires count <= MAX_INSTRS
+{
+    match count <= 1u64 {
+        true -> {},
+        false -> {
+            build_positions_heap(pos, count, count / 2u64);
+            extract_positions_heap(pos, count)
+        }
     }
 }
 
@@ -506,7 +552,7 @@ public machine build_control_graph(
                     match p_n > 1 {
                         true ->
                             match !is_positions_sorted(@out.positions, p_n, 0) {
-                                true -> insertion_sort_positions(@mutable out.positions, p_n, 1),
+                                true -> sort_positions_heapsort(@mutable out.positions, p_n),
                                 _ -> {}
                             },
                         _ -> {}

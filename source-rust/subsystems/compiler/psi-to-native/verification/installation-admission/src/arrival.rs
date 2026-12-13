@@ -21,6 +21,126 @@ use installation_conditions::InstalledPhysicalStackRoot;
 use installation_conditions::{InstalledArrivalStackDemand, InstalledInterruptStackRequirement};
 use provider_cohorts::{AdmittedInstalledInterruptEntry, AdmittedInstalledInterruptScope};
 
+const INLINE_DEDICATED_DOMAINS: usize = 16;
+const EMPTY_DOMAIN_BUCKET: u32 = u32::MAX;
+
+struct DomainPeakTable {
+    root_peak: u64,
+    inline_peaks: [u64; INLINE_DEDICATED_DOMAINS],
+    overflow_entries: Vec<(u16, u64)>,
+    overflow_buckets: Vec<u32>,
+}
+
+impl DomainPeakTable {
+    fn new() -> Self {
+        Self {
+            root_peak: 0,
+            inline_peaks: [0; INLINE_DEDICATED_DOMAINS],
+            overflow_entries: Vec::new(),
+            overflow_buckets: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn overflow_bucket(domain_class: u16, mask: usize) -> usize {
+        let folded = u64::from(domain_class);
+        let mixed = folded ^ (folded >> 5) ^ (folded >> 11);
+        (mixed as usize) & mask
+    }
+
+    #[inline]
+    fn root_peak(&self) -> u64 {
+        self.root_peak
+    }
+
+    #[inline]
+    fn record(&mut self, domain: Option<u16>, bytes: u64) {
+        match domain {
+            None => {
+                self.root_peak = self.root_peak.max(bytes);
+            }
+            Some(domain_class) if usize::from(domain_class) < INLINE_DEDICATED_DOMAINS => {
+                let slot = &mut self.inline_peaks[usize::from(domain_class)];
+                *slot = (*slot).max(bytes);
+            }
+            Some(domain_class) => self.record_overflow(domain_class, bytes),
+        }
+    }
+
+    #[inline]
+    fn get(&self, domain: Option<u16>) -> u64 {
+        match domain {
+            None => self.root_peak,
+            Some(domain_class) if usize::from(domain_class) < INLINE_DEDICATED_DOMAINS => {
+                self.inline_peaks[usize::from(domain_class)]
+            }
+            Some(domain_class) => self.get_overflow(domain_class),
+        }
+    }
+
+    fn grow_overflow(&mut self) {
+        let next_bucket_count = if self.overflow_buckets.is_empty() {
+            32
+        } else {
+            self.overflow_buckets.len() * 2
+        };
+        let mask = next_bucket_count - 1;
+        let mut buckets = vec![EMPTY_DOMAIN_BUCKET; next_bucket_count];
+        for (entry_index, &(domain_class, _)) in self.overflow_entries.iter().enumerate() {
+            let mut bucket_index = Self::overflow_bucket(domain_class, mask);
+            while buckets[bucket_index] != EMPTY_DOMAIN_BUCKET {
+                bucket_index = (bucket_index + 1) & mask;
+            }
+            buckets[bucket_index] = entry_index as u32;
+        }
+        self.overflow_buckets = buckets;
+    }
+
+    fn record_overflow(&mut self, domain_class: u16, bytes: u64) {
+        if self.overflow_buckets.is_empty()
+            || (self.overflow_entries.len() + 1) * 2 > self.overflow_buckets.len()
+        {
+            self.grow_overflow();
+        }
+        let mask = self.overflow_buckets.len() - 1;
+        let mut bucket_index = Self::overflow_bucket(domain_class, mask);
+        loop {
+            let slot = self.overflow_buckets[bucket_index];
+            if slot == EMPTY_DOMAIN_BUCKET {
+                let entry_index = self.overflow_entries.len() as u32;
+                self.overflow_entries.push((domain_class, bytes));
+                self.overflow_buckets[bucket_index] = entry_index;
+                return;
+            }
+            let entry = &mut self.overflow_entries[slot as usize];
+            if entry.0 == domain_class {
+                entry.1 = entry.1.max(bytes);
+                return;
+            }
+            bucket_index = (bucket_index + 1) & mask;
+        }
+    }
+
+    fn get_overflow(&self, domain_class: u16) -> u64 {
+        if self.overflow_buckets.is_empty() {
+            return 0;
+        }
+        let mask = self.overflow_buckets.len() - 1;
+        let mut bucket_index = Self::overflow_bucket(domain_class, mask);
+        loop {
+            let slot = self.overflow_buckets[bucket_index];
+            if slot == EMPTY_DOMAIN_BUCKET {
+                return 0;
+            }
+            let entry = self.overflow_entries[slot as usize];
+            if entry.0 == domain_class {
+                return entry.1;
+            }
+            bucket_index = (bucket_index + 1) & mask;
+        }
+    }
+}
+
 struct Entry {
     placement: usize,
     vector: u16,
@@ -246,9 +366,8 @@ pub fn compose(
         .ok_or(Error::Mismatch(
             "fatal arrival has no matching physical entry stack provision",
         ))?;
-    let mut domain_peaks: Vec<(Option<u16>, u64)> = Vec::new();
+    let mut domain_peaks = DomainPeakTable::new();
     let mut simultaneous = vec![Vec::new(); inputs.len()];
-    let mut root_peak = 0;
     let mut history = Vec::with_capacity(3);
     for first in 0..inputs.len() {
         history.clear();
@@ -259,9 +378,9 @@ pub fn compose(
             &mut history,
             &mut domain_peaks,
             &mut simultaneous,
-            &mut root_peak,
         )?;
     }
+    let root_peak = domain_peaks.root_peak();
     for row in requirements {
         let index = inputs
             .binary_search_by_key(&row.placement_index, |entry| entry.placement)
@@ -274,10 +393,7 @@ pub fn compose(
             }
             simultaneous[index].dedup();
         }
-        let domain_bytes = domain_peaks
-            .binary_search_by_key(&inputs[index].domain, |&(domain, _)| domain)
-            .map(|pos| domain_peaks[pos].1)
-            .unwrap_or(0);
+        let domain_bytes = domain_peaks.get(inputs[index].domain);
         row.arrival = Some(InstalledArrivalStackDemand {
             physical_entry,
             root_reserve_bytes: root_peak,
@@ -292,9 +408,8 @@ fn histories(
     entries: &[Entry],
     nested_targets: [Option<usize>; 2],
     history: &mut Vec<usize>,
-    domain_peaks: &mut Vec<(Option<u16>, u64)>,
+    domain_peaks: &mut DomainPeakTable,
     simultaneous: &mut [Vec<usize>],
-    root_peak: &mut u64,
 ) -> Result<(), Error> {
     let mut active = None;
     let mut occupancy = [(None, 0u64); 4];
@@ -326,13 +441,7 @@ fn histories(
         occupancy[position].1 = bytes;
     }
     for &(domain, bytes) in &occupancy[..occupancy_len] {
-        if domain.is_none() {
-            *root_peak = (*root_peak).max(bytes);
-        }
-        match domain_peaks.binary_search_by_key(&domain, |&(d, _)| d) {
-            Ok(pos) => domain_peaks[pos].1 = domain_peaks[pos].1.max(bytes),
-            Err(pos) => domain_peaks.insert(pos, (domain, bytes)),
-        }
+        domain_peaks.record(domain, bytes);
     }
     for (position, &left) in history.iter().enumerate() {
         if entries[left].domain.is_none() {
@@ -356,15 +465,55 @@ fn histories(
             continue;
         }
         history.push(next);
-        histories(
-            entries,
-            nested_targets,
-            history,
-            domain_peaks,
-            simultaneous,
-            root_peak,
-        )?;
+        histories(entries, nested_targets, history, domain_peaks, simultaneous)?;
         history.pop();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DomainPeakTable;
+
+    #[test]
+    fn domain_peak_table_tracks_root_inline_and_overflow_domains() {
+        let mut peaks = DomainPeakTable::new();
+        assert_eq!(peaks.root_peak(), 0);
+        assert_eq!(peaks.get(None), 0);
+        assert_eq!(peaks.get(Some(0)), 0);
+        assert_eq!(peaks.get(Some(200)), 0);
+
+        peaks.record(None, 128);
+        peaks.record(None, 64);
+        peaks.record(None, 256);
+        assert_eq!(peaks.root_peak(), 256);
+        assert_eq!(peaks.get(None), 256);
+
+        for domain_class in 0u16..16u16 {
+            let base = u64::from(domain_class + 1) * 32;
+            peaks.record(Some(domain_class), base);
+            peaks.record(Some(domain_class), base / 2);
+            peaks.record(Some(domain_class), base + 16);
+        }
+        assert!(peaks.overflow_entries.is_empty());
+
+        for offset in 0u16..48u16 {
+            let domain_class = 16u16 + offset * 37u16;
+            let expected = u64::from(offset + 1) * 64;
+            peaks.record(Some(domain_class), expected - 16);
+            peaks.record(Some(domain_class), expected);
+            peaks.record(Some(domain_class), expected - 32);
+        }
+
+        for domain_class in 0u16..16u16 {
+            let expected = u64::from(domain_class + 1) * 32 + 16;
+            assert_eq!(peaks.get(Some(domain_class)), expected);
+        }
+        for offset in 0u16..48u16 {
+            let domain_class = 16u16 + offset * 37u16;
+            let expected = u64::from(offset + 1) * 64;
+            assert_eq!(peaks.get(Some(domain_class)), expected);
+        }
+        assert_eq!(peaks.get(Some(60_000)), 0);
+    }
 }

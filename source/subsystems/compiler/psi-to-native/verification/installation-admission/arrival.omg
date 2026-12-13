@@ -48,9 +48,20 @@ public data PhysicalStackRoot [copy] {
     semantic_entry: u32;
 }
 
+public const DOMAIN_PEAK_INLINE_LIMIT: u64 = 16u64;
+public const DOMAIN_PEAK_OVERFLOW_BUCKETS: u64 = 128u64;
+
+public data DomainPeakTable {
+    root_peak: u64;
+    inline_peaks: [u64; 16];
+    overflow_used: [bool; 128];
+    overflow_keys: [u16; 128];
+    overflow_peaks: [u64; 128];
+}
+
 public data ArrivalComposeScratch {
     seen_vectors: [bool; 256];
-    peaks: [u64; 64];
+    domain_peaks: DomainPeakTable;
 }
 
 data OccupancySlot [copy] {
@@ -58,11 +69,6 @@ data OccupancySlot [copy] {
     has_domain: bool;
     domain_class: u16;
     bytes: u64;
-}
-
-data EvalHistoryOutcome [copy] {
-    status: u32;
-    root_peak: u64;
 }
 
 machine align_and_add(
@@ -133,30 +139,164 @@ machine domain_eq(
     }
 }
 
-machine update_peaks_for_slot_iter(
-    entries: @[ArrivalEntryInput],
-    slot: OccupancySlot,
-    idx: u64,
-    peaks: @mutable [u64]
-)
-    requires entries.length <= peaks.length && idx <= entries.length
-    terminates by entries.length - idx
+machine max_u64(
+    left_value: u64,
+    right_value: u64
+) -> u64 {
+    match left_value > right_value {
+        true -> left_value,
+        false -> right_value
+    }
+}
+
+machine domain_peak_bucket(
+    domain_class: u16
+) -> u64
+    ensures result < DOMAIN_PEAK_OVERFLOW_BUCKETS
 {
-    transition (idx >= entries.length) {
+    let folded: u64 = domain_class as u64;
+    (folded ^ (folded >> 5u64) ^ (folded >> 11u64)) & 127u64
+}
+
+machine clear_inline_peaks_iter(
+    inline_peaks: @mutable [u64; 16],
+    slot_index: u64
+)
+    requires slot_index <= DOMAIN_PEAK_INLINE_LIMIT
+    terminates by DOMAIN_PEAK_INLINE_LIMIT - slot_index
+{
+    transition slot_index < DOMAIN_PEAK_INLINE_LIMIT {
         true -> {
+            inline_peaks[slot_index] = 0u64;
+            clear_inline_peaks_iter(inline_peaks, slot_index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine clear_overflow_peaks_iter(
+    overflow_used: @mutable [bool; 128],
+    bucket_index: u64
+)
+    requires bucket_index <= DOMAIN_PEAK_OVERFLOW_BUCKETS
+    terminates by DOMAIN_PEAK_OVERFLOW_BUCKETS - bucket_index
+{
+    transition bucket_index < DOMAIN_PEAK_OVERFLOW_BUCKETS {
+        true -> {
+            overflow_used[bucket_index] = false;
+            clear_overflow_peaks_iter(overflow_used, bucket_index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine domain_peak_table_clear(
+    domain_peaks: @mutable DomainPeakTable
+) {
+    domain_peaks.root_peak = 0u64;
+    clear_inline_peaks_iter(@mutable domain_peaks.inline_peaks, 0u64);
+    clear_overflow_peaks_iter(@mutable domain_peaks.overflow_used, 0u64)
+}
+
+machine domain_peak_record_overflow_probe(
+    domain_peaks: @mutable DomainPeakTable,
+    domain_class: u16,
+    bytes: u64,
+    bucket_index: u64,
+    steps_remaining: u64
+)
+    requires bucket_index < DOMAIN_PEAK_OVERFLOW_BUCKETS
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 {
+        true ->
+            match !domain_peaks.overflow_used[bucket_index] {
+                true -> {
+                    domain_peaks.overflow_used[bucket_index] = true;
+                    domain_peaks.overflow_keys[bucket_index] = domain_class;
+                    domain_peaks.overflow_peaks[bucket_index] = bytes;
+                },
+                false ->
+                    match domain_peaks.overflow_keys[bucket_index] == domain_class {
+                        true -> {
+                            domain_peaks.overflow_peaks[bucket_index] = max_u64(domain_peaks.overflow_peaks[bucket_index], bytes);
+                        },
+                        false -> {
+                            let next_bucket: u64 = (bucket_index + 1u64) & 127u64;
+                            domain_peak_record_overflow_probe(domain_peaks, domain_class, bytes, next_bucket, steps_remaining - 1u64)
+                        }
+                    }
+            },
+        false -> {}
+    }
+}
+
+machine domain_peak_get_overflow_probe(
+    domain_peaks: @DomainPeakTable,
+    domain_class: u16,
+    bucket_index: u64,
+    steps_remaining: u64
+) -> u64
+    requires bucket_index < DOMAIN_PEAK_OVERFLOW_BUCKETS
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 {
+        true ->
+            match !domain_peaks.overflow_used[bucket_index] {
+                true -> 0u64,
+                false ->
+                    match domain_peaks.overflow_keys[bucket_index] == domain_class {
+                        true -> domain_peaks.overflow_peaks[bucket_index],
+                        false -> {
+                            let next_bucket: u64 = (bucket_index + 1u64) & 127u64;
+                            domain_peak_get_overflow_probe(domain_peaks, domain_class, next_bucket, steps_remaining - 1u64)
+                        }
+                    }
+            },
+        false -> 0u64
+    }
+}
+
+machine domain_peak_table_record(
+    domain_peaks: @mutable DomainPeakTable,
+    has_domain: bool,
+    domain_class: u16,
+    bytes: u64
+) {
+    match !has_domain {
+        true -> {
+            domain_peaks.root_peak = max_u64(domain_peaks.root_peak, bytes);
         },
         false -> {
-            let e: ArrivalEntryInput = entries[idx];
-            transition (domain_eq(e.has_dedicated_domain, e.domain_class, slot.has_domain, slot.domain_class)) {
+            let class_index: u64 = domain_class as u64;
+            match class_index < DOMAIN_PEAK_INLINE_LIMIT {
                 true -> {
-                    let next_peak: u64 = match (slot.bytes > peaks[idx]) {
-                        true -> slot.bytes,
-                        false -> peaks[idx]
-                    };
-                    peaks[idx] = next_peak;
-                    update_peaks_for_slot_iter(entries, slot, idx + 1u64, peaks)
+                    domain_peaks.inline_peaks[class_index] = max_u64(domain_peaks.inline_peaks[class_index], bytes);
                 },
-                false -> update_peaks_for_slot_iter(entries, slot, idx + 1u64, peaks)
+                false -> {
+                    let start_bucket: u64 = domain_peak_bucket(domain_class);
+                    domain_peak_record_overflow_probe(domain_peaks, domain_class, bytes, start_bucket, DOMAIN_PEAK_OVERFLOW_BUCKETS)
+                }
+            }
+        }
+    }
+}
+
+machine domain_peak_table_get(
+    domain_peaks: @DomainPeakTable,
+    has_domain: bool,
+    domain_class: u16
+) -> u64 {
+    match !has_domain {
+        true -> domain_peaks.root_peak,
+        false -> {
+            let class_index: u64 = domain_class as u64;
+            match class_index < DOMAIN_PEAK_INLINE_LIMIT {
+                true -> domain_peaks.inline_peaks[class_index],
+                false -> {
+                    let start_bucket: u64 = domain_peak_bucket(domain_class);
+                    domain_peak_get_overflow_probe(domain_peaks, domain_class, start_bucket, DOMAIN_PEAK_OVERFLOW_BUCKETS)
+                }
             }
         }
     }
@@ -201,10 +341,9 @@ machine evaluate_history(
     entries: @[ArrivalEntryInput],
     hist: @[u64; 3],
     hist_len: u64,
-    peaks: @mutable [u64],
-    root_peak: u64
-) -> EvalHistoryOutcome
-    requires entries.length <= peaks.length && hist_len <= 3u64
+    domain_peaks: @mutable DomainPeakTable
+) -> u32
+    requires hist_len <= 3u64
 {
     let zero_slot: OccupancySlot = OccupancySlot {
         used: false,
@@ -221,18 +360,15 @@ machine evaluate_history(
     };
     let step_st: u32 = apply_history_steps_iter(entries, hist, hist_len, 0u64, false, 0u16, @mutable slots);
     transition (step_st != ARRIVAL_OK) {
-        true -> EvalHistoryOutcome { status: step_st, root_peak: root_peak },
+        true -> step_st,
         false -> {
             // Check pairwise simultaneous dedicated-domain collisions.
             let col_ok: bool = check_simultaneous_collisions(entries, hist, hist_len);
             transition (!col_ok) {
-                true -> EvalHistoryOutcome {
-                        status: ARRIVAL_ERR_RELOAD_DEDICATED_TOP,
-                        root_peak: root_peak
-                    },
+                true -> ARRIVAL_ERR_RELOAD_DEDICATED_TOP,
                 false -> {
-                    let new_root: u64 = update_all_slot_peaks_iter(entries, @slots, 0u64, peaks, root_peak);
-                    EvalHistoryOutcome { status: ARRIVAL_OK, root_peak: new_root }
+                    update_all_slot_peaks_iter(@slots, 0u64, domain_peaks);
+                    ARRIVAL_OK
                 }
             }
         }
@@ -336,28 +472,22 @@ machine check_simultaneous_collisions(
 }
 
 machine update_all_slot_peaks_iter(
-    entries: @[ArrivalEntryInput],
     slots: @[OccupancySlot; 4],
     slot_idx: u64,
-    peaks: @mutable [u64],
-    root_peak: u64
-) -> u64
-    requires entries.length <= peaks.length && slot_idx <= 4u64
+    domain_peaks: @mutable DomainPeakTable
+)
+    requires slot_idx <= 4u64
     terminates by 4u64 - slot_idx
 {
     transition (slot_idx >= 4u64) {
-        true -> root_peak,
+        true -> {},
         false -> {
             let s: OccupancySlot = slots[slot_idx];
             transition (!s.used) {
-                true -> update_all_slot_peaks_iter(entries, slots, slot_idx + 1u64, peaks, root_peak),
+                true -> update_all_slot_peaks_iter(slots, slot_idx + 1u64, domain_peaks),
                 false -> {
-                    let next_root: u64 = match (!s.has_domain && s.bytes > root_peak) {
-                        true -> s.bytes,
-                        false -> root_peak
-                    };
-                    update_peaks_for_slot_iter(entries, s, 0u64, peaks);
-                    update_all_slot_peaks_iter(entries, slots, slot_idx + 1u64, peaks, next_root)
+                    domain_peak_table_record(domain_peaks, s.has_domain, s.domain_class, s.bytes);
+                    update_all_slot_peaks_iter(slots, slot_idx + 1u64, domain_peaks)
                 }
             }
         }
@@ -391,29 +521,10 @@ machine clear_seen_iter(
     terminates by 256u64 - idx
 {
     transition (idx >= 256u64) {
-        true -> {
-        },
+        true -> {},
         false -> {
             seen[idx] = false;
             clear_seen_iter(seen, idx + 1u64)
-        }
-    }
-}
-
-machine clear_peaks_iter(
-    peaks: @mutable [u64; 64],
-    len: u64,
-    idx: u64
-)
-    requires len <= 64u64 && idx <= len
-    terminates by len - idx
-{
-    transition (idx >= len) {
-        true -> {
-        },
-        false -> {
-            peaks[idx] = 0u64;
-            clear_peaks_iter(peaks, len, idx + 1u64)
         }
     }
 }
@@ -471,21 +582,19 @@ machine run_nmi_branch(
     mc_idx: u64,
     has_nmi: bool,
     has_mc: bool,
-    peaks: @mutable [u64],
-    prev: EvalHistoryOutcome
-) -> EvalHistoryOutcome
-    requires entries.length <= peaks.length
-{
+    domain_peaks: @mutable DomainPeakTable,
+    prev_status: u32
+) -> u32 {
     transition (!has_nmi) {
-        true -> prev,
+        true -> prev_status,
         false -> {
             let h_nmi: [u64; 3] = [first, nmi_idx, 0u64];
-            let rn: EvalHistoryOutcome = evaluate_history(entries, @h_nmi, 2u64, peaks, prev.root_peak);
-            transition (rn.status != ARRIVAL_OK || !has_mc) {
+            let rn: u32 = evaluate_history(entries, @h_nmi, 2u64, domain_peaks);
+            transition (rn != ARRIVAL_OK || !has_mc) {
                 true -> rn,
                 false -> {
                     let h_nmi_mc: [u64; 3] = [first, nmi_idx, mc_idx];
-                    evaluate_history(entries, @h_nmi_mc, 3u64, peaks, rn.root_peak)
+                    evaluate_history(entries, @h_nmi_mc, 3u64, domain_peaks)
                 }
             }
         }
@@ -498,29 +607,28 @@ machine run_histories_for_first(
     first: u64,
     nmi_idx: u64,
     mc_idx: u64,
-    peaks: @mutable [u64],
-    root_peak: u64
-) -> EvalHistoryOutcome
-    requires entries.length <= peaks.length && first < entries.length
+    domain_peaks: @mutable DomainPeakTable
+) -> u32
+    requires first < entries.length
 {
     let h1: [u64; 3] = [first, 0u64, 0u64];
-    let r1: EvalHistoryOutcome = evaluate_history(entries, @h1, 1u64, peaks, root_peak);
-    transition (r1.status != ARRIVAL_OK) {
+    let r1: u32 = evaluate_history(entries, @h1, 1u64, domain_peaks);
+    transition (r1 != ARRIVAL_OK) {
         true -> r1,
         false -> {
             let has_nmi: bool = nmi_idx < entries.length && entries[first].vector != 2u16;
             let has_mc: bool = mc_idx < entries.length && entries[first].vector != 18u16;
-            let r2: EvalHistoryOutcome = run_nmi_branch(entries, first, nmi_idx, mc_idx, has_nmi, has_mc, peaks, r1);
-            transition (r2.status != ARRIVAL_OK || !has_mc) {
+            let r2: u32 = run_nmi_branch(entries, first, nmi_idx, mc_idx, has_nmi, has_mc, domain_peaks, r1);
+            transition (r2 != ARRIVAL_OK || !has_mc) {
                 true -> r2,
                 false -> {
                     let h_mc: [u64; 3] = [first, mc_idx, 0u64];
-                    let rm: EvalHistoryOutcome = evaluate_history(entries, @h_mc, 2u64, peaks, r2.root_peak);
-                    transition (rm.status != ARRIVAL_OK || !has_nmi) {
+                    let rm: u32 = evaluate_history(entries, @h_mc, 2u64, domain_peaks);
+                    transition (rm != ARRIVAL_OK || !has_nmi) {
                         true -> rm,
                         false -> {
                             let h_mc_nmi: [u64; 3] = [first, mc_idx, nmi_idx];
-                            evaluate_history(entries, @h_mc_nmi, 3u64, peaks, rm.root_peak)
+                            evaluate_history(entries, @h_mc_nmi, 3u64, domain_peaks)
                         }
                     }
                 }
@@ -534,19 +642,18 @@ machine run_all_histories_iter(
     first: u64,
     nmi_idx: u64,
     mc_idx: u64,
-    peaks: @mutable [u64],
-    root_peak: u64
-) -> EvalHistoryOutcome
-    requires entries.length <= peaks.length && first <= entries.length
+    domain_peaks: @mutable DomainPeakTable
+) -> u32
+    requires first <= entries.length
     terminates by entries.length - first
 {
     transition (first >= entries.length) {
-        true -> EvalHistoryOutcome { status: ARRIVAL_OK, root_peak: root_peak },
+        true -> ARRIVAL_OK,
         false -> {
-            let res: EvalHistoryOutcome = run_histories_for_first(entries, first, nmi_idx, mc_idx, peaks, root_peak);
-            transition (res.status != ARRIVAL_OK) {
+            let res: u32 = run_histories_for_first(entries, first, nmi_idx, mc_idx, domain_peaks);
+            transition (res != ARRIVAL_OK) {
                 true -> res,
-                false -> run_all_histories_iter(entries, first + 1u64, nmi_idx, mc_idx, peaks, res.root_peak)
+                false -> run_all_histories_iter(entries, first + 1u64, nmi_idx, mc_idx, domain_peaks)
             }
         }
     }
@@ -554,22 +661,21 @@ machine run_all_histories_iter(
 
 machine apply_results_to_reqs_iter(
     entries: @[ArrivalEntryInput],
-    peaks: @[u64],
-    root_peak: u64,
+    domain_peaks: @DomainPeakTable,
     idx: u64,
     reqs: @mutable [|grd|::InstalledStackRequirement]
 )
-    requires entries.length <= peaks.length && entries.length == reqs.length && idx <= entries.length
+    requires entries.length == reqs.length && idx <= entries.length
     terminates by entries.length - idx
 {
     transition (idx >= entries.length) {
-        true -> {
-        },
+        true -> {},
         false -> {
+            let entry: ArrivalEntryInput = entries[idx];
             reqs[idx].has_arrival = true;
-            reqs[idx].arrival_root_reserve = root_peak;
-            reqs[idx].arrival_domain_bytes = peaks[idx];
-            apply_results_to_reqs_iter(entries, peaks, root_peak, idx + 1u64, reqs)
+            reqs[idx].arrival_root_reserve = domain_peaks.root_peak;
+            reqs[idx].arrival_domain_bytes = domain_peak_table_get(domain_peaks, entry.has_dedicated_domain, entry.domain_class);
+            apply_results_to_reqs_iter(entries, domain_peaks, idx + 1u64, reqs)
         }
     }
 }
@@ -633,27 +739,20 @@ public machine compose_arrival_domains(
                                                             transition (!physical_root.present || physical_root.semantic_entry != scope.delivery_entry) {
                                                                 true -> ARRIVAL_ERR_MISSING_PHYSICAL_ROOT,
                                                                 false -> {
-                                                                    clear_peaks_iter(@mutable scratch.peaks, entries.length, 0u64);
+                                                                    domain_peak_table_clear(@mutable scratch.domain_peaks);
                                                                     let nmi_idx: u64 = find_vector_iter(entries, 2u16, 0u64);
                                                                     let mc_idx: u64 = find_vector_iter(entries, 18u16, 0u64);
-                                                                    let eval: EvalHistoryOutcome = run_all_histories_iter(
+                                                                    let eval_status: u32 = run_all_histories_iter(
                                                                         entries,
                                                                         0u64,
                                                                         nmi_idx,
                                                                         mc_idx,
-                                                                        @mutable scratch.peaks[..],
-                                                                        0u64
+                                                                        @mutable scratch.domain_peaks
                                                                     );
-                                                                    transition (eval.status != ARRIVAL_OK) {
-                                                                        true -> eval.status,
+                                                                    transition (eval_status != ARRIVAL_OK) {
+                                                                        true -> eval_status,
                                                                         false -> {
-                                                                            apply_results_to_reqs_iter(
-                                                                                entries,
-                                                                                @scratch.peaks[..],
-                                                                                eval.root_peak,
-                                                                                0u64,
-                                                                                requirements
-                                                                            );
+                                                                            apply_results_to_reqs_iter(entries, @scratch.domain_peaks, 0u64, requirements);
                                                                             ARRIVAL_OK
                                                                         }
                                                                     }
