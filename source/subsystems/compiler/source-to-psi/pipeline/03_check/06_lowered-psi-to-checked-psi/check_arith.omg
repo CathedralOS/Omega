@@ -1843,6 +1843,23 @@ public machine param_standing_holds_at(
     scan_idx: u64,
     cs: @|cst|::CheckState
 ) -> bool {
+    check_standing_at(prog, ir, pid, scan_idx, cs).proved
+}
+
+// A missing witness is different from a failed clause. Preserve the exact
+// entry assumption only when its predicate was evaluated and failed.
+data StandingCheck [copy] {
+    proved: bool;
+    assumption: u64;
+}
+
+machine check_standing_at(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    pid: u64,
+    scan_idx: u64,
+    cs: @|cst|::CheckState
+) -> StandingCheck {
     let written: u64 = match pid > 0 && pid < 32 {
         true -> cs.param_field_written[pid],
         _ -> 0
@@ -1852,7 +1869,7 @@ public machine param_standing_holds_at(
         _ -> 0
     };
     transition written == 0 || did == 0 {
-        true -> true,
+        true -> StandingCheck { proved: true, assumption: 0 },
         _ -> scan_entry(prog, ir, pid, written, scan_idx, cs)
     }
     machine scan_entry(
@@ -1862,7 +1879,7 @@ public machine param_standing_holds_at(
         written: u64,
         scan_idx: u64,
         cs: @|cst|::CheckState
-    ) -> bool {
+    ) -> StandingCheck {
         transition ir.block_count >= 1 {
             true -> {
                 let b1: |psi|::Block = ir.blocks[1];
@@ -1873,10 +1890,10 @@ public machine param_standing_holds_at(
                 };
                 match start <= |psi|::MAX_INSTS {
                     true -> walk(prog, ir, pid, written, scan_idx, start, end, false, cs),
-                    _ -> false
+                    _ -> StandingCheck { proved: false, assumption: 0 }
                 }
             },
-            _ -> false
+            _ -> StandingCheck { proved: false, assumption: 0 }
         }
     }
     machine walk(
@@ -1889,7 +1906,7 @@ public machine param_standing_holds_at(
         end: u64,
         seen: bool,
         cs: @|cst|::CheckState
-    ) -> bool
+    ) -> StandingCheck
         requires k <= |psi|::MAX_INSTS
         terminates by |psi|::MAX_INSTS - k
     {
@@ -1905,12 +1922,12 @@ public machine param_standing_holds_at(
                 };
                 let ok: bool = cmask == 0 || (cmask & written) == 0 || eval_standing_bool(prog, ir, cs, pid, written, scan_idx, ins.arg0);
                 transition {
-                    !is_erased -> seen,
-                    !ok -> false,
+                    !is_erased -> StandingCheck { proved: seen, assumption: 0 },
+                    !ok -> StandingCheck { proved: false, assumption: k },
                     _ -> walk(prog, ir, pid, written, scan_idx, k + 1, end, seen || cmask != 0, cs)
                 }
             },
-            _ -> seen
+            _ -> StandingCheck { proved: seen, assumption: 0 }
         }
     }
 }
@@ -1989,14 +2006,19 @@ public machine verify_param_standing_invariants(
     fallback_pos: u64,
     cs: @mutable |cst|::CheckState
 ) -> bool {
-    transition param_standing_holds_at(prog, ir, pid, idx, cs) {
+    let result: StandingCheck = check_standing_at(prog, ir, pid, idx, cs);
+    transition result.proved {
         true -> true,
         _ -> {
             let epos: u64 = match pid > 0 && pid < 32 && cs.param_write_pos[pid] != 0 {
                 true -> cs.param_write_pos[pid],
                 _ -> fallback_pos
             };
-            |cint|::reject(cs, |cst|::CHK_DATA_INVARIANT_UNPROVED, idx, epos)
+            let failed: u64 = match result.assumption > 0 {
+                true -> result.assumption,
+                _ -> idx
+            };
+            |cint|::reject(cs, |cst|::CHK_DATA_INVARIANT_UNPROVED, failed, epos)
         }
     }
 }

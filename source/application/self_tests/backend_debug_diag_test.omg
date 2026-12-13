@@ -675,6 +675,15 @@ machine contract_failure_sites(
         buf.len,
         "Interval"
     ) && slice_contains(@buf.bytes[..], buf.len, "self.lo <= self.hi"));
+    let write: @[u8] = "data Counter [copy] requires self.value <= 100, self.value <= 60 { value:i32; } machine fill(c:@write Counter) { c.value = 65; }";
+    |fix|::require_true(!|cli|::cli_check_source_diag("write.omg", write, ts, prog, ir, cs, @mutable buf) && cs.err_kind == |cst|::CHK_DATA_INVARIANT_UNPROVED
+        && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "cannot prove requires clause 2 of a data type in machine `fill` state `entry` inside an open default-domain invariant window"
+    ) && slice_contains(@buf.bytes[..], buf.len, "Counter") && slice_contains(@buf.bytes[..], buf.len, "self.value <= 60"));
+    let repaired: @[u8] = "data Counter [copy] requires self.value <= 100, self.value <= 60 { value:i32; } machine fill(c:@write Counter) { c.value = 65; c.value = 55; }";
+    |fix|::require_true(|cli|::cli_check_source_diag("repair.omg", repaired, ts, prog, ir, cs, @mutable buf) && buf.len == 0);
     let valid: @[u8] = "machine check_input(n:u64) requires n > 0 {} machine main() { check_input(1); }";
     |fix|::require_true(|cli|::cli_check_source_diag("valid.omg", valid, ts, prog, ir, cs, @mutable buf) && buf.len == 0);
 }
