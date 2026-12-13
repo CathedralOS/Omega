@@ -21,6 +21,7 @@ public const COMPLETION_STATUS_BYTE_OUT_OF_RANGE: u8 = 5u8;
 public const COMPLETION_STATUS_REMOVED_OPAQUE_STORAGE: u8 = 6u8;
 public const COMPLETION_STATUS_NEW_OPAQUE_STORAGE: u8 = 7u8;
 public const COMPLETION_STATUS_NEW_BYTE_FIELD: u8 = 8u8;
+public const COMPLETION_STATUS_BYTE_COUNT_MISMATCH: u8 = 9u8;
 
 public const STORAGE_LEAF_KIND_OTHER: u8 = 0u8;
 public const STORAGE_LEAF_KIND_OPAQUE: u8 = 1u8;
@@ -282,6 +283,19 @@ machine extract_contiguous_bytes_loop(
                     }
                 }
             }
+    }
+}
+
+// Entry staging has already selected the complete parent span. Require
+// an exact fit before streaming its scalars into the declared byte storage.
+public machine stage_entry_byte_array(
+    elements: @[SortedLeafByteValue],
+    parent_path_key: u64,
+    output_bytes: @mutable [u8]
+) -> u8 {
+    match elements.length == output_bytes.length {
+        false -> COMPLETION_STATUS_BYTE_COUNT_MISMATCH,
+        true -> extract_contiguous_bytes_loop(elements, elements.length, 0u64, parent_path_key, 0u64, elements.length, output_bytes)
     }
 }
 

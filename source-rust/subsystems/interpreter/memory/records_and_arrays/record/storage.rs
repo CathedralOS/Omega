@@ -1036,12 +1036,26 @@ impl ConstructorStorage {
         elements: &[TerminalScalarValue],
         destination: &StructuralRuntimePlace,
     ) -> Result<(), TerminalInterpretError> {
+        self.stage_array_from(execution, structural_type, elements, destination, Ok)
+    }
+
+    // Read scalar leaves from the caller's slice, including boundary values
+    // whose scalar payloads are interleaved with paths and storage metadata.
+    pub(crate) fn stage_array_from<'a, T>(
+        &mut self,
+        execution: &TerminalExecution,
+        structural_type: StructuralTypeId,
+        elements: &'a [T],
+        destination: &StructuralRuntimePlace,
+        read_scalar: impl Fn(&'a T) -> Result<&'a TerminalScalarValue, TerminalInterpretError> + Copy,
+    ) -> Result<(), TerminalInterpretError> {
         let declaration = execution.structural_declaration(structural_type)?;
         match declaration.shape {
             StructuralTypeShape::PrimitiveScalar(scalar_type) => {
                 let [value] = elements else {
                     return Err(malformed());
                 };
+                let value = read_scalar(value)?;
                 if value.scalar_type() != scalar_type || !terminal_scalar_belongs_to_type(value) {
                     return Err(malformed());
                 }
@@ -1075,7 +1089,8 @@ impl ConstructorStorage {
                 if carrier.bits() == Some(8) && !carrier.is_address()
                     && carrier.sign() == semantic_vocabulary::IntegerSign::Unsigned)
                 {
-                    let values = elements.iter().map(|value| {
+                    let values = elements.iter().map(|element| {
+                        let value = read_scalar(element)?;
                         if value.scalar_type() != scalar_type {
                             return Err(malformed());
                         }
@@ -1120,11 +1135,12 @@ impl ConstructorStorage {
                             .ok_or(malformed())?;
                         *home.path.last_mut().expect("pushed element index") =
                             StructuralPathSegment::FixedIndex(element_index);
-                        self.stage_array(
+                        self.stage_array_from(
                             execution,
                             element,
                             elements.get(start..end).ok_or(malformed())?,
                             &home,
+                            read_scalar,
                         )?;
                     }
                 }
