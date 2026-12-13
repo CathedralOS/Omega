@@ -1878,7 +1878,7 @@ machine synth_generic_stub_spans(
         requires src_len <= |pl_pool|::POOL_CAP
         terminates?
     {
-        transition k < mc && fm > 0 && fm < |arena|::MAX_MEMBERS && k < 256 && fm + k < |arena|::MAX_MEMBERS {
+        transition k < mc && fm > 0 && fm < |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS && fm + k < |arena|::MAX_MEMBERS {
             true -> step_mf(pool, prog, src_len, owner_fid, fm, mc, k, fm + k, g0_s, g1_s),
             _ -> {}
         }
@@ -1894,7 +1894,7 @@ machine synth_generic_stub_spans(
             g0_s: u64,
             g1_s: u64
         )
-            requires src_len <= |pl_pool|::POOL_CAP, k < 256, mslot < |arena|::MAX_MEMBERS
+            requires src_len <= |pl_pool|::POOL_CAP, k < |arena|::MAX_MEMBERS, mslot < |arena|::MAX_MEMBERS
             terminates?
         {
             patch_member(pool, prog, src_len, owner_fid, mslot, g0_s, g1_s);

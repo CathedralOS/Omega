@@ -2076,9 +2076,14 @@ public machine stream_decl_record_batch(
         requires k <= 64
         terminates by 2 * (64 - k) + 1
     {
-        transition k < vc && k < 64 && fv < |ptab|::MAX_VARIANTS && fv + k < |ptab|::MAX_VARIANTS && sidx.field_count < 16384 {
-            true -> step_v(src, prog, fv, vc, fgp, gpc, sidx, k, fv + k, acc),
-            _ -> acc
+        transition {
+            k >= vc -> acc,
+            k < 64 && fv < |ptab|::MAX_VARIANTS && fv + k < |ptab|::MAX_VARIANTS && sidx.field_count < |ptab|::MAX_STREAM_FIELDS ->
+                step_v(src, prog, fv, vc, fgp, gpc, sidx, k, fv + k, acc),
+            _ -> {
+                note_overflow(sidx);
+                0
+            }
         }
         machine step_v(
             src: @[u8],
@@ -2101,9 +2106,9 @@ public machine stream_decl_record_batch(
                 _ -> v.name_start
             };
             let fslot: u64 = sidx.field_count;
-            let fc32: u32 = match v.field_count <= 255 {
-                true -> (v.field_count as u32),
-                _ -> 255
+            let fc32: u32 = match v.field_count < |ptab|::MAX_MEMBERS {
+                true -> v.field_count as u32,
+                _ -> 0
             };
             let ps32: u32 = match v.payload_size <= 1048576 {
                 true -> (v.payload_size as u32),
@@ -2124,7 +2129,7 @@ public machine stream_decl_record_batch(
             };
             sidx.field_count = fslot + 1;
             let pushed_f: u16 = match v.field_count > 0 {
-                true -> record_data_fields(src, prog, v.first_field, v.field_count, fgp, gpc, sidx, 0, 0),
+                true -> record_data_fields(src, prog, v.first_field, v.field_count, fgp, gpc, sidx, 0),
                 _ -> 0
             };
             let sum_acc: u64 = (acc as u64) + 1 + (pushed_f as u64);
@@ -2233,20 +2238,19 @@ public machine stream_decl_record_batch(
         fgp: u64,
         gpc: u64,
         sidx: @mutable |pops|::StreamDeclIndex,
-        k: u64,
-        acc: u16
+        k: u64
     ) -> u16
-        requires k <= 256
-        terminates by 2 * (256 - k) + 1
+        requires k <= |ptab|::MAX_MEMBERS
+        terminates by 2 * (|ptab|::MAX_MEMBERS - k) + 1
     {
         transition {
-            k < mc && k < 256 && fm < |ptab|::MAX_MEMBERS && fm + k < |ptab|::MAX_MEMBERS && sidx.field_count < 16384 ->
-                step_f(src, prog, fm, mc, fgp, gpc, sidx, k, fm + k, acc),
-            k < mc && k < 256 && fm < |ptab|::MAX_MEMBERS && fm + k < |ptab|::MAX_MEMBERS -> {
+            k < mc && k < |ptab|::MAX_MEMBERS && fm < |ptab|::MAX_MEMBERS && fm + k < |ptab|::MAX_MEMBERS && sidx.field_count < |ptab|::MAX_STREAM_FIELDS ->
+                step_f(src, prog, fm, mc, fgp, gpc, sidx, k, fm + k),
+            k < mc -> {
                 note_overflow(sidx);
-                acc
+                0
             },
-            _ -> acc
+            _ -> k as u16
         }
         machine step_f(
             src: @[u8],
@@ -2257,11 +2261,10 @@ public machine stream_decl_record_batch(
             gpc: u64,
             sidx: @mutable |pops|::StreamDeclIndex,
             k: u64,
-            mslot: u64,
-            acc: u16
+            mslot: u64
         ) -> u16
-            requires k < 256, mslot < |ptab|::MAX_MEMBERS, sidx.field_count < 16384
-            terminates by 2 * (256 - k)
+            requires k < |ptab|::MAX_MEMBERS, mslot < |ptab|::MAX_MEMBERS, sidx.field_count < |ptab|::MAX_STREAM_FIELDS
+            terminates by 2 * (|ptab|::MAX_MEMBERS - k)
         {
             let m: |ptab|::Member = prog.members[mslot];
             let fnh: u64 = match m.name_len > 0 {
@@ -2315,13 +2318,7 @@ public machine stream_decl_record_batch(
             let fidx: u64 = sidx.field_count;
             sidx.fields[fidx] = sf;
             sidx.field_count = fidx + 1;
-            let nacc: u16 = match acc < 65535 {
-                true -> acc + 1,
-                _ -> acc
-            };
-            transition {
-                _ -> record_data_fields(src, prog, fm, mc, fgp, gpc, sidx, k + 1, nacc)
-            }
+            record_data_fields(src, prog, fm, mc, fgp, gpc, sidx, k + 1)
         }
         machine build_te_field(
             src: @[u8],
@@ -3121,7 +3118,7 @@ public machine stream_decl_record_batch(
                 }
         };
         let scnt: u16 = match is_rec {
-            true -> record_data_fields(src, prog, d.first_member, d.member_count, d.first_gparam, d.gparam_count, sidx, 0, 0),
+            true -> record_data_fields(src, prog, d.first_member, d.member_count, d.first_gparam, d.gparam_count, sidx, 0),
             _ ->
                 match is_sum {
                     true -> record_sum_variants(src, prog, d.first_member, d.member_count, d.first_gparam, d.gparam_count, sidx, 0, 0),

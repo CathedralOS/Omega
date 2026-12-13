@@ -1741,6 +1741,12 @@ public machine parse_build_dependencies(
     }
 }
 
+data FieldSelection [copy] {
+    case All;
+    case Variant;
+    case Mentioned(bloom: |pl_pool|::DotBloom);
+}
+
 public machine materialize_stream_stubs_for_file_ex(
     pool: @|pl_pool|::ProjectPool,
     src: @[u8],
@@ -1882,10 +1888,11 @@ public machine materialize_stream_stubs_for_file_ex(
             match want && prog.member_count < |arena|::MAX_MEMBERS - 1 {
                 true -> {
                     let fm: u64 = prog.member_count + 1;
-                    let mc: u64 = match fcnt > 16 && prog.member_count + fcnt >= |arena|::MAX_MEMBERS - 256 {
-                        true -> push_stub_fields_bloom(prog, sidx, fstart, fcnt, 0, 0, bloom),
-                        _ -> push_stub_fields(prog, sidx, fstart, fcnt, 0, 0, false)
+                    let selection: FieldSelection = match fcnt > 16 && prog.member_count + fcnt >= |arena|::MAX_MEMBERS - 256 {
+                        true -> FieldSelection::Mentioned { bloom: $bloom },
+                        _ -> FieldSelection::All
                     };
+                    let mc: u64 = push_stub_fields(prog, sidx, fstart, fcnt, 0, 0, selection);
                     prog.decls[did].first_member = fm;
                     prog.decls[did].member_count = mc;
                     prog.decls[did].body_start = 0;
@@ -1905,7 +1912,8 @@ public machine materialize_stream_stubs_for_file_ex(
         ) -> bool
             terminates?
         {
-            transition k < fcnt && k < 256 && fstart < 16384 && fstart + k < 16384 {
+            transition k < fcnt && k < |arena|::MAX_MEMBERS && fstart < |arena|::MAX_STREAM_FIELDS && fstart + k < |arena|::MAX_STREAM_FIELDS
+                    && fstart + k < sidx.field_count {
                 true ->
                     match |pl_pool|::dot_bloom_has(bloom, sidx.fields[fstart + k].name_hash) {
                         true -> true,
@@ -2665,7 +2673,8 @@ public machine materialize_stream_stubs_for_file_ex(
     ) -> u64
         terminates?
     {
-        transition k < scnt && k < 256 && fstart < 16384 && fstart + k < 16384 && prog.variant_count < |arena|::MAX_VARIANTS - 1 {
+        transition k < scnt && k < |arena|::MAX_STREAM_FIELDS && fstart < |arena|::MAX_STREAM_FIELDS && fstart + k < |arena|::MAX_STREAM_FIELDS
+                && prog.variant_count < |arena|::MAX_VARIANTS - 1 {
             true -> step_sv(prog, sidx, fstart, scnt, k, fstart + k, acc),
             _ -> acc
         }
@@ -2678,7 +2687,7 @@ public machine materialize_stream_stubs_for_file_ex(
             fslot: u64,
             acc: u64
         ) -> u64
-            requires k < 256, fslot < 16384, prog.variant_count < |arena|::MAX_VARIANTS - 1
+            requires k < |arena|::MAX_STREAM_FIELDS, fslot < |arena|::MAX_STREAM_FIELDS, prog.variant_count < |arena|::MAX_VARIANTS - 1
             terminates?
         {
             let sf: |ptab|::StreamFieldSummary = sidx.fields[fslot];
@@ -2696,19 +2705,16 @@ public machine materialize_stream_stubs_for_file_ex(
             sf: |ptab|::StreamFieldSummary,
             acc: u64
         ) -> u64
-            requires k < 256, prog.variant_count < |arena|::MAX_VARIANTS - 1
+            requires k < |arena|::MAX_STREAM_FIELDS, prog.variant_count < |arena|::MAX_VARIANTS - 1
             terminates?
         {
-            let fc: u64 = match (sf.array_len as u64) <= 64 {
-                true -> (sf.array_len as u64),
-                _ -> 64
-            };
+            let fc: u64 = sf.array_len as u64;
             let vf_first: u64 = match fc > 0 && prog.member_count < |arena|::MAX_MEMBERS - 1 {
                 true -> prog.member_count + 1,
                 _ -> 0
             };
-            let vf_cnt: u64 = match fc > 0 && fstart < 16384 && k + 1 < 256 && fstart + k + 1 < 16384 {
-                true -> push_stub_fields(prog, sidx, fstart + k + 1, fc, 0, 0, true),
+            let vf_cnt: u64 = match fc > 0 && fstart < |arena|::MAX_STREAM_FIELDS && k + 1 < |arena|::MAX_STREAM_FIELDS && fstart + k + 1 < |arena|::MAX_STREAM_FIELDS {
+                true -> push_stub_fields(prog, sidx, fstart + k + 1, fc, 0, 0, FieldSelection::Variant),
                 _ -> 0
             };
             let pushed: bool = |arena|::push_variant(
@@ -2725,7 +2731,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 },
                 0
             );
-            let nacc: u64 = match pushed && acc < 256 {
+            let nacc: u64 = match pushed && acc < |arena|::MAX_VARIANTS {
                 true -> acc + 1,
                 _ -> acc
             };
@@ -2783,6 +2789,8 @@ public machine materialize_stream_stubs_for_file_ex(
         }
     }
 
+    // Keep field coordinates in the declaration's original row range even
+    // when only members mentioned in this file are materialized.
     machine push_stub_fields(
         prog: @mutable |pops|::ProgramArena,
         sidx: @|pops|::StreamDeclIndex,
@@ -2790,125 +2798,65 @@ public machine materialize_stream_stubs_for_file_ex(
         fcnt: u64,
         k: u64,
         acc: u64,
-        is_var: bool
+        selection: FieldSelection
     ) -> u64
         terminates?
     {
-        transition k < fcnt && k < 256 && fstart < 16384 && fstart + k < 16384 && prog.member_count < |arena|::MAX_MEMBERS - 1 {
-            true -> step_sf(prog, sidx, fstart, fcnt, k, fstart + k, acc, is_var),
-            _ -> acc
+        transition {
+            k >= fcnt -> acc,
+            k < |arena|::MAX_MEMBERS && fstart < |arena|::MAX_STREAM_FIELDS && fstart + k < |arena|::MAX_STREAM_FIELDS && fstart + k < sidx.field_count -> {
+                let slot: u64 = fstart + k;
+                let field: |ptab|::StreamFieldSummary = sidx.fields[slot];
+                let keep: bool = match selection {
+                    FieldSelection::Mentioned { bloom } -> |pl_pool|::dot_bloom_has(@bloom, field.name_hash),
+                    _ -> true
+                };
+                transition {
+                    !keep -> push_stub_fields(prog, sidx, fstart, fcnt, k + 1, acc, selection),
+                    acc < |arena|::MAX_MEMBERS && append_field(prog, field, slot, selection) ->
+                        push_stub_fields(prog, sidx, fstart, fcnt, k + 1, acc + 1, selection),
+                    _ -> 0
+                }
+            },
+            _ -> {
+                _ = |pops|::fail_program(prog, 0);
+                0
+            }
         }
-        machine step_sf(
+
+        machine append_field(
             prog: @mutable |pops|::ProgramArena,
-            sidx: @|pops|::StreamDeclIndex,
-            fstart: u64,
-            fcnt: u64,
-            k: u64,
-            fslot: u64,
-            acc: u64,
-            is_var: bool
-        ) -> u64
-            requires k < 256, fslot < 16384, prog.member_count < |arena|::MAX_MEMBERS - 1
-            terminates?
+            field: |ptab|::StreamFieldSummary,
+            slot: u64,
+            selection: FieldSelection
+        ) -> bool
+            requires slot < |arena|::MAX_STREAM_FIELDS
         {
-            let sf: |ptab|::StreamFieldSummary = sidx.fields[fslot];
-            let defer_te: bool = (sf.type_id == 6 && sf.array_len > 0) || (sf.type_id == 100 && sf.elem_name_hash != 0) || (sf.type_id == 101
-                && sf.elem_type_id != 0);
-            let pushed: bool = |arena|::push_member(
+            let deferred: bool = (field.type_id == 6 && field.array_len > 0) || (field.type_id == 100 && field.elem_name_hash != 0) || (field.type_id == 101
+                && field.elem_type_id != 0);
+            let reference: u64 = match selection {
+                FieldSelection::Variant -> slot + |arena|::MAX_STREAM_FIELDS + 1,
+                _ -> slot + 1
+            };
+            |arena|::push_member(
                 prog,
                 |ptab|::Member {
                     kind: |arena|::MEMBER_FIELD,
-                    type_id: match defer_te {
+                    type_id: match deferred {
                         true -> 0,
-                        _ -> sf.type_id
+                        _ -> field.type_id
                     },
-                    name_start: sf.name_hash,
+                    name_start: field.name_hash,
                     name_len: 0,
-                    type_start: match defer_te {
-                        true ->
-                            match is_var {
-                                true -> fslot + 16385,
-                                _ -> fslot + 1
-                            },
+                    type_start: match deferred {
+                        true -> reference,
                         _ -> 0
                     },
                     type_len: 0,
-                    byte_offset: sf.byte_offset as u64
+                    byte_offset: field.byte_offset as u64
                 },
                 0
-            );
-            let nacc: u64 = match pushed && acc < |arena|::MAX_MEMBERS {
-                true -> acc + 1,
-                _ -> acc
-            };
-            transition {
-                _ -> push_stub_fields(prog, sidx, fstart, fcnt, k + 1, nacc, is_var)
-            }
-        }
-    }
-
-    machine push_stub_fields_bloom(
-        prog: @mutable |pops|::ProgramArena,
-        sidx: @|pops|::StreamDeclIndex,
-        fstart: u64,
-        fcnt: u64,
-        k: u64,
-        acc: u64,
-        bloom: @|pl_pool|::DotBloom
-    ) -> u64
-        terminates?
-    {
-        transition k < fcnt && k < 256 && fstart < 16384 && fstart + k < 16384 && prog.member_count < |arena|::MAX_MEMBERS - 1 {
-            true -> step_sfb(prog, sidx, fstart, fcnt, k, fstart + k, acc, bloom),
-            _ -> acc
-        }
-        machine step_sfb(
-            prog: @mutable |pops|::ProgramArena,
-            sidx: @|pops|::StreamDeclIndex,
-            fstart: u64,
-            fcnt: u64,
-            k: u64,
-            fslot: u64,
-            acc: u64,
-            bloom: @|pl_pool|::DotBloom
-        ) -> u64
-            requires k < 256, fslot < 16384, prog.member_count < |arena|::MAX_MEMBERS - 1
-            terminates?
-        {
-            let sf: |ptab|::StreamFieldSummary = sidx.fields[fslot];
-            let keep: bool = |pl_pool|::dot_bloom_has(bloom, sf.name_hash);
-            let defer_te: bool = (sf.type_id == 6 && sf.array_len > 0) || (sf.type_id == 100 && sf.elem_name_hash != 0) || (sf.type_id == 101
-                && sf.elem_type_id != 0);
-            let pushed: bool = match keep {
-                true ->
-                    |arena|::push_member(
-                        prog,
-                        |ptab|::Member {
-                            kind: |arena|::MEMBER_FIELD,
-                            type_id: match defer_te {
-                                true -> 0,
-                                _ -> sf.type_id
-                            },
-                            name_start: sf.name_hash,
-                            name_len: 0,
-                            type_start: match defer_te {
-                                true -> fslot + 1,
-                                _ -> 0
-                            },
-                            type_len: 0,
-                            byte_offset: sf.byte_offset as u64
-                        },
-                        0
-                    ),
-                _ -> false
-            };
-            let nacc: u64 = match pushed && acc < |arena|::MAX_MEMBERS {
-                true -> acc + 1,
-                _ -> acc
-            };
-            transition {
-                _ -> push_stub_fields_bloom(prog, sidx, fstart, fcnt, k + 1, nacc, bloom)
-            }
+            )
         }
     }
 
@@ -2993,7 +2941,7 @@ public machine materialize_stream_stubs_for_file_ex(
                     }
             };
             let mc: u64 = match is_rec {
-                true -> push_stub_fields(prog, sidx, e.first_sub as u64, e.sub_count as u64, 0, 0, false),
+                true -> push_stub_fields(prog, sidx, e.first_sub as u64, e.sub_count as u64, 0, 0, FieldSelection::All),
                 _ ->
                     match is_sum {
                         true -> push_stub_variants(prog, sidx, e.first_sub as u64, e.sub_count as u64, 0, 0),
