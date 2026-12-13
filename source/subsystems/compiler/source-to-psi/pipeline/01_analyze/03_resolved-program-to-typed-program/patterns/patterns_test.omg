@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -394,4 +393,65 @@ public machine test_domain_membership_and_match_dispatch_fast_paths()
 
     require_true(!|eqp|::should_lower_destructure_fields(0u64));
     require_true(|eqp|::should_lower_destructure_fields(2u64));
+}
+
+public machine test_generic_data_instance_indexed_lookup()
+    satisfies Stage03PatternsTests::run
+    crashes? Trap
+{
+    // Sorted by (base_symbol, definition_index):
+    // base 10: defs 3 (arg 101), 7 (arg 102), 9 (arg 102 duplicate - must return 7)
+    // base 20: defs 1 (arg 201), 5 (arg 202)
+    // base 30: def 4 (arg 301)
+    let entries: [|dp|::GenericInstanceEntry; 6] = [
+        |dp|::GenericInstanceEntry {
+            base_symbol: 10u32,
+            type_arg_fingerprint: 101u64,
+            definition_index: 3u32
+        },
+        |dp|::GenericInstanceEntry {
+            base_symbol: 10u32,
+            type_arg_fingerprint: 102u64,
+            definition_index: 7u32
+        },
+        |dp|::GenericInstanceEntry {
+            base_symbol: 10u32,
+            type_arg_fingerprint: 102u64,
+            definition_index: 9u32
+        },
+        |dp|::GenericInstanceEntry {
+            base_symbol: 20u32,
+            type_arg_fingerprint: 201u64,
+            definition_index: 1u32
+        },
+        |dp|::GenericInstanceEntry {
+            base_symbol: 20u32,
+            type_arg_fingerprint: 202u64,
+            definition_index: 5u32
+        },
+        |dp|::GenericInstanceEntry {
+            base_symbol: 30u32,
+            type_arg_fingerprint: 301u64,
+            definition_index: 4u32
+        }
+    ];
+
+    // Duplicate arg under base 10 preserves earliest definition_index (7, not 9).
+    let hit_dup: |dp|::GenericInstanceLookup = |dp|::find_generic_data_instance_indexed(@entries[..], 10u32, 102u64);
+    require_true(hit_dup.found && hit_dup.definition_index == 7u32 && hit_dup.inspected_count == 2u64);
+
+    // Base 20 skips base 10 completely and inspects at most its own 2 instances.
+    let hit_mid: |dp|::GenericInstanceLookup = |dp|::find_generic_data_instance_indexed(@entries[..], 20u32, 202u64);
+    require_true(hit_mid.found && hit_mid.definition_index == 5u32 && hit_mid.inspected_count == 2u64);
+
+    // Base 30 inspects only 1 entry.
+    let hit_last: |dp|::GenericInstanceLookup = |dp|::find_generic_data_instance_indexed(@entries[..], 30u32, 301u64);
+    require_true(hit_last.found && hit_last.definition_index == 4u32 && hit_last.inspected_count == 1u64);
+
+    // Missing base inspects 0 entries; missing arg under base 20 inspects only base 20's 2 entries.
+    let miss_base: |dp|::GenericInstanceLookup = |dp|::find_generic_data_instance_indexed(@entries[..], 15u32, 101u64);
+    require_true(!miss_base.found && miss_base.inspected_count == 0u64);
+
+    let miss_arg: |dp|::GenericInstanceLookup = |dp|::find_generic_data_instance_indexed(@entries[..], 20u32, 999u64);
+    require_true(!miss_arg.found && miss_arg.inspected_count == 2u64);
 }

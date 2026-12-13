@@ -7,6 +7,8 @@ mod subjects;
 #[cfg(test)]
 mod tests;
 
+use std::cell::OnceCell;
+
 use diagnostics::{Diagnostic, TypingRefusalKind};
 
 pub(crate) use arms::{closed_boolean_guard, data_definition_index};
@@ -18,7 +20,7 @@ use matrix::{
 use storage_stability::{
     CoverageBinding, coverage_bindings_with_pending, guard_may_change_storage, unchanged_subject,
 };
-use subjects::same_coverage_subject;
+use subjects::{GenericDataInstanceIndex, same_coverage_subject};
 
 use crate::source_resolved as resolved;
 use resolved::SymbolResolvedTrees;
@@ -29,6 +31,7 @@ pub(crate) fn validate_case_dispatch_exhaustiveness_in(
     program: &SymbolResolvedTrees,
     cohort: &crate::lowerer::TypingCohort<'_>,
 ) -> Result<(), Diagnostic> {
+    let generic_instances = OnceCell::new();
     let mut run = Vec::new();
     let skip_before = if cohort.completed_machines.is_empty() {
         cohort.machines
@@ -53,6 +56,7 @@ pub(crate) fn validate_case_dispatch_exhaustiveness_in(
                 machine,
                 state,
                 bindings: Vec::new(),
+                generic_instances: &generic_instances,
             };
             let mut bindings_ready = false;
 
@@ -162,6 +166,7 @@ struct DispatchScope<'a> {
     machine: &'a resolved::machine::Machine,
     state: &'a resolved::state::State,
     bindings: Vec<CoverageBinding>,
+    generic_instances: &'a OnceCell<GenericDataInstanceIndex>,
 }
 
 fn check_dispatch_run(
