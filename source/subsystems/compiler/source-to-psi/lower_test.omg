@@ -243,6 +243,17 @@ machine lower_named_float_operations(
     let fused: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(left: f64, right: f64, addend: f64) -> f64 { |fp|::F64::fused_multiply_add(left, right, addend) }";
     require_true(|index|::scan_file(fused, ts, prog) && lower_plain(fused, prog, mono, 1, ts, ir) && ir.ok && ir.insts[4].op == |psi|::OP_FFMA
         && ir.insts[4].imm == ir.insts[3].dst);
+    // The third read is live only through the fused operation's immediate.
+    mutable state: |cst|::CheckState;
+    let live: |optimizer|::PsiOptStats = |driver|::run_psi_opt_pipeline(prog, ir, @mutable state, |optimizer|::OPT_DEAD_PURE, false);
+    require_true(live.ok && live.passes_run == |optimizer|::OPT_DEAD_PURE && live.dead_eliminated == 0 && ir.insts[3].op == |psi|::OP_READ && ir.insts[4].op == |psi|::OP_FFMA
+        && ir.insts[4].imm == ir.insts[3].dst);
+    // Reuse the left input as the addend. The original third read is now dead.
+    require_true(lower_plain(fused, prog, mono, 1, ts, ir) && ir.ok);
+    let left_value: u64 = ir.insts[4].arg0;
+    ir.insts[4].imm = left_value;
+    let dead: |optimizer|::PsiOptStats = |driver|::run_psi_opt_pipeline(prog, ir, @mutable state, |optimizer|::OPT_DEAD_PURE, false);
+    require_true(dead.ok && dead.dead_eliminated == 1 && ir.insts[3].op == |psi|::OP_NOP && ir.insts[4].op == |psi|::OP_FFMA && ir.insts[4].imm == left_value);
     let separate: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(left: f64, right: f64, addend: f64) -> f64 { |fp|::F64::multiply_then_add(left, right, addend) }";
     require_true(|index|::scan_file(separate, ts, prog) && lower_plain(separate, prog, mono, 1, ts, ir) && ir.ok && ir.insts[4].op == |psi|::OP_FMUL
         && ir.insts[5].op == |psi|::OP_FADD && ir.insts[5].arg0 == ir.insts[4].dst && ir.insts[5].arg1 == ir.insts[3].dst);
