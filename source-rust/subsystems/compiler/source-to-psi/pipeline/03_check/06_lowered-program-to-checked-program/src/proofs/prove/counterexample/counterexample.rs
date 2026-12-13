@@ -4,6 +4,8 @@
 mod known_bits;
 mod ranges;
 
+use std::collections::VecDeque;
+
 use super::*;
 use ranges::{Interval, Seed};
 use terminal_semantics::inhabitation::{known_predicate_with_literals, known_scalar_literal_with};
@@ -75,9 +77,268 @@ fn is_uninterpretable_top_level_premise(proposition: &Proposition) -> bool {
     }
 }
 
+struct DirectedEquationRule {
+    subject: ValueId,
+    subject_slot: usize,
+    fact_index: usize,
+    rhs_is_left: bool,
+}
+
+/// Prebuilt value-to-rule CSR over `counterexample_equations()` so both
+/// `determined` Horn propagation and concrete value evaluation visit only
+/// equations watching a newly-resolved value instead of rescanning every
+/// equation on every fixpoint round.
+struct EquationRuleGraph {
+    slot_of: ValueRows<usize>,
+    slot_count: usize,
+    rules: Vec<DirectedEquationRule>,
+    watcher_offsets: Vec<usize>,
+    watcher_rules: Vec<usize>,
+}
+
+impl EquationRuleGraph {
+    fn build(prover: &Prover<'_>) -> Self {
+        let mut slot_of = prover.definitions.like(usize::MAX);
+        let mut slot_count = 0usize;
+        for position in 0..prover.values.count() {
+            if let Some(id) = prover.values.identity(position)
+                && let Some(slot) = slot_of.get_mut(id)
+                && *slot == usize::MAX
+            {
+                *slot = slot_count;
+                slot_count += 1;
+            }
+        }
+        let eq_indices = prover.counterexample_equations();
+        let mut rules: Vec<DirectedEquationRule> = Vec::with_capacity(eq_indices.len() * 2);
+        let mut watch_edges: Vec<(usize, usize)> = Vec::new();
+        let mut last_seen_rule = vec![usize::MAX; slot_count];
+
+        for &fact_index in eq_indices {
+            let Some((left, right)) = prover.facts[fact_index].proposition().as_equal() else {
+                continue;
+            };
+            for (subject, term, rhs_is_left) in [(left, right, false), (right, left, true)] {
+                let ScalarTerm::Value { id, .. } = subject else {
+                    continue;
+                };
+                let Some(&subject_slot) = slot_of.get(*id) else {
+                    continue;
+                };
+                if subject_slot == usize::MAX {
+                    continue;
+                }
+                let rule_index = rules.len();
+                rules.push(DirectedEquationRule {
+                    subject: *id,
+                    subject_slot,
+                    fact_index,
+                    rhs_is_left,
+                });
+                term.visit_value_ids(|input| {
+                    if let Some(&input_slot) = slot_of.get(input)
+                        && input_slot != usize::MAX
+                        && last_seen_rule[input_slot] != rule_index
+                    {
+                        last_seen_rule[input_slot] = rule_index;
+                        watch_edges.push((input_slot, rule_index));
+                    }
+                    true
+                });
+            }
+        }
+
+        let mut counts = vec![0usize; slot_count];
+        for &(input_slot, _) in &watch_edges {
+            counts[input_slot] += 1;
+        }
+        let mut watcher_offsets = Vec::with_capacity(slot_count + 1);
+        let mut cursors = Vec::with_capacity(slot_count);
+        let mut running = 0usize;
+        watcher_offsets.push(0);
+        for &count in &counts {
+            cursors.push(running);
+            running += count;
+            watcher_offsets.push(running);
+        }
+        let mut watcher_rules = vec![0usize; watch_edges.len()];
+        for &(input_slot, rule_index) in &watch_edges {
+            let write_pos = cursors[input_slot];
+            watcher_rules[write_pos] = rule_index;
+            cursors[input_slot] = write_pos + 1;
+        }
+
+        Self {
+            slot_of,
+            slot_count,
+            rules,
+            watcher_offsets,
+            watcher_rules,
+        }
+    }
+
+    #[inline]
+    fn rhs_term<'a>(
+        &self,
+        prover: &'a Prover<'_>,
+        rule: &DirectedEquationRule,
+    ) -> Option<&'a ScalarTerm> {
+        let (left, right) = prover.facts[rule.fact_index].proposition().as_equal()?;
+        Some(if rule.rhs_is_left { left } else { right })
+    }
+
+    fn propagate_determined(
+        &self,
+        prover: &Prover<'_>,
+        determined: &mut ValueRows<bool>,
+        is_unreached: &dyn Fn(ValueId) -> bool,
+        allowed_override: Option<ValueId>,
+    ) {
+        if self.rules.is_empty() {
+            return;
+        }
+        let is_currently_determined = |rows: &ValueRows<bool>, id: ValueId| -> bool {
+            (allowed_override == Some(id) || !is_unreached(id))
+                && (rows.get(id) == Some(&true)
+                    || prover.values.is_scalar_input(id)
+                    || prover.values.is_entry_storage_content(id))
+        };
+
+        let mut remaining = vec![0usize; self.rules.len()];
+        let mut queued = vec![false; self.slot_count];
+        let mut queue: VecDeque<usize> = VecDeque::new();
+        let mut seen_input_rule = vec![usize::MAX; self.slot_count];
+
+        for (rule_index, rule) in self.rules.iter().enumerate() {
+            let subject = rule.subject;
+            if (allowed_override != Some(subject) && is_unreached(subject))
+                || determined.get(subject) == Some(&true)
+            {
+                remaining[rule_index] = usize::MAX;
+                continue;
+            }
+            let Some(term) = self.rhs_term(prover, rule) else {
+                remaining[rule_index] = usize::MAX;
+                continue;
+            };
+            let mut missing = 0usize;
+            let mut blocked = false;
+            term.visit_value_ids(|input| {
+                if !is_currently_determined(determined, input) {
+                    if let Some(&input_slot) = self.slot_of.get(input)
+                        && input_slot != usize::MAX
+                    {
+                        if seen_input_rule[input_slot] != rule_index {
+                            seen_input_rule[input_slot] = rule_index;
+                            missing += 1;
+                        }
+                    } else {
+                        blocked = true;
+                    }
+                }
+                true
+            });
+            if blocked {
+                remaining[rule_index] = usize::MAX;
+            } else if missing == 0 {
+                remaining[rule_index] = 0;
+                if let Some(slot) = determined.get_mut(subject)
+                    && !*slot
+                {
+                    *slot = true;
+                    if !queued[rule.subject_slot] {
+                        queued[rule.subject_slot] = true;
+                        queue.push_back(rule.subject_slot);
+                    }
+                }
+            } else {
+                remaining[rule_index] = missing;
+            }
+        }
+
+        while let Some(input_slot) = queue.pop_front() {
+            for &rule_index in &self.watcher_rules
+                [self.watcher_offsets[input_slot]..self.watcher_offsets[input_slot + 1]]
+            {
+                let rem = remaining[rule_index];
+                if rem == 0 || rem == usize::MAX {
+                    continue;
+                }
+                let next_rem = rem - 1;
+                remaining[rule_index] = next_rem;
+                if next_rem == 0 {
+                    let rule = &self.rules[rule_index];
+                    let subject = rule.subject;
+                    if (allowed_override != Some(subject) && is_unreached(subject))
+                        || determined.get(subject) == Some(&true)
+                    {
+                        continue;
+                    }
+                    if let Some(slot) = determined.get_mut(subject) {
+                        *slot = true;
+                        if !queued[rule.subject_slot] {
+                            queued[rule.subject_slot] = true;
+                            queue.push_back(rule.subject_slot);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn propagate_values(
+        &self,
+        prover: &Prover<'_>,
+        values: &mut ValueRows<Option<ScalarTerm>>,
+        extremal: &dyn Fn(ValueId) -> Option<ScalarTerm>,
+    ) {
+        if self.rules.is_empty() {
+            return;
+        }
+        let assigned = |rows: &ValueRows<Option<ScalarTerm>>, id: ValueId| {
+            rows.get(id)?.clone().or_else(|| extremal(id))
+        };
+        let mut queue: VecDeque<usize> = VecDeque::new();
+        for rule in &self.rules {
+            if values.get(rule.subject).and_then(Option::as_ref).is_some() {
+                continue;
+            }
+            let Some(term) = self.rhs_term(prover, rule) else {
+                continue;
+            };
+            if let Some(calculated) = known_scalar_literal_with(term, |id| assigned(values, id))
+                && let Some(slot) = values.get_mut(rule.subject)
+            {
+                *slot = Some(calculated);
+                queue.push_back(rule.subject_slot);
+            }
+        }
+        while let Some(input_slot) = queue.pop_front() {
+            for &rule_index in &self.watcher_rules
+                [self.watcher_offsets[input_slot]..self.watcher_offsets[input_slot + 1]]
+            {
+                let rule = &self.rules[rule_index];
+                if values.get(rule.subject).and_then(Option::as_ref).is_some() {
+                    continue;
+                }
+                let Some(term) = self.rhs_term(prover, rule) else {
+                    continue;
+                };
+                if let Some(calculated) = known_scalar_literal_with(term, |id| assigned(values, id))
+                    && let Some(slot) = values.get_mut(rule.subject)
+                {
+                    *slot = Some(calculated);
+                    queue.push_back(rule.subject_slot);
+                }
+            }
+        }
+    }
+}
+
 struct AssignmentPrep {
     is_defined: ValueRows<bool>,
     base_values: ValueRows<Option<ScalarTerm>>,
+    equation_graph: EquationRuleGraph,
 }
 
 impl Prover<'_> {
@@ -134,9 +395,11 @@ impl Prover<'_> {
                 }
             }
         }
+        let equation_graph = EquationRuleGraph::build(self);
         AssignmentPrep {
             is_defined,
             base_values,
+            equation_graph,
         }
     }
 
@@ -257,6 +520,7 @@ impl Prover<'_> {
     }
 
     pub(super) fn has_any_scalar_counterexample(&self, goals: &[&Proposition]) -> bool {
+        let prep = self.prepare_assignment();
         let falsifies = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
             goals
                 .iter()
@@ -264,16 +528,30 @@ impl Prover<'_> {
                 .then_some(())
         };
         if [false, true].into_iter().any(|upper| {
-            self.observe_scalar_assignment(upper, &[], &[], falsifies)
-                .is_some()
+            self.observe_scalar_assignment_with_prep(
+                &prep,
+                upper,
+                &[],
+                |_| usize::from(upper),
+                &[],
+                falsifies,
+            )
+            .is_some()
         }) {
             return true;
         }
         let seeds = self.integer_seeds();
         !seeds.is_empty()
             && [false, true].into_iter().any(|upper| {
-                self.observe_scalar_assignment(upper, &seeds, &[], falsifies)
-                    .is_some()
+                self.observe_scalar_assignment_with_prep(
+                    &prep,
+                    upper,
+                    &seeds,
+                    |_| usize::from(upper),
+                    &[],
+                    falsifies,
+                )
+                .is_some()
             })
     }
 
@@ -311,35 +589,11 @@ impl Prover<'_> {
                     || self.values.is_entry_storage_content(id))
         };
         // Copies into local storage and predicate-free join/policy aliases can
-        // occur on either side of the operation that uses them. Iterate to a
-        // fixed point over prepared equations so alias chains resolve in any order.
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for &index in self.counterexample_equations() {
-                let fact = &self.facts[index];
-                let Some((left, right)) = fact.proposition().as_equal() else {
-                    continue;
-                };
-                for (subject, term) in [(left, right), (right, left)] {
-                    let ScalarTerm::Value { id, .. } = subject else {
-                        continue;
-                    };
-                    if is_unreached(*id) || determined.get(*id) == Some(&true) {
-                        continue;
-                    }
-                    // A checked equality fixes its subject whatever produced
-                    // it, including a call result its callee's guarantee pins
-                    // (`ensures result == a`).
-                    if term.visit_value_ids(|input| is_determined(&determined, input))
-                        && let Some(slot) = determined.get_mut(*id)
-                    {
-                        *slot = true;
-                        changed = true;
-                    }
-                }
-            }
-        }
+        // occur on either side of the operation that uses them. Propagate over
+        // the prepared equation CSR so alias chains resolve in O(|rules| + |inputs|).
+        let prep = self.prepare_assignment();
+        prep.equation_graph
+            .propagate_determined(self, &mut determined, &is_unreached, None);
         if !self
             .assumptions
             .iter()
@@ -357,8 +611,15 @@ impl Prover<'_> {
             (known_predicate_with_literals(goal, assigned) == Some(false)).then_some(())
         };
         if [false, true].into_iter().any(|upper| {
-            self.observe_scalar_assignment(upper, &bounds, &[], falsifies)
-                .is_some()
+            self.observe_scalar_assignment_with_prep(
+                &prep,
+                upper,
+                &bounds,
+                |_| usize::from(upper),
+                &[],
+                falsifies,
+            )
+            .is_some()
         }) {
             return true;
         }
@@ -369,10 +630,11 @@ impl Prover<'_> {
             let total = 1usize << bounds.len();
             for mask in 1..(total - 1) {
                 if self
-                    .observe_scalar_assignment_masked(
+                    .observe_scalar_assignment_with_prep(
+                        &prep,
                         false,
                         &bounds,
-                        |index| mask & (1usize << index) != 0,
+                        |index| usize::from(mask & (1usize << index) != 0),
                         &[],
                         falsifies,
                     )
@@ -385,10 +647,11 @@ impl Prover<'_> {
             for flip in 0..bounds.len() {
                 for base_upper in [false, true] {
                     if self
-                        .observe_scalar_assignment_masked(
+                        .observe_scalar_assignment_with_prep(
+                            &prep,
                             base_upper,
                             &bounds,
-                            |index| base_upper ^ (index == flip),
+                            |index| usize::from(base_upper ^ (index == flip)),
                             &[],
                             falsifies,
                         )
@@ -443,6 +706,7 @@ impl Prover<'_> {
                 .is_some_and(|mask| mask.get(id).copied().unwrap_or(false))
         };
         let mut seed_bounds: Option<Vec<Seed>> = None;
+        let mut shared_prep: Option<AssignmentPrep> = None;
         let falsifies = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
             (known_predicate_with_literals(goal, assigned) == Some(false)).then_some(())
         };
@@ -450,6 +714,7 @@ impl Prover<'_> {
             if !mentioned.get(call.result).copied().unwrap_or(false) {
                 continue;
             }
+            let prep = shared_prep.get_or_insert_with(|| self.prepare_assignment());
             let mut determined = self.definitions.like(false);
             if let Some(slot) = determined.get_mut(call.result) {
                 *slot = true;
@@ -460,32 +725,12 @@ impl Prover<'_> {
                         || self.values.is_scalar_input(id)
                         || self.values.is_entry_storage_content(id))
             };
-            let mut changed = true;
-            while changed {
-                changed = false;
-                for &index in self.counterexample_equations() {
-                    let fact = &self.facts[index];
-                    let Some((left, right)) = fact.proposition().as_equal() else {
-                        continue;
-                    };
-                    for (subject, term) in [(left, right), (right, left)] {
-                        let ScalarTerm::Value { id, .. } = subject else {
-                            continue;
-                        };
-                        if (*id != call.result && is_unreached(*id))
-                            || determined.get(*id) == Some(&true)
-                        {
-                            continue;
-                        }
-                        if term.visit_value_ids(|input| is_determined(&determined, input))
-                            && let Some(slot) = determined.get_mut(*id)
-                        {
-                            *slot = true;
-                            changed = true;
-                        }
-                    }
-                }
-            }
+            prep.equation_graph.propagate_determined(
+                self,
+                &mut determined,
+                &is_unreached,
+                Some(call.result),
+            );
             if !self
                 .assumptions
                 .iter()
@@ -520,8 +765,15 @@ impl Prover<'_> {
                     continue;
                 }
                 if [false, true].into_iter().any(|upper| {
-                    self.observe_scalar_assignment(upper, bounds, &forced, falsifies)
-                        .is_some()
+                    self.observe_scalar_assignment_with_prep(
+                        prep,
+                        upper,
+                        bounds,
+                        |_| usize::from(upper),
+                        &forced,
+                        falsifies,
+                    )
+                    .is_some()
                 }) {
                     return true;
                 }
@@ -546,18 +798,33 @@ impl Prover<'_> {
             Interval::new(integer, minimum.into(), maximum.into()),
         );
         let seeds = self.integer_seeds();
+        let prep = self.prepare_assignment();
         let observe = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
             assigned(id)?.integer_value().map(|(_, n)| n)
         };
         // A low value for the subject can require high values for its peers.
         let mut models = [false, true].map(|upper| {
             let endpoint = range.endpoint(upper).compact()?;
-            let ordinary = self.observe_scalar_assignment(upper, &seeds, &[], observe);
+            let ordinary = self.observe_scalar_assignment_with_prep(
+                &prep,
+                upper,
+                &seeds,
+                |_| usize::from(upper),
+                &[],
+                observe,
+            );
             if ordinary == Some(endpoint) {
                 return ordinary;
             }
             let forced = [(id, ScalarTerm::integer(integer, endpoint).ok()?)];
-            let crossed = self.observe_scalar_assignment(!upper, &seeds, &forced, observe);
+            let crossed = self.observe_scalar_assignment_with_prep(
+                &prep,
+                !upper,
+                &seeds,
+                |_| usize::from(!upper),
+                &forced,
+                observe,
+            );
             let farther = if upper {
                 Ordering::Greater
             } else {
@@ -584,8 +851,24 @@ impl Prover<'_> {
                 };
                 let forced = [(id, literal)];
                 let hit = self
-                    .observe_scalar_assignment(false, &seeds, &forced, observe)
-                    .or_else(|| self.observe_scalar_assignment(true, &seeds, &forced, observe));
+                    .observe_scalar_assignment_with_prep(
+                        &prep,
+                        false,
+                        &seeds,
+                        |_| 0,
+                        &forced,
+                        observe,
+                    )
+                    .or_else(|| {
+                        self.observe_scalar_assignment_with_prep(
+                            &prep,
+                            true,
+                            &seeds,
+                            |_| 1,
+                            &forced,
+                            observe,
+                        )
+                    });
                 if let Some(found) = hit {
                     if models[0].is_none_or(|v| integer.compare(found, v) == Some(Ordering::Less)) {
                         models[0] = Some(found);
@@ -613,8 +896,24 @@ impl Prover<'_> {
                 };
                 let forced = [(id, literal)];
                 let hit = self
-                    .observe_scalar_assignment(true, &seeds, &forced, observe)
-                    .or_else(|| self.observe_scalar_assignment(false, &seeds, &forced, observe));
+                    .observe_scalar_assignment_with_prep(
+                        &prep,
+                        true,
+                        &seeds,
+                        |_| 1,
+                        &forced,
+                        observe,
+                    )
+                    .or_else(|| {
+                        self.observe_scalar_assignment_with_prep(
+                            &prep,
+                            false,
+                            &seeds,
+                            |_| 0,
+                            &forced,
+                            observe,
+                        )
+                    });
                 if let Some(found) = hit {
                     if models[1]
                         .is_none_or(|v| integer.compare(found, v) == Some(Ordering::Greater))
@@ -638,36 +937,15 @@ impl Prover<'_> {
         forced: &[(ValueId, ScalarTerm)],
         observe: impl FnOnce(&dyn Fn(ValueId) -> Option<ScalarTerm>) -> Option<T>,
     ) -> Option<T> {
-        self.observe_scalar_assignment_masked(upper, seeds, |_| upper, forced, observe)
-    }
-
-    fn observe_scalar_assignment_masked<T>(
-        &self,
-        upper: bool,
-        seeds: &[Seed],
-        seed_upper: impl Fn(usize) -> bool,
-        forced: &[(ValueId, ScalarTerm)],
-        observe: impl FnOnce(&dyn Fn(ValueId) -> Option<ScalarTerm>) -> Option<T>,
-    ) -> Option<T> {
-        self.observe_scalar_assignment_choice(
+        let prep = self.prepare_assignment();
+        self.observe_scalar_assignment_with_prep(
+            &prep,
             upper,
             seeds,
-            |idx| usize::from(seed_upper(idx)),
+            |_| usize::from(upper),
             forced,
             observe,
         )
-    }
-
-    fn observe_scalar_assignment_choice<T>(
-        &self,
-        upper: bool,
-        seeds: &[Seed],
-        seed_choice: impl Fn(usize) -> usize,
-        forced: &[(ValueId, ScalarTerm)],
-        observe: impl FnOnce(&dyn Fn(ValueId) -> Option<ScalarTerm>) -> Option<T>,
-    ) -> Option<T> {
-        let prep = self.prepare_assignment();
-        self.observe_scalar_assignment_with_prep(&prep, upper, seeds, seed_choice, forced, observe)
     }
 
     fn observe_scalar_assignment_with_prep<T>(
@@ -772,31 +1050,8 @@ impl Prover<'_> {
                 }
             }
         }
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for &index in self.counterexample_equations() {
-                let Some((left, right)) = self.facts[index].proposition().as_equal() else {
-                    continue;
-                };
-                for (subject, term) in [(left, right), (right, left)] {
-                    let ScalarTerm::Value { id, .. } = subject else {
-                        continue;
-                    };
-                    let already = values.get(*id).and_then(Option::as_ref);
-                    if already.is_some() {
-                        continue;
-                    }
-                    let calculated = known_scalar_literal_with(term, |id| assigned(&values, id));
-                    if let Some(calculated) = calculated
-                        && let Some(slot) = values.get_mut(*id)
-                    {
-                        *slot = Some(calculated);
-                        changed = true;
-                    }
-                }
-            }
-        }
+        prep.equation_graph
+            .propagate_values(self, &mut values, &extremal);
         // Expose the observation only if this one assignment satisfies every
         // original premise and axiom. An unknown result leaves the proof search open.
         let holds = |p: &Proposition| known_predicate_with_literals(p, |id| assigned(&values, id));
