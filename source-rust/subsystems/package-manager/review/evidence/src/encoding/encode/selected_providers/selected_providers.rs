@@ -1,16 +1,13 @@
 // Full inert selected-provider policy encoding sharing one bounded writer.
 
-use super::encoder::Encoder;
+use super::encoder::{Encoder, encode_canonical_component};
 use super::values::external_policy::encode_producer;
 use super::values::identity::encode_nominal;
 use super::values::providers::encode_compiler_intrinsic_execution;
 use crate::encoding::encode::public_api::{formal, type_parameter as encode_type_parameter};
 use crate::encoding::encode::values::effects::encode_synchronous_invocation;
 use crate::encoding::encode::values::identity::encode_service;
-use crate::encoding::{
-    PACKAGE_SELECTED_PROVIDER_POLICY_VERSION, PackageReviewEncodingError,
-    SELECTED_PROVIDER_POLICY_MAGIC,
-};
+use crate::encoding::{PackageReviewEncodingError, SELECTED_PROVIDER_POLICY_MAGIC};
 use crate::record::{
     PackagePolicyProviderFamily, PackagePolicyProviderPlan, PackagePolicyProviderRow,
     PackagePolicySelectedProviders, PackagePolicyServiceAuthority, PackagePolicyServiceSignature,
@@ -26,30 +23,7 @@ mod bindings;
 mod service;
 
 impl PackagePolicySelectedProviders {
-    pub fn canonical_bytes(&self) -> Result<Vec<u8>, PackageReviewEncodingError> {
-        let nominal_version = if self.has_application_grants() {
-            crate::encoding::PROVIDER_POLICY_WITH_APPLICATION_GRANTS
-        } else {
-            crate::encoding::PROVIDER_POLICY_WITHOUT_APPLICATION_GRANTS
-        };
-        let mut encoder = Encoder::policy_bounded(4 * 1024 * 1024);
-        encoder.fixed_bytes(SELECTED_PROVIDER_POLICY_MAGIC);
-        encoder.u16(nominal_version);
-        policy(&mut encoder, self)?;
-        let version = if encoder.encoded_applied_provider {
-            PACKAGE_SELECTED_PROVIDER_POLICY_VERSION
-        } else if encoder.encoded_applied_service {
-            crate::encoding::PROVIDER_POLICY_WITH_APPLIED_SERVICES
-        } else {
-            nominal_version
-        };
-        let mut bytes = encoder.finish()?;
-        if version != nominal_version {
-            let start = SELECTED_PROVIDER_POLICY_MAGIC.len();
-            bytes[start..start + 2].copy_from_slice(&version.to_le_bytes());
-        }
-        Ok(bytes)
-    }
+    encode_canonical_component!(SELECTED_PROVIDER_POLICY_MAGIC, policy,);
 }
 
 pub(super) fn policy(
@@ -211,7 +185,7 @@ fn authority(
             encoder.field("subject", |encoder| {
                 match premise.subject {
                     ServiceProgressSubject::Parameter(position) => {
-                        encoder.tag("parameter", 1);
+                        encoder.tag("parameter", 0);
                         encoder.field("position", |encoder| encoder.usize(position))?;
                     }
                 };

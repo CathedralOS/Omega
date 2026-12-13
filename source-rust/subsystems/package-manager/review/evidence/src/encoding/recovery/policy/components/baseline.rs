@@ -9,10 +9,7 @@ use super::{
     intrinsic, public_api, representation, selected_providers, terminal_permissions,
 };
 use crate::encoding::recovery::policy::identity::service;
-use crate::encoding::{
-    BASELINE_WITHOUT_STRUCTURAL_PARAMETERS, PACKAGE_POLICY_BASELINE_MAGIC,
-    PACKAGE_POLICY_BASELINE_VERSION,
-};
+use crate::encoding::{PACKAGE_POLICY_BASELINE_MAGIC, PACKAGE_POLICY_BASELINE_VERSION};
 use crate::record::{
     PackagePolicyBaseline, PackagePolicyBoundaryApplicationDemand,
     PackagePolicyBoundaryApplicationRealization, PackagePolicyBoundaryApplications,
@@ -43,52 +40,25 @@ impl PackagePolicyBaseline {
         let mut reader = Reader::new(bytes, limits)?;
         reader.literal(PACKAGE_POLICY_BASELINE_MAGIC)?;
         let schema_version = reader.u16()?;
-        if !matches!(
-            schema_version,
-            BASELINE_WITHOUT_STRUCTURAL_PARAMETERS
-                | crate::encoding::BASELINE_WITH_STRUCTURAL_PARAMETERS
-                | crate::encoding::BASELINE_WITH_PROVIDER_APPLICATION_GRANTS
-                | crate::encoding::BASELINE_WITH_TYPE_ALIASES
-                | crate::encoding::BASELINE_WITH_CARRIED_TYPES
-                | crate::encoding::BASELINE_WITH_APPLIED_SERVICES
-                | crate::encoding::BASELINE_WITH_UNUSED_GENERIC_IMPORTS
-                | crate::encoding::BASELINE_WITH_NETWORK_REQUESTS
-                | crate::encoding::BASELINE_WITH_NETWORK_AUTHORITY
-                | crate::encoding::BASELINE_WITH_DATAGRAM_REPLIES
-                | crate::encoding::BASELINE_WITH_DOMAIN_REQUIREMENTS
-                | crate::encoding::BASELINE_WITH_APPLIED_PROVIDERS
-                | crate::encoding::BASELINE_WITH_PATH_PROGRAM_LAUNCH
-                | crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS
-                | crate::encoding::BASELINE_WITH_DOMAIN_USES
-                | crate::encoding::BASELINE_WITH_PROJECTED_BORROWS
-                | crate::encoding::BASELINE_WITH_REACH_MEMBERS
-                | PACKAGE_POLICY_BASELINE_VERSION
-        ) {
+        if schema_version != PACKAGE_POLICY_BASELINE_VERSION {
             return Err(Error::UnsupportedVersion);
         }
-        reader.applied_services = schema_version >= crate::encoding::BASELINE_WITH_APPLIED_SERVICES;
-        reader.applied_providers =
-            schema_version >= crate::encoding::BASELINE_WITH_APPLIED_PROVIDERS;
         let policy = Self {
             schema_version,
             package: package(&mut reader)?,
             target: selected_providers::target(&mut reader)?,
-            public_api: public_api::public_api(&mut reader, schema_version)?,
-            callables: callable_policy::policy(
-                &mut reader,
-                schema_version >= crate::encoding::BASELINE_WITH_REACH_MEMBERS,
-            )?,
+            public_api: public_api::public_api(&mut reader)?,
+            callables: callable_policy::policy(&mut reader)?,
             selected_providers: selected_providers::policy(&mut reader)?,
             terminal_permissions: terminal_permissions::policy(&mut reader)?,
             representation: representation::policy(&mut reader)?,
-            native_bindings: reader.sequence(1, |reader| native_binding(reader, schema_version))?,
+            native_bindings: reader.sequence(1, native_binding)?,
             external_supplies: reader.sequence(1, external::policy)?,
             dangerous_capabilities: reader.sequence(1, dangerous_authority)?,
             slack_uses: reader.sequence(1, slack)?,
-            semantic_dependencies: reader
-                .sequence(1, |reader| semantic_dependency(reader, schema_version))?,
+            semantic_dependencies: reader.sequence(1, semantic_dependency)?,
             boundary_applications: applications(&mut reader)?,
-            restricted_build_requests: requests(&mut reader, schema_version)?,
+            restricted_build_requests: requests(&mut reader)?,
             service_audits: reader.sequence(1, service)?,
             component_assumptions: reader.sequence(1, component_assumption)?,
         };
@@ -118,25 +88,19 @@ fn component_assumption(
     })
 }
 
-fn native_binding(
-    reader: &mut Reader<'_>,
-    schema_version: u16,
-) -> Result<PackagePolicyNativeBinding, Error> {
+fn native_binding(reader: &mut Reader<'_>) -> Result<PackagePolicyNativeBinding, Error> {
     use crate::record::PackagePolicyNativeApplication as Application;
-    let application = match reader.byte()? {
+    let application = super::tag!(reader => {
         0 => Application::Concrete(None),
         1 => Application::Concrete(Some(reader.string()?)),
-        2 if schema_version >= crate::encoding::BASELINE_WITH_UNUSED_GENERIC_IMPORTS => {
-            Application::UnusedGeneric {
-                declaration: reader.string()?,
-                unbound_parameters: reader.sequence(8, |reader| reader.string())?,
-                custom_calling_policy: reader.option(nominal)?,
-                source_occurrence: reader.digest()?,
-                evaluation: reader.digest()?,
-            }
-        }
-        _ => return Err(Error::InvalidTag),
-    };
+        2 => Application::UnusedGeneric {
+            declaration: reader.string()?,
+            unbound_parameters: reader.sequence(8, |reader| reader.string())?,
+            custom_calling_policy: reader.option(nominal)?,
+            source_occurrence: reader.digest()?,
+            evaluation: reader.digest()?,
+        },
+    });
     Ok(PackagePolicyNativeBinding {
         application,
         method: selected_providers::service_method(reader)?,
@@ -233,12 +197,11 @@ pub(in crate::encoding::recovery) fn slack(
 
 pub(in crate::encoding::recovery) fn semantic_dependency(
     reader: &mut Reader<'_>,
-    schema_version: u16,
 ) -> Result<PackagePolicySemanticDependency, Error> {
     let consumer = match reader.byte()? {
         0 => PackagePolicySemanticDependencyConsumer::Callable(nominal(reader)?),
         1 => PackagePolicySemanticDependencyConsumer::PackageImplementation,
-        2 if schema_version >= crate::encoding::BASELINE_WITH_CARRIED_TYPES => {
+        2 => {
             return Ok(PackagePolicySemanticDependency::CarriedType {
                 dependency: nominal(reader)?,
                 supplier_sources:
@@ -301,17 +264,12 @@ pub(in crate::encoding::recovery::policy::components::baseline) const GRANT_MINI
     3;
 pub(in crate::encoding::recovery::policy::components::baseline) const REQUIRED_OUTPUT_MINIMUM_BYTES: usize = 8;
 
-fn datagram_peer(
-    reader: &mut Reader<'_>,
-    schema: u16,
-) -> Result<build_consent::BuildNetworkPeer, Error> {
+fn datagram_peer(reader: &mut Reader<'_>) -> Result<build_consent::BuildNetworkPeer, Error> {
     let address = reader.string()?.parse().map_err(|_| Error::InvalidValue)?;
     let maximum = u16::try_from(reader.u32()?).map_err(|_| Error::InvalidValue)?;
     let peer =
         build_consent::BuildNetworkPeer::new(address, maximum).map_err(|_| Error::InvalidValue)?;
-    if schema >= crate::encoding::BASELINE_WITH_NETWORK_AUTHORITY
-        && terminal_permissions::disposition(reader)?.classes() != peer.physical_authority()
-    {
+    if terminal_permissions::disposition(reader)?.classes() != peer.physical_authority() {
         return Err(Error::InvalidValue);
     }
     Ok(peer)
@@ -319,30 +277,21 @@ fn datagram_peer(
 
 pub(in crate::encoding::recovery) fn request(
     reader: &mut Reader<'_>,
-    schema: u16,
 ) -> Result<PackagePolicyRestrictedBuildRequest, Error> {
     let operation = super::tag!(reader => {
-        3 => PackagePolicyRestrictedBuildOperation::SendDatagram { peer: datagram_peer(reader, schema)? },
-        4 => {
-            if schema < crate::encoding::BASELINE_WITH_DATAGRAM_REPLIES { return Err(Error::InvalidValue); }
-            PackagePolicyRestrictedBuildOperation::ReceiveDatagram { peer: datagram_peer(reader, schema)? }
-        },
+        3 => PackagePolicyRestrictedBuildOperation::SendDatagram { peer: datagram_peer(reader)? },
+        4 => PackagePolicyRestrictedBuildOperation::ReceiveDatagram { peer: datagram_peer(reader)? },
         0 => PackagePolicyRestrictedBuildOperation::ScopedFilesystemExecution,
         1 => PackagePolicyRestrictedBuildOperation::UnscopedFilesystemExecution,
-        2 => {
-            if schema < crate::encoding::BASELINE_WITH_PATH_PROGRAM_LAUNCH {
-                return Err(Error::InvalidValue);
-            }
-            PackagePolicyRestrictedBuildOperation::ProgramLaunch(Box::new(
-                build_consent::RestrictedProgramLaunch {
-                    logical_path: reader.string()?,
-                    image_sha256: reader.digest()?,
-                    readable: reader.sequence(REQUIRED_OUTPUT_MINIMUM_BYTES, Reader::bytes)?,
-                    writable: reader.sequence(REQUIRED_OUTPUT_MINIMUM_BYTES, Reader::bytes)?,
-                    timeout_ms: reader.u64()?,
-                },
-            ))
-        }
+        2 => PackagePolicyRestrictedBuildOperation::ProgramLaunch(Box::new(
+            build_consent::RestrictedProgramLaunch {
+                logical_path: reader.string()?,
+                image_sha256: reader.digest()?,
+                readable: reader.sequence(REQUIRED_OUTPUT_MINIMUM_BYTES, Reader::bytes)?,
+                writable: reader.sequence(REQUIRED_OUTPUT_MINIMUM_BYTES, Reader::bytes)?,
+                timeout_ms: reader.u64()?,
+            },
+        )),
     });
     Ok(PackagePolicyRestrictedBuildRequest {
         operation,
@@ -398,7 +347,6 @@ pub(in crate::encoding::recovery) fn bounds(
 
 pub(in crate::encoding::recovery) fn requests(
     reader: &mut Reader<'_>,
-    schema: u16,
 ) -> Result<Vec<PackagePolicyRestrictedBuildRequest>, Error> {
-    reader.sequence(REQUEST_MINIMUM_BYTES, |reader| request(reader, schema))
+    reader.sequence(REQUEST_MINIMUM_BYTES, request)
 }

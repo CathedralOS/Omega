@@ -632,7 +632,7 @@ mod tests {
                 propositions: vec![],
                 consts: vec![],
                 data: vec![],
-                type_aliases: Some(vec![]),
+                type_aliases: vec![],
                 mathematical_definitions: vec![],
                 domains: vec![],
                 operators: vec![],

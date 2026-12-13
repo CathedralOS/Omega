@@ -1,12 +1,9 @@
 //! Read a public trait through the same binary and text formats used for saved reviews.
 use super::{BYTES_OF_COUNT, U64, api, identity, objective_c, package, type_identity};
-use crate::encoding::{
-    BASELINE_WITHOUT_STRUCTURAL_PARAMETERS, PACKAGE_POLICY_BASELINE_VERSION,
-    PackagePolicyRecoveryError,
-};
+use crate::encoding::{PACKAGE_POLICY_BASELINE_VERSION, PackagePolicyRecoveryError};
 use crate::record::*;
 
-fn policy(positions: Option<Vec<u32>>) -> PackagePolicyBaseline {
+fn policy(positions: Vec<u32>) -> PackagePolicyBaseline {
     let package = package();
     let target = target::TargetProfile::LinuxX64;
     let mut shape = objective_c(0);
@@ -28,17 +25,10 @@ fn policy(positions: Option<Vec<u32>>) -> PackagePolicyBaseline {
     })
     .collect();
     requirement.contracts.clear();
-    let schema_version = if positions.is_some() {
-        PACKAGE_POLICY_BASELINE_VERSION
-    } else {
-        BASELINE_WITHOUT_STRUCTURAL_PARAMETERS
-    };
     requirement.structural_parameter_positions = positions;
-    let mut public_api = api(shape);
-    public_api.type_aliases =
-        (schema_version >= crate::encoding::BASELINE_WITH_TYPE_ALIASES).then(Vec::new);
+    let public_api = api(shape);
     PackagePolicyBaseline {
-        schema_version,
+        schema_version: PACKAGE_POLICY_BASELINE_VERSION,
         package,
         target,
         public_api,
@@ -112,7 +102,7 @@ fn recover(
 
 #[test]
 fn saved_traits_check_indices_against_structural_parameters() {
-    let mut valid = policy(Some(vec![1, 3]));
+    let mut valid = policy(vec![1, 3]);
     add_borrow(&mut valid, 1);
     add_qualification(&mut valid, 1);
     assert_eq!(recover(&valid), Ok(valid.clone()));
@@ -135,7 +125,7 @@ fn saved_traits_check_indices_against_structural_parameters() {
 fn saved_callback_result_relations_preserve_the_binder_and_ordered_arguments() {
     use PackageReviewContractExpression as Expression;
     let make = |binder, argument| {
-        let mut baseline = policy(Some(vec![1, 3]));
+        let mut baseline = policy(vec![1, 3]);
         let requirement = &mut baseline.public_api.traits[0].requirements[0];
         requirement
             .type_parameters
@@ -177,7 +167,7 @@ fn projected_returned_borrows_round_trip_and_distinguish_sibling_paths() {
         BoundaryLifetimeDependency, DeclaredResultLifetime, LifetimeMember::*, StructuralAccess,
     };
     let make = |index, field: &str| {
-        let mut policy = policy(Some(vec![1, 3]));
+        let mut policy = policy(vec![1, 3]);
         policy.public_api.traits[0].requirements[0]
             .returned_borrow_origins
             .push(PackageReviewReturnedBorrowOrigin {
@@ -215,21 +205,13 @@ fn projected_returned_borrows_round_trip_and_distinguish_sibling_paths() {
         recover(&make(2, "first")),
         Err(PackagePolicyRecoveryError::InvalidValue)
     );
-    let mut legacy = first;
-    legacy.schema_version = crate::encoding::BASELINE_WITH_DOMAIN_USES;
-    assert!(legacy.canonical_bytes().is_err());
-    legacy.public_api.traits[0].requirements[0]
-        .returned_borrow_origins
-        .clear();
-    add_borrow(&mut legacy, 1);
-    assert_eq!(recover(&legacy), Ok(legacy.clone()));
 }
 
 #[test]
 fn saved_structural_positions_are_unique_ordered_source_parameters() {
     for positions in [vec![1, 1], vec![3, 1], vec![1, 4]] {
         assert_eq!(
-            recover(&policy(Some(positions))),
+            recover(&policy(positions)),
             Err(PackagePolicyRecoveryError::InvalidValue)
         );
     }
@@ -254,7 +236,7 @@ fn domain_without_requirements() -> PackagePolicyDomainShape {
 
 #[test]
 fn a_saved_domain_distinguishes_unrestricted_denied_and_named_issuance() {
-    let mut base = policy(Some(vec![1, 3]));
+    let mut base = policy(vec![1, 3]);
     base.public_api.domains.push(domain_without_requirements());
     let issuers = vec![PackageReviewDomainEstablishmentRoute::BoundaryRequirement {
         trait_identity: identity("TableSource"),
@@ -271,9 +253,9 @@ fn a_saved_domain_distinguishes_unrestricted_denied_and_named_issuance() {
 }
 
 #[test]
-fn a_saved_domain_distinguishes_inherited_requirements_aliases_and_legacy_declarations() {
-    use PackageReviewDomainRequirements::{Alias, Inherited, Legacy};
-    let mut baseline = policy(Some(vec![1, 3]));
+fn a_saved_domain_distinguishes_inherited_requirements_and_aliases() {
+    use PackageReviewDomainRequirements::{Alias, Inherited};
+    let mut baseline = policy(vec![1, 3]);
     baseline
         .public_api
         .domains
@@ -305,7 +287,7 @@ fn a_saved_domain_distinguishes_inherited_requirements_aliases_and_legacy_declar
         Err(PackagePolicyRecoveryError::InvalidValue)
     );
     baseline.public_api.domains[0].issuance = None;
-    baseline.public_api.domains[0].requirements = Alias(vec![atom.clone(), atom.clone()]);
+    baseline.public_api.domains[0].requirements = Alias(vec![atom.clone(), atom]);
     assert_eq!(
         recover(&baseline),
         Err(PackagePolicyRecoveryError::InvalidValue)
@@ -315,30 +297,6 @@ fn a_saved_domain_distinguishes_inherited_requirements_aliases_and_legacy_declar
         recover(&baseline),
         Err(PackagePolicyRecoveryError::InvalidValue)
     );
-    baseline.schema_version = crate::encoding::BASELINE_WITH_DATAGRAM_REPLIES;
-    for legacy in [None, Some(vec![atom.declaration])] {
-        baseline.public_api.domains[0].requirements = Legacy(legacy);
-        assert_eq!(recover(&baseline), Ok(baseline.clone()));
-        let bytes = baseline.canonical_bytes().unwrap();
-        assert!(!encodings.contains(&bytes));
-        encodings.push(bytes);
-    }
-    let domain_row = |policy: &PackagePolicyBaseline| {
-        policy
-            .canonical_rows_with_limits(Default::default())
-            .unwrap()
-            .0
-            .into_iter()
-            .find(|row| row.kind() == PackagePolicyRowKind::PublicDomain)
-            .unwrap()
-    };
-    let historical = domain_row(&baseline);
-    baseline.schema_version = PACKAGE_POLICY_BASELINE_VERSION;
-    assert!(baseline.canonical_bytes().is_err());
-    baseline.public_api.domains[0].requirements = Inherited(Vec::new());
-    let current = domain_row(&baseline);
-    assert_eq!(current.key_bytes(), historical.key_bytes());
-    assert_ne!(current.canonical_bytes(), historical.canonical_bytes());
 }
 
 #[test]
@@ -360,7 +318,7 @@ fn an_applied_alias_checks_the_package_owners_of_its_type_arguments() {
         TypeForm::Named,
         [atom(Label::Name, &nominal(0x42, "Carrier"))],
     );
-    let mut policy = policy(Some(vec![1, 3]));
+    let mut policy = policy(vec![1, 3]);
     policy.public_api.traits.clear();
     let mut alias = domain_without_requirements();
     alias.requirements = PackageReviewDomainRequirements::Alias(vec![PackageReviewDomainAtom {
@@ -388,45 +346,18 @@ fn an_applied_alias_checks_the_package_owners_of_its_type_arguments() {
 }
 
 #[test]
-fn older_reviews_can_only_make_claims_that_do_not_need_the_missing_positions() {
-    let mut old = policy(None);
-    old.public_api.traits[0].requirements[0]
+fn empty_structural_positions_reject_parameter_borrows_and_qualifications() {
+    let mut base = policy(vec![]);
+    base.public_api.traits[0].requirements[0]
         .returned_borrow_origins
         .push(PackageReviewReturnedBorrowOrigin {
             origin: PackageReviewBorrowOrigin::Invocation {
                 carrier: type_identity(U64),
             },
         });
-    assert_eq!(recover(&old), Ok(old.clone()));
-    assert!(
-        !old.canonical_text()
-            .unwrap()
-            .contains("field structural_parameter_positions")
-    );
-    let rows = |policy: &PackagePolicyBaseline| {
-        policy
-            .canonical_rows_with_limits(Default::default())
-            .unwrap()
-            .0
-    };
-    let old_rows = rows(&old);
-    let mut current = old.clone();
-    current.schema_version = PACKAGE_POLICY_BASELINE_VERSION;
-    current.public_api.type_aliases = Some(Vec::new());
-    current.public_api.traits[0].requirements[0].structural_parameter_positions = Some(vec![1, 3]);
-    for row in rows(&current) {
-        let previous = old_rows
-            .iter()
-            .find(|old| (old.kind(), old.key_bytes()) == (row.kind(), row.key_bytes()))
-            .unwrap();
-        if row.kind() == PackagePolicyRowKind::PublicTrait {
-            assert_ne!(previous.canonical_bytes(), row.canonical_bytes());
-        } else {
-            assert_eq!(previous.canonical_bytes(), row.canonical_bytes());
-        }
-    }
+    assert_eq!(recover(&base), Ok(base.clone()));
     for add in [add_borrow, add_qualification] {
-        let mut unsupported = policy(None);
+        let mut unsupported = policy(vec![]);
         add(&mut unsupported, 0);
         assert_eq!(
             recover(&unsupported),
@@ -437,21 +368,16 @@ fn older_reviews_can_only_make_claims_that_do_not_need_the_missing_positions() {
 
 #[test]
 fn adding_an_alias_keeps_existing_trait_and_consent_rows_identical() {
-    let mut previous = policy(Some(vec![1, 3]));
-    previous.schema_version = crate::encoding::BASELINE_WITH_STRUCTURAL_PARAMETERS;
-    previous.public_api.type_aliases = None;
-    assert_eq!(recover(&previous), Ok(previous.clone()));
-    previous.schema_version = crate::encoding::BASELINE_WITH_PROVIDER_APPLICATION_GRANTS;
+    let previous = policy(vec![1, 3]);
     assert_eq!(recover(&previous), Ok(previous.clone()));
     let mut current = previous.clone();
-    current.schema_version = PACKAGE_POLICY_BASELINE_VERSION;
-    current.public_api.type_aliases = Some(vec![PackagePolicyTypeAlias {
+    current.public_api.type_aliases = vec![PackagePolicyTypeAlias {
         identity: identity("Word"),
         lifetime_parameter_count: 0,
         type_parameters: Vec::new(),
         conformance_bounds: Vec::new(),
         expansion: type_identity(U64),
-    }]);
+    }];
     assert_eq!(recover(&current), Ok(current.clone()));
     let rows = |policy: &PackagePolicyBaseline| {
         policy
@@ -467,8 +393,7 @@ fn adding_an_alias_keeps_existing_trait_and_consent_rows_identical() {
         .unwrap();
     assert!(alias.canonical_text().contains("Word"));
     let mut narrowed = current.clone();
-    narrowed.public_api.type_aliases.as_mut().unwrap()[0].expansion =
-        type_identity(&U64.replace("u64", "u32"));
+    narrowed.public_api.type_aliases[0].expansion = type_identity(&U64.replace("u64", "u32"));
     let changed = rows(&narrowed)
         .into_iter()
         .find(|row| row.kind() == PackagePolicyRowKind::PublicTypeAlias)
@@ -491,17 +416,26 @@ fn adding_an_alias_keeps_existing_trait_and_consent_rows_identical() {
             .unwrap()
             .0
     );
-    current.schema_version = crate::encoding::BASELINE_WITH_PROVIDER_APPLICATION_GRANTS;
+    current.schema_version = PACKAGE_POLICY_BASELINE_VERSION + 1;
     assert!(current.canonical_bytes().is_err());
+    assert!(
+        current
+            .canonical_rows_with_limits(Default::default())
+            .is_err()
+    );
+    assert!(
+        current
+            .acceptance_rows_with_limits(Default::default())
+            .is_err()
+    );
 }
 
 #[test]
-fn carried_nominals_bind_one_supplier_occurrence_and_preserve_earlier_reviews() {
+fn carried_nominals_bind_one_supplier_occurrence() {
     use semantic_vocabulary::PackageKeyIdentity;
     use source_provenance::PackageSourceConsumptionCommitment;
 
-    let mut reviewed = policy(Some(vec![1, 3]));
-    reviewed.schema_version = crate::encoding::BASELINE_WITH_TYPE_ALIASES;
+    let mut reviewed = policy(vec![1, 3]);
     assert_eq!(recover(&reviewed), Ok(reviewed.clone()));
 
     let owner = PackageKeyIdentity::from_digest([0x62; 32]).unwrap();
@@ -519,8 +453,6 @@ fn carried_nominals_bind_one_supplier_occurrence_and_preserve_earlier_reviews() 
         carried("Packet", 1, PublicInterface),
         carried("Token", 1, PrivateImplementation),
     ];
-    assert!(reviewed.canonical_bytes().is_err());
-    reviewed.schema_version = PACKAGE_POLICY_BASELINE_VERSION;
     assert_eq!(recover(&reviewed), Ok(reviewed.clone()));
     let packet_row = |policy: &PackagePolicyBaseline| {
         policy
@@ -592,7 +524,7 @@ fn saved_effects_keep_applications_distinct_and_reject_another_declarations_rece
             application: Some(type_identity(&canonical)),
         }
     };
-    let mut current = policy(Some(vec![1, 3]));
+    let mut current = policy(vec![1, 3]);
     current.public_api.traits[0].requirements[0].service_reach = Some(vec![
         application("integer-const(17)".into()),
         application("integer-const(29)".into()),
@@ -622,8 +554,7 @@ fn saved_effects_keep_applications_distinct_and_reject_another_declarations_rece
     assert_ne!(first.canonical_bytes(), second.canonical_bytes());
     let mut forged = current.canonical_bytes().unwrap();
     let index = crate::encoding::PACKAGE_POLICY_BASELINE_MAGIC.len();
-    forged[index..index + 2]
-        .copy_from_slice(&crate::encoding::BASELINE_WITH_CARRIED_TYPES.to_le_bytes());
+    forged[index..index + 2].copy_from_slice(&(PACKAGE_POLICY_BASELINE_VERSION + 1).to_le_bytes());
     assert!(PackagePolicyBaseline::recover_canonical(&forged, Default::default()).is_err());
     let mut wrong_owner = current.clone();
     wrong_owner.public_api.traits[0].requirements[0]
@@ -662,8 +593,7 @@ fn a_network_review_binds_one_endpoint_and_one_payload_limit() {
     use crate::encoding::restricted_build_request_acceptance_text;
     use build_consent::{BuildNetworkPeer, RestrictedBuildBounds, RestrictedBuildRequest};
 
-    let mut policy = policy(Some(vec![1, 3]));
-    policy.schema_version = crate::encoding::BASELINE_WITH_UNUSED_GENERIC_IMPORTS;
+    let mut policy = policy(vec![1, 3]);
     assert_eq!(recover(&policy), Ok(policy.clone()));
 
     let request_at = |peer: &str, maximum, path: &str| {
@@ -698,11 +628,6 @@ fn a_network_review_binds_one_endpoint_and_one_payload_limit() {
             && accepted.contains("off_machine_network_transmit")
     );
     policy.restricted_build_requests.push((&original).into());
-    assert_eq!(
-        recover(&policy),
-        Err(PackagePolicyRecoveryError::InvalidValue)
-    );
-    policy.schema_version = PACKAGE_POLICY_BASELINE_VERSION;
     assert_eq!(recover(&policy), Ok(policy.clone()));
     let text = policy.canonical_text().unwrap();
     let (recovered, _) =
@@ -724,18 +649,6 @@ fn a_network_review_binds_one_endpoint_and_one_payload_limit() {
     );
     assert_ne!(edited, text);
     assert!(PackagePolicyBaseline::recover_text_with_usage(&edited, Default::default()).is_err());
-    policy.schema_version = crate::encoding::BASELINE_WITH_NETWORK_REQUESTS;
-    assert_eq!(recover(&policy), Ok(policy.clone()));
-    let historical = policy
-        .acceptance_rows_with_limits(Default::default())
-        .unwrap()
-        .0;
-    let old_row = historical
-        .iter()
-        .find(|row| row.kind() == PackagePolicyRowKind::RestrictedBuildRequest)
-        .unwrap();
-    assert!(!old_row.canonical_text().contains("physical_authority"));
-    assert_ne!(old_row.canonical_text(), accepted);
 }
 
 #[test]
@@ -744,7 +657,7 @@ fn receiving_a_udp_reply_requires_a_distinct_current_approval() {
     use build_consent::{
         BuildNetworkPeer, DatagramAccess, RestrictedBuildBounds, RestrictedBuildRequest,
     };
-    let mut policy = policy(Some(vec![1, 3]));
+    let mut policy = policy(vec![1, 3]);
     let peer = BuildNetworkPeer::new("127.0.0.1:9000".parse().unwrap(), 32).unwrap();
     let request = |access| {
         RestrictedBuildRequest::for_udp(
@@ -765,11 +678,6 @@ fn receiving_a_udp_reply_requires_a_distinct_current_approval() {
     assert!(reviewed.contains("receive_datagram_reply") && reviewed.contains("host_network_stack"));
     policy.restricted_build_requests.push((&recv).into());
     assert_eq!(recover(&policy), Ok(policy.clone()));
-    policy.schema_version = crate::encoding::BASELINE_WITH_NETWORK_AUTHORITY;
-    assert_eq!(
-        recover(&policy),
-        Err(PackagePolicyRecoveryError::InvalidValue)
-    );
 }
 
 #[test]
@@ -807,7 +715,7 @@ fn saved_applied_providers_keep_static_arguments_and_check_owner_membership() {
             ],
         )
     };
-    let mut current = policy(Some(vec![1, 3]));
+    let mut current = policy(vec![1, 3]);
     let package = current.package;
     let plan = PackagePolicyProviderPlan {
         plan_name: "linux_x86_64::Reading::FirstReading".into(),
@@ -886,8 +794,7 @@ fn saved_applied_providers_keep_static_arguments_and_check_owner_membership() {
     );
     let mut forged = current.canonical_bytes().unwrap();
     let index = crate::encoding::PACKAGE_POLICY_BASELINE_MAGIC.len();
-    forged[index..index + 2]
-        .copy_from_slice(&crate::encoding::BASELINE_WITH_DOMAIN_REQUIREMENTS.to_le_bytes());
+    forged[index..index + 2].copy_from_slice(&(PACKAGE_POLICY_BASELINE_VERSION - 1).to_le_bytes());
     assert!(PackagePolicyBaseline::recover_canonical(&forged, Default::default()).is_err());
 
     let mut wrong_provider = current.clone();
@@ -971,13 +878,13 @@ fn a_saved_domain_retains_evaluated_access_plan_rules_and_rejects_invalid_shapes
         ],
     };
 
-    let mut baseline = policy(Some(vec![1, 3]));
+    let mut baseline = policy(vec![1, 3]);
     let mut domain = domain_without_requirements();
     domain.access_plan = Some(plan.clone());
     baseline.public_api.domains.push(domain);
     assert_eq!(recover(&baseline), Ok(baseline.clone()));
 
-    let mut alias_baseline = policy(Some(vec![1, 3]));
+    let mut alias_baseline = policy(vec![1, 3]);
     let mut alias = domain_without_requirements();
     alias.requirements = Alias(vec![PackageReviewDomainAtom {
         declaration: identity("Placed"),
@@ -1002,9 +909,9 @@ fn a_saved_domain_retains_evaluated_access_plan_rules_and_rejects_invalid_shapes
     });
     assert!(empty_plan.validate_canonical_structure().is_err());
 
-    // Older schema versions cannot record domain access plans.
+    // Unsupported schema versions are rejected.
     let mut historical = baseline.clone();
-    historical.schema_version = crate::encoding::BASELINE_WITH_PATH_PROGRAM_LAUNCH;
+    historical.schema_version = PACKAGE_POLICY_BASELINE_VERSION - 1;
     assert!(historical.validate_canonical_structure().is_err());
 
     // Unsorted observations fail canonical validation.
@@ -1074,7 +981,7 @@ fn checked_callable(
 
 #[test]
 fn direct_structural_callback_reach_preserves_the_selected_parameter() {
-    let mut baseline = policy(Some(vec![1, 3]));
+    let mut baseline = policy(vec![1, 3]);
     let mut callable = checked_callable("main.omg::apply", Vec::new());
     let signature = PackagePolicyMachineParameterSignature {
         lifetime_parameter_count: 0,
@@ -1113,7 +1020,7 @@ fn direct_structural_callback_reach_preserves_the_selected_parameter() {
     let mut stale = component.clone();
     let header = crate::encoding::CALLABLE_POLICY_MAGIC.len();
     stale[header..header + 2]
-        .copy_from_slice(&crate::encoding::CALLABLE_POLICY_WITH_REACH_MEMBERS.to_le_bytes());
+        .copy_from_slice(&(crate::encoding::PACKAGE_POLICY_BASELINE_VERSION + 1).to_le_bytes());
     assert!(PackagePolicyCallables::recover_canonical(&stale, Default::default()).is_err());
     let mut other = baseline.clone();
     other.callables.callables[0]
@@ -1129,7 +1036,7 @@ fn direct_structural_callback_reach_preserves_the_selected_parameter() {
             .unwrap()
             .0
     );
-    other.schema_version = crate::encoding::BASELINE_WITH_REACH_MEMBERS;
+    other.schema_version = PACKAGE_POLICY_BASELINE_VERSION + 1;
     assert!(other.canonical_bytes().is_err());
     assert!(
         other
@@ -1142,7 +1049,7 @@ fn direct_structural_callback_reach_preserves_the_selected_parameter() {
 
 #[test]
 fn generic_service_reach_keeps_the_binder_and_applied_member() {
-    let mut baseline = policy(Some(vec![1, 3]));
+    let mut baseline = policy(vec![1, 3]);
     let mut callable = checked_callable("main.omg::invoke", Vec::new());
     let application = format!(
         r"trait-application(declaration(nominal\(package-owner\(32:{}\)\,path\(main.omg::Reader\)\)),arguments(integer(0)),lifetimes())",
@@ -1158,16 +1065,12 @@ fn generic_service_reach_keeps_the_binder_and_applied_member() {
         2
     ];
     baseline.callables.callables.push(callable);
-    let mut previous = baseline.clone();
-    previous.schema_version = crate::encoding::BASELINE_WITH_PROJECTED_BORROWS;
-    assert_eq!(recover(&previous), Ok(previous.clone()));
     let rows = |policy: &PackagePolicyBaseline| {
         policy
             .canonical_rows_with_limits(Default::default())
             .unwrap()
             .0
     };
-    assert_eq!(rows(&previous), rows(&baseline));
 
     let member = PackagePolicyReachMember {
         parameter: 0,
@@ -1216,13 +1119,6 @@ fn generic_service_reach_keeps_the_binder_and_applied_member() {
             .members[0] = other;
         assert_ne!(rows(&baseline), rows(&changed));
     }
-    previous.callables = baseline.callables.clone();
-    assert!(previous.canonical_bytes().is_err());
-    assert!(
-        previous
-            .canonical_rows_with_limits(Default::default())
-            .is_err()
-    );
     for invalid in [
         PackagePolicyReachMember {
             parameter: 2,
@@ -1246,7 +1142,7 @@ fn generic_service_reach_keeps_the_binder_and_applied_member() {
 
 #[test]
 fn native_image_load_and_foreign_code_execution_classes_round_trip_distinctly() {
-    let mut baseline = policy(Some(vec![]));
+    let mut baseline = policy(vec![]);
     let image_load = PackageReviewServiceIdentity {
         declaration: identity("core::NativeImageLoad"),
         application: None,
@@ -1322,7 +1218,7 @@ fn domain_uses_and_issuance_rows_round_trip_and_respect_schema_version() {
         at_boundary_or_service: true,
     }];
 
-    let mut baseline = policy(Some(vec![1, 3]));
+    let mut baseline = policy(vec![1, 3]);
     baseline.schema_version = PACKAGE_POLICY_BASELINE_VERSION;
     baseline.public_api.domains = vec![open, restricted];
     baseline
@@ -1347,16 +1243,11 @@ fn domain_uses_and_issuance_rows_round_trip_and_respect_schema_version() {
     assert!(!domain_rows[0].initial_requires_decision());
     assert!(!domain_rows[0].audit_recommended_when_present());
     assert!(domain_rows[0].audit_recommended_on_change());
-
-    // Pre-domain-uses schema rejects populated `uses`.
-    let mut older = baseline.clone();
-    older.schema_version = crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS;
-    assert!(older.validate_canonical_structure().is_err());
 }
 
 #[test]
 fn boundary_callable_retains_and_validates_native_callback_parameters() {
-    let mut baseline = policy(Some(vec![1, 3]));
+    let mut baseline = policy(vec![1, 3]);
     baseline.schema_version = PACKAGE_POLICY_BASELINE_VERSION;
     let boundary = PackagePolicyCallable {
         target_context: PackagePolicyTargetContext::TargetIndependent,

@@ -37,7 +37,6 @@ pub enum PackagePolicyRecoveryError {
     AllocationFailed,
     UnexpectedEnd,
     InvalidTag,
-    RetiredVocabulary, // Closed-vocabulary tag retired without reuse in the current schema.
     InvalidUtf8,
     InvalidIdentity,
     InvalidValue,
@@ -58,12 +57,11 @@ impl fmt::Display for PackagePolicyRecoveryError {
             Self::AllocationFailed => "package policy allocation failed",
             Self::UnexpectedEnd => "package policy ends before its declared fields",
             Self::InvalidTag => "package policy contains an unknown closed-vocabulary tag",
-            Self::RetiredVocabulary => "package policy contains a retired closed-vocabulary tag; recapture the review with the current toolchain",
             Self::InvalidUtf8 => "package policy contains an invalid UTF-8 text field",
             Self::InvalidIdentity => "package policy contains an invalid nominal owner",
             Self::InvalidValue => "package policy contains an invalid field value",
             Self::LengthOverflow => "package policy contains an unrepresentable length",
-            Self::UnsupportedVersion => "unsupported package policy version; preserve source pins and recover with a compatible toolchain",
+            Self::UnsupportedVersion => "unsupported package policy version. Archive the obsolete lock and review current declarations as a fresh project",
             Self::TrailingBytes => "package policy has trailing fields",
             Self::NonCanonicalEncoding => "package policy is not canonically encoded",
         })

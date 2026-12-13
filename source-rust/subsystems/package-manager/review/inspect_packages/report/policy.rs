@@ -33,22 +33,18 @@ pub(super) fn render(
         policy.public_consts().len(),
         policy.public_operators().len()
     )?;
-    match &policy.public_api().type_aliases {
-        Some(aliases) => {
-            writeln!(output, "  public type aliases {}", aliases.len())?;
-            for alias in aliases {
-                writeln!(
-                    output,
-                    "    {} = {}",
-                    names.name(&alias.identity),
-                    alias.expansion.canonical()
-                )?;
-            }
-        }
-        None => writeln!(
+    writeln!(
+        output,
+        "  public type aliases {}",
+        policy.public_api().type_aliases.len()
+    )?;
+    for alias in &policy.public_api().type_aliases {
+        writeln!(
             output,
-            "  public type aliases unavailable in this review format"
-        )?,
+            "    {} = {}",
+            names.name(&alias.identity),
+            alias.expansion.canonical()
+        )?;
     }
     for definition in &policy.public_api().mathematical_definitions {
         writeln!(

@@ -430,11 +430,7 @@ machine build(builder: @mutable BuildPlan) {
     );
 
     // 3. The selected layout conformance and RegisterStorage type alias are published.
-    let aliases = policy
-        .public_api
-        .type_aliases
-        .as_ref()
-        .expect("public type aliases");
+    let aliases = &policy.public_api.type_aliases;
     let storage_alias = aliases
         .iter()
         .find(|alias| alias.identity.path.contains("RegisterStorage"))

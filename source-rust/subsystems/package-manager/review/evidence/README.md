@@ -150,8 +150,8 @@ and requires exact re-encoding without restoring proof tables, granting
 permissions, or certifying assumptions.
 
 `project_checked_package_policy` builds a `PackagePolicyBaseline` for one
-checked root package and target. Its `OMEGA-PACKAGE-POLICY` version 33 envelope
-combines all seven public declaration families, the components above, all
+checked root package and target. Its `OMEGA-PACKAGE-POLICY` version 80 envelope
+combines all public declaration families, the components above, all
 package-owned external supplies (including unused private leaves), dangerous
 permissions and ceiling slack, semantic dependencies, and D29 application links.
 Private semantic consumers group under their package while keeping dependency
@@ -162,11 +162,10 @@ closed intrinsic without specialization state names or execution digests.
 
 Public and nested signatures distinguish no result from an empty data result,
 keep typed crash guards and full progress routes, and keep lexical static and
-lifetime scopes. Signature-bearing components have individual versions in
-`src/encoding/mod.rs` (callable policy is version 18 with authored target
-context). Structural predicate paths store fixed indexes numerically, distinct
-from fields and cases. Older versions require fresh comparison rather than a
-guessed upgrade.
+lifetime scopes. Every policy component uses a single current schema version
+(version 80) in `src/encoding/mod.rs`. Structural predicate paths store fixed
+indexes numerically, distinct from fields and cases. Unknown versions fail
+closed.
 
 One budget governs bytes, elements, allocations, and depth across the whole
 baseline with no nested envelopes or resets. Recovery checks package/target

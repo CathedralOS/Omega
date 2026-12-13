@@ -29,10 +29,8 @@ pub(in crate::encoding::recovery) fn callable_contract(
         ),
     });
     let binding = reader.option(|reader| reader.string())?;
-    if reader.option(|reader| reader.u32())?.is_some()
-        || (kind == PackageReviewContractKind::Requires && binding.is_some())
-    {
-        return Err(Error::RetiredVocabulary);
+    if kind == PackageReviewContractKind::Requires && binding.is_some() {
+        return Err(Error::InvalidValue);
     }
     Ok(PackageReviewCallableContract {
         kind,
@@ -59,25 +57,19 @@ pub(in crate::encoding::recovery) fn contract_fact(
                 arguments: reader.sequence(1, expression)?,
             },
         ),
-        4 => return Err(Error::RetiredVocabulary),
     }))
 }
 
 pub(in crate::encoding::recovery) fn proposition_application(
     reader: &mut Reader<'_>,
 ) -> Result<PackageReviewPropositionApplication, Error> {
-    let application = PackageReviewPropositionApplication {
+    Ok(PackageReviewPropositionApplication {
         declaration: nominal(reader)?,
         binders: reader.sequence(3, proposition_binder)?,
         parameter_types: reader.sequence(8, type_identity)?,
         binder_arguments: reader.sequence(2, binder_argument)?,
         arguments: reader.sequence(1, expression)?,
-    };
-    super::tag!(reader => {
-        0 => (),
-        1 => return Err(Error::RetiredVocabulary),
-    });
-    Ok(application)
+    })
 }
 
 pub(in crate::encoding::recovery) fn binder_argument(
@@ -92,8 +84,7 @@ pub(in crate::encoding::recovery) fn binder_argument(
         0 => PackageReviewPropositionBinderValue::Type(type_identity(reader)?),
         1 => PackageReviewPropositionBinderValue::GenericBinder(reader.u32()?),
         2 => PackageReviewPropositionBinderValue::Integer(reader.string()?),
-        3 => return Err(Error::RetiredVocabulary),
-        4 => PackageReviewPropositionBinderValue::Machine(nominal(reader)?),
+        3 => PackageReviewPropositionBinderValue::Machine(nominal(reader)?),
     });
     Ok(PackageReviewPropositionBinderArgument { kind, value })
 }
@@ -172,7 +163,7 @@ mod codec_tests {
     }
 
     #[test]
-    fn saved_witness_propositions_and_projection_lanes_are_retired() {
+    fn proposition_application_round_trips_and_unknown_tags_are_rejected() {
         use crate::encoding::encode::{encode_contract_fact, encoder::Encoder};
         use crate::record::{PackageReviewNominalIdentity, PackageReviewNominalOwner};
         let fact = PackageReviewContractFact::Proposition(PackageReviewPropositionApplication {
@@ -189,36 +180,26 @@ mod codec_tests {
         });
         let mut encoder = Encoder::bounded(4096);
         encode_contract_fact(&mut encoder, &fact).unwrap();
-        let mut bytes = encoder.finish().unwrap();
+        let bytes = encoder.finish().unwrap();
         let mut reader = Reader::new(&bytes, PackagePolicyRecoveryLimits::default()).unwrap();
         assert_eq!(contract_fact(&mut reader).unwrap(), fact);
         reader.finish().unwrap();
-        assert_eq!(bytes.last(), Some(&0));
-        *bytes.last_mut().unwrap() = 1;
-        let mut reader = Reader::new(&bytes, PackagePolicyRecoveryLimits::default()).unwrap();
-        assert_eq!(contract_fact(&mut reader), Err(Error::RetiredVocabulary));
 
-        // Machine argument kind followed by the retired evidence projection tag.
-        let mut reader = Reader::new(&[2, 3], PackagePolicyRecoveryLimits::default()).unwrap();
-        assert_eq!(binder_argument(&mut reader), Err(Error::RetiredVocabulary));
-        // Requires, absent selector, and a present witness lane at position zero.
+        let mut reader = Reader::new(&[2, 4], PackagePolicyRecoveryLimits::default()).unwrap();
+        assert_eq!(binder_argument(&mut reader), Err(Error::InvalidTag));
+
+        let mut reader = Reader::new(&[4, 0], PackagePolicyRecoveryLimits::default()).unwrap();
+        assert_eq!(contract_fact(&mut reader), Err(Error::InvalidTag));
+
+        // Requires contract with a binding name is rejected.
+        let mut requires_with_binding = vec![0, 1];
+        requires_with_binding.extend_from_slice(&1u64.to_le_bytes());
+        requires_with_binding.push(b'x');
         let mut reader = Reader::new(
-            &[0, 0, 1, 0, 0, 0, 0],
+            &requires_with_binding,
             PackagePolicyRecoveryLimits::default(),
         )
         .unwrap();
-        assert_eq!(
-            callable_contract(&mut reader),
-            Err(Error::RetiredVocabulary)
-        );
-    }
-
-    #[test]
-    fn a_saved_contract_cannot_assert_a_retired_carry_permission() {
-        for tag in 0..4 {
-            let bytes = [4, 3, tag];
-            let mut reader = Reader::new(&bytes, PackagePolicyRecoveryLimits::default()).unwrap();
-            assert_eq!(contract_fact(&mut reader), Err(Error::RetiredVocabulary));
-        }
+        assert_eq!(callable_contract(&mut reader), Err(Error::InvalidValue));
     }
 }

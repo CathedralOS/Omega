@@ -7,7 +7,7 @@ use super::{
     identity::{nominal, owner, package},
     reader::Reader,
 };
-use crate::encoding::{PACKAGE_REPRESENTATION_POLICY_VERSION, REPRESENTATION_POLICY_MAGIC};
+use crate::encoding::REPRESENTATION_POLICY_MAGIC;
 use crate::record::{
     PackagePolicyRepresentation, PackagePolicyRepresentationDemand,
     PackagePolicyRepresentationSelection, PackageReviewOpaqueRepresentationApplicationOrigin,
@@ -16,12 +16,7 @@ use crate::record::{
 };
 
 impl PackagePolicyRepresentation {
-    super::recover_canonical_component!(
-        REPRESENTATION_POLICY_MAGIC,
-        PACKAGE_REPRESENTATION_POLICY_VERSION,
-        policy,
-        validate,
-    );
+    super::recover_canonical_component!(REPRESENTATION_POLICY_MAGIC, policy, validate,);
 }
 
 pub(in crate::encoding::recovery) fn policy(

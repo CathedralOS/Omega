@@ -28,18 +28,16 @@ fn recover_component<Policy>(
     bytes: &[u8],
     limits: PackagePolicyRecoveryLimits,
     magic: &[u8],
-    supports_version: impl FnOnce(u16) -> bool,
-    decode: impl FnOnce(&mut reader::Reader<'_>, u16) -> Result<Policy, Error>,
+    decode: impl FnOnce(&mut reader::Reader<'_>) -> Result<Policy, Error>,
     validate: impl FnOnce(&Policy) -> Result<(), Error>,
     encode: impl FnOnce(&Policy) -> Result<Vec<u8>, crate::encoding::PackageReviewEncodingError>,
 ) -> Result<Policy, Error> {
     let mut reader = reader::Reader::new(bytes, limits)?;
     reader.literal(magic)?;
-    let version = reader.u16()?;
-    if !supports_version(version) {
+    if reader.u16()? != crate::encoding::PACKAGE_POLICY_BASELINE_VERSION {
         return Err(Error::UnsupportedVersion);
     }
-    let policy = decode(&mut reader, version)?;
+    let policy = decode(&mut reader)?;
     reader.finish()?;
     validate(&policy)?;
     reader.canonical_scratch(bytes.len())?;
@@ -50,7 +48,7 @@ fn recover_component<Policy>(
 }
 
 macro_rules! recover_canonical_component {
-    ($magic:expr, $version:expr, $decode:expr, validate $(, also $earlier:expr)* $(,)?) => {
+    ($magic:expr, $decode:expr, validate $(,)?) => {
         pub fn recover_canonical(
             bytes: &[u8],
             limits: PackagePolicyRecoveryLimits,
@@ -59,8 +57,7 @@ macro_rules! recover_canonical_component {
                 bytes,
                 limits,
                 $magic,
-                |version| version == $version $(|| version == $earlier)*,
-                |reader, _| $decode(reader),
+                $decode,
                 |policy| {
                     policy
                         .validate_canonical_structure()
@@ -70,7 +67,7 @@ macro_rules! recover_canonical_component {
             )
         }
     };
-    ($magic:expr, $version:expr, $decode:expr $(,)?) => {
+    ($magic:expr, $decode:expr $(,)?) => {
         pub fn recover_canonical(
             bytes: &[u8],
             limits: PackagePolicyRecoveryLimits,
@@ -79,8 +76,7 @@ macro_rules! recover_canonical_component {
                 bytes,
                 limits,
                 $magic,
-                |version| version == $version,
-                |reader, _| $decode(reader),
+                $decode,
                 |_| Ok(()),
                 Self::canonical_bytes,
             )
@@ -101,46 +97,57 @@ macro_rules! tag {
 pub(crate) use tag;
 
 #[cfg(test)]
-mod integer_aggregate_format_tests {
+mod schema_version_tests {
     use super::{Error, PackagePolicyRecoveryLimits};
     use crate::encoding::{
-        CALLING_POLICY_MAGIC, PACKAGE_POLICY_BASELINE_MAGIC, REPRESENTATION_POLICY_MAGIC,
-        SELECTED_PROVIDER_POLICY_MAGIC, TERMINAL_PERMISSION_POLICY_MAGIC,
+        CALLABLE_POLICY_MAGIC, CALLING_POLICY_MAGIC, EXTERNAL_SUPPLY_POLICY_MAGIC,
+        PACKAGE_POLICY_BASELINE_MAGIC, PACKAGE_POLICY_BASELINE_VERSION,
+        REPRESENTATION_POLICY_MAGIC, SELECTED_PROVIDER_POLICY_MAGIC,
+        TERMINAL_PERMISSION_POLICY_MAGIC,
     };
     use crate::record::{
-        PackagePolicyBaseline, PackagePolicyCallingPlan, PackagePolicyRepresentation,
+        PackagePolicyBaseline, PackagePolicyCallables, PackagePolicyCallingPlan,
+        PackagePolicyExternalExecutableSupply, PackagePolicyRepresentation,
         PackagePolicySelectedProviders, PackagePolicyTerminalPermissions,
     };
 
     #[test]
-    fn physical_calling_components_reject_headers_that_erase_integer_aggregate_class() {
+    fn every_policy_component_rejects_unknown_schema_versions() {
         type Recover = fn(&[u8], PackagePolicyRecoveryLimits) -> Result<(), Error>;
-        // These are the actual predecessor formats, not VERSION - 1: forgetting
-        // to bump any enclosing component must fail before its body is read.
-        let previous: &[(&[u8], u16, Recover)] = &[
-            (PACKAGE_POLICY_BASELINE_MAGIC, 33, |bytes, limits| {
+        let components: &[(&[u8], Recover)] = &[
+            (PACKAGE_POLICY_BASELINE_MAGIC, |bytes, limits| {
                 PackagePolicyBaseline::recover_canonical(bytes, limits).map(|_| ())
             }),
-            (CALLING_POLICY_MAGIC, 16, |bytes, limits| {
+            (EXTERNAL_SUPPLY_POLICY_MAGIC, |bytes, limits| {
+                PackagePolicyExternalExecutableSupply::recover_canonical(bytes, limits).map(|_| ())
+            }),
+            (CALLING_POLICY_MAGIC, |bytes, limits| {
                 PackagePolicyCallingPlan::recover_canonical(bytes, limits).map(|_| ())
             }),
-            (REPRESENTATION_POLICY_MAGIC, 14, |bytes, limits| {
+            (REPRESENTATION_POLICY_MAGIC, |bytes, limits| {
                 PackagePolicyRepresentation::recover_canonical(bytes, limits).map(|_| ())
             }),
-            (SELECTED_PROVIDER_POLICY_MAGIC, 24, |bytes, limits| {
+            (SELECTED_PROVIDER_POLICY_MAGIC, |bytes, limits| {
                 PackagePolicySelectedProviders::recover_canonical(bytes, limits).map(|_| ())
             }),
-            (TERMINAL_PERMISSION_POLICY_MAGIC, 13, |bytes, limits| {
+            (TERMINAL_PERMISSION_POLICY_MAGIC, |bytes, limits| {
                 PackagePolicyTerminalPermissions::recover_canonical(bytes, limits).map(|_| ())
             }),
+            (CALLABLE_POLICY_MAGIC, |bytes, limits| {
+                PackagePolicyCallables::recover_canonical(bytes, limits).map(|_| ())
+            }),
         ];
-        for (magic, version, recover) in previous {
-            let mut bytes = magic.to_vec();
-            bytes.extend_from_slice(&version.to_le_bytes());
-            assert_eq!(
-                recover(&bytes, PackagePolicyRecoveryLimits::default()),
-                Err(Error::UnsupportedVersion)
-            );
+        for (magic, recover) in components {
+            for wrong in
+                (0..PACKAGE_POLICY_BASELINE_VERSION).chain([PACKAGE_POLICY_BASELINE_VERSION + 1])
+            {
+                let mut bytes = magic.to_vec();
+                bytes.extend_from_slice(&wrong.to_le_bytes());
+                assert_eq!(
+                    recover(&bytes, PackagePolicyRecoveryLimits::default()),
+                    Err(Error::UnsupportedVersion)
+                );
+            }
         }
     }
 }

@@ -1,12 +1,14 @@
 # Omega Package Evidence Schema
 
-This reference lists the record kinds, wire tags, and versions of the package
-policy encoding. The retired whole-package review encoding, its canonical rows,
-recovery envelope, and ledger were removed; package review reads only the policy
-baseline and its components. Any "review" version below refers to that retired
-encoding and fixes no current bytes. Proof-interface sections follow
-[source proof contracts](../../../../../wiki/spec/proofs/contracts.md). Readers
-must reject unsupported versions.
+This reference lists the record kinds, wire tags, and schema version of the
+package policy encoding. Package review uses a single current schema version
+(`80`) across the baseline (`OMEGA-PACKAGE-POLICY`), all standalone policy
+components (`OMEGA-EXTERNAL-SUPPLY-POLICY`, `OMEGA-CALLING-POLICY`,
+`OMEGA-REPRESENTATION-POLICY`, `OMEGA-SELECTED-PROVIDER-POLICY`,
+`OMEGA-TERMINAL-PERMISSION-POLICY`, and `OMEGA-CALLABLE-POLICY`), and
+normalized comparison rows (`OMEGA-PACKAGE-POLICY-ROW`). Proof-interface
+sections follow [source proof contracts](../../../../../wiki/spec/proofs/contracts.md).
+Readers must reject any unsupported version.
 
 This documents the encoding and its limits, not a certification requirement for
 installation. The lock stores pins, the graph, compact compiler-derived risk
@@ -15,130 +17,99 @@ and reach checks and native artifact validation stay independent of
 installation.
 
 A selected-provider service method encodes each routed domain membership as a
-counted path followed by its domain identity. Tag 4 marks a membership required
-on entry; tag 5 marks a membership promised on that input on normal return. Both
+counted path followed by its domain identity. Tag 3 marks a membership required
+on entry; tag 4 marks a membership promised on that input on normal return. Both
 precede the little-endian `u32` runtime parameter ordinal, followed by field
-(1), case (2), or fixed-index (3) projections. Paths with only projections
+(0), case (1), or fixed-index (2) projections. Paths with only projections
 (including empty) keep the normal-result encoding. Service validation checks the
 ordinal against the method's parameter count and requires a result for each
 normal-result row.
 
-Whole-package baseline version 76 adds returned-borrow origin tag 3 for public
-trait requirements whose lifetime reaches inside an input or result. Each group
-stores its possible inputs and the result paths they support. An input names
-the structural parameter, access mode, and either its referent or a stored
-path. A path is an ordered sequence of field or case identities, array element
-families, referents, or fixed indices. Changing a sibling field or an input's
-access changes the reviewed trait row. Whole-parameter origins keep tag 1 and
-their existing row bytes. Earlier baselines cannot publish tag 3.
+Public trait requirements always record `structural_parameter_positions` (a
+zero-based `u32` sequence of source positions) after their return type;
+returned-parameter borrows and parameter domain qualifications index this list.
+Returned-borrow origins use tag 0 for whole-parameter borrows, tag 1 for
+invocation-carrier borrows, and tag 2 for projected borrows whose lifetime
+reaches inside an input or result. Each projected group stores its possible
+inputs (naming the structural parameter, access mode, and either its referent
+or a stored path) and the result paths they support. A path is an ordered
+sequence of field or case identities, array element families, referents, or
+fixed indices.
 
-Whole-package baseline version 72 (and selected-provider component version 36)
-stores an applied provider's full static arguments on
-`provider_type_declaration` using tag 2 followed by the provider declaration and
-its canonical `static-application(...)` identity. Unapplied providers keep their
-nominal encoding and earlier row versions.
+Public domains encode requirements with tag 0 (`none`), tag 1 (`inherited`), or
+tag 2 (`alias`), carrying checked atoms (declaration, type arguments, optional
+issuance routes, and optional access plan) plus declaration-level issuance,
+access plan, and checked use sites. Public API baselines always include
+`type_aliases` (binder positions, conformance bounds, and normalized expansion)
+and `mathematical_definitions` (package-owned declaration, ordered parameter
+types, declared result type, and checked source expression whose parameter
+references are positional).
 
-Whole-package baseline version 42 stores service applications in reach,
-synchronous entry, installation, and permission rows: checked declaration plus
-normalized receiver (including static and lifetime arguments). Earlier baselines
-keep nominal identities, and only rows containing an application bump to the new
-row version (standalone callable 20, selected-provider 29, terminal-permission
-16).
+Applied service identities use tag 2 followed by the checked declaration and
+normalized receiver (including static and lifetime arguments); unapplied
+services use the nominal encoding. Applied providers on
+`provider_type_declaration` similarly use tag 2 followed by the provider
+declaration and its canonical `static-application(...)` identity. Provider
+application grants are encoded as tag 2 plus the optional canonical static
+application, with the containing plan identifying provider, package, and target.
+Carried nominal types are recorded in semantic dependencies (tag 2) by supplier,
+declaration path, supplier source digest, and public/private exposure.
 
-Whole-package baseline version 41 records carried nominal types by supplier,
-declaration path, supplier source digest, and public/private exposure. Earlier
-versions cover only original declaration dependencies.
+The external-supply component uses `OMEGA-EXTERNAL-SUPPLY-POLICY` version 80 (max
+4 MiB). It keeps callable and requirement coordinates, all seven binding
+alternatives (tags 0..=6), all five foreign-locator forms (tags 0..=4), target,
+and producer identities, omitting evaluator accounting, schema markers,
+closure/materialization digests, and reconstruction receipts. It uses normalized
+policy signatures: results are optional, static machine contracts keep typed
+crash guards and full progress routes, and trait requirements keep actual
+lifetime arguments plus their equality partition. Typed recovery restores
+signatures, contracts, facts, and expressions and checks exact re-encoding
+without rebuilding compiler artifacts. Normalized bindings keep versioned
+target-profile identities from checked evaluation rather than deployment names
+or CLI aliases. Limits: 65,536 list/recursive entries, depth 128, 4 MiB per
+field, and 64 MiB requested vector/string/box storage (including scratch,
+excluding allocator overhead); callers may tighten but not raise limits. The
+full baseline embeds this component while the lock stores only risk-bearing rows
+beside pins and decisions.
 
-Whole-package baseline version 40 adds the public type-alias inventory (binder
-positions, conformance bounds, and normalized expansion). Older baselines omit
-it. Each alias gets its own public interface row and grants no permission.
-
-Whole-package baseline version 39 records the provider application a Build
-accepted. Selected-provider component version 28 encodes it as tag 2 plus the
-optional canonical static application, with the containing plan identifying
-provider, package, and target. Targets without application grants keep version
-27 and prior lock rows; baselines 37 and 38 remain readable.
-
-Whole-package baseline version 38 adds `structural_parameter_positions` (a
-zero-based `u32` sequence of source positions) after each public trait
-requirement's return type. Returned-parameter borrows and parameter domain
-qualifications index this list. Version 37 omitted it and keeps its original
-bytes when no index requires the list; version 38 public trait rows name version
-38 in their header while keeping version 37 framing elsewhere.
-
-The external-supply component uses `OMEGA-EXTERNAL-SUPPLY-POLICY` version 7 (max
-4 MiB). It keeps callable and requirement coordinates, all eight binding
-alternatives, all four foreign-locator forms, target, and producer identities,
-omitting evaluator accounting, schema markers, closure/materialization digests,
-and reconstruction receipts. It uses normalized policy signatures instead of the
-lossy legacy review signature: results are optional, static machine contracts
-keep typed crash guards and full progress routes, and trait requirements keep
-actual lifetime arguments plus their equality partition. Nested encoding changes
-bump the component version. Typed recovery restores signatures, contracts,
-facts, and expressions and checks exact re-encoding without rebuilding compiler
-artifacts. Normalized bindings keep versioned target-profile identities from
-checked evaluation rather than deployment names or CLI aliases. Limits: 65,536
-list/recursive entries, depth 128, 4 MiB per field, and 64 MiB requested
-vector/string/box storage (including scratch, excluding allocator overhead);
-callers may tighten but not raise limits. The full baseline embeds this
-component while the lock stores only risk-bearing rows beside pins and
-decisions.
-
-`OMEGA-PACKAGE-POLICY` version 13 combines the full inert baseline under those
+`OMEGA-PACKAGE-POLICY` version 80 combines the full inert baseline under those
 same aggregate limits: package, target, public API (traits, conformances,
-domains, consts, operators, data), callables, selected providers, terminal
-permissions, representation, external supplies, dangerous capabilities, slack,
-semantic dependencies, and D29 applications (symbolic demands, closed
-implementations). Child components share the enclosing writer/reader without
-nested envelopes or budget resets. Callable component version 11 adds an
-optional `spelling` (closed operator-token tags) after `supply` to record public
-token binding independently of named-call identity and selected operator
-implementations; adding, removing, or changing the token changes the callable.
-Trait requirements already store their spelling. Callable version 5 and baseline
-version 6 reject rather than defaulting or reconstructing the missing field.
+domains, propositions, consts, operators, data, type aliases, mathematical
+definitions), callables, selected providers, terminal permissions,
+representation, native bindings, external supplies, dangerous capabilities,
+slack, semantic dependencies, D29 applications (symbolic demands, closed
+implementations), restricted build requests, service audits, and component
+assumptions. Child components share the enclosing writer/reader without nested
+envelopes or budget resets. Callables carry an optional `spelling` (closed
+operator-token tags) after `supply` to record public token binding independently
+of named-call identity and selected operator implementations.
 
 After `declared_service_reach`, each callable carries `service_reach_dependency`:
-duplicate-free ordered concrete nominal services and ordered `u32` parameter
-ordinals in its full static list. Each ordinal must name an existing nominal
-machine contract (keeping trait and requirement identities) in versions through
-callable 23 and baseline 77. Capture checks dependencies against independent inference; recovery
-validates scope and canonical re-encoding, not compiler derivations. Callable
-version 3 and baseline version 2 reject rather than inventing missing
-dependencies.
+duplicate-free ordered concrete nominal services, ordered `u32` parameter
+ordinals in its full static list (naming either a nominal machine contract or a
+structural machine contract with no static or lifetime arguments of its own),
+and ordered selected record members (static parameter ordinal, declaring trait,
+portable trait application, requirement declaration, and ordered method
+arguments). Capture checks dependencies against independent inference; recovery
+validates scope and canonical re-encoding, not compiler derivations.
 
-Callable version 23 and baseline version 77 add a sequence of selected record
-members after the machine parameter ordinals. Each member records its static
-parameter ordinal, declaring trait, portable trait application, requirement
-declaration and ordered method arguments. Changing which method a generic body
-invokes changes its callable comparison row even when both implementations
-currently reach the same services. Earlier baselines retain their layout.
-Standalone callable components and comparison rows use the earlier layout
-when they contain no selected record members.
+All standalone components (`OMEGA-CALLING-POLICY`,
+`OMEGA-TERMINAL-PERMISSION-POLICY`, `OMEGA-REPRESENTATION-POLICY`,
+`OMEGA-SELECTED-PROVIDER-POLICY`, `OMEGA-EXTERNAL-SUPPLY-POLICY`, and
+`OMEGA-CALLABLE-POLICY`) use version 80. Calling applications and service
+signatures keep a supplying-application lifetime count and the root trait's
+explicit lifetime coordinates, ordered as root binders, supplying conformance
+binders, then requirement binders. Regions shared between a trait lifetime
+argument and a supplied type keep the same coordinate; uninstantiated services
+have no supplying binders and keep the identity map. Signatures also preserve
+exact nominal case membership via contract-expression tag 22 (recursive subject
+plus exact nominal case, with no RHS value or operator selection). Unknown
+versions fail without guessing. Source pins, graph edges, and decisions belong
+in the lock envelope; compiler proofs and source tracking are not policy
+identity or substitutes for fresh checking.
 
-Callable version 24 and baseline version 78 also allow a direct callback
-ordinal to name a structural machine contract with no static or lifetime
-arguments of its own. The binder publishes its complete signature, including
-whether its service ceiling is open or explicitly empty. The earlier formats
-continue to encode rows that only use their original dependency kinds.
-
-Calling, terminal-permission, and representation components are
-version 8; selected-provider is version 10; external-supply is version 7.
-Calling applications and service signatures keep a supplying-application
-lifetime count and the root trait's explicit lifetime coordinates, ordered as
-root binders, supplying conformance binders, then requirement binders. Regions
-shared between a trait lifetime argument and a supplied type keep the same
-coordinate; uninstantiated services have no supplying binders and keep the
-identity map. Older components reject rather than guessing omitted scopes.
-Signatures also preserve exact nominal case membership via contract-expression
-tag 22 (recursive subject plus exact nominal case, with no RHS value or operator
-selection). Conformance and physical-calling schemas remain version 1, and
-existing expression tags keep their encoding. Unknown versions fail without
-guessing. Source pins, graph edges, and decisions belong in the lock envelope;
-compiler proofs and source tracking are not policy identity or substitutes for
-fresh checking.
-
-Domain establishment routes keep checked-requirement tag 0 and
-boundary-requirement tag 1 (with trait and requirement identities) and add
+Domain establishment routes keep checked-requirement tag 0,
+boundary-requirement tag 1 (with trait and requirement identities), and
 exact-machine tag 2 (package owner plus normalized callable identity including
 overload shape and attached owner). Canonical ordering sorts by kind and
 payload. Public exact-machine routes survive binary and text recovery. Private
@@ -147,11 +118,9 @@ their source occurrences stay public authorization metadata under ordinary
 ownership, dependency, and visibility checks. Recovery validates inert encoding
 only and grants no qualification permission.
 
-Structural predicate paths keep field tag 0 and case tag 1 (string payloads) and
-add fixed-index tag 2 (little-endian `u64`). Indexes are numeric coordinates,
-not names; old decoders reject tag 2 and old envelopes fail recovery. Recovery
-checks framing and preserves coordinates without reconstructing array
-declarations or granting projections.
+Structural predicate paths use field tag 0, case tag 1 (string payloads), and
+fixed-index tag 2 (little-endian `u64`). Recovery checks framing and preserves
+coordinates without reconstructing array declarations or granting projections.
 
 Text format version 1 starts with `omega_package_policy_text 1` + LF, names the
 binary format and baseline schema, and encodes `field <name> { ... }`,
@@ -159,7 +128,7 @@ binary format and baseline schema, and encodes `field <name> { ... }`,
 `option none`, `option some { ... }`, and `tag <variant> <byte>` (static names
 use lowercase ASCII, digits, and underscores). Numeric primitives use explicit
 widths and decimal spelling; plain computational integers use primitive type tag
-13 plus signedness with no width; booleans use `true` or `false`. Strings and
+5 plus signedness with no width; booleans use `true` or `false`. Strings and
 bytes use quoted ASCII with `\"`, `\\`, and lowercase `\xhh` escapes, preserving
 UTF-8 losslessly. Digests are 64 lowercase hex digits. Indentation is two spaces
 per scope, every line ends in LF, and traversal defines field order. Recovery
@@ -170,31 +139,26 @@ elements, 128 semantic depth, and 64 MiB owned-storage caps (rebuilt binary
 capacity is charged up front; verification allocates no second text buffer). It
 adds no proof, acceptance, or replay fields.
 
-Normalized audit rows use version 2 (independent of legacy review row 96):
-binary starts with `OMEGA-PACKAGE-POLICY-ROW` + NUL, text starts with
+Normalized audit rows use version 80 (`PACKAGE_POLICY_ROW_VERSION`): binary
+starts with `OMEGA-PACKAGE-POLICY-ROW` + NUL, text starts with
 `omega_package_policy_row_text 1` + LF. Each row binds row/baseline schemas,
-package, target, kind, initial/update decision classification, audit
-classifications, full policy value, and a semantic key naming the compared
+package, target, kind (tags 0..=28), initial/update decision classification,
+audit classifications, full policy value, and a semantic key naming the compared
 declaration or application (not a report index). Only explicit risk requirements
 need approval initially or on update; ordinary API changes do not. Closed kinds:
-header, seven public declaration families, callable, selected-provider
+header, nine public declaration families, callable, selected-provider
 association (plans, families, and closed D29 implementations kept together to
 preserve plan links), terminal service and permission, representation
 (target, declaration, availability, selection, demand), external supply,
-dangerous capability and slack, semantic dependency, and symbolic boundary
-demand. Duplicate kind/key pairs fail. Row text is not a whole-baseline recovery
-envelope. Projection limits: 65,536 rows, 128 MiB row-table/buffer storage,
-1,048,576 sequence/recursive entries across sizing and writing, semantic depth
-128, and per-row caps of 1 MiB key, 4 MiB binary, and 32 MiB text (callers may
-only lower caps). Sizing and charging happen before allocation, and one budget
-can span both compared graphs (excluding allocator overhead and borrowed policy).
-
-Baseline version 79 adds a public mathematical definition inventory after type
-aliases. Each row (tag 29) records its package-owned declaration, the ordered
-parameter types, the declared result type and its checked source expression.
-Names in the expression refer to parameters by position. Changing a parameter
-name preserves the row, while changing the body or a type changes it. Baselines
-through version 78 keep their original encoding.
+dangerous capability and slack, semantic dependency, symbolic boundary demand,
+restricted build request, service audit, native binding, component assumption,
+and domain issuance. Duplicate kind/key pairs fail. Row text is not a
+whole-baseline recovery envelope. Projection limits: 65,536 rows, 128 MiB
+row-table/buffer storage, 1,048,576 sequence/recursive entries across sizing and
+writing, semantic depth 128, and per-row caps of 1 MiB key, 4 MiB binary, and
+32 MiB text (callers may only lower caps). Sizing and charging happen before
+allocation, and one budget can span both compared graphs (excluding allocator
+overhead and borrowed policy).
 
 ## Current capture support
 
@@ -257,24 +221,21 @@ Crash predicates are upper-bound guards, not proved requires/ensures facts.
 Projection checks the rederived crash capsule, declaration selections, and
 operands without requiring proof-place dependency rows (omitted for guards).
 
-Structural runtime-requirement scalars encode wrapping, saturating, and trapping
-conversions as tags 11, 12, and 13 (target primitive + recursive operand) and
-representation views as tag 14 (keeping bit reinterpretation separate from
-numeric conversion). Operands keep their source type, and neither capture nor
-recovery proves a trapping expression returns normally. Tag 15 encodes a
-collection's entry-parameter ordinal and structural path (live extent, not
-capacity: elements for element views, bytes for byte views/fields). Tag 16
-encodes entry ordinal, collection path, first index, inner indices, element
-path, and primitive result type, keeping each index's bounds check instead of
-flattening to an offset. Compiler-local storage handles cannot encode as entry
-parameters. Callable validation checks scopes recursively across selectors and
-rejects private locals and assignment-only indexes. Recovery keeps shared limits
-and stays inert. This vocabulary versions review 138, rows 96, callable 8, and
-baseline 9. Not every written requirement reaches these tags yet: Psi 05 entry
-normalization currently declines indexed reads, nonempty-path lengths, policy
-casts, and representation views (whole-view entry lengths pass;
-membership-derived requirements use a separate producer; `CRASH-CONTRACT` tracks
-general entry normalization). Capture never invents omitted trees.
+Structural runtime-requirement scalars encode representation views as tag 11
+(keeping bit reinterpretation separate from numeric conversion). Operands keep
+their source type. Tag 12 encodes a collection's entry-parameter ordinal and
+structural path (live extent, not capacity: elements for element views, bytes
+for byte views/fields). Tag 13 encodes entry ordinal, collection path, first
+index, inner indices, element path, and primitive result type, keeping each
+index's bounds check instead of flattening to an offset. Compiler-local storage
+handles cannot encode as entry parameters. Callable validation checks scopes
+recursively across selectors and rejects private locals and assignment-only
+indexes. Recovery keeps shared limits and stays inert. Not every written
+requirement reaches these tags yet: Psi 05 entry normalization currently
+declines indexed reads, nonempty-path lengths, policy casts, and representation
+views (whole-view entry lengths pass; membership-derived requirements use a
+separate producer; `CRASH-CONTRACT` tracks general entry normalization). Capture
+never invents omitted trees.
 
 Outcome-specific guarantees keep result-data/case identity and canonical facts
 tied to their guarded owner; order does not matter, moving a fact across cases
@@ -369,12 +330,11 @@ table (including private/unselected rows), retaining requirement/application,
 target, immutable supplier, calling policy, atomic locator, and selection/eval
 origin—neither a `via` span nor a synthetic forwarder is an identity anchor.
 
-Native binding rows use tag 0 (monomorphic) and tag 1 (closed generic
-application), each with one checked plan. Baseline version 67 adds tag 2 for a
-generic import with no concrete application on the target: authored callable,
-signature, named unbound parameters, selected policy (or target default), source
-occurrence, evaluated import digest, and empty calling-plan list. Concrete
-caller tuples each get their own row; older concrete rows keep their encoding.
+Native binding rows use tag 0 (monomorphic), tag 1 (closed generic
+application), and tag 2 (generic import with no concrete application on the
+target: authored callable, signature, named unbound parameters, selected policy
+or target default, source occurrence, evaluated import digest, and empty
+calling-plan list). Concrete caller tuples each get their own row.
 
 The materializer still captures typed `via` expressions and bodyless
 declarations as legacy migration work under `BUILD-OWNED-NATIVE-BINDINGS` in
@@ -441,13 +401,9 @@ Congruence-only lift, closed literal args, generic/private/unselected/wrong-pack
 or drifted batches remain unsupported, as do executable quotient requests. This
 row does not finish the mathematical-proof migration.
 
-## Retired proposition bodies and witness records
+## Propositions and contracts
 
-Public proposition body tags `1` (witness) and `2` (transparent formula),
-proposition-application evidence tag `1`, and
-proposition binder-value tag `3` are retired. Recovery rejects them with
-`RetiredVocabulary`; their tag numbers are not reused. Current applications keep
-the fact-only evidence marker `0`. Callable contracts keep an absent witness-lane
-marker for byte compatibility, and recovery rejects a present lane or a named
-`requires` binding. Names on `ensures` remain guarantee selectors. Trait
+Public propositions carry only the primitive body tag `0`. Callable contracts
+do not carry witness lanes, and recovery rejects a named `requires` binding as
+an invalid value. Names on `ensures` remain guarantee selectors. Trait
 conformance interfaces retain their ordinary validation and encoding.
