@@ -249,6 +249,21 @@ public machine test_owned_cleanup_materialization_and_site_counts()
     fail_if(res.status != |own|::CLEANUP_OK || res.materialized_count != 1u64);
     fail_if(out_rows[0u64].edge_id != 11u64 || out_rows[0u64].action_ordinal != 1u64 || out_rows[0u64].requires_count != 3u64);
 
+    // Duplicate pending cleanup site (edge 11, ordinal 1 repeated) is skipped without double-minting.
+    let dup_pending_actions: [|own|::CleanupActionRow; 3] = [actions[0u64], actions[1u64], actions[1u64]];
+    let dup_pending_res: |own|::MaterializeCleanupsOut = |own|::materialize_owned_cleanups(
+        @dup_pending_actions[..],
+        3u64,
+        @types[..],
+        1u64,
+        @machines[..],
+        2u64,
+        @one_existing[..],
+        1u64,
+        @mutable out_rows[..]
+    );
+    fail_if(dup_pending_res.status != |own|::CLEANUP_OK || dup_pending_res.materialized_count != 1u64);
+
     // Duplicate existing site rejected.
     let dup_res: |own|::MaterializeCleanupsOut = |own|::materialize_owned_cleanups(
         @actions[..],

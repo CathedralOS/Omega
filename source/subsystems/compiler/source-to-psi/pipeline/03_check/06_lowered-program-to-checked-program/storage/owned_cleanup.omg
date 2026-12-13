@@ -174,6 +174,30 @@ machine count_existing_site_loop(
     }
 }
 
+machine already_materialized_site_loop(
+    out_rows: @[MaterializedCleanupRow],
+    written: u64,
+    caller_machine: u64,
+    edge_id: u64,
+    action_ordinal: u64,
+    index: u64
+) -> bool
+    requires written <= out_rows.length
+    requires index <= written
+    terminates by written - index
+{
+    match index < written {
+        false -> false,
+        true -> {
+            let row: MaterializedCleanupRow = out_rows[index];
+            match row.caller_machine == caller_machine && row.edge_id == edge_id && row.action_ordinal == action_ordinal {
+                true -> true,
+                false -> already_materialized_site_loop(out_rows, written, caller_machine, edge_id, action_ordinal, index + 1u64)
+            }
+        }
+    }
+}
+
 machine materialize_actions_loop(
     actions: @[CleanupActionRow],
     action_count: u64,
@@ -243,7 +267,14 @@ machine materialize_actions_loop(
                                             match existing > 1u64 {
                                                 true -> MaterializeCleanupsOut { status: CLEANUP_ERR_DUP_SITE, materialized_count: written },
                                                 false ->
-                                                    match existing == 1u64 {
+                                                    match existing == 1u64 || already_materialized_site_loop(
+                                                            out_rows,
+                                                            written,
+                                                            act.caller_machine,
+                                                            act.edge_id,
+                                                            act.action_ordinal,
+                                                            0u64
+                                                        ) {
                                                         true ->
                                                             materialize_actions_loop(
                                                                 actions,
