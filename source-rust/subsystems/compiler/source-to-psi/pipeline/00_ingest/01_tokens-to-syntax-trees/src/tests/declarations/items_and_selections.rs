@@ -679,30 +679,62 @@ fn service_exclusion_retains_namespace_type_path_and_explicit_build_argument() {
 }
 
 #[test]
-fn service_exclusion_rejects_retired_receiver_calls() {
-    for (source, expected) in [
-        (
-            "machine build(builder: @mutable Build) { builder.exclude_service::<host::Console, other::Log>(); }",
-            "receiver-style service exclusion is retired",
-        ),
-        (
-            "machine build(builder: @mutable Build) { builder.exclude_service::<host::Console>(1); }",
-            "receiver-style service exclusion is retired",
-        ),
-        (
-            "machine build(builder: @mutable Build) { builder.exclude_service::<>(); }",
-            "exclude_service",
-        ),
+fn empty_static_arguments_on_member_calls_are_rejected() {
+    for source in [
+        "machine build(builder: @mutable Build) { builder.exclude_service::<>(); }",
+        "machine build(builder: @mutable Build) { Build::exclude_service::<>(builder); }",
     ] {
         let tokens = Lexer::new(source)
             .tokenize()
-            .expect("tokenize rejected service exclusion");
+            .expect("tokenize empty static arguments call");
         let error = parse_syntax_trees(&tokens)
             .err()
-            .unwrap_or_else(|| panic!("a malformed service exclusion must not parse: {source}"));
+            .unwrap_or_else(|| panic!("empty static arguments must not parse: {source}"));
         let message = format!("{error:?}");
-        assert!(message.contains(expected), "{source}: {message}");
+        assert!(
+            message.contains("expected explicit generic arguments followed by a call"),
+            "{source}: {message}"
+        );
     }
+}
+
+#[test]
+fn user_defined_receiver_methods_with_build_names_parse_as_calls() {
+    let source = "machine demo(value: u32) -> u32 { _ = value.exclude_service::<u32>(1); 0 }";
+    let parsed = crate::tests::parse_source(source);
+    let call = parsed
+        .expressions
+        .iter_expressions()
+        .find_map(|(_, expression)| match expression {
+            ExpressionNode::Call(call) if call.target.as_str(&parsed) == "exclude_service" => {
+                Some(call)
+            }
+            _ => None,
+        })
+        .expect("user-defined receiver call");
+
+    assert!(!call.target_is_static);
+    assert_eq!(call.machine_arguments.len(), 1);
+    assert_eq!(
+        parsed.expressions.expression_handles(call.arguments).len(),
+        1
+    );
+}
+
+#[test]
+fn legacy_numbered_data_field_fails_without_retired_stub() {
+    let source = "data Foo { 0: x: u32; }";
+    let tokens = Lexer::new(source)
+        .tokenize()
+        .expect("tokenize invalid numbered field");
+    let error =
+        parse_syntax_trees(&tokens).expect_err("legacy numbered field syntax must not parse");
+    let message = format!("{error:?}");
+    let lowercase_message = message.to_ascii_lowercase();
+    assert!(
+        message.contains("expected identifier") && !lowercase_message.contains("retired"),
+        "expected natural identifier parse error without retired stub wording: {message}"
+    );
 }
 
 #[test]

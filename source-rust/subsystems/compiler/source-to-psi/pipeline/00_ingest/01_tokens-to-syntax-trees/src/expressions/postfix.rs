@@ -83,32 +83,6 @@ pub(crate) fn parse_member_suffix<'tokens, 'source>(
     };
     access_source_span.span.end = member.source_span().span.end;
 
-    if qualifier.is_none()
-        && (rest.at_expression_arguments() || rest.at_punctuation(PunctuationKind::Less))
-    {
-        let retired = match member.as_str(syntax_trees) {
-            "accept_boundary" => Some(
-                "receiver-style boundary acceptance is retired; use Build::accept_boundary::<Boundary>(builder)",
-            ),
-            "select_provider" => Some(
-                "receiver-style provider selection is retired; use Build::select_provider::<Slot, Provider>(builder)",
-            ),
-            "exclude_service" => Some(
-                "receiver-style service exclusion is retired; use Build::exclude_service::<BoundaryTrait>(builder)",
-            ),
-            "select_representation" => Some(
-                "receiver-style representation selection is retired; use Build::select_representation::<Opaque, Conformance>(builder)",
-            ),
-            "require_wire_compatibility" => Some(
-                "receiver-style wire compatibility is retired; use Build::require_wire_compatibility::<Edge, Lineage, Local, Peer, Fact>(builder)",
-            ),
-            _ => None,
-        };
-        if let Some(message) = retired {
-            return Err(rest.error_here(message));
-        }
-    }
-
     let member_span = member.source_span();
     expression = syntax_trees
         .expressions
