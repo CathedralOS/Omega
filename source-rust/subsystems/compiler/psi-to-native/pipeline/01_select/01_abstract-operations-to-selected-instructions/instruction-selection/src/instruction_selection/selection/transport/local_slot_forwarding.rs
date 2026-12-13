@@ -152,23 +152,61 @@ fn compute_known_zero_extended_bytes(
         }
     }
     if !copy_edges.is_empty() {
-        loop {
-            let mut changed = false;
-            for &(src, dst) in &copy_edges {
-                if let (Some(&src_w), Some(dst_w)) =
-                    (width.get(src.0 as usize), width.get(dst.0 as usize))
-                    && src_w < *dst_w
-                {
-                    width[dst.0 as usize] = src_w;
-                    changed = true;
-                }
+        let (offsets, edge_indices) =
+            build_vreg_edge_csr(vreg_count, &copy_edges, |(src, _)| src.0 as usize);
+        let mut in_worklist = vec![false; vreg_count];
+        let mut worklist = std::collections::VecDeque::new();
+        for (vreg_index, &w) in width.iter().enumerate() {
+            if w < 8 && offsets[vreg_index] < offsets[vreg_index + 1] {
+                in_worklist[vreg_index] = true;
+                worklist.push_back(vreg_index);
             }
-            if !changed {
-                break;
+        }
+        while let Some(src_index) = worklist.pop_front() {
+            in_worklist[src_index] = false;
+            let src_width = width[src_index];
+            for &edge_index in &edge_indices[offsets[src_index]..offsets[src_index + 1]] {
+                let dst_index = copy_edges[edge_index].1.0 as usize;
+                if dst_index < vreg_count && src_width < width[dst_index] {
+                    width[dst_index] = src_width;
+                    if offsets[dst_index] < offsets[dst_index + 1] && !in_worklist[dst_index] {
+                        in_worklist[dst_index] = true;
+                        worklist.push_back(dst_index);
+                    }
+                }
             }
         }
     }
     width
+}
+
+fn build_vreg_edge_csr<T>(
+    vreg_count: usize,
+    edges: &[T],
+    edge_src: impl Fn(&T) -> usize,
+) -> (Vec<usize>, Vec<usize>) {
+    let mut offsets = vec![0usize; vreg_count + 1];
+    for edge in edges {
+        let src_index = edge_src(edge);
+        if src_index < vreg_count {
+            offsets[src_index + 1] += 1;
+        }
+    }
+    for vreg_index in 0..vreg_count {
+        offsets[vreg_index + 1] += offsets[vreg_index];
+    }
+    let total_edges = offsets[vreg_count];
+    let mut cursor = offsets[..vreg_count].to_vec();
+    let mut edge_indices = vec![0usize; total_edges];
+    for (edge_index, edge) in edges.iter().enumerate() {
+        let src_index = edge_src(edge);
+        if src_index < vreg_count {
+            let write_slot = cursor[src_index];
+            edge_indices[write_slot] = edge_index;
+            cursor[src_index] = write_slot + 1;
+        }
+    }
+    (offsets, edge_indices)
 }
 
 fn can_take_return_fixed_use(function: &SelectedFunction, reg: VirtualRegisterId) -> bool {
@@ -451,39 +489,51 @@ pub(super) fn forward_local_slot_loads(
         return false;
     }
     if !addr_edges.is_empty() {
-        loop {
-            let mut changed = false;
-            for &(src, dst, delta) in &addr_edges {
+        let (offsets, edge_indices) =
+            build_vreg_edge_csr(vreg_count, &addr_edges, |(src, _, _)| src.0 as usize);
+        let mut worklist = std::collections::VecDeque::new();
+        for (vreg_index, slot_entry) in local_addr.iter().enumerate() {
+            if slot_entry.is_some() && offsets[vreg_index] < offsets[vreg_index + 1] {
+                worklist.push_back(vreg_index);
+            }
+        }
+        while let Some(src_index) = worklist.pop_front() {
+            let Some((slot, off)) = local_addr[src_index] else {
+                continue;
+            };
+            for &edge_index in &edge_indices[offsets[src_index]..offsets[src_index + 1]] {
+                let (_, dst, delta) = addr_edges[edge_index];
                 let dst_idx = dst.0 as usize;
                 if dst_idx < vreg_count
                     && local_addr[dst_idx].is_none()
-                    && let Some((slot, off)) = local_addr.get(src.0 as usize).copied().flatten()
                     && let Some(new_off) = off.checked_add(delta)
                 {
                     local_addr[dst_idx] = Some((slot, new_off));
-                    changed = true;
+                    if offsets[dst_idx] < offsets[dst_idx + 1] {
+                        worklist.push_back(dst_idx);
+                    }
                 }
-            }
-            if !changed {
-                break;
             }
         }
     }
     if has_param_ptr && !param_edges.is_empty() {
-        loop {
-            let mut changed = false;
-            for &(src, dst) in &param_edges {
-                let dst_idx = dst.0 as usize;
-                if dst_idx < vreg_count
-                    && !param_ptr[dst_idx]
-                    && param_ptr.get(src.0 as usize).copied().unwrap_or(false)
-                {
-                    param_ptr[dst_idx] = true;
-                    changed = true;
-                }
+        let (offsets, edge_indices) =
+            build_vreg_edge_csr(vreg_count, &param_edges, |(src, _)| src.0 as usize);
+        let mut worklist = std::collections::VecDeque::new();
+        for (vreg_index, &is_param) in param_ptr.iter().enumerate() {
+            if is_param && offsets[vreg_index] < offsets[vreg_index + 1] {
+                worklist.push_back(vreg_index);
             }
-            if !changed {
-                break;
+        }
+        while let Some(src_index) = worklist.pop_front() {
+            for &edge_index in &edge_indices[offsets[src_index]..offsets[src_index + 1]] {
+                let dst_idx = param_edges[edge_index].1.0 as usize;
+                if dst_idx < vreg_count && !param_ptr[dst_idx] {
+                    param_ptr[dst_idx] = true;
+                    if offsets[dst_idx] < offsets[dst_idx + 1] {
+                        worklist.push_back(dst_idx);
+                    }
+                }
             }
         }
     }
@@ -1107,18 +1157,26 @@ fn compute_ssa_const_u64(function: &SelectedFunction, usage: &RegisterUsage) -> 
         }
     }
     if any_const && !copy_edges.is_empty() {
-        loop {
-            let mut changed = false;
-            for &(src, dst) in &copy_edges {
-                if let Some(val) = const_u64.get(src.0 as usize).copied().flatten()
-                    && const_u64[dst.0 as usize].is_none()
-                {
-                    const_u64[dst.0 as usize] = Some(val);
-                    changed = true;
-                }
+        let (offsets, edge_indices) =
+            build_vreg_edge_csr(vreg_count, &copy_edges, |(src, _)| src.0 as usize);
+        let mut worklist = std::collections::VecDeque::new();
+        for (vreg_index, entry) in const_u64.iter().enumerate() {
+            if entry.is_some() && offsets[vreg_index] < offsets[vreg_index + 1] {
+                worklist.push_back(vreg_index);
             }
-            if !changed {
-                break;
+        }
+        while let Some(src_index) = worklist.pop_front() {
+            let Some(val) = const_u64[src_index] else {
+                continue;
+            };
+            for &edge_index in &edge_indices[offsets[src_index]..offsets[src_index + 1]] {
+                let dst_idx = copy_edges[edge_index].1.0 as usize;
+                if dst_idx < vreg_count && const_u64[dst_idx].is_none() {
+                    const_u64[dst_idx] = Some(val);
+                    if offsets[dst_idx] < offsets[dst_idx + 1] {
+                        worklist.push_back(dst_idx);
+                    }
+                }
             }
         }
     }
@@ -1334,39 +1392,47 @@ pub(super) fn eliminate_dead_local_slot_stores(
         }
     }
     if any_local_addr_root && !addr_edges.is_empty() {
-        loop {
-            let mut changed = false;
-            for &(src, dst, delta) in &addr_edges {
-                if let Some((s_idx, base_off)) = local_addr.get(src.0 as usize).copied().flatten() {
-                    let dst_idx = dst.0 as usize;
-                    if !usage.is_ssa_value(dst)
-                        || is_entry_fixed(function, dst)
-                        || dst_idx >= vreg_count
-                    {
-                        escaped[s_idx] = true;
-                        addr_clean[s_idx] = false;
-                        continue;
+        let (offsets, edge_indices) =
+            build_vreg_edge_csr(vreg_count, &addr_edges, |(src, _, _)| src.0 as usize);
+        let mut worklist = std::collections::VecDeque::new();
+        for (vreg_index, entry) in local_addr.iter().enumerate() {
+            if entry.is_some() && offsets[vreg_index] < offsets[vreg_index + 1] {
+                worklist.push_back(vreg_index);
+            }
+        }
+        while let Some(src_index) = worklist.pop_front() {
+            let Some((s_idx, base_off)) = local_addr[src_index] else {
+                continue;
+            };
+            for &edge_index in &edge_indices[offsets[src_index]..offsets[src_index + 1]] {
+                let (_, dst, delta) = addr_edges[edge_index];
+                let dst_idx = dst.0 as usize;
+                if !usage.is_ssa_value(dst)
+                    || is_entry_fixed(function, dst)
+                    || dst_idx >= vreg_count
+                {
+                    escaped[s_idx] = true;
+                    addr_clean[s_idx] = false;
+                    continue;
+                }
+                let Some(total_off) = base_off.checked_add(delta) else {
+                    escaped[s_idx] = true;
+                    addr_clean[s_idx] = false;
+                    continue;
+                };
+                if local_addr[dst_idx].is_none() {
+                    local_addr[dst_idx] = Some((s_idx, total_off));
+                    if offsets[dst_idx] < offsets[dst_idx + 1] {
+                        worklist.push_back(dst_idx);
                     }
-                    let Some(total_off) = base_off.checked_add(delta) else {
-                        escaped[s_idx] = true;
-                        addr_clean[s_idx] = false;
-                        continue;
-                    };
-                    if local_addr[dst_idx].is_none() {
-                        local_addr[dst_idx] = Some((s_idx, total_off));
-                        changed = true;
-                    } else if local_addr[dst_idx] != Some((s_idx, total_off)) {
-                        escaped[s_idx] = true;
-                        addr_clean[s_idx] = false;
-                        if let Some((other_idx, _)) = local_addr[dst_idx] {
-                            escaped[other_idx] = true;
-                            addr_clean[other_idx] = false;
-                        }
+                } else if local_addr[dst_idx] != Some((s_idx, total_off)) {
+                    escaped[s_idx] = true;
+                    addr_clean[s_idx] = false;
+                    if let Some((other_idx, _)) = local_addr[dst_idx] {
+                        escaped[other_idx] = true;
+                        addr_clean[other_idx] = false;
                     }
                 }
-            }
-            if !changed {
-                break;
             }
         }
     }

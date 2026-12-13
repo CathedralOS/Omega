@@ -264,3 +264,583 @@ public machine chk_intersect(
         false -> a
     }
 }
+
+public data AddrEdge [copy] {
+    dst_vreg: u64;
+    byte_delta: u64;
+}
+
+public data LocalAddrState [copy] {
+    valid: bool;
+    slot_index: u64;
+    byte_offset: u64;
+}
+
+machine seed_narrow_widths_loop(
+    vreg_index: u64,
+    vreg_count: u64,
+    widths: @[u64],
+    copy_offsets: @[u64],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u64],
+    queue_len: u64
+) -> u64
+    requires vreg_count <= 256u64
+    requires vreg_count <= widths.length
+    requires vreg_count + 1u64 <= copy_offsets.length
+    requires vreg_count <= in_worklist.length
+    requires vreg_count <= worklist.length
+    requires vreg_index <= vreg_count
+    requires queue_len <= vreg_index
+    terminates by vreg_count - vreg_index
+{
+    match vreg_index >= vreg_count {
+        true -> queue_len,
+        false ->
+            match widths[vreg_index] < 8u64 && copy_offsets[vreg_index] < copy_offsets[vreg_index + 1u64] {
+                true -> {
+                    in_worklist[vreg_index] = true;
+                    worklist[queue_len] = vreg_index;
+                    seed_narrow_widths_loop(vreg_index + 1u64, vreg_count, widths, copy_offsets, in_worklist, worklist, queue_len + 1u64)
+                },
+                false -> {
+                    in_worklist[vreg_index] = false;
+                    seed_narrow_widths_loop(vreg_index + 1u64, vreg_count, widths, copy_offsets, in_worklist, worklist, queue_len)
+                }
+            }
+    }
+}
+
+machine relax_width_edges_step(
+    edge_pos: u64,
+    edge_end: u64,
+    src_width: u64,
+    vreg_count: u64,
+    copy_offsets: @[u64],
+    copy_targets: @[u64],
+    widths: @mutable [u64],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u64],
+    queue_head: u64,
+    queue_len: u64
+) -> u64
+    requires vreg_count <= 256u64
+    requires vreg_count + 1u64 <= copy_offsets.length
+    requires vreg_count <= widths.length
+    requires vreg_count <= in_worklist.length
+    requires vreg_count <= worklist.length
+    requires edge_end <= copy_targets.length
+    requires edge_pos <= edge_end
+    requires queue_head < worklist.length
+    requires queue_len <= worklist.length
+    terminates by edge_end - edge_pos
+{
+    match edge_pos >= edge_end {
+        true -> queue_len,
+        false -> {
+            let dst_vreg: u64 = copy_targets[edge_pos];
+            match dst_vreg < vreg_count && dst_vreg < widths.length && dst_vreg < in_worklist.length && dst_vreg < copy_offsets.length && dst_vreg + 1u64 < copy_offsets.length {
+                false ->
+                    relax_width_edges_step(
+                        edge_pos + 1u64,
+                        edge_end,
+                        src_width,
+                        vreg_count,
+                        copy_offsets,
+                        copy_targets,
+                        widths,
+                        in_worklist,
+                        worklist,
+                        queue_head,
+                        queue_len
+                    ),
+                true ->
+                    match src_width < widths[dst_vreg] {
+                        false ->
+                            relax_width_edges_step(
+                                edge_pos + 1u64,
+                                edge_end,
+                                src_width,
+                                vreg_count,
+                                copy_offsets,
+                                copy_targets,
+                                widths,
+                                in_worklist,
+                                worklist,
+                                queue_head,
+                                queue_len
+                            ),
+                        true -> {
+                            widths[dst_vreg] = src_width;
+                            match copy_offsets[dst_vreg] < copy_offsets[dst_vreg + 1u64] && !in_worklist[dst_vreg] && queue_len < worklist.length {
+                                true -> {
+                                    let rem: u64 = worklist.length - queue_len;
+                                    let tail_slot: u64 = match queue_head < rem {
+                                        true -> queue_head + queue_len,
+                                        false -> queue_head - rem
+                                    };
+                                    worklist[tail_slot] = dst_vreg;
+                                    in_worklist[dst_vreg] = true;
+                                    relax_width_edges_step(
+                                        edge_pos + 1u64,
+                                        edge_end,
+                                        src_width,
+                                        vreg_count,
+                                        copy_offsets,
+                                        copy_targets,
+                                        widths,
+                                        in_worklist,
+                                        worklist,
+                                        queue_head,
+                                        queue_len + 1u64
+                                    )
+                                },
+                                false ->
+                                    relax_width_edges_step(
+                                        edge_pos + 1u64,
+                                        edge_end,
+                                        src_width,
+                                        vreg_count,
+                                        copy_offsets,
+                                        copy_targets,
+                                        widths,
+                                        in_worklist,
+                                        worklist,
+                                        queue_head,
+                                        queue_len
+                                    )
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine drain_width_worklist_loop(
+    vreg_count: u64,
+    copy_offsets: @[u64],
+    copy_targets: @[u64],
+    widths: @mutable [u64],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u64],
+    queue_head: u64,
+    queue_len: u64,
+    fuel: u64
+)
+    requires vreg_count >= 1u64
+    requires vreg_count <= 256u64
+    requires vreg_count + 1u64 <= copy_offsets.length
+    requires vreg_count <= widths.length
+    requires vreg_count <= in_worklist.length
+    requires vreg_count <= worklist.length
+    requires queue_head < worklist.length
+    requires queue_len <= worklist.length
+    terminates by fuel
+{
+    match queue_len == 0u64 || fuel == 0u64 {
+        true -> {},
+        false -> {
+            let src_vreg: u64 = worklist[queue_head];
+            let next_head: u64 = match queue_head + 1u64 < worklist.length {
+                true -> queue_head + 1u64,
+                false -> 0u64
+            };
+            let after_pop_len: u64 = queue_len - 1u64;
+            match src_vreg < vreg_count {
+                false -> drain_width_worklist_loop(vreg_count, copy_offsets, copy_targets, widths, in_worklist, worklist, next_head, after_pop_len, fuel - 1u64),
+                true -> {
+                    in_worklist[src_vreg] = false;
+                    let edge_start: u64 = copy_offsets[src_vreg];
+                    let edge_end: u64 = copy_offsets[src_vreg + 1u64];
+                    match edge_start <= edge_end && edge_end <= copy_targets.length {
+                        false ->
+                            drain_width_worklist_loop(
+                                vreg_count,
+                                copy_offsets,
+                                copy_targets,
+                                widths,
+                                in_worklist,
+                                worklist,
+                                next_head,
+                                after_pop_len,
+                                fuel - 1u64
+                            ),
+                        true -> {
+                            let next_len: u64 = relax_width_edges_step(
+                                edge_start,
+                                edge_end,
+                                widths[src_vreg],
+                                vreg_count,
+                                copy_offsets,
+                                copy_targets,
+                                widths,
+                                in_worklist,
+                                worklist,
+                                next_head,
+                                after_pop_len
+                            );
+                            match next_len <= worklist.length {
+                                true ->
+                                    drain_width_worklist_loop(
+                                        vreg_count,
+                                        copy_offsets,
+                                        copy_targets,
+                                        widths,
+                                        in_worklist,
+                                        worklist,
+                                        next_head,
+                                        next_len,
+                                        fuel - 1u64
+                                    ),
+                                false -> {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// CSR worklist propagating zero-extended widths along `CopyI64` edges (`widths[dst] = min(widths[dst], widths[src])`).
+// 1:1 mirror of `compute_zero_extended_widths` in `local_slot_forwarding.rs`.
+public machine propagate_zero_ext_widths_csr(
+    vreg_count: u64,
+    copy_offsets: @[u64],
+    copy_targets: @[u64],
+    widths: @mutable [u64],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u64]
+)
+    requires vreg_count >= 1u64
+    requires vreg_count <= 256u64
+    requires vreg_count + 1u64 <= copy_offsets.length
+    requires vreg_count <= widths.length
+    requires vreg_count <= in_worklist.length
+    requires vreg_count <= worklist.length
+{
+    let seeded_len: u64 = seed_narrow_widths_loop(0u64, vreg_count, @widths[..], copy_offsets, in_worklist, worklist, 0u64);
+    match seeded_len <= worklist.length {
+        true -> drain_width_worklist_loop(vreg_count, copy_offsets, copy_targets, widths, in_worklist, worklist, 0u64, seeded_len, vreg_count * 4u64),
+        false -> {}
+    };
+}
+
+machine seed_local_addr_roots_loop(
+    vreg_index: u64,
+    vreg_count: u64,
+    local_addrs: @[LocalAddrState],
+    addr_offsets: @[u64],
+    worklist: @mutable [u64],
+    queue_len: u64
+) -> u64
+    requires vreg_count <= 256u64
+    requires vreg_count <= local_addrs.length
+    requires vreg_count + 1u64 <= addr_offsets.length
+    requires vreg_count <= worklist.length
+    requires vreg_index <= vreg_count
+    requires queue_len <= vreg_index
+    terminates by vreg_count - vreg_index
+{
+    match vreg_index >= vreg_count {
+        true -> queue_len,
+        false ->
+            match local_addrs[vreg_index].valid && addr_offsets[vreg_index] < addr_offsets[vreg_index + 1u64] {
+                true -> {
+                    worklist[queue_len] = vreg_index;
+                    seed_local_addr_roots_loop(vreg_index + 1u64, vreg_count, local_addrs, addr_offsets, worklist, queue_len + 1u64)
+                },
+                false -> seed_local_addr_roots_loop(vreg_index + 1u64, vreg_count, local_addrs, addr_offsets, worklist, queue_len)
+            }
+    }
+}
+
+machine relax_local_addr_edges_step(
+    edge_pos: u64,
+    edge_end: u64,
+    src_state: LocalAddrState,
+    vreg_count: u64,
+    slot_count: u64,
+    is_ssa_eligible: @[bool],
+    addr_offsets: @[u64],
+    addr_edges: @[AddrEdge],
+    local_addrs: @mutable [LocalAddrState],
+    escaped: @mutable [bool],
+    worklist: @mutable [u64],
+    queue_tail: u64
+) -> u64
+    requires vreg_count <= 256u64
+    requires vreg_count <= is_ssa_eligible.length
+    requires vreg_count + 1u64 <= addr_offsets.length
+    requires vreg_count <= local_addrs.length
+    requires vreg_count <= worklist.length
+    requires slot_count <= escaped.length
+    requires edge_end <= addr_edges.length
+    requires edge_pos <= edge_end
+    requires queue_tail <= worklist.length
+    terminates by edge_end - edge_pos
+{
+    match edge_pos >= edge_end {
+        true -> queue_tail,
+        false -> {
+            let edge: AddrEdge = addr_edges[edge_pos];
+            let dst_vreg: u64 = edge.dst_vreg;
+            match dst_vreg >= vreg_count || !is_ssa_eligible[dst_vreg] {
+                true -> {
+                    match src_state.slot_index < slot_count {
+                        true -> {
+                            escaped[src_state.slot_index] = true;
+                        },
+                        false -> {}
+                    };
+                    relax_local_addr_edges_step(
+                        edge_pos + 1u64,
+                        edge_end,
+                        src_state,
+                        vreg_count,
+                        slot_count,
+                        is_ssa_eligible,
+                        addr_offsets,
+                        addr_edges,
+                        local_addrs,
+                        escaped,
+                        worklist,
+                        queue_tail
+                    )
+                },
+                false -> {
+                    let max_u64: u64 = 18446744073709551615u64;
+                    match edge.byte_delta > max_u64 - src_state.byte_offset {
+                        true -> {
+                            match src_state.slot_index < slot_count {
+                                true -> {
+                                    escaped[src_state.slot_index] = true;
+                                },
+                                false -> {}
+                            };
+                            relax_local_addr_edges_step(
+                                edge_pos + 1u64,
+                                edge_end,
+                                src_state,
+                                vreg_count,
+                                slot_count,
+                                is_ssa_eligible,
+                                addr_offsets,
+                                addr_edges,
+                                local_addrs,
+                                escaped,
+                                worklist,
+                                queue_tail
+                            )
+                        },
+                        false -> {
+                            let total_off: u64 = src_state.byte_offset + edge.byte_delta;
+                            let cur: LocalAddrState = local_addrs[dst_vreg];
+                            match !cur.valid {
+                                true -> {
+                                    local_addrs[dst_vreg] = LocalAddrState {
+                                        valid: true,
+                                        slot_index: src_state.slot_index,
+                                        byte_offset: total_off
+                                    };
+                                    match addr_offsets[dst_vreg] < addr_offsets[dst_vreg + 1u64] && queue_tail < worklist.length {
+                                        true -> {
+                                            worklist[queue_tail] = dst_vreg;
+                                            relax_local_addr_edges_step(
+                                                edge_pos + 1u64,
+                                                edge_end,
+                                                src_state,
+                                                vreg_count,
+                                                slot_count,
+                                                is_ssa_eligible,
+                                                addr_offsets,
+                                                addr_edges,
+                                                local_addrs,
+                                                escaped,
+                                                worklist,
+                                                queue_tail + 1u64
+                                            )
+                                        },
+                                        false ->
+                                            relax_local_addr_edges_step(
+                                                edge_pos + 1u64,
+                                                edge_end,
+                                                src_state,
+                                                vreg_count,
+                                                slot_count,
+                                                is_ssa_eligible,
+                                                addr_offsets,
+                                                addr_edges,
+                                                local_addrs,
+                                                escaped,
+                                                worklist,
+                                                queue_tail
+                                            )
+                                    }
+                                },
+                                false -> {
+                                    match cur.slot_index != src_state.slot_index || cur.byte_offset != total_off {
+                                        true -> {
+                                            match src_state.slot_index < slot_count {
+                                                true -> {
+                                                    escaped[src_state.slot_index] = true;
+                                                },
+                                                false -> {}
+                                            };
+                                            match cur.slot_index < slot_count {
+                                                true -> {
+                                                    escaped[cur.slot_index] = true;
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    relax_local_addr_edges_step(
+                                        edge_pos + 1u64,
+                                        edge_end,
+                                        src_state,
+                                        vreg_count,
+                                        slot_count,
+                                        is_ssa_eligible,
+                                        addr_offsets,
+                                        addr_edges,
+                                        local_addrs,
+                                        escaped,
+                                        worklist,
+                                        queue_tail
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine drain_local_addr_bfs_loop(
+    vreg_count: u64,
+    slot_count: u64,
+    is_ssa_eligible: @[bool],
+    addr_offsets: @[u64],
+    addr_edges: @[AddrEdge],
+    local_addrs: @mutable [LocalAddrState],
+    escaped: @mutable [bool],
+    worklist: @mutable [u64],
+    queue_head: u64,
+    queue_tail: u64
+)
+    requires vreg_count <= 256u64
+    requires vreg_count <= is_ssa_eligible.length
+    requires vreg_count + 1u64 <= addr_offsets.length
+    requires vreg_count <= local_addrs.length
+    requires vreg_count <= worklist.length
+    requires slot_count <= escaped.length
+    requires queue_tail <= worklist.length
+    requires queue_head <= queue_tail
+    terminates by worklist.length - queue_head
+{
+    match queue_head >= queue_tail {
+        true -> {},
+        false -> {
+            let src_vreg: u64 = worklist[queue_head];
+            match src_vreg < vreg_count {
+                false ->
+                    drain_local_addr_bfs_loop(
+                        vreg_count,
+                        slot_count,
+                        is_ssa_eligible,
+                        addr_offsets,
+                        addr_edges,
+                        local_addrs,
+                        escaped,
+                        worklist,
+                        queue_head + 1u64,
+                        queue_tail
+                    ),
+                true -> {
+                    let src_state: LocalAddrState = local_addrs[src_vreg];
+                    let edge_start: u64 = addr_offsets[src_vreg];
+                    let edge_end: u64 = addr_offsets[src_vreg + 1u64];
+                    match src_state.valid && edge_start <= edge_end && edge_end <= addr_edges.length {
+                        false ->
+                            drain_local_addr_bfs_loop(
+                                vreg_count,
+                                slot_count,
+                                is_ssa_eligible,
+                                addr_offsets,
+                                addr_edges,
+                                local_addrs,
+                                escaped,
+                                worklist,
+                                queue_head + 1u64,
+                                queue_tail
+                            ),
+                        true -> {
+                            let next_tail: u64 = relax_local_addr_edges_step(
+                                edge_start,
+                                edge_end,
+                                src_state,
+                                vreg_count,
+                                slot_count,
+                                is_ssa_eligible,
+                                addr_offsets,
+                                addr_edges,
+                                local_addrs,
+                                escaped,
+                                worklist,
+                                queue_tail
+                            );
+                            match next_tail >= queue_head + 1u64 && next_tail <= worklist.length {
+                                true ->
+                                    drain_local_addr_bfs_loop(
+                                        vreg_count,
+                                        slot_count,
+                                        is_ssa_eligible,
+                                        addr_offsets,
+                                        addr_edges,
+                                        local_addrs,
+                                        escaped,
+                                        worklist,
+                                        queue_head + 1u64,
+                                        next_tail
+                                    ),
+                                false -> {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-visit O(V + E) CSR BFS propagating `(slot_index, byte_offset)` along `CopyI64`/`AddressOffset`
+// edges and marking `escaped[slot]` on non-SSA destinations, offset overflow, or conflicting merges.
+// 1:1 mirror of the CSR BFS loops in `local_slot_forwarding.rs`.
+public machine propagate_local_addr_offsets_csr(
+    vreg_count: u64,
+    slot_count: u64,
+    is_ssa_eligible: @[bool],
+    addr_offsets: @[u64],
+    addr_edges: @[AddrEdge],
+    local_addrs: @mutable [LocalAddrState],
+    escaped: @mutable [bool],
+    worklist: @mutable [u64]
+)
+    requires vreg_count <= 256u64
+    requires vreg_count <= is_ssa_eligible.length
+    requires vreg_count + 1u64 <= addr_offsets.length
+    requires vreg_count <= local_addrs.length
+    requires vreg_count <= worklist.length
+    requires slot_count <= escaped.length
+{
+    let seeded_tail: u64 = seed_local_addr_roots_loop(0u64, vreg_count, @local_addrs[..], addr_offsets, worklist, 0u64);
+    match seeded_tail <= worklist.length {
+        true -> drain_local_addr_bfs_loop(vreg_count, slot_count, is_ssa_eligible, addr_offsets, addr_edges, local_addrs, escaped, worklist, 0u64, seeded_tail),
+        false -> {}
+    };
+}
