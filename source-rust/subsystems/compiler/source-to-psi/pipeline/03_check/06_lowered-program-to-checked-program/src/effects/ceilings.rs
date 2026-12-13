@@ -33,6 +33,49 @@ pub(crate) enum Permission {
 }
 
 #[derive(Clone, Copy)]
+enum EntriesRef<'a> {
+    Invocations(&'a [Entry]),
+    Services(&'a [ServiceId]),
+}
+
+impl<'a> EntriesRef<'a> {
+    fn has_parameter(self) -> bool {
+        match self {
+            Self::Invocations(entries) => entries.iter().any(|entry| entry.parameter().is_some()),
+            Self::Services(_) => false,
+        }
+    }
+
+    fn contains_entry(self, target: &Entry) -> bool {
+        match self {
+            Self::Invocations(entries) => entries.binary_search(target).is_ok(),
+            Self::Services(services) => match target {
+                Entry::Service(service) => services.binary_search(service).is_ok(),
+                Entry::Parameter(_) | Entry::ProjectedParameter { .. } => false,
+            },
+        }
+    }
+}
+
+struct RequirementsLookup<'a>(Cow<'a, [MachineId]>);
+
+impl<'a> RequirementsLookup<'a> {
+    fn new(requirements: &'a [MachineId]) -> Self {
+        if requirements.len() <= 1 || requirements.is_sorted() {
+            Self(Cow::Borrowed(requirements))
+        } else {
+            let mut sorted = requirements.to_vec();
+            sorted.sort_unstable();
+            Self(Cow::Owned(sorted))
+        }
+    }
+
+    fn contains(&self, machine: MachineId) -> bool {
+        self.0.binary_search(&machine).is_ok()
+    }
+}
+
+#[derive(Clone, Copy)]
 enum Envelope<'a> {
     Runtime(&'a TerminalCallableEnvelope),
     Generic(&'a terminal_check_tables::contracts::StaticCallableEnvelope),
@@ -54,19 +97,27 @@ impl<'a> Envelope<'a> {
             },
         }
     }
-    fn entries(self) -> Option<Vec<Entry>> {
+    fn borrowed_entries(self) -> Option<EntriesRef<'a>> {
         match self {
-            Self::Runtime(envelope) => Some(envelope.invocations.clone()),
-            Self::Generic(envelope) => Some(envelope.invocations.clone()),
-            Self::Abstract(envelope) if envelope.envelope.is_some() => {
-                Some(envelope.envelope.as_ref()?.invocations.clone())
-            }
+            Self::Runtime(envelope) => Some(EntriesRef::Invocations(&envelope.invocations)),
+            Self::Generic(envelope) => Some(EntriesRef::Invocations(&envelope.invocations)),
+            Self::Abstract(envelope) if envelope.envelope.is_some() => Some(
+                EntriesRef::Invocations(&envelope.envelope.as_ref()?.invocations),
+            ),
             Self::Abstract(envelope) => match &envelope.invokes {
                 terminal_check_tables::contracts::Ceiling::Inferred => None,
                 terminal_check_tables::contracts::Ceiling::Authored(row) => {
-                    Some(row.iter().copied().map(Entry::Service).collect())
+                    Some(EntriesRef::Services(row))
                 }
             },
+        }
+    }
+    fn entries(self) -> Option<Vec<Entry>> {
+        match self.borrowed_entries()? {
+            EntriesRef::Invocations(entries) => Some(entries.to_vec()),
+            EntriesRef::Services(services) => {
+                Some(services.iter().copied().map(Entry::Service).collect())
+            }
         }
     }
     fn suspension(self) -> Option<bool> {
@@ -405,6 +456,7 @@ struct Calls<'a> {
     module: &'a TerminalModule,
     type_index:
         &'a std::cell::OnceCell<terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>>,
+    requirements: &'a RequirementsLookup<'a>,
     values: Option<&'a CallableValueProgram<'a>>,
     caller: &'a TerminalMachine,
     ceiling: Envelope<'a>,
@@ -568,27 +620,37 @@ impl<'a> Calls<'a> {
                     "open abstract service reach cannot establish a finite caller reach limit",
                 ));
             }
-            let checked_callee_body = !elaboration.requirements.contains(&descriptor.machine);
-            if let Some(entries) = target_envelope.entries() {
-                for entry in entries {
-                    match entry {
-                        Entry::Service(service) => {
-                            union(&mut reached.entries, [Entry::Service(service)]);
+            let checked_callee_body = !self.requirements.contains(descriptor.machine);
+            match target_envelope.borrowed_entries() {
+                Some(EntriesRef::Invocations(entries)) => {
+                    for entry in entries {
+                        match entry {
+                            Entry::Service(service) => {
+                                union(&mut reached.entries, [Entry::Service(*service)]);
+                            }
+                            Entry::Parameter(position) => {
+                                parameter(*position, &[], checked_callee_body, reached)?
+                            }
+                            Entry::ProjectedParameter {
+                                parameter: position,
+                                path,
+                            } => parameter(*position, path, checked_callee_body, reached)?,
                         }
-                        Entry::Parameter(position) => {
-                            parameter(position, &[], checked_callee_body, reached)?
-                        }
-                        Entry::ProjectedParameter {
-                            parameter: position,
-                            path,
-                        } => parameter(position, &path, checked_callee_body, reached)?,
                     }
                 }
-            } else if self.ceiling.entries().is_some() {
-                return Err(self.exceeded(
-                    Axis::Entries,
-                    "open abstract call reach limit cannot establish a finite caller reach limit",
-                ));
+                Some(EntriesRef::Services(services)) => {
+                    union(
+                        &mut reached.entries,
+                        services.iter().copied().map(Entry::Service),
+                    );
+                }
+                None if self.ceiling.borrowed_entries().is_some() => {
+                    return Err(self.exceeded(
+                        Axis::Entries,
+                        "open abstract call reach limit cannot establish a finite caller reach limit",
+                    ));
+                }
+                None => {}
             }
             self.operational(target_envelope, reached)?;
         }
@@ -936,6 +998,7 @@ fn validate_check_form_envelopes(
     if undeclared.len() > 1 && !undeclared.is_sorted() {
         undeclared.sort_unstable();
     }
+    let requirements = RequirementsLookup::new(&elaboration.requirements);
     let module = &elaboration.module;
     for row in rows {
         let machine = module
@@ -959,7 +1022,7 @@ fn validate_check_form_envelopes(
                 "check-form envelope has no explicitly undeclared source frame",
             ));
         }
-        if elaboration.requirements.contains(&row.machine) || machine.blocks.is_empty() {
+        if requirements.contains(row.machine) || machine.blocks.is_empty() {
             return Err(fault(
                 row.machine,
                 "check-form envelope names a bodyless requirement",
@@ -1290,15 +1353,22 @@ fn judge_axes(
                     ));
                 }
             }
-        } else if let Some(entries) = envelope.entries() {
-            let services: Vec<_> = entries
-                .into_iter()
-                .filter_map(|entry| match entry {
-                    Entry::Service(service) => Some(service),
-                    Entry::Parameter(_) | Entry::ProjectedParameter { .. } => None,
-                })
-                .collect();
-            service_row(module, machine.id, &services, false)?;
+        } else if let Some(entries) = envelope.borrowed_entries() {
+            match entries {
+                EntriesRef::Services(services) => {
+                    service_row(module, machine.id, services, false)?;
+                }
+                EntriesRef::Invocations(entries) => {
+                    let services: Vec<_> = entries
+                        .iter()
+                        .filter_map(|entry| match entry {
+                            Entry::Service(service) => Some(*service),
+                            Entry::Parameter(_) | Entry::ProjectedParameter { .. } => None,
+                        })
+                        .collect();
+                    service_row(module, machine.id, &services, false)?;
+                }
+            }
         }
     }
     for boundary in &module.interfaces.boundary_machines {
@@ -1438,6 +1508,7 @@ fn judge_axes(
         .transpose()
         .map_err(|reason| fault(first, &reason))?;
     let type_index = std::cell::OnceCell::new();
+    let requirements = RequirementsLookup::new(&elaboration.requirements);
     for caller in &module.machines {
         let rows = tables
             .machines
@@ -1457,6 +1528,7 @@ fn judge_axes(
             let context = Calls {
                 module,
                 type_index: &type_index,
+                requirements: &requirements,
                 values: values.as_ref(),
                 caller,
                 ceiling,
@@ -1505,7 +1577,7 @@ fn judge_axes(
                 && matches!(
                     call.inputs.callee,
                     Callee::Declared(TargetMachineCallable::Machine(callee))
-                        if !elaboration.requirements.contains(&callee)
+                        if !requirements.contains(callee)
                 );
             contribution(
                 elaboration,
@@ -1537,6 +1609,7 @@ fn judge_axes(
                     Calls {
                         module,
                         type_index: &type_index,
+                        requirements: &requirements,
                         values: values.as_ref(),
                         caller,
                         ceiling,
@@ -1554,6 +1627,34 @@ fn judge_axes(
     Ok(found)
 }
 
+fn axis_contained(ceiling: Envelope<'_>, reached: &Contributions, axis: Axis) -> bool {
+    match axis {
+        Axis::Reach => match ceiling.reach() {
+            None => true,
+            Some(ceiling_reach) => reached
+                .reach
+                .iter()
+                .all(|service| ceiling_reach.binary_search(service).is_ok()),
+        },
+        Axis::Entries => match ceiling.borrowed_entries() {
+            None => true,
+            Some(ceiling_entries) => reached
+                .entries
+                .iter()
+                .all(|entry| ceiling_entries.contains_entry(entry)),
+        },
+        Axis::Suspension => !reached.suspends || ceiling.suspension().unwrap_or(true),
+        Axis::Blocking => !reached.blocks || ceiling.blocking().unwrap_or(true),
+        Axis::Termination => {
+            !reached.may_diverge
+                || matches!(
+                    ceiling.termination(),
+                    terminal_psi::TerminalCallableTermination::NotGuaranteed
+                )
+        }
+    }
+}
+
 fn contain(
     ceiling: Envelope<'_>,
     reached: &Contributions,
@@ -1564,6 +1665,9 @@ fn contain(
     axes: &[Axis],
 ) {
     for &axis in axes {
+        if axis_contained(ceiling, reached, axis) {
+            continue;
+        }
         let Some(ceiling) = ceiling.row(axis) else {
             continue;
         };
@@ -1604,7 +1708,7 @@ fn tail_contribution(
         callee,
         edge,
     )?;
-    let checked_callee_body = !elaboration.requirements.contains(&callee);
+    let checked_callee_body = !context.requirements.contains(callee);
     contribution(
         elaboration,
         &context,
@@ -1654,8 +1758,8 @@ fn contribution(
         && required_contract.is_none()
         && let Callee::Declared(TargetMachineCallable::Machine(callee_id)) = callee
         && envelope
-            .entries()
-            .is_some_and(|entries| entries.iter().any(|entry| entry.parameter().is_some()))
+            .borrowed_entries()
+            .is_some_and(EntriesRef::has_parameter)
         && elaboration
             .module
             .machine(callee_id)
@@ -1671,6 +1775,7 @@ fn contribution(
         // (`wiki/spec/language/effects.md#known-dynamic-selections`).
         let direct = direct_reach_excluding_parameters(
             elaboration,
+            context.requirements,
             context.values,
             callee_id,
             caller.id,
@@ -1685,22 +1790,34 @@ fn contribution(
             "open abstract service reach cannot establish a finite caller reach limit",
         ));
     }
-    if let Some(entries) = envelope.entries() {
-        for entry in entries {
-            match entry {
-                Entry::Service(service) => union(&mut reached.entries, [Entry::Service(service)]),
-                Entry::Parameter(position) => parameter(position, &[], &mut reached)?,
-                Entry::ProjectedParameter {
-                    parameter: position,
-                    path,
-                } => parameter(position, &path, &mut reached)?,
+    match envelope.borrowed_entries() {
+        Some(EntriesRef::Invocations(entries)) => {
+            for entry in entries {
+                match entry {
+                    Entry::Service(service) => {
+                        union(&mut reached.entries, [Entry::Service(*service)]);
+                    }
+                    Entry::Parameter(position) => parameter(*position, &[], &mut reached)?,
+                    Entry::ProjectedParameter {
+                        parameter: position,
+                        path,
+                    } => parameter(*position, path, &mut reached)?,
+                }
             }
         }
-    } else if ceiling.entries().is_some() {
-        return Err(context.exceeded(
-            Axis::Entries,
-            "open abstract call reach limit cannot establish a finite caller reach limit",
-        ));
+        Some(EntriesRef::Services(services)) => {
+            union(
+                &mut reached.entries,
+                services.iter().copied().map(Entry::Service),
+            );
+        }
+        None if ceiling.borrowed_entries().is_some() => {
+            return Err(context.exceeded(
+                Axis::Entries,
+                "open abstract call reach limit cannot establish a finite caller reach limit",
+            ));
+        }
+        None => {}
     }
     context.operational(envelope, &mut reached)?;
     // A generic machine authoring `terminates` discharges silent static
@@ -1954,6 +2071,7 @@ fn fixed_refinement_reach(
 /// losing any direct service call or locally selected descriptor reach.
 fn direct_reach_excluding_parameters(
     elaboration: &terminal_check_tables::program::Elaboration,
+    requirements: &RequirementsLookup<'_>,
     values: Option<&CallableValueProgram<'_>>,
     root: MachineId,
     from: MachineId,
@@ -1974,10 +2092,10 @@ fn direct_reach_excluding_parameters(
         }
         let body = crate::terminal_machine(&module.machines, id, from)?;
         let body_envelope = machine_envelope(elaboration, id)?;
-        let body_entries = body_envelope.entries().unwrap_or_default();
+        let body_entries = body_envelope.borrowed_entries();
         if body.declared_service_reach.is_some()
             || body.blocks.is_empty()
-            || !body_entries.iter().any(|entry| entry.parameter().is_some())
+            || !body_entries.is_some_and(EntriesRef::has_parameter)
         {
             services.extend(body.published_service_ceiling.iter().copied());
             continue;
@@ -2015,7 +2133,7 @@ fn direct_reach_excluding_parameters(
             }
             for input in &possibilities.inputs {
                 let entry = ctx.formal(input)?;
-                if !body_entries.contains(&entry) {
+                if !body_entries.is_some_and(|entries| entries.contains_entry(&entry)) {
                     out.extend_from_slice(&ctx.contract(input.contract)?.envelope.service_reach);
                 }
             }
@@ -2063,6 +2181,7 @@ fn direct_reach_excluding_parameters(
             let ctx = Calls {
                 module,
                 type_index: &type_index,
+                requirements,
                 values,
                 caller: body,
                 ceiling: body_envelope,
@@ -2101,13 +2220,14 @@ fn direct_reach_excluding_parameters(
                     }
                     let sub_body = crate::terminal_machine(&module.machines, sub_id, from)?;
                     let sub_env = machine_envelope(elaboration, sub_id)?;
-                    let sub_entries = sub_env.entries().unwrap_or_default();
                     if sub_body.declared_service_reach.is_none()
                         && !sub_body.blocks.is_empty()
+                        && let Some(EntriesRef::Invocations(sub_entries)) =
+                            sub_env.borrowed_entries()
                         && sub_entries.iter().any(|entry| entry.parameter().is_some())
                     {
                         pending.push(sub_id);
-                        for entry in &sub_entries {
+                        for entry in sub_entries {
                             let (position, path): (u32, &[InvocationPathSegment]) = match entry {
                                 Entry::Service(_) => continue,
                                 Entry::Parameter(position) => (*position, &[]),
@@ -2132,9 +2252,9 @@ fn direct_reach_excluding_parameters(
             {
                 let sub_body = crate::terminal_machine(&module.machines, sub_id, from)?;
                 let sub_env = machine_envelope(elaboration, sub_id)?;
-                let sub_entries = sub_env.entries().unwrap_or_default();
                 if sub_body.declared_service_reach.is_none()
                     && !sub_body.blocks.is_empty()
+                    && let Some(EntriesRef::Invocations(sub_entries)) = sub_env.borrowed_entries()
                     && sub_entries.iter().any(|entry| entry.parameter().is_some())
                 {
                     let tail = crate::call_contracts::tail_call(
@@ -2147,6 +2267,7 @@ fn direct_reach_excluding_parameters(
                     let ctx = Calls {
                         module,
                         type_index: &type_index,
+                        requirements,
                         values,
                         caller: body,
                         ceiling: body_envelope,
@@ -2154,7 +2275,7 @@ fn direct_reach_excluding_parameters(
                         at: Construct::Edge(edge),
                     };
                     pending.push(sub_id);
-                    for entry in &sub_entries {
+                    for entry in sub_entries {
                         let (position, path): (u32, &[InvocationPathSegment]) = match entry {
                             Entry::Service(_) => continue,
                             Entry::Parameter(position) => (*position, &[]),
