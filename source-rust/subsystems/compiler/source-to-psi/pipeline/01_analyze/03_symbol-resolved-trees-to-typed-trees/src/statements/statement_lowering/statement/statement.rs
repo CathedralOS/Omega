@@ -1,3 +1,17 @@
+const INLINE_LOCAL_TYPE_LIMIT: usize = 16;
+
+#[inline]
+fn local_symbol_hash(symbol: symbols::SymbolHandle) -> usize {
+    let arena_wide = symbol.arena_index() as u64;
+    let generation_wide = symbol.generation() as u64;
+    let mut mixed = arena_wide ^ (generation_wide << 17);
+    mixed ^= mixed >> 16;
+    let low_bits = mixed & 4_294_967_295u64;
+    mixed ^= low_bits << 11;
+    mixed ^= mixed >> 19;
+    mixed as usize
+}
+
 /// Types already produced in this state, without any permission to read or
 /// move their values. Later initializers reuse the exact type handles.
 #[derive(Default)]
@@ -7,6 +21,7 @@ pub(crate) struct LocalTypes {
         symbols::SymbolHandle,
         Option<crate::source_state::types::TypeReferenceHandle>,
     )>,
+    slots: Vec<Option<usize>>,
 }
 
 impl LocalTypes {
@@ -19,65 +34,107 @@ impl LocalTypes {
         use crate::source_resolved::statement::StatementNode;
         let binding = |statement: &StatementNode| match statement {
             StatementNode::LocalData(local) if local.role.has_ordinary_initializer() => {
-                Some((local.symbol, None))
+                Some(local.symbol)
             }
             _ => None,
         };
         // Prepare only this body's binders. A slot exists before its
         // initializer runs, but has no type available until publication.
         let parameters = program.state_parameters(state);
-        let mut rows = Vec::with_capacity(parameters.len());
+        let mut declared = Vec::with_capacity(parameters.len());
         for parameter in parameters {
             if parameter.symbol.is_valid() {
-                rows.push((parameter.symbol, None));
+                declared.push(parameter.symbol);
             }
         }
         let bodies = crate::tables::resolved_statements(source);
         let declarations = &source.tables.declarations;
         for statement in statements {
-            if let Some((symbol, value)) = binding(statement) {
+            if let Some(symbol) = binding(statement) {
                 if symbol.is_valid() {
-                    rows.push((symbol, value));
+                    declared.push(symbol);
                 }
             } else if let StatementNode::Assembly(handle) = statement {
                 let graph = declarations.assembly_graphs.get(*handle);
                 for block in declarations.assembly_blocks.span_or_empty(graph.blocks) {
                     for instruction in bodies.statements(block.statement_nodes) {
-                        if let Some((symbol, value)) = binding(instruction)
+                        if let Some(symbol) = binding(instruction)
                             && symbol.is_valid()
                         {
-                            rows.push((symbol, value));
+                            declared.push(symbol);
                         }
                     }
                 }
             }
         }
-        if rows
+        if declared
             .iter()
-            .any(|(symbol, _)| !program.symbols.symbols().nodes().is_valid(*symbol))
+            .any(|symbol| !program.symbols.symbols().nodes().is_valid(*symbol))
         {
             return Err(diagnostics::Diagnostic::error(
                 "local type information names an unavailable binder",
             )
             .with_refusal_kind(diagnostics::TypingRefusalKind::LocalTypeBindingInvalid));
         }
-        if rows.len() > 1
-            && !rows.windows(2).all(|pair| {
-                (pair[0].0.arena_index(), pair[0].0.generation())
-                    < (pair[1].0.arena_index(), pair[1].0.generation())
-            })
-        {
-            rows.sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
-            rows.dedup_by_key(|(symbol, _)| *symbol);
-        }
         let mut types = Self {
             owner: state.symbol,
-            rows,
+            rows: Vec::with_capacity(declared.len()),
+            slots: Vec::new(),
         };
+        for symbol in declared {
+            types.declare_if_absent(symbol);
+        }
         for parameter in parameters {
             types.insert(parameter.symbol, parameter.type_reference)?;
         }
         Ok(types)
+    }
+
+    fn declare_if_absent(&mut self, symbol: symbols::SymbolHandle) -> bool {
+        if self.slots.is_empty() {
+            if self.rows.iter().any(|(existing, _)| *existing == symbol) {
+                return false;
+            }
+            self.rows.push((symbol, None));
+            if self.rows.len() > INLINE_LOCAL_TYPE_LIMIT {
+                self.rehash_slots(64);
+            }
+            return true;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = local_symbol_hash(symbol) & mask;
+        loop {
+            match self.slots[slot_index] {
+                None => break,
+                Some(row_index) => {
+                    if self.rows[row_index].0 == symbol {
+                        return false;
+                    }
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
+        }
+        let row_index = self.rows.len();
+        self.rows.push((symbol, None));
+        if self.rows.len() * 10 >= self.slots.len() * 7 {
+            self.rehash_slots(self.slots.len() * 2);
+        } else {
+            self.slots[slot_index] = Some(row_index);
+        }
+        true
+    }
+
+    fn rehash_slots(&mut self, new_capacity: usize) {
+        let mut next_slots = vec![None; new_capacity];
+        let mask = new_capacity - 1;
+        for (row_index, (symbol, _)) in self.rows.iter().enumerate() {
+            let mut slot_index = local_symbol_hash(*symbol) & mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_slots[slot_index] = Some(row_index);
+        }
+        self.slots = next_slots;
     }
 
     fn insert(
@@ -114,49 +171,32 @@ impl LocalTypes {
             if !local.role.has_ordinary_initializer() || !local.symbol.is_valid() {
                 continue;
             }
-            let key = (local.symbol.arena_index(), local.symbol.generation());
-            if let Some((last, _)) = self.rows.last() {
-                match (last.arena_index(), last.generation()).cmp(&key) {
-                    std::cmp::Ordering::Less => {
-                        self.rows.push((local.symbol, None));
-                        continue;
-                    }
-                    std::cmp::Ordering::Equal => {
-                        return Err(diagnostics::Diagnostic::error(
-                            "local type information repeats a block binder",
-                        )
-                        .with_refusal_kind(
-                            diagnostics::TypingRefusalKind::LocalTypeBindingInvalid,
-                        ));
-                    }
-                    std::cmp::Ordering::Greater => {}
-                }
-            } else {
-                self.rows.push((local.symbol, None));
-                continue;
-            }
-            match self.rows.binary_search_by_key(&key, |(symbol, _)| {
-                (symbol.arena_index(), symbol.generation())
-            }) {
-                Ok(_) => {
-                    return Err(diagnostics::Diagnostic::error(
-                        "local type information repeats a block binder",
-                    )
-                    .with_refusal_kind(diagnostics::TypingRefusalKind::LocalTypeBindingInvalid));
-                }
-                Err(position) => self.rows.insert(position, (local.symbol, None)),
+            if !self.declare_if_absent(local.symbol) {
+                return Err(diagnostics::Diagnostic::error(
+                    "local type information repeats a block binder",
+                )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::LocalTypeBindingInvalid));
             }
         }
         Ok(())
     }
 
     fn position(&self, symbol: symbols::SymbolHandle) -> Option<usize> {
-        self.rows
-            .binary_search_by_key(
-                &(symbol.arena_index(), symbol.generation()),
-                |(symbol, _)| (symbol.arena_index(), symbol.generation()),
-            )
-            .ok()
+        if self.slots.is_empty() {
+            return self
+                .rows
+                .iter()
+                .position(|(existing, _)| *existing == symbol);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = local_symbol_hash(symbol) & mask;
+        loop {
+            let row_index = self.slots[slot_index]?;
+            if self.rows[row_index].0 == symbol {
+                return Some(row_index);
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
     }
 
     fn record(
@@ -558,5 +598,52 @@ fn lower_statement_node(
                 lower_transition_statement(lowerer, transition, closes_run)?,
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod local_types_tests {
+    use super::LocalTypes;
+    use crate::source_state::types::TypeReferenceHandle;
+    use symbols::SymbolHandle;
+
+    #[test]
+    fn local_types_handles_inline_spill_growth_and_single_publication() {
+        let mut locals = LocalTypes::default();
+        for arena_index in (1u32..=80).rev() {
+            let symbol = SymbolHandle::from_parts(arena_index, 1);
+            assert!(symbol.is_valid());
+            assert!(locals.declare_if_absent(symbol));
+            assert!(!locals.declare_if_absent(symbol));
+            assert_eq!(locals.get(symbol), None);
+        }
+        assert!(locals.slots.len() >= 128);
+
+        for arena_index in 1u32..=80 {
+            let symbol = SymbolHandle::from_parts(arena_index, 1);
+            let type_ref = TypeReferenceHandle::from_parts(arena_index + 500, 1);
+            locals.insert(symbol, type_ref).expect("first publication");
+            assert_eq!(locals.get(symbol), Some(type_ref));
+            assert!(locals.insert(symbol, type_ref).is_err());
+        }
+
+        // Undeclared symbol and generation-distinct symbol are rejected on publish.
+        let undeclared = SymbolHandle::from_parts(5, 2);
+        assert_eq!(locals.get(undeclared), None);
+        assert!(
+            locals
+                .insert(undeclared, TypeReferenceHandle::from_parts(999, 1))
+                .is_err()
+        );
+        assert!(locals.declare_if_absent(undeclared));
+        let gen2_ref = TypeReferenceHandle::from_parts(999, 1);
+        locals
+            .insert(undeclared, gen2_ref)
+            .expect("publish generation 2");
+        assert_eq!(locals.get(undeclared), Some(gen2_ref));
+        assert_eq!(
+            locals.get(SymbolHandle::from_parts(5, 1)),
+            Some(TypeReferenceHandle::from_parts(505, 1))
+        );
     }
 }

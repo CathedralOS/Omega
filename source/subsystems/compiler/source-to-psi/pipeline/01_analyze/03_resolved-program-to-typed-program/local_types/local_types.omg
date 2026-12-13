@@ -102,8 +102,7 @@ machine shift_right_from(
             rows[pos] = rows[prev];
             shift_right_from(rows, prev, target_slot)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -232,6 +231,284 @@ public machine lookup_local_type(
             }
         },
         _ -> LookupTypeResult { found: false, type_ref: 0u32 }
+    }
+}
+
+/*
+    1:1 mirror of `LocalTypes` inline-16-to-open-addressed index in `statement.rs`:
+    avoids O(N^2) sorted-vector shifts on `declare_block_locals` and O(log N)
+    binary search on `insert`/`get` for larger state bodies.
+*/
+public const INLINE_LOCAL_TYPE_LIMIT: u64 = 16u64;
+
+public data LocalTypeSlot [copy] {
+    occupied: bool;
+    row_index: u64;
+}
+
+public data LocalTypeTable [copy] {
+    row_count: u64;
+    spilled: bool;
+}
+
+public machine local_symbol_hash(
+    symbol: SymbolKey
+) -> u64 {
+    let arena_wide: u64 = symbol.arena_index as u64;
+    let generation_wide: u64 = symbol.generation as u64;
+    let step_0: u64 = arena_wide ^ (generation_wide << 17u64);
+    let step_1: u64 = step_0 ^ (step_0 >> 16u64);
+    let low_bits: u64 = step_1 & 4294967295u64;
+    let step_2: u64 = step_1 ^ (low_bits << 11u64);
+    step_2 ^ (step_2 >> 19u64)
+}
+
+public machine local_type_table_new(
+) -> LocalTypeTable {
+    LocalTypeTable { row_count: 0u64, spilled: false }
+}
+
+machine find_inline_local_row_loop(
+    rows: @[LocalTypeRow],
+    row_count: u64,
+    symbol: SymbolKey,
+    row_index: u64
+) -> u64
+    requires row_count <= rows.length && row_index <= row_count
+    ensures result <= row_count
+    terminates by row_count - row_index
+{
+    match row_index < row_count {
+        false -> row_count,
+        true ->
+            match sym_eq(rows[row_index].symbol, symbol) {
+                true -> row_index,
+                false -> find_inline_local_row_loop(rows, row_count, symbol, row_index + 1u64)
+            }
+    }
+}
+
+machine find_open_local_row_loop(
+    rows: @[LocalTypeRow],
+    row_count: u64,
+    slots: @[LocalTypeSlot],
+    symbol: SymbolKey,
+    slot_index: u64,
+    remaining_probes: u64
+) -> u64
+    requires row_count <= rows.length && slots.length > 0u64 && slot_index < slots.length
+    ensures result <= row_count
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> row_count,
+        false -> {
+            let current: LocalTypeSlot = slots[slot_index];
+            match current.occupied {
+                false -> row_count,
+                true ->
+                    match current.row_index < row_count && sym_eq(rows[current.row_index].symbol, symbol) {
+                        true -> current.row_index,
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            find_open_local_row_loop(rows, row_count, slots, symbol, next_slot, remaining_probes - 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine local_type_position_open(
+    table: @LocalTypeTable,
+    rows: @[LocalTypeRow],
+    slots: @[LocalTypeSlot],
+    symbol: SymbolKey
+) -> u64
+    requires slots.length > 0u64
+    ensures result <= rows.length
+{
+    let limit: u64 = match table.row_count <= rows.length {
+        true -> table.row_count,
+        false -> rows.length
+    };
+    match table.spilled {
+        false -> find_inline_local_row_loop(rows, limit, symbol, 0u64),
+        true -> {
+            let slot_count: u64 = slots.length;
+            let start_slot: u64 = local_symbol_hash(symbol) % slot_count;
+            find_open_local_row_loop(rows, limit, slots, symbol, start_slot, slot_count)
+        }
+    }
+}
+
+machine insert_local_slot_open_loop(
+    slots: @mutable [LocalTypeSlot],
+    row_index: u64,
+    slot_index: u64,
+    remaining_probes: u64
+) -> bool
+    requires slots.length > 0u64 && slot_index < slots.length
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> false,
+        false ->
+            match slots[slot_index].occupied {
+                false -> {
+                    slots[slot_index] = LocalTypeSlot { occupied: true, row_index: row_index };
+                    true
+                },
+                true -> {
+                    let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                        true -> slot_index + 1u64,
+                        false -> 0u64
+                    };
+                    insert_local_slot_open_loop(slots, row_index, next_slot, remaining_probes - 1u64)
+                }
+            }
+    }
+}
+
+machine spill_local_rows_to_slots_loop(
+    rows: @[LocalTypeRow],
+    row_count: u64,
+    slots: @mutable [LocalTypeSlot],
+    row_index: u64
+)
+    requires row_count <= rows.length && slots.length > 0u64 && row_index <= row_count
+    terminates by row_count - row_index
+{
+    match row_index < row_count {
+        false -> {},
+        true -> {
+            let slot_count: u64 = slots.length;
+            let start_slot: u64 = local_symbol_hash(rows[row_index].symbol) % slot_count;
+            let ignored: bool = insert_local_slot_open_loop(slots, row_index, start_slot, slot_count);
+            match ignored {
+                true -> {},
+                false -> {}
+            };
+            spill_local_rows_to_slots_loop(rows, row_count, slots, row_index + 1u64)
+        }
+    }
+}
+
+public machine declare_block_local_open(
+    table: @mutable LocalTypeTable,
+    rows: @mutable [LocalTypeRow],
+    slots: @mutable [LocalTypeSlot],
+    symbol: SymbolKey
+) -> u8
+    requires slots.length > 0u64
+{
+    match !symbol.valid {
+        true -> LT_OK,
+        false -> {
+            let current_count: u64 = match table.row_count <= rows.length {
+                true -> table.row_count,
+                false -> rows.length
+            };
+            let existing: u64 = local_type_position_open(table, rows, slots, symbol);
+            match existing < current_count {
+                true -> LT_ERR_REPEATED_BINDER,
+                false ->
+                    match current_count < rows.length {
+                        false -> LT_ERR_CAPACITY,
+                        true -> {
+                            rows[current_count] = LocalTypeRow { symbol: symbol, has_type: false, type_ref: 0u32 };
+                            let next_count: u64 = current_count + 1u64;
+                            table.row_count = next_count;
+                            match table.spilled {
+                                false ->
+                                    match next_count > INLINE_LOCAL_TYPE_LIMIT {
+                                        true -> {
+                                            spill_local_rows_to_slots_loop(rows, next_count, slots, 0u64);
+                                            table.spilled = true;
+                                            LT_OK
+                                        },
+                                        false -> LT_OK
+                                    },
+                                true -> {
+                                    let slot_count: u64 = slots.length;
+                                    let start_slot: u64 = local_symbol_hash(symbol) % slot_count;
+                                    match insert_local_slot_open_loop(slots, current_count, start_slot, slot_count) {
+                                        true -> LT_OK,
+                                        false -> LT_ERR_CAPACITY
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine publish_local_type_open(
+    table: @LocalTypeTable,
+    rows: @mutable [LocalTypeRow],
+    slots: @[LocalTypeSlot],
+    symbol: SymbolKey,
+    type_ref: u32
+) -> u8
+    requires slots.length > 0u64
+{
+    match !symbol.valid {
+        true -> LT_OK,
+        false -> {
+            let limit: u64 = match table.row_count <= rows.length {
+                true -> table.row_count,
+                false -> rows.length
+            };
+            let row_index: u64 = local_type_position_open(table, rows, slots, symbol);
+            match row_index < limit {
+                false -> LT_ERR_UNDECLARED_BINDER,
+                true -> {
+                    let existing: LocalTypeRow = rows[row_index];
+                    match existing.has_type {
+                        true -> LT_ERR_REPEATED_BINDER,
+                        false -> {
+                            rows[row_index] = LocalTypeRow { symbol: existing.symbol, has_type: true, type_ref: type_ref };
+                            LT_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_local_type_open(
+    table: @LocalTypeTable,
+    rows: @[LocalTypeRow],
+    slots: @[LocalTypeSlot],
+    symbol: SymbolKey
+) -> LookupTypeResult
+    requires slots.length > 0u64
+{
+    match !symbol.valid {
+        true -> LookupTypeResult { found: false, type_ref: 0u32 },
+        false -> {
+            let limit: u64 = match table.row_count <= rows.length {
+                true -> table.row_count,
+                false -> rows.length
+            };
+            let row_index: u64 = local_type_position_open(table, rows, slots, symbol);
+            match row_index < limit {
+                false -> LookupTypeResult { found: false, type_ref: 0u32 },
+                true -> {
+                    let row: LocalTypeRow = rows[row_index];
+                    match row.has_type {
+                        true -> LookupTypeResult { found: true, type_ref: row.type_ref },
+                        false -> LookupTypeResult { found: false, type_ref: 0u32 }
+                    }
+                }
+            }
+        }
     }
 }
 

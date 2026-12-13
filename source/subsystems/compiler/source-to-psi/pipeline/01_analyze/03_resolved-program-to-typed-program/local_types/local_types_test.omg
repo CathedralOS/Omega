@@ -11,8 +11,7 @@ machine expect_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -126,4 +125,157 @@ public machine test_statement_call_and_proposition_dispatch()
     expect_true(|lt|::classify_proposition_target_table(true, |lt|::PROPOSITION_SYMBOL_KIND_PARAMETER) == |lt|::PROPOSITION_TARGET_TABLE_TYPE_PARAMETERS);
     expect_true(|lt|::classify_proposition_target_table(true, |lt|::PROPOSITION_SYMBOL_KIND_OTHER) == |lt|::PROPOSITION_TARGET_TABLE_NONE);
     expect_true(|lt|::classify_proposition_target_table(false, |lt|::PROPOSITION_SYMBOL_KIND_PROPOSITION) == |lt|::PROPOSITION_TARGET_TABLE_NONE);
+}
+
+machine declare_and_publish_open_loop(
+    table: @mutable |lt|::LocalTypeTable,
+    rows: @mutable [|lt|::LocalTypeRow],
+    slots: @mutable [|lt|::LocalTypeSlot],
+    remaining: u32
+)
+    requires slots.length > 0u64 && remaining <= 100u32
+    crashes? Trap
+    terminates by remaining as u64
+{
+    match remaining == 0u32 {
+        true -> {},
+        false -> {
+            let arena_index: u32 = remaining - 1u32;
+            let sym: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: arena_index, generation: 1u32 };
+            expect_true(|lt|::declare_block_local_open(table, rows, slots, sym) == |lt|::LT_OK);
+            expect_true(|lt|::declare_block_local_open(table, rows, slots, sym) == |lt|::LT_ERR_REPEATED_BINDER);
+            expect_true(|lt|::publish_local_type_open(table, rows, slots, sym, arena_index + 500u32) == |lt|::LT_OK);
+            expect_true(|lt|::publish_local_type_open(table, rows, slots, sym, arena_index + 500u32) == |lt|::LT_ERR_REPEATED_BINDER);
+            let hit: |lt|::LookupTypeResult = |lt|::lookup_local_type_open(table, rows, slots, sym);
+            expect_true(hit.found && hit.type_ref == arena_index + 500u32);
+            declare_and_publish_open_loop(table, rows, slots, arena_index)
+        }
+    }
+}
+
+public machine test_local_types_open_table_inline_and_spill()
+    satisfies Stage03LocalTypesTests::run
+    crashes? Trap
+{
+    let empty_row: |lt|::LocalTypeRow = |lt|::LocalTypeRow {
+        symbol: |lt|::SymbolKey { valid: false, arena_index: 0u32, generation: 0u32 },
+        has_type: false,
+        type_ref: 0u32
+    };
+    let empty_slot: |lt|::LocalTypeSlot = |lt|::LocalTypeSlot { occupied: false, row_index: 0u64 };
+    mutable table: |lt|::LocalTypeTable = |lt|::local_type_table_new();
+    mutable rows: [|lt|::LocalTypeRow; 24] = [
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    mutable slots: [|lt|::LocalTypeSlot; 64] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+
+    // First 16 binders stay inline with zero spill.
+    declare_and_publish_open_loop(@mutable table, @mutable rows[..], @mutable slots[..], 16u32);
+    expect_true(!table.spilled && table.row_count == 16u64);
+
+    // 17th binder spills into open-addressed slots while preserving prior entries.
+    let spill_sym: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: 16u32, generation: 1u32 };
+    expect_true(|lt|::declare_block_local_open(@mutable table, @mutable rows[..], @mutable slots[..], spill_sym) == |lt|::LT_OK);
+    expect_true(table.spilled && table.row_count == 17u64);
+    expect_true(|lt|::publish_local_type_open(@table, @mutable rows[..], @slots[..], spill_sym, 516u32) == |lt|::LT_OK);
+
+    // Earlier inline binder and generation-distinct binder resolve cleanly post-spill.
+    let earlier_sym: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: 5u32, generation: 1u32 };
+    let earlier_hit: |lt|::LookupTypeResult = |lt|::lookup_local_type_open(@table, @rows[..], @slots[..], earlier_sym);
+    expect_true(earlier_hit.found && earlier_hit.type_ref == 505u32);
+
+    let gen2_sym: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: 5u32, generation: 2u32 };
+    expect_true(|lt|::publish_local_type_open(@table, @mutable rows[..], @slots[..], gen2_sym, 999u32) == |lt|::LT_ERR_UNDECLARED_BINDER);
+    expect_true(|lt|::declare_block_local_open(@mutable table, @mutable rows[..], @mutable slots[..], gen2_sym) == |lt|::LT_OK);
+    expect_true(|lt|::publish_local_type_open(@table, @mutable rows[..], @slots[..], gen2_sym, 999u32) == |lt|::LT_OK);
+    let gen2_hit: |lt|::LookupTypeResult = |lt|::lookup_local_type_open(@table, @rows[..], @slots[..], gen2_sym);
+    expect_true(gen2_hit.found && gen2_hit.type_ref == 999u32);
 }
