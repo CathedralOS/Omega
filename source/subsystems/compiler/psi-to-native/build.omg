@@ -7,6 +7,7 @@ use aggregate_zero_test.omg as zero_test;
 use pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_ipra_test.omg as ipra_test;
 use register_pressure_test.omg as pressure_test;
 use pipeline/03_emit/04_bound-framed-machine-to-image/validator_names_test.omg as validator_tests;
+use macho64_consolidation_test.omg as macho_consol_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -29,6 +30,7 @@ machine build(
         |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image/image-macho" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image/image-pe" }));
     _ = builder.tests.group::<|ls_test|::LayoutStorageEmitTests::run, |ls_test|::with_layout_emit_arenas>();
     _ = builder.tests.group::<|ls_test|::Pe64UnwindTests::run>();
@@ -39,4 +41,5 @@ machine build(
     _ = builder.tests.group::<|ipra_test|::AllocateIpraTests::run>();
     _ = builder.tests.group::<|pressure_test|::RegisterPressureTests::run>();
     _ = builder.tests.group::<|validator_tests|::ValidatorNameTests::run>();
+    _ = builder.tests.group::<|macho_consol_test|::MachO64ConsolidationTests::run, |macho_consol_test|::with_macho64_consolidation_bufs>();
 }

@@ -1609,6 +1609,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "native_intrinsics",
             "optimization_core",
             "operation_evidence",
+            "image_macho",
             "image_pe",
         ],
         "compiler_psi_to_native must not depend on omega_source, compiler_source_to_psi, or interpreter",
