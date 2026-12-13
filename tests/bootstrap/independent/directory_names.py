@@ -49,7 +49,7 @@ def cases():
     wire, rows = packet([unissued], ["main.omg"])
     yield "domain-policy-unissued", wire, struct.pack("<BII", 0, 2, rows[0][1])
 
-    yield from quoted_byte_cases(packet)
+    yield from quoted_byte_cases(packet, encode)
 
     # Preserve each directory layout and the callee's array type and extent.
     yield from authored_cases("directory_layouts")
@@ -210,7 +210,7 @@ def invokes_cases(packet):
     yield "invokes-production-clock", wire, 42
 
 
-def quoted_byte_cases(packet):
+def quoted_byte_cases(packet, encode):
     # Read through the descriptor at runtime, including an empty view with no byte to read.
     first = (b"machine first(s:@[u8])->u8{transition s.length>0{true->yes(s),_->0}"
              b"machine yes(s:@[u8])->u8 requires s.length>0{s[0]}}")
@@ -218,9 +218,25 @@ def quoted_byte_cases(packet):
     yield from authored_cases("directory_quoted")
 
     messages = (ROOT / "source/application/cli/diagnostics.omg").read_bytes()
-    table = declaration(messages, b"public machine chk_message(")
-    diagnostic = b'use api.omg;machine main()->u8{first(|api|::chk_message(1))}' + first
-    yield "returned-image-diagnostic-table", packet([diagnostic, table], ["main.omg", "api.omg"])[0], ord("r")
+    # Keep the actual imports and suppliers used by the table's value patterns.
+    imports = [line for line in messages.splitlines() if line.startswith(b"use {compiler_foundation}/")
+               and line.endswith((b" as ptab;", b" as cst;"))]
+    table = b"\n".join([*imports, declaration(messages, b"public machine chk_message(")])
+    foundation = ROOT / "source/subsystems/compiler/foundation"
+    core = ROOT / "source/library/core"
+    suppliers = ["program_tables.omg", "check_state.omg", "program_ops.omg"]
+    numeric = ["numeric/numeric_policy.omg", "numeric/integer.omg"]
+    diagnostic = (b'use api.omg;machine main()->u8{'
+                  b'let invalid:u8=first(|api|::chk_message(247));'
+                  b'let unset:u8=first(|api|::chk_message(233));'
+                  b'transition invalid==105 && unset==99{true->first(|api|::chk_message(1)),_->0}}' + first)
+    wire, _, _, _ = encode(
+        [("app", 0), ("compiler_foundation", 0), ("omega_language_core", 1)],
+        [(0, 1, "compiler_foundation")],
+        [(0, diagnostic), (0, table)] + [(1, (foundation / path).read_bytes()) for path in suppliers]
+        + [(2, (core / path).read_bytes()) for path in numeric],
+        0, b"main", paths=["main.omg", "api.omg", *suppliers, *numeric])
+    yield "returned-image-diagnostic-table", wire, ord("r")
 
     for name, result in [("tail", b"@bytes[..]"), ("match", b'match true{true->"*",_->@bytes[..]}'),
                          ("transition", b'transition true{true->"*",_->@bytes[..]}')]:

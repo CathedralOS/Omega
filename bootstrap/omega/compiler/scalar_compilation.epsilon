@@ -4626,14 +4626,21 @@ machine OmegaScalarCompiler::check_case_transition(
     machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
 }
 
-// A bare literal guard takes its magnitude from the same scanner and carrier
-// as an expression. Preserve the complete word for ordered comparisons.
+// Literal and file-selected integer guards use ordinary constant checking.
+// Preserve both words for ordered comparisons.
 machine OmegaScalarCompiler::check_integer_guard(@mutable self, source: @[u8], index: i32,
     row: OmegaTransitionStatementSyntax, kind: i32) -> i32 {
     transition kind == 1 {
-        true -> rejected()
+        true -> boolean_subject()
         _ -> scan()
     }
+    machine boolean_subject() {
+        transition self.parser.expressions[row.guard.expression].kind {
+            OmegaExpressionKind::Path -> unsupported()
+            _ -> rejected()
+        }
+    }
+    machine unsupported() { self.record_incomplete(4, row.guard.start); return 0; }
     machine scan() {
         transition self.eval_const_expr(source, row.guard.expression, kind) {
             1 -> checked()
