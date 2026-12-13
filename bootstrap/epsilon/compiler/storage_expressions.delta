@@ -75,7 +75,7 @@
       (match gen
         ((EpsilonPoolGenAt g_val g_plc g_st g_out g_sc g_sst g_sout if_open eq_open zero_tok)
           (match bind
-            ((EpsilonPoolBindAt bind_int_open bind_agg bind_sum bind_view stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
+            ((EpsilonPoolBindAt binding_step stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
               (let scalar Bytes (epsilon_pool_gen_scalar pool coordinate)
                 (let boolean Bytes (epsilon_pool_if pool
                   (epsilon_pool_eq pool scalar zero_tok) one_tok
@@ -93,7 +93,7 @@
       (match gen
         ((EpsilonPoolGenAt g_val g_plc g_st g_out g_sc g_sst g_sout if_open eq_open zero_tok)
           (match bind
-            ((EpsilonPoolBindAt bind_int_open bind_agg bind_sum bind_view stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
+            ((EpsilonPoolBindAt binding_step stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
               (match (epsilon_delta_binary_flow operator)
                 (EpsilonDeltaEvaluateBoth rightText)
                 ((EpsilonDeltaCompare predicate reverse invert) rightText)
@@ -195,7 +195,7 @@
         (match pool
           ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
             (match bind
-              ((EpsilonPoolBindAt bind_int_open bind_agg bind_sum bind_view stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
+              ((EpsilonPoolBindAt binding_step stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
                 (EpsilonDeltaCompiled (epsilon_emit_stored_integer pool one_tok store output)))))))
       ((EpsilonFalseExpression start end)
         (match pool

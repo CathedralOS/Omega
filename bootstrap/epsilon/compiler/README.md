@@ -28,7 +28,7 @@ Statement stores and outputs use `u` and `w`. The terminal pattern binds
 
 Stored machines use fixed names for the input store (`e_i`), current
 store (`e_s`), output (`e_o`), receiver (`e_r`) and allocation floor
-(`e_f`). A mismatched value pattern binds its unused fields under `b_`.
+(`e_f`).
 The underscore separates these names from the base-62 local names. Keeping
 the repeated signatures short leaves room for the complete CLI inventory,
 including test files needed only while replaying supplier Builds.
@@ -150,8 +150,9 @@ integers and aggregate parameters keep their own storage. A call or state
 transfer can forward an immutable integer value directly.
 [Forwarding and trap controls](../../../tests/bootstrap/independent/epsilon/forwarded_arguments.epsilon)
 When a binary operator or a scalar transition reads an immutable scalar binding,
-the generated Delta code checks its integer tag and passes the current store
-and output to the continuation. Reassigned integers read their storage home.
+`step_binding` checks its integer tag and passes the current store and output
+to `NextI`. Other shapes stop at the read coordinate. Reassigned integers
+read their storage home through `step_int`, which uses the same tag check.
 The six integer comparisons lower directly to Delta equality and signed
 ordering. Both operands run in source order, including when the comparison
 uses reversed values to express `>` or `<=`. A trapping operand preserves

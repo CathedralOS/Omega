@@ -31,14 +31,18 @@
     ((EpsilonEvaluatorTrap kind output) (StopV outcome))
     ((EpsilonEvaluatorInternal coordinate) (StopV outcome))))
 
+(def step_binding ((value EpsilonRuntimeValue) (store EpsilonRuntimeStore)
+  (output Bytes) (offset Int)) EpsilonCompiledScalarStep
+  (match value
+    ((EpsilonRuntimeInteger scalar) (NextI scalar store output))
+    ((EpsilonRuntimeAggregate typeValue children) (StopI (EpsilonEvaluatorInternal offset)))
+    ((EpsilonRuntimeSumValue caseValue payload) (StopI (EpsilonEvaluatorInternal offset)))
+    ((EpsilonRuntimeViewValue view) (StopI (EpsilonEvaluatorInternal offset)))))
+
 (def step_int ((outcome EpsilonEvaluatorOutcome) (offset Int)) EpsilonCompiledScalarStep
   (match outcome
     ((EpsilonEvaluatorValue value place store output)
-      (match value
-        ((EpsilonRuntimeInteger scalar) (NextI scalar store output))
-        ((EpsilonRuntimeAggregate typeValue children) (StopI (EpsilonEvaluatorInternal offset)))
-        ((EpsilonRuntimeSumValue caseValue payload) (StopI (EpsilonEvaluatorInternal offset)))
-        ((EpsilonRuntimeViewValue view) (StopI (EpsilonEvaluatorInternal offset)))))
+      (step_binding value store output offset))
     ((EpsilonEvaluatorResultless store output) (StopI (EpsilonEvaluatorInternal offset)))
     ((EpsilonEvaluatorExit code output) (StopI outcome))
     ((EpsilonEvaluatorTrap kind output) (StopI outcome))

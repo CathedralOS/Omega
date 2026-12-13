@@ -111,7 +111,7 @@
   (EpsilonPoolSteps2At Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes))
 
 (data EpsilonPoolBind
-  (EpsilonPoolBindAt Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes))
+  (EpsilonPoolBindAt Bytes Bytes Bytes Bytes Bytes Bytes Bytes))
 
 (data EpsilonPoolPlaces
   (EpsilonPoolPlacesAt Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes Bytes))
