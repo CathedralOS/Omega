@@ -739,9 +739,20 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     }
     machine machine_states(index: i32, state_idx: i32, limit: i32) {
         transition state_idx < limit {
-            true -> state_params(index, state_idx, limit, self.parser.machine_states[self.local_state_row(state_idx)], 0)
+            true -> binder_type(index, state_idx, limit, self.parser.machine_states[self.local_state_row(state_idx)])
             _ -> pop()
         }
+    }
+    machine binder_type(index: i32, state_idx: i32, limit: i32, st: OmegaMachineStateSyntax) {
+        transition self.static_callable_header(st) {
+            1 -> demand_callable(index, state_idx, limit, st)
+            _ -> state_params(index, state_idx, limit, st, 0)
+        }
+    }
+    machine demand_callable(index: i32, state_idx: i32, limit: i32, st: OmegaMachineStateSyntax) {
+        self.demand_push_type(self.parser.static_parameters[st.first_static_parameter].type_reference);
+        self.demand_drain_stacks(source);
+        transition true { true -> state_params(index, state_idx, limit, st, 0) }
     }
     machine state_params(index: i32, state_idx: i32, limit: i32, st: OmegaMachineStateSyntax, offset: i32) {
         transition offset < st.parameter_count {

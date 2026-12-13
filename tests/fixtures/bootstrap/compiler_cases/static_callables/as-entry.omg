@@ -1,0 +1,2 @@
+data Action = machine();
+machine main<const Callback: Action>() { Callback(); }

@@ -214,6 +214,7 @@ data OmegaAliasResolution {
 data OmegaScalarCompiler {
     aliases_ready: i32;
     aliases: [OmegaAliasResolution; 4096];
+    static_bodies: [OmegaStaticBody; 4096];
     build: ConstructionBuildResult;
     // A nonempty site belongs to the independently supplied standalone
     // deployment. It is scoped to this compilation and cleared on return.
@@ -1419,9 +1420,16 @@ machine OmegaScalarCompiler::value_cell(
 machine OmegaScalarCompiler::retain_state_invocation(
     @mutable self, caller: i32, target: i32, coordinate: i32, acknowledgements: i32
 ) -> i32 {
-    transition self.state_invocation_count < 49152 {
-        true -> retain(self.state_invocation_count)
-        _ -> fail()
+    transition (self.state_owners[target] >= 0) && (self.concrete_machine(self.state_owners[target]) == 0) {
+        true -> abstract_target()
+        _ -> capacity()
+    }
+    machine abstract_target() { self.record_incomplete(4, coordinate); return 0; }
+    machine capacity() {
+        transition self.state_invocation_count < 49152 {
+            true -> retain(self.state_invocation_count)
+            _ -> fail()
+        }
     }
     machine retain(edge: i32) {
         self.state_invocations[edge].caller = caller;
@@ -1884,6 +1892,26 @@ machine OmegaScalarCompiler::check_value_arguments(
     @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
     first_argument: i32, count: i32, target: i32, returning: i32
 ) -> i32 {
+    return self.check_argument_list(source, owner, state_index, before, first_argument, count,
+        OmegaArgumentProfile::State(target), returning);
+}
+
+data OmegaArgumentProfile {
+    case State(target: i32);
+    case Signature(first: i32);
+}
+
+machine OmegaScalarCompiler::argument_carrier(@mutable self, profile: OmegaArgumentProfile, offset: i32) -> i32 {
+    transition profile {
+        OmegaArgumentProfile::State{target} -> return self.parameter_types[self.state_first_parameter(target) + offset]
+        OmegaArgumentProfile::Signature{first} -> return self.construction.required_carriers[first + offset]
+    }
+}
+
+machine OmegaScalarCompiler::check_argument_list(
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
+    first_argument: i32, count: i32, profile: OmegaArgumentProfile, returning: i32
+) -> i32 {
     transition true { true -> next(0, self.loan_count, self.loan_count, self.loan_count) }
     machine next(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32) {
         transition offset < count {
@@ -1892,22 +1920,27 @@ machine OmegaScalarCompiler::check_value_arguments(
         }
     }
     machine storage(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32) {
-        let kind: i32 = self.parameter_types[self.state_first_parameter(target) + offset];
+        let kind: i32 = self.argument_carrier(profile, offset);
         transition ((offset + 1 == count) && (omega_value_is_indirect(kind) == 0)) ||
             (self.require_cell(source, state_index, 32768 + first_argument + offset, kind) == 1) {
-            true -> value(offset, first_loan, keep_start, keep_end, self.loan_count)
+            true -> value(offset, first_loan, keep_start, keep_end, self.loan_count, kind)
             _ -> failed(first_loan)
         }
     }
-    machine value(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32) {
+    machine value(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32, kind: i32) {
         transition self.check_value(source, owner, state_index, before,
-            self.parser.call_arguments[first_argument + offset],
-            self.parameter_types[self.state_first_parameter(target) + offset]) {
+            self.parser.call_arguments[first_argument + offset], kind) {
             1 -> checked(offset, first_loan, keep_start, keep_end, argument_start)
             _ -> failed(first_loan)
         }
     }
     machine checked(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32) {
+        transition profile {
+            OmegaArgumentProfile::State{target} -> held(offset, first_loan, keep_start, keep_end, argument_start, target)
+            _ -> next(offset + 1, first_loan, keep_start, keep_end)
+        }
+    }
+    machine held(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32, target: i32) {
         transition (returning == 1) && (omega_slice_element(self.state_types[target]) > 0) &&
             (self.view_uses_argument(target, offset) == 1) {
             true -> next(offset + 1, first_loan, argument_start, self.loan_count)
@@ -4606,9 +4639,9 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
     }
     machine signature(index: i32, row: OmegaMachineStateSyntax) {
         let remaining: i32 = self.first_specialization_parameter(row);
-        transition remaining >= 0 {
-            true -> unsupported(self.parser.static_parameters[remaining].name.start)
-            _ -> clause(index, row.first_header_clause, row.first_header_clause + row.header_clause_count)
+        transition (remaining < 0) || (self.check_static_body(source, owner, row, self.parser.static_parameters[remaining]) == 1) {
+            true -> clause(index, row.first_header_clause, row.first_header_clause + row.header_clause_count)
+            _ -> return 0
         }
     }
     machine clause(index: i32, cursor: i32, end: i32) {
@@ -5181,6 +5214,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine reset_call_node(index: i32) {
+        self.static_bodies[index] = OmegaStaticBody::Concrete;
         self.frame_sizes[index] = 0;
         self.block_bounds[index] = -1;
         transition true { true -> reset_machine_layouts(index + 1) }
@@ -5534,8 +5568,19 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
 
     machine machine_types(index: i32) {
         transition self.check_signatures(source, index) {
-            1 -> check_duplicate(index, self.declaration_name(OmegaDeclarationKind::Machine, index))
+            1 -> signature_ready(index, self.declaration_name(OmegaDeclarationKind::Machine, index))
             _ -> return
+        }
+    }
+
+    // The per-file path emits the entry adapter before checking the first
+    // body. Both paths need a concrete signature before reserving labels.
+    machine signature_ready(index: i32, name: OmegaRelativeSpan) {
+        transition (self.concrete_machine(index) == 0) &&
+            (self.parser.sources.unit_at(name.start) == self.entry_unit) &&
+            (self.span_equals(source, name.start, name.end, entry) == 1) {
+            true -> incomplete(4, name.start)
+            _ -> check_duplicate(index, name)
         }
     }
 
@@ -6450,7 +6495,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine label_demanded(index: i32) {
-        transition self.state_owners[index] >= 0 {
+        transition (self.state_owners[index] >= 0) && (self.concrete_machine(self.state_owners[index]) == 1) {
             true -> label(index)
             _ -> labels(index + 1)
         }
@@ -6472,8 +6517,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine machine_entry_label_demanded(index: i32) {
-        transition self.demand.machines[index] {
-            1 -> machine_entry_label(index)
+        transition (self.demand.machines[index] == 1) && (self.concrete_machine(index) == 1) {
+            true -> machine_entry_label(index)
             _ -> machine_entry_labels(index + 1)
         }
     }
@@ -6590,8 +6635,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine emit_machine_demanded(index: i32) {
-        transition self.demand.machines[index] {
-            1 -> emit_first_state(index)
+        transition (self.demand.machines[index] == 1) && (self.concrete_machine(index) == 1) {
+            true -> emit_first_state(index)
             _ -> emit_machine(index + 1)
         }
     }

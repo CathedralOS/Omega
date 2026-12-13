@@ -8,7 +8,31 @@ machine OmegaScalarCompiler::check_statement_call(@mutable self, source: @[u8],
     let local: i32 = self.local_state_row(state);
     let before: i32 = statement - self.parser.machine_states[local].first_statement;
     let call: OmegaCallStatementSyntax = self.parser.call_statements[self.parser.statements[statement].item_index];
-    return self.check_statement_destination(source, owner, state, before, statement, terminal, call);
+    transition self.static_bodies[owner] {
+        OmegaStaticBody::Concrete -> return self.check_statement_destination(source, owner, state, before, statement, terminal, call)
+        OmegaStaticBody::Template{signature} -> contract(self.parser.callable_signatures[signature], call, before)
+    }
+    machine contract(row: OmegaCallableSignatureSyntax, site: OmegaCallStatementSyntax, offset: i32) {
+        transition (terminal == 1) && (self.concrete_unit_signature(source, row) == 1) {
+            true -> arity(row, site, offset)
+            _ -> unsupported(site.start)
+        }
+    }
+    machine arity(row: OmegaCallableSignatureSyntax, site: OmegaCallStatementSyntax, offset: i32) {
+        transition row.parameter_count == site.argument_count {
+            true -> check(row, site, offset)
+            _ -> invalid(site.start)
+        }
+    }
+    machine check(row: OmegaCallableSignatureSyntax, site: OmegaCallStatementSyntax, offset: i32) {
+        transition self.check_argument_list(source, owner, state, offset, site.first_argument, site.argument_count,
+            OmegaArgumentProfile::Signature(row.first_parameter), 0) {
+            1 -> return OmegaStatementCallFlow::Returns
+            _ -> return OmegaStatementCallFlow::Refused
+        }
+    }
+    machine unsupported(at: i32) { self.record_incomplete(4, at); return OmegaStatementCallFlow::Refused; }
+    machine invalid(at: i32) { self.record_reject(-1, 4, at); return OmegaStatementCallFlow::Refused; }
 }
 
 machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: @[u8], owner: i32,
