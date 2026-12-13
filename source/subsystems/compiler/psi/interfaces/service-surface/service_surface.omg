@@ -440,6 +440,73 @@ machine id_span_contains(
     }
 }
 
+machine id_slice_is_sorted(
+    ids: @[|id|::ProviderIdentityId]
+) -> bool {
+    match ids.length <= 1u64 {
+        true -> true,
+        false -> scan(ids, 0u64)
+    }
+
+    machine scan(
+        ids: @[|id|::ProviderIdentityId],
+        item_index: u64
+    ) -> bool
+        requires item_index < ids.length
+        terminates by ids.length - item_index
+    {
+        let next_index: u64 = item_index + 1u64;
+        transition next_index < ids.length {
+            false -> true,
+            true ->
+                match ids[item_index].raw <= ids[next_index].raw {
+                    true -> scan(ids, next_index),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine id_slice_contains_sorted(
+    ids: @[|id|::ProviderIdentityId],
+    target: |id|::ProviderIdentityId
+) -> bool {
+    search(ids, target, 0u64, ids.length)
+
+    machine search(
+        ids: @[|id|::ProviderIdentityId],
+        target: |id|::ProviderIdentityId,
+        lo: u64,
+        span: u64
+    ) -> bool
+        requires lo <= ids.length && span <= ids.length - lo
+        terminates by span
+    {
+        transition span > 0u64 {
+            false -> false,
+            true -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < ids.length - lo {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let candidate: u32 = ids[mid].raw;
+                        match candidate == target.raw {
+                            true -> true,
+                            false ->
+                                match candidate < target.raw {
+                                    true -> search(ids, target, mid + 1u64, span_m1 - half),
+                                    false -> search(ids, target, lo, half)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine id_span_all_nonempty(
     table: @|id|::ProviderIdentityTable,
     identity_pool: @[|id|::ProviderIdentityId],
@@ -477,11 +544,12 @@ machine id_span_all_present_in_methods(
     identity_pool: @[|id|::ProviderIdentityId],
     start: u64,
     span_len: u64,
-    method_requirements: @[|id|::ProviderIdentityId]
+    method_requirements: @[|id|::ProviderIdentityId],
+    methods_sorted: bool
 ) -> bool {
     transition start <= identity_pool.length && span_len <= identity_pool.length - start {
         false -> false,
-        true -> scan(table, identity_pool, start, span_len, method_requirements, 0u64)
+        true -> scan(table, identity_pool, start, span_len, method_requirements, methods_sorted, 0u64)
     }
 
     machine scan(
@@ -490,6 +558,7 @@ machine id_span_all_present_in_methods(
         start: u64,
         span_len: u64,
         method_requirements: @[|id|::ProviderIdentityId],
+        methods_sorted: bool,
         item_index: u64
     ) -> bool
         requires start <= identity_pool.length && span_len <= identity_pool.length - start && item_index <= span_len
@@ -498,8 +567,12 @@ machine id_span_all_present_in_methods(
         transition item_index < span_len {
             true -> {
                 let candidate: |id|::ProviderIdentityId = identity_pool[start + item_index];
-                match receiver_id_is_nonempty(table, candidate) && id_span_contains(method_requirements, 0u64, method_requirements.length, candidate) {
-                    true -> scan(table, identity_pool, start, span_len, method_requirements, item_index + 1u64),
+                let present: bool = match methods_sorted {
+                    true -> id_slice_contains_sorted(method_requirements, candidate),
+                    false -> id_span_contains(method_requirements, 0u64, method_requirements.length, candidate)
+                };
+                match receiver_id_is_nonempty(table, candidate) && present {
+                    true -> scan(table, identity_pool, start, span_len, method_requirements, methods_sorted, item_index + 1u64),
                     _ -> false
                 }
             },
@@ -596,6 +669,120 @@ machine id_spans_equal(
     }
 }
 
+machine cmp_id_spans(
+    identity_pool: @[|id|::ProviderIdentityId],
+    left_start: u64,
+    left_len: u64,
+    right_start: u64,
+    right_len: u64
+) -> i8 {
+    match left_start <= identity_pool.length && left_len <= identity_pool.length - left_start && right_start <= identity_pool.length && right_len <= identity_pool.length - right_start {
+        false -> ORD_GREATER,
+        true -> scan(identity_pool, left_start, left_len, right_start, right_len, 0u64)
+    }
+
+    machine scan(
+        identity_pool: @[|id|::ProviderIdentityId],
+        left_start: u64,
+        left_len: u64,
+        right_start: u64,
+        right_len: u64,
+        item_index: u64
+    ) -> i8
+        requires left_start <= identity_pool.length
+            && left_len <= identity_pool.length - left_start
+            && right_start <= identity_pool.length
+            && right_len <= identity_pool.length - right_start
+            && item_index <= left_len
+            && item_index <= right_len
+        terminates by left_len - item_index
+    {
+        transition item_index < left_len && item_index < right_len {
+            true -> {
+                let left_raw: u32 = identity_pool[left_start + item_index].raw;
+                let right_raw: u32 = identity_pool[right_start + item_index].raw;
+                match left_raw < right_raw {
+                    true -> ORD_LESS,
+                    false ->
+                        match left_raw > right_raw {
+                            true -> ORD_GREATER,
+                            false -> scan(identity_pool, left_start, left_len, right_start, right_len, item_index + 1u64)
+                        }
+                }
+            },
+            _ ->
+                match left_len < right_len {
+                    true -> ORD_LESS,
+                    false ->
+                        match left_len > right_len {
+                            true -> ORD_GREATER,
+                            false -> ORD_EQUAL
+                        }
+                }
+        }
+    }
+}
+
+machine cmp_receiver_application(
+    left: ServiceReceiverApplicationView,
+    right: ServiceReceiverApplicationView,
+    identity_pool: @[|id|::ProviderIdentityId]
+) -> i8 {
+    match left.has_trait_package != right.has_trait_package {
+        true ->
+            match left.has_trait_package {
+                false -> ORD_LESS,
+                true -> ORD_GREATER
+            },
+        false -> {
+            let pkg_order: i8 = match left.has_trait_package {
+                false -> ORD_EQUAL,
+                true ->
+                    match left.trait_package_digest_lo < right.trait_package_digest_lo {
+                        true -> ORD_LESS,
+                        false ->
+                            match left.trait_package_digest_lo > right.trait_package_digest_lo {
+                                true -> ORD_GREATER,
+                                false ->
+                                    match left.trait_package_digest_hi < right.trait_package_digest_hi {
+                                        true -> ORD_LESS,
+                                        false ->
+                                            match left.trait_package_digest_hi > right.trait_package_digest_hi {
+                                                true -> ORD_GREATER,
+                                                false -> ORD_EQUAL
+                                            }
+                                    }
+                            }
+                    }
+            };
+            match pkg_order != ORD_EQUAL {
+                true -> pkg_order,
+                false ->
+                    match left.trait_name.raw < right.trait_name.raw {
+                        true -> ORD_LESS,
+                        false ->
+                            match left.trait_name.raw > right.trait_name.raw {
+                                true -> ORD_GREATER,
+                                false -> {
+                                    let arg_order: i8 = cmp_id_spans(
+                                        identity_pool,
+                                        left.argument_start,
+                                        left.argument_len,
+                                        right.argument_start,
+                                        right.argument_len
+                                    );
+                                    match arg_order != ORD_EQUAL {
+                                        true -> arg_order,
+                                        false -> cmp_id_spans(identity_pool, left.lifetime_start, left.lifetime_len, right.lifetime_start, right.lifetime_len)
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
 machine receiver_packages_equal(
     left_has_package: bool,
     left_digest_lo: u64,
@@ -625,27 +812,36 @@ machine root_covers_all_methods(
         _ -> {
             transition root_req_start <= identity_pool.length && root_req_len <= identity_pool.length - root_req_start {
                 false -> false,
-                true -> scan(method_requirements, identity_pool, root_req_start, root_req_len, 0u64)
+                true -> {
+                    let root_slice: @[|id|::ProviderIdentityId] = @identity_pool[root_req_start..root_req_start + root_req_len];
+                    let root_sorted: bool = id_slice_is_sorted(root_slice);
+                    scan(method_requirements, root_slice, root_sorted, 0u64)
+                }
             }
         }
     }
 
     machine scan(
         method_requirements: @[|id|::ProviderIdentityId],
-        identity_pool: @[|id|::ProviderIdentityId],
-        root_req_start: u64,
-        root_req_len: u64,
+        root_slice: @[|id|::ProviderIdentityId],
+        root_sorted: bool,
         method_index: u64
     ) -> bool
-        requires root_req_start <= identity_pool.length && root_req_len <= identity_pool.length - root_req_start && method_index <= method_requirements.length
+        requires method_index <= method_requirements.length
         terminates by method_requirements.length - method_index
     {
         transition method_index < method_requirements.length {
-            true ->
-                match id_span_contains(identity_pool, root_req_start, root_req_len, method_requirements[method_index]) {
-                    true -> scan(method_requirements, identity_pool, root_req_start, root_req_len, method_index + 1u64),
+            true -> {
+                let target: |id|::ProviderIdentityId = method_requirements[method_index];
+                let covered: bool = match root_sorted {
+                    true -> id_slice_contains_sorted(root_slice, target),
+                    false -> id_span_contains(root_slice, 0u64, root_slice.length, target)
+                };
+                match covered {
+                    true -> scan(method_requirements, root_slice, root_sorted, method_index + 1u64),
                     _ -> false
-                },
+                }
+            },
             _ -> true
         }
     }
@@ -723,7 +919,10 @@ public machine validate_receiver_applications(
                 _ -> {
                     transition !root_covers_all_methods(method_requirements, identity_pool, root.requirement_start, root.requirement_len) {
                         true -> RECEIVER_ERR_ROOT_REQUIREMENTS,
-                        _ -> validate_each(table, method_requirements, applications, identity_pool, 0u64)
+                        _ -> {
+                            let methods_sorted: bool = id_slice_is_sorted(method_requirements);
+                            validate_each(table, method_requirements, methods_sorted, applications, identity_pool, 0u64, true)
+                        }
                     }
                 }
             }
@@ -733,9 +932,11 @@ public machine validate_receiver_applications(
     machine validate_each(
         table: @|id|::ProviderIdentityTable,
         method_requirements: @[|id|::ProviderIdentityId],
+        methods_sorted: bool,
         applications: @[ServiceReceiverApplicationView],
         identity_pool: @[|id|::ProviderIdentityId],
-        application_index: u64
+        application_index: u64,
+        applications_strict: bool
     ) -> u8
         requires application_index <= applications.length
         terminates by applications.length - application_index
@@ -757,16 +958,52 @@ public machine validate_receiver_applications(
                                 identity_pool,
                                 application.requirement_start,
                                 application.requirement_len,
-                                method_requirements
+                                method_requirements,
+                                methods_sorted
                             ) {
                             true -> RECEIVER_ERR_FOREIGN_REQUIREMENT,
                             _ -> {
                                 transition !id_span_strictly_ordered_by_text(table, identity_pool, application.requirement_start, application.requirement_len) {
                                     true -> RECEIVER_ERR_UNORDERED_REQUIREMENTS,
                                     _ -> {
-                                        transition has_duplicate_earlier_application(applications, identity_pool, application_index, 0u64) {
+                                        let app_order: i8 = match application_index > 0u64 && applications_strict {
+                                            true -> cmp_receiver_application(applications[application_index - 1u64], application, identity_pool),
+                                            false -> ORD_GREATER
+                                        };
+                                        let is_duplicate: bool = match application_index == 0u64 {
+                                            true -> false,
+                                            false ->
+                                                match applications_strict {
+                                                    true ->
+                                                        match app_order == ORD_LESS {
+                                                            true -> false,
+                                                            false ->
+                                                                match app_order == ORD_EQUAL {
+                                                                    true -> true,
+                                                                    false ->
+                                                                        has_duplicate_earlier_application(applications, identity_pool, application_index, 0u64)
+                                                                }
+                                                        },
+                                                    false -> has_duplicate_earlier_application(applications, identity_pool, application_index, 0u64)
+                                                }
+                                        };
+                                        transition is_duplicate {
                                             true -> RECEIVER_ERR_DUPLICATE_APPLICATION,
-                                            _ -> validate_each(table, method_requirements, applications, identity_pool, application_index + 1u64)
+                                            _ -> {
+                                                let next_strict: bool = match application_index == 0u64 {
+                                                    true -> true,
+                                                    false -> applications_strict && app_order == ORD_LESS
+                                                };
+                                                validate_each(
+                                                    table,
+                                                    method_requirements,
+                                                    methods_sorted,
+                                                    applications,
+                                                    identity_pool,
+                                                    application_index + 1u64,
+                                                    next_strict
+                                                )
+                                            }
                                         }
                                     }
                                 }

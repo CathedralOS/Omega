@@ -305,7 +305,19 @@ public machine test_validate_receiver_applications(
     let foreign_apps: [|ss|::ServiceReceiverApplicationView; 2] = [root_app, foreign_child];
     require_true(|ss|::validate_receiver_applications(@bufs.table, trait_root_id, true, 11u64, 22u64, @method_reqs[..], @foreign_apps[..], @id_pool[..]) == |ss|::RECEIVER_ERR_FOREIGN_REQUIREMENT);
 
-    // Duplicate receiver application fails.
+    // Duplicate receiver application fails (both adjacent and non-adjacent).
     let duplicate_apps: [|ss|::ServiceReceiverApplicationView; 2] = [root_app, root_app];
     require_true(|ss|::validate_receiver_applications(@bufs.table, trait_root_id, true, 11u64, 22u64, @method_reqs[..], @duplicate_apps[..], @id_pool[..]) == |ss|::RECEIVER_ERR_DUPLICATE_APPLICATION);
+
+    let non_adjacent_dup_apps: [|ss|::ServiceReceiverApplicationView; 3] = [root_app, inherited_app, root_app];
+    require_true(|ss|::validate_receiver_applications(
+        @bufs.table,
+        trait_root_id,
+        true,
+        11u64,
+        22u64,
+        @method_reqs[..],
+        @non_adjacent_dup_apps[..],
+        @id_pool[..]
+    ) == |ss|::RECEIVER_ERR_DUPLICATE_APPLICATION);
 }

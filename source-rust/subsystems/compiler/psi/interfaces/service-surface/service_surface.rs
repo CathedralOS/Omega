@@ -426,10 +426,14 @@ impl ServiceSurface {
         }
         let use_method_index = self.methods.len() > 8;
         if use_method_index {
-            let mut root_requirements = root.requirement_identities.clone();
-            if !root_requirements.is_sorted() {
-                root_requirements.sort_unstable();
-            }
+            let root_requirements: std::borrow::Cow<'_, [ProviderIdentityId]> =
+                if root.requirement_identities.is_sorted() {
+                    std::borrow::Cow::Borrowed(root.requirement_identities.as_slice())
+                } else {
+                    let mut sorted = root.requirement_identities.clone();
+                    sorted.sort_unstable();
+                    std::borrow::Cow::Owned(sorted)
+                };
             if self.methods.iter().any(|method| {
                 root_requirements
                     .binary_search(&method.requirement_identity)
@@ -471,22 +475,30 @@ impl ServiceSurface {
                     app.lifetime_argument_identities.as_slice(),
                 )
             }
-            let mut ordered: Vec<usize> = (0..self.receiver_applications.len()).collect();
-            ordered.sort_unstable_by(|&a, &b| {
-                receiver_key(&self.receiver_applications[a])
-                    .cmp(&receiver_key(&self.receiver_applications[b]))
-                    .then_with(|| a.cmp(&b))
-            });
-            let mut earliest: Option<usize> = None;
-            for pair in ordered.windows(2) {
-                if receiver_key(&self.receiver_applications[pair[0]])
-                    == receiver_key(&self.receiver_applications[pair[1]])
-                {
-                    let duplicate = pair[1];
-                    earliest = Some(earliest.map_or(duplicate, |prev| prev.min(duplicate)));
+            if self
+                .receiver_applications
+                .windows(2)
+                .all(|pair| receiver_key(&pair[0]) < receiver_key(&pair[1]))
+            {
+                Some(None)
+            } else {
+                let mut ordered: Vec<usize> = (0..self.receiver_applications.len()).collect();
+                ordered.sort_unstable_by(|&a, &b| {
+                    receiver_key(&self.receiver_applications[a])
+                        .cmp(&receiver_key(&self.receiver_applications[b]))
+                        .then_with(|| a.cmp(&b))
+                });
+                let mut earliest: Option<usize> = None;
+                for pair in ordered.windows(2) {
+                    if receiver_key(&self.receiver_applications[pair[0]])
+                        == receiver_key(&self.receiver_applications[pair[1]])
+                    {
+                        let duplicate = pair[1];
+                        earliest = Some(earliest.map_or(duplicate, |prev| prev.min(duplicate)));
+                    }
                 }
+                Some(earliest)
             }
-            Some(earliest)
         } else {
             None
         };
