@@ -1,0 +1,3 @@
+use {lib}/limits.omg;
+let F(n: Missing): u8 = 42;
+machine main() -> u8 { 42 }

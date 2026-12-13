@@ -1,0 +1,3 @@
+use {lib}/limits.omg;
+const F: u8 = 42;
+machine main() -> u8 { F }

@@ -1,0 +1,2 @@
+let F(n: u8): u8 = 42;
+public const G: u8 = F;

@@ -1,0 +1,2 @@
+use {lib}/limits.omg;
+machine main() -> u8 { |limits|::F[0] }

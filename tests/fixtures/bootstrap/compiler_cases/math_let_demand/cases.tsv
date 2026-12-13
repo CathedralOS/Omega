@@ -1,0 +1,17 @@
+constant	exit	42
+sibling	exit	42
+unused-boundary	exit	42
+local	exit	42
+shadow	exit	42
+nullary	refuse	2	1	F
+unchecked-parameter	refuse	2	1	F
+duplicate	refuse	2	1	F
+boundary	refuse	2	1	F
+subject	refuse	2	0	F
+subject-boundary	refuse	2	0	F
+indirect	refuse	2	1	F
+guard	refuse	2	1	F
+skipped-arm	refuse	2	1	F
+generic	refuse	2	1	F
+array	refuse	2	1	F
+private	refuse	1

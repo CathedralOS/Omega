@@ -1,0 +1,1 @@
+public let F(n: u8): u8 = 42;

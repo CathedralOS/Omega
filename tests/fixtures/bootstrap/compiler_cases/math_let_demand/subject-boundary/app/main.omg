@@ -1,0 +1,3 @@
+use {lib}/limits.omg;
+boundary let F(): u8;
+machine main() -> u8 { 42 }

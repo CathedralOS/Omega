@@ -1,0 +1,2 @@
+use {lib}/limits.omg;
+machine main() -> u8 { transition true { true -> 42, _ -> |limits|::F } }
