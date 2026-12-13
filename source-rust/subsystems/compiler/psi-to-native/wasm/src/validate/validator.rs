@@ -663,6 +663,116 @@ fn decode_global_section(
     Ok(())
 }
 
+const SEEN_EXPORT_INLINE_LIMIT: usize = 16;
+
+fn hash_export_name(name: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in name.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash ^= hash >> 30;
+    hash = hash.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    hash ^= hash >> 27;
+    hash = hash.wrapping_mul(0x94d0_49bb_1331_11eb);
+    hash ^ (hash >> 31)
+}
+
+enum SeenExportNames<'a> {
+    Inline {
+        entries: [(u64, &'a str); SEEN_EXPORT_INLINE_LIMIT],
+        len: usize,
+    },
+    Table {
+        slots: Vec<Option<(u64, &'a str)>>,
+        len: usize,
+    },
+}
+
+impl<'a> SeenExportNames<'a> {
+    fn with_expected_count(expected_count: usize) -> Self {
+        if expected_count <= SEEN_EXPORT_INLINE_LIMIT {
+            Self::Inline {
+                entries: [(0, ""); SEEN_EXPORT_INLINE_LIMIT],
+                len: 0,
+            }
+        } else {
+            let slot_count = expected_count
+                .min(256)
+                .saturating_mul(2)
+                .next_power_of_two()
+                .max(64);
+            Self::Table {
+                slots: vec![None; slot_count],
+                len: 0,
+            }
+        }
+    }
+
+    fn insert_into_slots(slots: &mut [Option<(u64, &'a str)>], hash: u64, name: &'a str) -> bool {
+        let mask = slots.len() - 1;
+        let mut slot_index = (hash as usize) & mask;
+        loop {
+            match slots[slot_index] {
+                Some((existing_hash, existing_name)) => {
+                    if existing_hash == hash && existing_name == name {
+                        return false;
+                    }
+                    slot_index = (slot_index + 1) & mask;
+                }
+                None => {
+                    slots[slot_index] = Some((hash, name));
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn insert_unique(&mut self, name: &'a str) -> bool {
+        let hash = hash_export_name(name);
+        match self {
+            Self::Inline { entries, len } => {
+                for &(existing_hash, existing_name) in &entries[..*len] {
+                    if existing_hash == hash && existing_name == name {
+                        return false;
+                    }
+                }
+                if *len < SEEN_EXPORT_INLINE_LIMIT {
+                    entries[*len] = (hash, name);
+                    *len += 1;
+                    return true;
+                }
+                let mut slots = vec![None; 64];
+                for &(existing_hash, existing_name) in &entries[..*len] {
+                    let _ = Self::insert_into_slots(&mut slots, existing_hash, existing_name);
+                }
+                let _ = Self::insert_into_slots(&mut slots, hash, name);
+                let next_len = *len + 1;
+                *self = Self::Table {
+                    slots,
+                    len: next_len,
+                };
+                true
+            }
+            Self::Table { slots, len } => {
+                if (*len + 1) * 4 >= slots.len() * 3 {
+                    let mut grown = vec![None; slots.len() * 2];
+                    for entry in slots.iter().flatten() {
+                        let _ = Self::insert_into_slots(&mut grown, entry.0, entry.1);
+                    }
+                    *slots = grown;
+                }
+                if Self::insert_into_slots(slots, hash, name) {
+                    *len += 1;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+}
+
 fn decode_export_section(
     bytes: &[u8],
     pos: &mut usize,
@@ -670,17 +780,14 @@ fn decode_export_section(
     base_off: usize,
 ) -> Result<(), ValidationError> {
     let count = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
-    let mut names: Vec<&str> = Vec::with_capacity((count as usize).min(256));
+    let mut seen_names = SeenExportNames::with_expected_count(count as usize);
     for _ in 0..count {
         let name = decode_name(bytes, pos).map_err(|e| with_off(base_off, e))?;
-        match names.binary_search(&name) {
-            Ok(_) => {
-                return Err(ValidationError::new(
-                    base_off + *pos,
-                    format!("duplicate export name `{name}`"),
-                ));
-            }
-            Err(insert_at) => names.insert(insert_at, name),
+        if !seen_names.insert_unique(name) {
+            return Err(ValidationError::new(
+                base_off + *pos,
+                format!("duplicate export name `{name}`"),
+            ));
         }
         let kind_b = read_u8(bytes, pos, base_off)?;
         let idx = decode_u32(bytes, pos).map_err(|e| with_off(base_off, e))?;
@@ -2345,5 +2452,44 @@ mod tests {
         let err2 = validate_wasm_binary(&bad_br_table.encode(), &contract)
             .expect_err("br_table with mismatched label arity must fail");
         assert!(err2.message.contains("br_table label arity mismatch"));
+    }
+
+    #[test]
+    fn validator_accepts_many_unique_exports_and_rejects_duplicate_past_inline_limit() {
+        use crate::wasm::codec::Export;
+
+        let contract = ValidationContract {
+            expect_memory64: false,
+            expected_imports: Vec::new(),
+        };
+        let mut module = WasmModule::default();
+        let sig = module.intern_type(FuncType {
+            params: Vec::new(),
+            results: Vec::new(),
+        });
+        module.functions.push(DefinedFunction {
+            type_idx: sig,
+            name: None,
+            locals: Vec::new(),
+            body: Vec::new(),
+        });
+        for export_index in 0..24 {
+            module.exports.push(Export {
+                name: format!("export_{export_index:02}"),
+                kind: ExportKind::Func,
+                index: 0,
+            });
+        }
+        validate_wasm_binary(&module.encode(), &contract)
+            .expect("24 unique exports should validate cleanly");
+
+        module.exports.push(Export {
+            name: "export_07".to_string(),
+            kind: ExportKind::Func,
+            index: 0,
+        });
+        let err = validate_wasm_binary(&module.encode(), &contract)
+            .expect_err("duplicate export name past inline limit must fail");
+        assert!(err.message.contains("duplicate export name `export_07`"));
     }
 }

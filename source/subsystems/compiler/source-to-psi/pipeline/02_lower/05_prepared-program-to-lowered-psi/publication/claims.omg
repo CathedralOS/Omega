@@ -46,33 +46,130 @@ machine has_dense_machine_ids(
     }
 }
 
-machine insert_machine_ordinal(
+machine fill_machine_ordinals(
+    machines: @[MachineClaimDirectInput],
     pairs: @mutable [MachineOrdinalPair],
-    entry: MachineOrdinalPair,
-    position: u64
+    machine_index: u64
 ) -> bool
-    requires position < pairs.length
-    terminates by position
+    requires machines.length <= pairs.length && machine_index <= machines.length
+    terminates by machines.length - machine_index
 {
     transition {
-        position == 0u64 -> {
-            pairs[0u64] = entry;
-            true
-        },
+        machine_index == machines.length -> true,
+        machines[machine_index].machine_id == 0u64 -> false,
         _ -> {
-            let previous: MachineOrdinalPair = pairs[position - 1u64];
-            transition {
-                previous.machine_id == entry.machine_id -> false,
-                previous.machine_id < entry.machine_id -> {
-                    pairs[position] = entry;
-                    true
-                },
-                _ -> {
-                    pairs[position] = previous;
-                    insert_machine_ordinal(pairs, entry, position - 1u64)
+            pairs[machine_index] = MachineOrdinalPair {
+                machine_id: machines[machine_index].machine_id,
+                ordinal: machine_index
+            };
+            fill_machine_ordinals(machines, pairs, machine_index + 1u64)
+        }
+    }
+}
+
+machine sift_down_machine_ordinals(
+    pairs: @mutable [MachineOrdinalPair],
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_length <= pairs.length
+    requires root_index < heap_length
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < pairs.length {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match pairs[root_index].machine_id < pairs[left_child].machine_id {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < pairs.length {
+                        true ->
+                            match pairs[largest_with_left].machine_id < pairs[right_child].machine_id {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: MachineOrdinalPair = pairs[root_index];
+                            pairs[root_index] = pairs[largest_index];
+                            pairs[largest_index] = saved_root;
+                            sift_down_machine_ordinals(pairs, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+machine build_machine_ordinals_heap(
+    pairs: @mutable [MachineOrdinalPair],
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= pairs.length
+    requires next_root <= heap_length
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_machine_ordinals(pairs, heap_length, root_index, 64u64);
+            build_machine_ordinals_heap(pairs, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_machine_ordinals_heap(
+    pairs: @mutable [MachineOrdinalPair],
+    heap_length: u64
+)
+    requires heap_length <= pairs.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_pair: MachineOrdinalPair = pairs[0u64];
+            pairs[0u64] = pairs[last_index];
+            pairs[last_index] = top_pair;
+            sift_down_machine_ordinals(pairs, last_index, 0u64, 64u64);
+            extract_machine_ordinals_heap(pairs, last_index)
+        }
+    }
+}
+
+machine ordinals_have_distinct_ids(
+    pairs: @[MachineOrdinalPair],
+    pair_count: u64,
+    pair_index: u64
+) -> bool
+    requires pair_count <= pairs.length && pair_index <= pair_count
+    terminates by pair_count - pair_index
+{
+    match pair_count <= 1u64 {
+        true -> true,
+        false ->
+            match pair_index < pair_count - 1u64 {
+                false -> true,
+                true ->
+                    match pairs[pair_index].machine_id == pairs[pair_index + 1u64].machine_id {
+                        true -> false,
+                        false -> ordinals_have_distinct_ids(pairs, pair_count, pair_index + 1u64)
+                    }
+            }
     }
 }
 
@@ -82,17 +179,18 @@ machine build_sparse_ordinals(
     index: u64
 ) -> bool
     requires machines.length <= pairs.length && index <= machines.length
-    terminates by machines.length - index
 {
-    transition {
-        index == machines.length -> true,
-        machines[index].machine_id == 0u64 -> false,
-        _ -> {
-            let entry: MachineOrdinalPair = MachineOrdinalPair { machine_id: machines[index].machine_id, ordinal: index };
-            let unique: bool = insert_machine_ordinal(pairs, entry, index);
-            transition unique {
-                false -> false,
-                true -> build_sparse_ordinals(machines, pairs, index + 1u64)
+    match fill_machine_ordinals(machines, pairs, index) {
+        false -> false,
+        true -> {
+            let pair_count: u64 = machines.length;
+            match pair_count <= 1u64 {
+                true -> true,
+                false -> {
+                    build_machine_ordinals_heap(pairs, pair_count, pair_count / 2u64);
+                    extract_machine_ordinals_heap(pairs, pair_count);
+                    ordinals_have_distinct_ids(@pairs[..], pair_count, 0u64)
+                }
             }
         }
     }
@@ -361,54 +459,112 @@ public machine collect_type_cleanup_machines(
     }
 }
 
-machine insert_u64_sorted_loop(
+machine sift_down_u64(
     buf: @mutable [u64],
-    base: u64,
-    key: u64,
-    pos: u64
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires base <= pos
-    requires pos < buf.length
-    terminates by pos - base
+    requires heap_length <= buf.length
+    requires root_index < heap_length
+    terminates by steps_remaining
 {
-    match pos == base {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            buf[pos] = key;
-        },
-        false -> {
-            let prev: u64 = buf[pos - 1u64];
-            match prev > key {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < buf.length {
+                false -> {},
                 true -> {
-                    buf[pos] = prev;
-                    insert_u64_sorted_loop(buf, base, key, pos - 1u64)
-                },
-                false -> {
-                    buf[pos] = key;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match buf[root_index] < buf[left_child] {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < buf.length {
+                        true ->
+                            match buf[largest_with_left] < buf[right_child] {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: u64 = buf[root_index];
+                            buf[root_index] = buf[largest_index];
+                            buf[largest_index] = saved_root;
+                            sift_down_u64(buf, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_slice_range_loop(
+machine build_u64_heap(
     buf: @mutable [u64],
-    base: u64,
-    end: u64,
-    pos: u64
+    heap_length: u64,
+    next_root: u64
 )
-    requires base <= pos
-    requires pos <= end
-    requires end <= buf.length
-    terminates by end - pos
+    requires heap_length <= buf.length
+    requires next_root <= heap_length
+    terminates by next_root
 {
-    match pos < end {
-        false -> {},
-        true -> {
-            let key: u64 = buf[pos];
-            insert_u64_sorted_loop(buf, base, key, pos);
-            sort_slice_range_loop(buf, base, end, pos + 1u64)
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_u64(buf, heap_length, root_index, 64u64);
+            build_u64_heap(buf, heap_length, root_index)
         }
     }
+}
+
+machine extract_u64_heap(
+    buf: @mutable [u64],
+    heap_length: u64
+)
+    requires heap_length <= buf.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_value: u64 = buf[0u64];
+            buf[0u64] = buf[last_index];
+            buf[last_index] = top_value;
+            sift_down_u64(buf, last_index, 0u64, 64u64);
+            extract_u64_heap(buf, last_index)
+        }
+    }
+}
+
+machine sort_u64_slice_heapsort(
+    buf: @mutable [u64]
+) {
+    let value_count: u64 = buf.length;
+    match value_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_u64_heap(buf, value_count, value_count / 2u64);
+            extract_u64_heap(buf, value_count);
+        }
+    }
+}
+
+machine sort_u64_range_heapsort(
+    buf: @mutable [u64],
+    base: u64,
+    end: u64
+)
+    requires base <= end
+    requires end <= buf.length
+{
+    sort_u64_slice_heapsort(@mutable buf[base..end]);
 }
 
 machine record_direct_calls(
@@ -658,7 +814,7 @@ machine compute_all_closures_loop(
                 true -> {
                     let count: u64 = progress.written - cursor;
                     match count > 1u64 {
-                        true -> sort_slice_range_loop(reads, cursor, progress.written, cursor + 1u64),
+                        true -> sort_u64_range_heapsort(reads, cursor, progress.written),
                         false -> {}
                     };
                     headers[root] = ClosureRowHeader { complete: true, start: cursor, count: count };
