@@ -376,29 +376,46 @@ impl Graph {
         self.solve()
     }
 
-    /// Bellman-Ford shortest paths from a super-source at 0, shifted so `dist[0] == 0`.
+    /// Queue-based shortest paths (CSR SPFA) from a super-source at 0, shifted so `dist[0] == 0`.
     fn solve(&self) -> Option<Vec<BigInt>> {
         let count = self.subjects.len() + 1;
+        let mut out_offsets = vec![0usize; count + 1];
+        for edge in &self.edges {
+            out_offsets[edge.from + 1] += 1;
+        }
+        for node_index in 0..count {
+            out_offsets[node_index + 1] += out_offsets[node_index];
+        }
+        let mut out_cursor = out_offsets[..count].to_vec();
+        let mut out_edges = vec![0usize; self.edges.len()];
+        for (edge_index, edge) in self.edges.iter().enumerate() {
+            let slot = out_cursor[edge.from];
+            out_edges[slot] = edge_index;
+            out_cursor[edge.from] = slot + 1;
+        }
+
         let mut dist = vec![BigInt::zero(); count];
-        let mut converged = false;
-        for _ in 1..count {
-            let mut changed = false;
-            for edge in &self.edges {
-                let candidate = dist[edge.from].add(&edge.weight);
+        let mut path_lengths = vec![0usize; count];
+        let mut in_queue = vec![true; count];
+        let mut worklist: std::collections::VecDeque<usize> = (0..count).collect();
+        while let Some(from_node) = worklist.pop_front() {
+            in_queue[from_node] = false;
+            let start = out_offsets[from_node];
+            let end = out_offsets[from_node + 1];
+            for &edge_index in &out_edges[start..end] {
+                let edge = &self.edges[edge_index];
+                let candidate = dist[from_node].add(&edge.weight);
                 if candidate < dist[edge.to] {
                     dist[edge.to] = candidate;
-                    changed = true;
-                }
-            }
-            if !changed {
-                converged = true;
-                break;
-            }
-        }
-        if !converged {
-            for edge in &self.edges {
-                if dist[edge.from].add(&edge.weight) < dist[edge.to] {
-                    return None;
+                    let next_length = path_lengths[from_node] + 1;
+                    if next_length >= count {
+                        return None;
+                    }
+                    path_lengths[edge.to] = next_length;
+                    if !in_queue[edge.to] {
+                        in_queue[edge.to] = true;
+                        worklist.push_back(edge.to);
+                    }
                 }
             }
         }

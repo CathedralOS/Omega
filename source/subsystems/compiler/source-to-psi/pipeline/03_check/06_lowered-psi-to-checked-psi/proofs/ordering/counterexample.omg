@@ -207,8 +207,7 @@ machine zero_i64_slice(
     terminates by len - pos
 {
     match pos < len {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[pos] = 0i64;
             zero_i64_slice(buf, pos + 1u64, len)
@@ -249,8 +248,7 @@ machine bellman_ford_pass(
                                             dist[e.to] = cand.value;
                                             next_changed = true;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     bellman_ford_pass(edges, edge_count, pos + 1u64, node_count, dist, next_changed)
                                 }
@@ -528,8 +526,7 @@ machine propagate_lower_pass(
                                             lower[e.from] = cand.value;
                                             next_changed = true;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     propagate_lower_pass(edges, edge_count, pos + 1u64, node_count, lower, next_changed)
                                 }
@@ -748,5 +745,701 @@ public machine fix_weighted_in(
                     }
             }
         }
+    }
+}
+
+data SpfaRelaxResult [copy] {
+    ok: bool;
+    queue_len: u64;
+}
+
+machine zero_u64_slice(
+    buf: @mutable [u64],
+    pos: u64,
+    len: u64
+)
+    requires len <= buf.length
+    requires pos <= len
+    terminates by len - pos
+{
+    match pos < len {
+        false -> {},
+        true -> {
+            buf[pos] = 0u64;
+            zero_u64_slice(buf, pos + 1u64, len)
+        }
+    }
+}
+
+machine count_diff_edge_degrees(
+    edges: @[DiffEdge],
+    edge_count: u64,
+    edge_index: u64,
+    node_count: u64,
+    by_from: bool,
+    offsets: @mutable [u64]
+) -> bool
+    requires node_count <= 256u64
+    requires node_count + 1u64 <= offsets.length
+    requires edge_count <= edges.length
+    requires edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    match edge_index < edge_count {
+        false -> true,
+        true -> {
+            let edge: DiffEdge = edges[edge_index];
+            let key_node: u64 = match by_from {
+                true -> edge.from,
+                false -> edge.to
+            };
+            match edge.from < node_count && edge.to < node_count && key_node < node_count {
+                false -> false,
+                true -> {
+                    let count_slot: u64 = key_node + 1u64;
+                    match offsets[count_slot] < edge_count {
+                        false -> false,
+                        true -> {
+                            offsets[count_slot] = offsets[count_slot] + 1u64;
+                            count_diff_edge_degrees(edges, edge_count, edge_index + 1u64, node_count, by_from, offsets)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prefix_sum_offsets(
+    offsets: @mutable [u64],
+    cursor: @mutable [u64],
+    node_index: u64,
+    node_count: u64,
+    edge_count: u64
+) -> bool
+    requires node_count <= 256u64
+    requires node_count + 1u64 <= offsets.length
+    requires node_count <= cursor.length
+    requires node_index <= node_count
+    terminates by node_count - node_index
+{
+    match node_index < node_count {
+        false -> true,
+        true -> {
+            let base: u64 = offsets[node_index];
+            let deg: u64 = offsets[node_index + 1u64];
+            cursor[node_index] = base;
+            match base <= edge_count && deg <= edge_count - base {
+                false -> false,
+                true -> {
+                    offsets[node_index + 1u64] = base + deg;
+                    prefix_sum_offsets(offsets, cursor, node_index + 1u64, node_count, edge_count)
+                }
+            }
+        }
+    }
+}
+
+machine scatter_diff_edges(
+    edges: @[DiffEdge],
+    edge_count: u64,
+    edge_index: u64,
+    node_count: u64,
+    by_from: bool,
+    cursor: @mutable [u64],
+    csr_edge_indices: @mutable [u64]
+) -> bool
+    requires node_count <= 256u64
+    requires node_count <= cursor.length
+    requires edge_count <= edges.length
+    requires edge_count <= csr_edge_indices.length
+    requires edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    match edge_index < edge_count {
+        false -> true,
+        true -> {
+            let edge: DiffEdge = edges[edge_index];
+            let key_node: u64 = match by_from {
+                true -> edge.from,
+                false -> edge.to
+            };
+            match key_node < node_count {
+                false -> false,
+                true -> {
+                    let write_slot: u64 = cursor[key_node];
+                    match write_slot < edge_count {
+                        false -> false,
+                        true -> {
+                            csr_edge_indices[write_slot] = edge_index;
+                            cursor[key_node] = write_slot + 1u64;
+                            scatter_diff_edges(edges, edge_count, edge_index + 1u64, node_count, by_from, cursor, csr_edge_indices)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_diff_edge_csr(
+    edges: @[DiffEdge],
+    edge_count: u64,
+    node_count: u64,
+    by_from: bool,
+    offsets: @mutable [u64],
+    cursor: @mutable [u64],
+    csr_edge_indices: @mutable [u64]
+) -> bool
+    requires node_count <= 256u64
+    requires node_count + 1u64 <= offsets.length
+    requires node_count <= cursor.length
+    requires edge_count <= edges.length
+    requires edge_count <= csr_edge_indices.length
+{
+    zero_u64_slice(offsets, 0u64, node_count + 1u64);
+    match count_diff_edge_degrees(edges, edge_count, 0u64, node_count, by_from, offsets) {
+        false -> false,
+        true ->
+            match prefix_sum_offsets(offsets, cursor, 0u64, node_count, edge_count) {
+                false -> false,
+                true -> scatter_diff_edges(edges, edge_count, 0u64, node_count, by_from, cursor, csr_edge_indices)
+            }
+    }
+}
+
+machine seed_spfa_queue(
+    node_index: u64,
+    node_count: u64,
+    path_lengths: @mutable [u64],
+    in_queue: @mutable [bool],
+    worklist: @mutable [u64]
+)
+    requires node_count <= path_lengths.length
+    requires node_count <= in_queue.length
+    requires node_count <= worklist.length
+    requires node_index <= node_count
+    terminates by node_count - node_index
+{
+    match node_index < node_count {
+        false -> {},
+        true -> {
+            path_lengths[node_index] = 0u64;
+            in_queue[node_index] = true;
+            worklist[node_index] = node_index;
+            seed_spfa_queue(node_index + 1u64, node_count, path_lengths, in_queue, worklist)
+        }
+    }
+}
+
+machine relax_forward_spfa_edges(
+    edges: @[DiffEdge],
+    csr_edge_indices: @[u64],
+    edge_pos: u64,
+    edge_end: u64,
+    from_node: u64,
+    node_count: u64,
+    dist: @mutable [i64],
+    path_lengths: @mutable [u64],
+    in_queue: @mutable [bool],
+    worklist: @mutable [u64],
+    queue_head: u64,
+    queue_len: u64
+) -> SpfaRelaxResult
+    requires node_count >= 1u64
+    requires node_count <= 256u64
+    requires from_node < node_count
+    requires node_count <= dist.length
+    requires node_count <= path_lengths.length
+    requires node_count <= in_queue.length
+    requires node_count <= worklist.length
+    requires edge_end <= csr_edge_indices.length
+    requires edge_pos <= edge_end
+    requires queue_head < worklist.length
+    requires queue_len <= worklist.length
+    terminates by edge_end - edge_pos
+{
+    match edge_pos < edge_end {
+        false -> SpfaRelaxResult { ok: true, queue_len: queue_len },
+        true -> {
+            let edge_index: u64 = csr_edge_indices[edge_pos];
+            match edge_index < edges.length {
+                false -> SpfaRelaxResult { ok: false, queue_len: queue_len },
+                true -> {
+                    let edge: DiffEdge = edges[edge_index];
+                    match edge.to < node_count {
+                        false -> SpfaRelaxResult { ok: false, queue_len: queue_len },
+                        true -> {
+                            let candidate: |po|::OptI64 = |po|::checked_add_i64(dist[from_node], edge.weight);
+                            match candidate.present {
+                                false -> SpfaRelaxResult { ok: false, queue_len: queue_len },
+                                true ->
+                                    match candidate.value < dist[edge.to] {
+                                        false ->
+                                            relax_forward_spfa_edges(
+                                                edges,
+                                                csr_edge_indices,
+                                                edge_pos + 1u64,
+                                                edge_end,
+                                                from_node,
+                                                node_count,
+                                                dist,
+                                                path_lengths,
+                                                in_queue,
+                                                worklist,
+                                                queue_head,
+                                                queue_len
+                                            ),
+                                        true -> {
+                                            dist[edge.to] = candidate.value;
+                                            let from_len: u64 = path_lengths[from_node];
+                                            match from_len >= node_count - 1u64 {
+                                                true -> SpfaRelaxResult { ok: false, queue_len: queue_len },
+                                                false -> {
+                                                    path_lengths[edge.to] = from_len + 1u64;
+                                                    match !in_queue[edge.to] && queue_len < worklist.length {
+                                                        true -> {
+                                                            let rem: u64 = worklist.length - queue_len;
+                                                            let tail_slot: u64 = match queue_head < rem {
+                                                                true -> queue_head + queue_len,
+                                                                false -> queue_head - rem
+                                                            };
+                                                            worklist[tail_slot] = edge.to;
+                                                            in_queue[edge.to] = true;
+                                                            relax_forward_spfa_edges(
+                                                                edges,
+                                                                csr_edge_indices,
+                                                                edge_pos + 1u64,
+                                                                edge_end,
+                                                                from_node,
+                                                                node_count,
+                                                                dist,
+                                                                path_lengths,
+                                                                in_queue,
+                                                                worklist,
+                                                                queue_head,
+                                                                queue_len + 1u64
+                                                            )
+                                                        },
+                                                        false ->
+                                                            relax_forward_spfa_edges(
+                                                                edges,
+                                                                csr_edge_indices,
+                                                                edge_pos + 1u64,
+                                                                edge_end,
+                                                                from_node,
+                                                                node_count,
+                                                                dist,
+                                                                path_lengths,
+                                                                in_queue,
+                                                                worklist,
+                                                                queue_head,
+                                                                queue_len
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine drain_forward_spfa_worklist(
+    edges: @[DiffEdge],
+    out_offsets: @[u64],
+    out_edge_indices: @[u64],
+    node_count: u64,
+    dist: @mutable [i64],
+    path_lengths: @mutable [u64],
+    in_queue: @mutable [bool],
+    worklist: @mutable [u64],
+    queue_head: u64,
+    queue_len: u64,
+    pop_fuel: u64
+) -> bool
+    requires node_count >= 1u64
+    requires node_count <= 256u64
+    requires node_count + 1u64 <= out_offsets.length
+    requires node_count <= dist.length
+    requires node_count <= path_lengths.length
+    requires node_count <= in_queue.length
+    requires node_count <= worklist.length
+    requires queue_head < worklist.length
+    requires queue_len <= worklist.length
+    terminates by pop_fuel
+{
+    match queue_len == 0u64 {
+        true -> true,
+        false ->
+            match pop_fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let from_node: u64 = worklist[queue_head];
+                    let next_head: u64 = match queue_head + 1u64 < worklist.length {
+                        true -> queue_head + 1u64,
+                        false -> 0u64
+                    };
+                    let after_pop_len: u64 = queue_len - 1u64;
+                    match from_node < node_count {
+                        false -> false,
+                        true -> {
+                            in_queue[from_node] = false;
+                            let edge_start: u64 = out_offsets[from_node];
+                            let edge_end: u64 = out_offsets[from_node + 1u64];
+                            match edge_start <= edge_end && edge_end <= out_edge_indices.length {
+                                false -> false,
+                                true -> {
+                                    let step: SpfaRelaxResult = relax_forward_spfa_edges(
+                                        edges,
+                                        out_edge_indices,
+                                        edge_start,
+                                        edge_end,
+                                        from_node,
+                                        node_count,
+                                        dist,
+                                        path_lengths,
+                                        in_queue,
+                                        worklist,
+                                        next_head,
+                                        after_pop_len
+                                    );
+                                    match step.ok && step.queue_len <= worklist.length {
+                                        false -> false,
+                                        true ->
+                                            drain_forward_spfa_worklist(
+                                                edges,
+                                                out_offsets,
+                                                out_edge_indices,
+                                                node_count,
+                                                dist,
+                                                path_lengths,
+                                                in_queue,
+                                                worklist,
+                                                next_head,
+                                                step.queue_len,
+                                                pop_fuel - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Queue-based shortest paths (CSR SPFA) from a super-source at 0, shifted so `dist[0] == 0`.
+// 1:1 mirror of `Graph::solve` in `counterexample.rs`.
+public machine solve_spfa_csr(
+    edges: @[DiffEdge],
+    edge_count: u64,
+    node_count: u64,
+    out_offsets: @mutable [u64],
+    out_cursor: @mutable [u64],
+    out_edge_indices: @mutable [u64],
+    path_lengths: @mutable [u64],
+    in_queue: @mutable [bool],
+    worklist: @mutable [u64],
+    dist: @mutable [i64]
+) -> bool
+    requires node_count >= 1u64
+    requires node_count <= 256u64
+    requires edge_count <= edges.length
+    requires edge_count <= out_edge_indices.length
+    requires node_count + 1u64 <= out_offsets.length
+    requires node_count <= out_cursor.length
+    requires node_count <= path_lengths.length
+    requires node_count <= in_queue.length
+    requires node_count <= worklist.length
+    requires node_count <= dist.length
+{
+    match build_diff_edge_csr(edges, edge_count, node_count, true, out_offsets, out_cursor, out_edge_indices) {
+        false -> false,
+        true -> {
+            zero_i64_slice(dist, 0u64, node_count);
+            seed_spfa_queue(0u64, node_count, path_lengths, in_queue, worklist);
+            let fuel: u64 = node_count * node_count;
+            match drain_forward_spfa_worklist(edges, out_offsets, out_edge_indices, node_count, dist, path_lengths, in_queue, worklist, 0u64, node_count, fuel) {
+                false -> false,
+                true -> {
+                    let origin: i64 = dist[|po|::SUBJECT_ZERO];
+                    match origin == 0i64 {
+                        true -> true,
+                        false -> normalize_origin(dist, 0u64, node_count, origin)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine relax_reverse_lower_edges(
+    edges: @[DiffEdge],
+    in_edge_indices: @[u64],
+    edge_pos: u64,
+    edge_end: u64,
+    to_node: u64,
+    node_count: u64,
+    lower: @mutable [i64],
+    path_lengths: @mutable [u64],
+    in_queue: @mutable [bool],
+    worklist: @mutable [u64],
+    queue_head: u64,
+    queue_len: u64
+) -> SpfaRelaxResult
+    requires node_count >= 1u64
+    requires node_count <= 256u64
+    requires to_node < node_count
+    requires node_count <= lower.length
+    requires node_count <= path_lengths.length
+    requires node_count <= in_queue.length
+    requires node_count <= worklist.length
+    requires edge_end <= in_edge_indices.length
+    requires edge_pos <= edge_end
+    requires queue_head < worklist.length
+    requires queue_len <= worklist.length
+    terminates by edge_end - edge_pos
+{
+    match edge_pos < edge_end {
+        false -> SpfaRelaxResult { ok: true, queue_len: queue_len },
+        true -> {
+            let edge_index: u64 = in_edge_indices[edge_pos];
+            match edge_index < edges.length {
+                false -> SpfaRelaxResult { ok: false, queue_len: queue_len },
+                true -> {
+                    let edge: DiffEdge = edges[edge_index];
+                    match edge.from < node_count {
+                        false -> SpfaRelaxResult { ok: false, queue_len: queue_len },
+                        true -> {
+                            let candidate: |po|::OptI64 = |po|::checked_sub_i64(lower[to_node], edge.weight);
+                            match candidate.present {
+                                false -> SpfaRelaxResult { ok: false, queue_len: queue_len },
+                                true ->
+                                    match candidate.value > lower[edge.from] {
+                                        false ->
+                                            relax_reverse_lower_edges(
+                                                edges,
+                                                in_edge_indices,
+                                                edge_pos + 1u64,
+                                                edge_end,
+                                                to_node,
+                                                node_count,
+                                                lower,
+                                                path_lengths,
+                                                in_queue,
+                                                worklist,
+                                                queue_head,
+                                                queue_len
+                                            ),
+                                        true -> {
+                                            lower[edge.from] = candidate.value;
+                                            let to_len: u64 = path_lengths[to_node];
+                                            match to_len >= node_count - 1u64 {
+                                                true -> SpfaRelaxResult { ok: false, queue_len: queue_len },
+                                                false -> {
+                                                    path_lengths[edge.from] = to_len + 1u64;
+                                                    match !in_queue[edge.from] && queue_len < worklist.length {
+                                                        true -> {
+                                                            let rem: u64 = worklist.length - queue_len;
+                                                            let tail_slot: u64 = match queue_head < rem {
+                                                                true -> queue_head + queue_len,
+                                                                false -> queue_head - rem
+                                                            };
+                                                            worklist[tail_slot] = edge.from;
+                                                            in_queue[edge.from] = true;
+                                                            relax_reverse_lower_edges(
+                                                                edges,
+                                                                in_edge_indices,
+                                                                edge_pos + 1u64,
+                                                                edge_end,
+                                                                to_node,
+                                                                node_count,
+                                                                lower,
+                                                                path_lengths,
+                                                                in_queue,
+                                                                worklist,
+                                                                queue_head,
+                                                                queue_len + 1u64
+                                                            )
+                                                        },
+                                                        false ->
+                                                            relax_reverse_lower_edges(
+                                                                edges,
+                                                                in_edge_indices,
+                                                                edge_pos + 1u64,
+                                                                edge_end,
+                                                                to_node,
+                                                                node_count,
+                                                                lower,
+                                                                path_lengths,
+                                                                in_queue,
+                                                                worklist,
+                                                                queue_head,
+                                                                queue_len
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine drain_reverse_lower_worklist(
+    edges: @[DiffEdge],
+    in_offsets: @[u64],
+    in_edge_indices: @[u64],
+    node_count: u64,
+    lower: @mutable [i64],
+    path_lengths: @mutable [u64],
+    in_queue: @mutable [bool],
+    worklist: @mutable [u64],
+    queue_head: u64,
+    queue_len: u64,
+    pop_fuel: u64
+) -> bool
+    requires node_count >= 1u64
+    requires node_count <= 256u64
+    requires node_count + 1u64 <= in_offsets.length
+    requires node_count <= lower.length
+    requires node_count <= path_lengths.length
+    requires node_count <= in_queue.length
+    requires node_count <= worklist.length
+    requires queue_head < worklist.length
+    requires queue_len <= worklist.length
+    terminates by pop_fuel
+{
+    match queue_len == 0u64 {
+        true -> true,
+        false ->
+            match pop_fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let to_node: u64 = worklist[queue_head];
+                    let next_head: u64 = match queue_head + 1u64 < worklist.length {
+                        true -> queue_head + 1u64,
+                        false -> 0u64
+                    };
+                    let after_pop_len: u64 = queue_len - 1u64;
+                    match to_node < node_count {
+                        false -> false,
+                        true -> {
+                            in_queue[to_node] = false;
+                            let edge_start: u64 = in_offsets[to_node];
+                            let edge_end: u64 = in_offsets[to_node + 1u64];
+                            match edge_start <= edge_end && edge_end <= in_edge_indices.length {
+                                false -> false,
+                                true -> {
+                                    let step: SpfaRelaxResult = relax_reverse_lower_edges(
+                                        edges,
+                                        in_edge_indices,
+                                        edge_start,
+                                        edge_end,
+                                        to_node,
+                                        node_count,
+                                        lower,
+                                        path_lengths,
+                                        in_queue,
+                                        worklist,
+                                        next_head,
+                                        after_pop_len
+                                    );
+                                    match step.ok && step.queue_len <= worklist.length {
+                                        false -> false,
+                                        true ->
+                                            drain_reverse_lower_worklist(
+                                                edges,
+                                                in_offsets,
+                                                in_edge_indices,
+                                                node_count,
+                                                lower,
+                                                path_lengths,
+                                                in_queue,
+                                                worklist,
+                                                next_head,
+                                                step.queue_len,
+                                                pop_fuel - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Reverse CSR SPFA lower-endpoint solver.
+// 1:1 mirror of `Graph::lower_endpoint` in `counterexample/weighted.rs`.
+public machine lower_endpoint_spfa_csr(
+    edges: @[DiffEdge],
+    edge_count: u64,
+    carriers: @[u64],
+    node_count: u64,
+    target_node: u64,
+    in_offsets: @mutable [u64],
+    in_cursor: @mutable [u64],
+    in_edge_indices: @mutable [u64],
+    path_lengths: @mutable [u64],
+    in_queue: @mutable [bool],
+    worklist: @mutable [u64],
+    lower: @mutable [i64]
+) -> |po|::OptI64
+    requires node_count >= 1u64
+    requires node_count <= 256u64
+    requires edge_count <= edges.length
+    requires edge_count <= in_edge_indices.length
+    requires node_count <= carriers.length
+    requires node_count + 1u64 <= in_offsets.length
+    requires node_count <= in_cursor.length
+    requires node_count <= path_lengths.length
+    requires node_count <= in_queue.length
+    requires node_count <= worklist.length
+    requires node_count <= lower.length
+{
+    match target_node < node_count {
+        false -> |po|::OptI64 { present: false, value: 0i64 },
+        true ->
+            match init_lower_bounds(carriers, node_count, 0u64, lower) {
+                false -> |po|::OptI64 { present: false, value: 0i64 },
+                true ->
+                    match build_diff_edge_csr(edges, edge_count, node_count, false, in_offsets, in_cursor, in_edge_indices) {
+                        false -> |po|::OptI64 { present: false, value: 0i64 },
+                        true -> {
+                            seed_spfa_queue(0u64, node_count, path_lengths, in_queue, worklist);
+                            let fuel: u64 = node_count * node_count;
+                            match drain_reverse_lower_worklist(
+                                    edges,
+                                    in_offsets,
+                                    in_edge_indices,
+                                    node_count,
+                                    lower,
+                                    path_lengths,
+                                    in_queue,
+                                    worklist,
+                                    0u64,
+                                    node_count,
+                                    fuel
+                                ) {
+                                false -> |po|::OptI64 { present: false, value: 0i64 },
+                                true -> |po|::OptI64 { present: true, value: lower[target_node] }
+                            }
+                        }
+                    }
+            }
     }
 }

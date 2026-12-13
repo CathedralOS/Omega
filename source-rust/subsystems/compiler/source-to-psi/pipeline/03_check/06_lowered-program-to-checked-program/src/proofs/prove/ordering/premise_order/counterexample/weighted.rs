@@ -113,25 +113,52 @@ impl WeightedTerm {
 
 impl Graph {
     /// An edge `u -> v` of weight `w` requires `u >= v - w`. Propagate the
-    /// carrier minima backwards to obtain the least feasible value of the
-    /// chosen subject. The ordinary solver rejects inconsistent constraints.
+    /// carrier minima backwards via reverse CSR SPFA to obtain the least feasible
+    /// value of the chosen subject. Inconsistent graphs return `None`.
     fn lower_endpoint(&self, node: usize) -> Option<BigInt> {
-        let mut lower = Vec::with_capacity(self.subjects.len() + 1);
+        let count = self.subjects.len() + 1;
+        let mut lower = Vec::with_capacity(count);
         lower.push(BigInt::zero());
         for (_, ty) in &self.subjects {
             lower.push(ty.minimum_big()?);
         }
-        for _ in 0..self.subjects.len() {
-            let mut changed = false;
-            for edge in &self.edges {
-                let candidate = lower[edge.to].sub(&edge.weight);
+        let mut in_offsets = vec![0usize; count + 1];
+        for edge in &self.edges {
+            in_offsets[edge.to + 1] += 1;
+        }
+        for node_index in 0..count {
+            in_offsets[node_index + 1] += in_offsets[node_index];
+        }
+        let mut in_cursor = in_offsets[..count].to_vec();
+        let mut in_edges = vec![0usize; self.edges.len()];
+        for (edge_index, edge) in self.edges.iter().enumerate() {
+            let slot = in_cursor[edge.to];
+            in_edges[slot] = edge_index;
+            in_cursor[edge.to] = slot + 1;
+        }
+
+        let mut path_lengths = vec![0usize; count];
+        let mut in_queue = vec![true; count];
+        let mut worklist: std::collections::VecDeque<usize> = (0..count).collect();
+        while let Some(to_node) = worklist.pop_front() {
+            in_queue[to_node] = false;
+            let start = in_offsets[to_node];
+            let end = in_offsets[to_node + 1];
+            for &edge_index in &in_edges[start..end] {
+                let edge = &self.edges[edge_index];
+                let candidate = lower[to_node].sub(&edge.weight);
                 if candidate > lower[edge.from] {
                     lower[edge.from] = candidate;
-                    changed = true;
+                    let next_length = path_lengths[to_node] + 1;
+                    if next_length >= count {
+                        return None;
+                    }
+                    path_lengths[edge.from] = next_length;
+                    if !in_queue[edge.from] {
+                        in_queue[edge.from] = true;
+                        worklist.push_back(edge.from);
+                    }
                 }
-            }
-            if !changed {
-                break;
             }
         }
         lower.get(node).cloned()

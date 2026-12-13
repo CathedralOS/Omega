@@ -15,8 +15,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -541,4 +540,193 @@ public machine test_counterexample_and_weighted_projection()
     let self_loop: [|ce|::DiffEdge; 1] = [|ce|::DiffEdge { from: |po|::SUBJECT_ZERO, to: |po|::SUBJECT_ZERO, weight: -1i64 }];
     mutable single_dist: [i64; 1];
     assert_true(!|ce|::solve_bellman_ford(@self_loop[..], 1u64, 1u64, @mutable single_dist[..]));
+}
+
+// 5. CSR SPFA shortest-path and reverse lower-endpoint solvers match Bellman-Ford on DAGs, chains, and cycles.
+public machine test_csr_spfa_and_reverse_lower_endpoint()
+    satisfies OrderingTests::run
+    crashes? Trap
+{
+    // Nodes: 0 = Zero, 1 = a (u16), 2 = b (u16), 3 = c (u16).
+    // Convergent DAG: 10 <= a, a + 5 <= b, b + 3 <= c, a + 2 <= c, c <= 100.
+    // Tests multiple relaxations of `c` without triggering a false negative-cycle detection.
+    let carriers: [u64; 4] = [
+        |po|::CARRIER_NONE,
+        |po|::CARRIER_U16,
+        |po|::CARRIER_U16,
+        |po|::CARRIER_U16
+    ];
+    mutable edges: [|ce|::DiffEdge; 16];
+    let seeded: |ce|::EdgePushResult = |ce|::seed_carrier_edges(@carriers[..], 4u64, 0u64, @mutable edges[..], 0u64);
+    assert_true(seeded.ok);
+    let e1: |ce|::EdgePushResult = |ce|::add_atom_edges(
+        @mutable edges[..],
+        seeded.edge_count,
+        4u64,
+        |ce|::OrderAtom {
+            left: |ce|::OrderTerm { node: |po|::SUBJECT_ZERO, offset: 10i64 },
+            right: |ce|::OrderTerm { node: 1u64, offset: 0i64 },
+            relation: |ce|::ATOM_LESS_OR_EQUAL
+        }
+    );
+    assert_true(e1.ok);
+    let e2: |ce|::EdgePushResult = |ce|::add_atom_edges(
+        @mutable edges[..],
+        e1.edge_count,
+        4u64,
+        |ce|::OrderAtom {
+            left: |ce|::OrderTerm { node: 1u64, offset: 5i64 },
+            right: |ce|::OrderTerm { node: 2u64, offset: 0i64 },
+            relation: |ce|::ATOM_LESS_OR_EQUAL
+        }
+    );
+    assert_true(e2.ok);
+    let e3: |ce|::EdgePushResult = |ce|::add_atom_edges(
+        @mutable edges[..],
+        e2.edge_count,
+        4u64,
+        |ce|::OrderAtom {
+            left: |ce|::OrderTerm { node: 2u64, offset: 3i64 },
+            right: |ce|::OrderTerm { node: 3u64, offset: 0i64 },
+            relation: |ce|::ATOM_LESS_OR_EQUAL
+        }
+    );
+    assert_true(e3.ok);
+    let e4: |ce|::EdgePushResult = |ce|::add_atom_edges(
+        @mutable edges[..],
+        e3.edge_count,
+        4u64,
+        |ce|::OrderAtom {
+            left: |ce|::OrderTerm { node: 1u64, offset: 2i64 },
+            right: |ce|::OrderTerm { node: 3u64, offset: 0i64 },
+            relation: |ce|::ATOM_LESS_OR_EQUAL
+        }
+    );
+    assert_true(e4.ok);
+    let e5: |ce|::EdgePushResult = |ce|::add_atom_edges(
+        @mutable edges[..],
+        e4.edge_count,
+        4u64,
+        |ce|::OrderAtom {
+            left: |ce|::OrderTerm { node: 3u64, offset: 0i64 },
+            right: |ce|::OrderTerm { node: |po|::SUBJECT_ZERO, offset: 100i64 },
+            relation: |ce|::ATOM_LESS_OR_EQUAL
+        }
+    );
+    assert_true(e5.ok);
+    assert_true(e5.edge_count <= 16u64);
+
+    mutable offsets: [u64; 5];
+    mutable cursor: [u64; 4];
+    mutable edge_indices: [u64; 16];
+    mutable path_lengths: [u64; 4];
+    mutable in_queue: [bool; 4];
+    mutable worklist: [u64; 4];
+    mutable dist_spfa: [i64; 4];
+    let ok_spfa: bool = |ce|::solve_spfa_csr(
+        @edges[..],
+        e5.edge_count,
+        4u64,
+        @mutable offsets[..],
+        @mutable cursor[..],
+        @mutable edge_indices[..],
+        @mutable path_lengths[..],
+        @mutable in_queue[..],
+        @mutable worklist[..],
+        @mutable dist_spfa[..]
+    );
+    assert_true(ok_spfa);
+    assert_true(dist_spfa[0u64] == 0i64);
+    let a_val: i64 = dist_spfa[1u64];
+    let b_val: i64 = dist_spfa[2u64];
+    let c_val: i64 = dist_spfa[3u64];
+    assert_true(a_val >= 10i64 && a_val <= 100i64);
+    assert_true(b_val >= 10i64 && b_val <= 100i64);
+    assert_true(c_val >= 10i64 && c_val <= 100i64);
+    assert_true(b_val >= a_val + 5i64);
+    assert_true(c_val >= b_val + 3i64);
+
+    // Reverse CSR SPFA lower bound: a >= 10, b >= 15, c >= 18.
+    mutable lower_spfa: [i64; 4];
+    let lo_c: |po|::OptI64 = |ce|::lower_endpoint_spfa_csr(
+        @edges[..],
+        e5.edge_count,
+        @carriers[..],
+        4u64,
+        3u64,
+        @mutable offsets[..],
+        @mutable cursor[..],
+        @mutable edge_indices[..],
+        @mutable path_lengths[..],
+        @mutable in_queue[..],
+        @mutable worklist[..],
+        @mutable lower_spfa[..]
+    );
+    assert_true(lo_c.present);
+    assert_true(lo_c.value == 18i64);
+    assert_true(lower_spfa[1u64] == 10i64);
+    assert_true(lower_spfa[2u64] == 15i64);
+
+    // Add contradictory edge `c + 1 <= a` (negative cycle!) -> both forward and reverse SPFA reject.
+    let e_bad: |ce|::EdgePushResult = |ce|::add_atom_edges(
+        @mutable edges[..],
+        e5.edge_count,
+        4u64,
+        |ce|::OrderAtom {
+            left: |ce|::OrderTerm { node: 3u64, offset: 1i64 },
+            right: |ce|::OrderTerm { node: 1u64, offset: 0i64 },
+            relation: |ce|::ATOM_LESS_OR_EQUAL
+        }
+    );
+    assert_true(e_bad.ok);
+    assert_true(e_bad.edge_count <= 16u64);
+    assert_true(!|ce|::solve_spfa_csr(
+        @edges[..],
+        e_bad.edge_count,
+        4u64,
+        @mutable offsets[..],
+        @mutable cursor[..],
+        @mutable edge_indices[..],
+        @mutable path_lengths[..],
+        @mutable in_queue[..],
+        @mutable worklist[..],
+        @mutable dist_spfa[..]
+    ));
+    let lo_bad: |po|::OptI64 = |ce|::lower_endpoint_spfa_csr(
+        @edges[..],
+        e_bad.edge_count,
+        @carriers[..],
+        4u64,
+        3u64,
+        @mutable offsets[..],
+        @mutable cursor[..],
+        @mutable edge_indices[..],
+        @mutable path_lengths[..],
+        @mutable in_queue[..],
+        @mutable worklist[..],
+        @mutable lower_spfa[..]
+    );
+    assert_true(!lo_bad.present);
+
+    // Single-node graph (`node_count == 1`) with a negative self-loop on Zero must reject immediately.
+    let self_loop: [|ce|::DiffEdge; 1] = [|ce|::DiffEdge { from: |po|::SUBJECT_ZERO, to: |po|::SUBJECT_ZERO, weight: -1i64 }];
+    mutable single_offsets: [u64; 2];
+    mutable single_cursor: [u64; 1];
+    mutable single_edges: [u64; 1];
+    mutable single_lens: [u64; 1];
+    mutable single_in_q: [bool; 1];
+    mutable single_q: [u64; 1];
+    mutable single_dist: [i64; 1];
+    assert_true(!|ce|::solve_spfa_csr(
+        @self_loop[..],
+        1u64,
+        1u64,
+        @mutable single_offsets[..],
+        @mutable single_cursor[..],
+        @mutable single_edges[..],
+        @mutable single_lens[..],
+        @mutable single_in_q[..],
+        @mutable single_q[..],
+        @mutable single_dist[..]
+    ));
 }
