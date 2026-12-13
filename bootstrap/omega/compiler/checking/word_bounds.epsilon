@@ -806,9 +806,25 @@ machine OmegaScalarCompiler::prove_signed_place_range(
     @mutable self, source: @[u8], state_index: i32, before: i32, root: i32, offset: i32, field: i32,
     kind: i32, has_min: i32, minimum: i32, has_max: i32, maximum: i32, guard: i32, truth: i32
 ) -> i32 {
-    transition self.guard_implies(OmegaGuardGoal::SignedRange(root, offset, has_min, minimum, has_max, maximum), guard, truth) {
-        1 -> return 1
-        _ -> match_arm()
+    // A pattern captures the selected case's payload by value. Only its
+    // checked i32 interval establishes both zero and a declared ceiling.
+    // Another case may use the same offset with a different field slot.
+    transition (kind == 33) && (root >= 49152) && (field >= 16384) {
+        true -> payload(self.field_upper_bounds[field])
+        _ -> guarded()
+    }
+    machine payload(ceiling: i32) {
+        transition (ceiling >= 0) && ((has_min == 0) || (minimum <= 0)) &&
+            ((has_max == 0) || (ceiling <= maximum)) {
+            true -> return 1
+            _ -> guarded()
+        }
+    }
+    machine guarded() {
+        transition self.guard_implies(OmegaGuardGoal::SignedRange(root, offset, has_min, minimum, has_max, maximum), guard, truth) {
+            1 -> return 1
+            _ -> match_arm()
+        }
     }
     machine match_arm() {
         transition self.statement_arm_goal(state_index, before, root, offset, field, kind,
