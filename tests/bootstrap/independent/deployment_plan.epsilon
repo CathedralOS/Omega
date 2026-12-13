@@ -11,5 +11,29 @@ machine Main::verify_plan(@mutable self, target: @[u8], deployment: @[u8], roots
     assert self.compiler.parser.sources.unit_at(entry.start) == self.entry_unit;
     assert self.compiler.parser.sources.equal_name(self.console.remaining_input, entry, self.entry_name) == 1;
     assert (self.compiler.parser.sources.dependency_count == 0) || (self.compiler.dependency_reach.active == 1);
-    self.console.exit_process(42);
+    transition self.compiler.parser.sources.dependency_count {
+        0 -> self.console.exit_process(42)
+        _ -> profile(self.compiler.build.optimizations, self.deployment_optimizations)
+    }
+    // Compare the final selection with the root snapshot taken before
+    // activating any supplier, including when the root enabled no rules.
+    machine profile(actual: GroundOptimizationProfile, root: GroundOptimizationProfile) {
+        assert actual.first == root.first;
+        assert actual.count == root.count;
+        transition true { true -> tags(actual, root, 0, 0) }
+    }
+    machine tags(actual: GroundOptimizationProfile, root: GroundOptimizationProfile, tag: i32, count: i32) {
+        transition tag < 64 {
+            true -> check(actual, root, tag, count)
+            _ -> finish(count)
+        }
+    }
+    machine check(actual: GroundOptimizationProfile, root: GroundOptimizationProfile, tag: i32, count: i32) {
+        assert actual.selected[tag] == root.selected[tag];
+        transition true { true -> tags(actual, root, tag + 1, count + actual.selected[tag]) }
+    }
+    machine finish(count: i32) {
+        assert count == self.compiler.build.optimizations.count;
+        self.console.exit_process(42);
+    }
 }

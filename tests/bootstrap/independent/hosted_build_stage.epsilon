@@ -173,15 +173,15 @@ machine Main::observe_ground_body(@mutable self, source: @[u8], size: i32, group
     machine optimizations() {
         self.observe_word(self.compiler.build.name.end);
         self.observe_word(self.compiler.build.registration_count);
-        self.observe_word(self.compiler.build.first_optimization);
-        self.observe_word(self.compiler.build.optimization_count);
+        self.observe_word(self.compiler.build.optimizations.first);
+        self.observe_word(self.compiler.build.optimizations.count);
         transition true { true -> tags(1) }
     }
     machine tags(tag: i32) {
         transition tag < 64 { true -> selected(tag) _ -> return }
     }
     machine selected(tag: i32) {
-        transition self.compiler.build.optimization_selected[tag] { 1 -> publish_tag(tag) _ -> tags(tag + 1) }
+        transition self.compiler.build.optimizations.selected[tag] { 1 -> publish_tag(tag) _ -> tags(tag + 1) }
     }
     machine publish_tag(tag: i32) { self.observe_word(tag); transition true { true -> tags(tag + 1) } }
 }

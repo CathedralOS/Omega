@@ -1,15 +1,23 @@
+// A Build owns one selection. Snapshot the whole value across supplier
+// replay so the canonical tags and the first authored site stay together.
+data GroundOptimizationProfile {
+    selected: [i32; 64];
+    count: i32;
+    first: i32;
+}
+
 // The installed Optimizations module maps each case to a counter slot. The
 // canonical selection tag is slot + 1. The Build prelude parity test checks
 // every name and tag, plus the issuer's receiver and counter update.
 machine OmegaScalarCompiler::reset_build_optimizations(@mutable self) {
-    self.build.optimization_count = 0;
-    self.build.first_optimization = -1;
+    self.build.optimizations.count = 0;
+    self.build.optimizations.first = -1;
     transition true { true -> clear(0) }
     machine clear(tag: i32) {
         transition tag < 64 { true -> slot(tag) _ -> return }
     }
     machine slot(tag: i32) {
-        self.build.optimization_selected[tag] = 0;
+        self.build.optimizations.selected[tag] = 0;
         transition true { true -> clear(tag + 1) }
     }
 }
@@ -163,15 +171,15 @@ machine OmegaScalarCompiler::check_build_optimization(@mutable self, source: @[u
         transition execute { 1 -> issued(tag) _ -> return 1 }
     }
     machine issued(tag: i32) {
-        transition self.build.optimization_selected[tag] {
+        transition self.build.optimizations.selected[tag] {
             0 -> store(tag)
             _ -> return 0
         }
     }
     machine store(tag: i32) {
-        self.build.optimization_selected[tag] = 1;
-        self.build.optimization_count = self.build.optimization_count + 1;
-        transition self.build.optimization_count { 1 -> first() _ -> return 1 }
+        self.build.optimizations.selected[tag] = 1;
+        self.build.optimizations.count = self.build.optimizations.count + 1;
+        transition self.build.optimizations.count { 1 -> first() _ -> return 1 }
     }
-    machine first() { self.build.first_optimization = call.start; return 1; }
+    machine first() { self.build.optimizations.first = call.start; return 1; }
 }
