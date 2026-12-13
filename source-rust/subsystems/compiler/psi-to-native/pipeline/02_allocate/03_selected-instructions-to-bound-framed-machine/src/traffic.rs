@@ -195,12 +195,29 @@ fn measure_block<'program>(
     instructions: impl Iterator<Item = &'program SelectedInstruction>,
 ) {
     let mut requests = Vec::new();
+    let mut calls = 0usize;
     let mut stream = instructions.peekable();
     while let Some(instruction) = stream.next() {
         let kind = instruction.kind;
+        let record = |access: &SelectedInstruction,
+                      slot: u32,
+                      writes: bool,
+                      bytes: usize,
+                      indirect: bool| {
+            let operation = if writes { "store" } else { "reload" };
+            crate::record(
+                "transfers.csv",
+                "machine,block,instruction,preceding_calls,slot,operation,bytes,indirect",
+                &format!(
+                    "{machine},{block},{},{calls},{slot},{operation},{bytes},{indirect}",
+                    access.id.0
+                ),
+            );
+        };
         if let Some((slot, writes, offset, bytes)) = kind.direct_frame_access() {
             totals.frame_bytes += bytes;
             if let FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }) = slot {
+                record(instruction, register.0, writes, bytes, false);
                 totals.count_spill(writes, bytes);
                 if offset == 0 && matches!(kind, Kind::Store64 { .. } | Kind::Load64Frame { .. }) {
                     requests.push(Request {
@@ -212,16 +229,16 @@ fn measure_block<'program>(
                 }
             }
         } else if let Kind::FrameAddress {
-            slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+            slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }),
             byte_offset,
         } = kind
         {
             totals.finish(&mut requests, machine, block);
             if byte_offset == 0
-                && let Some((writes, bytes)) = stream
-                    .peek()
-                    .and_then(|next| indirect_transfer(instruction, next))
+                && let Some(&next) = stream.peek()
+                && let Some((writes, bytes)) = indirect_transfer(instruction, next)
             {
+                record(next, register.0, writes, bytes, true);
                 totals.count_spill(writes, bytes);
                 totals.frame_bytes += bytes;
             } else {
@@ -229,6 +246,7 @@ fn measure_block<'program>(
             }
         } else if kind.call_target().is_some() || matches!(kind, Kind::NormalizedForeignCall { .. })
         {
+            calls += 1;
             totals.finish(&mut requests, machine, block);
         }
     }

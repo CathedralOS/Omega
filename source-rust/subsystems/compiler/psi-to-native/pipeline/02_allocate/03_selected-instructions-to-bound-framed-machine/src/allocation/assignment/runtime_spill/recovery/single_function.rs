@@ -167,6 +167,7 @@ pub(crate) struct SingleFunctionRecovered {
     pub(super) recorded: Vec<PostAllocationSelectedTransformation>,
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn recover_single_function(
     func_idx: usize,
@@ -177,6 +178,36 @@ pub(crate) fn recover_single_function(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     availability: &ValidatedAllocatorAvailability,
     budget: OptimizationWorkBudget,
+) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
+    recover_with_callees(
+        func_idx,
+        initial_program,
+        initial_facts,
+        initial_failure,
+        pending_pressure,
+        environment,
+        availability,
+        budget,
+        None,
+    )
+}
+
+type Callees<'batch> = Option<(
+    &'batch crate::allocation::home_assignment::compute::ipra::IpraContext,
+    &'batch crate::allocation::home_assignment::compute::ipra::IpraClobberTable,
+)>;
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn recover_with_callees(
+    func_idx: usize,
+    initial_program: selected_instructions::SelectedProgram,
+    initial_facts: UnsealedRecoveryFacts,
+    initial_failure: crate::allocation::RegisterHomeError,
+    pending_pressure: Vec<crate::allocation::RegisterHomeError>,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    availability: &ValidatedAllocatorAvailability,
+    budget: OptimizationWorkBudget,
+    callees: Callees<'_>,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
     let try_shared = |scope| {
         let mut spilled = false;
@@ -190,6 +221,7 @@ pub(crate) fn recover_single_function(
             availability,
             budget,
             scope,
+            callees,
             true,
             &mut spilled,
         );
@@ -222,6 +254,7 @@ pub(crate) fn recover_single_function(
                 availability,
                 budget,
                 RewriteScope::InterferingDomains,
+                callees,
                 false,
                 &mut retry_spilled,
             )
@@ -320,6 +353,7 @@ fn recover_single_function_pass(
     availability: &ValidatedAllocatorAvailability,
     budget: OptimizationWorkBudget,
     scope: RewriteScope,
+    callees: Callees<'_>,
     allow_shared: bool,
     performed_spill: &mut bool,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
@@ -690,6 +724,7 @@ fn recover_single_function_pass(
                         unsealed.legality_functions(),
                         unsealed.range_functions(),
                         environment.physical(),
+                        callees,
                     ) {
                         Ok(()) => {
                             return finish(current, unsealed, &mut home_reuse, recorded);
@@ -801,6 +836,7 @@ fn recover_single_function_pass(
                                 probe.legality_functions(),
                                 probe.range_functions(),
                                 environment.physical(),
+                                callees,
                             ) {
                                 Ok(()) => {
                                     let rewrite = RuntimeSpillStepRewrite::Spill(crossing);
@@ -1003,11 +1039,17 @@ fn recover_single_function_pass(
                 continue;
             }
         }
-        // When a single batch spills many registers out of a saturated clique,
-        // all K hardware registers remain occupied across the newly inserted
-        // reload sequences (`FrameAddress` + `Load`). Reserving two cold
-        // (`loop_uses == 0`) interfering registers for reload scratch avoids
-        // cascading single-register reanalysis rounds.
+        // A batch of direct frame transfers needs no separate frame address.
+        // Try allocating it before evicting more values for speculative scratch.
+        // If the new operands still cause pressure, the normal retry handles it.
+        let direct_batch = batch_spills >= 8
+            && batch_spills == pending_spills.len()
+            && pending_spills
+                .iter()
+                .all(|(_, transfer)| transfer.direct_frame_load && transfer.direct_frame_store);
+        #[cfg(feature = "allocation-research")]
+        let direct_batch =
+            direct_batch && std::env::var_os("OMEGA_RESEARCH_RESERVE_DIRECT_SCRATCH").is_none();
         let mut rewrite = if !pending_spills.is_empty() {
             flush_pending_spills(
                 rewrite,
@@ -1019,6 +1061,7 @@ fn recover_single_function_pass(
             rewrite
         };
         if batch_spills >= 8
+            && !direct_batch
             && failed_crossing.is_none()
             && let Some(domain) = &domain
             && domain.direct_pressure_len() >= 12
@@ -1116,6 +1159,7 @@ fn recover_single_function_pass(
                 unsealed.legality_functions(),
                 unsealed.range_functions(),
                 environment.physical(),
+                callees,
             );
             (unsealed, probe_result)
         };

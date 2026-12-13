@@ -7167,12 +7167,155 @@ fn check_packed_pressure(zeros: bool) {
     }
 }
 
-#[test]
-fn loop_pressure_spills_the_vector_used_only_after_exit() {
+fn recover_full_pressure(
+    environment: &ValidatedTargetRegisterEnvironment,
+    selected: &SelectedProgram,
+) -> (
+    usize,
+    crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecovered,
+) {
     use crate::allocation::assignment::runtime_spill::recovery::recover_single_function;
     use crate::allocation::home_assignment::compute::compute_function;
     use selected_instruction_analyses::UnsealedRecoveryFacts;
 
+    let liveness = analyze_liveness(selected).unwrap();
+    let ranges = analyze_live_ranges(selected, &liveness).unwrap();
+    let availability = materialize_allocator_availability(
+        environment.identity(),
+        environment.target(),
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &environment.allocation_constraint_keys(),
+        AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+    )
+    .unwrap();
+    let legality = analyze_allocation_legality(
+        &ranges,
+        &availability,
+        environment.identity(),
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &environment.allocation_constraint_keys(),
+    )
+    .unwrap();
+    let mut pressure = vec![];
+    let failure = compute_function(
+        0,
+        &legality.plan().functions[0],
+        &ranges.plan().functions[0],
+        Some(&selected.plan.functions[0]),
+        environment.physical(),
+        Some(&mut pressure),
+    )
+    .unwrap_err();
+    let failure_count = pressure.len();
+    pressure.reverse();
+    pressure.pop();
+    let facts = UnsealedRecoveryFacts::from_validated(&liveness, &ranges, &legality);
+    let recovered = recover_single_function(
+        0,
+        selected.clone(),
+        facts,
+        failure,
+        pressure,
+        environment,
+        &availability,
+        budget(),
+    )
+    .unwrap();
+    (failure_count, recovered)
+}
+
+#[test]
+fn direct_spill_batch_does_not_evict_extra_call_survivors() {
+    use selected_instructions::SelectedCallTarget;
+
+    let environment = baseline_target_register_environment(NativeTarget::windows_x64()).unwrap();
+    let keys = environment.selected_keys();
+    let class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let mut body = Body {
+        environment: &environment,
+        instructions: Vec::new(),
+    };
+    let call = |machine| SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(MachineId::new(machine).unwrap()),
+    };
+    let result = |id| VirtualRegister {
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction: SelectedInstructionId(id),
+            operand: 1,
+        },
+        ..scratch(id, class, unsigned(64))
+    };
+
+    // Copy the seed out of RAX and feed it to 24 opaque calls through RCX.
+    body.push(call(2), keys.call_scalar[0], &[0]);
+    body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
+    let mut registers = vec![scratch(0, class, unsigned(64)), result(1)];
+    let mut held_results = Vec::new();
+    for _ in 0..24 {
+        let argument = registers.len() as u32;
+        let returned = argument + 1;
+        let held = argument + 2;
+        body.push(
+            SelectedInstructionKind::CopyI64,
+            keys.copy_i64,
+            &[1, argument],
+        );
+        body.push(call(3), keys.call_scalar[1], &[argument, returned]);
+        body.push(
+            SelectedInstructionKind::CopyI64,
+            keys.copy_i64,
+            &[returned, held],
+        );
+        registers.extend([result(argument), result(returned), result(held)]);
+        held_results.push(held);
+    }
+    for held in held_results {
+        body.push(
+            SelectedInstructionKind::CompareI64Zero,
+            keys.compare_i64_zero,
+            &[held],
+        );
+    }
+    let selected = program(&environment, vec![], registers, body, vec![]);
+    let (failure_count, recovered) = recover_full_pressure(&environment, &selected);
+    // At the last argument setup 23 earlier results and the seed compete
+    // for eight call-preserved homes. Pass all 15 pending failures to recovery.
+    assert_eq!(failure_count, 16);
+    crate::allocation::verify_function_register_homes(
+        &recovered.function,
+        &recovered.ranges,
+        &recovered.homes,
+        &environment,
+    )
+    .unwrap();
+
+    let mut stores = 0;
+    let mut reloads = 0;
+    for row in &recovered.function.blocks[0].instructions {
+        match row.kind {
+            SelectedInstructionKind::Store64 {
+                slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }),
+                ..
+            } => {
+                assert_ne!(register, VirtualRegisterId(1), "keep the seed resident");
+                stores += 1;
+            }
+            SelectedInstructionKind::Load64Frame {
+                slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+                ..
+            } => reloads += 1,
+            _ => {}
+        }
+    }
+    assert_eq!((stores, reloads), (16, 16));
+}
+
+#[test]
+fn loop_pressure_spills_the_vector_used_only_after_exit() {
     let (env, mut selected) = seventeen_live_vectors(unsigned(128));
     let keys = env.selected_keys();
     let function = &mut Arc::make_mut(&mut selected.plan).functions[0];
@@ -7262,52 +7405,7 @@ fn loop_pressure_spills_the_vector_used_only_after_exit() {
             terminator,
         });
     }
-    let liveness = analyze_liveness(&selected).unwrap();
-    let ranges = analyze_live_ranges(&selected, &liveness).unwrap();
-    let availability = materialize_allocator_availability(
-        env.identity(),
-        env.target(),
-        env.physical(),
-        env.constraints(),
-        env.reservations(),
-        &env.allocation_constraint_keys(),
-        AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
-    )
-    .unwrap();
-    let legality = analyze_allocation_legality(
-        &ranges,
-        &availability,
-        env.identity(),
-        env.physical(),
-        env.constraints(),
-        env.reservations(),
-        &env.allocation_constraint_keys(),
-    )
-    .unwrap();
-    let mut pressure = vec![];
-    let failure = compute_function(
-        0,
-        &legality.plan().functions[0],
-        &ranges.plan().functions[0],
-        Some(&selected.plan.functions[0]),
-        env.physical(),
-        Some(&mut pressure),
-    )
-    .unwrap_err();
-    pressure.reverse();
-    pressure.pop();
-    let facts = UnsealedRecoveryFacts::from_validated(&liveness, &ranges, &legality);
-    let recovered = recover_single_function(
-        0,
-        selected.clone(),
-        facts,
-        failure,
-        pressure,
-        &env,
-        &availability,
-        budget(),
-    )
-    .unwrap();
+    let (_, recovered) = recover_full_pressure(&env, &selected);
     let traffic: Vec<_> = recovered
         .function
         .blocks

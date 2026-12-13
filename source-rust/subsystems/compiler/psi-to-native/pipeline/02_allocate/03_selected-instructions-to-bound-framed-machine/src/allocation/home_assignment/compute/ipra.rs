@@ -1203,6 +1203,18 @@ mod tests {
         env: &ValidatedTargetRegisterEnvironment,
         program: &SelectedProgram,
     ) -> crate::allocation::AssignedRegisterHomes {
+        let (_, legality, ranges) = allocation_inputs(env, program);
+        assign_register_homes(&legality, &ranges, env).unwrap()
+    }
+
+    fn allocation_inputs(
+        env: &ValidatedTargetRegisterEnvironment,
+        program: &SelectedProgram,
+    ) -> (
+        ValidatedAllocatorAvailability,
+        selected_instruction_analyses::ValidatedAllocationLegality,
+        selected_instruction_analyses::ValidatedLiveRanges,
+    ) {
         let liveness = analyze_liveness(program).unwrap();
         let ranges = analyze_live_ranges(program, &liveness).unwrap();
         let availability = materialize_allocator_availability(
@@ -1225,7 +1237,81 @@ mod tests {
             &env.allocation_constraint_keys(),
         )
         .unwrap();
-        assign_register_homes(&legality, &ranges, env).unwrap()
+        (availability, legality, ranges)
+    }
+
+    #[test]
+    fn recovery_uses_only_known_callee_writes_for_live_across_call_values() {
+        use crate::allocation::home_assignment::compute::FunctionHomeReuse;
+        for target in [NativeTarget::macos_arm64(), NativeTarget::windows_x64()] {
+            let environment = baseline_target_register_environment(target).unwrap();
+            let callee_id = MachineId::new(2).unwrap();
+            let caller = make_caller_fn(
+                MachineId::new(1).unwrap(),
+                &environment,
+                SelectedInstructionKind::CallUnit {
+                    target: SelectedCallTarget::Machine(callee_id),
+                },
+                environment.selected_keys().call_unit[0],
+            );
+            let program = make_program(target, vec![caller, make_leaf_fn(callee_id, &environment)]);
+            let (availability, legality, ranges) = allocation_inputs(&environment, &program);
+            let context = IpraContext::with_availability(&environment, &availability).unwrap();
+            let mut summaries = IpraClobberTable::default();
+            let probe = |table: &IpraClobberTable| {
+                let mut reuse = FunctionHomeReuse::default();
+                reuse
+                    .probe_all(
+                        environment.identity(),
+                        &program.plan,
+                        &legality.plan().functions[..1],
+                        &ranges.plan().functions[..1],
+                        environment.physical(),
+                        Some((&context, table)),
+                    )
+                    .unwrap();
+                reuse
+                    .take_cached(0)
+                    .unwrap()
+                    .assignments
+                    .iter()
+                    .find(|home| home.virtual_register == VirtualRegisterId(0))
+                    .unwrap()
+                    .view
+            };
+            assert!(is_callee_saved_view(&environment, probe(&summaries)));
+            let assigned = assign_register_homes(&legality, &ranges, &environment).unwrap();
+            let leaf = &assigned.plan().functions[1];
+            summaries.record_function(
+                &program.plan.functions[1],
+                leaf,
+                environment.physical(),
+                &context,
+            );
+            let chosen = probe(&summaries);
+            assert!(!is_callee_saved_view(&environment, chosen));
+            let views = &environment.physical().model().views;
+            let clobbered = &views[usize::from(leaf.assignments[0].view.0)].write_units;
+            assert!(
+                views[usize::from(chosen.0)]
+                    .units
+                    .iter()
+                    .all(|unit| !clobbered.contains(unit))
+            );
+
+            let mut writes = summaries.get(callee_id).unwrap().to_vec();
+            writes.extend_from_slice(&views[usize::from(chosen.0)].write_units);
+            writes.sort_unstable_by_key(|unit| unit.0);
+            writes.dedup();
+            summaries.insert(callee_id, writes);
+            let other = probe(&summaries);
+            assert!(
+                views[usize::from(other.0)]
+                    .units
+                    .iter()
+                    .all(|unit| !views[usize::from(chosen.0)].write_units.contains(unit))
+            );
+        }
     }
 
     fn make_leaf_fn(
