@@ -279,29 +279,15 @@ pub fn verify_per_step_progress(
 
     // 1. Monotone fixed point: which reachable machines may reach a normal
     //    Return terminator without crossing any owned-activation park?
-    let mut may_return = vec![false; reachable.len()];
-    loop {
-        let mut changed = false;
-        for (idx, &body) in bodies.iter().enumerate() {
-            if may_return[idx] {
-                continue;
-            }
-            if machine_may_return_without_parking(
-                module,
-                body,
-                &block_indices[idx],
-                &park_boundaries,
-                &reachable,
-                &may_return,
-            )? {
-                may_return[idx] = true;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
+    //    Use a reverse-caller CSR worklist so only callers of newly-returning
+    //    callees are re-evaluated.
+    let may_return = solve_may_return_worklist(
+        module,
+        &bodies,
+        &block_indices,
+        &park_boundaries,
+        &reachable,
+    )?;
 
     // 2. Intra-machine step-cut CFG cycle check: for any machine that did not
     //    already prove whole-machine termination, every CFG cycle must cross a
@@ -327,18 +313,26 @@ pub fn verify_per_step_progress(
     // 3. Inter-machine step-cut call graph cycle check: any cycle of calls
     //    reachable from entry without crossing a park must consist exclusively
     //    of machines whose whole-machine termination was already proved.
-    let mut call_edges = Vec::with_capacity(reachable.len());
+    let mut call_edge_offsets = Vec::with_capacity(reachable.len() + 1);
+    let mut call_edge_targets = Vec::new();
     for (idx, &body) in bodies.iter().enumerate() {
-        call_edges.push(step_cut_entry_callees(
+        call_edge_offsets.push(call_edge_targets.len());
+        step_cut_entry_callees_into(
             module,
             body,
             &block_indices[idx],
             &park_boundaries,
             &reachable,
             &may_return,
-        )?);
+            &mut call_edge_targets,
+        )?;
     }
-    if has_unranked_call_cycle(&bodies, &call_edges) {
+    call_edge_offsets.push(call_edge_targets.len());
+    let unranked_flags: Vec<bool> = bodies
+        .iter()
+        .map(|body| body.contract.termination != Termination::Terminates)
+        .collect();
+    if has_unranked_call_cycle_scc(&unranked_flags, &call_edge_offsets, &call_edge_targets) {
         return Err(
             "worker has an unranked recursive cycle that does not park; per-step progress is not proved",
         );
@@ -435,44 +429,52 @@ fn has_step_cut_cfg_cycle(
     reachable: &[MachineId],
     may_return: &[bool],
 ) -> Result<bool, &'static str> {
-    let n = body.blocks.len();
-    let mut adj = vec![Vec::<usize>::new(); n];
-    for (i, block) in body.blocks.iter().enumerate() {
+    let block_count = body.blocks.len();
+    let mut succ_offsets = Vec::with_capacity(block_count + 1);
+    let mut succ_targets = Vec::with_capacity(block_count.saturating_mul(2));
+    for block in &body.blocks {
+        succ_offsets.push(succ_targets.len());
         if block_stops_before_terminator(module, block, park_boundaries, reachable, may_return)? {
             continue;
         }
         for (_, successor) in block.terminator.successor_edge_iter() {
-            if let Some(next) = block_index.get(successor) {
-                adj[i].push(next);
+            if let Some(next_block) = block_index.get(successor) {
+                succ_targets.push(next_block);
             }
         }
     }
-    Ok(graph_has_cycle(&adj))
+    succ_offsets.push(succ_targets.len());
+    Ok(graph_has_cycle_csr(
+        block_count,
+        &succ_offsets,
+        &succ_targets,
+    ))
 }
 
 /// Collect every machine callable from `body.entry` without crossing a park
-/// (including a machine whose call itself stops the current step).
-fn step_cut_entry_callees(
+/// (including a machine whose call itself stops the current step) into `out_targets`.
+fn step_cut_entry_callees_into(
     module: &TerminalModule,
     body: &TerminalMachine,
     block_index: &BlockLookup,
     park_boundaries: &IdSet<BoundaryMachineId>,
     reachable: &[MachineId],
     may_return: &[bool],
-) -> Result<Vec<usize>, &'static str> {
+    out_targets: &mut Vec<usize>,
+) -> Result<(), &'static str> {
     let Some(entry) = block_index.get(body.entry) else {
-        return Ok(Vec::new());
+        return Ok(());
     };
+    let start_len = out_targets.len();
     let mut visited = vec![false; body.blocks.len()];
     let mut stack = vec![entry];
     let mut seen_callees = vec![false; reachable.len()];
-    let mut callees = Vec::<usize>::new();
     let mut push_callee = |callee: MachineId| {
         if let Ok(idx) = reachable.binary_search(&callee)
             && !seen_callees[idx]
         {
             seen_callees[idx] = true;
-            callees.push(idx);
+            out_targets.push(idx);
         }
     };
     while let Some(idx) = stack.pop() {
@@ -525,56 +527,220 @@ fn step_cut_entry_callees(
             }
         }
     }
-    callees.sort_unstable();
-    Ok(callees)
+    out_targets[start_len..].sort_unstable();
+    Ok(())
 }
 
-/// Detect whether any cycle in `call_edges` contains at least one machine whose
-/// whole-machine termination is not guaranteed.
-fn has_unranked_call_cycle(bodies: &[&TerminalMachine], call_edges: &[Vec<usize>]) -> bool {
-    let n = bodies.len();
-    let mut visited = vec![false; n];
-    let mut stack = Vec::new();
-    for (start, &body) in bodies.iter().enumerate() {
-        if body.contract.termination == Termination::Terminates {
+fn solve_may_return_worklist(
+    module: &TerminalModule,
+    bodies: &[&TerminalMachine],
+    block_indices: &[BlockLookup],
+    park_boundaries: &IdSet<BoundaryMachineId>,
+    reachable: &[MachineId],
+) -> Result<Vec<bool>, &'static str> {
+    let machine_count = bodies.len();
+    let mut may_return = vec![false; machine_count];
+    if machine_count == 0 {
+        return Ok(may_return);
+    }
+
+    // Build reverse-caller CSR (`callee_idx -> caller_indices`) once across all call operations.
+    let mut reverse_edges: Vec<(usize, usize)> = Vec::new();
+    let mut seen_callee = vec![false; machine_count];
+    let mut touched_callees: Vec<usize> = Vec::new();
+    for (caller_idx, &body) in bodies.iter().enumerate() {
+        for block in &body.blocks {
+            for op in &block.operations {
+                if let Some(call) = op.declared_invocation() {
+                    if let TargetMachineCallable::Machine(callee) = call.callee
+                        && let Ok(callee_idx) = reachable.binary_search(&callee)
+                        && !seen_callee[callee_idx]
+                    {
+                        seen_callee[callee_idx] = true;
+                        touched_callees.push(callee_idx);
+                    }
+                } else if let OperationKind::CallMachine { contract, .. } = op.kind {
+                    for_each_callable_target(module, contract, |callee| {
+                        if let Ok(callee_idx) = reachable.binary_search(&callee)
+                            && !seen_callee[callee_idx]
+                        {
+                            seen_callee[callee_idx] = true;
+                            touched_callees.push(callee_idx);
+                        }
+                    })?;
+                }
+            }
+        }
+        for callee_idx in touched_callees.drain(..) {
+            seen_callee[callee_idx] = false;
+            if callee_idx != caller_idx {
+                reverse_edges.push((callee_idx, caller_idx));
+            }
+        }
+    }
+
+    let mut caller_counts = vec![0usize; machine_count];
+    for &(callee_idx, _) in &reverse_edges {
+        caller_counts[callee_idx] += 1;
+    }
+    let mut caller_offsets = Vec::with_capacity(machine_count + 1);
+    let mut running_offset = 0usize;
+    for &count in &caller_counts {
+        caller_offsets.push(running_offset);
+        running_offset += count;
+    }
+    caller_offsets.push(running_offset);
+    let mut caller_targets = vec![0usize; running_offset];
+    let mut write_cursors = caller_offsets[..machine_count].to_vec();
+    for &(callee_idx, caller_idx) in &reverse_edges {
+        let cursor = write_cursors[callee_idx];
+        caller_targets[cursor] = caller_idx;
+        write_cursors[callee_idx] = cursor + 1;
+    }
+
+    // Initial pass seeds all machines that can already reach Return without callee returns.
+    let mut worklist: Vec<usize> = Vec::new();
+    for (machine_idx, &body) in bodies.iter().enumerate() {
+        if machine_may_return_without_parking(
+            module,
+            body,
+            &block_indices[machine_idx],
+            park_boundaries,
+            reachable,
+            &may_return,
+        )? {
+            may_return[machine_idx] = true;
+            worklist.push(machine_idx);
+        }
+    }
+
+    let mut head_index = 0usize;
+    while head_index < worklist.len() {
+        let callee_idx = worklist[head_index];
+        head_index += 1;
+        for &caller_idx in
+            &caller_targets[caller_offsets[callee_idx]..caller_offsets[callee_idx + 1]]
+        {
+            if !may_return[caller_idx]
+                && machine_may_return_without_parking(
+                    module,
+                    bodies[caller_idx],
+                    &block_indices[caller_idx],
+                    park_boundaries,
+                    reachable,
+                    &may_return,
+                )?
+            {
+                may_return[caller_idx] = true;
+                worklist.push(caller_idx);
+            }
+        }
+    }
+
+    Ok(may_return)
+}
+
+/// Detect whether any cycle in the CSR call graph contains at least one machine
+/// whose whole-machine termination is not guaranteed, using O(M + E) iterative Tarjan SCC.
+fn has_unranked_call_cycle_scc(
+    unranked: &[bool],
+    edge_offsets: &[usize],
+    edge_targets: &[usize],
+) -> bool {
+    let node_count = unranked.len();
+    if node_count == 0 {
+        return false;
+    }
+    let mut disc = vec![0usize; node_count];
+    let mut low = vec![0usize; node_count];
+    let mut on_stack = vec![false; node_count];
+    let mut tarjan_stack: Vec<usize> = Vec::with_capacity(node_count);
+    let mut dfs_stack: Vec<(usize, usize)> = Vec::with_capacity(node_count);
+    let mut next_disc = 1usize;
+
+    for start_node in 0..node_count {
+        if disc[start_node] != 0 {
             continue;
         }
-        visited.fill(false);
-        stack.clear();
-        stack.extend_from_slice(&call_edges[start]);
-        while let Some(node) = stack.pop() {
-            if node == start {
-                return true;
+        disc[start_node] = next_disc;
+        low[start_node] = next_disc;
+        next_disc += 1;
+        on_stack[start_node] = true;
+        tarjan_stack.push(start_node);
+        dfs_stack.push((start_node, edge_offsets[start_node]));
+
+        while let Some((node, edge_cursor)) = dfs_stack.last_mut() {
+            let current = *node;
+            let edge_end = edge_offsets[current + 1];
+            if *edge_cursor < edge_end {
+                let target = edge_targets[*edge_cursor];
+                *edge_cursor += 1;
+                if disc[target] == 0 {
+                    disc[target] = next_disc;
+                    low[target] = next_disc;
+                    next_disc += 1;
+                    on_stack[target] = true;
+                    tarjan_stack.push(target);
+                    dfs_stack.push((target, edge_offsets[target]));
+                } else if on_stack[target] && disc[target] < low[current] {
+                    low[current] = disc[target];
+                }
+            } else {
+                dfs_stack.pop();
+                if let Some(&(parent, _)) = dfs_stack.last()
+                    && low[current] < low[parent]
+                {
+                    low[parent] = low[current];
+                }
+                if low[current] == disc[current] {
+                    let mut scc_size = 0usize;
+                    let mut scc_has_unranked = false;
+                    while let Some(member) = tarjan_stack.pop() {
+                        on_stack[member] = false;
+                        scc_size += 1;
+                        if unranked[member] {
+                            scc_has_unranked = true;
+                        }
+                        if member == current {
+                            break;
+                        }
+                    }
+                    if scc_has_unranked {
+                        if scc_size >= 2 {
+                            return true;
+                        }
+                        let has_self_loop =
+                            edge_targets[edge_offsets[current]..edge_end].contains(&current);
+                        if has_self_loop {
+                            return true;
+                        }
+                    }
+                }
             }
-            if visited[node] {
-                continue;
-            }
-            visited[node] = true;
-            stack.extend_from_slice(&call_edges[node]);
         }
     }
     false
 }
 
-fn graph_has_cycle(adj: &[Vec<usize>]) -> bool {
+fn graph_has_cycle_csr(node_count: usize, edge_offsets: &[usize], edge_targets: &[usize]) -> bool {
     // Iterative 3-color DFS (0 = unvisited, 1 = active, 2 = finished).
-    let mut color = vec![0u8; adj.len()];
+    let mut color = vec![0u8; node_count];
     let mut stack = Vec::<(usize, usize)>::new();
-    for start in 0..adj.len() {
+    for start in 0..node_count {
         if color[start] != 0 {
             continue;
         }
         color[start] = 1;
-        stack.push((start, 0));
-        while let Some((node, edge_idx)) = stack.last_mut() {
+        stack.push((start, edge_offsets[start]));
+        while let Some((node, edge_cursor)) = stack.last_mut() {
             let current = *node;
-            if *edge_idx < adj[current].len() {
-                let next = adj[current][*edge_idx];
-                *edge_idx += 1;
+            if *edge_cursor < edge_offsets[current + 1] {
+                let next = edge_targets[*edge_cursor];
+                *edge_cursor += 1;
                 match color[next] {
                     0 => {
                         color[next] = 1;
-                        stack.push((next, 0));
+                        stack.push((next, edge_offsets[next]));
                     }
                     1 => return true,
                     _ => {}
@@ -586,4 +752,52 @@ fn graph_has_cycle(adj: &[Vec<usize>]) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod scc_and_csr_cycle_tests {
+    use super::{graph_has_cycle_csr, has_unranked_call_cycle_scc};
+
+    #[test]
+    fn tarjan_unranked_call_cycle_handles_ranked_cycles_unranked_cycles_and_self_loops() {
+        // 0 (ranked) <-> 1 (ranked) -> 2 (unranked) -> 3 (ranked) -> 4 (unranked) (acyclic after 0<->1)
+        let offsets = [0usize, 1, 3, 4, 5, 5];
+        let targets = [1usize, 0, 2, 3, 4];
+        let unranked_ok = [false, false, true, false, true];
+        assert!(!has_unranked_call_cycle_scc(
+            &unranked_ok,
+            &offsets,
+            &targets
+        ));
+
+        // Making node 1 unranked turns 0 <-> 1 into an unranked cycle.
+        let unranked_bad_scc = [false, true, true, false, true];
+        assert!(has_unranked_call_cycle_scc(
+            &unranked_bad_scc,
+            &offsets,
+            &targets
+        ));
+
+        // Self-loop on unranked node 2 is detected; self-loop on ranked node 2 is allowed.
+        let self_offsets = [0usize, 1, 2, 3];
+        let self_targets = [1usize, 2, 2];
+        assert!(has_unranked_call_cycle_scc(
+            &[false, false, true],
+            &self_offsets,
+            &self_targets
+        ));
+        assert!(!has_unranked_call_cycle_scc(
+            &[false, false, false],
+            &self_offsets,
+            &self_targets
+        ));
+    }
+
+    #[test]
+    fn csr_cfg_cycle_distinguishes_diamond_dag_from_backedge() {
+        // Diamond DAG: 0 -> {1, 2}, 1 -> 3, 2 -> 3.
+        assert!(!graph_has_cycle_csr(4, &[0, 2, 3, 4, 4], &[1, 2, 3, 3]));
+        // Loop backedge: 0 -> 1, 1 -> {2, 3}, 2 -> 1.
+        assert!(graph_has_cycle_csr(4, &[0, 1, 3, 4, 4], &[1, 2, 3, 1]));
+    }
 }
