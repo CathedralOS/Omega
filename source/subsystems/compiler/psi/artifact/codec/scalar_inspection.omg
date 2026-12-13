@@ -347,8 +347,7 @@ public machine validate_attached_publication(
         terminates by remaining
     {
         transition remaining == 0 {
-            true -> {
-            },
+            true -> {},
             _ -> {
                 let i: u64 = remaining - 1;
                 known[i] = tables.machines[i].body.machine_id;
@@ -581,7 +580,8 @@ machine block_reachability(
     let root: u64 = |scalar|::block_index(table, body, body.entry_block, body.block_count);
     transition {
         root >= |scalar|::MAX_BLOCKS || root < body.first_block || table.rows[root].param_count != 0 -> false,
-        _ -> (rows(table, body, @mutable walk, 0) && start_component(@mutable walk, root - body.first_block) && walk.finished == body.block_count)
+        _ ->
+            (rows(table, body, @mutable walk, 0) && start_component(@mutable walk, root - body.first_block, !body.termination_guaranteed) && walk.finished == body.block_count)
     }
 
     machine rows(
@@ -652,21 +652,22 @@ machine visit_components(
     transition {
         index == walk.count -> (walk.finished == walk.count),
         index >= 512 -> false,
-        walk.marks[index] != 2 && !start_component(walk, index) -> false,
+        walk.marks[index] != 2 && !start_component(walk, index, false) -> false,
         _ -> visit_components(walk, index + 1)
     }
 }
 
 machine start_component(
     walk: @mutable Reachability,
-    root: u64
+    root: u64,
+    allow_cycles: bool
 ) -> bool {
     transition {
         root >= walk.count || root >= 512 || walk.marks[root] != 0 -> false,
         _ -> {
             push(walk, 0, root);
             // Each edge advances once. Each visited node pops once.
-            walk_graph(walk, 1, 1536)
+            walk_graph(walk, 1, 1536, allow_cycles)
         }
     }
 }
@@ -689,7 +690,8 @@ machine push(
 machine walk_graph(
     walk: @mutable Reachability,
     depth: u64,
-    remaining: u64
+    remaining: u64,
+    allow_cycles: bool
 ) -> bool
     terminates by remaining
 {
@@ -705,19 +707,20 @@ machine walk_graph(
                 next == walk.ends[node] && walk.finished < walk.count -> {
                     walk.marks[node] = 2;
                     walk.finished = walk.finished + 1;
-                    walk_graph(walk, top, remaining - 1)
+                    walk_graph(walk, top, remaining - 1, allow_cycles)
                 },
                 next >= walk.ends[node] || next >= walk.targets.length -> false,
                 _ -> {
                     let target: u64 = walk.targets[next];
                     walk.next[top] = next + 1;
                     transition {
-                        target >= 512 || walk.marks[target] == 1 -> false,
-                        walk.marks[target] == 2 -> walk_graph(walk, depth, remaining - 1),
+                        target >= 512 -> false,
+                        walk.marks[target] == 1 && !allow_cycles -> false,
+                        walk.marks[target] != 0 -> walk_graph(walk, depth, remaining - 1, allow_cycles),
                         depth >= 512 -> false,
                         _ -> {
                             push(walk, depth, target);
-                            walk_graph(walk, depth + 1, remaining - 1)
+                            walk_graph(walk, depth + 1, remaining - 1, allow_cycles)
                         }
                     }
                 }
