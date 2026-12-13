@@ -1,0 +1,26 @@
+// Tier 1 positive: exact arithmetic, non-zero divisor, bounded shifts, widening/narrowing roundtrip.
+machine arith_ok(
+    first_operand: u32,
+    second_operand: u32,
+    divisor_left: u32,
+    divisor_right: u32
+) -> u32
+requires first_operand <= 100u32
+    && second_operand <= 50u32
+    && divisor_left >= 1u32
+    && divisor_left <= 10u32
+    && divisor_right >= 1u32
+    && divisor_right <= 10u32
+ensures result <= 150u32
+{
+    let total_sum: u32 = first_operand + second_operand;
+    let denominator: u32 = divisor_left + divisor_right;
+    let _quotient: u32 = total_sum / denominator;
+    let _remainder: u32 = total_sum % denominator;
+    let _shifted: u32 = (divisor_left << 2u32) >> 1u32;
+    let widened_sum: u64 = total_sum as u64;
+    let narrowed_sum: u32 = widened_sum as u32;
+    narrowed_sum
+}
+
+machine main() {}

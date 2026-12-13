@@ -1,0 +1,6 @@
+// Tier 1 negative twin: exact addition without upper-bound premise must be rejected.
+machine overflow_bad(first_operand: u32, second_operand: u32) -> u32 {
+    first_operand + second_operand
+}
+
+machine main() {}

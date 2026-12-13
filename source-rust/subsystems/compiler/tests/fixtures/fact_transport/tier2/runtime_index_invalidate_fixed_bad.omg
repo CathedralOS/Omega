@@ -1,0 +1,19 @@
+// Tier 2 negative (MUT-5 Direction A): runtime-indexed store MUST invalidate fixed element fact.
+data Table [copy] {
+    cells: [u64; 4];
+    tag: u64;
+}
+
+machine runtime_store_invalidates_fixed(
+    table: @mutable Table,
+    element_index: u64,
+    replacement: u64
+) -> u64
+requires element_index < 4u64 && table.cells[0] == 5u64
+ensures result == 5u64
+{
+    table.cells[element_index] = replacement;
+    table.cells[0]
+}
+
+machine main() {}

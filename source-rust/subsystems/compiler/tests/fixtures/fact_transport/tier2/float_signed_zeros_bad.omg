@@ -1,0 +1,8 @@
+// Tier 2 negative: +0.0f64 and -0.0f64 are NOT identical under raw float identity.
+use {omega}/language/core/proof/foundation.omg as proof;
+
+machine signed_zeros_bad()
+ensures |proof|::Identity::<f64>(0.0f64, -0.0f64)
+{}
+
+machine main() {}

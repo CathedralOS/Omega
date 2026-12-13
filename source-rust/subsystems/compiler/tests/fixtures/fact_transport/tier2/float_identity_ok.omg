@@ -1,0 +1,14 @@
+// Tier 2 positive: IEEE f64 raw identity reflexivity and exact copy preservation.
+use {omega}/language/core/proof/foundation.omg as proof;
+
+machine float_same(float_value: f64)
+ensures |proof|::Identity::<f64>(float_value, float_value)
+{}
+
+machine float_copy(float_value: f64) -> f64
+ensures |proof|::Identity::<f64>(result, float_value)
+{
+    float_value
+}
+
+machine main() {}

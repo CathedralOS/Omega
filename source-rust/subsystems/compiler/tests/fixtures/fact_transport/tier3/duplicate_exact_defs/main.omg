@@ -1,0 +1,19 @@
+// Tier 3 (#14987): duplicate-definition exact adds + exact subtraction by 1023.
+machine duplicate_exact_adds(base_value: i64, delta_value: i64) -> i64
+requires base_value >= 2000i64 && base_value <= 10000i64 && delta_value >= 1i64 && delta_value <= 100i64
+{
+    let first_sum: i64 = base_value + delta_value;
+    let second_sum: i64 = base_value + delta_value;
+    let shifted_down: i64 = first_sum - 1023i64;
+    let combined: i64 = shifted_down + second_sum;
+    combined
+}
+
+machine main() crashes? Trap {
+    let computed: i64 = duplicate_exact_adds(3000i64, 23i64);
+    // first_sum = 3023, second_sum = 3023, shifted_down = 2000, combined = 5023
+    match computed == 5023i64 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}

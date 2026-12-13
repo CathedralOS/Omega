@@ -1,0 +1,12 @@
+// Tier 1 negative twin: omitting caller requires fails call contract obligation.
+machine bounded_difference(minuend: u8, subtrahend: u8) -> u8
+requires minuend >= subtrahend
+{
+    minuend - subtrahend
+}
+
+machine caller_bad(first_value: u8, second_value: u8) -> u8 {
+    bounded_difference(first_value, second_value)
+}
+
+machine main() {}

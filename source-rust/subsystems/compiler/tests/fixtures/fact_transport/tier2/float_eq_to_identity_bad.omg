@@ -1,0 +1,9 @@
+// Tier 2 negative: IEEE == does not imply raw float Identity (signed zeros / NaN).
+use {omega}/language/core/proof/foundation.omg as proof;
+
+machine float_eq_not_identity_bad(left_float: f64, right_float: f64)
+requires left_float == right_float
+ensures |proof|::Identity::<f64>(left_float, right_float)
+{}
+
+machine main() {}

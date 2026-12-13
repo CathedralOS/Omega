@@ -13,6 +13,9 @@ semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 register-model = { path = "../../targets/register-model" }
 register-environment = { path = "../../targets/register-environment" }
 selected-instruction-analyses = { path = "../../representations/selected-instructions/analyses" }
+selected-instructions = { path = "../../representations/selected-instructions" }
+operation-evidence = { path = "../../representations/operation-evidence" }
+legalized-operations = { path = "../../representations/target-operations/legalized-operations" }
 post-allocation-machine = { path = "../../representations/post-allocation-machine" }
 register-homes = { path = "../../representations/register-homes" }
 machine-code = { path = "../../representations/machine-code" }
@@ -28,6 +31,7 @@ optimization-core = { path = "../../representations/optimization-records" }
 abstract-operations = { path = "../../representations/abstract-operations" }
 optimization-unit-semantics = { path = "../../representations/abstract-operations/optimization-unit-semantics" }
 target-operations = { path = "../../representations/target-operations" }
+terminal-codec = { path = "../../../psi/artifact/codec" }
 terminal-psi = { path = "../../../psi" }
 terminal-semantics = { path = "../../../psi/semantics" }
 

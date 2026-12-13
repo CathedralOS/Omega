@@ -1,0 +1,9 @@
+// Tier 2 positive: branch-arm guard justifies subtraction strictly inside true arm.
+machine guarded_ok(counter: u8) -> u8 {
+    match counter > 0u8 {
+        true -> counter - 1u8,
+        false -> 0u8,
+    }
+}
+
+machine main() {}

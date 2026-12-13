@@ -1,0 +1,10 @@
+// Tier 2 negative twin: writing unguarded value into DataDomain field must fail.
+data Meter requires level <= 10u64 {
+    level: u64;
+}
+
+machine set_level_bad(meter: @mutable Meter, next_level: u64) {
+    meter.level = next_level;
+}
+
+machine main() {}

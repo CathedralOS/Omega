@@ -1,0 +1,9 @@
+// Tier 2 positive: signed i64 to unsigned u64 cast guarded by non-negative requires.
+machine signed_to_unsigned_ok(signed_input: i64) -> u64
+requires signed_input >= 0i64
+ensures result <= 9223372036854775807u64
+{
+    signed_input as u64
+}
+
+machine main() {}

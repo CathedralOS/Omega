@@ -1,0 +1,14 @@
+// Tier 1 positive: call contract forwarding preserves requires across machine boundary.
+machine bounded_difference(minuend: u8, subtrahend: u8) -> u8
+requires minuend >= subtrahend
+{
+    minuend - subtrahend
+}
+
+machine caller_ok(first_value: u8, second_value: u8) -> u8
+requires first_value >= second_value
+{
+    bounded_difference(first_value, second_value)
+}
+
+machine main() {}

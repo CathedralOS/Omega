@@ -1,0 +1,6 @@
+// Tier 1 negative twin: division without non-zero divisor proof must be rejected.
+machine div_by_zero_bad(numerator: u32, denominator: u32) -> u32 {
+    numerator / denominator
+}
+
+machine main() {}

@@ -1,0 +1,16 @@
+// Tier 1 positive: move-out and restoration window on mutable storage.
+data Cell {
+    payload: u8;
+}
+
+data PairCell {
+    left: Cell;
+    right: Cell;
+}
+
+machine restore_window_ok(pair_cell: @mutable PairCell) {
+    let extracted: Cell = move pair_cell.left;
+    pair_cell.left = move extracted;
+}
+
+machine main() {}

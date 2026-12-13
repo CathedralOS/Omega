@@ -1,0 +1,10 @@
+// Tier 2 negative (MUT-4): branch-arm guard MUST NOT widen past acyclic join.
+machine after_join_bad(counter: u8) -> u8 {
+    let _branch_value: u8 = match counter > 0u8 {
+        true -> counter - 1u8,
+        false -> 0u8,
+    };
+    counter - 1u8
+}
+
+machine main() {}

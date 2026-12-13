@@ -6,8 +6,10 @@
 
 mod allocation;
 mod backing_geometry;
+pub mod fact_transport;
 
 use image_emission::{FragmentReplay, ObjectArtifact};
+use selected_instruction_analyses::SelectedProgramView;
 use target_lowering::RetainedTargetOperations;
 
 use register_allocation::{RetainedAllocation, RetainedPostAllocationMachine};
@@ -360,6 +362,99 @@ pub fn verify_body_target_operations(
         .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
     }
     Ok(())
+}
+
+/// Independently audit Stage 00 -> Stage 02 -> Stage 04 -> Stage 06 semantic fact transport
+/// across the root body and all retained private bodies. Fails closed with `ReplayUnavailable`
+/// if originals were not retained.
+pub fn verify_retained_fact_transport(
+    artifact: &ObjectArtifact,
+    archive: &RetainedStageInputs,
+    strict: bool,
+) -> Result<fact_transport::FactTransportAuditReport, diagnostics::Diagnostic> {
+    let root = archive.root().ok_or_else(|| {
+        diagnostics::Diagnostic::error(
+            "fact-transport audit requires retained originals (ReplayUnavailable)",
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
+    })?;
+    let mut combined = fact_transport::FactTransportAuditReport::default();
+    verify_body_fact_transport_tree(archive, artifact, root, strict, &mut combined)?;
+    Ok(combined)
+}
+
+fn verify_body_fact_transport_tree(
+    archive: &RetainedStageInputs,
+    artifact: &ObjectArtifact,
+    originals: &RetainedPhysicalInputs,
+    strict: bool,
+    combined: &mut fact_transport::FactTransportAuditReport,
+) -> Result<(), diagnostics::Diagnostic> {
+    let body_report = verify_body_fact_transport(artifact, originals, strict)?;
+    combined.merge(&body_report);
+    for body in artifact.private_functions() {
+        let index = archive
+            .private
+            .binary_search_by_key(&body.identity.to_bytes(), |(key, _)| key.to_bytes())
+            .map_err(|_| missing_originals())?;
+        verify_body_fact_transport_tree(
+            archive,
+            &body.body,
+            &archive.private[index].1,
+            strict,
+            combined,
+        )?;
+    }
+    Ok(())
+}
+
+/// Independently audit fact transport for one emitted body against its retained originals.
+pub fn verify_body_fact_transport(
+    artifact: &ObjectArtifact,
+    originals: &RetainedPhysicalInputs,
+    strict: bool,
+) -> Result<fact_transport::FactTransportAuditReport, diagnostics::Diagnostic> {
+    originals.check_object(artifact)?;
+    let replay = artifact.fragment_replay().ok_or_else(|| {
+        diagnostics::Diagnostic::error(
+            "fact-transport audit requires retained originals (ReplayUnavailable)",
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid)
+    })?;
+    let original = retained_target(replay, &originals.target_operations, "fact-transport")?;
+    let current = original.target_for_correspondence();
+    let allocation_originals = allocation::AllocationOriginals::retain(&originals.allocation);
+    let stage00_evidence_seals = current
+        .lowering_facts()
+        .authorization()
+        .artifact()
+        .published_evidence()
+        .map(|evidence| evidence.seals.as_slice());
+    let report = fact_transport::audit_fact_transport_snapshot_with_evidence(
+        current.lowering_facts().module(),
+        current.optimized().plan(),
+        current.execution_plan().plan(),
+        allocation_originals.selected.selected_plan(),
+        stage00_evidence_seals,
+        strict,
+    );
+    if !report.is_clean(strict) {
+        let first_detail = report.violations.first().map_or_else(
+            || {
+                format!(
+                    "{} exact token(s) and {} provenance obligation(s) absent in strict mode",
+                    report.exact_tokens_absent, report.provenance_obligations_absent
+                )
+            },
+            |violation| format!("{violation:?}"),
+        );
+        return Err(diagnostics::Diagnostic::error(format!(
+            "fact-transport audit failed ({} violation(s)): {first_detail}",
+            report.violations.len()
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::PublishedObjectInvalid));
+    }
+    Ok(report)
 }
 
 /// Prove each access reference stage 04 formed against the backing the retained

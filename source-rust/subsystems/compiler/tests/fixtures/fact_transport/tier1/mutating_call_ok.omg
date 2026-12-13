@@ -1,0 +1,19 @@
+// Tier 1 positive: mutating callee re-establishes postcondition on borrowed storage.
+data Boxed [copy] {
+    value: u64;
+}
+
+machine clamp_ten(slot: @mutable u64)
+ensures $slot <= 10u64
+{
+    $slot = 7u64;
+}
+
+machine after_clamped_call_ok(boxed: @mutable Boxed) -> u64
+ensures result <= 10u64
+{
+    clamp_ten(@mutable boxed.value);
+    boxed.value
+}
+
+machine main() {}

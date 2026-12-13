@@ -1,0 +1,44 @@
+// Tier 3 (MUT-3 + MUT-5): verifies native & Psi runtime values reflect mutable writes & calls
+// while preserving disjoint sibling fields and captured SSA snapshots.
+
+data PairTable [copy] {
+    cells: [u64; 4];
+    tag: u64;
+    counter: u64;
+}
+
+machine overwrite_counter(slot: @mutable u64, replacement: u64)
+ensures $slot == replacement
+{
+    $slot = replacement;
+}
+
+machine exercise_mutations(element_index: u64) -> u64
+requires element_index < 4u64
+{
+    mutable table: PairTable = PairTable {
+        cells: [5u64, 6u64, 7u64, 8u64],
+        tag: 11u64,
+        counter: 10u64,
+    };
+    let initial_snapshot: u64 = table.counter;
+    table.cells[element_index] = 99u64;
+    overwrite_counter(@mutable table.counter, 33u64);
+    // Stage 06 validly invalidated table.cells[0] == 5u64 after runtime-indexed store;
+    // guard its post-write read so exact addition proves no overflow while observing 99u64.
+    let updated_cell: u64 = match table.cells[0] <= 1000u64 {
+        true -> table.cells[0],
+        false -> 0u64,
+    };
+    // initial_snapshot == 10, table.tag == 11 (preserved!), updated_cell == 99 (updated!), table.counter == 33 (updated!)
+    initial_snapshot + table.tag + updated_cell + table.counter
+}
+
+machine main() crashes? Trap {
+    let total: u64 = exercise_mutations(0u64);
+    // 10 + 11 + 99 + 33 = 153
+    match total == 153u64 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}

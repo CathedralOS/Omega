@@ -1,0 +1,6 @@
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "mutating_fields_and_calls" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}
