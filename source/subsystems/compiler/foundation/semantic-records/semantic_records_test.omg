@@ -1981,6 +1981,43 @@ public machine test_dependency_reach_sorting_subsets_and_deferred_resolution(
     ) == |reach|::REACH_OK);
     require_true(|reach|::dependency_reach_admits(@dup_output, @multi_pool[..], @multi_pool[124..129]));
     require_true(!|reach|::dependency_reach_admits(@dup_output, @multi_pool[..], @multi_pool[144..149]));
+
+    // 6. Compact-on-full append + heapsort-dedup handles > MAX_REACH_SERVICES inputs with duplicates.
+    mutable compacted_raw: [|reach|::ServiceByteSpan; 36];
+    fill_compacted_spans(@mutable compacted_raw[..], gamma_span, beta_span, alpha_span, del_span, 0u64);
+    mutable compacted_table: |reach|::DependencyReachTable;
+    require_true(|reach|::dependency_reach_from_checked(@service_pool[..], @compacted_raw[..], @mutable compacted_table) == |reach|::REACH_OK);
+    require_true(compacted_table.entry_count == 4u64);
+    require_true(|reach|::dependency_reach_admits(@compacted_table, @service_pool[..], @service_pool[69..74]));
+    require_true(|reach|::dependency_reach_admits(@compacted_table, @service_pool[..], @service_pool[74..78]));
+    require_true(|reach|::dependency_reach_admits(@compacted_table, @service_pool[..], @service_pool[78..83]));
+    require_true(|reach|::dependency_reach_admits(@compacted_table, @service_pool[..], @service_pool[83..86]));
+
+    machine fill_compacted_spans(
+        out: @mutable [|reach|::ServiceByteSpan],
+        s0: |reach|::ServiceByteSpan,
+        s1: |reach|::ServiceByteSpan,
+        s2: |reach|::ServiceByteSpan,
+        s3: |reach|::ServiceByteSpan,
+        span_index: u64
+    )
+        requires span_index <= out.length
+        terminates by out.length - span_index
+    {
+        match span_index < out.length {
+            false -> {},
+            true -> {
+                let rem: u64 = span_index & 3u64;
+                out[span_index] = match rem {
+                    0u64 -> s0,
+                    1u64 -> s1,
+                    2u64 -> s2,
+                    _ -> s3
+                };
+                fill_compacted_spans(out, s0, s1, s2, s3, span_index + 1u64)
+            }
+        }
+    }
 }
 
 machine check_packed_int_binary_ops(

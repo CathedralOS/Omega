@@ -157,6 +157,47 @@ fn find_sorted_pair_key<K: Ord, V>(entries: &[(K, V)], target: &K) -> Result<usi
     }
 }
 
+fn extend_sorted_pairs<K: Ord, V>(
+    entries: &mut Vec<(K, V)>,
+    incoming: impl IntoIterator<Item = (K, V)>,
+) {
+    let mut needs_sort = false;
+    let mut needs_dedup = false;
+    for (key, value) in incoming {
+        if !needs_sort && let Some((last_key, last_value)) = entries.last_mut() {
+            match (*last_key).cmp(&key) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => {
+                    *last_value = value;
+                    continue;
+                }
+                std::cmp::Ordering::Greater => {
+                    needs_sort = true;
+                    needs_dedup = true;
+                }
+            }
+        }
+        entries.push((key, value));
+    }
+    if needs_sort {
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
+    }
+    if needs_dedup {
+        let mut write_index = 0usize;
+        for read_index in 0..entries.len() {
+            if write_index > 0 && entries[write_index - 1].0 == entries[read_index].0 {
+                entries.swap(write_index - 1, read_index);
+            } else {
+                if write_index != read_index {
+                    entries.swap(write_index, read_index);
+                }
+                write_index += 1;
+            }
+        }
+        entries.truncate(write_index);
+    }
+}
+
 impl ExecutionReachPolicy {
     pub fn package_name(&self, package: crate::PackageKeyIdentity) -> Option<&str> {
         find_sorted_pair_key(&self.package_names, &package)
@@ -194,30 +235,14 @@ impl ExecutionReachPolicy {
         &mut self,
         entries: impl IntoIterator<Item = (crate::PackageKeyIdentity, String)>,
     ) {
-        for (package, name) in entries {
-            match self.package_names.last_mut() {
-                None => self.package_names.push((package, name)),
-                Some((last, last_name)) => match (*last).cmp(&package) {
-                    std::cmp::Ordering::Less => self.package_names.push((package, name)),
-                    std::cmp::Ordering::Equal => *last_name = name,
-                    std::cmp::Ordering::Greater => {
-                        match find_sorted_pair_key(&self.package_names, &package) {
-                            Ok(index) => self.package_names[index].1 = name,
-                            Err(index) => self.package_names.insert(index, (package, name)),
-                        }
-                    }
-                },
-            }
-        }
+        extend_sorted_pairs(&mut self.package_names, entries);
     }
 
     pub fn extend_enabled_unsafe(
         &mut self,
         entries: impl IntoIterator<Item = (Option<crate::PackageKeyIdentity>, UnsafeAtomSet)>,
     ) {
-        for (owner, atoms) in entries {
-            self.insert_enabled_unsafe(owner, atoms);
-        }
+        extend_sorted_pairs(&mut self.enabled_unsafe, entries);
     }
 }
 
@@ -510,5 +535,40 @@ mod tests {
 
         let group_sizes: Vec<usize> = origins.values().map(|list| list.len()).collect();
         assert_eq!(group_sizes, vec![2, 1]);
+    }
+
+    #[test]
+    fn execution_reach_policy_extends_unsorted_and_duplicate_pairs_last_wins() {
+        use super::{ExecutionReachPolicy, UnsafeAtom, UnsafeAtomSet};
+        let pkg_a = crate::PackageKeyIdentity::from_digest([0x01; 32]).unwrap();
+        let pkg_b = crate::PackageKeyIdentity::from_digest([0x02; 32]).unwrap();
+        let pkg_c = crate::PackageKeyIdentity::from_digest([0x03; 32]).unwrap();
+
+        let mut policy = ExecutionReachPolicy::default();
+        policy.extend_package_names([
+            (pkg_c, "c_old".to_owned()),
+            (pkg_a, "a_old".to_owned()),
+            (pkg_b, "b_only".to_owned()),
+            (pkg_a, "a_new".to_owned()),
+            (pkg_c, "c_new".to_owned()),
+        ]);
+        assert_eq!(policy.package_names.len(), 3);
+        assert_eq!(policy.package_name(pkg_a), Some("a_new"));
+        assert_eq!(policy.package_name(pkg_b), Some("b_only"));
+        assert_eq!(policy.package_name(pkg_c), Some("c_new"));
+
+        let atom_a = UnsafeAtomSet::from_iter([UnsafeAtom::RawMemoryRead]);
+        let atom_b = UnsafeAtomSet::from_iter([UnsafeAtom::RawMemoryWrite]);
+        policy.extend_enabled_unsafe([
+            (Some(pkg_b), atom_a),
+            (None, atom_a),
+            (Some(pkg_a), atom_b),
+            (Some(pkg_b), atom_b),
+            (None, UnsafeAtomSet::new()),
+        ]);
+        assert_eq!(policy.enabled_unsafe.len(), 3);
+        assert_eq!(policy.enabled_unsafe_for(None), UnsafeAtomSet::new());
+        assert_eq!(policy.enabled_unsafe_for(Some(pkg_a)), atom_b);
+        assert_eq!(policy.enabled_unsafe_for(Some(pkg_b)), atom_b);
     }
 }

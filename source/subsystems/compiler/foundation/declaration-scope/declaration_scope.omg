@@ -210,8 +210,151 @@ public machine scope_find_package(
     }
 }
 
-// Inserts `key` into sorted `scope.packages[0..count]` if not present. Returns false if full.
-machine scope_insert_package(
+machine scope_packages_strictly_sorted_loop(
+    scope: @PackageDeclarationScope,
+    count: u64,
+    package_index: u64
+) -> bool
+    requires count <= 64u64 && package_index >= 1u64 && package_index <= count
+    terminates by count - package_index
+{
+    match package_index < count {
+        false -> true,
+        true ->
+            match |prov|::package_key_cmp(scope.packages[package_index - 1u64], scope.packages[package_index]) < 0i8 {
+                true -> scope_packages_strictly_sorted_loop(scope, count, package_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine scope_package_sift_down(
+    scope: @mutable PackageDeclarationScope,
+    root_index: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= 64u64 && root_index < heap_len
+    terminates by steps_remaining
+{
+    match steps_remaining == 0u64 {
+        true -> {},
+        false -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < 64u64 {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_len && right_child < 64u64 {
+                        true ->
+                            match |prov|::package_key_cmp(scope.packages[left_child], scope.packages[right_child]) < 0i8 {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match |prov|::package_key_cmp(scope.packages[root_index], scope.packages[best_child]) < 0i8 {
+                        true -> {
+                            let tmp: |prov|::PackageKeyIdentity = scope.packages[root_index];
+                            scope.packages[root_index] = scope.packages[best_child];
+                            scope.packages[best_child] = tmp;
+                            scope_package_sift_down(scope, best_child, heap_len, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scope_package_heap_build(
+    scope: @mutable PackageDeclarationScope,
+    count: u64,
+    remaining_parents: u64
+)
+    requires count <= 64u64 && remaining_parents <= count
+    terminates by remaining_parents
+{
+    match remaining_parents == 0u64 {
+        true -> {},
+        false -> {
+            let parent_index: u64 = remaining_parents - 1u64;
+            scope_package_sift_down(scope, parent_index, count, count);
+            scope_package_heap_build(scope, count, parent_index)
+        }
+    }
+}
+
+machine scope_package_heap_extract(
+    scope: @mutable PackageDeclarationScope,
+    heap_len: u64
+)
+    requires heap_len <= 64u64
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_pkg: |prov|::PackageKeyIdentity = scope.packages[0u64];
+            scope.packages[0u64] = scope.packages[last_index];
+            scope.packages[last_index] = max_pkg;
+            scope_package_sift_down(scope, 0u64, last_index, last_index);
+            scope_package_heap_extract(scope, last_index)
+        }
+    }
+}
+
+machine dedup_sorted_scope_packages(
+    scope: @mutable PackageDeclarationScope,
+    count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires count <= 64u64 && write_index >= 1u64 && write_index <= read_index && read_index <= count
+    ensures result <= count
+    terminates by count - read_index
+{
+    match read_index < count {
+        false -> write_index,
+        true -> {
+            let candidate: |prov|::PackageKeyIdentity = scope.packages[read_index];
+            match |prov|::package_key_cmp(scope.packages[write_index - 1u64], candidate) == 0i8 {
+                true -> dedup_sorted_scope_packages(scope, count, read_index + 1u64, write_index),
+                false -> {
+                    scope.packages[write_index] = candidate;
+                    dedup_sorted_scope_packages(scope, count, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_dedup_scope_packages(
+    scope: @mutable PackageDeclarationScope
+) {
+    let count: u64 = match scope.count <= 64u64 {
+        true -> scope.count,
+        false -> 64u64
+    };
+    scope.count = count;
+    match count <= 1u64 {
+        true -> {},
+        false ->
+            match scope_packages_strictly_sorted_loop(scope, count, 1u64) {
+                true -> {},
+                false -> {
+                    scope_package_heap_build(scope, count, count / 2u64);
+                    scope_package_heap_extract(scope, count);
+                    scope.count = dedup_sorted_scope_packages(scope, count, 1u64, 1u64);
+                }
+            }
+    }
+}
+
+// Appends `key` in O(1), compacting via heapsort+dedup only when the 64-entry buffer fills.
+machine scope_append_package_compacting(
     scope: @mutable PackageDeclarationScope,
     key: |prov|::PackageKeyIdentity
 ) -> bool {
@@ -219,98 +362,28 @@ machine scope_insert_package(
         true -> scope.count,
         _ -> 64u64
     };
-    match n == 0u64 {
+    match n < 64u64 {
         true -> {
-            scope.packages[0u64] = key;
-            scope.allow_mask[0u64] = 0u64;
-            scope.count = 1u64;
+            scope.packages[n] = key;
+            scope.allow_mask[n] = 0u64;
+            scope.count = n + 1u64;
             true
         },
-        _ -> {
-            let last_ord: i8 = |prov|::package_key_cmp(scope.packages[n - 1u64], key);
-            match last_ord == 0i8 {
-                true -> true,
-                _ ->
-                    match last_ord < 0i8 {
-                        true ->
-                            match n >= 64u64 {
-                                true -> false,
-                                _ -> {
-                                    scope.packages[n] = key;
-                                    scope.allow_mask[n] = 0u64;
-                                    scope.count = n + 1u64;
-                                    true
-                                }
-                            },
-                        _ -> {
-                            let ins: u64 = lower_bound_package(scope, key, 0u64, n);
-                            match ins < n && |prov|::package_key_cmp(scope.packages[ins], key) == 0i8 {
-                                true -> true,
-                                _ ->
-                                    match n >= 64u64 {
-                                        true -> false,
-                                        _ -> {
-                                            shift_right(scope, n, ins);
-                                            scope.packages[ins] = key;
-                                            scope.allow_mask[ins] = 0u64;
-                                            scope.count = n + 1u64;
-                                            true
-                                        }
-                                    }
-                            }
-                        }
-                    }
+        false -> {
+            sort_dedup_scope_packages(scope);
+            let compacted: u64 = match scope.count <= 64u64 {
+                true -> scope.count,
+                _ -> 64u64
+            };
+            match compacted < 64u64 {
+                true -> {
+                    scope.packages[compacted] = key;
+                    scope.allow_mask[compacted] = 0u64;
+                    scope.count = compacted + 1u64;
+                    true
+                },
+                false -> scope_find_package(scope, key) < 64u64
             }
-        }
-    }
-
-    machine lower_bound_package(
-        scope: @PackageDeclarationScope,
-        key: |prov|::PackageKeyIdentity,
-        low_index: u64,
-        high_index: u64
-    ) -> u64
-        requires low_index <= high_index && high_index <= 64u64
-        ensures result <= high_index
-        terminates by high_index - low_index
-    {
-        transition low_index < high_index {
-            true -> {
-                let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
-                match |prov|::package_key_cmp(scope.packages[middle_index], key) < 0i8 {
-                    true -> {
-                        let next_low_index: u64 = middle_index + 1u64;
-                        match next_low_index <= high_index && high_index - next_low_index < high_index - low_index {
-                            true -> lower_bound_package(scope, key, next_low_index, high_index),
-                            _ -> high_index
-                        }
-                    },
-                    _ ->
-                        match middle_index - low_index < high_index - low_index {
-                            true -> lower_bound_package(scope, key, low_index, middle_index),
-                            _ -> low_index
-                        }
-                }
-            },
-            _ -> low_index
-        }
-    }
-
-    machine shift_right(
-        scope: @mutable PackageDeclarationScope,
-        slot_index: u64,
-        stop: u64
-    )
-        requires stop <= slot_index && slot_index < 64u64
-        terminates by slot_index - stop
-    {
-        transition slot_index > stop {
-            true -> {
-                scope.packages[slot_index] = scope.packages[slot_index - 1u64];
-                scope.allow_mask[slot_index] = scope.allow_mask[slot_index - 1u64];
-                shift_right(scope, slot_index - 1u64, stop)
-            },
-            _ -> {}
         }
     }
 }
@@ -325,9 +398,10 @@ public machine scope_from_direct_dependencies(
     requires edge_reqs.length == edge_owners.length
 {
     scope_clear(scope);
-    match insert_all(scope, packages, 0u64) {
+    match append_all(scope, packages, 0u64) {
         false -> false,
         _ -> {
+            sort_dedup_scope_packages(scope);
             let n: u64 = match scope.count <= 64u64 {
                 true -> scope.count,
                 _ -> 64u64
@@ -338,7 +412,7 @@ public machine scope_from_direct_dependencies(
         }
     }
 
-    machine insert_all(
+    machine append_all(
         scope: @mutable PackageDeclarationScope,
         pkgs: @[|prov|::PackageKeyIdentity],
         package_index: u64
@@ -348,8 +422,8 @@ public machine scope_from_direct_dependencies(
     {
         transition package_index < pkgs.length {
             true ->
-                match scope_insert_package(scope, pkgs[package_index]) {
-                    true -> insert_all(scope, pkgs, package_index + 1u64),
+                match scope_append_package_compacting(scope, pkgs[package_index]) {
+                    true -> append_all(scope, pkgs, package_index + 1u64),
                     _ -> false
                 },
             _ -> true

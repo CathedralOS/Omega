@@ -188,25 +188,163 @@ machine find_service_slot(
     }
 }
 
-machine shift_entries_right(
-    table: @mutable DependencyReachTable,
-    insert_index: u64,
-    move_index: u64
-)
-    requires insert_index <= move_index && move_index < MAX_REACH_SERVICES
+machine spans_strictly_sorted_loop(
+    table: @DependencyReachTable,
+    pool: @[u8],
+    count: u64,
+    entry_index: u64
+) -> bool
+    requires count <= MAX_REACH_SERVICES && entry_index >= 1u64 && entry_index <= count
     reaches none
-    terminates by move_index - insert_index
+    terminates by count - entry_index
 {
-    transition move_index > insert_index {
-        true -> {
-            table.entries[move_index] = table.entries[move_index - 1u64];
-            shift_entries_right(table, insert_index, move_index - 1u64)
-        },
-        _ -> {}
+    match entry_index < count {
+        false -> true,
+        true ->
+            match compare_spans(pool, table.entries[entry_index - 1u64], pool, table.entries[entry_index]) < 0i8 {
+                true -> spans_strictly_sorted_loop(table, pool, count, entry_index + 1u64),
+                false -> false
+            }
     }
 }
 
-machine insert_service_span(
+machine span_heap_sift_down(
+    table: @mutable DependencyReachTable,
+    pool: @[u8],
+    root_index: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= MAX_REACH_SERVICES && root_index < heap_len
+    reaches none
+    terminates by steps_remaining
+{
+    match steps_remaining == 0u64 {
+        true -> {},
+        false -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < MAX_REACH_SERVICES {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_len && right_child < MAX_REACH_SERVICES {
+                        true ->
+                            match compare_spans(pool, table.entries[left_child], pool, table.entries[right_child]) < 0i8 {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match compare_spans(pool, table.entries[root_index], pool, table.entries[best_child]) < 0i8 {
+                        true -> {
+                            let tmp: ServiceByteSpan = table.entries[root_index];
+                            table.entries[root_index] = table.entries[best_child];
+                            table.entries[best_child] = tmp;
+                            span_heap_sift_down(table, pool, best_child, heap_len, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine span_heap_build_loop(
+    table: @mutable DependencyReachTable,
+    pool: @[u8],
+    count: u64,
+    remaining_parents: u64
+)
+    requires count <= MAX_REACH_SERVICES && remaining_parents <= count
+    reaches none
+    terminates by remaining_parents
+{
+    match remaining_parents == 0u64 {
+        true -> {},
+        false -> {
+            let parent_index: u64 = remaining_parents - 1u64;
+            span_heap_sift_down(table, pool, parent_index, count, count);
+            span_heap_build_loop(table, pool, count, parent_index)
+        }
+    }
+}
+
+machine span_heap_extract_loop(
+    table: @mutable DependencyReachTable,
+    pool: @[u8],
+    heap_len: u64
+)
+    requires heap_len <= MAX_REACH_SERVICES
+    reaches none
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_span: ServiceByteSpan = table.entries[0u64];
+            table.entries[0u64] = table.entries[last_index];
+            table.entries[last_index] = max_span;
+            span_heap_sift_down(table, pool, 0u64, last_index, last_index);
+            span_heap_extract_loop(table, pool, last_index)
+        }
+    }
+}
+
+machine dedup_sorted_spans_loop(
+    table: @mutable DependencyReachTable,
+    pool: @[u8],
+    count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires count <= MAX_REACH_SERVICES && write_index >= 1u64 && write_index <= read_index && read_index <= count
+    ensures result <= count
+    reaches none
+    terminates by count - read_index
+{
+    match read_index < count {
+        false -> write_index,
+        true -> {
+            let candidate: ServiceByteSpan = table.entries[read_index];
+            match compare_spans(pool, table.entries[write_index - 1u64], pool, candidate) == 0i8 {
+                true -> dedup_sorted_spans_loop(table, pool, count, read_index + 1u64, write_index),
+                false -> {
+                    table.entries[write_index] = candidate;
+                    dedup_sorted_spans_loop(table, pool, count, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_dedup_service_spans(
+    table: @mutable DependencyReachTable,
+    pool: @[u8]
+)
+    reaches none
+{
+    let count: u64 = match table.entry_count <= MAX_REACH_SERVICES {
+        true -> table.entry_count,
+        false -> MAX_REACH_SERVICES
+    };
+    table.entry_count = count;
+    match count <= 1u64 {
+        true -> {},
+        false ->
+            match spans_strictly_sorted_loop(table, pool, count, 1u64) {
+                true -> {},
+                false -> {
+                    span_heap_build_loop(table, pool, count, count / 2u64);
+                    span_heap_extract_loop(table, pool, count);
+                    table.entry_count = dedup_sorted_spans_loop(table, pool, count, 1u64, 1u64);
+                }
+            }
+    }
+}
+
+machine append_service_span_compacting(
     table: @mutable DependencyReachTable,
     pool: @[u8],
     span: ServiceByteSpan
@@ -218,55 +356,39 @@ machine insert_service_span(
     transition start <= pool.length && length <= pool.length - start {
         false -> REACH_ERR_INVALID_SPAN,
         true -> {
-            let end: u64 = start + length;
-            let target: @[u8] = @pool[start..end];
             let count: u64 = match table.entry_count <= MAX_REACH_SERVICES {
                 true -> table.entry_count,
                 false -> MAX_REACH_SERVICES
             };
-            transition count == 0u64 {
+            transition count < MAX_REACH_SERVICES {
                 true -> {
-                    table.entries[0u64] = span;
-                    table.entry_count = 1u64;
+                    table.entries[count] = span;
+                    table.entry_count = count + 1u64;
                     REACH_OK
                 },
-                _ -> {
-                    let tail_ord: i8 = compare_span_against_bytes(pool, table.entries[count - 1u64], target);
-                    transition tail_ord == 0i8 {
-                        true -> REACH_OK,
-                        _ -> {
-                            transition tail_ord < 0i8 {
-                                true -> {
-                                    transition count >= MAX_REACH_SERVICES {
-                                        true -> REACH_ERR_CAPACITY_EXCEEDED,
-                                        _ -> {
-                                            table.entries[count] = span;
-                                            table.entry_count = count + 1u64;
-                                            REACH_OK
-                                        }
-                                    }
-                                },
-                                _ -> {
-                                    let slot_index: u64 = find_service_slot(@table.entries[0u64..count], pool, target, 0u64, count);
-                                    let already_present: bool = match slot_index < count {
-                                        true -> compare_span_against_bytes(pool, table.entries[slot_index], target) == 0i8,
-                                        false -> false
-                                    };
-                                    transition already_present {
-                                        true -> REACH_OK,
-                                        _ -> {
-                                            transition count >= MAX_REACH_SERVICES {
-                                                true -> REACH_ERR_CAPACITY_EXCEEDED,
-                                                _ -> {
-                                                    shift_entries_right(table, slot_index, count);
-                                                    table.entries[slot_index] = span;
-                                                    table.entry_count = count + 1u64;
-                                                    REACH_OK
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                false -> {
+                    sort_dedup_service_spans(table, pool);
+                    let compacted: u64 = match table.entry_count <= MAX_REACH_SERVICES {
+                        true -> table.entry_count,
+                        false -> MAX_REACH_SERVICES
+                    };
+                    transition compacted < MAX_REACH_SERVICES {
+                        true -> {
+                            table.entries[compacted] = span;
+                            table.entry_count = compacted + 1u64;
+                            REACH_OK
+                        },
+                        false -> {
+                            let end: u64 = start + length;
+                            let target: @[u8] = @pool[start..end];
+                            let slot_index: u64 = find_service_slot(@table.entries[0u64..compacted], pool, target, 0u64, compacted);
+                            let already_present: bool = match slot_index < compacted {
+                                true -> compare_span_against_bytes(pool, table.entries[slot_index], target) == 0i8,
+                                false -> false
+                            };
+                            match already_present {
+                                true -> REACH_OK,
+                                false -> REACH_ERR_CAPACITY_EXCEEDED
                             }
                         }
                     }
@@ -286,9 +408,16 @@ public machine dependency_reach_from_checked(
     reaches none
 {
     output_table.entry_count = 0u64;
-    insert_all(pool, raw_spans, output_table, 0u64)
+    let status: u8 = append_all(pool, raw_spans, output_table, 0u64);
+    match status == REACH_OK {
+        true -> {
+            sort_dedup_service_spans(output_table, pool);
+            REACH_OK
+        },
+        false -> status
+    }
 
-    machine insert_all(
+    machine append_all(
         pool: @[u8],
         raw_spans: @[ServiceByteSpan],
         output_table: @mutable DependencyReachTable,
@@ -300,10 +429,10 @@ public machine dependency_reach_from_checked(
     {
         transition service_index < raw_spans.length {
             true -> {
-                let status: u8 = insert_service_span(output_table, pool, raw_spans[service_index]);
+                let status: u8 = append_service_span_compacting(output_table, pool, raw_spans[service_index]);
                 transition status != REACH_OK {
                     true -> status,
-                    _ -> insert_all(pool, raw_spans, output_table, service_index + 1u64)
+                    _ -> append_all(pool, raw_spans, output_table, service_index + 1u64)
                 }
             },
             _ -> REACH_OK
@@ -521,7 +650,14 @@ public machine dependency_reach_resolve_deferred(
         _ -> {
             output_table.entry_count = 0u64;
             let mappings_sorted: bool = mappings_are_strictly_sorted(pool, mappings);
-            resolve_entries(input_table, pool, count, mappings, mappings_sorted, resolved_spans, output_table, 0u64)
+            let status: u8 = resolve_entries(input_table, pool, count, mappings, mappings_sorted, resolved_spans, output_table, 0u64);
+            match status == REACH_OK {
+                true -> {
+                    sort_dedup_service_spans(output_table, pool);
+                    REACH_OK
+                },
+                false -> status
+            }
         }
     }
 
@@ -664,7 +800,7 @@ public machine dependency_reach_resolve_deferred(
     {
         transition resolved_index < resolved_spans.length {
             true -> {
-                let status: u8 = insert_service_span(output_table, pool, resolved_spans[resolved_index]);
+                let status: u8 = append_service_span_compacting(output_table, pool, resolved_spans[resolved_index]);
                 transition status != REACH_OK {
                     true -> status,
                     _ -> insert_resolved_slice(pool, resolved_spans, output_table, resolved_index + 1u64)
@@ -701,7 +837,7 @@ public machine dependency_reach_resolve_deferred(
                         let parsed: DeferredPathSlice = extract_deferred_service_path(entry_bytes);
                         transition !parsed.is_deferred {
                             true -> {
-                                let status: u8 = insert_service_span(output_table, pool, span);
+                                let status: u8 = append_service_span_compacting(output_table, pool, span);
                                 transition status != REACH_OK {
                                     true -> status,
                                     _ ->
