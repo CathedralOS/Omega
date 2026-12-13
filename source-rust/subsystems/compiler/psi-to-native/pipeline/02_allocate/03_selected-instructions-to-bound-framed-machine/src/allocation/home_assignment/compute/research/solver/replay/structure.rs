@@ -2,8 +2,95 @@
 //! of maximum cardinality search. Every result carries a directly checkable witness.
 use std::collections::VecDeque;
 
+const INLINE_VERTEX_ID_LIMIT: usize = 16;
+
+pub(super) struct VertexIdLookup {
+    ids: Vec<usize>,
+    buckets: Vec<Option<usize>>,
+}
+
+impl VertexIdLookup {
+    pub fn from_ids(ids: &[usize]) -> Self {
+        let mut lookup = Self {
+            ids: ids.to_vec(),
+            buckets: Vec::new(),
+        };
+        if lookup.ids.len() > INLINE_VERTEX_ID_LIMIT {
+            lookup.rebuild_buckets((lookup.ids.len() * 2).next_power_of_two());
+        }
+        lookup
+    }
+
+    pub fn new() -> Self {
+        Self {
+            ids: Vec::new(),
+            buckets: Vec::new(),
+        }
+    }
+
+    fn id_hash(id: usize) -> usize {
+        id.wrapping_mul(0x9E37_79B9_7F4A_7C15usize) >> 16
+    }
+
+    fn rebuild_buckets(&mut self, table_size: usize) {
+        self.buckets.clear();
+        self.buckets.resize(table_size, None);
+        let mask = table_size - 1;
+        for (position, &id) in self.ids.iter().enumerate() {
+            let mut probe = Self::id_hash(id) & mask;
+            while self.buckets[probe].is_some() {
+                probe = (probe + 1) & mask;
+            }
+            self.buckets[probe] = Some(position);
+        }
+    }
+
+    pub fn get(&self, id: usize) -> Option<usize> {
+        if self.buckets.is_empty() {
+            return self.ids.iter().position(|&entry| entry == id);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut probe = Self::id_hash(id) & mask;
+        while let Some(position) = self.buckets[probe] {
+            if self.ids[position] == id {
+                return Some(position);
+            }
+            probe = (probe + 1) & mask;
+        }
+        None
+    }
+
+    pub fn get_or_insert(&mut self, id: usize) -> usize {
+        if let Some(position) = self.get(id) {
+            return position;
+        }
+        let position = self.ids.len();
+        self.ids.push(id);
+        if self.buckets.is_empty() {
+            if self.ids.len() > INLINE_VERTEX_ID_LIMIT {
+                self.rebuild_buckets((self.ids.len() * 2).next_power_of_two());
+            }
+        } else if self.ids.len() * 2 >= self.buckets.len() {
+            self.rebuild_buckets(self.buckets.len() * 2);
+        } else {
+            let mask = self.buckets.len() - 1;
+            let mut probe = Self::id_hash(id) & mask;
+            while self.buckets[probe].is_some() {
+                probe = (probe + 1) & mask;
+            }
+            self.buckets[probe] = Some(position);
+        }
+        position
+    }
+
+    pub fn into_ids(self) -> Vec<usize> {
+        self.ids
+    }
+}
+
 pub(super) struct Graph {
     pub ids: Vec<usize>,
+    id_lookup: VertexIdLookup,
     links: Vec<Vec<bool>>,
     pub edges: usize,
 }
@@ -15,6 +102,7 @@ pub(super) enum Certificate {
 
 impl Graph {
     pub fn new(ids: Vec<usize>, edges: &[(usize, usize)]) -> Self {
+        let id_lookup = VertexIdLookup::from_ids(&ids);
         let mut links = vec![vec![false; ids.len()]; ids.len()];
         let mut count = 0;
         for &(left, right) in edges {
@@ -30,15 +118,23 @@ impl Graph {
         }
         Self {
             ids,
+            id_lookup,
             links,
             edges: count,
         }
     }
 
-    fn neighbors(&self, vertex: usize, live: &[bool]) -> Vec<usize> {
-        (0..live.len())
-            .filter(|&other| live[other] && self.links[vertex][other])
-            .collect()
+    pub fn index_of(&self, id: usize) -> usize {
+        self.id_lookup.get(id).unwrap()
+    }
+
+    fn collect_neighbors(&self, vertex: usize, live: &[bool], out: &mut Vec<usize>) {
+        out.clear();
+        for (other, (&is_live, &linked)) in live.iter().zip(&self.links[vertex]).enumerate() {
+            if is_live && linked {
+                out.push(other);
+            }
+        }
     }
 
     // Every induced cycle through a pivot has two nonadjacent neighbors there.
@@ -46,18 +142,24 @@ impl Graph {
     // A shortest path in the remaining graph is induced.
     fn shortest_hole(&self, live: &[bool]) -> Vec<usize> {
         let mut best = Vec::new();
+        let mut neighbors = Vec::new();
+        let mut previous = vec![usize::MAX; live.len()];
+        let mut queue = VecDeque::new();
         for pivot in 0..live.len() {
             if !live[pivot] {
                 continue;
             }
-            let neighbors = self.neighbors(pivot, live);
+            self.collect_neighbors(pivot, live, &mut neighbors);
             for (offset, &start) in neighbors.iter().enumerate() {
-                let mut previous = vec![usize::MAX; live.len()];
+                previous.fill(usize::MAX);
                 previous[start] = start;
-                let mut queue = VecDeque::from([start]);
+                queue.clear();
+                queue.push_back(start);
                 while let Some(vertex) = queue.pop_front() {
-                    for next in self.neighbors(vertex, live) {
-                        if next == pivot || previous[next] != usize::MAX {
+                    for (next, (&is_live, &linked)) in
+                        live.iter().zip(&self.links[vertex]).enumerate()
+                    {
+                        if !is_live || !linked || next == pivot || previous[next] != usize::MAX {
                             continue;
                         }
                         previous[next] = vertex;
@@ -97,16 +199,18 @@ impl Graph {
     // first and last neighbors avoids both closed neighborhoods. A shortest
     // such interior path is induced if those neighbors are nonadjacent.
     pub fn loses_chordality(&self, first: usize, second: usize) -> bool {
-        let index = |id| self.ids.iter().position(|&item| item == id).unwrap();
-        let left = index(first);
-        let right = index(second);
+        let left = self.index_of(first);
+        let right = self.index_of(second);
         assert!(!self.links[left][right]);
+        let mut seen = vec![false; self.ids.len()];
+        let mut pending = Vec::new();
         for start in 0..self.ids.len() {
             if !self.links[left][start] || self.links[right][start] {
                 continue;
             }
-            let mut seen = vec![false; self.ids.len()];
-            let mut pending = vec![start];
+            seen.fill(false);
+            pending.clear();
+            pending.push(start);
             while let Some(vertex) = pending.pop() {
                 for (next, &linked) in self.links[vertex].iter().enumerate() {
                     if !linked
@@ -134,15 +238,18 @@ impl Graph {
         let mut path = cycle.to_vec();
         let pivot = path.iter().position(|&id| id == first).unwrap();
         path.rotate_left(pivot);
-        let index = |id| self.ids.iter().position(|&entry| entry == id).unwrap();
-        if !self.links[index(first)][index(path[1])] {
+        if !self.links[self.index_of(first)][self.index_of(path[1])] {
             path[1..].reverse();
         }
         path.push(second);
         for (offset, &left) in path.iter().enumerate() {
+            let left_index = self.index_of(left);
             for (other, &right) in path[..offset].iter().enumerate() {
                 assert_ne!(left, right);
-                assert_eq!(self.links[index(left)][index(right)], offset == other + 1);
+                assert_eq!(
+                    self.links[left_index][self.index_of(right)],
+                    offset == other + 1
+                );
             }
         }
         path
@@ -151,17 +258,24 @@ impl Graph {
     pub fn classify(&self) -> Certificate {
         let count = self.ids.len();
         let mut live = vec![true; count];
-        let mut order = Vec::new();
+        let mut order = Vec::with_capacity(count);
+        let mut peers = Vec::new();
         while order.len() < count {
-            let Some(vertex) = (0..count).find(|&vertex| {
+            let mut found = None;
+            for vertex in 0..count {
                 if !live[vertex] {
-                    return false;
+                    continue;
                 }
-                let peers = self.neighbors(vertex, &live);
-                peers.iter().enumerate().all(|(offset, &left)| {
+                self.collect_neighbors(vertex, &live, &mut peers);
+                let is_simplicial = peers.iter().enumerate().all(|(offset, &left)| {
                     peers[..offset].iter().all(|&right| self.links[left][right])
-                })
-            }) else {
+                });
+                if is_simplicial {
+                    found = Some(vertex);
+                    break;
+                }
+            }
+            let Some(vertex) = found else {
                 return Certificate::Hole(self.shortest_hole(&live));
             };
             order.push(vertex);
