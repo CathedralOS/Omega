@@ -364,6 +364,7 @@ public machine emit_macho64_arm64_linked(
         i: u64
     ) -> bool
         requires i <= MACHO_MAX_IMPORTS
+        terminates by ((MACHO_MAX_IMPORTS - i) * 2u64 + 1u64)
     {
         transition i < (spec.import_count as u64) && i < MACHO_MAX_IMPORTS {
             true -> step_st(spec, img, b, i),
@@ -377,6 +378,7 @@ public machine emit_macho64_arm64_linked(
         i: u64
     ) -> bool
         requires i < MACHO_MAX_IMPORTS
+        terminates by ((MACHO_MAX_IMPORTS - i) * 2u64)
     {
         let sp: u64 = MACHO_DYN_STUBS_OFF + i * 12;
         let ok: bool = |slab|::img_view_put_u32_le(img, b, sp, |a64|::enc_adrp(|a64|::REG_X16, 1)) && |slab|::img_view_put_u32_le(
@@ -399,6 +401,7 @@ public machine emit_macho64_arm64_linked(
         k: u64
     ) -> bool
         requires k <= MACHO_MAX_PATCHES
+        terminates by ((MACHO_MAX_PATCHES - k) * 2u64 + 1u64)
     {
         transition k < (spec.call_patch_count as u64) && k < MACHO_MAX_PATCHES {
             true -> step_pc(spec, uc_off, code_len, img, b, k),
@@ -414,6 +417,7 @@ public machine emit_macho64_arm64_linked(
         k: u64
     ) -> bool
         requires k < MACHO_MAX_PATCHES
+        terminates by ((MACHO_MAX_PATCHES - k) * 2u64)
     {
         let coff: u64 = spec.call_code_off[k] as u64;
         let imp_i: u64 = spec.call_imp_idx[k] as u64;
