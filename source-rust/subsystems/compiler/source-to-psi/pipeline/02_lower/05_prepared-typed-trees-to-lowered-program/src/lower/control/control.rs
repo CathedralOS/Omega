@@ -255,7 +255,8 @@ impl Lowering<'_> {
 
     /// Emits one `NormalGuarantee` check per `ensures` clause on a normal exit.
     fn guarantee(&mut self, exit: EdgeId, source: SourceOrigin) -> Checked<()> {
-        for (position, published) in self.published.clone().into_iter().enumerate() {
+        for position in 0..self.published.len() {
+            let published = self.published[position];
             let clause = self.position(position)?;
             self.obligation(
                 ObligationKind::NormalGuarantee {
@@ -1769,13 +1770,32 @@ impl Lowering<'_> {
                 if !self.tables.mutable_omission_constructions.is_empty() {
                     // Only retire storage created inside this arm, not outer
                     // owners rebound under a new name.
-                    let start = self.tables.omission_scope_exits.len();
+                    let outer_limit = arrivals.outer_roots as u64;
+                    let mut inline_seen = [0u64; 2];
+                    let mut extra_seen: Vec<u64> = Vec::new();
                     for bound in self.slots.iter().flatten() {
                         if let Bound::Record(place) = bound
-                            && place.get() > arrivals.outer_roots as u64
-                            && !self.tables.omission_scope_exits[start..].contains(&(block, *place))
+                            && place.get() > outer_limit
                         {
-                            self.tables.omission_scope_exits.push((block, *place));
+                            let offset = (place.get() - outer_limit - 1) as usize;
+                            let word = offset / 64;
+                            let bit = 1u64 << (offset % 64);
+                            let already_seen = if word < inline_seen.len() {
+                                let prev = (inline_seen[word] & bit) != 0;
+                                inline_seen[word] |= bit;
+                                prev
+                            } else {
+                                let extra_word = word - inline_seen.len();
+                                if extra_word >= extra_seen.len() {
+                                    extra_seen.resize(extra_word + 1, 0);
+                                }
+                                let prev = (extra_seen[extra_word] & bit) != 0;
+                                extra_seen[extra_word] |= bit;
+                                prev
+                            };
+                            if !already_seen {
+                                self.tables.omission_scope_exits.push((block, *place));
+                            }
                         }
                     }
                 }
