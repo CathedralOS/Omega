@@ -102,6 +102,7 @@ fn bind_block_entry_claims(
         return Ok(claims);
     }
 
+    let arrival_count = claims.len();
     let mut arrivals = claims.into_iter().collect::<Vec<_>>();
     let mut bound = crate::SortedIdMap::new();
     let mut active = Vec::new();
@@ -143,7 +144,7 @@ fn bind_block_entry_claims(
             return Err(TerminalInterpretError::ClaimTransferMismatch);
         }
     }
-    if !arrivals.is_empty() {
+    if bound.len() != arrival_count {
         return Err(TerminalInterpretError::ClaimTransferMismatch);
     }
     Ok(bound)
