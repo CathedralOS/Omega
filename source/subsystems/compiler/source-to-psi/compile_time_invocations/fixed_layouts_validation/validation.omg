@@ -285,8 +285,7 @@ machine init_key_index_loop(
     terminates by schema.length - idx
 {
     match idx == schema.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             out[idx] = KeyIndex { key: schema[idx].key, index: idx };
             init_key_index_loop(schema, idx + 1u64, out)
@@ -294,50 +293,108 @@ machine init_key_index_loop(
     }
 }
 
-machine insert_key_index(
-    arr: @mutable [KeyIndex],
-    pos: u64,
-    item: KeyIndex
-)
-    requires pos < arr.length
+machine key_index_lt(
+    left_row: KeyIndex,
+    right_row: KeyIndex
+) -> bool
     reaches none
-    terminates by pos
 {
-    match pos == 0u64 {
+    left_row.key < right_row.key || (left_row.key == right_row.key && left_row.index < right_row.index)
+}
+
+machine sift_down_key_index(
+    rows: @mutable [KeyIndex],
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
+)
+    requires heap_count <= rows.length && root_index < heap_count
+    reaches none
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            arr[0u64] = item;
-        },
-        false -> {
-            let prev: KeyIndex = arr[pos - 1u64];
-            match item.key < prev.key || (item.key == prev.key && item.index < prev.index) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < rows.length {
+                false -> {},
                 true -> {
-                    arr[pos] = prev;
-                    insert_key_index(arr, pos - 1u64, item)
-                },
-                false -> {
-                    arr[pos] = item;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
+                        true ->
+                            match key_index_lt(rows[left_child], rows[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match key_index_lt(rows[root_index], rows[best_child]) {
+                        false -> {},
+                        true -> {
+                            let saved_root: KeyIndex = rows[root_index];
+                            rows[root_index] = rows[best_child];
+                            rows[best_child] = saved_root;
+                            sift_down_key_index(rows, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_key_index_loop(
-    arr: @mutable [KeyIndex],
-    idx: u64,
-    len: u64
+machine build_key_index_heap(
+    rows: @mutable [KeyIndex],
+    remaining_roots: u64,
+    row_count: u64
 )
-    requires len <= arr.length && idx <= len
+    requires row_count <= rows.length && remaining_roots <= row_count
     reaches none
-    terminates by len - idx
+    terminates by remaining_roots
 {
-    match idx == len {
-        true -> {
-        },
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-            let item: KeyIndex = arr[idx];
-            insert_key_index(arr, idx, item);
-            sort_key_index_loop(arr, idx + 1u64, len)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_key_index(rows, root_index, row_count, 64u64);
+            build_key_index_heap(rows, root_index, row_count)
+        }
+    }
+}
+
+machine drain_key_index_heap(
+    rows: @mutable [KeyIndex],
+    heap_count: u64
+)
+    requires heap_count <= rows.length
+    reaches none
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_row: KeyIndex = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_key_index(rows, 0u64, last_index, 64u64);
+            drain_key_index_heap(rows, last_index)
+        }
+    }
+}
+
+machine sort_key_index_heapsort(
+    rows: @mutable [KeyIndex],
+    row_count: u64
+)
+    requires row_count <= rows.length
+    reaches none
+{
+    match row_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_key_index_heap(rows, row_count / 2u64, row_count);
+            drain_key_index_heap(rows, row_count)
         }
     }
 }
@@ -406,50 +463,99 @@ machine field_entry_lt(
     }
 }
 
-machine insert_field_entry(
-    arr: @mutable [FieldEntryRow],
-    pos: u64,
-    item: FieldEntryRow
+machine sift_down_field_entries(
+    rows: @mutable [FieldEntryRow],
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < arr.length
+    requires heap_count <= rows.length && root_index < heap_count
     reaches none
-    terminates by pos
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            arr[0u64] = item;
-        },
-        false -> {
-            let prev: FieldEntryRow = arr[pos - 1u64];
-            match field_entry_lt(item, prev) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < rows.length {
+                false -> {},
                 true -> {
-                    arr[pos] = prev;
-                    insert_field_entry(arr, pos - 1u64, item)
-                },
-                false -> {
-                    arr[pos] = item;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
+                        true ->
+                            match field_entry_lt(rows[left_child], rows[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match field_entry_lt(rows[root_index], rows[best_child]) {
+                        false -> {},
+                        true -> {
+                            let saved_root: FieldEntryRow = rows[root_index];
+                            rows[root_index] = rows[best_child];
+                            rows[best_child] = saved_root;
+                            sift_down_field_entries(rows, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_field_entries_loop(
-    arr: @mutable [FieldEntryRow],
-    idx: u64,
-    len: u64
+machine build_field_entries_heap(
+    rows: @mutable [FieldEntryRow],
+    remaining_roots: u64,
+    row_count: u64
 )
-    requires len <= arr.length && idx <= len
+    requires row_count <= rows.length && remaining_roots <= row_count
     reaches none
-    terminates by len - idx
+    terminates by remaining_roots
 {
-    match idx == len {
-        true -> {
-        },
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-            let item: FieldEntryRow = arr[idx];
-            insert_field_entry(arr, idx, item);
-            sort_field_entries_loop(arr, idx + 1u64, len)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_field_entries(rows, root_index, row_count, 64u64);
+            build_field_entries_heap(rows, root_index, row_count)
+        }
+    }
+}
+
+machine drain_field_entries_heap(
+    rows: @mutable [FieldEntryRow],
+    heap_count: u64
+)
+    requires heap_count <= rows.length
+    reaches none
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_row: FieldEntryRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_field_entries(rows, 0u64, last_index, 64u64);
+            drain_field_entries_heap(rows, last_index)
+        }
+    }
+}
+
+machine sort_field_entries_heapsort(
+    rows: @mutable [FieldEntryRow],
+    row_count: u64
+)
+    requires row_count <= rows.length
+    reaches none
+{
+    match row_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_field_entries_heap(rows, row_count / 2u64, row_count);
+            drain_field_entries_heap(rows, row_count)
         }
     }
 }
@@ -1107,7 +1213,7 @@ public machine validate_record_plan(
         false -> {
             mutable key_index: [KeyIndex; 64];
             init_key_index_loop(schema, 0u64, @mutable key_index[..]);
-            sort_key_index_loop(@mutable key_index[..], 0u64, schema.length);
+            sort_key_index_heapsort(@mutable key_index[..], schema.length);
 
             mutable has_group: [bool; 64];
             mutable groups: [u64; 64];
@@ -1126,7 +1232,7 @@ public machine validate_record_plan(
             match part.error != VAL_ERR_NONE {
                 true -> fail_record(part.error, part.offending_key, 0u64),
                 false -> {
-                    sort_field_entries_loop(@mutable field_entries[..], 0u64, part.entry_count);
+                    sort_field_entries_heapsort(@mutable field_entries[..], part.entry_count);
                     mutable spans: [|ov|::FieldBits; 512];
                     let swept: SweepOutcome = sweep_schema_fields_loop(
                         schema,

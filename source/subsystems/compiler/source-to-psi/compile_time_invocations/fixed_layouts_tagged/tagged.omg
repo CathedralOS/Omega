@@ -323,50 +323,99 @@ machine collect_entries_loop(
     }
 }
 
-machine insert_kv_sorted(
-    arr: @mutable [KeyValuePair],
-    pos: u64,
-    item: KeyValuePair
+machine sift_down_kv(
+    rows: @mutable [KeyValuePair],
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < arr.length
+    requires heap_count <= rows.length && root_index < heap_count
     reaches none
-    terminates by pos
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            arr[0u64] = item;
-        },
-        false -> {
-            let prev: KeyValuePair = arr[pos - 1u64];
-            match item.key < prev.key {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < rows.length {
+                false -> {},
                 true -> {
-                    arr[pos] = prev;
-                    insert_kv_sorted(arr, pos - 1u64, item)
-                },
-                false -> {
-                    arr[pos] = item;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
+                        true ->
+                            match rows[left_child].key < rows[right_child].key {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match rows[root_index].key < rows[best_child].key {
+                        false -> {},
+                        true -> {
+                            let saved_root: KeyValuePair = rows[root_index];
+                            rows[root_index] = rows[best_child];
+                            rows[best_child] = saved_root;
+                            sift_down_kv(rows, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_kv_loop(
-    arr: @mutable [KeyValuePair],
-    idx: u64,
-    len: u64
+machine build_kv_heap(
+    rows: @mutable [KeyValuePair],
+    remaining_roots: u64,
+    row_count: u64
 )
-    requires len <= arr.length && idx <= len
+    requires row_count <= rows.length && remaining_roots <= row_count
     reaches none
-    terminates by len - idx
+    terminates by remaining_roots
 {
-    match idx == len {
-        true -> {
-        },
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-            let item: KeyValuePair = arr[idx];
-            insert_kv_sorted(arr, idx, item);
-            sort_kv_loop(arr, idx + 1u64, len)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_kv(rows, root_index, row_count, 64u64);
+            build_kv_heap(rows, root_index, row_count)
+        }
+    }
+}
+
+machine drain_kv_heap(
+    rows: @mutable [KeyValuePair],
+    heap_count: u64
+)
+    requires heap_count <= rows.length
+    reaches none
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_row: KeyValuePair = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_kv(rows, 0u64, last_index, 64u64);
+            drain_kv_heap(rows, last_index)
+        }
+    }
+}
+
+machine sort_kv_heapsort(
+    rows: @mutable [KeyValuePair],
+    row_count: u64
+)
+    requires row_count <= rows.length
+    reaches none
+{
+    match row_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_kv_heap(rows, row_count / 2u64, row_count);
+            drain_kv_heap(rows, row_count)
         }
     }
 }
@@ -461,8 +510,7 @@ machine init_order_loop(
     terminates by len - idx
 {
     match idx == len {
-        true -> {
-        },
+        true -> {},
         false -> {
             order[idx] = idx;
             init_order_loop(order, idx + 1u64, len)
@@ -470,63 +518,127 @@ machine init_order_loop(
     }
 }
 
-machine insert_field_order(
+machine field_order_lt(
+    fields: @[SchemaFieldSpec],
+    base: u64,
+    left_rel: u64,
+    right_rel: u64
+) -> bool
+    requires base <= fields.length
+    reaches none
+{
+    let left_decl_pos: u64 = match left_rel < fields.length - base {
+        true -> fields[base + left_rel].declaration_position,
+        false -> 0u64
+    };
+    let right_decl_pos: u64 = match right_rel < fields.length - base {
+        true -> fields[base + right_rel].declaration_position,
+        false -> 0u64
+    };
+    left_decl_pos < right_decl_pos || (left_decl_pos == right_decl_pos && left_rel < right_rel)
+}
+
+machine sift_down_field_order(
     fields: @[SchemaFieldSpec],
     base: u64,
     order: @mutable [u64],
-    pos: u64,
-    item_rel: u64,
-    item_decl_pos: u64
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < order.length && base <= fields.length
+    requires base <= fields.length && heap_count <= order.length && root_index < heap_count
     reaches none
-    terminates by pos
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            order[0u64] = item_rel;
-        },
-        false -> {
-            let prev_rel: u64 = order[pos - 1u64];
-            let prev_decl_pos: u64 = match prev_rel < fields.length - base {
-                true -> fields[base + prev_rel].declaration_position,
-                false -> 0u64
-            };
-            match item_decl_pos < prev_decl_pos {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < order.length {
+                false -> {},
                 true -> {
-                    order[pos] = prev_rel;
-                    insert_field_order(fields, base, order, pos - 1u64, item_rel, item_decl_pos)
-                },
-                false -> {
-                    order[pos] = item_rel;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < order.length {
+                        true ->
+                            match field_order_lt(fields, base, order[left_child], order[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match field_order_lt(fields, base, order[root_index], order[best_child]) {
+                        false -> {},
+                        true -> {
+                            let saved_root: u64 = order[root_index];
+                            order[root_index] = order[best_child];
+                            order[best_child] = saved_root;
+                            sift_down_field_order(fields, base, order, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_field_order_loop(
+machine build_field_order_heap(
     fields: @[SchemaFieldSpec],
     base: u64,
-    len: u64,
     order: @mutable [u64],
-    idx: u64
+    remaining_roots: u64,
+    field_count: u64
 )
-    requires base <= fields.length && len <= fields.length - base && len <= order.length && idx <= len
+    requires base <= fields.length && field_count <= order.length && remaining_roots <= field_count
     reaches none
-    terminates by len - idx
+    terminates by remaining_roots
 {
-    match idx == len {
-        true -> {
-        },
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-            let item_rel: u64 = order[idx];
-            let item_decl_pos: u64 = match item_rel < fields.length - base {
-                true -> fields[base + item_rel].declaration_position,
-                false -> 0u64
-            };
-            insert_field_order(fields, base, order, idx, item_rel, item_decl_pos);
-            sort_field_order_loop(fields, base, len, order, idx + 1u64)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_field_order(fields, base, order, root_index, field_count, 64u64);
+            build_field_order_heap(fields, base, order, root_index, field_count)
+        }
+    }
+}
+
+machine drain_field_order_heap(
+    fields: @[SchemaFieldSpec],
+    base: u64,
+    order: @mutable [u64],
+    heap_count: u64
+)
+    requires base <= fields.length && heap_count <= order.length
+    reaches none
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_rel: u64 = order[0u64];
+            order[0u64] = order[last_index];
+            order[last_index] = top_rel;
+            sift_down_field_order(fields, base, order, 0u64, last_index, 64u64);
+            drain_field_order_heap(fields, base, order, last_index)
+        }
+    }
+}
+
+machine sort_field_order_heapsort(
+    fields: @[SchemaFieldSpec],
+    base: u64,
+    field_count: u64,
+    order: @mutable [u64]
+)
+    requires base <= fields.length && field_count <= fields.length - base && field_count <= order.length
+    reaches none
+{
+    match field_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_field_order_heap(fields, base, order, field_count / 2u64, field_count);
+            drain_field_order_heap(fields, base, order, field_count)
         }
     }
 }
@@ -610,61 +722,121 @@ machine resolve_ordered_fields_loop(
     }
 }
 
-machine insert_case_order(
+machine case_order_lt(
+    cases: @[SchemaCaseSpec],
+    left_index: u64,
+    right_index: u64
+) -> bool
+    reaches none
+{
+    let left_ordinal: u64 = match left_index < cases.length {
+        true -> cases[left_index].ordinal,
+        false -> 0u64
+    };
+    let right_ordinal: u64 = match right_index < cases.length {
+        true -> cases[right_index].ordinal,
+        false -> 0u64
+    };
+    left_ordinal < right_ordinal || (left_ordinal == right_ordinal && left_index < right_index)
+}
+
+machine sift_down_case_order(
     cases: @[SchemaCaseSpec],
     order: @mutable [u64],
-    pos: u64,
-    item_idx: u64,
-    item_ordinal: u64
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < order.length
+    requires heap_count <= order.length && root_index < heap_count
     reaches none
-    terminates by pos
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            order[0u64] = item_idx;
-        },
-        false -> {
-            let prev_idx: u64 = order[pos - 1u64];
-            let prev_ordinal: u64 = match prev_idx < cases.length {
-                true -> cases[prev_idx].ordinal,
-                false -> 0u64
-            };
-            match item_ordinal < prev_ordinal {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < order.length {
+                false -> {},
                 true -> {
-                    order[pos] = prev_idx;
-                    insert_case_order(cases, order, pos - 1u64, item_idx, item_ordinal)
-                },
-                false -> {
-                    order[pos] = item_idx;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < order.length {
+                        true ->
+                            match case_order_lt(cases, order[left_child], order[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match case_order_lt(cases, order[root_index], order[best_child]) {
+                        false -> {},
+                        true -> {
+                            let saved_root: u64 = order[root_index];
+                            order[root_index] = order[best_child];
+                            order[best_child] = saved_root;
+                            sift_down_case_order(cases, order, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_case_order_loop(
+machine build_case_order_heap(
     cases: @[SchemaCaseSpec],
-    len: u64,
     order: @mutable [u64],
-    idx: u64
+    remaining_roots: u64,
+    case_count: u64
 )
-    requires len <= cases.length && len <= order.length && idx <= len
+    requires case_count <= order.length && remaining_roots <= case_count
     reaches none
-    terminates by len - idx
+    terminates by remaining_roots
 {
-    match idx == len {
-        true -> {
-        },
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-            let item_idx: u64 = order[idx];
-            let item_ordinal: u64 = match item_idx < cases.length {
-                true -> cases[item_idx].ordinal,
-                false -> 0u64
-            };
-            insert_case_order(cases, order, idx, item_idx, item_ordinal);
-            sort_case_order_loop(cases, len, order, idx + 1u64)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_case_order(cases, order, root_index, case_count, 64u64);
+            build_case_order_heap(cases, order, root_index, case_count)
+        }
+    }
+}
+
+machine drain_case_order_heap(
+    cases: @[SchemaCaseSpec],
+    order: @mutable [u64],
+    heap_count: u64
+)
+    requires heap_count <= order.length
+    reaches none
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_case: u64 = order[0u64];
+            order[0u64] = order[last_index];
+            order[last_index] = top_case;
+            sift_down_case_order(cases, order, 0u64, last_index, 64u64);
+            drain_case_order_heap(cases, order, last_index)
+        }
+    }
+}
+
+machine sort_case_order_heapsort(
+    cases: @[SchemaCaseSpec],
+    case_count: u64,
+    order: @mutable [u64]
+)
+    requires case_count <= cases.length && case_count <= order.length
+    reaches none
+{
+    match case_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_case_order_heap(cases, order, case_count / 2u64, case_count);
+            drain_case_order_heap(cases, order, case_count)
         }
     }
 }
@@ -749,7 +921,7 @@ machine resolve_cases_loop(
                                             },
                                         true -> {
                                             init_order_loop(field_order, 0u64, c.payload_len);
-                                            sort_field_order_loop(case_payload_fields, c.payload_start, c.payload_len, field_order, 0u64);
+                                            sort_field_order_heapsort(case_payload_fields, c.payload_start, c.payload_len, field_order);
                                             let pf: FieldsOutcome = resolve_ordered_fields_loop(
                                                 case_payload_fields,
                                                 c.payload_start,
@@ -829,12 +1001,12 @@ public machine resolve_tagged_sum_layout(
             match !collected.has_tag_location {
                 true -> fail_outcome(FIXED_TAGGED_ERR_MISSING_TAG, 0u64),
                 false -> {
-                    sort_kv_loop(@mutable tags[..], 0u64, collected.tag_count);
+                    sort_kv_heapsort(@mutable tags[..], collected.tag_count);
                     let dup_tag: DupCheck = find_duplicate_key_loop(@tags[..], 0u64, collected.tag_count);
                     match dup_tag.found {
                         true -> fail_outcome(FIXED_TAGGED_ERR_DUPLICATE_CASE_TAG, dup_tag.dup_key),
                         false -> {
-                            sort_kv_loop(@mutable offsets[..], 0u64, collected.offset_count);
+                            sort_kv_heapsort(@mutable offsets[..], collected.offset_count);
                             let dup_off: DupCheck = find_duplicate_key_loop(@offsets[..], 0u64, collected.offset_count);
                             match dup_off.found {
                                 true -> fail_outcome(FIXED_TAGGED_ERR_DUPLICATE_FIELD_KEY, dup_off.dup_key),
@@ -845,7 +1017,7 @@ public machine resolve_tagged_sum_layout(
                                     mutable case_order: [u64; 32];
 
                                     init_order_loop(@mutable field_order[..], 0u64, common_fields.length);
-                                    sort_field_order_loop(common_fields, 0u64, common_fields.length, @mutable field_order[..], 0u64);
+                                    sort_field_order_heapsort(common_fields, 0u64, common_fields.length, @mutable field_order[..]);
                                     let common_res: FieldsOutcome = resolve_ordered_fields_loop(
                                         common_fields,
                                         0u64,
@@ -862,7 +1034,7 @@ public machine resolve_tagged_sum_layout(
                                         true -> fail_outcome(common_res.error, common_res.offending_key),
                                         false -> {
                                             init_order_loop(@mutable case_order[..], 0u64, cases.length);
-                                            sort_case_order_loop(cases, cases.length, @mutable case_order[..], 0u64);
+                                            sort_case_order_heapsort(cases, cases.length, @mutable case_order[..]);
                                             let cases_res: CasesOutcome = resolve_cases_loop(
                                                 cases,
                                                 @case_order[..],

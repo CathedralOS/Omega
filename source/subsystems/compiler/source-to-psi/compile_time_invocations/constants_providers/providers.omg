@@ -160,50 +160,99 @@ machine selections_contains_loop(
     }
 }
 
-machine insert_u64_sorted(
-    arr: @mutable [u64],
-    pos: u64,
-    val: u64
+machine sift_down_u64(
+    values: @mutable [u64],
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < arr.length
+    requires heap_count <= values.length && root_index < heap_count
     reaches none
-    terminates by pos
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            arr[0u64] = val;
-        },
-        false -> {
-            let prev: u64 = arr[pos - 1u64];
-            match val < prev {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < values.length {
+                false -> {},
                 true -> {
-                    arr[pos] = prev;
-                    insert_u64_sorted(arr, pos - 1u64, val)
-                },
-                false -> {
-                    arr[pos] = val;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < values.length {
+                        true ->
+                            match values[left_child] < values[right_child] {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match values[root_index] < values[best_child] {
+                        false -> {},
+                        true -> {
+                            let saved_root: u64 = values[root_index];
+                            values[root_index] = values[best_child];
+                            values[best_child] = saved_root;
+                            sift_down_u64(values, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_u64_loop(
-    arr: @mutable [u64],
-    idx: u64,
-    len: u64
+machine build_u64_heap(
+    values: @mutable [u64],
+    remaining_roots: u64,
+    value_count: u64
 )
-    requires len <= arr.length && idx <= len
+    requires value_count <= values.length && remaining_roots <= value_count
     reaches none
-    terminates by len - idx
+    terminates by remaining_roots
 {
-    match idx == len {
-        true -> {
-        },
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-            let v: u64 = arr[idx];
-            insert_u64_sorted(arr, idx, v);
-            sort_u64_loop(arr, idx + 1u64, len)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_u64(values, root_index, value_count, 64u64);
+            build_u64_heap(values, root_index, value_count)
+        }
+    }
+}
+
+machine drain_u64_heap(
+    values: @mutable [u64],
+    heap_count: u64
+)
+    requires heap_count <= values.length
+    reaches none
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_value: u64 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            sift_down_u64(values, 0u64, last_index, 64u64);
+            drain_u64_heap(values, last_index)
+        }
+    }
+}
+
+machine sort_u64_heapsort(
+    values: @mutable [u64],
+    value_count: u64
+)
+    requires value_count <= values.length
+    reaches none
+{
+    match value_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_u64_heap(values, value_count / 2u64, value_count);
+            drain_u64_heap(values, value_count)
         }
     }
 }
@@ -253,50 +302,99 @@ machine choice_lt(
     }
 }
 
-machine insert_choice_sorted(
-    arr: @mutable [TargetBoundaryChoice],
-    pos: u64,
-    item: TargetBoundaryChoice
+machine sift_down_choices(
+    rows: @mutable [TargetBoundaryChoice],
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < arr.length
+    requires heap_count <= rows.length && root_index < heap_count
     reaches none
-    terminates by pos
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            arr[0u64] = item;
-        },
-        false -> {
-            let prev: TargetBoundaryChoice = arr[pos - 1u64];
-            match choice_lt(item, prev) {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < rows.length {
+                false -> {},
                 true -> {
-                    arr[pos] = prev;
-                    insert_choice_sorted(arr, pos - 1u64, item)
-                },
-                false -> {
-                    arr[pos] = item;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < rows.length {
+                        true ->
+                            match choice_lt(rows[left_child], rows[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match choice_lt(rows[root_index], rows[best_child]) {
+                        false -> {},
+                        true -> {
+                            let saved_root: TargetBoundaryChoice = rows[root_index];
+                            rows[root_index] = rows[best_child];
+                            rows[best_child] = saved_root;
+                            sift_down_choices(rows, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_choices_loop(
-    arr: @mutable [TargetBoundaryChoice],
-    idx: u64,
-    len: u64
+machine build_choices_heap(
+    rows: @mutable [TargetBoundaryChoice],
+    remaining_roots: u64,
+    row_count: u64
 )
-    requires len <= arr.length && idx <= len
+    requires row_count <= rows.length && remaining_roots <= row_count
     reaches none
-    terminates by len - idx
+    terminates by remaining_roots
 {
-    match idx == len {
-        true -> {
-        },
+    match remaining_roots == 0u64 {
+        true -> {},
         false -> {
-            let item: TargetBoundaryChoice = arr[idx];
-            insert_choice_sorted(arr, idx, item);
-            sort_choices_loop(arr, idx + 1u64, len)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_choices(rows, root_index, row_count, 64u64);
+            build_choices_heap(rows, root_index, row_count)
+        }
+    }
+}
+
+machine drain_choices_heap(
+    rows: @mutable [TargetBoundaryChoice],
+    heap_count: u64
+)
+    requires heap_count <= rows.length
+    reaches none
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_row: TargetBoundaryChoice = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_choices(rows, 0u64, last_index, 64u64);
+            drain_choices_heap(rows, last_index)
+        }
+    }
+}
+
+machine sort_choices_heapsort(
+    rows: @mutable [TargetBoundaryChoice],
+    row_count: u64
+)
+    requires row_count <= rows.length
+    reaches none
+{
+    match row_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_choices_heap(rows, row_count / 2u64, row_count);
+            drain_choices_heap(rows, row_count)
         }
     }
 }
@@ -629,14 +727,14 @@ public machine resolve_provider_choices(
                     let unique_b: u64 = match collected.boundary_count == 0u64 {
                         true -> 0u64,
                         false -> {
-                            sort_u64_loop(@mutable boundaries[..], 0u64, collected.boundary_count);
+                            sort_u64_heapsort(@mutable boundaries[..], collected.boundary_count);
                             dedup_u64_loop(@mutable boundaries[..], 1u64, 1u64, collected.boundary_count)
                         }
                     };
                     let unique_c: u64 = match collected.choice_count == 0u64 {
                         true -> 0u64,
                         false -> {
-                            sort_choices_loop(@mutable choices[..], 0u64, collected.choice_count);
+                            sort_choices_heapsort(@mutable choices[..], collected.choice_count);
                             dedup_choices_keep_last_loop(@mutable choices[..], 1u64, 1u64, collected.choice_count)
                         }
                     };
