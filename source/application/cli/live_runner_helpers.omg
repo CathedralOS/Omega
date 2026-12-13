@@ -3,6 +3,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
@@ -1316,6 +1317,28 @@ public data BuildPolicyState {
     err_msg_kind: u8;
     err_pos: u64;
     ok: bool;
+}
+
+public machine report_arm64_optimization(
+    path: @[u8],
+    tag: u8
+)
+    reaches |process_authority|::StandardError
+    terminates?
+{
+    mutable name: [u8; 64];
+    let len: u64 = match tag >= 1u8 && tag <= 60u8 {
+        true -> |catalog|::opt_name_copy(tag, @mutable name[..]),
+        _ -> 0
+    };
+    |stderr_svc|::ErrorConsole::write("error: build ");
+    |stderr_svc|::ErrorConsole::write(path);
+    |stderr_svc|::ErrorConsole::write(": native optimization `");
+    match len > 0 && len <= 64 {
+        true -> |stderr_svc|::ErrorConsole::write(@name[0..len]),
+        _ -> |stderr_svc|::ErrorConsole::write("unknown")
+    };
+    |stderr_svc|::ErrorConsole::write_line("` is not implemented for arm64 targets");
 }
 
 public machine report_build_policy_error(
