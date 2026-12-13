@@ -334,6 +334,8 @@ data OmegaScalarCompiler {
     first_operand_fact: i32;
     ne_ceiling_active: i32;
     derived_order_depth: i32;
+    arm_query_state: i32;
+    arm_query_before: i32;
     // Compound identities are canonical within this single-source adapter:
     // nominal records/sums 100000+declaration, arrays 200000+type-row, qualified arrays
     // 300000+type-row, shared/mutable record refs 400000/500000+declaration.
@@ -4790,6 +4792,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.first_operand_fact = 0;
     self.ne_ceiling_active = 0;
     self.derived_order_depth = 0;
+    self.arm_query_state = -1;
+    self.arm_query_before = -1;
     self.pattern_scope = 0;
     self.selected_machine = -1;
     self.outcome_tag = 0;
@@ -10747,6 +10751,44 @@ machine OmegaScalarCompiler::guard_bound_pair(
     machine subject_offset_other(sub: i32) {
         transition self.value_kinds[other] {
             OmegaCheckedValueKind::Literal -> subject_offset_kind(sub, self.value_payloads[other])
+            _ -> subject_offset_trans(sub)
+        }
+    }
+    machine subject_offset_trans(sub: i32) {
+        transition depth > 0 {
+            true -> subject_offset_trans_kind(sub)
+            _ -> right_place()
+        }
+    }
+    machine subject_offset_trans_kind(sub: i32) {
+        transition self.value_kinds[sub] {
+            OmegaCheckedValueKind::ExactAddition -> subject_offset_trans_add(self.parser.binary_expressions[self.value_payloads[sub]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> subject_offset_trans_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> subject_offset_trans_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0])
+            _ -> right_place()
+        }
+    }
+    machine subject_offset_trans_word(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> subject_offset_trans_add(row)
+            _ -> right_place()
+        }
+    }
+    machine subject_offset_trans_add(row: OmegaBinaryExpressionSyntax) {
+        let kr: i32 = self.interval_literal(row.right);
+        transition (self.guard_place(row.left, root, offset) == 1) && (kr >= 0) &&
+            (maximum <= 2147483647 - kr) &&
+            (self.transitive_guard_interval(other, maximum + kr, strict, scope, scope_truth, use_active, stable_only) == 1) {
+            true -> return 1
+            _ -> subject_offset_trans_swap(row)
+        }
+    }
+    machine subject_offset_trans_swap(row: OmegaBinaryExpressionSyntax) {
+        let kl: i32 = self.interval_literal(row.left);
+        transition (self.guard_place(row.right, root, offset) == 1) && (kl >= 0) &&
+            (maximum <= 2147483647 - kl) &&
+            (self.transitive_guard_interval(other, maximum + kl, strict, scope, scope_truth, use_active, stable_only) == 1) {
+            true -> return 1
             _ -> right_place()
         }
     }

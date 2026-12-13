@@ -13083,6 +13083,190 @@ machine main() -> u8 {
     )
 
 
+def cross_depth_guard_call_slice_match_sum_guard_and_midpoint_exit_cases():
+    from compiler_cases import application_packet
+
+    pos_src = rb"""
+machine eq_len_sum(a: @[u8], b: @[u8]) -> u64
+    requires a.length == b.length
+{
+    a.length
+}
+machine cross_depth_eq(a: @[u8], b: @[u8], c: @[u8]) -> u64 {
+    match b.length != c.length {
+        true -> 0u64,
+        false -> {
+            match a.length != c.length {
+                true -> 0u64,
+                false -> eq_len_sum(a, b)
+            }
+        }
+    }
+}
+machine push_item(w: @mutable [u32], n: u64, v: u32) -> u64
+    requires n <= w.length
+    ensures result <= w.length
+{
+    match n < w.length {
+        true -> { w[n] = v; n + 1u64 },
+        false -> n
+    }
+}
+machine accept_len(w: @mutable [u32], n: u64) -> u64
+    requires n <= w.length
+    ensures result <= w.length
+{
+    n
+}
+machine match_call_and_alias(w: @mutable [u32], n: u64, flag: bool) -> u64
+    requires n <= w.length
+    ensures result <= w.length
+{
+    let alias_n: u64 = n;
+    let first: u64 = accept_len(w, alias_n);
+    let next_n: u64 = match flag {
+        true -> push_item(w, first, 9u32),
+        false -> first
+    };
+    accept_len(w, next_n)
+}
+machine is_sorted_adj(arr: @[u8; 8], i: u64, len: u64) -> bool
+    requires len <= 8u64 && i <= len
+    terminates by len - i
+{
+    transition i + 1u64 < len {
+        true -> {
+            let a: u8 = arr[i];
+            let b: u8 = arr[i + 1u64];
+            transition b < a {
+                true -> false,
+                _ -> is_sorted_adj(arr, i + 1u64, len)
+            }
+        },
+        _ -> true
+    }
+}
+machine bsearch_lower(arr: @[u8; 8], lo: u64, hi: u64, target: u8) -> u64
+    requires lo <= hi && hi <= 8u64
+    ensures result >= lo, result <= hi
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition arr[mid] < target {
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    match hi - next_lo < hi - lo {
+                        true -> bsearch_lower(arr, next_lo, hi, target),
+                        false -> lo
+                    }
+                },
+                _ ->
+                    match mid - lo < hi - lo {
+                        true -> bsearch_lower(arr, lo, mid, target),
+                        false -> lo
+                    }
+            }
+        },
+        _ -> lo
+    }
+}
+machine main() -> u8 {
+    let s: u64 = cross_depth_eq("abc", "def", "ghi");
+    mutable w: [u32; 4];
+    let wn: u64 = match_call_and_alias(@mutable w[..], 0u64, true);
+    let arr: [u8; 8] = [1u8, 2u8, 4u8, 7u8, 9u8, 12u8, 15u8, 20u8];
+    let sorted: bool = is_sorted_adj(@arr, 0u64, 8u64);
+    let pos: u64 = bsearch_lower(@arr, 0u64, 8u64, 9u8);
+    match s == 3u64 && wn == 1u64 && w[0u64] == 9u32 && sorted && pos == 4u64 {
+        true -> 42u8,
+        false -> 7u8
+    }
+}
+"""
+
+    def neg_case(name, src, status, needle):
+        pkt = application_packet(src.decode())
+        return (name, pkt, (status, 7 + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "cross-depth-mutable-midpoint-refused",
+            rb"machine g(a: @[u8], b: @[u8]) -> u64 requires a.length == b.length { a.length }" + b"\n"
+            + rb"machine f(a: @[u8], b: @[u8], c: @[u8]) -> u64 {" + b"\n"
+            + rb"    mutable mid: u64 = c.length;" + b"\n"
+            + rb"    match b.length == mid {" + b"\n"
+            + rb"        false -> 0u64," + b"\n"
+            + rb"        true -> {" + b"\n"
+            + rb"            mid = a.length;" + b"\n"
+            + rb"            match a.length == mid { true -> g(a, b), false -> 0u64 }" + b"\n"
+            + rb"        }" + b"\n"
+            + rb"    }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"g(a, b)",
+        ),
+        neg_case(
+            "call-arm-slice-bound-wrong-slice-refused",
+            rb"machine push_item(w: @mutable [u32], n: u64) -> u64 requires n <= w.length ensures result <= w.length { n }" + b"\n"
+            + rb"machine need(w: @mutable [u32], n: u64) -> u64 requires n <= w.length { n }" + b"\n"
+            + rb"machine f(w: @mutable [u32], other: @mutable [u32], n: u64, m: u64, flag: bool) -> u64 requires n <= w.length && m <= other.length {" + b"\n"
+            + rb"    let next_n: u64 = match flag { true -> push_item(other, m), false -> n };" + b"\n"
+            + rb"    need(w, next_n)" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need(w, next_n)",
+        ),
+        neg_case(
+            "call-arm-slice-bound-weak-for-strict-refused",
+            rb"machine push_item(w: @mutable [u32], n: u64) -> u64 requires n <= w.length ensures result <= w.length { n }" + b"\n"
+            + rb"machine f(w: @mutable [u32], n: u64, flag: bool) -> u32 requires n < w.length {" + b"\n"
+            + rb"    let next_n: u64 = match flag { true -> push_item(w, n), false -> n };" + b"\n"
+            + rb"    w[next_n]" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"w[next_n]",
+        ),
+        neg_case(
+            "sum-guard-inclusive-zero-strict-refused",
+            rb"machine need_lt(i: u64, len: u64) -> u64 requires i < len { i }" + b"\n"
+            + rb"machine f(i: u64, len: u64) -> u64 requires i <= 100u64 {" + b"\n"
+            + rb"    transition i + 0u64 <= len { true -> need_lt(i, len), _ -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_lt(i, len)",
+        ),
+        neg_case(
+            "sum-guard-oob-offset-refused",
+            rb"machine f(arr: @[u8; 8], i: u64, len: u64) -> u8 requires len <= 8u64 && i <= len {" + b"\n"
+            + rb"    transition i + 1u64 < len { true -> arr[i + 2u64], _ -> 0u8 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"machine f(",
+        ),
+        neg_case(
+            "midpoint-exit-wrong-upper-refused",
+            rb"machine f(lo: u64, hi: u64, other: u64) -> u64 requires lo <= other ensures result <= hi {" + b"\n"
+            + rb"    lo + ((other - lo) / 2u64)" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures result <= hi",
+        ),
+    ]
+
+    return (
+        [("cross-depth-guard-call-slice-match-sum-guard-and-midpoint-exit", application_packet(pos_src.decode()), 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -13335,6 +13519,9 @@ if __name__ == "__main__":
     sl_pr83_pos, sl_pr83_neg = slice_local_floor_i64_min_add_diff_pair_and_result_sum_eq_cases()
     programs.extend(sl_pr83_pos)
     refusals.extend(sl_pr83_neg)
+    cd_pr84_pos, cd_pr84_neg = cross_depth_guard_call_slice_match_sum_guard_and_midpoint_exit_cases()
+    programs.extend(cd_pr84_pos)
+    refusals.extend(cd_pr84_neg)
     run_cases(__doc__, programs, refusals)
 
 

@@ -725,20 +725,34 @@ machine OmegaScalarCompiler::statement_arm_stable_goal(
 ) -> i32 {
     let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
     transition (before >= 0) && (before < body.statement_count) {
-        true -> next(self.enclosing_match_edges[body.first_statement + before])
+        true -> run(self.enclosing_match_edges[body.first_statement + before],
+            self.arm_query_state, self.arm_query_before)
         _ -> return 0
     }
-    machine next(edge: i32) {
-        transition edge > 0 { true -> inspect(edge - 1, 1) _ -> fallback(edge) }
+    machine run(edge: i32, prev_state: i32, prev_before: i32) {
+        self.arm_query_state = state;
+        self.arm_query_before = before;
+        transition true { true -> next(edge, prev_state, prev_before) }
     }
-    machine fallback(edge: i32) {
-        transition edge < 0 { true -> inspect(-1 - edge, 0) _ -> return 0 }
+    machine finish(result: i32, prev_state: i32, prev_before: i32) {
+        self.arm_query_state = prev_state;
+        self.arm_query_before = prev_before;
+        return result;
     }
-    machine inspect(test: i32, truth: i32) {
+    machine next(edge: i32, prev_state: i32, prev_before: i32) {
+        transition edge > 0 { true -> inspect(edge - 1, 1, prev_state, prev_before) _ -> fallback(edge, prev_state, prev_before) }
+    }
+    machine fallback(edge: i32, prev_state: i32, prev_before: i32) {
+        transition edge < 0 { true -> inspect(-1 - edge, 0, prev_state, prev_before) _ -> finish(0, prev_state, prev_before) }
+    }
+    machine inspect(test: i32, truth: i32, prev_state: i32, prev_before: i32) {
         let condition: i32 = self.parser.statements[test].item_index;
-        transition self.predicate_implies_in_scope(goal, condition, truth, condition, truth, 1, 0, 1) {
-            1 -> return 1
-            _ -> next(self.enclosing_match_edges[test])
+        let use_active: i32 = (self.value_guard.condition >= 0) &&
+            (self.value_states[self.value_guard.condition] == state) &&
+            (self.stable_predicate(state, self.value_guard.condition) == 1);
+        transition self.predicate_implies_in_scope(goal, condition, truth, condition, truth, 1, use_active, 1) {
+            1 -> finish(1, prev_state, prev_before)
+            _ -> next(self.enclosing_match_edges[test], prev_state, prev_before)
         }
     }
 }
@@ -1051,7 +1065,35 @@ machine OmegaScalarCompiler::match_bound_eval(
                     ((high == 0) && (low >= 0) && (self.result_bound_satisfies(callee, 0, low) == 1))
             OmegaMatchBound::Signed{has_min, minimum, has_max, maximum} ->
                 return self.result_signed_bound_satisfies(callee, has_min, minimum, has_max, maximum)
+            OmegaMatchBound::SliceLength{slot, strict} ->
+                call_slice_len(callee, slot, strict,
+                    self.parser.call_expressions[self.parser.expressions[value].payload0])
             _ -> return 0
+        }
+    }
+    machine call_slice_len(callee: i32, slot: i32, strict: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < 16384) &&
+            ((self.immutable_slice_length_cell(state, slot, 8, -1) == 1) ||
+             ((slot >= 16384) && (slot < 32768) &&
+              (self.parser.local_data_statements[slot - 16384].is_mutable == 0) &&
+              (omega_slice_element(self.view_cell_type(slot)) > 0))) {
+            true -> call_slice_scan(callee, slot, strict, crow, 0)
+            _ -> return 0
+        }
+    }
+    machine call_slice_scan(callee: i32, slot: i32, strict: i32, crow: OmegaCallExpressionSyntax, offset: i32) {
+        transition offset < self.result_field_bound_count[callee] {
+            true -> call_slice_check(callee, slot, strict, crow, offset,
+                self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> return 0
+        }
+    }
+    machine call_slice_check(callee: i32, slot: i32, strict: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.outer_field < 0) && (b.field == -1) && (b.is_slice_len == 1) && (b.strict >= strict) &&
+            (b.param_offset >= 0) && (b.param_offset < crow.argument_count) &&
+            (self.arg_forwards_slice(self.parser.call_arguments[crow.first_argument + b.param_offset], slot) == 1) {
+            true -> return 1
+            _ -> call_slice_scan(callee, slot, strict, crow, offset + 1)
         }
     }
     machine check() {

@@ -1559,7 +1559,22 @@ machine OmegaScalarCompiler::prove_result_param_upper(
         }
     }
     machine add_one(row: OmegaBinaryExpressionSyntax) {
-        transition (strict == 0) && (omega_unsigned_width(self.cell_types[49152 + value]) > 0) {
+        transition omega_unsigned_width(self.cell_types[49152 + value]) > 0 {
+            true -> add_midpoint(row, self.midpoint_upper_operand(source, state_index, before,
+                row.left, row.right, guard, truth, strict, 1))
+            _ -> return 0
+        }
+    }
+    machine add_midpoint(row: OmegaBinaryExpressionSyntax, hi: i32) {
+        transition (hi >= 0) &&
+            (self.prove_result_param_upper(source, state_index, before, hi,
+                param, is_slice_len, 0, guard, truth, depth - 1) == 1) {
+            true -> return 1
+            _ -> add_one_strict(row)
+        }
+    }
+    machine add_one_strict(row: OmegaBinaryExpressionSyntax) {
+        transition strict == 0 {
             true -> add_one_sides(row)
             _ -> return 0
         }

@@ -1325,20 +1325,20 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine midpoint_local(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition origin != left {
             true -> midpoint_local_kind(origin, row)
-            _ -> right_sum(self.immutable_value_source(right))
+            _ -> add_one_left(origin, row)
         }
     }
     machine midpoint_local_kind(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition self.value_kinds[left] {
             OmegaCheckedValueKind::Place -> midpoint_local_slot(origin, row, self.place_roots[left])
-            _ -> right_sum(self.immutable_value_source(right))
+            _ -> add_one_left(origin, row)
         }
     }
     machine midpoint_local_slot(origin: i32, row: OmegaBinaryExpressionSyntax, root: i32) {
         transition (root >= 16384) && (root < 32768) && (self.place_fields[left] < 0) &&
             (self.place_offsets[left] == 0) && (self.place_indirect[left] == 0) {
             true -> midpoint_local_check(origin, row, root - 16384)
-            _ -> right_sum(self.immutable_value_source(right))
+            _ -> add_one_left(origin, row)
         }
     }
     machine midpoint_local_check(origin: i32, row: OmegaBinaryExpressionSyntax, slot: i32) {
@@ -1346,7 +1346,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
             row.left, row.right, self.local_guard_conditions[slot] - 1, self.local_guard_truths[slot], strict, 1);
         transition hi >= 0 {
             true -> midpoint_compare(origin, row, hi, 0)
-            _ -> right_sum(self.immutable_value_source(right))
+            _ -> add_one_left(origin, row)
         }
     }
     machine midpoint_compare(origin: i32, row: OmegaBinaryExpressionSyntax, hi: i32, try_local: i32) {
@@ -1359,6 +1359,27 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine midpoint_retry(origin: i32, row: OmegaBinaryExpressionSyntax, try_local: i32) {
         transition try_local {
             1 -> midpoint_local(origin, row)
+            _ -> add_one_left(origin, row)
+        }
+    }
+    machine add_one_left(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (strict == 0) && (self.derived_order_depth < 4) &&
+            ((origin == left) ||
+             ((self.stable_predicate(state_index, row.left) == 1) &&
+              (self.stable_predicate(state_index, row.right) == 1))) {
+            true -> add_one_left_check(row)
+            _ -> right_sum(self.immutable_value_source(right))
+        }
+    }
+    machine add_one_left_check(row: OmegaBinaryExpressionSyntax) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = ((self.interval_literal(row.right) == 1) &&
+                (self.prove_actual_scalar_order(source, state_index, before, row.left, right, guard, truth, 1) == 1)) ||
+            ((self.interval_literal(row.left) == 1) &&
+                (self.prove_actual_scalar_order(source, state_index, before, row.right, right, guard, truth, 1) == 1));
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> return 1
             _ -> right_sum(self.immutable_value_source(right))
         }
     }
@@ -2480,8 +2501,11 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine direct_record_field_check(origin: i32) {
-        transition (self.place_fields[origin] >= 0) && (self.place_indirect[origin] == 0) &&
-            (self.place_types[origin] == 64) && (self.immutable_integer_place(state_index, origin) == 1) &&
+        transition (((self.place_fields[origin] >= 0) && (self.place_types[origin] == 64)) ||
+                ((origin != index) && (self.place_offsets[origin] == 0) &&
+                 (omega_unsigned_width(self.place_types[origin]) > 0))) &&
+            (self.place_indirect[origin] == 0) &&
+            (self.immutable_integer_place(state_index, origin) == 1) &&
             (self.parameter_order(source, state_index, before, self.place_roots[origin], self.place_offsets[origin],
                 slot, 8, guard, truth, strict) == 1) {
             true -> return 1

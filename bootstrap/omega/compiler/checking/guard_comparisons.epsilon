@@ -439,7 +439,8 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                      (self.ordered_upper_difference(other, right, right_offset) == 1))) ||
                  ((depth > 0) &&
                     (self.transitive_guard_ordered(other, right, right_offset, strength, strict, scope, scope_truth, use_active, stable_only) == 1)))) ||
-                (self.ordered_diff_implies_cells(left, left_offset, right, right_offset, strength, subject, other, strict) == 1)
+                (self.ordered_diff_implies_cells(left, left_offset, right, right_offset, strength, subject, other, strict) == 1) ||
+                (self.ordered_sum_implies_cells(left, left_offset, right, right_offset, strength, subject, other, strict) == 1)
         OmegaGuardGoal::PlaceOrder{left, left_offset, left_field, right, right_offset, right_field, strictness} ->
             return (strict >= strictness) && (self.guard_scalar_field(subject, left, left_offset, left_field) == 1) &&
                 (self.guard_scalar_field(other, right, right_offset, right_field) == 1)
@@ -623,7 +624,10 @@ machine OmegaScalarCompiler::transitive_guard_interval(
             ((self.entry_place_ceiling(self.value_states[u], self.value_befores[u],
                 self.place_roots[u], self.place_offsets[u], self.place_fields[u], ceiling) == 1) ||
              (self.statement_arm_stable_goal(self.value_states[u], self.value_befores[u],
-                OmegaGuardGoal::Interval(self.place_roots[u], self.place_offsets[u], 0, ceiling)) == 1));
+                OmegaGuardGoal::Interval(self.place_roots[u], self.place_offsets[u], 0, ceiling)) == 1) ||
+             ((self.arm_query_state == self.value_states[u]) && (self.arm_query_before >= 0) &&
+              (self.statement_arm_direct_stable_goal(self.arm_query_state, self.arm_query_before,
+                OmegaGuardGoal::Interval(self.place_roots[u], self.place_offsets[u], 0, ceiling)) == 1)));
     }
 }
 
@@ -658,7 +662,9 @@ machine OmegaScalarCompiler::transitive_guard_ordered(
         transition (self.stable_predicate(self.value_states[u], u) == 1) &&
             (((use_active == 1) &&
                 (self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth) == 1)) ||
-             (self.statement_arm_direct_stable_goal(self.value_states[u], self.value_befores[u], sub) == 1)) {
+             (self.statement_arm_direct_stable_goal(self.value_states[u], self.value_befores[u], sub) == 1) ||
+             ((self.arm_query_state == self.value_states[u]) && (self.arm_query_before >= 0) &&
+              (self.statement_arm_direct_stable_goal(self.arm_query_state, self.arm_query_before, sub) == 1))) {
             true -> return 1
             _ -> entry_chain(u, self.value_states[u], next_strength)
         }
@@ -817,7 +823,9 @@ machine OmegaScalarCompiler::transitive_guard_lower_ordered(
     machine active_or_entry(u: i32, m: i32, sub: OmegaGuardGoal, next_strength: i32) {
         transition ((use_active == 1) &&
                 (self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth) == 1)) ||
-            (self.statement_arm_direct_stable_goal(self.value_states[u], self.value_befores[u], sub) == 1) {
+            (self.statement_arm_direct_stable_goal(self.value_states[u], self.value_befores[u], sub) == 1) ||
+            ((self.arm_query_state == self.value_states[u]) && (self.arm_query_before >= 0) &&
+             (self.statement_arm_direct_stable_goal(self.arm_query_state, self.arm_query_before, sub) == 1)) {
             true -> return 1
             _ -> entry_chain(u, m, self.value_states[u], next_strength)
         }
@@ -1483,6 +1491,40 @@ machine OmegaScalarCompiler::ordered_diff_implies_cells(
             ((strength == 0) ||
              (self.literal_above_floor(subject, 1, strict) == 1) ||
              ((strict == 1) && (omega_unsigned_width(self.cell_types[49152 + subject]) > 0)));
+    }
+}
+
+// A checked unsigned sum `left + k <= right` (with `k >= 1` or `strict == 1`)
+// proves `left < right`, and any checked unsigned sum proves `left <= right`.
+machine OmegaScalarCompiler::ordered_sum_implies_cells(
+    @mutable self, left: i32, left_offset: i32, right: i32, right_offset: i32,
+    strength: i32, subject: i32, other: i32, strict: i32
+) -> i32 {
+    let sub: i32 = self.immutable_value_source(subject);
+    transition (self.ordered_right_read(other, right, right_offset) == 1) &&
+        (omega_unsigned_width(self.cell_types[49152 + sub]) > 0) {
+        true -> kind(sub)
+        _ -> return 0
+    }
+    machine kind(sub: i32) {
+        transition self.value_kinds[sub] {
+            OmegaCheckedValueKind::ExactAddition -> check(self.parser.binary_expressions[self.value_payloads[sub]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[sub].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[sub].payload0])
+            _ -> return 0
+        }
+    }
+    machine word(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> check(row)
+            _ -> return 0
+        }
+    }
+    machine check(row: OmegaBinaryExpressionSyntax) {
+        return ((self.ordered_right_read(row.left, left, left_offset) == 1) &&
+                ((strength == 0) || (strict == 1) || (self.interval_literal(row.right) >= 1))) ||
+               ((self.ordered_right_read(row.right, left, left_offset) == 1) &&
+                ((strength == 0) || (strict == 1) || (self.interval_literal(row.left) >= 1)));
     }
 }
 
