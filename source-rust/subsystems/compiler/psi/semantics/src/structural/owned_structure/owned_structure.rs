@@ -246,22 +246,11 @@ pub fn zero_establishes_linear_claim(
     if !complete_claims::contains_claim(root, possible)? {
         return Ok(false);
     }
-    let mut visited: Vec<StructuralTypeId> = Vec::new();
+    let mut visited: arena::IdSet<StructuralTypeId> = arena::IdSet::new();
     let mut pending = vec![root];
     while let Some(current) = pending.pop() {
-        if let Some(&last) = visited.last() {
-            if current > last {
-                visited.push(current);
-            } else if current == last {
-                continue;
-            } else {
-                match visited.binary_search(&current) {
-                    Ok(_) => continue,
-                    Err(slot) => visited.insert(slot, current),
-                }
-            }
-        } else {
-            visited.push(current);
+        if !visited.insert(current) {
+            continue;
         }
         if !complete_claims::contains_claim(current, possible)? {
             continue;

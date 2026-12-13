@@ -1012,22 +1012,14 @@ pub(super) fn check(
     }
     let mut pending = assume_all(vec![initial], &machine.requires, 0, &mut remaining)?
         .into_iter()
-        .map(|flow| (machine.entry, flow, Vec::<BlockId>::new()))
+        .map(|flow| (machine.entry, flow, arena::IdSet::<BlockId>::new()))
         .collect::<Vec<_>>();
     let mut returned = false;
     let mut retained = super::Casts::new();
     let mut lost: Vec<(EdgeId, PlaceId)> = Vec::new();
     while let Some((current, mut flow, mut visited)) = pending.pop() {
-        if visited
-            .last()
-            .is_none_or(|last_block| *last_block < current)
-        {
-            visited.push(current);
-        } else {
-            match visited.binary_search(&current) {
-                Ok(_) => return Err("content partition requires a loop invariant".into()),
-                Err(position) => visited.insert(position, current),
-            }
+        if !visited.insert(current) {
+            return Err("content partition requires a loop invariant".into());
         }
         let block = machine
             .block(&current)
