@@ -1585,53 +1585,62 @@ public machine scan_const(
     }
 }
 
-// --- Item 5: `[public] [boundary] trait <Name>[<gparams>] [: Parent[<args>], ...] { ... }` (M7) ---
-
-// Standalone acyclic helper for scanning one parameter `name [[erased]]: Type` inside `(...)` -> next_tok (0 = fail).
+// Append one parameter and return the comma or closing parenthesis.
 public machine scan_one_param(
     src: @[u8],
     ts: @|lex|::TokenStream,
-    p_idx: u64,
+    name_index: u64,
     prog: @mutable |pops|::ProgramArena
 ) -> u64
-    requires p_idx < 4092
+    requires name_index < |lex|::TOK_LAST
 {
-    let is_er: bool = p_idx < 4088 && |icor|::is_erased_attr_at(src, ts, p_idx + 1);
-    let col_i: u64 = match is_er {
-        true -> p_idx + 4,
-        _ -> p_idx + 1
+    let erased: bool = |icor|::is_erased_attr_at(src, ts, name_index + 1);
+    let colon: u64 = match erased {
+        true -> name_index + 4,
+        _ -> name_index + 1
     };
-    let pfl: u8 = match is_er {
+    let flags: u8 = match erased {
         true -> |arena|::PARAM_ERASED,
         _ -> 0
     };
-    transition p_idx < 4088 && col_i < 4093 && col_i + 1 <= |lex|::TOK_LAST && |icor|::is_name_tok(|icor|::tok_kind(ts, p_idx)) && |icor|::tok_kind(ts, col_i) == |lex|::TOK_COLON {
-        true -> scan_ty(ts, p_idx, col_i + 1, col_i + 1, 0, pfl, prog),
-        _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, p_idx))
+    transition colon < |lex|::TOK_LAST && |icor|::is_name_tok(|icor|::tok_kind(ts, name_index)) && |icor|::tok_kind(ts, colon) == |lex|::TOK_COLON {
+        true -> scan_ty(ts, name_index, colon + 1, colon + 1, 0, 0, flags, prog),
+        _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, name_index))
     }
     machine scan_ty(
         ts: @|lex|::TokenStream,
-        p_idx: u64,
-        ty_start: u64,
-        cur: u64,
+        name_index: u64,
+        type_start: u64,
+        cursor: u64,
         depth: u64,
-        pfl: u8,
+        parentheses: u64,
+        flags: u8,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
-        requires p_idx < 4088, ty_start < 4094, cur <= |lex|::TOK_LAST
-        terminates by |lex|::TOK_LAST - cur
+        requires name_index < |lex|::TOK_LAST, cursor <= |lex|::TOK_LAST
+        terminates by |lex|::TOK_LAST - cursor
     {
-        let k: u16 = |icor|::tok_kind(ts, cur);
+        // Comparisons and shifts inside a parenthesized expression do not close generic arguments.
+        let kind: u16 = |icor|::tok_kind(ts, cursor);
         transition {
-            k == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cur)),
-            depth == 0 && (k == |lex|::TOK_COMMA || k == |lex|::TOK_RPAREN) && cur > ty_start -> push_p(ts, p_idx, ty_start, cur, pfl, prog),
-            (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LPAREN) && depth < 16 && cur < |lex|::TOK_LAST ->
-                scan_ty(ts, p_idx, ty_start, cur + 1, depth + 1, pfl, prog),
-            (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET || k == |lex|::TOK_RPAREN) && depth > 0 && cur < |lex|::TOK_LAST ->
-                scan_ty(ts, p_idx, ty_start, cur + 1, depth - 1, pfl, prog),
-            k == |lex|::TOK_SHR && depth >= 2 && cur < |lex|::TOK_LAST -> scan_ty(ts, p_idx, ty_start, cur + 1, depth - 2, pfl, prog),
-            cur <= ts.count && cur < |lex|::TOK_LAST -> scan_ty(ts, p_idx, ty_start, cur + 1, depth, pfl, prog),
-            _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, p_idx))
+            kind == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cursor)),
+            depth == 0 && parentheses == 0 && kind == |lex|::TOK_COLON && cursor > type_start && |icor|::is_name_tok(|icor|::tok_kind(ts, cursor - 1)) ->
+                |icor|::fail_zero(prog, |icor|::tok_start(ts, cursor - 1)),
+            depth == 0 && parentheses == 0 && (kind == |lex|::TOK_COMMA || kind == |lex|::TOK_RPAREN) -> {
+                transition cursor > type_start {
+                    true -> push_p(ts, name_index, type_start, cursor, flags, prog),
+                    _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, cursor))
+                }
+            },
+            cursor >= ts.count || cursor >= |lex|::TOK_LAST -> |icor|::fail_zero(prog, |icor|::tok_start(ts, name_index)),
+            kind == |lex|::TOK_LPAREN && parentheses < |lex|::TOK_CAP -> scan_ty(ts, name_index, type_start, cursor + 1, depth, parentheses + 1, flags, prog),
+            kind == |lex|::TOK_RPAREN && parentheses > 0 -> scan_ty(ts, name_index, type_start, cursor + 1, depth, parentheses - 1, flags, prog),
+            parentheses == 0 && (kind == |lex|::TOK_LT || kind == |lex|::TOK_LBRACKET) && depth < |lex|::TOK_CAP ->
+                scan_ty(ts, name_index, type_start, cursor + 1, depth + 1, 0, flags, prog),
+            parentheses == 0 && (kind == |lex|::TOK_GT || kind == |lex|::TOK_RBRACKET) && depth > 0 ->
+                scan_ty(ts, name_index, type_start, cursor + 1, depth - 1, 0, flags, prog),
+            parentheses == 0 && kind == |lex|::TOK_SHR && depth >= 2 -> scan_ty(ts, name_index, type_start, cursor + 1, depth - 2, 0, flags, prog),
+            _ -> scan_ty(ts, name_index, type_start, cursor + 1, depth, parentheses, flags, prog)
         }
     }
     machine push_p(
@@ -1642,7 +1651,7 @@ public machine scan_one_param(
         pfl: u8,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
-        requires p_idx < 4088, ty_start < 4094, end_i > ty_start
+        requires p_idx < |lex|::TOK_LAST, end_i > ty_start
     {
         let p_s: u64 = ts.tokens[p_idx].start;
         let p_l: u64 = ts.tokens[p_idx].len;

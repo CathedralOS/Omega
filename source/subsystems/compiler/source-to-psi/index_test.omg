@@ -903,6 +903,85 @@ machine index_boundary_record_lifetime(
         && program.types[borrow].elem_ty == |psi|::TY_U64);
 }
 
+machine index_parameter_ranges(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "machine none() {} machine one(x [erased]: u32) {} machine pair(a: [u32; (8u64 >> 1u64)], b: u64) {}";
+    require_true(|index|::scan_file(source, ts, prog));
+    require_true(prog.decl_count == 3 && prog.param_count == 3 && prog.decls[1].param_count == 0);
+    require_true(prog.decls[2].first_param == 1 && prog.decls[2].param_count == 1 && prog.param_flags[1] == |arena|::PARAM_ERASED);
+    require_true(prog.decls[3].first_param == 2 && prog.decls[3].param_count == 2 && prog.param_flags[2] == 0 && prog.params[2].type_len == 21);
+    require_true(!|index|::scan_file("machine bad(,x: u32) {}", ts, prog) && prog.err_pos == 12);
+    require_true(!|index|::scan_file("machine bad(x: u32,,y: u32) {}", ts, prog) && prog.err_pos == 19);
+    require_true(!|index|::scan_file("machine bad(x: u32,) {}", ts, prog) && prog.err_pos == 19);
+    require_true(!|index|::scan_file("data Bad = machine(x: u32,) -> u32;", ts, prog) && prog.err_pos == 26);
+    require_true(!|index|::scan_file("trait Bad { machine read(x: u32,,y: u32); }", ts, prog) && prog.err_pos == 32);
+    require_true(!|index|::scan_file("machine bad(x: ,y: u32) {}", ts, prog) && prog.err_pos == 15);
+    require_true(!|index|::scan_file("machine bad(x: u32 y: u32) {}", ts, prog) && prog.err_pos == 19);
+}
+
+machine index_wide_parameters(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    // Use the same 640 scalar inputs as saved Psi inspection, with one shared parameter span.
+    mutable source: [u8; 5796];
+    write(@mutable source[7..20], "machine wide(", 0);
+    parameters(@mutable source, 0);
+    write(@mutable source[5779..5796], ") -> u32 { 9u32 }", 0);
+    require_true(|index|::scan_file(@source[7..5796], ts, prog));
+    require_true(prog.decl_count == 1 && prog.decls[1].param_count == 640 && prog.param_count == 640 && prog.params[640].name_start == 5764);
+    write(@mutable source[0..20], "data Wide = machine(", 0);
+    write(@mutable source[5779..5788], ") -> u32;", 0);
+    require_true(|index|::scan_file(@source[0..5788], ts, prog));
+    require_true(prog.decl_count == 1 && prog.decls[1].param_count == 640 && prog.param_count == 640 && prog.params[640].name_start == 5771);
+
+    machine parameters(
+        source: @mutable [u8; 5796],
+        parameter: u64
+    )
+        requires parameter <= 640
+        terminates by 640 - parameter
+    {
+        transition parameter < 640 {
+            true -> {
+                let start: u64 = 20 + parameter * 9;
+                write(@mutable source[start..start + 9], "x000:u32,", 0);
+                source[start + 1] = (48 + parameter / 100) as u8;
+                source[start + 2] = (48 + (parameter / 10) % 10) as u8;
+                source[start + 3] = (48 + parameter % 10) as u8;
+                parameters(source, parameter + 1)
+            },
+            _ -> {}
+        }
+    }
+    machine write(
+        destination: @mutable [u8],
+        bytes: @[u8],
+        offset: u64
+    )
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+    {
+        transition offset < bytes.length && offset < destination.length {
+            true -> {
+                destination[offset] = bytes[offset];
+                write(destination, bytes, offset + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
 machine index_named_callable_aliases_and_inline_refusals(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena

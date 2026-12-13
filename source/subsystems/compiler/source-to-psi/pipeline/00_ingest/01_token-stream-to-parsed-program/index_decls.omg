@@ -487,8 +487,7 @@ public machine scan_data(
         let did: u64 = prog.decl_count;
         match did > 0 && did < |arena|::MAX_DECLS {
             true -> write_ca_meta(prog, did, eff, term),
-            _ -> {
-            }
+            _ -> {}
         };
         next_i
     }
@@ -1493,8 +1492,7 @@ public machine scan_data(
             true -> {
                 prog.member_flags[mc_now] = mfl;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match ok && has_sid != 0 && mc_now > 0 && mc_now < |arena|::MAX_MEMBERS {
             true -> {
@@ -1502,8 +1500,7 @@ public machine scan_data(
                 prog.layout_plans.member_has_stable_id[mc_now] = 1;
                 prog.layout_plans.member_stable_id[mc_now] = sid_val;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition ok {
             true -> fields(src, ts, next_i, name_idx, flags, first_m, m_cnt + 1, fc_s, fc_n, flt, ltc, fgp, gpc, prog),
@@ -1662,20 +1659,17 @@ public machine scan_domain(
                     prog.decls[did].first_lifetime = gp_res.first_lt;
                     prog.decls[did].lifetime_count = gp_res.lt_count;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match gp_res.gp_count > 0 {
                 true -> {
                     prog.decls[did].first_gparam = gp_res.first_gp;
                     prog.decls[did].gparam_count = gp_res.gp_count;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     next_i
 
@@ -2346,15 +2340,13 @@ public machine scan_domain(
                 prog.access_policies.policy_start[bi] = ac_s;
                 prog.access_policies.policy_len[bi] = ac_l;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match is_eg {
             true -> {
                 prog.extent_granted_bit = bit;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         push_dom_decl(next_i, bit, n_s, n_l, flags, prog)
     }
@@ -3506,210 +3498,30 @@ public machine scan_machine(
             true -> flags | |arena|::FLAG_GENERIC_TEMPLATE,
             _ -> flags
         };
-        let cur_p: u64 = prog.param_count;
         transition {
-            gp_res.next_tok > 0 && gp_res.next_tok < 4094 && cur_p < |arena|::MAX_PARAMS - 1 && |icor|::tok_kind(ts, gp_res.next_tok) == |lex|::TOK_LPAREN ->
-                params(src, ts, gp_res.next_tok + 1, name_idx, next_fl, cur_p + 1, 0, gp_res.first_lt, gp_res.lt_count, gp_res.first_gp, gp_res.gp_count, prog),
+            gp_res.next_tok > 0 && gp_res.next_tok < 4094 && |icor|::tok_kind(ts, gp_res.next_tok) == |lex|::TOK_LPAREN -> {
+                let parameters: |icor|::ParamListRes = |ilay|::scan_param_list(src, ts, gp_res.next_tok + 1, prog);
+                transition parameters.next_tok > 0 {
+                    true ->
+                        after_params(
+                            src,
+                            ts,
+                            parameters.next_tok,
+                            name_idx,
+                            next_fl,
+                            parameters.first_p,
+                            parameters.p_cnt,
+                            gp_res.first_lt,
+                            gp_res.lt_count,
+                            gp_res.first_gp,
+                            gp_res.gp_count,
+                            prog
+                        ),
+                    _ -> 0
+                }
+            },
             !prog.ok -> 0,
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, name_idx))
-        }
-    }
-
-    machine params(
-        src: @[u8],
-        ts: @|lex|::TokenStream,
-        i: u64,
-        name_idx: u64,
-        flags: u8,
-        first_p: u64,
-        p_cnt: u64,
-        flt: u64,
-        ltc: u64,
-        fgp: u64,
-        gpc: u64,
-        prog: @mutable |pops|::ProgramArena
-    ) -> u64
-        terminates?
-    {
-        transition i <= ts.count && i < |lex|::TOK_CAP {
-            true -> p_step(src, ts, i, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
-            _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, name_idx))
-        }
-    }
-
-    machine p_step(
-        src: @[u8],
-        ts: @|lex|::TokenStream,
-        i: u64,
-        name_idx: u64,
-        flags: u8,
-        first_p: u64,
-        p_cnt: u64,
-        flt: u64,
-        ltc: u64,
-        fgp: u64,
-        gpc: u64,
-        prog: @mutable |pops|::ProgramArena
-    ) -> u64
-        requires i < |lex|::TOK_CAP
-        terminates?
-    {
-        let k: u16 = ts.tokens[i].kind;
-        transition {
-            k == |lex|::TOK_RPAREN -> after_params(src, ts, i + 1, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
-            k == |lex|::TOK_COMMA -> params(src, ts, i + 1, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
-            |icor|::is_name_tok(k) -> p_parse(src, ts, i, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
-            _ -> |icor|::fail_zero(prog, ts.tokens[i].start)
-        }
-    }
-
-    machine p_parse(
-        src: @[u8],
-        ts: @|lex|::TokenStream,
-        p_idx: u64,
-        name_idx: u64,
-        flags: u8,
-        first_p: u64,
-        p_cnt: u64,
-        flt: u64,
-        ltc: u64,
-        fgp: u64,
-        gpc: u64,
-        prog: @mutable |pops|::ProgramArena
-    ) -> u64
-        requires p_idx < |lex|::TOK_CAP
-        terminates?
-    {
-        let is_er: bool = p_idx < 4088 && |icor|::is_erased_attr_at(src, ts, p_idx + 1);
-        let col_i: u64 = match is_er {
-            true -> p_idx + 4,
-            _ -> p_idx + 1
-        };
-        let pfl: u8 = match is_er {
-            true -> |arena|::PARAM_ERASED,
-            _ -> 0
-        };
-        transition p_idx < 4088 && p_cnt < 512 && col_i < 4093 && |icor|::tok_kind(ts, col_i) == |lex|::TOK_COLON {
-            true -> p_scan_ty(src, ts, p_idx, col_i + 1, col_i + 1, 0, 0, pfl, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
-            _ -> |icor|::fail_zero(prog, ts.tokens[p_idx].start)
-        }
-    }
-
-    machine p_scan_ty(
-        src: @[u8],
-        ts: @|lex|::TokenStream,
-        p_idx: u64,
-        ty_start: u64,
-        cur: u64,
-        depth: u64,
-        pdepth: u64,
-        pfl: u8,
-        name_idx: u64,
-        flags: u8,
-        first_p: u64,
-        p_cnt: u64,
-        flt: u64,
-        ltc: u64,
-        fgp: u64,
-        gpc: u64,
-        prog: @mutable |pops|::ProgramArena
-    ) -> u64
-        requires p_idx < 4088, ty_start < 4094, p_cnt < 512
-        terminates?
-    {
-        let k: u16 = |icor|::tok_kind(ts, cur);
-        transition {
-            k == |lex|::TOK_MACHINE -> |icor|::fail_zero_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, cur)),
-            depth == 0 && pdepth == 0 && (k == |lex|::TOK_COMMA || k == |lex|::TOK_RPAREN) && cur > ty_start ->
-                p_push(src, ts, p_idx, ty_start, cur, pfl, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
-            k == |lex|::TOK_LPAREN && pdepth < 16 && cur < |lex|::TOK_LAST ->
-                p_scan_ty(src, ts, p_idx, ty_start, cur + 1, depth, pdepth + 1, pfl, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
-            k == |lex|::TOK_RPAREN && pdepth > 0 && cur < |lex|::TOK_LAST ->
-                p_scan_ty(src, ts, p_idx, ty_start, cur + 1, depth, pdepth - 1, pfl, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
-            pdepth == 0 && (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET) && depth < 16 && cur < |lex|::TOK_LAST ->
-                p_scan_ty(src, ts, p_idx, ty_start, cur + 1, depth + 1, 0, pfl, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
-            pdepth == 0 && (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET) && depth > 0 && cur < |lex|::TOK_LAST ->
-                p_scan_ty(src, ts, p_idx, ty_start, cur + 1, depth - 1, 0, pfl, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
-            pdepth == 0 && k == |lex|::TOK_SHR && depth >= 2 && cur < |lex|::TOK_LAST ->
-                p_scan_ty(src, ts, p_idx, ty_start, cur + 1, depth - 2, 0, pfl, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
-            cur <= ts.count && cur < |lex|::TOK_LAST ->
-                p_scan_ty(src, ts, p_idx, ty_start, cur + 1, depth, pdepth, pfl, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
-            _ -> |icor|::fail_zero(prog, ts.tokens[p_idx].start)
-        }
-    }
-
-    machine p_push(
-        src: @[u8],
-        ts: @|lex|::TokenStream,
-        p_idx: u64,
-        ty_start: u64,
-        end_i: u64,
-        pfl: u8,
-        name_idx: u64,
-        flags: u8,
-        first_p: u64,
-        p_cnt: u64,
-        flt: u64,
-        ltc: u64,
-        fgp: u64,
-        gpc: u64,
-        prog: @mutable |pops|::ProgramArena
-    ) -> u64
-        requires p_idx < 4088, ty_start < 4094, p_cnt < 512, end_i > ty_start
-        terminates?
-    {
-        let p_s: u64 = ts.tokens[p_idx].start;
-        let p_l: u64 = ts.tokens[p_idx].len;
-        let t_s: u64 = |icor|::tok_start(ts, ty_start);
-        let t_e: u64 = |icor|::tok_end(ts, end_i - 1);
-        transition t_e >= t_s {
-            true -> do_param(src, ts, end_i, pfl, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, p_s, p_l, t_s, t_e - t_s, prog),
-            _ -> |icor|::fail_zero(prog, p_s)
-        }
-    }
-
-    machine do_param(
-        src: @[u8],
-        ts: @|lex|::TokenStream,
-        next_i: u64,
-        pfl: u8,
-        name_idx: u64,
-        flags: u8,
-        first_p: u64,
-        p_cnt: u64,
-        flt: u64,
-        ltc: u64,
-        fgp: u64,
-        gpc: u64,
-        p_s: u64,
-        p_l: u64,
-        t_s: u64,
-        t_l: u64,
-        prog: @mutable |pops|::ProgramArena
-    ) -> u64
-        requires p_cnt < 512
-        terminates?
-    {
-        let p: |ptab|::Param = |ptab|::Param {
-            type_id: 0,
-            lifetime_id: 0,
-            name_start: p_s,
-            name_len: p_l,
-            type_start: t_s,
-            type_len: t_l
-        };
-        let ok: bool = |arena|::push_param(prog, p, p_s);
-        let pc_now: u64 = prog.param_count;
-        match ok && pfl != 0 && pc_now > 0 && pc_now < |arena|::MAX_PARAMS {
-            true -> {
-                prog.param_flags[pc_now] = pfl;
-            },
-            _ -> {
-            }
-        };
-        transition ok {
-            true -> params(src, ts, next_i, name_idx, flags, first_p, p_cnt + 1, flt, ltc, fgp, gpc, prog),
-            _ -> 0
         }
     }
 
@@ -4179,8 +3991,7 @@ public machine scan_machine(
                 |icor|::record_decl_effects(prog, did, eff);
                 |icor|::record_decl_term(prog, did, term);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition pushed {
             true -> next_i,
@@ -4708,8 +4519,7 @@ public machine scan_trait_op(
                 |icor|::record_decl_effects(prog, sig_did, eff);
                 |icor|::record_decl_term(prog, sig_did, eff_term);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let op: |ptab|::TraitOp = |ptab|::TraitOp {
             owner_trait: trait_did,
@@ -4751,8 +4561,7 @@ machine layout_one_field(
                 true -> {
                     field.layout_flags = field.layout_flags | FIELD_LAYOUT_FIXED;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             field
         },
@@ -6260,8 +6069,7 @@ machine resolve_one_data_cleanup(
                 true -> {
                     prog.decls[i].const_val = cl_did;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             cl_did > 0
         },
@@ -6865,8 +6673,7 @@ machine compute_sccs(
         let has_work: bool = sc.d_sp > 0 || (sc.cur_root <= prog.decl_count && sc.cur_root < |arena|::MAX_DECLS);
         transition has_work && budget < 32768 {
             true -> tarjan_step(prog, sc, budget),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -6999,8 +6806,7 @@ public machine resolve_termination(
     {
         transition d <= prog.decl_count && d < |arena|::MAX_DECLS {
             true -> step_mark(prog, meta, d),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -7022,8 +6828,7 @@ public machine resolve_termination(
                     true -> {
                         prog.term.in_cycle[d] = 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match sid > 0 && sid < |arena|::MAX_DECLS && !is_opt_out {
                     true -> {
@@ -7033,16 +6838,13 @@ public machine resolve_termination(
                             true -> {
                                 meta.arity[sid] = prog.term.rank_arity[d];
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> walk_mark(prog, meta, d + 1)
@@ -7077,8 +6879,7 @@ public machine resolve_termination(
             true -> {
                 prog.term.has_terminates[d] = prog.term.has_terminates[d] | |arena|::TERM_PROMISED;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let has_m: bool = (prog.term.has_terminates[d] & |arena|::TERM_HAS_MEASURE) != 0 && prog.term.rank_arity[d] > 0;
         let arity_ok: bool = has_m && sid < |arena|::MAX_DECLS && prog.term.rank_arity[d] == meta.arity[sid];
@@ -7440,8 +7241,7 @@ public machine scan_math_def(
             true -> {
                 prog.decl_proof_flags[did] = |arena|::FLAG_IS_AXIOM;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition ok {
             true -> next_i,
