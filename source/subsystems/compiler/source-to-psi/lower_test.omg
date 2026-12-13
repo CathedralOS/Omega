@@ -2362,6 +2362,12 @@ machine lower_block_bindings(
     require_true(!accepts_last_machine(outside, ts, prog, mono, ir));
     let wrong_length: @[u8] = "machine f(b:bool) -> u8 { transition b { true -> { let text: [u8; 3] = \"if\"; text[1] }, _ -> 0u8 } }";
     require_true(!accepts_last_machine(wrong_length, ts, prog, mono, ir));
+    let malformed: @[u8] = "machine f(b:bool) -> u64 { transition b { true -> { let 7: u64 = 0; 1u64 }, _ -> 0u64 } }";
+    require_true(|index|::scan_file(malformed, ts, prog));
+    require_true(!lower_plain(malformed, prog, mono, 1, ts, ir) && ir.err_diag == 177);
+    let unknown: @[u8] = "machine f(b:bool) -> u64 { transition b { true -> { let x: [Missing; 2]; 1u64 }, _ -> 0u64 } }";
+    require_true(|index|::scan_file(unknown, ts, prog));
+    require_true(!lower_plain(unknown, prog, mono, 1, ts, ir) && ir.err_diag == 193);
 }
 
 machine lower_embedded_match_expressions(
