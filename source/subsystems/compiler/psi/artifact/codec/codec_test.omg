@@ -43,8 +43,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -993,6 +992,61 @@ machine check_independent_bodies(
     }
 }
 
+// Append a single intact Truth seal to the named two-machine artifact.
+// Neither body has a matching obligation. Even an existing owner cannot
+// admit a program until its execution site and proof goal are checked.
+machine check_seal_owner(
+    bufs: @mutable PublishTestBufs,
+    size: u64,
+    owner: u64,
+    present: bool
+)
+    requires size >= 48 && size <= 8110
+    crashes? Trap
+{
+    let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[..size], |cm|::default_load_limits());
+    let publication: u64 = decoded.slices.publication_len;
+    require_ok(decoded.status == |env|::ENV_OK && decoded.slices.pub_evidence_len == 48 && !decoded.slices.has_debug);
+    transition publication <= size {
+        true -> {
+            require_ok(|bytes|::write_u64(@mutable bufs.artifact[..], 27, publication + 82).ok);
+            require_ok(|bytes|::write_u32(@mutable bufs.artifact[..], size - 4, 1).ok);
+            require_ok(|bytes|::write_u64(@mutable bufs.artifact[..], size, owner).ok);
+            require_ok(|bytes|::write_u64(@mutable bufs.artifact[..], size + 8, 1).ok);
+            // Truth goal, empty hypotheses and axioms, Primitive(Truth).
+            require_ok(|bytes|::write_bytes(@mutable bufs.artifact[..], size + 16, "\x01\0\0\0\x01\0\0\0\0\0\0\0\0").ok);
+            require_ok(|bytes|::write_u64(@mutable bufs.artifact[..], size + 29, 3).ok);
+            require_ok(|bytes|::write_bytes(@mutable bufs.artifact[..], size + 37, "\x0b\0\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
+            mutable enc: |de|::DomainDigestEncoder;
+            |de|::dde_init(@mutable enc, "psi-obligation-evidence-fingerprint\0");
+            |de|::dde_bytes(@mutable enc, @bufs.artifact[size..size + 50]);
+            let digest: [u8; 32] = |de|::dde_finish(@enc);
+            require_ok(|bytes|::write_bytes(@mutable bufs.artifact[..], size + 50, @digest[..]).ok);
+            let result: |si|::Inspection = |si|::read_with_arguments(
+                @bufs.artifact[..size + 82],
+                |cm|::default_load_limits(),
+                @mutable bufs.parameters[..],
+                @mutable bufs.operations[..],
+                @mutable bufs.arguments[..]
+            );
+            require_ok(
+                match result {
+                    |si|::Inspection::UnsupportedShape -> present,
+                    |si|::Inspection::RecordRefusal { reason } ->
+                        match reason {
+                            |records|::InspectionRecords::InvalidEvidence -> !present,
+                            _ -> false
+                        },
+                    _ -> false
+                }
+            );
+            require_ok(|bytes|::write_u64(@mutable bufs.artifact[..], 27, publication).ok);
+            require_ok(|bytes|::write_u32(@mutable bufs.artifact[..], size - 4, 0).ok);
+        },
+        _ -> require_ok(false)
+    }
+}
+
 public machine test_canonical_publish_roundtrip(
     bufs: @mutable PublishTestBufs
 )
@@ -1123,6 +1177,15 @@ public machine test_canonical_publish_roundtrip(
             _ -> false
         }
     );
+
+    match art_len >= 48 && art_len <= 8110 {
+        true -> {
+            check_seal_owner(bufs, art_len, 1, true);
+            check_seal_owner(bufs, art_len, 2, true);
+            check_seal_owner(bufs, art_len, 3, false);
+        },
+        false -> require_ok(false)
+    };
 
     // Negative: tampered byte inside the published semantic section must be refused by inspection.
     bufs.artifact[40u64] = bufs.artifact[40u64] ^ 1u8;

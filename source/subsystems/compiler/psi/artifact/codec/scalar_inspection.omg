@@ -1,5 +1,6 @@
 // Close the checked declarations, machine bodies, and direct calls of a named scalar program.
 use {psi_artifact_wire}/module_catalog.omg as catalog;
+use {psi_artifact_wire}/operation_evidence.omg as evidence;
 use {psi_artifact_wire}/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_wire}/declaration_foundations/declaration_foundations.omg as declarations;
 use {psi_artifact_wire}/foundation_validation/foundation_validation.omg as foundation;
@@ -63,7 +64,7 @@ public machine read_with_arguments(
                 len == 0 -> Inspection::UnsupportedShape,
                 layout.identity_count > ids.length || layout.identity_count > 4096 || !within_work(layout.work, len, parameters.length, operations.length) ->
                     Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                layout.sections.has_debug || layout.seal_count != 0 -> Inspection::UnsupportedShape,
+                layout.sections.has_debug -> Inspection::UnsupportedShape,
                 _ ->
                     match layout.entry {
                         |prefix|::CallableEntry::Boundary { id } -> Inspection::UnsupportedShape,
@@ -88,10 +89,13 @@ machine close_scalar(
 {
     mutable tables: |catalog|::ModuleCatalogTables;
     let count: u64 = layout.identity_count;
+    // The ordered names and seal keys occupy the front of ids. Decode
+    // with the final count slots, then require all three ranges to be disjoint.
+    let size: u64 = |evidence|::index_size(layout.seal_count, ids.length - count);
     let module: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
         bytes,
         layout.next_semantic_table,
-        @mutable ids[count..count + count],
+        @mutable ids[8192 - count..],
         @mutable tables
     );
     let identities: @[|prefix|::IdentitySlot] = @ids[..count];
@@ -103,6 +107,17 @@ machine close_scalar(
     mutable known: [u64; 128];
     transition {
         module.status != |codec|::CODEC_OK -> Inspection::UnsupportedShape,
+        layout.seal_count != 0 -> {
+            let machines: u64 = module.counts.machine_count;
+            transition {
+                size == 0 || size > 8192 || size > 8192 - count - count || machines > tables.machines.length ->
+                    Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                !known_owners(@ids[count..count + size], @tables.machines[..machines], 0) ->
+                    Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
+                // Ownership of the execution site and goal equality remain unchecked.
+                _ -> Inspection::UnsupportedShape
+            }
+        },
         !declaration_references(bytes, identities, @module.counts, @tables) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
         !|scope|::scalar_shape(@module.counts) -> Inspection::UnsupportedShape,
@@ -121,6 +136,53 @@ machine close_scalar(
                 !attached(layout, metadata, @known[0..graph.count]) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
                 _ -> Inspection::Program { summary: move summary }
             }
+        }
+    }
+}
+
+// The catalog guarantees strictly increasing machine IDs. A seal names
+// a machine even when no declaration metadata was exported for that body.
+machine known_owners(
+    keys: @[|prefix|::IdentitySlot],
+    machines: @[|catalog|::MachineEntryRow],
+    index: u64
+) -> bool
+    requires index <= keys.length
+    terminates by keys.length - index
+{
+    transition {
+        index == keys.length -> true,
+        keys[index].start != 0 && !contains_owner(machines, keys[index].start, 0, machines.length) -> false,
+        _ -> known_owners(keys, machines, index + 1)
+    }
+
+    machine contains_owner(
+        machines: @[|catalog|::MachineEntryRow],
+        owner: u64,
+        start: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        let half: u64 = remaining / 2;
+        let mid: u64 = start +% half;
+        transition half < remaining && mid >= start && mid < machines.length {
+            true -> {
+                let candidate: u64 = machines[mid].body.machine_id;
+                let consumed: u64 = half + 1;
+                let next: u64 = mid +% 1;
+                transition {
+                    candidate == owner -> true,
+                    candidate > owner -> contains_owner(machines, owner, start, half),
+                    _ -> {
+                        transition consumed <= remaining && next > mid {
+                            true -> contains_owner(machines, owner, next, remaining - consumed),
+                            false -> false
+                        }
+                    }
+                }
+            },
+            false -> false
         }
     }
 }
