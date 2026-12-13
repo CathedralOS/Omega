@@ -412,7 +412,8 @@ impl SourceHost<'_, '_> {
             ))
         })();
         let transitive_children = self.active_bundled_children.pop().unwrap_or_default();
-        let (child, declared, graph, settled, required_programs, source_requests) = live_result?;
+        let (child, declared, graph, mut settled, required_programs, source_requests) =
+            live_result?;
         self.session
             .record_source_completion(settled.evaluated().source_completion_accounting.clone());
 
@@ -485,6 +486,7 @@ impl SourceHost<'_, '_> {
                     transitive_children: transitive_children.clone(),
                 });
                 super::bundled_store::store_record(key, record);
+                settled = settled.into_restored_bundled();
                 if let Some(frame) = self.active_bundled_children.last_mut() {
                     let child_name = match child.root_request() {
                         crate::resolution::graph::PackageRootSourceRequest::Bundled { name } => {

@@ -280,19 +280,27 @@ impl<'a> ProductStage<'a> {
 
     pub fn publish_with_typing(
         self,
-        retained_typing: Option<source_compiler::RetainedProductTyping>,
+        mut retained_typing: Option<source_compiler::RetainedProductTyping>,
         advisories: &mut Vec<Diagnostic>,
         declaration_usage: &mut source_compiler::DeclarationUsageAdvisories,
         timings: &mut source_compiler::CompileTimings,
     ) -> Result<PublishedProduct<'a>, Vec<Diagnostic>> {
-        let mut publications = Vec::new();
-        for targets in self.source_partitions(self.deployments.iter().copied())? {
+        self.product.release_frontend_caches();
+        let partitions = self.source_partitions(self.deployments.iter().copied())?;
+        let partition_count = partitions.len();
+        let mut publications = Vec::with_capacity(partition_count);
+        for (partition_index, targets) in partitions.into_iter().enumerate() {
             let mut source = self.source();
             source.product.calling_targets = &targets;
             source.product.realization_targets = &targets;
+            let partition_typing = if partition_index + 1 == partition_count {
+                retained_typing.take()
+            } else {
+                retained_typing.clone()
+            };
             let publication = source_compiler::publish_product_source_with_retained_typing(
                 source,
-                retained_typing.clone(),
+                partition_typing,
                 Some(advisories),
                 Some(declaration_usage),
                 timings,

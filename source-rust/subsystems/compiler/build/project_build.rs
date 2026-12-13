@@ -186,6 +186,16 @@ impl SettledDependency {
         }
     }
 
+    /// Release the live Build-stage `PlanningSource` once bundled handoffs have
+    /// been precomputed and stored, keeping the evaluated Build and inputs.
+    pub fn into_restored_bundled(self) -> Self {
+        Self {
+            evaluated: self.evaluated,
+            source: None,
+            inputs: self.inputs,
+        }
+    }
+
     pub fn has_live_source(&self) -> bool {
         self.source.is_some()
     }
