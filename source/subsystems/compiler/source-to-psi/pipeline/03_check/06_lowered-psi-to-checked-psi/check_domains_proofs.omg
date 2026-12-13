@@ -1472,7 +1472,7 @@ public machine check_slice_write_inst(
             |psi|::strip_domains(prog, p.type_id) != |psi|::TY_SLICE || p.mutable_flag != 1 -> |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
             width == 0 -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             !in_b -> |cint|::reject(cs, |cst|::CHK_INDEX_OOB, idx, ins.src_tok),
-            cs.val_known[val_v] == 1 && (|psi|::is_float_type(|psi|::strip_domains(prog, val_ty)) || (|cint|::sm_le(|cint|::carrier_min_p(prog, val_ty), vlo) && |cint|::sm_le(vhi, |cint|::carrier_max_sm_p(prog, val_ty)))) -> {
+            cs.val_known[val_v] == 1 && valid_element(prog, ir, ins, idx, val_ty, val_v, vlo, vhi) -> {
                 |crel|::invalidate_elem_cache_place(pid, cs);
                 |cown|::invalidate_place_keys(ir, pid, cs);
                 let lid: u64 = cs.place_loan_id[pid] as u64;
@@ -1491,6 +1491,42 @@ public machine check_slice_write_inst(
                 true
             },
             _ -> |cint|::reject(cs, |cst|::CHK_CONST_RANGE, idx, ins.src_tok)
+        }
+    }
+    machine valid_element(
+        program: @|pops|::ProgramArena,
+        body: @|psi|::TerminalMachine,
+        write: |psi|::Inst,
+        index: u64,
+        element: u16,
+        value: u64,
+        low: |cint|::SmInt,
+        high: |cint|::SmInt
+    ) -> bool
+        requires value < |psi|::MAX_VALS
+    {
+        let carrier: u16 = |psi|::strip_domains(program, element);
+        let source: u16 = body.vals[value].type_id;
+        transition {
+            |psi|::is_data_type(carrier) || |psi|::is_data_type(source) || |psi|::is_data_type(write.type_id) -> {
+                // Record copies have nominal identity and no integer interval.
+                // Only whole elements from checked record producers qualify.
+                let declaration: u64 = |psi|::data_decl_id(element);
+                let definition: u64 = |psi|::defining_inst(body, value, index);
+                transition declaration > 0 && declaration <= program.decl_count && declaration < |arena|::MAX_DECLS && definition > 0 && definition < |psi|::MAX_INSTS {
+                    true -> {
+                        let descriptor: |ptab|::Decl = program.decls[declaration];
+                        let producer: |psi|::Inst = body.insts[definition];
+                        write.imm == 0 && source == element && write.type_id == element && producer.type_id == element && descriptor.kind == |arena|::DECL_DATA
+                            && descriptor.copy_kind == |arena|::COPY_COPY && (descriptor.flags & |arena|::FLAG_IS_SUM) == 0 && (producer.op == |psi|::OP_READ
+                            || producer.op == |psi|::OP_DEREF_READ || producer.op == |psi|::OP_FIELD_READ || producer.op == |psi|::OP_DEREF_FIELD_READ
+                            || producer.op == |psi|::OP_CALL || producer.op == |psi|::OP_INDEX_READ || producer.op == |psi|::OP_SLICE_READ)
+                    },
+                    _ -> false
+                }
+            },
+            |psi|::is_float_type(carrier) -> true,
+            _ -> |cint|::sm_le(|cint|::carrier_min_p(program, element), low) && |cint|::sm_le(high, |cint|::carrier_max_sm_p(program, element))
         }
     }
 }
