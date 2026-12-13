@@ -308,20 +308,17 @@ machine checked_body(
         blocks
     );
     let result: u64 = decl.result_type as u64;
-    body.ok = body.ok && valid_termination(blocks, @body, decl) && body.parameter_count == decl.parameter_count && body.parameter_count <= parameters.length
+    body.ok = body.ok && valid_termination(@body, decl) && body.parameter_count == decl.parameter_count && body.parameter_count <= parameters.length
         && body.operation_count <= operations.length && result < scalar_types.length && |scalar|::same_type(scalar_types[result], body.result.scalar_type)
         && matching_parameters(@types[..], scalar_types, parameters, body.parameter_count, 0);
     body
 }
 
 machine valid_termination(
-    table: @|scalar|::ScalarBlocks,
     body: @|scalar|::ScalarBodyResult,
     decl: |scope|::ScalarDeclarationLayout
 ) -> bool {
-    let flow: ControlFlow = classify_blocks(table, body);
-    flow.valid && decl.local_terminates == !flow.cyclic && (!body.termination_guaranteed || decl.envelope_terminates) && (!decl.envelope_terminates
-        || !flow.cyclic)
+    decl.local_terminates == !body.cyclic && (!body.termination_guaranteed || decl.envelope_terminates) && (!decl.envelope_terminates || !body.cyclic)
 }
 
 // Check published declaration owners against the complete catalog, even
@@ -508,8 +505,7 @@ machine check_calls(
 }
 
 // The scalar subset carries neither recursion evidence nor a block ranking.
-// Check the same acyclic reachability property over calls and control flow.
-// The adjacency list contains indices, never external machine or block IDs.
+// The call graph contains indices, never external machine IDs.
 data Reachability {
     cyclic: bool;
     count: u64;
@@ -586,70 +582,6 @@ machine call_rows(
                 }
             }
         }
-    }
-}
-
-public data ControlFlow [copy] {
-    valid: bool;
-    cyclic: bool;
-}
-
-// In the unranked scalar profile local termination follows from the
-// absence of back edges, independently of the callable's promise.
-public machine classify_blocks(
-    table: @|scalar|::ScalarBlocks,
-    body: @|scalar|::ScalarBodyResult
-) -> ControlFlow {
-    mutable walk: Reachability;
-    walk.count = body.block_count;
-    walk.cyclic = false;
-    walk.used = 0;
-    walk.finished = 0;
-    let root: u64 = |scalar|::block_index(table, body, body.entry_block, body.block_count);
-    let valid: bool = root < |scalar|::MAX_BLOCKS && root >= body.first_block && table.rows[root].param_count == 0 && rows(table, body, @mutable walk, 0)
-        && start_component(@mutable walk, root - body.first_block) && walk.finished == body.block_count;
-    ControlFlow { valid: valid, cyclic: walk.cyclic }
-
-    machine rows(
-        table: @|scalar|::ScalarBlocks,
-        body: @|scalar|::ScalarBodyResult,
-        walk: @mutable Reachability,
-        index: u64
-    ) -> bool
-        requires index <= 512
-        terminates by 512 - index
-    {
-        transition {
-            index == body.block_count -> true,
-            index >= 512 || body.first_block >= 512 - index -> false,
-            _ -> {
-                let row: |scalar|::ScalarBlock = table.rows[body.first_block + index];
-                let ok: bool = match row.exit {
-                    |scalar|::ScalarExit::Jump { successor } -> edge(table, body, walk, successor.target),
-                    |scalar|::ScalarExit::Conditional { condition as _, when_true, when_false } ->
-                        edge(table, body, walk, when_true.target) && edge(table, body, walk, when_false.target),
-                    _ -> true
-                };
-                transition ok {
-                    true -> {
-                        walk.marks[index] = 0;
-                        walk.ends[index] = walk.used;
-                        rows(table, body, walk, index + 1)
-                    },
-                    _ -> false
-                }
-            }
-        }
-    }
-
-    machine edge(
-        table: @|scalar|::ScalarBlocks,
-        body: @|scalar|::ScalarBodyResult,
-        walk: @mutable Reachability,
-        target: u64
-    ) -> bool {
-        let index: u64 = |scalar|::block_index(table, body, target, body.block_count);
-        index >= body.first_block && index < |scalar|::MAX_BLOCKS && append_target(walk, index - body.first_block)
     }
 }
 
@@ -758,7 +690,8 @@ machine walk_graph(
 // Bytes cover decoding, indexed identity resolution, declaration copies and
 // call graph traversal. Each parameter and operation contains at least a
 // 20-byte value declaration. SSA identity uniqueness and each operand's
-// previously defined value may require pairwise row comparisons.
+// previously defined value may require pairwise row comparisons. Include
+// the graph even when the caller supplies no operation or parameter slots.
 machine within_work(
     work: |loading|::LoadAccount,
     bytes: u64,
@@ -769,9 +702,13 @@ machine within_work(
         true -> {
             let remaining: u64 = work.limit - work.used;
             let max_in_payload: u64 = bytes / 20;
-            let max_capacity: u64 = match parameters > operations {
+            let supplied: u64 = match parameters > operations {
                 true -> parameters,
                 _ -> operations
+            };
+            let max_capacity: u64 = match supplied < |scalar|::MAX_BLOCK_PARAMS {
+                true -> |scalar|::MAX_BLOCK_PARAMS,
+                _ -> supplied
             };
             let side: u64 = match max_in_payload < max_capacity {
                 true -> max_in_payload,

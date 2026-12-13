@@ -702,13 +702,44 @@ public machine csr_reachable_from(
     requires block_count <= reached.length
     requires block_count <= pending_stack.length
 {
+    csr_reachable_avoiding(target_offsets, target_slots, block_count, entry_index, block_count, reached, pending_stack)
+}
+
+// Remove one vertex for a dominance query. An out-of-range exclusion
+// leaves the graph intact. The returned set never includes the exclusion.
+public machine csr_reachable_avoiding(
+    target_offsets: @[u64],
+    target_slots: @[u64],
+    block_count: u64,
+    entry_index: u64,
+    excluded: u64,
+    reached: @mutable [bool],
+    pending_stack: @mutable [u64]
+) -> u64
+    requires block_count < target_offsets.length
+    requires block_count <= reached.length
+    requires block_count <= pending_stack.length
+{
     csr_zero_bool_loop(reached, block_count, 0u64);
-    transition entry_index < block_count && entry_index < reached.length && block_count > 0u64 {
+    transition entry_index < block_count && entry_index != excluded {
         false -> 0u64,
         true -> {
+            match excluded < block_count {
+                true -> {
+                    reached[excluded] = true;
+                },
+                _ -> {}
+            };
             reached[entry_index] = true;
             pending_stack[0u64] = entry_index;
-            csr_reach_drain_loop(target_offsets, target_slots, block_count, reached, pending_stack, 1u64, 0u64, block_count)
+            let count: u64 = csr_reach_drain_loop(target_offsets, target_slots, block_count, reached, pending_stack, 1u64, 0u64, block_count);
+            match excluded < block_count {
+                true -> {
+                    reached[excluded] = false;
+                },
+                _ -> {}
+            };
+            count
         }
     }
 }
