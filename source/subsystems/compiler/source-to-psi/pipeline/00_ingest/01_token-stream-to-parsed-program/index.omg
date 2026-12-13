@@ -1,4 +1,5 @@
 use {omega_source}/lexer.omg as lex;
+use {omega_source}/utf8.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
@@ -2112,8 +2113,20 @@ machine scan_file_in_pkg_ex(
     transition {
         !path_valid -> |arena|::fail_program_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, path_start),
         has_collision -> |arena|::fail_program_kind(prog, |arena|::CHK_IMPORT_FILE_COLLISION, path_start),
-        src_start <= src.length && src_len <= src.length - src_start ->
-            begin_scan(src, pkg_id, is_gen, path_start, path_len, src_start, src_len, ts, prog, defer_cross),
+        src_start <= src.length && src_len <= src.length - src_start -> {
+            // Validate the entire file once, before comments are skipped or tokens
+            // are chunked. Adjacent files can share this buffer.
+            let encoding: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(@src[src_start..src_start + src_len]);
+            transition {
+                encoding.ok -> begin_scan(src, pkg_id, is_gen, path_start, path_len, src_start, src_len, ts, prog, defer_cross),
+                encoding.valid_up_to < src_len -> {
+                    |lex|::reset_tokens(ts);
+                    ts.err_pos = src_start + encoding.valid_up_to;
+                    |arena|::fail_program_kind(prog, |ptab|::CHK_INVALID_UTF8, ts.err_pos)
+                },
+                _ -> |arena|::fail_program(prog, src_start)
+            }
+        },
         _ -> |arena|::fail_program(prog, src_start)
     }
 

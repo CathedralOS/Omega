@@ -1558,7 +1558,7 @@ machine scan_item_braces(
                     scan_item_braces(source, offset + 1, end, brace_depth + 1, delimiter_depth, false, false, in_evidence, stop_at_body),
                 byte == 125 && brace_depth == 1 && delimiter_depth == 0 && in_evidence ->
                     scan_item_braces(source, offset + 1, end, 0, 0, false, false, false, stop_at_body),
-                byte == 125 && brace_depth == 1 && delimiter_depth == 0 -> include_optional_semicolon(source, offset + 1, end),
+                byte == 125 && brace_depth == 1 && delimiter_depth == 0 -> include_optional_semicolon(source, offset + 1, offset + 1, end),
                 byte == 125 && brace_depth > 0 ->
                     scan_item_braces(source, offset + 1, end, brace_depth - 1, delimiter_depth, false, false, in_evidence, stop_at_body),
                 (byte == 91 || byte == 40) && delimiter_depth < 1000000 ->
@@ -1586,19 +1586,22 @@ machine scan_item_braces(
         }
     }
 
+    // A large machine must end at its closing brace. Look through spaces
+    // for a semicolon without consuming the spaces when there is none.
     machine include_optional_semicolon(
         source: @[u8],
+        after_brace: u64,
         offset: u64,
         end: u64
     ) -> u64
-        requires offset <= end, end <= source.length
+        requires after_brace <= offset, offset <= end, end <= source.length
         terminates by end - offset
     {
         transition {
-            offset >= end -> offset,
+            offset >= end -> after_brace,
             source[offset] == 59 -> (offset + 1),
-            source[offset] == 32 || source[offset] == 9 -> include_optional_semicolon(source, offset + 1, end),
-            _ -> offset
+            source[offset] == 32 || source[offset] == 9 -> include_optional_semicolon(source, after_brace, offset + 1, end),
+            _ -> after_brace
         }
     }
 

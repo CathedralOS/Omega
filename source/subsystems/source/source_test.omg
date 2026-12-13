@@ -3,6 +3,7 @@
 // across lexer, format, rewrite, complexity, and analysis).
 
 use source.omg as src;
+use utf8.omg;
 use format/format.omg as fmt;
 use rewrite/rules.omg as rw_rules;
 use rewrite/transaction.omg as rw_txn;
@@ -265,17 +266,17 @@ public machine test_utf8_validation_and_diagnostic_formatting(
     crashes? Trap
 {
     // Valid multi-byte UTF-8 inside a comment on line 2.
-    let valid_source: [u8; 42] = "const A: u64 = 1;\n// ok\nconst B: u64 = 2;\n";
-    let valid_utf8: |src|::Utf8ValidationOutcome = |src|::validate_utf8_span(@valid_source[..]);
-    require_true(valid_utf8.ok && valid_utf8.valid_up_to == 42u64 && valid_utf8.error_length == 0u64);
+    let valid_source: [u8; 42] = "const A: u64 = 1;\n// \xC3\xA9\nconst B: u64 = 2;\n";
+    let valid_utf8: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(@valid_source[..]);
+    require_true(valid_utf8.ok && valid_utf8.valid_up_to == 42u64 && valid_utf8.span_end == 42u64);
 
     let valid_parse: |src|::ParseSourceOutcome = |src|::parse_source_bytes(@valid_source[..], @mutable workspace.source_workspace);
     require_true(valid_parse.ok && valid_parse.status == |src|::PARSE_OK);
 
     // Invalid UTF-8 byte (0xFF) on line 2, column 4 (offset 6 in "ab\ncde\xFFz").
     let bad_bytes: [u8; 8] = [97u8, 98u8, 10u8, 99u8, 100u8, 101u8, 255u8, 122u8];
-    let bad_utf8: |src|::Utf8ValidationOutcome = |src|::validate_utf8_span(@bad_bytes[..]);
-    require_true(!bad_utf8.ok && bad_utf8.valid_up_to == 6u64 && bad_utf8.error_length == 1u64);
+    let bad_utf8: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(@bad_bytes[..]);
+    require_true(!bad_utf8.ok && bad_utf8.valid_up_to == 6u64 && bad_utf8.span_end == 7u64);
 
     let bad_parse: |src|::ParseSourceOutcome = |src|::parse_source_bytes(@bad_bytes[..], @mutable workspace.source_workspace);
     require_true(!bad_parse.ok);
@@ -290,12 +291,19 @@ public machine test_utf8_validation_and_diagnostic_formatting(
 
     // Overlong 2-byte UTF-8 sequence (0xC0 0xAF) and surrogate (0xED 0xA0 0x80) must fail closed.
     let overlong_bytes: [u8; 2] = [192u8, 175u8];
-    require_true(!|src|::validate_utf8_span(@overlong_bytes[..]).ok);
+    require_true(!|utf8|::validate_utf8_span(@overlong_bytes[..]).ok);
     let surrogate_bytes: [u8; 3] = [237u8, 160u8, 128u8];
-    require_true(!|src|::validate_utf8_span(@surrogate_bytes[..]).ok);
+    require_true(!|utf8|::validate_utf8_span(@surrogate_bytes[..]).ok);
     // Valid 4-byte UTF-8 codepoint (U+1F600: F0 9F 98 80).
     let valid_four_byte: [u8; 4] = [240u8, 159u8, 152u8, 128u8];
-    require_true(|src|::validate_utf8_span(@valid_four_byte[..]).ok);
+    require_true(|utf8|::validate_utf8_span(@valid_four_byte[..]).ok);
+
+    let incomplete: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(@valid_four_byte[0..2]);
+    require_true(!incomplete.ok && incomplete.valid_up_to == 0 && incomplete.span_end == 2);
+    let interrupted: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span("\n\xC3\xA9\xF0\x9F\x98!");
+    require_true(!interrupted.ok && interrupted.valid_up_to == 3 && interrupted.span_end == 6);
+    let pos: |utf8|::SourcePosition = |utf8|::line_column_at_offset("\n\xC3\xA9\xF0\x9F\x98!", interrupted.valid_up_to);
+    require_true(pos.line == 2 && pos.column == 3);
 }
 
 // Negative syntax twins: mismatched delimiter, unclosed delimiter, unterminated string/comment, lex error.

@@ -1110,6 +1110,10 @@ machine index_delimiters_between_windows(
     crashes? Trap
     terminates?
 {
+    let lookahead: @[u8] = "data Row {} \t; ";
+    require_true(|index|::find_top_item_end_exact(lookahead, 0, 13) == 11);
+    require_true(|index|::find_top_item_end_exact(lookahead, 0, lookahead.length) == 14);
+
     // 1023 calls consume 4092 body tokens. The next two open parentheses
     // land at the end of the first window and both close in the second.
     mutable source: [u8; 4119];
@@ -1119,6 +1123,13 @@ machine index_delimiters_between_windows(
     require_true(|index|::scan_file(@source[..], tokens, program));
     source[4115] = 93;
     require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_pos == 4115);
+
+    // The chunked path must reject an incomplete code point even in a
+    // comment after the last declaration.
+    write(@mutable source[4106..4119], "} // comment\xF0", 0);
+    require_true(!|index|::scan_file(@source[..], tokens, program) && program.err_kind == |tables|::CHK_INVALID_UTF8 && program.err_pos == 4118);
+    source[4118] = 32;
+    require_true(|index|::scan_file(@source[..], tokens, program));
 
     machine calls(
         source: @mutable [u8; 4119],
@@ -1846,6 +1857,31 @@ machine index_constant_operand_types(
     let count: u64 = tokens.count;
     require_true(count > 0 && count < |lex|::TOK_LAST && !|integers|::read_literal(domain_cast, tokens, 1, count + 1).recognized);
     |lex|::reset_tokens(tokens);
+}
+
+machine index_source_utf8(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|index|::scan_file("// \xC3\xA9\xF0\x9F\x98\x80\nmachine f() {}", ts, prog));
+    require_true(!|index|::scan_file("// hi \xFF\nmachine f() {}", ts, prog));
+    require_true(!ts.ok && ts.count == 0 && ts.err_pos == 6 && !prog.ok && prog.err_kind == |tables|::CHK_INVALID_UTF8 && prog.err_pos == 6);
+    require_true(prog.file_count == 0 && prog.decl_count == 0);
+    require_true(!|index|::scan_file("machine f() { g(\"\xC0\x80\"); }", ts, prog) && prog.err_pos == 17);
+    require_true(!|index|::scan_file("\xFF", ts, prog) && prog.err_kind == |tables|::CHK_INVALID_UTF8 && prog.err_pos == 0);
+
+    // The prefix and suffix are outside the file. In the shorter slice
+    // the suffix would complete a truncated scalar if validation crossed EOF.
+    let pool: @[u8] = "\xFF// \xF0\x9F\x98\x80\xFF";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_append(pool, 0, 0, 1, 7, ts, prog));
+    require_true(!|index|::scan_file_append(pool, 0, 0, 1, 5, ts, prog));
+    require_true(prog.file_count == 1 && prog.err_kind == |tables|::CHK_INVALID_UTF8 && prog.err_pos == 4);
+    require_true(|index|::scan_file("machine ok() {}", ts, prog) && prog.ok && prog.err_kind == 0);
 }
 
 machine index_source_parse_inputs(
