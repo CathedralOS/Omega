@@ -635,6 +635,55 @@ public machine main() -> u8 {
     )
 
 
+def verify_machine_limits(native: Path, rebuilt: Path) -> None:
+    """Exercise the last parameter of the last machine and both overflow edges."""
+    def packet(count: int, supplied: str, expected: str, arity: int = 48) -> bytes:
+        # Intern the forward callee after every other declaration. Its last
+        # parameter then occupies the final slot in the constraint table.
+        args = ", ".join(["1"] * (arity - 1) + [supplied])
+        params = ", ".join([f"a{i}: u8" for i in range(47)] + [f"cell: {expected}"])
+        lines = ["data Cell { x: u8; }", "data Other { x: u8; }"]
+        lines += [f"machine pad{i}() -> u8 {{ 0 }}" for i in range(count - 2)]
+        lines += [
+            "machine main() -> u8 { mutable value: Cell; value.x = 42; last(" + args + ") }",
+            "machine last(" + params + ") -> u8 { cell.x }",
+        ]
+        source = ("\n".join(lines) + "\n").encode()
+        return encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+
+    # A second, exclusive argument imposes no restriction. It must leave
+    # the earlier shared argument's constraint in force at the declaration.
+    mixed_calls = b"""
+data Cell { x: u8; }
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.x = 42;
+    _ = read(@cell);
+    read(@mutable cell)
+}
+machine read(value: @mutable Cell) -> u8 { value.x }
+"""
+    mixed = encode_packet([("app", 0)], [], [(0, "main.omg", mixed_calls)], 0, "main")
+    for data, status in (
+        (mixed, 247),
+        (packet(512, "@value", "@Cell"), 0),
+        (packet(512, "@mutable value", "@mutable Cell"), 0),
+        (packet(512, "@mutable value", "@Cell"), 0),
+        (packet(512, "@value", "@mutable Cell"), 247),
+        (packet(512, "@value", "@Other"), 249),
+        (packet(513, "@value", "@Cell"), 252),
+        (packet(2, "@value", "@Cell", arity=47), 249),
+        (packet(2, "@value", "@Cell", arity=49), 252),
+    ):
+        for compiler in (native, rebuilt):
+            result = subprocess.run([str(compiler)], input=data, capture_output=True, timeout=30)
+            assert not result.stderr and result.returncode == status, (compiler, status, result.returncode)
+            if status:
+                assert not result.stdout
+            else:
+                assert run_alpha_native(result.stdout) == (42, b"")
+
+
 def verify_source_limits(native: Path, rebuilt: Path, build: bytes) -> None:
     """Reach both source limits together, then exceed each independently."""
     unit_limit = 192 * 1024
@@ -766,6 +815,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         nat_code, nat_out = run_alpha_native(f_g2.stdout, b"")
         assert nat_code == 42 and nat_out == b""
 
+        verify_machine_limits(binary, g2_exe)
         verify_source_limits(binary, g2_exe, (constr_dir / "build.omg").read_bytes())
 
     print(
