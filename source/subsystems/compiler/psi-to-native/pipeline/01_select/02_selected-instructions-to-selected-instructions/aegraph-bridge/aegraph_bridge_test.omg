@@ -15,6 +15,7 @@ use packed_isolated_replay.omg as pir;
 use packed_regions_replay.omg as prr;
 use correspondence_checks.omg as cc;
 use known_bits_and_entry_ranges.omg as kb;
+use bindings_and_arguments_audit.omg as ba;
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
@@ -27,6 +28,7 @@ public data TestBufs {
     mix_ws: |pir|::MixedWorkspace;
     preg_ws: |prr|::PackedRegionWorkspace;
     kb_ws: |kb|::KnownBitsWorkspace;
+    bind_ws: |ba|::BindingsWorkspace;
     insts: [|rp|::BridgeInst; 16];
     live_after: [u64; 16];
     known_consts: [u64; 16];
@@ -3896,4 +3898,458 @@ machine test_known_bits_and_entry_ranges(
     require_true(bindings[0u64].source_register == 1u32 && bindings[0u64].destination_register == 3u32 && bindings[0u64].min_value == -10i64 && bindings[0u64].max_value == 40i64);
     require_true(bindings[1u64].source_register == 1u32 && bindings[1u64].destination_register == 5u32 && bindings[1u64].min_value == -10i64 && bindings[1u64].max_value == 40i64);
     require_true(|kb|::entry_ranges_normalized(direct_cfg, @entry_insts[..], @entry_vregs[..], @param_ranges[..], @mutable bindings[..]) == 0u64);
+}
+
+machine mk_bind_site(
+    instruction_id: u32,
+    kind: u8,
+    shift_amount: u8,
+    read_count: u8,
+    read0: u32,
+    read1: u32,
+    write_count: u8,
+    write0: u32,
+    operation_start: u32,
+    operation_len: u32
+) -> |ba|::BindingSite {
+    |ba|::BindingSite {
+        instruction_id: instruction_id,
+        kind: kind,
+        shift_amount: shift_amount,
+        compare_imm: 0i64,
+        read_count: read_count,
+        read0: read0,
+        read1: read1,
+        write_count: write_count,
+        write0: write0,
+        operation_start: operation_start,
+        operation_len: operation_len
+    }
+}
+
+machine mk_bind_reg(
+    class_id: u16,
+    defs: u32,
+    has_lit: bool,
+    lit: u64,
+    has_copy: bool,
+    copy_src: u32,
+    uwidth: u8,
+    has_prod: bool,
+    prod_idx: u32,
+    has_entry: bool,
+    emin: |av|::Signed128,
+    emax: |av|::Signed128
+) -> |ba|::BindingRegister {
+    |ba|::BindingRegister {
+        class_id: class_id,
+        is_unsigned_vector: false,
+        definition_count: defs,
+        use_count: 1u32,
+        has_literal: has_lit,
+        literal_bits: lit,
+        has_copy: has_copy,
+        copy_source: copy_src,
+        unsigned_width: uwidth,
+        has_producer: has_prod,
+        producer_index: prod_idx,
+        has_entry_range: has_entry,
+        entry_min: emin,
+        entry_max: emax
+    }
+}
+
+machine test_bindings_and_arguments_audit(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. Placement & provenance audit (`bindings.rs::placement_tests::output_references_remain_attached_to_their_instruction`).
+    let reg_ops: [u64; 3] = [101u64, 102u64, 103u64];
+    let region: [|ba|::BindingSite; 3] = [
+        mk_bind_site(1u32, |ba|::BIND_SITE_OTHER, 0u8, 0u8, 0u32, 0u32, 1u8, 1u32, 0u32, 1u32),
+        mk_bind_site(2u32, |ba|::BIND_SITE_OTHER, 0u8, 0u8, 0u32, 0u32, 1u8, 2u32, 1u32, 1u32),
+        mk_bind_site(3u32, |ba|::BIND_SITE_OTHER, 0u8, 0u8, 0u32, 0u32, 1u8, 3u32, 2u32, 1u32)
+    ];
+    let ret_ops_valid: [u64; 5] = [101u64, 102u64, 103u64, 102u64, 103u64];
+    let ret_valid: [|ba|::RetainedPlacementRow; 4] = [
+        |ba|::RetainedPlacementRow {
+            instruction_id: 6u32,
+            is_copy: true,
+            destination_register: 4u32,
+            operation_start: 0u32,
+            operation_len: 0u32
+        },
+        |ba|::RetainedPlacementRow {
+            instruction_id: 1u32,
+            is_copy: true,
+            destination_register: 1u32,
+            operation_start: 0u32,
+            operation_len: 3u32
+        },
+        |ba|::RetainedPlacementRow {
+            instruction_id: 2u32,
+            is_copy: true,
+            destination_register: 2u32,
+            operation_start: 3u32,
+            operation_len: 1u32
+        },
+        |ba|::RetainedPlacementRow {
+            instruction_id: 3u32,
+            is_copy: true,
+            destination_register: 3u32,
+            operation_start: 4u32,
+            operation_len: 1u32
+        }
+    ];
+    |ba|::reset_bindings_scratch(@mutable bufs.bind_ws);
+    require_true(|ba|::check_placement(@region[..], @reg_ops[..], @ret_valid[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_OK);
+
+    // Scratch ID 5 <= largest_input_id (5) rejects (`SCRATCH_OVERWRITES_INPUT`).
+    mutable ret_bad_scratch_id: [|ba|::RetainedPlacementRow; 4] = ret_valid;
+    ret_bad_scratch_id[0u64].instruction_id = 5u32;
+    |ba|::reset_bindings_scratch(@mutable bufs.bind_ws);
+    require_true(|ba|::check_placement(@region[..], @reg_ops[..], @ret_bad_scratch_id[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_SCRATCH_OVERWRITES_INPUT);
+
+    // Wrong output instruction ID (9 instead of 2) rejects (`WRONG_OUTPUT_ID`).
+    mutable ret_wrong_id: [|ba|::RetainedPlacementRow; 4] = ret_valid;
+    ret_wrong_id[2u64].instruction_id = 9u32;
+    |ba|::reset_bindings_scratch(@mutable bufs.bind_ws);
+    require_true(|ba|::check_placement(@region[..], @reg_ops[..], @ret_wrong_id[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_WRONG_OUTPUT_ID);
+
+    // Swapped own references on non-carrier rows reject (`CHANGED_OUTPUT_REFS`).
+    let ret_ops_swapped: [u64; 5] = [101u64, 102u64, 103u64, 103u64, 102u64];
+    |ba|::reset_bindings_scratch(@mutable bufs.bind_ws);
+    require_true(|ba|::check_placement(@region[..], @reg_ops[..], @ret_valid[..], @ret_ops_swapped[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_CHANGED_OUTPUT_REFS);
+
+    // Missing op on carrier (`[101, 102]`) rejects (`CHANGED_PROVENANCE`).
+    mutable ret_missing_op: [|ba|::RetainedPlacementRow; 4] = ret_valid;
+    ret_missing_op[1u64].operation_len = 2u32;
+    |ba|::reset_bindings_scratch(@mutable bufs.bind_ws);
+    require_true(|ba|::check_placement(@region[..], @reg_ops[..], @ret_missing_op[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_CHANGED_PROVENANCE);
+
+    // Scratch copy carrying an op rejects (`CHANGED_OUTPUT_REFS`).
+    mutable ret_copy_with_op: [|ba|::RetainedPlacementRow; 4] = ret_valid;
+    ret_copy_with_op[0u64].operation_len = 1u32;
+    |ba|::reset_bindings_scratch(@mutable bufs.bind_ws);
+    require_true(|ba|::check_placement(@region[..], @reg_ops[..], @ret_copy_with_op[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_CHANGED_OUTPUT_REFS);
+
+    // Reusing scratch instruction ID 6 across a second region (even with new reg 5) rejects (`REUSED_SCRATCH_ID`).
+    |ba|::reset_bindings_scratch(@mutable bufs.bind_ws);
+    require_true(|ba|::check_placement(@region[..], @reg_ops[..], @ret_valid[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_OK);
+    mutable ret_reused_id: [|ba|::RetainedPlacementRow; 4] = ret_valid;
+    ret_reused_id[0u64].destination_register = 5u32;
+    require_true(|ba|::check_placement(@region[..], @reg_ops[..], @ret_reused_id[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_REUSED_SCRATCH_ID);
+
+    // 2. `check_scalar_inputs`, `copied_zero`, and `carrier_bounds`.
+    let z128: |av|::Signed128 = |av|::s128_zero();
+    let cb_rows: [|ba|::BindingSite; 8] = [
+        mk_bind_site(10u32, |ba|::BIND_SITE_OTHER, 0u8, 0u8, 0u32, 0u32, 1u8, 0u32, 0u32, 0u32),
+        mk_bind_site(11u32, |ba|::BIND_SITE_COPY_I64, 0u8, 1u8, 0u32, 0u32, 1u8, 1u32, 0u32, 0u32),
+        mk_bind_site(12u32, |ba|::BIND_SITE_BITWISE_AND_I64, 0u8, 2u8, 2u32, 1u32, 1u8, 3u32, 0u32, 0u32),
+        mk_bind_site(13u32, |ba|::BIND_SITE_ZERO_EXTEND_OR_MASK, 0u8, 1u8, 4u32, 0u32, 1u8, 5u32, 0u32, 0u32),
+        mk_bind_site(14u32, |ba|::BIND_SITE_SHR_U64_IMM, 2u8, 1u8, 5u32, 0u32, 1u8, 6u32, 0u32, 0u32),
+        mk_bind_site(15u32, |ba|::BIND_SITE_SIGN_EXTEND_I8, 0u8, 1u8, 2u32, 0u32, 1u8, 7u32, 0u32, 0u32),
+        mk_bind_site(16u32, |ba|::BIND_SITE_SHR_I64_IMM, 1u8, 1u8, 7u32, 0u32, 1u8, 8u32, 0u32, 0u32),
+        mk_bind_site(17u32, |ba|::BIND_SITE_OTHER, 0u8, 1u8, 0u32, 0u32, 0u8, 0u32, 0u32, 0u32)
+    ];
+    let cb_regs: [|ba|::BindingRegister; 9] = [
+        mk_bind_reg(0u16, 1u32, true, 0u64, false, 0u32, 0u8, true, 0u32, false, z128, z128),
+        mk_bind_reg(0u16, 1u32, false, 0u64, true, 0u32, 0u8, true, 1u32, false, z128, z128),
+        mk_bind_reg(0u16, 1u32, false, 0u64, false, 0u32, 0u8, false, 0u32, false, z128, z128),
+        mk_bind_reg(0u16, 1u32, false, 0u64, false, 0u32, 0u8, true, 2u32, false, z128, z128),
+        mk_bind_reg(0u16, 1u32, false, 0u64, false, 0u32, 0u8, false, 0u32, true, |av|::s128_from_u64(10u64), |av|::s128_from_u64(40u64)),
+        mk_bind_reg(0u16, 1u32, false, 0u64, false, 0u32, 8u8, true, 3u32, false, z128, z128),
+        mk_bind_reg(0u16, 1u32, false, 0u64, false, 0u32, 0u8, true, 4u32, false, z128, z128),
+        mk_bind_reg(0u16, 1u32, false, 0u64, false, 0u32, 0u8, true, 5u32, false, z128, z128),
+        mk_bind_reg(0u16, 1u32, false, 0u64, false, 0u32, 0u8, true, 6u32, false, z128, z128)
+    ];
+    let cb_blocks: [u32; 2] = [0u32, 8u32];
+    let sc_ok: [|ba|::ScalarCallInput; 1] = [|ba|::ScalarCallInput { call_position: 7u32, register_id: 1u32, producer_id: 11u32 }];
+    require_true(|ba|::check_scalar_inputs(@sc_ok[..], @cb_regs[..], @cb_rows[..], @cb_blocks[..]) == |ba|::BIND_STATUS_OK);
+    let sc_bad_pos: [|ba|::ScalarCallInput; 1] = [|ba|::ScalarCallInput { call_position: 1u32, register_id: 1u32, producer_id: 11u32 }];
+    require_true(|ba|::check_scalar_inputs(@sc_bad_pos[..], @cb_regs[..], @cb_rows[..], @cb_blocks[..]) == |ba|::BIND_STATUS_SCALAR_PRODUCER_OUTSIDE_BLOCK);
+
+    // `copied_zero`: r1 copies r0 (literal 0) before pos 2 -> true!
+    require_true(|ba|::copied_zero(1u32, 0u16, 2u32, 8u64, @cb_regs[..], @cb_rows[..]));
+    // `carrier_bounds(r3)` = `BitwiseAndI64(r2, r1)` where r1 is copied zero -> `[0, 0]`.
+    let b3: |ba|::CarrierBoundsResult = |ba|::carrier_bounds(3u32, 64u64, false, @cb_regs[..], @cb_rows[..], @mutable bufs.bind_ws);
+    require_true(b3.found && |av|::s128_cmp(b3.low, z128) == 0i8 && |av|::s128_cmp(b3.high, z128) == 0i8);
+    // `carrier_bounds(r6)` = `ShrU(Zext8(r4), 2)`: without parameters `[0, 63]`, with parameters `[2, 10]`!
+    let b6_no_param: |ba|::CarrierBoundsResult = |ba|::carrier_bounds(6u32, 64u64, false, @cb_regs[..], @cb_rows[..], @mutable bufs.bind_ws);
+    require_true(b6_no_param.found && |av|::s128_cmp(b6_no_param.low, z128) == 0i8 && |av|::s128_cmp(b6_no_param.high, |av|::s128_from_u64(63u64)) == 0i8);
+    let b6_param: |ba|::CarrierBoundsResult = |ba|::carrier_bounds(6u32, 64u64, true, @cb_regs[..], @cb_rows[..], @mutable bufs.bind_ws);
+    require_true(b6_param.found && |av|::s128_cmp(b6_param.low, |av|::s128_from_u64(2u64)) == 0i8 && |av|::s128_cmp(b6_param.high, |av|::s128_from_u64(10u64)) == 0i8);
+    // `carrier_bounds(r8)` = `ShrI(Sext8(r2), 1)` -> `[-64, 63]`.
+    let b8: |ba|::CarrierBoundsResult = |ba|::carrier_bounds(8u32, 64u64, false, @cb_regs[..], @cb_rows[..], @mutable bufs.bind_ws);
+    require_true(b8.found && |av|::s128_cmp(b8.low, |av|::s128_from_i64_bits(0xFFFFFFFFFFFFFFC0u64)) == 0i8 && |av|::s128_cmp(
+        b8.high,
+        |av|::s128_from_u64(63u64)
+    ) == 0i8);
+
+    // 3. Forwarded argument anchor & observation (`bindings/arguments.rs::tests::checks_each_forwarded_argument_once`).
+    //    Entry block [0..3): 0: Copy(r0->r2), 1: Copy(r1->r3), 2: Jump
+    //    Block 1 [3..5):     3: Copy(r2->r4, op 6), 4: Jump(op 6)
+    //    Block 2 [5..7):     5: Copy(r3->r5, op 21), 6: Jump(op 21)
+    let arg_rows: [|ba|::BindingSite; 7] = [
+        mk_bind_site(0u32, |ba|::BIND_SITE_COPY_I64, 0u8, 1u8, 0u32, 0u32, 1u8, 2u32, 0u32, 0u32),
+        mk_bind_site(1u32, |ba|::BIND_SITE_COPY_I64, 0u8, 1u8, 1u32, 0u32, 1u8, 3u32, 0u32, 0u32),
+        mk_bind_site(2u32, |ba|::BIND_SITE_OTHER, 0u8, 0u8, 0u32, 0u32, 0u8, 0u32, 0u32, 0u32),
+        mk_bind_site(3u32, |ba|::BIND_SITE_COPY_I64, 0u8, 1u8, 2u32, 0u32, 1u8, 4u32, 0u32, 0u32),
+        mk_bind_site(4u32, |ba|::BIND_SITE_OTHER, 0u8, 0u8, 0u32, 0u32, 0u8, 0u32, 0u32, 0u32),
+        mk_bind_site(5u32, |ba|::BIND_SITE_COPY_I64, 0u8, 1u8, 3u32, 0u32, 1u8, 5u32, 0u32, 0u32),
+        mk_bind_site(6u32, |ba|::BIND_SITE_OTHER, 0u8, 0u8, 0u32, 0u32, 0u8, 0u32, 0u32, 0u32)
+    ];
+    let arg_row_ops: [u64; 7] = [0u64, 0u64, 0u64, 6u64, 6u64, 21u64, 21u64];
+    let arg_blocks: [|ba|::ArgumentBlockMeta; 3] = [
+        |ba|::ArgumentBlockMeta {
+            start_row: 0u32,
+            end_row: 3u32,
+            is_stop: false,
+            has_single_terminator_op: false,
+            terminator_op: 0u64
+        },
+        |ba|::ArgumentBlockMeta {
+            start_row: 3u32,
+            end_row: 5u32,
+            is_stop: false,
+            has_single_terminator_op: true,
+            terminator_op: 6u64
+        },
+        |ba|::ArgumentBlockMeta {
+            start_row: 5u32,
+            end_row: 7u32,
+            is_stop: false,
+            has_single_terminator_op: true,
+            terminator_op: 21u64
+        }
+    ];
+    let arg_regs: [|ba|::BindingRegister; 6] = [
+        mk_bind_reg(0u16, 1u32, false, 0u64, false, 0u32, 0u8, false, 0u32, false, z128, z128),
+        mk_bind_reg(0u16, 1u32, false, 0u64, false, 0u32, 0u8, false, 0u32, false, z128, z128),
+        mk_bind_reg(0u16, 1u32, false, 0u64, true, 0u32, 0u8, true, 0u32, false, z128, z128),
+        mk_bind_reg(0u16, 1u32, false, 0u64, true, 1u32, 0u8, true, 1u32, false, z128, z128),
+        mk_bind_reg(0u16, 1u32, false, 0u64, true, 2u32, 0u8, true, 3u32, false, z128, z128),
+        mk_bind_reg(0u16, 1u32, false, 0u64, true, 3u32, 0u8, true, 5u32, false, z128, z128)
+    ];
+    let arg_origins: [|ba|::RegisterOriginMeta; 6] = [
+        |ba|::RegisterOriginMeta {
+            class_id: 0u16,
+            scalar_type_tag: 16u32,
+            origin_kind: |ba|::ARG_ORIGIN_ENTRY_PARAMETER,
+            origin_instruction: 0u32,
+            origin_value: 3u64,
+            origin_parameter_index: 2u32,
+            has_def_param_slot: true,
+            def_param_slot: 2u32,
+            has_source_value_op: false,
+            source_value_op: 0u64
+        },
+        |ba|::RegisterOriginMeta {
+            class_id: 0u16,
+            scalar_type_tag: 16u32,
+            origin_kind: |ba|::ARG_ORIGIN_ENTRY_PARAMETER,
+            origin_instruction: 0u32,
+            origin_value: 4u64,
+            origin_parameter_index: 3u32,
+            has_def_param_slot: true,
+            def_param_slot: 3u32,
+            has_source_value_op: false,
+            source_value_op: 0u64
+        },
+        |ba|::RegisterOriginMeta {
+            class_id: 0u16,
+            scalar_type_tag: 16u32,
+            origin_kind: |ba|::ARG_ORIGIN_INSTRUCTION_RESULT,
+            origin_instruction: 0u32,
+            origin_value: 3u64,
+            origin_parameter_index: 0u32,
+            has_def_param_slot: true,
+            def_param_slot: 2u32,
+            has_source_value_op: true,
+            source_value_op: 3u64
+        },
+        |ba|::RegisterOriginMeta {
+            class_id: 0u16,
+            scalar_type_tag: 16u32,
+            origin_kind: |ba|::ARG_ORIGIN_INSTRUCTION_RESULT,
+            origin_instruction: 1u32,
+            origin_value: 4u64,
+            origin_parameter_index: 0u32,
+            has_def_param_slot: true,
+            def_param_slot: 3u32,
+            has_source_value_op: true,
+            source_value_op: 4u64
+        },
+        |ba|::RegisterOriginMeta {
+            class_id: 0u16,
+            scalar_type_tag: 16u32,
+            origin_kind: |ba|::ARG_ORIGIN_INSTRUCTION_RESULT,
+            origin_instruction: 3u32,
+            origin_value: 2u64,
+            origin_parameter_index: 0u32,
+            has_def_param_slot: true,
+            def_param_slot: 1u32,
+            has_source_value_op: false,
+            source_value_op: 0u64
+        },
+        |ba|::RegisterOriginMeta {
+            class_id: 0u16,
+            scalar_type_tag: 16u32,
+            origin_kind: |ba|::ARG_ORIGIN_INSTRUCTION_RESULT,
+            origin_instruction: 5u32,
+            origin_value: 2u64,
+            origin_parameter_index: 0u32,
+            has_def_param_slot: true,
+            def_param_slot: 1u32,
+            has_source_value_op: false,
+            source_value_op: 0u64
+        }
+    ];
+    let leaf_anchor: |ba|::ArgumentAnchor = |ba|::ArgumentAnchor {
+        kind: |ba|::ANCHOR_LEAF,
+        copy_count: 0u32,
+        ordinal: 0u32,
+        compare_imm: 0i64
+    };
+    mutable slots_ok: [|ba|::ForwardedArgumentSlot; 2] = [
+        |ba|::ForwardedArgumentSlot {
+            caller_id: 13404u64,
+            operation_id: 6u64,
+            target_id: 14218u64,
+            slot_index: 1u32,
+            formal_value: 2u64,
+            parameter_index: 2u32,
+            actual_value: 3u64,
+            anchor: leaf_anchor,
+            scalar_type_tag: 16u32,
+            observations: 0u32
+        },
+        |ba|::ForwardedArgumentSlot {
+            caller_id: 13404u64,
+            operation_id: 21u64,
+            target_id: 14218u64,
+            slot_index: 1u32,
+            formal_value: 2u64,
+            parameter_index: 3u32,
+            actual_value: 4u64,
+            anchor: leaf_anchor,
+            scalar_type_tag: 16u32,
+            observations: 0u32
+        }
+    ];
+    let summary_ok: |ba|::ArgumentAuditSummary = |ba|::observe_forwarded_arguments(
+        13404u64,
+        0u64,
+        @arg_blocks[..],
+        @arg_regs[..],
+        @arg_origins[..],
+        @arg_rows[..],
+        @arg_row_ops[..],
+        @mutable slots_ok[..]
+    );
+    require_true(summary_ok.checked_slots == 2u64 && summary_ok.observations == 2u64 && summary_ok.disagreements == 0u64 && summary_ok.unresolved == 0u64);
+
+    // Scalar mismatch on slot 0 records a disagreement.
+    mutable bad_origins: [|ba|::RegisterOriginMeta; 6] = arg_origins;
+    bad_origins[4u64].scalar_type_tag = 32u32;
+    mutable slots_bad: [|ba|::ForwardedArgumentSlot; 2] = [
+        |ba|::ForwardedArgumentSlot {
+            caller_id: 13404u64,
+            operation_id: 6u64,
+            target_id: 14218u64,
+            slot_index: 1u32,
+            formal_value: 2u64,
+            parameter_index: 2u32,
+            actual_value: 3u64,
+            anchor: leaf_anchor,
+            scalar_type_tag: 16u32,
+            observations: 0u32
+        },
+        |ba|::ForwardedArgumentSlot {
+            caller_id: 13404u64,
+            operation_id: 21u64,
+            target_id: 14218u64,
+            slot_index: 1u32,
+            formal_value: 2u64,
+            parameter_index: 3u32,
+            actual_value: 4u64,
+            anchor: leaf_anchor,
+            scalar_type_tag: 16u32,
+            observations: 0u32
+        }
+    ];
+    let summary_bad: |ba|::ArgumentAuditSummary = |ba|::observe_forwarded_arguments(
+        13404u64,
+        0u64,
+        @arg_blocks[..],
+        @arg_regs[..],
+        @bad_origins[..],
+        @arg_rows[..],
+        @arg_row_ops[..],
+        @mutable slots_bad[..]
+    );
+    require_true(summary_bad.disagreements == 1u64 && summary_bad.checked_slots == 1u64);
+
+    // Nested anchor classifies copy as unresolved + unresolved_disagreement instead of hard disagreement.
+    let nested_anchor: |ba|::ArgumentAnchor = |ba|::ArgumentAnchor {
+        kind: |ba|::ANCHOR_NESTED,
+        copy_count: 0u32,
+        ordinal: 0u32,
+        compare_imm: 0i64
+    };
+    mutable slots_nested: [|ba|::ForwardedArgumentSlot; 2] = [
+        |ba|::ForwardedArgumentSlot {
+            caller_id: 13404u64,
+            operation_id: 6u64,
+            target_id: 14218u64,
+            slot_index: 1u32,
+            formal_value: 2u64,
+            parameter_index: 2u32,
+            actual_value: 3u64,
+            anchor: nested_anchor,
+            scalar_type_tag: 16u32,
+            observations: 0u32
+        },
+        |ba|::ForwardedArgumentSlot {
+            caller_id: 13404u64,
+            operation_id: 21u64,
+            target_id: 14218u64,
+            slot_index: 1u32,
+            formal_value: 2u64,
+            parameter_index: 3u32,
+            actual_value: 4u64,
+            anchor: leaf_anchor,
+            scalar_type_tag: 16u32,
+            observations: 0u32
+        }
+    ];
+    let summary_nested: |ba|::ArgumentAuditSummary = |ba|::observe_forwarded_arguments(
+        13404u64,
+        0u64,
+        @arg_blocks[..],
+        @arg_regs[..],
+        @bad_origins[..],
+        @arg_rows[..],
+        @arg_row_ops[..],
+        @mutable slots_nested[..]
+    );
+    require_true(summary_nested.disagreements == 0u64 && summary_nested.unresolved == 1u64 && summary_nested.unresolved_disagreements == 1u64);
+
+    // CompareZero anchor identifies the matching copy followed by CompareZero(dst) with identical op.
+    let cmp_rows: [|ba|::BindingSite; 3] = [
+        mk_bind_site(20u32, |ba|::BIND_SITE_COPY_I64, 0u8, 1u8, 2u32, 0u32, 1u8, 4u32, 0u32, 0u32),
+        mk_bind_site(21u32, |ba|::BIND_SITE_COPY_I64, 0u8, 1u8, 3u32, 0u32, 1u8, 5u32, 0u32, 0u32),
+        mk_bind_site(22u32, |ba|::BIND_SITE_COMPARE_ZERO, 0u8, 1u8, 5u32, 0u32, 0u8, 0u32, 0u32, 0u32)
+    ];
+    let cmp_ops: [u64; 3] = [99u64, 99u64, 99u64];
+    let cmp_anchor: |ba|::ArgumentAnchor = |ba|::ArgumentAnchor {
+        kind: |ba|::ANCHOR_COMPARE_ZERO,
+        copy_count: 2u32,
+        ordinal: 1u32,
+        compare_imm: 0i64
+    };
+    require_true(|ba|::anchor_identifies(cmp_anchor, 0u64, 3u64, 1u64, 5u32, @cmp_rows[..], @cmp_ops[..]));
+    require_true(!|ba|::anchor_identifies(cmp_anchor, 0u64, 3u64, 1u64, 4u32, @cmp_rows[..], @cmp_ops[..]));
 }
