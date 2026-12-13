@@ -5914,8 +5914,8 @@ machine resolve_atom(
             true -> i + 9,
             _ -> i + 5
         };
-        let vi: |lcor|::VariantInfo = match (is_plain || is_q) && did > 0 && did < |arena|::MAX_DECLS && did == sum_did {
-            true -> |lcor|::find_sum_variant(src, prog, did, |lcor|::tok_abs_start(ts, v_tok, base), |lcor|::tok_len(ts, v_tok)),
+        let vi: |lcor|::VariantInfo = match (is_plain || is_q) && |lcor|::matches_data_owner(prog, did, sum_did) {
+            true -> |lcor|::find_sum_variant(src, prog, sum_did, |lcor|::tok_abs_start(ts, v_tok, base), |lcor|::tok_len(ts, v_tok)),
             _ -> |lcor|::VariantInfo {
                     found: false,
                     slot: 0,

@@ -1347,6 +1347,19 @@ public data VariantInfo [copy] {
     field_count: u64;
 }
 
+// Membership, construction and patterns name either the concrete data
+// declaration or its template. Resolve payloads on the concrete declaration.
+public machine matches_data_owner(
+    prog: @|pops|::ProgramArena,
+    named: u64,
+    concrete: u64
+) -> bool
+    terminates?
+{
+    named > 0 && named <= prog.decl_count && concrete > 0 && concrete <= prog.decl_count && concrete < |arena|::MAX_DECLS && (named == concrete
+        || prog.decls[concrete].mono_origin_decl == named)
+}
+
 public machine find_sum_variant(
     src: @[u8],
     prog: @|pops|::ProgramArena,

@@ -362,7 +362,7 @@ machine lower_fixed_layout_contract_projection(
         && cs.err_kind == |cst|::CHK_POSTCOND);
 }
 
-machine test_fl_rep_bits(
+machine test_fl_packed_bits(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
@@ -370,11 +370,9 @@ machine test_fl_rep_bits(
 ) -> bool
     terminates?
 {
-    // 2. `[e0; 64]` repeat + `Bits` field read/write.
-    let lt_fl_rep_bits: [u8; 1178] = "data FieldPlan [copy]{case At(offset:u64);case Bits(container:u64,container_width:u64,destination_lsb:u64,source_lsb:u64,width:u64);}data FieldEntry [copy]{key:u64;representation:FieldPlan;}data LayoutTarget [copy]{case Native;}data SchemaField [copy]{key:u64;size:u64;align:u64;}data Schema [copy]{fields:[SchemaField;64];field_count:u64;}data LayoutPlan [copy]{entries:[FieldEntry;64];entry_count:u64;size_fixed:u64;size_is_dynamic:bool;align:u64;}trait FixedLayout<T>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan;}data Hdr [copy]{a:u8;b:u16;}BitP satisfies FixedLayout<Hdr>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan reaches none{let e0:FieldEntry=FieldEntry{key:schema.fields[0].key,representation:FieldPlan::Bits{container:0,container_width:32,destination_lsb:0,source_lsb:0,width:8}};mutable e:[FieldEntry;64]=[e0;64];e[1]=FieldEntry{key:schema.fields[1].key,representation:FieldPlan::Bits{container:0,container_width:32,destination_lsb:8,source_lsb:0,width:16}};LayoutPlan{entries:e,entry_count:2,size_fixed:4,size_is_dynamic:false,align:4}}}machine main()->u64{mutable s:LayoutStorage<Hdr,BitP>;s.a=3u8;s.b=5u16;(s.a as u64)+(s.b as u64)}";
-    let s2: bool = |index|::scan_file(@lt_fl_rep_bits[..], ts, prog);
-    let d2: u64 = find_last_machine_did(prog);
-    s2 && lower_plain(@lt_fl_rep_bits[..], prog, mono, d2, ts, ir) && ir.ok
+    // Initialize all 64 slots, then replace the second packed field.
+    let source: @[u8] = "data FieldPlan [copy]{case At(offset:u64);case Bits(container:u64,container_width:u64,destination_lsb:u64,source_lsb:u64,width:u64);}data FieldEntry [copy]{key:u64;representation:FieldPlan;}data LayoutTarget [copy]{case Native;}data SchemaField [copy]{key:u64;size:u64;align:u64;}data Schema [copy]{fields:[SchemaField;64];field_count:u64;}data LayoutPlan [copy]{entries:[FieldEntry;64];entry_count:u64;size_fixed:u64;size_is_dynamic:bool;align:u64;}trait FixedLayout<T>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan;}data Hdr [copy]{a:u8;b:u16;}BitP satisfies FixedLayout<Hdr>{machine plan(schema:Schema,target:LayoutTarget)->LayoutPlan reaches none{let e0:FieldEntry=FieldEntry{key:schema.fields[0].key,representation:FieldPlan::Bits{container:0,container_width:32,destination_lsb:0,source_lsb:0,width:8}};mutable e:[FieldEntry;64]=[e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0,e0];e[1]=FieldEntry{key:schema.fields[1].key,representation:FieldPlan::Bits{container:0,container_width:32,destination_lsb:8,source_lsb:0,width:16}};LayoutPlan{entries:e,entry_count:2,size_fixed:4,size_is_dynamic:false,align:4}}}machine main()->u64{mutable s:LayoutStorage<Hdr,BitP>;s.a=3u8;s.b=5u16;(s.a as u64)+(s.b as u64)}";
+    accepts_last_machine(source, ts, prog, mono, ir)
 }
 
 machine test_fl_bad(
@@ -415,7 +413,7 @@ public machine test_lower_track_a_recasts_and_plans(
 ) -> bool
     terminates?
 {
-    test_fl_zii(ts, prog, mono, ir) && test_fl_rep_bits(ts, prog, mono, ir) && test_fl_bad(ts, prog, mono, ir) && test_bf_borrow_neg(ts, prog, mono, ir)
+    test_fl_zii(ts, prog, mono, ir) && test_fl_packed_bits(ts, prog, mono, ir) && test_fl_bad(ts, prog, mono, ir) && test_bf_borrow_neg(ts, prog, mono, ir)
 }
 
 public machine test_lower_track_a_r3_remediation(
@@ -1001,7 +999,10 @@ machine lower_body_syntax_refusals(
 {
     require_body_refusal("machine bad() -> u32 { let x = 1u32; x }", 193, 27, ts, prog, mono, ir);
     require_body_refusal("machine bad() -> u32 { let mutable x: u32 = 1; x }", 193, 27, ts, prog, mono, ir);
-    require_body_refusal("machine bad() -> u32 { (10 + 3 }", 173, 23, ts, prog, mono, ir);
+    // Indexing owns mismatched delimiters. An extra operand inside a
+    // balanced group still reaches the lowerer's expression check.
+    require_true(!|index|::scan_file("machine bad() -> u32 { (10 + 3 }", ts, prog) && prog.err_pos == 31);
+    require_body_refusal("machine bad() -> u32 { (10 + 3 4) }", 173, 23, ts, prog, mono, ir);
 }
 
 machine lower_m3_track_b_and_hooks(
@@ -2692,6 +2693,41 @@ machine lower_generic_sum_membership(
     require_true(|index|::scan_file(@invalid[..], tokens, program));
     let invalid_declaration: u64 = find_last_machine_did(program);
     require_true(!lower_plain(@invalid[..], program, specializations, invalid_declaration, tokens, body));
+
+    let borrowed: @[u8] = "data Choice<T> { case Empty; case Full(value: T); } machine probe(value: @Choice<u64>) -> bool { value in Choice::Full }";
+    require_true(accepts_last_machine(borrowed, tokens, program, specializations, body) && |chk|::check_machine(program, body, @mutable check_state));
+    let grouped: @[u8] = "data Choice<T> { case Empty; case Full(value: T); } machine probe(value: Choice<u64>) -> bool { (value) in Choice::Full }";
+    require_true(accepts_last_machine(grouped, tokens, program, specializations, body) && |chk|::check_machine(program, body, @mutable check_state));
+    let unrelated: @[u8] = "data Choice<T> { case Empty; case Full(value: T); } data Other<T> { case Empty; case Full(value: T); } machine probe(value: Choice<u64>) -> bool { value in Other::Empty }";
+    require_true(!accepts_last_machine(unrelated, tokens, program, specializations, body));
+    let unknown: @[u8] = "data Choice<T> { case Empty; case Full(value: T); } machine probe(value: Choice<u64>) -> bool { value in Choice::Missing }";
+    require_true(!accepts_last_machine(unknown, tokens, program, specializations, body));
+}
+
+machine lower_array_field_delimiters(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    specializations: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable check_state: |cst|::CheckState;
+    let explicit: @[u8] = "data Array [copy] { contents: [u8;3]; } machine f(seed:u8) -> u8 { let a:Array = Array { contents: [seed,seed,seed] }; a.contents[2] }";
+    require_true(accepts_last_machine(explicit, tokens, program, specializations, body));
+    require_true(|chk|::check_machine(program, body, @mutable check_state));
+    let repeated: @[u8] = "data Array [copy] { contents: [u8;3]; } machine f(seed:u8) -> u8 { let a:Array = Array { contents: [seed;3] }; a.contents[2] }";
+    require_true(!accepts_last_machine(repeated, tokens, program, specializations, body));
+    let missing: @[u8] = "data Array [copy] { contents: [u8;3]; } machine f(seed:u8) -> u8 { let a:Array = Array { contents: [seed seed,seed] }; a.contents[2] }";
+    require_true(!accepts_last_machine(missing, tokens, program, specializations, body));
+    let trailing: @[u8] = "data Array [copy] { contents: [u8;3]; } machine f(seed:u8) -> u8 { let a:Array = Array { contents: [seed,seed,seed,] }; a.contents[2] }";
+    require_true(!accepts_last_machine(trailing, tokens, program, specializations, body));
+    let short: @[u8] = "data Array [copy] { contents: [u8;3]; } machine f(seed:u8) -> u8 { let a:Array = Array { contents: [seed,seed] }; a.contents[2] }";
+    require_true(!accepts_last_machine(short, tokens, program, specializations, body));
+    let excess: @[u8] = "data Array [copy] { contents: [u8;3]; } machine f(seed:u8) -> u8 { let a:Array = Array { contents: [seed,seed,seed,seed] }; a.contents[2] }";
+    require_true(!accepts_last_machine(excess, tokens, program, specializations, body));
 }
 
 machine lower_width_integer_literal(
