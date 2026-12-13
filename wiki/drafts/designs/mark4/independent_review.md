@@ -1,5 +1,9 @@
 # Independent review brief
 
+**Do not merge this draft or delete its head branch.** You may redesign the Omega-written compiler freely for this experiment, including replacing the RFC's proposed mechanisms. Keep Rust fixed as the reference. Report negative results as well as wins.
+
+Commit and push each checkpoint. A local worktree and a PR comment are insufficient to preserve code. For parallel variants push separate named branches and record their remote refs and commit hashes in the review. Only commits pushed or explicitly integrated into `work/docs-mark4-rfc` are part of that shared branch. Coordinate shared updates, fast-forward only, and verify the remote head after pushing. Preserve the original comparison commits. Closing the PR and deleting a branch are separate operations.
+
 Start from the draft PR head on `work/docs-mark4-rfc`. Record the exact commit you read. Use a separate worker and branch for proposed changes so reviewers can compare the same starting point. Read [the decision request](README.md) and the [experiment](experimental_design.md) first.
 
 ## Questions for separate reviews

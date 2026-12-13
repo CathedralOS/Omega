@@ -1,5 +1,9 @@
 # Mark IV · Evidence-preserving compiler architecture
 
+> **Experiment only. Do not merge.** Keep `work/docs-mark4-rfc` as a durable research branch. This draft PR is a discussion venue. Any production adoption requires a separate proposal and PR.
+
+Investigators have full architectural freedom within the Omega-written compiler and these research documents. Replace the proposed design, change internal boundaries, discard assumptions, try competing implementations or show that the existing architecture wins. The scope, measured behavior, independent checks and unchanged Rust control make results comparable. Record any departure from current contracts as an experimental result. Never count a weakened check as a successful implementation.
+
 **Draft request for comments.** A caller can appear safe if lowering never asks the checker to prove its precondition. A verifier can also count every emitted proof and still miss that omission. Can Omega expose this class of error at the first boundary where it occurs, at a cost we can afford?
 
 Start with one imported function. Compile the same caller while its declaration is resident and after the loader evicts it. A reviewer supplies the expected contract independently. If preserving the existing summary fixes the problem, keep that small repair. A broader design earns its place only by addressing additional failures.
@@ -23,6 +27,6 @@ Should we invest in a shared mechanism for tracking identities and edits, keep t
 | [Acceptance criteria](acceptance_criteria.md) | Which outcomes stop, narrow or advance the work? |
 | [Independent review](independent_review.md) | Where do the 18 historical concerns fit? |
 
-This branch proposes a study. It changes no compiler, artifact format, Build default, trusted boundary or [language specification](../../../spec/). Production repairs and Linux self-host qualification can proceed independently. A successful experiment would justify a separate implementation proposal with measured costs. A rewrite would require its own decision.
+The initial RFC changes documentation only. Experiments do not change the governing [language specification](../../../spec/) or authorize deployment. Production repairs and Linux self-host qualification can proceed independently.
 
 The historical review examined [22f33e346292](https://github.com/CathedralOS/Omega/tree/22f33e3462920ac2ab6b4f7142966c58dfde15ad) and [subsequent changes](https://github.com/CathedralOS/Omega/compare/22f33e3462920ac2ab6b4f7142966c58dfde15ad...45aa44751674d3147939c47977bf8869ec1a56af). Its findings motivate tests. Reproduce each on a pinned candidate before calling it a current defect. No experiment results are claimed here.
