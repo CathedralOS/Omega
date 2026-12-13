@@ -143,9 +143,13 @@ fn complete_frontier_cannot_spend_one_claim_on_two_fields() {
     }
     validate(&root).unwrap();
     // A repeated leaf in a malformed declaration cannot cover the unused claim.
-    let StructuralTypeShape::Record { fields, .. } = &mut root.shape else {
-        unreachable!()
-    };
-    fields[64].identity = fields[0].identity;
-    assert!(validate(&root).is_err());
+    // Try both a slot above bit 63 and a path consumed in the sorted prefix.
+    for (first, last) in [(65, 65), (1, 65), (1, 1)] {
+        let StructuralTypeShape::Record { fields, .. } = &mut root.shape else {
+            unreachable!()
+        };
+        fields[0].identity = TerminalIdentityIndex(first);
+        fields[64].identity = TerminalIdentityIndex(last);
+        assert_eq!(validate(&root).is_ok(), first != last);
+    }
 }

@@ -13,16 +13,17 @@ pub fn validate_complete_claim_frontier<'a>(
         .into_iter()
         .filter(|path| path.starts_with(region) || region.starts_with(path))
         .collect();
-    if held.len() > 1 {
-        if !held.is_sorted() {
-            held.sort_unstable();
-        }
-        if held.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err("complete value repeats a live claim path");
-        }
-    }
-    let consumed = visit(possible, root, &mut Vec::new(), region, &held, selected)?;
-    if consumed != held.len() {
+    let mut frontier =
+        super::ClaimFrontier::new(&mut held).ok_or("complete value repeats a live claim path")?;
+    visit(
+        possible,
+        root,
+        &mut Vec::new(),
+        region,
+        &mut frontier,
+        selected,
+    )?;
+    if !frontier.is_complete() {
         return Err("complete value has a claim outside its declared frontier");
     }
     Ok(())
@@ -257,19 +258,18 @@ fn visit(
     current: StructuralTypeId,
     path: &mut Vec<Path>,
     region: &[Path],
-    held: &[&[Path]],
+    frontier: &mut super::ClaimFrontier<'_>,
     selected: &dyn Fn(&[Path], StructuralCaseId) -> bool,
-) -> Result<usize, &'static str> {
+) -> Result<(), &'static str> {
     let (row, contains_child_claim) = possible.claim_at(possible.claim_slot(current)?)?;
     if row.owns_linear_claim || super::unknown_owned_claims(row) {
-        return held
-            .binary_search(&path.as_slice())
-            .is_ok()
-            .then_some(1)
+        return frontier
+            .consume(path)
+            .then_some(())
             .ok_or("complete value is missing its declaration-owned claim");
     }
     if !contains_child_claim {
-        return Ok(0);
+        return Ok(());
     }
     if let Some((step, tail)) = region.split_first() {
         let fields = match (&row.shape, step) {
@@ -293,22 +293,22 @@ fn visit(
                 })
                 .ok_or("complete value region has no exact payload field")?;
                 path.extend([step.clone(), Path::Field(*field)]);
-                let count = match member.field_type.as_structural() {
-                    Some(child) => visit(possible, child, path, rest, held, selected),
-                    None if rest.is_empty() => Ok(0),
+                match member.field_type.as_structural() {
+                    Some(child) => visit(possible, child, path, rest, frontier, selected),
+                    None if rest.is_empty() => Ok(()),
                     None => Err("complete value region projects through a scalar"),
                 }?;
                 path.truncate(path.len() - 2);
-                return Ok(count);
+                return Ok(());
             }
             (StructuralTypeShape::FixedArray { element, length }, Path::FixedIndex(index)) => {
                 if length.literal().is_none_or(|length| *index >= length) {
                     return Err("complete value region has no exact array element");
                 }
                 path.push(step.clone());
-                let count = visit(possible, *element, path, tail, held, selected)?;
+                visit(possible, *element, path, tail, frontier, selected)?;
                 path.pop();
-                return Ok(count);
+                return Ok(());
             }
             _ => return Err("complete value region has no owned storage path"),
         };
@@ -320,40 +320,38 @@ fn visit(
         })
         .ok_or("complete value region has no exact field")?;
         path.push(step.clone());
-        let count = match member.field_type.as_structural() {
-            Some(child) => visit(possible, child, path, tail, held, selected),
-            None if tail.is_empty() => Ok(0),
+        match member.field_type.as_structural() {
+            Some(child) => visit(possible, child, path, tail, frontier, selected),
+            None if tail.is_empty() => Ok(()),
             None => Err("complete value region projects through a scalar"),
         }?;
         path.pop();
-        return Ok(count);
+        return Ok(());
     }
     if let StructuralTypeShape::FixedArray { element, length } = &row.shape {
         let length = length
             .literal()
             .ok_or("complete value requires a closed array extent")?;
         if length == 0 {
-            return Ok(0);
+            return Ok(());
         }
-        let mut count = 0;
         path.push(Path::FixedIndex(0));
         for index in 0..length {
             *path.last_mut().expect("array path has its current index") = Path::FixedIndex(index);
-            count += visit(possible, *element, path, &[], held, selected)?;
+            visit(possible, *element, path, &[], frontier, selected)?;
         }
         path.pop();
-        return Ok(count);
+        return Ok(());
     }
-    let fields = |fields: &[terminal_psi::StructuralFieldDeclaration], path: &mut Vec<Path>| {
-        let mut count = 0;
+    let mut fields = |fields: &[terminal_psi::StructuralFieldDeclaration], path: &mut Vec<Path>| {
         for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
             if let Some(child) = field.field_type.as_structural() {
                 path.push(Path::Field(field.identity));
-                count += visit(possible, child, path, &[], held, selected)?;
+                visit(possible, child, path, &[], frontier, selected)?;
                 path.pop();
             }
         }
-        Ok::<_, &'static str>(count)
+        Ok::<_, &'static str>(())
     };
     match &row.shape {
         StructuralTypeShape::Record { fields: common, .. } => fields(common, path),
@@ -361,12 +359,12 @@ fn visit(
             let case = exactly_one(cases.iter(), |case| selected(path, case.id))
                 .ok_or("complete value has no unique established case")?;
             path.push(Path::Case(case.id));
-            let mut count = fields(&case.fields, path)?;
+            fields(&case.fields, path)?;
             path.pop();
             if let Some(common) = row.shape.direct_fields() {
-                count += fields(common, path)?;
+                fields(common, path)?;
             }
-            Ok(count)
+            Ok(())
         }
         _ => Err("complete value claim frontier has no owned child geometry"),
     }

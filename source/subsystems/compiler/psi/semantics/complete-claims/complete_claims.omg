@@ -1,7 +1,6 @@
 // 1:1 Omega port of `structural/owned_structure/complete_claims.rs`:
 // - `ClaimRoster` duplicate-ID rejection and 4-state DFS by-value claim reachability & cycle detection
-// - flat sorted-slice claim frontier lookup (replacing `BTreeSet` with sorted slice + binary search)
-// - `visit` region-prefix projection and whole-frontier claim counting (`Record`, `Sum`, `FixedArray`)
+// - consume each held claim once, using packed slot marks for shuffled leaves
 
 public const ERR_OK: u32 = 0u32;
 public const ERR_DUPLICATE_DECL: u32 = 1u32;
@@ -14,6 +13,7 @@ public const ERR_INVALID_REGION: u32 = 7u32;
 public const ERR_MISSING_ACTIVE_CASE: u32 = 8u32;
 public const ERR_INACTIVE_CASE: u32 = 9u32;
 public const ERR_OPEN_ARRAY_EXTENT: u32 = 10u32;
+public const ERR_SHORT_SCRATCH: u32 = 11u32;
 
 public const STATE_UNKNOWN: u8 = 0u8;
 public const STATE_ACTIVE: u8 = 1u8;
@@ -169,8 +169,7 @@ machine clear_states_loop(
     terminates by len - idx
 {
     match idx >= len {
-        true -> {
-        },
+        true -> {},
         false -> {
             states[idx] = STATE_UNKNOWN;
             clear_states_loop(states, len, idx + 1u64)
@@ -448,39 +447,29 @@ public machine held_contains_key(
     sorted_keys: @[u64],
     target: u64
 ) -> bool {
-    held_contains_loop(sorted_keys, target, 0u64, sorted_keys.length)
+    lookup_held_slot(sorted_keys, target, 0u64, sorted_keys.length).found
 }
 
-machine held_contains_loop(
+machine lookup_held_slot(
     sorted_keys: @[u64],
     target: u64,
-    lo: u64,
-    hi: u64
-) -> bool
-    requires lo <= hi && hi <= sorted_keys.length
-    terminates by hi - lo
+    start: u64,
+    end: u64
+) -> LookupSlot
+    requires start <= end && end <= sorted_keys.length
+    terminates by end - start
 {
-    match lo >= hi {
-        true -> false,
+    let missing: LookupSlot = LookupSlot { found: false, slot: 0u64 };
+    match start == end {
+        true -> missing,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match lo <= mid && mid < hi {
-                false -> false,
-                true ->
-                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
-                        false -> false,
-                        true -> {
-                            let cur: u64 = sorted_keys[mid];
-                            match cur == target {
-                                true -> true,
-                                false ->
-                                    match cur < target {
-                                        true -> held_contains_loop(sorted_keys, target, mid + 1u64, hi),
-                                        false -> held_contains_loop(sorted_keys, target, lo, mid)
-                                    }
-                            }
-                        }
-                    }
+            let middle: u64 = start + ((end - start) / 2u64);
+            transition {
+                middle < start || middle >= end -> missing,
+                end - (middle + 1u64) >= end - start || middle - start >= end - start -> missing,
+                sorted_keys[middle] == target -> LookupSlot { found: true, slot: middle },
+                sorted_keys[middle] < target -> lookup_held_slot(sorted_keys, target, middle + 1u64, end),
+                _ -> lookup_held_slot(sorted_keys, target, start, middle)
             }
         }
     }
@@ -517,20 +506,47 @@ machine is_strictly_ascending_loop(
     }
 }
 
-// Mirrors `validate_complete_claim_frontier` final check against expected frontier leaf keys.
-// Uses an O(N + M) sorted two-pointer scan when both inputs are strictly ascending, falling back
-// to O(N log M) binary search when expected keys are unsorted.
+// Strictly ascending leaves use the linear scan without touching scratch.
+// Shuffled leaves need one bit per held slot, independent of key magnitude.
 public machine validate_frontier_leaves(
     sorted_held_keys: @[u64],
-    expected_leaf_keys: @[u64]
+    expected_leaf_keys: @[u64],
+    matched: @mutable [u64]
 ) -> FrontierValidationResult {
-    match sorted_paths_have_duplicate(sorted_held_keys) {
-        true -> FrontierValidationResult { status: ERR_REPEATED_CLAIM, consumed: 0u64 },
-        false ->
-            match is_strictly_ascending_u64(sorted_held_keys) && is_strictly_ascending_u64(expected_leaf_keys) {
-                true -> validate_frontier_leaves_sorted(sorted_held_keys, expected_leaf_keys, 0u64, 0u64),
-                false -> validate_leaves_loop(sorted_held_keys, expected_leaf_keys, 0u64, 0u64)
+    transition {
+        sorted_paths_have_duplicate(sorted_held_keys) -> FrontierValidationResult { status: ERR_REPEATED_CLAIM, consumed: 0u64 },
+        is_strictly_ascending_u64(sorted_held_keys) && is_strictly_ascending_u64(expected_leaf_keys) ->
+            validate_frontier_leaves_sorted(sorted_held_keys, expected_leaf_keys, 0u64, 0u64),
+        _ -> {
+            let full_words: u64 = sorted_held_keys.length / 64u64;
+            let words: u64 = match sorted_held_keys.length % 64u64 == 0u64 {
+                true -> full_words,
+                false -> full_words + 1u64
+            };
+            match words <= matched.length {
+                false -> FrontierValidationResult { status: ERR_SHORT_SCRATCH, consumed: 0u64 },
+                true -> {
+                    clear_matches(matched, words);
+                    validate_shuffled_leaves(sorted_held_keys, expected_leaf_keys, matched, 0u64)
+                }
             }
+        }
+    }
+}
+
+machine clear_matches(
+    matched: @mutable [u64],
+    words: u64
+)
+    requires words <= matched.length
+    terminates by words
+{
+    match words == 0u64 {
+        true -> {},
+        false -> {
+            matched[words - 1u64] = 0u64;
+            clear_matches(matched, words - 1u64)
+        }
     }
 }
 
@@ -569,26 +585,31 @@ machine validate_frontier_leaves_sorted(
     }
 }
 
-machine validate_leaves_loop(
+machine validate_shuffled_leaves(
     sorted_held_keys: @[u64],
     expected_leaf_keys: @[u64],
-    idx: u64,
+    matched: @mutable [u64],
     consumed: u64
 ) -> FrontierValidationResult
-    requires idx <= expected_leaf_keys.length
-    requires consumed <= idx
-    terminates by expected_leaf_keys.length - idx
+    requires consumed <= expected_leaf_keys.length
+    terminates by expected_leaf_keys.length - consumed
 {
-    match idx >= expected_leaf_keys.length {
-        true ->
-            match consumed != sorted_held_keys.length {
-                true -> FrontierValidationResult { status: ERR_EXTRA_CLAIM, consumed: consumed },
-                false -> FrontierValidationResult { status: ERR_OK, consumed: consumed }
-            },
-        false ->
-            match held_contains_key(sorted_held_keys, expected_leaf_keys[idx]) {
-                false -> FrontierValidationResult { status: ERR_MISSING_CLAIM, consumed: consumed },
-                true -> validate_leaves_loop(sorted_held_keys, expected_leaf_keys, idx + 1u64, consumed + 1u64)
+    transition {
+        consumed == expected_leaf_keys.length && consumed == sorted_held_keys.length -> FrontierValidationResult { status: ERR_OK, consumed: consumed },
+        consumed == expected_leaf_keys.length -> FrontierValidationResult { status: ERR_EXTRA_CLAIM, consumed: consumed },
+        _ -> {
+            let claim: LookupSlot = lookup_held_slot(sorted_held_keys, expected_leaf_keys[consumed], 0u64, sorted_held_keys.length);
+            let word: u64 = claim.slot / 64u64;
+            let bit: u64 = 1u64 << (claim.slot % 64u64);
+            transition {
+                !claim.found -> FrontierValidationResult { status: ERR_MISSING_CLAIM, consumed: consumed },
+                word >= matched.length -> FrontierValidationResult { status: ERR_SHORT_SCRATCH, consumed: consumed },
+                (matched[word] & bit) != 0u64 -> FrontierValidationResult { status: ERR_REPEATED_CLAIM, consumed: consumed },
+                _ -> {
+                    matched[word] = matched[word] | bit;
+                    validate_shuffled_leaves(sorted_held_keys, expected_leaf_keys, matched, consumed + 1u64)
+                }
             }
+        }
     }
 }

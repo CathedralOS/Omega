@@ -517,6 +517,61 @@ pub fn validate_accounted_descendants(
     )
 }
 
+/// Consume a sorted prefix directly. On the first out-of-order leaf, freeze
+/// the remaining slots and mark each one once, with the first word inline.
+struct ClaimFrontier<'a> {
+    suffix: &'a [&'a [StructuralPathSegment]],
+    matched: usize,
+    first_word: u64,
+    other_words: Box<[u64]>,
+}
+
+impl<'a> ClaimFrontier<'a> {
+    fn new(paths: &'a mut [&[StructuralPathSegment]]) -> Option<Self> {
+        if !paths.is_sorted() {
+            paths.sort_unstable();
+        }
+        if paths.windows(2).any(|pair| pair[0] == pair[1]) {
+            return None;
+        }
+        Some(Self {
+            suffix: paths,
+            matched: 0,
+            first_word: 0,
+            other_words: Box::default(),
+        })
+    }
+
+    fn consume(&mut self, path: &[StructuralPathSegment]) -> bool {
+        if self.matched == 0 && self.suffix.first() == Some(&path) {
+            self.suffix = &self.suffix[1..];
+            return true;
+        }
+        let Ok(slot) = self.suffix.binary_search(&path) else {
+            return false;
+        };
+        let word = if slot < 64 {
+            &mut self.first_word
+        } else {
+            if self.other_words.is_empty() {
+                self.other_words = vec![0; self.suffix.len().div_ceil(64) - 1].into_boxed_slice();
+            }
+            &mut self.other_words[slot / 64 - 1]
+        };
+        let bit = 1u64 << (slot % 64);
+        if *word & bit != 0 {
+            return false;
+        }
+        *word |= bit;
+        self.matched += 1;
+        true
+    }
+
+    fn is_complete(&self) -> bool {
+        self.matched == self.suffix.len()
+    }
+}
+
 pub fn validate_owned_claim_frontier<'claims>(
     possible: &ClaimTypes<'_>,
     selected_type: StructuralTypeId,
@@ -538,23 +593,8 @@ pub fn validate_owned_claim_frontier<'claims>(
         }
         claims.push(claim);
     }
-    if !claims.is_sorted() {
-        claims.sort_unstable();
-    }
-    if claims.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err("owned value claims overlap an ancestor or repeat a path");
-    }
-
-    // The sorted slots stay fixed for the walk. Mark each slot at most once.
-    let mut inline = 0u64;
-    let mut wide;
-    let matched = if claims.len() <= 64 {
-        std::slice::from_mut(&mut inline)
-    } else {
-        wide = vec![0u64; claims.len().div_ceil(64)];
-        wide.as_mut_slice()
-    };
-    let mut matched_count = 0usize;
+    let mut frontier = ClaimFrontier::new(&mut claims)
+        .ok_or("owned value claims overlap an ancestor or repeat a path")?;
 
     // Resume a field group or array at its path prefix. No pending child
     // needs its own copy of the path.
@@ -620,16 +660,9 @@ pub fn validate_owned_claim_frontier<'claims>(
             .and_then(|slot| possible.claim_at(slot))
             .map_err(|_| "owned value type is absent")?;
         if current_type.owns_linear_claim || unknown_owned_claims(current_type) {
-            let Ok(index) = claims.binary_search(&path.as_slice()) else {
-                return Err("owned value has no exact live nominal claim");
-            };
-            let word = &mut matched[index / 64];
-            let bit = 1u64 << (index % 64);
-            if *word & bit != 0 {
+            if !frontier.consume(&path) {
                 return Err("owned value has no exact live nominal claim");
             }
-            *word |= bit;
-            matched_count += 1;
             continue;
         }
         if !contains_child_claim {
@@ -688,7 +721,7 @@ pub fn validate_owned_claim_frontier<'claims>(
             });
         }
     }
-    if matched_count != claims.len() {
+    if !frontier.is_complete() {
         return Err("owned value has claims outside its selected nominal frontier");
     }
     Ok(())
