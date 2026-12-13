@@ -807,23 +807,29 @@ mod tests {
 
     #[test]
     fn atomic_demand_requires_matching_atomic_supply() {
-        let mut supplied_ops = AtomicPermissions::default();
-        supplied_ops.load = true;
-        supplied_ops.fetch_add = true;
+        let supplied_operations = AtomicPermissions {
+            load: true,
+            fetch_add: true,
+            ..Default::default()
+        };
         let atomic_supply = FieldAccess::Atomic {
             transfer_width_bits: 64,
-            operations: supplied_ops,
+            operations: supplied_operations,
             exposure: AccessExposure::Exported,
         };
-        let mut load_only = AtomicPermissions::default();
-        load_only.load = true;
+        let load_only = AtomicPermissions {
+            load: true,
+            ..Default::default()
+        };
         assert!(view_access_satisfies_observation(
             &atomic_supply,
             ObservationDemand::Atomic(load_only),
             AccessExposure::Exported,
         ));
-        let mut store_only = AtomicPermissions::default();
-        store_only.store = true;
+        let store_only = AtomicPermissions {
+            store: true,
+            ..Default::default()
+        };
         assert!(!view_access_satisfies_observation(
             &atomic_supply,
             ObservationDemand::Atomic(store_only),
