@@ -25,6 +25,11 @@ impl DenseIndexSet {
         let word = slot >> 6;
         word < self.words.len() && (self.words[word] & (1u64 << (slot & 63))) != 0
     }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.words.fill(0);
+    }
 }
 
 #[derive(Default)]
@@ -419,10 +424,14 @@ impl Denotation {
         {
             goal_id_endpoints = Some((gl, gr));
         }
+        let mut unwrapped_end = 0usize;
+        let mut bool_equalities: Vec<(TermHandle, TermHandle, TermHandle, TermHandle)> = Vec::new();
+        let mut scanned_eq_end = 0usize;
+        let mut prev_bool_eq_count = 0usize;
         for _ in 0..4 {
             let mut changed = false;
             let context_length = ctx.len();
-            for context_index in 0..context_length {
+            for context_index in unwrapped_end..context_length {
                 if ctx.len() >= MAX_CTX {
                     break;
                 }
@@ -450,29 +459,28 @@ impl Denotation {
                     }
                 }
             }
+            unwrapped_end = context_length;
+
             let len = ctx.len();
-            'trans: for first_equality_index in 0..len {
-                let (first_equality_type, aev) = ctx[first_equality_index];
-                let Some((ac, al, ar)) = self.identity_parts(first_equality_type) else {
-                    continue;
-                };
-                if !self.arena.structurally_equal(ac, self.two)
-                    || self.arena.structurally_equal(al, ar)
+            for &(eq_type, eq_ev) in &ctx[scanned_eq_end..len] {
+                if let Some((carrier, left, right)) = self.identity_parts(eq_type)
+                    && self.arena.structurally_equal(carrier, self.two)
+                    && !self.arena.structurally_equal(left, right)
                 {
-                    continue;
+                    bool_equalities.push((eq_type, eq_ev, left, right));
                 }
-                for second_equality_index in (first_equality_index + 1)..len {
+            }
+            scanned_eq_end = len;
+            let bool_eq_len = bool_equalities.len();
+
+            'trans: for first_equality_index in 0..bool_eq_len {
+                let (first_equality_type, aev, al, ar) = bool_equalities[first_equality_index];
+                let second_start = (first_equality_index + 1).max(prev_bool_eq_count);
+                for &(second_equality_type, bev, bl, br) in
+                    &bool_equalities[second_start..bool_eq_len]
+                {
                     if ctx.len() >= MAX_CTX {
                         break 'trans;
-                    }
-                    let (second_equality_type, bev) = ctx[second_equality_index];
-                    let Some((bc, bl, br)) = self.identity_parts(second_equality_type) else {
-                        continue;
-                    };
-                    if !self.arena.structurally_equal(bc, self.two)
-                        || self.arena.structurally_equal(bl, br)
-                    {
-                        continue;
                     }
                     let candidate = if self.arena.structurally_equal(al, bl) {
                         Some((ar, br))
@@ -519,6 +527,7 @@ impl Denotation {
                     }
                 }
             }
+            prev_bool_eq_count = bool_eq_len;
             if !changed {
                 break;
             }
@@ -1259,66 +1268,133 @@ impl Denotation {
         equations: &mut [Equation],
         remaining_budget: &mut u64,
     ) -> Result<(), BoundedDenotationError> {
-        if equations.len() < 2 {
+        let equation_count = equations.len();
+        if equation_count < 2 {
             return Ok(());
         }
-        let mut is_closed = vec![false; equations.len()];
-        let mut closed_equations = Vec::new();
+        let mut is_closed = vec![false; equation_count];
+        let mut closed_equations = Vec::with_capacity(equation_count);
+        let mut ready_queue = std::collections::VecDeque::with_capacity(equation_count);
+        let mut in_queue = vec![false; equation_count];
         for (equation_index, equation) in equations.iter().enumerate() {
             if self.is_closed_literal(equation.to) {
                 is_closed[equation_index] = true;
                 closed_equations.push(*equation);
+            } else {
+                ready_queue.push_back(equation_index);
+                in_queue[equation_index] = true;
             }
         }
-        for _ in 0..equations.len() {
-            let mut progressed = false;
-            for equation_index in 0..equations.len() {
-                if is_closed[equation_index] {
-                    continue;
-                }
-                let mut rewrite_budget = (*remaining_budget).min(MAX_ELABORATION_NODES / 4);
-                let Some((expanded_term, mut replacements)) = self.expand_equations(
-                    equations[equation_index].to,
-                    &closed_equations,
-                    &mut rewrite_budget,
-                )?
-                else {
-                    continue;
-                };
-                let Some((normalized_term, normalization_replacements)) =
-                    self.normalize_transport_term(expanded_term, &mut rewrite_budget)?
-                else {
-                    continue;
-                };
-                if !self.is_closed_literal(normalized_term) {
-                    continue;
-                }
-                replacements.extend(normalization_replacements);
-                let mut evidence = equations[equation_index].evidence;
-                let shifted_carrier =
-                    shift(&mut self.arena, equations[equation_index].carrier, 0, 1);
-                let shifted_source_term =
-                    shift(&mut self.arena, equations[equation_index].from, 0, 1);
-                for replacement in replacements {
-                    let identity_context =
-                        self.id(shifted_carrier, shifted_source_term, replacement.context);
-                    evidence = self.replace_evidence(
-                        Replacement {
-                            equation: replacement.equation,
-                            context: identity_context,
-                        },
-                        evidence,
-                        false,
-                    );
-                }
-                equations[equation_index].to = normalized_term;
-                equations[equation_index].evidence = evidence;
-                is_closed[equation_index] = true;
-                closed_equations.push(equations[equation_index]);
-                progressed = true;
+        if ready_queue.is_empty() {
+            return Ok(());
+        }
+
+        // Build flat CSR mapping each equation `from` handle to the non-closed
+        // equations whose `to` term directly mentions that handle, so closing
+        // one equation only wakes up dependent equations.
+        let mut from_keys: Vec<u32> = equations
+            .iter()
+            .map(|equation| equation.from.arena_index())
+            .collect();
+        from_keys.sort_unstable();
+        from_keys.dedup();
+        let key_count = from_keys.len();
+
+        let mut dependency_edges: Vec<(usize, usize)> = Vec::new();
+        let mut seen_handles = DenseIndexSet::default();
+        let mut traversal_stack: Vec<TermHandle> = Vec::new();
+        for (equation_index, equation) in equations.iter().enumerate() {
+            if is_closed[equation_index] {
+                continue;
             }
-            if !progressed {
-                break;
+            seen_handles.clear();
+            traversal_stack.clear();
+            traversal_stack.push(equation.to);
+            while let Some(handle) = traversal_stack.pop() {
+                let raw_index = handle.arena_index();
+                if !seen_handles.insert(raw_index) {
+                    continue;
+                }
+                if let Ok(key_node) = from_keys.binary_search(&raw_index) {
+                    dependency_edges.push((key_node, equation_index));
+                }
+                let term = self.arena.get(handle);
+                if let Some((children, child_len, _)) = Self::term_children(&term) {
+                    for &child in &children[..child_len] {
+                        traversal_stack.push(child);
+                    }
+                }
+            }
+        }
+
+        let mut waiting_offsets = vec![0usize; key_count + 1];
+        for &(key_node, _) in &dependency_edges {
+            waiting_offsets[key_node + 1] += 1;
+        }
+        for key_node in 0..key_count {
+            waiting_offsets[key_node + 1] += waiting_offsets[key_node];
+        }
+        let mut waiting_equations = vec![0usize; waiting_offsets[key_count]];
+        let mut write_cursor = waiting_offsets[..key_count].to_vec();
+        for &(key_node, equation_index) in &dependency_edges {
+            let slot = write_cursor[key_node];
+            waiting_equations[slot] = equation_index;
+            write_cursor[key_node] = slot + 1;
+        }
+
+        while let Some(equation_index) = ready_queue.pop_front() {
+            in_queue[equation_index] = false;
+            if is_closed[equation_index] {
+                continue;
+            }
+            let mut rewrite_budget = (*remaining_budget).min(MAX_ELABORATION_NODES / 4);
+            let Some((expanded_term, mut replacements)) = self.expand_equations(
+                equations[equation_index].to,
+                &closed_equations,
+                &mut rewrite_budget,
+            )?
+            else {
+                continue;
+            };
+            let Some((normalized_term, normalization_replacements)) =
+                self.normalize_transport_term(expanded_term, &mut rewrite_budget)?
+            else {
+                continue;
+            };
+            if !self.is_closed_literal(normalized_term) {
+                continue;
+            }
+            replacements.extend(normalization_replacements);
+            let mut evidence = equations[equation_index].evidence;
+            let shifted_carrier = shift(&mut self.arena, equations[equation_index].carrier, 0, 1);
+            let shifted_source_term = shift(&mut self.arena, equations[equation_index].from, 0, 1);
+            for replacement in replacements {
+                let identity_context =
+                    self.id(shifted_carrier, shifted_source_term, replacement.context);
+                evidence = self.replace_evidence(
+                    Replacement {
+                        equation: replacement.equation,
+                        context: identity_context,
+                    },
+                    evidence,
+                    false,
+                );
+            }
+            equations[equation_index].to = normalized_term;
+            equations[equation_index].evidence = evidence;
+            is_closed[equation_index] = true;
+            closed_equations.push(equations[equation_index]);
+
+            let closed_key = equations[equation_index].from.arena_index();
+            if let Ok(key_node) = from_keys.binary_search(&closed_key) {
+                for &waiting_index in
+                    &waiting_equations[waiting_offsets[key_node]..waiting_offsets[key_node + 1]]
+                {
+                    if !is_closed[waiting_index] && !in_queue[waiting_index] {
+                        in_queue[waiting_index] = true;
+                        ready_queue.push_back(waiting_index);
+                    }
+                }
             }
         }
         Ok(())
