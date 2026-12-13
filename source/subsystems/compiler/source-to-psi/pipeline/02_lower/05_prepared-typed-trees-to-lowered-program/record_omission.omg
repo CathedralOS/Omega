@@ -10,6 +10,8 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/zero_initialization.omg as zero;
+use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_core.omg as lcor;
 
 public data RecordOmissionScan [copy] {
     ok: bool;
@@ -39,8 +41,99 @@ public machine scan_record_omission(
     // Each label consumes at least a word and a colon in the 4096-token stream.
     // Store token indices, so equality uses the original spelling without copying.
     mutable labels: [u16; 2048];
+    scan(src, base, ts, first_tok, @mutable labels)
+}
+
+// OP_MAKE_CASE publishes the active payload as a unit. Check the named
+// fields of that case, independently of the first case used for storage.
+public machine scan_case_omission(
+    src: @[u8],
+    base: u64,
+    ts: @|lex|::TokenStream,
+    first_tok: u64,
+    prog: @|pops|::ProgramArena,
+    vi: |lcor|::VariantInfo
+) -> RecordOmissionScan
+    terminates?
+{
+    mutable labels: [u16; 2048];
+    let result: RecordOmissionScan = scan(src, base, ts, first_tok, @mutable labels);
+    transition result.ok && result.has_dot2 && !complete(src, base, ts, prog, vi, @labels, result.explicit_fields, vi.field_count) {
+        true -> RecordOmissionScan { ok: false, .. },
+        _ -> result
+    }
+
+    machine complete(
+        src: @[u8],
+        base: u64,
+        ts: @|lex|::TokenStream,
+        prog: @|pops|::ProgramArena,
+        vi: |lcor|::VariantInfo,
+        labels: @[u16; 2048],
+        count: u64,
+        remaining: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            remaining == 0 -> true,
+            remaining <= 16 && vi.first_field < |ptab|::MAX_MEMBERS && remaining <= |ptab|::MAX_MEMBERS - vi.first_field -> {
+                let member: u64 = vi.first_field + (remaining - 1);
+                let present: bool = member < |ptab|::MAX_MEMBERS && (|zero|::supplies_descriptors(prog, prog.members[member].type_id) || named(
+                    src,
+                    base,
+                    ts,
+                    prog,
+                    vi,
+                    labels,
+                    count,
+                    member
+                ));
+                present && complete(src, base, ts, prog, vi, labels, count, remaining - 1)
+            },
+            _ -> false
+        }
+    }
+    machine named(
+        src: @[u8],
+        base: u64,
+        ts: @|lex|::TokenStream,
+        prog: @|pops|::ProgramArena,
+        vi: |lcor|::VariantInfo,
+        labels: @[u16; 2048],
+        count: u64,
+        member: u64
+    ) -> bool
+        terminates?
+    {
+        transition count > 0 && count <= 16 {
+            true -> {
+                let token: u64 = labels[count - 1] as u64;
+                |lcor|::find_variant_field(src, prog, vi, |lcor|::tok_abs_start(ts, token, base), |lcor|::tok_len(ts, token)) == member || named(
+                    src,
+                    base,
+                    ts,
+                    prog,
+                    vi,
+                    labels,
+                    count - 1,
+                    member
+                )
+            },
+            _ -> false
+        }
+    }
+}
+
+machine scan(
+    src: @[u8],
+    base: u64,
+    ts: @|lex|::TokenStream,
+    first_tok: u64,
+    labels: @mutable [u16; 2048]
+) -> RecordOmissionScan {
     transition first_tok <= 4094 && base <= src.length {
-        true -> walk(@src[base..], ts, @mutable labels, first_tok, 0, true, 0),
+        true -> walk(@src[base..], ts, labels, first_tok, 0, true, 0),
         _ -> RecordOmissionScan {
                 ok: false,
                 has_dot2: false,

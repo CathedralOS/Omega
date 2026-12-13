@@ -4,6 +4,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/zero_initialization.omg as zero;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-program-to-checked-program/check_intervals.omg as cint;
 use pipeline/03_check/06_lowered-program-to-checked-program/check_relations.omg as crel;
@@ -67,6 +68,21 @@ public machine data_rec_leaf_count(
     ty: u16,
     _depth: u64
 ) -> u64 {
+    record_leaves(prog, ty, false).count
+}
+
+// Use the same logical leaf numbering as projections and ownership checks.
+// A zero store writes bytes, but cannot create borrowed or callable values.
+public data RecordLeaves [copy] {
+    count: u64;
+    holes: u64;
+}
+
+public machine record_leaves(
+    prog: @|pops|::ProgramArena,
+    ty: u16,
+    inspect_zero: bool
+) -> RecordLeaves {
     mutable stk_cur: [u64; 32];
     mutable stk_end: [u64; 32];
     let bty0: u16 = match ty > |psi|::TY_QUAL_BASE {
@@ -79,8 +95,8 @@ public machine data_rec_leaf_count(
     };
     let did: u64 = |psi|::data_decl_id(bty);
     transition |psi|::is_data_type(bty) && did > 0 && did < |arena|::MAX_DECLS {
-        true -> init_walk(prog, did, @mutable stk_cur, @mutable stk_end),
-        _ -> 1
+        true -> init_walk(prog, inspect_zero, did, @mutable stk_cur, @mutable stk_end),
+        _ -> RecordLeaves { count: 1, holes: 0 }
     }
     machine unwrap_ls_rec(
         prog: @|pops|::ProgramArena,
@@ -101,10 +117,11 @@ public machine data_rec_leaf_count(
     }
     machine init_walk(
         prog: @|pops|::ProgramArena,
+        inspect_zero: bool,
         did: u64,
         stk_cur: @mutable [u64; 32],
         stk_end: @mutable [u64; 32]
-    ) -> u64
+    ) -> RecordLeaves
         requires did < |arena|::MAX_DECLS
     {
         let d: |ptab|::Decl = prog.decls[did];
@@ -113,19 +130,21 @@ public machine data_rec_leaf_count(
             true -> {
                 stk_cur[0] = d.first_member;
                 stk_end[0] = d.first_member + d.member_count;
-                loop_m(prog, stk_cur, stk_end, 1, 0, 0)
+                loop_m(prog, inspect_zero, 0, stk_cur, stk_end, 1, 0, 0)
             },
-            _ -> 1
+            _ -> RecordLeaves { count: 1, holes: 0 }
         }
     }
     machine loop_m(
         prog: @|pops|::ProgramArena,
+        inspect_zero: bool,
+        holes: u64,
         stk_cur: @mutable [u64; 32],
         stk_end: @mutable [u64; 32],
         sp: u64,
         acc: u64,
         steps: u64
-    ) -> u64
+    ) -> RecordLeaves
         requires sp <= 32, acc <= 256, steps <= 1024
         terminates by 1024u64 - steps
     {
@@ -150,29 +169,37 @@ public machine data_rec_leaf_count(
                             true -> |psi|::data_decl_id(bty),
                             _ -> 0
                         };
-                        match sp < 32 && sub_did > 0 && sub_did < |arena|::MAX_DECLS && (prog.decls[sub_did].flags & |arena|::FLAG_IS_SUM) == 0
-                                && prog.decls[sub_did].member_count > 0 && prog.decls[sub_did].member_count <= 64 && prog.decls[sub_did].first_member < |arena|::MAX_MEMBERS {
+                        let nested: bool = sp < 32 && sub_did > 0 && sub_did < |arena|::MAX_DECLS && (prog.decls[sub_did].flags & |arena|::FLAG_IS_SUM) == 0
+                            && prog.decls[sub_did].member_count > 0 && prog.decls[sub_did].member_count <= 64 && prog.decls[sub_did].first_member < |arena|::MAX_MEMBERS;
+                        let next_holes: u64 = match inspect_zero && !nested && acc < 64 && !|zero|::supplies_descriptors(prog, prog.members[cur].type_id) {
+                            true -> holes | (1u64 << acc),
+                            _ -> holes
+                        };
+                        match nested && sub_did < |arena|::MAX_DECLS {
                             true -> {
                                 let sd: |ptab|::Decl = prog.decls[sub_did];
                                 match sd.first_member < |arena|::MAX_MEMBERS && sd.member_count <= 64 && sd.first_member + sd.member_count <= |arena|::MAX_MEMBERS {
                                     true -> {
                                         stk_cur[sp] = sd.first_member;
                                         stk_end[sp] = sd.first_member + sd.member_count;
-                                        loop_m(prog, stk_cur, stk_end, sp + 1, acc, steps + 1)
+                                        loop_m(prog, inspect_zero, holes, stk_cur, stk_end, sp + 1, acc, steps + 1)
                                     },
-                                    _ -> loop_m(prog, stk_cur, stk_end, sp, acc + 1, steps + 1)
+                                    _ -> loop_m(prog, inspect_zero, next_holes, stk_cur, stk_end, sp, acc + 1, steps + 1)
                                 }
                             },
-                            _ -> loop_m(prog, stk_cur, stk_end, sp, acc + 1, steps + 1)
+                            _ -> loop_m(prog, inspect_zero, next_holes, stk_cur, stk_end, sp, acc + 1, steps + 1)
                         }
                     },
-                    _ -> loop_m(prog, stk_cur, stk_end, sp - 1, acc, steps + 1)
+                    _ -> loop_m(prog, inspect_zero, holes, stk_cur, stk_end, sp - 1, acc, steps + 1)
                 }
             },
             _ ->
-                match acc > 0 {
-                    true -> acc,
-                    _ -> 1
+                RecordLeaves {
+                    count: match acc > 0 {
+                        true -> acc,
+                        _ -> 1
+                    },
+                    holes: holes
                 }
         }
     }

@@ -1052,16 +1052,14 @@ machine write_record_bounds_ex(
     }
 }
 
-machine is_layout_zero_store(
+machine is_zero_value(
     ir: @|psi|::TerminalMachine,
-    ty: u16,
     value: u64
 ) -> bool
     requires value < |psi|::MAX_VALS
 {
     let definition: u64 = ir.vals[value].def_inst;
-    |psi|::is_layout_storage_type(ty) && definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CONST_INT && ir.insts[definition].imm == 0
-        && ir.insts[definition].arg0 == 0
+    definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CONST_INT && ir.insts[definition].imm == 0 && ir.insts[definition].arg0 == 0
 }
 
 public machine check_store_inst(
@@ -1150,7 +1148,24 @@ public machine check_store_inst(
                 |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             cs.has_nonparam_loan != 0 && |cown|::has_loan_conflict(cs, pid, all_m, true) -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             cs.place_linear_mask[pid] != 0 -> |cint|::reject(cs, |cst|::CHK_LINEAR_UNCONSUMED, idx, ins.src_tok),
-            is_layout_zero_store(ir, pbty, vid) && !|zero|::supplies_descriptors(prog, pbty) -> |cint|::reject(cs, |cst|::CHK_UNESTABLISHED, idx, ins.src_tok),
+            |psi|::is_layout_storage_type(pbty) && is_zero_value(ir, vid) && !|zero|::supplies_descriptors(prog, pbty) ->
+                |cint|::reject(cs, |cst|::CHK_UNESTABLISHED, idx, ins.src_tok),
+            // An omitted descriptor in a record is a hole until its field
+            // is written. Use the ordinary ownership mask for every read,
+            // move, borrow and control-flow join. Sums write a selected
+            // payload separately with OP_MAKE_CASE.
+            cs.val_known[vid] == 1 && allowed && |psi|::is_data_type(pbty) && is_zero_value(ir, vid) && !|cint|::has_sum_cases(prog, pbty) && !|zero|::supplies_descriptors(prog, pbty) -> {
+                let leaves: |cown|::RecordLeaves = |cown|::record_leaves(prog, pbty, true);
+                transition leaves.holes != 0 && leaves.count <= 64 && leaves.count == p.field_count {
+                    true -> {
+                        let ok: bool = apply_store_m16(prog, ir, pid, slot, vid, idx, all_m & (~leaves.holes), cs);
+                        cs.place_linear_mask[pid] = cs.place_linear_mask[pid] & (~leaves.holes);
+                        cs.place_state[pid] = |cst|::PSTATE_PARTIAL;
+                        ok
+                    },
+                    _ -> |cint|::reject(cs, |cst|::CHK_UNESTABLISHED, idx, ins.src_tok)
+                }
+            },
             cs.val_known[vid] == 1 && allowed -> apply_store_m16(prog, ir, pid, slot, vid, idx, all_m, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok)
         }
@@ -1298,7 +1313,7 @@ public machine check_store_inst(
         };
         // Layout storage reserves the payload's logical field slots too.
         // Seed every slot before the zero-initialization probes read them.
-        let zero_layout: bool = is_layout_zero_store(ir, bty, vid);
+        let zero_layout: bool = |psi|::is_layout_storage_type(bty) && is_zero_value(ir, vid);
         let record_storage: bool = |psi|::is_data_type(bty) || zero_layout;
         let decomposed: bool = record_storage && p.field_count >= 1 && p.field_count <= 16 && (ir.place_flags[pid] & |psi|::PLACE_COLLAPSE_SLOTS) == 0;
         let is_br_loc: bool = |psi|::is_borrow_type(bty) && p.elem_type != |psi|::TY_NONE;

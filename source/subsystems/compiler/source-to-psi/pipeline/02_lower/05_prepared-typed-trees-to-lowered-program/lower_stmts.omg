@@ -4279,26 +4279,33 @@ machine lower_let_array(
             true -> esz * arr_len,
             _ -> 16777216
         };
-        let pid: u64 = |lcor|::push_named_place_sized(
-            src,
-            ir,
-            |psi|::Place {
-                kind: |psi|::PLACE_LOCAL,
-                mutable_flag: mut_flag,
-                copy_kind: ack,
-                lifetime_origin: 0,
-                type_id: arr_ty,
-                elem_type: ety,
-                name_start: n_pos,
-                name_len: n_len,
-                byte_offset: 0,
-                check_slot: 0,
-                field_count: arr_len
-            },
-            bsz,
-            eal,
-            n_pos
-        );
+        let pid: u64 = match arr_len == 0 || |zero|::supplies_descriptors(prog, sz_ty) {
+            true ->
+                |lcor|::push_named_place_sized(
+                    src,
+                    ir,
+                    |psi|::Place {
+                        kind: |psi|::PLACE_LOCAL,
+                        mutable_flag: mut_flag,
+                        copy_kind: ack,
+                        lifetime_origin: 0,
+                        type_id: arr_ty,
+                        elem_type: ety,
+                        name_start: n_pos,
+                        name_len: n_len,
+                        byte_offset: 0,
+                        check_slot: 0,
+                        field_count: arr_len
+                    },
+                    bsz,
+                    eal,
+                    n_pos
+                ),
+            _ -> {
+                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_UNESTABLISHED, n_pos);
+                0
+            }
+        };
         match pid > 0 && pid < |psi|::MAX_PLACES && is_2d {
             true -> {
                 ir.place_inner_arr_len[pid] = in_len;
