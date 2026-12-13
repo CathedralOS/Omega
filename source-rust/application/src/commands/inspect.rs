@@ -24,6 +24,17 @@ use crate::diagnostic_output::DiagnosticOutput;
 
 mod measurements;
 
+fn format_selection(entry: Option<&omega_source::complexity::EntryIdentity>) -> String {
+    entry.map_or_else(|| "none".to_owned(), ToString::to_string)
+}
+
+fn hex_digest(bytes: [u8; 32]) -> String {
+    wire::crypto::blake3::Hash::from_bytes(bytes)
+        .to_hex()
+        .as_str()
+        .to_owned()
+}
+
 pub(crate) fn complexity(
     arguments: crate::arguments::source::ComplexityArguments,
     diagnostics: DiagnosticOutput,
@@ -39,6 +50,9 @@ pub(crate) fn complexity(
             std::process::exit(inspection_error_exit_status(&error, diagnostics))
         });
         let fingerprint = inspection.artifact.view().identity().program_fingerprint;
+        let optimizations = inspection
+            .optimizations
+            .expect("source inspection retains effective optimization selections");
         let report = if let Some(name) = &arguments.helper {
             omega_source::complexity::analyze_helper(
                 inspection.artifact.semantic_module(),
@@ -57,22 +71,43 @@ pub(crate) fn complexity(
                 arguments.analysis_limit,
             )
         };
-        (report, fingerprint)
+        (report, fingerprint, optimizations)
     };
     let baseline = arguments.compare.as_deref().map(inspect);
-    let (current, after) = inspect(&arguments.root_path);
-    if let Some((previous, before)) = baseline {
+    let (current, after_fingerprint, after_optimizations) = inspect(&arguments.root_path);
+    if let Some((previous, before_fingerprint, before_optimizations)) = baseline {
         let target =
             target::TargetProfile::from_omega_target_name(arguments.target_name.as_deref())
                 .expect("inspected target");
-        let key = format!("pair\t{}\t{before}\t{after}", target.target_name());
-        println!("{key}");
+        let identity = measurements::MeasurementIdentity {
+            target_name: target.target_name().to_owned(),
+            compiler_digest_hex: hex_digest(compiler_identity::compiler_identity()),
+            compiler_version: env!("OMEGA_VERSION").to_owned(),
+            compiler_commit: env!("OMEGA_COMMIT").to_owned(),
+            selection_kind: if arguments.helper.is_some() {
+                "helper"
+            } else {
+                "entry"
+            },
+            baseline_selection: format_selection(previous.entry()),
+            candidate_selection: format_selection(current.entry()),
+            baseline_psi_fingerprint: before_fingerprint.to_string(),
+            candidate_psi_fingerprint: after_fingerprint.to_string(),
+            baseline_optimizations_hex: hex_digest(before_optimizations.bytes()),
+            candidate_optimizations_hex: hex_digest(after_optimizations.bytes()),
+        };
+        println!("{}", identity.render_header());
         println!("Baseline\n{}Current\n{}", previous.text(), current.text());
+        let binary_files = arguments
+            .baseline_binary
+            .as_deref()
+            .zip(arguments.candidate_binary.as_deref());
         let regression = arguments.measurements.as_ref().is_some_and(|path| {
-            let (summary, review) = measurements::read(path, &key).unwrap_or_else(|error| {
-                eprintln!("cannot compare measurements: {error}");
-                std::process::exit(1);
-            });
+            let (summary, review) = measurements::read(path, &identity, binary_files)
+                .unwrap_or_else(|error| {
+                    eprintln!("cannot compare measurements: {error}");
+                    std::process::exit(1);
+                });
             print!("{summary}");
             review
         });

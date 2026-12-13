@@ -247,13 +247,26 @@ program. Component programs and contained saved artifacts do not
 contribute rows. Use matching fingerprints when looking up sites.
 Native and Psi block numbers are independent.
 
-For native timings, run the comparison without measurements first. Copy
-its tab-separated `pair` line (target, baseline and current Psi fingerprints)
-as the first line of a TSV file. Keep the same roots, selected entry and
-target. Append the header below and one row per distinct workload. This
-illustrative row uses 32 observations per build.
+For native timings, run the comparison without measurements first. Copy its
+six tab-separated enforceable identity header lines (`format`, `target`,
+`compiler`, `selection`, `psi`, and `optimizations`) verbatim to the top of a
+TSV file. Legacy single-line `pair` headers are rejected. Append a `binaries`
+line containing the non-zero 64-character lowercase hexadecimal BLAKE3 digests
+of the baseline and candidate executables, single-line `declared_hardware` and
+`declared_environment` metadata lines (non-empty, free of control characters,
+at most 512 bytes each), the column header, and one row per distinct workload.
+This illustrative file uses 32 observations per build:
 
 ```text
+format	omega-complexity-measurements-v2
+target	linux_x86_64
+compiler	<compiler_identity_blake3_hex>	<omega_version>	<omega_commit>
+selection	entry	app::main[m1]	app::main[m1]
+psi	<baseline_psi_fingerprint_hex>	<candidate_psi_fingerprint_hex>
+optimizations	<baseline_opt_selection_id_hex>	<candidate_opt_selection_id_hex>
+binaries	<baseline_binary_blake3_hex>	<candidate_binary_blake3_hex>
+declared_hardware	x86_64 8-core 32GiB
+declared_environment	linux 6.8 performance governor
 case	n	a1_ns	b1_ns	b2_ns	a2_ns	a_cycles	b_cycles	a_ref_ns	b_ref_ns	aa1_ns	aa2_ns
 ramp	32	20000	22000	22400	20000	80000	88000	9000	9000	20000	20100
 ```
@@ -263,12 +276,18 @@ candidate then baseline. Supply each pass's mean elapsed nanoseconds,
 pooled mean cycles for each build, and pooled mean times for an
 unchanged reference workload on each side. The last two fields are
 means from a separate comparison using the same baseline binary on both
-sides. Keep the raw timings and binary identities. The pair line checks
-the declared Psi programs and target only. It cannot authenticate the
-measurements or distinguish compiler versions.
+sides. Keep the raw timings and binary identities. Omega strictly enforces
+the `format`, `target`, `compiler`, `selection` (`entry` or `helper` plus
+resolved machine ID), `psi`, and `optimizations` lines against the active
+comparison. Passing `--baseline-binary <file> --candidate-binary <file>`
+computes BLAKE3 over both files and refuses any digest mismatch. Without
+those flags, the declared binary digests are marked producer-declared and
+unverified. Hardware and environment metadata cannot be verified by Omega and
+are always printed explicitly as producer-declared (unverified by Omega).
 
-Run `omega source complexity --compare before/build.omg --measurements cases.tsv after/build.omg`.
-The file limit is 4 MiB. A regression requests review even if logical
+Run `omega source complexity --compare before/build.omg --measurements cases.tsv --baseline-binary before/app --candidate-binary after/app after/build.omg`
+(or omit both binary flags to screen with producer-declared binary digests).
+The measurement file limit is 4 MiB. A regression requests review even if logical
 work is unchanged. The screen requires a baseline and control of at
 least 10 µs, a control difference below 5%, the same elapsed direction
 in both passes and at least 5% change in that direction in pooled elapsed

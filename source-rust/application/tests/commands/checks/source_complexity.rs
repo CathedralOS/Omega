@@ -349,6 +349,16 @@ fn compare_roots_requires_complete_matching_evidence() {
         ],
     );
     assert!(same.contains("Unchanged advisory evidence"), "{same}");
+    let header_lines: Vec<&str> = same.lines().take(6).collect();
+    assert_eq!(header_lines[0], "format\tomega-complexity-measurements-v2");
+    assert!(header_lines[1].starts_with("target\t"), "{same}");
+    assert!(header_lines[2].starts_with("compiler\t"), "{same}");
+    assert!(
+        header_lines[3].starts_with("selection\tentry\t") && header_lines[3].contains("repeated["),
+        "{same}"
+    );
+    assert!(header_lines[4].starts_with("psi\t"), "{same}");
+    assert!(header_lines[5].starts_with("optimizations\t"), "{same}");
     let scratch = TemporaryDirectory::create("compare-roots", false).unwrap();
     let root = scratch.path();
     fs::copy(fixture.join("build.omg"), root.join("build.omg")).unwrap();
@@ -385,6 +395,470 @@ fn compare_roots_requires_complete_matching_evidence() {
         );
         assert_eq!(text.matches("Advisory Psi").count(), 2, "{text}");
     }
+}
+
+#[test]
+fn external_measurements_enforce_v2_identity_and_binary_verification() {
+    const COLUMNS: &str = "case\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns";
+    const STABLE_ROW: &str = "steady\t32\t20000\t20000\t20000\t20000\t90\t90\t50\t50\t20000\t20000";
+
+    let fixture = Path::new(FIXTURE);
+    let scratch = TemporaryDirectory::create("complexity-measurements", false).unwrap();
+    let baseline_binary = scratch.path().join("baseline.bin");
+    let candidate_binary = scratch.path().join("candidate.bin");
+    let altered_binary = scratch.path().join("altered.bin");
+    fs::write(&baseline_binary, b"omega-baseline-binary-bytes").unwrap();
+    fs::write(&candidate_binary, b"omega-candidate-binary-bytes").unwrap();
+    fs::write(&altered_binary, b"omega-altered-binary-bytes").unwrap();
+    let baseline_digest = wire::crypto::blake3::hash(b"omega-baseline-binary-bytes")
+        .to_hex()
+        .as_str()
+        .to_owned();
+    let candidate_digest = wire::crypto::blake3::hash(b"omega-candidate-binary-bytes")
+        .to_hex()
+        .as_str()
+        .to_owned();
+
+    let run_compare = |current_dir: &Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(current_dir)
+            .args(["source", "complexity"])
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+
+    let base_output = omega(
+        fixture,
+        &[
+            "source",
+            "complexity",
+            "--target",
+            "linux_x86_64",
+            "--compare",
+            "build.omg",
+        ],
+    );
+    let base_header: Vec<&str> = base_output.lines().take(6).collect();
+    assert_eq!(base_header[0], "format\tomega-complexity-measurements-v2");
+    assert_eq!(base_header[1], "target\tlinux_x86_64");
+    assert!(base_header[2].starts_with("compiler\t"), "{base_output}");
+    assert!(
+        base_header[3].starts_with("selection\tentry\t"),
+        "{base_output}"
+    );
+    assert!(base_header[4].starts_with("psi\t"), "{base_output}");
+    assert!(
+        base_header[5].starts_with("optimizations\t"),
+        "{base_output}"
+    );
+
+    let write_tsv = |file_name: &str, header_block: &str, body_lines: &str| {
+        let path = scratch.path().join(file_name);
+        fs::write(&path, format!("{header_block}\n{body_lines}\n")).unwrap();
+        path
+    };
+
+    let valid_body = format!(
+        "binaries\t{baseline_digest}\t{candidate_digest}\ndeclared_hardware\tx86_64 8-core 32GiB\ndeclared_environment\tlinux 6.8 performance governor\n{COLUMNS}\n{STABLE_ROW}"
+    );
+    let valid_tsv = write_tsv("valid.tsv", &base_header.join("\n"), &valid_body);
+
+    // Unverified binary mode succeeds and explicitly labels binaries and host metadata unverified.
+    let unverified = run_compare(
+        fixture,
+        &[
+            "--target",
+            "linux_x86_64",
+            "--compare",
+            "build.omg",
+            "--measurements",
+            valid_tsv.to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    let unverified_stdout = String::from_utf8(unverified.stdout).unwrap();
+    assert_eq!(
+        unverified.status.code(),
+        Some(0),
+        "{unverified_stdout} {}",
+        String::from_utf8_lossy(&unverified.stderr)
+    );
+    assert!(
+        unverified_stdout.contains(
+            "Native binaries: producer-declared (unverified; pass --baseline-binary and --candidate-binary to verify)"
+        ),
+        "{unverified_stdout}"
+    );
+    assert!(
+        unverified_stdout.contains("Producer-declared metadata (unverified by Omega):"),
+        "{unverified_stdout}"
+    );
+    assert!(
+        unverified_stdout.contains("hardware: x86_64 8-core 32GiB")
+            && unverified_stdout.contains("environment: linux 6.8 performance governor"),
+        "{unverified_stdout}"
+    );
+    assert!(
+        unverified_stdout.contains("Unchanged advisory evidence"),
+        "{unverified_stdout}"
+    );
+
+    // Verified binary mode passes when real files match declared BLAKE3 digests.
+    let verified = run_compare(
+        fixture,
+        &[
+            "--target",
+            "linux_x86_64",
+            "--compare",
+            "build.omg",
+            "--measurements",
+            valid_tsv.to_str().unwrap(),
+            "--baseline-binary",
+            baseline_binary.to_str().unwrap(),
+            "--candidate-binary",
+            candidate_binary.to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    let verified_stdout = String::from_utf8(verified.stdout).unwrap();
+    assert_eq!(
+        verified.status.code(),
+        Some(0),
+        "{verified_stdout} {}",
+        String::from_utf8_lossy(&verified.stderr)
+    );
+    assert!(
+        verified_stdout.contains("Native binaries: verified (BLAKE3 matched supplied files)"),
+        "{verified_stdout}"
+    );
+
+    // Mismatched baseline or candidate binary file is rejected.
+    for (base_file, cand_file, expected_error) in [
+        (
+            altered_binary.as_path(),
+            candidate_binary.as_path(),
+            "baseline native binary BLAKE3 digest differs",
+        ),
+        (
+            baseline_binary.as_path(),
+            altered_binary.as_path(),
+            "candidate native binary BLAKE3 digest differs",
+        ),
+    ] {
+        let output = run_compare(
+            fixture,
+            &[
+                "--target",
+                "linux_x86_64",
+                "--compare",
+                "build.omg",
+                "--measurements",
+                valid_tsv.to_str().unwrap(),
+                "--baseline-binary",
+                base_file.to_str().unwrap(),
+                "--candidate-binary",
+                cand_file.to_str().unwrap(),
+                "build.omg",
+            ],
+        );
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains(expected_error), "{stderr}");
+    }
+
+    // Legacy v1 `pair\t` header is rejected.
+    let psi_fields: Vec<&str> = base_header[4].split('\t').collect();
+    let legacy_tsv = write_tsv(
+        "legacy.tsv",
+        &format!("pair\tlinux_x86_64\t{}\t{}", psi_fields[1], psi_fields[2]),
+        &format!("{COLUMNS}\n{STABLE_ROW}"),
+    );
+    let legacy_result = run_compare(
+        fixture,
+        &[
+            "--target",
+            "linux_x86_64",
+            "--compare",
+            "build.omg",
+            "--measurements",
+            legacy_tsv.to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    let legacy_stderr = String::from_utf8(legacy_result.stderr).unwrap();
+    assert_eq!(legacy_result.status.code(), Some(1), "{legacy_stderr}");
+    assert!(
+        legacy_stderr.contains("legacy pair header")
+            && legacy_stderr.contains("omega-complexity-measurements-v2"),
+        "{legacy_stderr}"
+    );
+
+    // Target mismatch is rejected.
+    let target_mismatch = run_compare(
+        fixture,
+        &[
+            "--target",
+            "linux_arm64",
+            "--compare",
+            "build.omg",
+            "--measurements",
+            valid_tsv.to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    let target_stderr = String::from_utf8(target_mismatch.stderr).unwrap();
+    assert_eq!(target_mismatch.status.code(), Some(1), "{target_stderr}");
+    assert!(target_stderr.contains("target"), "{target_stderr}");
+
+    // Compiler identity mismatch and Psi fingerprint mismatch are rejected.
+    let mut bad_compiler_header = base_header.clone();
+    let fake_compiler_line = format!("compiler\t{}\t0.0.0\tbad", "f".repeat(64));
+    bad_compiler_header[2] = &fake_compiler_line;
+    let bad_compiler_tsv = write_tsv(
+        "bad_compiler.tsv",
+        &bad_compiler_header.join("\n"),
+        &valid_body,
+    );
+    let bad_compiler_result = run_compare(
+        fixture,
+        &[
+            "--target",
+            "linux_x86_64",
+            "--compare",
+            "build.omg",
+            "--measurements",
+            bad_compiler_tsv.to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    let bad_compiler_stderr = String::from_utf8(bad_compiler_result.stderr).unwrap();
+    assert_eq!(
+        bad_compiler_result.status.code(),
+        Some(1),
+        "{bad_compiler_stderr}"
+    );
+    assert!(
+        bad_compiler_stderr.contains("compiler"),
+        "{bad_compiler_stderr}"
+    );
+
+    let mut bad_psi_header = base_header.clone();
+    let fake_psi_line = format!("psi\t{}\t{}", "e".repeat(64), "d".repeat(64));
+    bad_psi_header[4] = &fake_psi_line;
+    let bad_psi_tsv = write_tsv("bad_psi.tsv", &bad_psi_header.join("\n"), &valid_body);
+    let bad_psi_result = run_compare(
+        fixture,
+        &[
+            "--target",
+            "linux_x86_64",
+            "--compare",
+            "build.omg",
+            "--measurements",
+            bad_psi_tsv.to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    let bad_psi_stderr = String::from_utf8(bad_psi_result.stderr).unwrap();
+    assert_eq!(bad_psi_result.status.code(), Some(1), "{bad_psi_stderr}");
+    assert!(bad_psi_stderr.contains("Psi"), "{bad_psi_stderr}");
+
+    // Helper selection mismatches (entry vs --helper, and --helper pairs vs --helper repeated)
+    // are rejected even though before_psi_fp == after_psi_fp on the identical published module.
+    let entry_vs_helper = run_compare(
+        fixture,
+        &[
+            "--target",
+            "linux_x86_64",
+            "--helper",
+            "pairs",
+            "--compare",
+            "build.omg",
+            "--measurements",
+            valid_tsv.to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    let entry_vs_helper_stderr = String::from_utf8(entry_vs_helper.stderr).unwrap();
+    assert_eq!(
+        entry_vs_helper.status.code(),
+        Some(1),
+        "{entry_vs_helper_stderr}"
+    );
+    assert!(
+        entry_vs_helper_stderr.contains("entry or helper"),
+        "{entry_vs_helper_stderr}"
+    );
+
+    let pairs_output = omega(
+        fixture,
+        &[
+            "source",
+            "complexity",
+            "--target",
+            "linux_x86_64",
+            "--helper",
+            "pairs",
+            "--compare",
+            "build.omg",
+        ],
+    );
+    let pairs_header: Vec<&str> = pairs_output.lines().take(6).collect();
+    assert!(
+        pairs_header[3].starts_with("selection\thelper\t") && pairs_header[3].contains("pairs["),
+        "{pairs_output}"
+    );
+    assert_eq!(
+        pairs_header[4], base_header[4],
+        "same published module has identical Psi fingerprints"
+    );
+    let pairs_tsv = write_tsv("pairs.tsv", &pairs_header.join("\n"), &valid_body);
+    let helper_a_vs_b = run_compare(
+        fixture,
+        &[
+            "--target",
+            "linux_x86_64",
+            "--helper",
+            "repeated",
+            "--compare",
+            "build.omg",
+            "--measurements",
+            pairs_tsv.to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    let helper_a_vs_b_stderr = String::from_utf8(helper_a_vs_b.stderr).unwrap();
+    assert_eq!(
+        helper_a_vs_b.status.code(),
+        Some(1),
+        "{helper_a_vs_b_stderr}"
+    );
+    assert!(
+        helper_a_vs_b_stderr.contains("entry or helper"),
+        "{helper_a_vs_b_stderr}"
+    );
+
+    // Effective optimization configuration mismatch is caught even when Psi fingerprints match!
+    let opt_root = scratch.path().join("opt-candidate");
+    fs::create_dir(&opt_root).unwrap();
+    let original_build = fs::read_to_string(fixture.join("build.omg")).unwrap();
+    let optimized_build = original_build.replace(
+        "builder.product = BuildProduct::Application { name: \"complexity\" };",
+        "builder.product = BuildProduct::Application { name: \"complexity\" };\n    Optimizations::enable(@mutable builder.optimizations, Optimization::X86ElideFallthroughJumps);",
+    );
+    fs::write(opt_root.join("build.omg"), optimized_build).unwrap();
+    fs::copy(fixture.join("main.omg"), opt_root.join("main.omg")).unwrap();
+
+    let opt_compare = run_compare(
+        &opt_root,
+        &[
+            "--target",
+            "linux_x86_64",
+            "--compare",
+            fixture.join("build.omg").to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    let opt_stdout = String::from_utf8(opt_compare.stdout).unwrap();
+    assert_eq!(
+        opt_compare.status.code(),
+        Some(0),
+        "{opt_stdout} {}",
+        String::from_utf8_lossy(&opt_compare.stderr)
+    );
+    let opt_header: Vec<&str> = opt_stdout.lines().take(6).collect();
+    assert_ne!(
+        opt_header[5], base_header[5],
+        "effective optimization selection identity must reflect optimization configuration changes"
+    );
+
+    let mut opt_mismatch_header = opt_header.clone();
+    opt_mismatch_header[5] = base_header[5];
+    let opt_mismatch_tsv = write_tsv(
+        "opt_mismatch.tsv",
+        &opt_mismatch_header.join("\n"),
+        &valid_body,
+    );
+    let opt_mismatch = run_compare(
+        &opt_root,
+        &[
+            "--target",
+            "linux_x86_64",
+            "--compare",
+            fixture.join("build.omg").to_str().unwrap(),
+            "--measurements",
+            opt_mismatch_tsv.to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    let opt_mismatch_stderr = String::from_utf8(opt_mismatch.stderr).unwrap();
+    assert_eq!(opt_mismatch.status.code(), Some(1), "{opt_mismatch_stderr}");
+    assert!(
+        opt_mismatch_stderr.contains("effective optimization configuration differs"),
+        "{opt_mismatch_stderr}"
+    );
+
+    // Malformed / all-zero binary digest and invalid producer-declared metadata are rejected.
+    let zero_digest = "0".repeat(64);
+    for (file_name, bad_body, expected_error) in [
+        (
+            "zero_bin.tsv",
+            format!(
+                "binaries\t{zero_digest}\t{candidate_digest}\ndeclared_hardware\tcpu\ndeclared_environment\tenv\n{COLUMNS}\n{STABLE_ROW}"
+            ),
+            "non-zero",
+        ),
+        (
+            "empty_hw.tsv",
+            format!(
+                "binaries\t{baseline_digest}\t{candidate_digest}\ndeclared_hardware\t\ndeclared_environment\tenv\n{COLUMNS}\n{STABLE_ROW}"
+            ),
+            "declared_hardware",
+        ),
+        (
+            "ctrl_env.tsv",
+            format!(
+                "binaries\t{baseline_digest}\t{candidate_digest}\ndeclared_hardware\tcpu\ndeclared_environment\tenv\textra\n{COLUMNS}\n{STABLE_ROW}"
+            ),
+            "control characters",
+        ),
+    ] {
+        let bad_tsv = write_tsv(file_name, &base_header.join("\n"), &bad_body);
+        let result = run_compare(
+            fixture,
+            &[
+                "--target",
+                "linux_x86_64",
+                "--compare",
+                "build.omg",
+                "--measurements",
+                bad_tsv.to_str().unwrap(),
+                "build.omg",
+            ],
+        );
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(1), "{file_name}: {stderr}");
+        assert!(
+            stderr.contains(expected_error),
+            "{file_name}: expected `{expected_error}` in `{stderr}`"
+        );
+    }
+
+    // Unpaired --baseline-binary exits 64 before compilation.
+    let unpaired = run_compare(
+        fixture,
+        &[
+            "--compare",
+            "build.omg",
+            "--measurements",
+            valid_tsv.to_str().unwrap(),
+            "--baseline-binary",
+            baseline_binary.to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    assert_eq!(unpaired.status.code(), Some(64));
 }
 
 #[test]
