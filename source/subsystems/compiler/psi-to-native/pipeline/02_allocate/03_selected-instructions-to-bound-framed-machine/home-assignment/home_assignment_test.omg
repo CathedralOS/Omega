@@ -5,6 +5,7 @@ use preservation_preference.omg as pp;
 use prepared_conflicts.omg as pc;
 use domain.omg as dm;
 use physical_requirement_and_two_address.omg as pt;
+use recolor.omg as rc;
 
 public trait HomeAssignmentTests {
     machine run()
@@ -668,4 +669,191 @@ public machine test_singleton_domain_csr_propagation_worklist()
         @mutable tri_done[..]
     );
     require_ok(!unsat_ok);
+}
+
+public machine test_recolor_repair_fanout_coalesce_and_kempe_exchange()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // 1. Mirrors Rust `recolor_moves_tied_members_across_narrow_and_wide_view_sets`
+    //    and `recolor_refuses_replacements_aliasing_a_live_neighbor`:
+    //    Views: 0=rax, 1=rcx, 2=eax (aliases 0), 3=edx (feasible) / ecx (aliases 1, infeasible).
+    //    Domain 0 (vreg 0 tied to extra member vreg 3): candidates {0, 1}, conflicts with {1, 2}.
+    //    Domain 1 (vreg 1): candidates {2, 3}, conflicts with {0, 2}.
+    //    Domain 2 (vreg 2): candidates {2, 3}, conflicts with {0, 1}.
+    //    Greedy puts dom0(v0,v3)=0, dom1(v1)=3, leaving dom2(v2) unplaced!
+    let extra_members: [u32; 1] = [3u32];
+    let tri_conflicts: [u32; 6] = [1u32, 2u32, 0u32, 2u32, 0u32, 1u32];
+    let no_affs: [|rc|::WeightedAffinity; 1] = [|rc|::WeightedAffinity { partner_vreg: 0u32, has_partner_domain: false, partner_domain: 0u32, weight: 0u16 }];
+    let tri_domains: [|rc|::RecolorDomain; 3] = [
+        |rc|::RecolorDomain {
+            leader_vreg: 0u32,
+            members_start: 0u32,
+            members_len: 1u32,
+            candidates_mask: 3u64,
+            conflicts_start: 0u32,
+            conflicts_len: 2u32,
+            affinities_start: 0u32,
+            affinities_len: 0u32
+        },
+        |rc|::RecolorDomain {
+            leader_vreg: 1u32,
+            members_start: 0u32,
+            members_len: 0u32,
+            candidates_mask: 12u64,
+            conflicts_start: 2u32,
+            conflicts_len: 2u32,
+            affinities_start: 0u32,
+            affinities_len: 0u32
+        },
+        |rc|::RecolorDomain {
+            leader_vreg: 2u32,
+            members_start: 0u32,
+            members_len: 0u32,
+            candidates_mask: 12u64,
+            conflicts_start: 4u32,
+            conflicts_len: 2u32,
+            affinities_start: 0u32,
+            affinities_len: 0u32
+        }
+    ];
+    let pres_zero: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8];
+    // Feasible alias table: 0<->2 (rax/eax), 1 isolated (rcx), 3 isolated (edx).
+    let alias_ok: [u64; 4] = [5u64, 2u64, 5u64, 8u64];
+    mutable homes_ok: [u16; 4] = [0u16, 3u16, |rc|::RECOLOR_VIEW_NONE, 0u16];
+    let t0: |rc|::UnplacedTracker = |rc|::unplaced_new(true);
+    let rec0: |rc|::UnplacedRecordResult = |rc|::unplaced_record(t0, @tri_domains[..], 2u64);
+    require_ok(rec0.ok && rec0.tracker.error_count == 1u64);
+    let res_ok: |rc|::UnplacedResolveResult = |rc|::unplaced_resolve(
+        rec0.tracker,
+        3u64,
+        @tri_domains[..],
+        @extra_members[..],
+        @tri_conflicts[..],
+        @no_affs[..],
+        @alias_ok[..],
+        @pres_zero[..],
+        @mutable homes_ok[..]
+    );
+    require_ok(res_ok.ok && res_ok.error_count == 0u64);
+    // dom0 + tied extra member vreg 3 moved to 1 (rcx), dom1 stays 3 (edx), dom2 placed in 2 (eax)!
+    require_ok(homes_ok[0u64] == 1u16 && homes_ok[1u64] == 3u16 && homes_ok[2u64] == 2u16 && homes_ok[3u64] == 1u16);
+
+    // Infeasible alias table: 0<->2 (rax/eax) AND 1<->3 (rcx/ecx) -> repair refuses!
+    let alias_bad: [u64; 4] = [5u64, 10u64, 5u64, 10u64];
+    mutable homes_bad: [u16; 4] = [0u16, 3u16, |rc|::RECOLOR_VIEW_NONE, 0u16];
+    let res_bad: |rc|::UnplacedResolveResult = |rc|::unplaced_resolve(
+        rec0.tracker,
+        3u64,
+        @tri_domains[..],
+        @extra_members[..],
+        @tri_conflicts[..],
+        @no_affs[..],
+        @alias_bad[..],
+        @pres_zero[..],
+        @mutable homes_bad[..]
+    );
+    require_ok(!res_bad.ok && res_bad.failed_register == 2u32 && res_bad.error_count == 1u64);
+
+    // 2. Two-view Kempe exchange + singly-occupied preserved-view retirement + fan-out coalescing:
+    //    Views 0..7 are mutually distinct (alias[v] = 1<<v), view 5 has preservation cost 4.
+    //    - dom0 (view 0, cands {0,1}, interferes with dom1) has affinity to dom2 (fixed view 1)
+    //    - dom1 (view 1, cands {0,1}, interferes with dom0) has affinity to dom3 (fixed view 0)
+    //    - dom2 (fixed view 1), dom3 (fixed view 0)
+    //    - dom4 (singly occupies preserved view 5, cands {5, 6}, no conflicts) -> retired to view 6!
+    let ex_aliases: [u64; 8] = [1u64, 2u64, 4u64, 8u64, 16u64, 32u64, 64u64, 128u64];
+    let ex_conflicts: [u32; 2] = [1u32, 0u32];
+    let ex_affs: [|rc|::WeightedAffinity; 4] = [
+        |rc|::WeightedAffinity {
+            partner_vreg: 2u32,
+            has_partner_domain: true,
+            partner_domain: 2u32,
+            weight: 1u16
+        },
+        |rc|::WeightedAffinity {
+            partner_vreg: 3u32,
+            has_partner_domain: true,
+            partner_domain: 3u32,
+            weight: 1u16
+        },
+        |rc|::WeightedAffinity {
+            partner_vreg: 0u32,
+            has_partner_domain: true,
+            partner_domain: 0u32,
+            weight: 1u16
+        },
+        |rc|::WeightedAffinity {
+            partner_vreg: 1u32,
+            has_partner_domain: true,
+            partner_domain: 1u32,
+            weight: 1u16
+        }
+    ];
+    let ex_domains: [|rc|::RecolorDomain; 5] = [
+        |rc|::RecolorDomain {
+            leader_vreg: 0u32,
+            members_start: 0u32,
+            members_len: 0u32,
+            candidates_mask: 3u64,
+            conflicts_start: 0u32,
+            conflicts_len: 1u32,
+            affinities_start: 0u32,
+            affinities_len: 1u32
+        },
+        |rc|::RecolorDomain {
+            leader_vreg: 1u32,
+            members_start: 0u32,
+            members_len: 0u32,
+            candidates_mask: 3u64,
+            conflicts_start: 1u32,
+            conflicts_len: 1u32,
+            affinities_start: 1u32,
+            affinities_len: 1u32
+        },
+        |rc|::RecolorDomain {
+            leader_vreg: 2u32,
+            members_start: 0u32,
+            members_len: 0u32,
+            candidates_mask: 2u64,
+            conflicts_start: 0u32,
+            conflicts_len: 0u32,
+            affinities_start: 2u32,
+            affinities_len: 1u32
+        },
+        |rc|::RecolorDomain {
+            leader_vreg: 3u32,
+            members_start: 0u32,
+            members_len: 0u32,
+            candidates_mask: 1u64,
+            conflicts_start: 0u32,
+            conflicts_len: 0u32,
+            affinities_start: 3u32,
+            affinities_len: 1u32
+        },
+        |rc|::RecolorDomain {
+            leader_vreg: 4u32,
+            members_start: 0u32,
+            members_len: 0u32,
+            candidates_mask: 96u64,
+            conflicts_start: 0u32,
+            conflicts_len: 0u32,
+            affinities_start: 0u32,
+            affinities_len: 0u32
+        }
+    ];
+    mutable ex_homes: [u16; 5] = [0u16, 1u16, 1u16, 0u16, 5u16];
+    mutable ws: |rc|::ExchangeWorkspace;
+    |rc|::recolor_coalesce(
+        5u64,
+        @ex_domains[..],
+        @extra_members[..],
+        @ex_conflicts[..],
+        @ex_affs[..],
+        @ex_aliases[..],
+        @pres_zero[..],
+        @mutable ex_homes[..],
+        @mutable ws
+    );
+    // Kempe swap moves dom0 -> 1 (matching dom2) and dom1 -> 0 (matching dom3), and retires dom4 from preserved 5 -> 6!
+    require_ok(ex_homes[0u64] == 1u16 && ex_homes[1u64] == 0u16 && ex_homes[2u64] == 1u16 && ex_homes[3u64] == 0u16 && ex_homes[4u64] == 6u16);
 }
