@@ -161,37 +161,57 @@ struct DirEdge {
 }
 
 /// Flat two-pass CSR adjacency list keyed by `ValueFamily` slot (with rare
-/// sorted overflow fallback). Backports `proofs/ordering/premise_order.omg`'s
+/// flat sorted overflow CSR fallback). Backports `proofs/ordering/premise_order.omg`'s
 /// `out_offsets`/`out_edges` and `in_offsets`/`in_edges` layout to Rust,
 /// eliminating per-value heap `Vec<DirEdge>` allocations in `OrderGraph`.
 struct DirEdgeCsr {
     offsets: Vec<u32>,
     edges: Vec<DirEdge>,
-    overflow: Vec<(ValueId, Vec<DirEdge>)>,
+    overflow_keys: Vec<ValueId>,
+    overflow_offsets: Vec<u32>,
+    overflow_edges: Vec<DirEdge>,
 }
 
 impl DirEdgeCsr {
-    fn push_overflow(overflow: &mut Vec<(ValueId, Vec<DirEdge>)>, value: ValueId, edge: DirEdge) {
-        let pos = match overflow.binary_search_by_key(&value, |(id, _)| *id) {
-            Ok(pos) => pos,
-            Err(pos) => {
-                overflow.insert(pos, (value, Vec::new()));
-                pos
+    fn pack_overflow_edges(
+        mut overflow_raw: Vec<(ValueId, DirEdge)>,
+    ) -> (Vec<ValueId>, Vec<u32>, Vec<DirEdge>) {
+        if overflow_raw.is_empty() {
+            return (Vec::new(), Vec::new(), Vec::new());
+        }
+        // Stable sort by `ValueId` preserves authored edge order within each value bucket.
+        overflow_raw.sort_by_key(|(value, _)| *value);
+        let mut overflow_keys = Vec::new();
+        let mut overflow_offsets = Vec::new();
+        let mut overflow_edges = Vec::with_capacity(overflow_raw.len());
+        overflow_offsets.push(0u32);
+        for (value, edge) in overflow_raw {
+            if overflow_keys.last() != Some(&value) {
+                if !overflow_keys.is_empty() {
+                    overflow_offsets.push(overflow_edges.len() as u32);
+                }
+                overflow_keys.push(value);
             }
-        };
-        overflow[pos].1.push(edge);
+            overflow_edges.push(edge);
+        }
+        overflow_offsets.push(overflow_edges.len() as u32);
+        (overflow_keys, overflow_offsets, overflow_edges)
     }
 
     fn from_member_edges(
         member_count: usize,
         raw: Vec<(usize, DirEdge)>,
-        overflow: Vec<(ValueId, Vec<DirEdge>)>,
+        overflow_raw: Vec<(ValueId, DirEdge)>,
     ) -> Self {
+        let (overflow_keys, overflow_offsets, overflow_edges) =
+            Self::pack_overflow_edges(overflow_raw);
         if raw.is_empty() {
             return Self {
                 offsets: Vec::new(),
                 edges: Vec::new(),
-                overflow,
+                overflow_keys,
+                overflow_offsets,
+                overflow_edges,
             };
         }
         let mut offsets = vec![0u32; member_count + 1];
@@ -219,7 +239,9 @@ impl DirEdgeCsr {
         Self {
             offsets,
             edges,
-            overflow,
+            overflow_keys,
+            overflow_offsets,
+            overflow_edges,
         }
     }
 
@@ -235,13 +257,17 @@ impl DirEdgeCsr {
             let end = self.offsets[slot + 1] as usize;
             return &self.edges[start..end];
         }
-        if self.overflow.is_empty() {
+        if self.overflow_keys.is_empty() {
             return &[];
         }
-        self.overflow
-            .binary_search_by_key(&value, |(id, _)| *id)
+        self.overflow_keys
+            .binary_search(&value)
             .ok()
-            .map(|pos| self.overflow[pos].1.as_slice())
+            .map(|key_index| {
+                let start = self.overflow_offsets[key_index] as usize;
+                let end = self.overflow_offsets[key_index + 1] as usize;
+                &self.overflow_edges[start..end]
+            })
             .unwrap_or(&[])
     }
 }
@@ -276,58 +302,113 @@ impl OrderGraph {
 }
 
 /// Compact distance map for point-to-point searches that typically visit only
-/// a handful of subjects, avoiding a full `ValueRows` allocation per query.
-struct SmallDistances {
-    entries: Vec<(Subject, Weight)>,
-    sorted: bool,
+/// a handful of subjects, avoiding a full `ValueRows` allocation per query and
+/// spilling into an O(1) open-addressed table past 32 subjects.
+const INLINE_DISTANCE_LIMIT: usize = 32;
+
+fn subject_distance_hash(subject: Subject) -> usize {
+    let raw = match subject {
+        Subject::Zero => 0u64,
+        Subject::Value(id, _) => id.get(),
+    };
+    let low_bits = raw & 4_294_967_295u64;
+    let high_bits = raw >> 32;
+    let mut mixed = raw ^ (low_bits << 17) ^ (high_bits << 23);
+    mixed ^= mixed >> 33;
+    mixed ^= mixed >> 16;
+    mixed as usize
+}
+
+enum SmallDistances {
+    Inline(Vec<(Subject, Weight)>),
+    Spilled {
+        slots: Vec<Option<(Subject, Weight)>>,
+        occupied_count: usize,
+    },
 }
 
 impl SmallDistances {
     fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-            sorted: false,
-        }
+        Self::Inline(Vec::new())
     }
 
     /// Returns `(was_new, improved)` and updates the stored distance when `dist`
     /// strictly beats any prior distance for `subject`.
     fn relax(&mut self, subject: Subject, dist: &Weight) -> (bool, bool) {
-        if self.sorted {
-            match self
-                .entries
-                .binary_search_by_key(&subject, |(existing, _)| *existing)
-            {
-                Ok(index) => {
-                    let prior = &mut self.entries[index].1;
-                    if *prior >= *dist {
-                        return (false, false);
+        match self {
+            Self::Inline(entries) => {
+                for (existing, prior) in entries.iter_mut() {
+                    if *existing == subject {
+                        if *prior >= *dist {
+                            return (false, false);
+                        }
+                        *prior = dist.clone();
+                        return (false, true);
                     }
-                    *prior = dist.clone();
-                    return (false, true);
                 }
-                Err(index) => {
-                    self.entries.insert(index, (subject, dist.clone()));
+                if entries.len() < INLINE_DISTANCE_LIMIT {
+                    entries.push((subject, dist.clone()));
                     return (true, true);
                 }
-            }
-        }
-        for (existing, prior) in &mut self.entries {
-            if *existing == subject {
-                if *prior >= *dist {
-                    return (false, false);
+                let mut slots = vec![None; 128];
+                let occupied_count = entries.len() + 1;
+                for (existing, prior) in entries.drain(..) {
+                    insert_distance_slot_fresh(&mut slots, existing, prior);
                 }
-                *prior = dist.clone();
-                return (false, true);
+                insert_distance_slot_fresh(&mut slots, subject, dist.clone());
+                *self = Self::Spilled {
+                    slots,
+                    occupied_count,
+                };
+                (true, true)
+            }
+            Self::Spilled {
+                slots,
+                occupied_count,
+            } => {
+                let mask = slots.len() - 1;
+                let mut slot_index = subject_distance_hash(subject) & mask;
+                loop {
+                    match &mut slots[slot_index] {
+                        None => break,
+                        Some((existing, prior)) if *existing == subject => {
+                            if *prior >= *dist {
+                                return (false, false);
+                            }
+                            *prior = dist.clone();
+                            return (false, true);
+                        }
+                        Some(_) => slot_index = (slot_index + 1) & mask,
+                    }
+                }
+                if (*occupied_count + 1) * 10 >= slots.len() * 7 {
+                    let mut grown = vec![None; slots.len() * 2];
+                    for (existing, prior) in slots.drain(..).flatten() {
+                        insert_distance_slot_fresh(&mut grown, existing, prior);
+                    }
+                    *slots = grown;
+                    insert_distance_slot_fresh(slots, subject, dist.clone());
+                } else {
+                    slots[slot_index] = Some((subject, dist.clone()));
+                }
+                *occupied_count += 1;
+                (true, true)
             }
         }
-        self.entries.push((subject, dist.clone()));
-        if self.entries.len() > 32 {
-            self.entries.sort_unstable_by_key(|(existing, _)| *existing);
-            self.sorted = true;
-        }
-        (true, true)
     }
+}
+
+fn insert_distance_slot_fresh(
+    slots: &mut [Option<(Subject, Weight)>],
+    subject: Subject,
+    weight: Weight,
+) {
+    let mask = slots.len() - 1;
+    let mut slot_index = subject_distance_hash(subject) & mask;
+    while slots[slot_index].is_some() {
+        slot_index = (slot_index + 1) & mask;
+    }
+    slots[slot_index] = Some((subject, weight));
 }
 
 struct Distances<T = Weight> {
@@ -376,14 +457,14 @@ impl Prover<'_> {
         let family = self.definitions.family().clone();
         let member_count = family.len();
         let mut raw_outgoing: Vec<(usize, DirEdge)> = Vec::new();
-        let mut overflow_outgoing: Vec<(ValueId, Vec<DirEdge>)> = Vec::new();
+        let mut overflow_outgoing: Vec<(ValueId, DirEdge)> = Vec::new();
         let mut raw_incoming: Vec<(usize, DirEdge)> = Vec::new();
-        let mut overflow_incoming: Vec<(ValueId, Vec<DirEdge>)> = Vec::new();
+        let mut overflow_incoming: Vec<(ValueId, DirEdge)> = Vec::new();
         let mut zero_outgoing = Vec::new();
         let mut positive_starts = Vec::new();
 
         let push_directed = |raw: &mut Vec<(usize, DirEdge)>,
-                             overflow: &mut Vec<(ValueId, Vec<DirEdge>)>,
+                             overflow: &mut Vec<(ValueId, DirEdge)>,
                              id: ValueId,
                              edge: DirEdge| {
             if !family.contains_in_namespace(id) {
@@ -392,7 +473,7 @@ impl Prover<'_> {
             if let Some(slot) = family.index(id) {
                 raw.push((slot, edge));
             } else {
-                DirEdgeCsr::push_overflow(overflow, id, edge);
+                overflow.push((id, edge));
             }
         };
 
@@ -1096,9 +1177,11 @@ pub(in crate::proofs::prove) fn math_order(
 
 #[cfg(test)]
 mod csr_tests {
-    use super::{DirEdge, DirEdgeCsr, Subject, Weight};
+    use super::{DirEdge, DirEdgeCsr, SmallDistances, Subject, Weight};
     use crate::known::{ProofValues, ValueFamily};
-    use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType, ValueId};
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, Proposition, ScalarTerm, ScalarType, ValueId,
+    };
 
     struct RangeValues(u64, usize);
 
@@ -1138,13 +1221,21 @@ mod csr_tests {
         let v1 = ValueId::new(1).unwrap();
         let v2 = ValueId::new(2).unwrap();
         let v3 = ValueId::new(3).unwrap();
+        let v5 = ValueId::new(5).unwrap();
+        let v6 = ValueId::new(6).unwrap();
 
         let empty = DirEdgeCsr::from_member_edges(family.len(), Vec::new(), Vec::new());
         assert!(empty.offsets.is_empty() && empty.edges.is_empty());
+        assert!(empty.overflow_keys.is_empty() && empty.overflow_offsets.is_empty());
         assert!(empty.get(&family, v1).is_empty());
 
-        let mut overflow = Vec::new();
-        DirEdgeCsr::push_overflow(&mut overflow, v2, dir_edge(9, -3));
+        // Interleaved overflow edges across multiple keys preserve exact per-key insertion order.
+        let overflow = vec![
+            (v5, dir_edge(11, 1)),
+            (v2, dir_edge(9, -3)),
+            (v5, dir_edge(12, 2)),
+            (v2, dir_edge(14, 5)),
+        ];
 
         let csr = DirEdgeCsr::from_member_edges(
             family.len(),
@@ -1158,9 +1249,45 @@ mod csr_tests {
         let v1_facts: Vec<usize> = csr.get(&family, v1).iter().map(|e| e.fact_index).collect();
         let v2_facts: Vec<usize> = csr.get(&family, v2).iter().map(|e| e.fact_index).collect();
         let v3_facts: Vec<usize> = csr.get(&family, v3).iter().map(|e| e.fact_index).collect();
+        let v5_facts: Vec<usize> = csr.get(&family, v5).iter().map(|e| e.fact_index).collect();
         assert_eq!(v1_facts, vec![1, 5]);
-        assert_eq!(v2_facts, vec![9]);
+        assert_eq!(v2_facts, vec![9, 14]);
         assert_eq!(v3_facts, vec![2]);
+        assert_eq!(v5_facts, vec![11, 12]);
+        assert!(csr.get(&family, v6).is_empty());
+    }
+
+    #[test]
+    fn small_distances_spills_and_grows_while_preserving_relaxation_order() {
+        let mut distances = SmallDistances::new();
+        assert_eq!(
+            distances.relax(Subject::Zero, &Weight::Small(0)),
+            (true, true)
+        );
+        assert_eq!(
+            distances.relax(Subject::Zero, &Weight::Small(0)),
+            (false, false)
+        );
+        assert_eq!(
+            distances.relax(Subject::Zero, &Weight::Small(4)),
+            (false, true)
+        );
+
+        let i64_type = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+        for raw in (1u64..=120).rev() {
+            let subject = Subject::Value(ValueId::new(raw).unwrap(), i64_type);
+            assert_eq!(distances.relax(subject, &Weight::Small(10)), (true, true));
+            assert_eq!(distances.relax(subject, &Weight::Small(8)), (false, false));
+            assert_eq!(distances.relax(subject, &Weight::Small(15)), (false, true));
+        }
+        // Re-checking earlier inline and post-spill entries rejects equal/worse distances.
+        assert_eq!(
+            distances.relax(Subject::Zero, &Weight::Small(3)),
+            (false, false)
+        );
+        let earlier = Subject::Value(ValueId::new(120).unwrap(), i64_type);
+        assert_eq!(distances.relax(earlier, &Weight::Small(15)), (false, false));
+        assert_eq!(distances.relax(earlier, &Weight::Small(16)), (false, true));
     }
 }
 

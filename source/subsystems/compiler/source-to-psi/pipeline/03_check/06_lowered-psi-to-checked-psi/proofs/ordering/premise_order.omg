@@ -284,8 +284,7 @@ machine zero_u64_slice(
     terminates by len - pos
 {
     match pos < len {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[pos] = 0u64;
             zero_u64_slice(buf, pos + 1u64, len)
@@ -303,8 +302,7 @@ machine zero_bool_slice(
     terminates by len - pos
 {
     match pos < len {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[pos] = false;
             zero_bool_slice(buf, pos + 1u64, len)
@@ -323,8 +321,7 @@ machine fill_u64_slice(
     terminates by len - pos
 {
     match pos < len {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[pos] = val;
             fill_u64_slice(buf, pos + 1u64, len, val)
@@ -358,8 +355,7 @@ machine count_csr_degrees(
             let req: OptI64 = edge_required(e);
             mutable next_ps: u64 = pos_start_count;
             match req.present {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     let l: u64 = e.left.subject;
                     let r: u64 = e.right.subject;
@@ -371,8 +367,7 @@ machine count_csr_degrees(
                                         true -> {
                                             out_counts[l] = out_counts[l] + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     match r != SUBJECT_ZERO {
                                         true ->
@@ -380,11 +375,9 @@ machine count_csr_degrees(
                                                 true -> {
                                                     in_counts[r] = in_counts[r] + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     let pstart: u64 = edge_positive_start(e);
                                     match pstart != INVALID_INDEX {
@@ -394,11 +387,9 @@ machine count_csr_degrees(
                                                     pos_starts[next_ps] = pstart;
                                                     next_ps = next_ps + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     match e.relation == REL_EQUAL {
                                         true -> {
@@ -409,8 +400,7 @@ machine count_csr_degrees(
                                                         true -> {
                                                             out_counts[r] = out_counts[r] + 1u64;
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                     match l != SUBJECT_ZERO {
                                                         true ->
@@ -418,26 +408,20 @@ machine count_csr_degrees(
                                                                 true -> {
                                                                     in_counts[l] = in_counts[l] + 1u64;
                                                                 },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     }
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             }
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     }
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 }
             };
@@ -499,14 +483,12 @@ machine scatter_csr_edges(
     terminates by edge_count - pos
 {
     match pos < edge_count {
-        false -> {
-        },
+        false -> {},
         true -> {
             let e: OrderEdge = edges[pos];
             let req: OptI64 = edge_required(e);
             match req.present {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     let l: u64 = e.left.subject;
                     let r: u64 = e.right.subject;
@@ -527,8 +509,7 @@ machine scatter_csr_edges(
                                             };
                                             out_write[l] = ow + 1u64;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     match r != SUBJECT_ZERO {
                                         true -> {
@@ -544,12 +525,10 @@ machine scatter_csr_edges(
                                                     };
                                                     in_write[r] = iw + 1u64;
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             }
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     match e.relation == REL_EQUAL {
                                         true -> {
@@ -568,8 +547,7 @@ machine scatter_csr_edges(
                                                             };
                                                             out_write[r] = ow2 + 1u64;
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                     match l != SUBJECT_ZERO {
                                                         true -> {
@@ -585,27 +563,21 @@ machine scatter_csr_edges(
                                                                     };
                                                                     in_write[l] = iw2 + 1u64;
                                                                 },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             }
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     }
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             }
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     }
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             },
-                        false -> {
-                        }
+                        false -> {}
                     }
                 }
             };
@@ -729,12 +701,10 @@ machine reverse_steps(
     terminates by hi - lo
 {
     match lo < hi {
-        false -> {
-        },
+        false -> {},
         true ->
             match lo + 1u64 < hi {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     let right: u64 = hi - 1u64;
                     let tmp: Step = buf[lo];
@@ -786,12 +756,10 @@ machine shift_steps_down(
     terminates by len
 {
     match len == 0u64 {
-        true -> {
-        },
+        true -> {},
         false ->
             match src < buf.length {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     buf[dst] = buf[src];
                     shift_steps_down(buf, src + 1u64, dst + 1u64, len - 1u64)
@@ -916,16 +884,14 @@ machine clear_next_slots(
     terminates by next_len - pos
 {
     match pos < next_len {
-        false -> {
-        },
+        false -> {},
         true -> {
             let s: u64 = next_frontier[pos].subject;
             match s < next_slot.length {
                 true -> {
                     next_slot[s] = INVALID_INDEX;
                 },
-                false -> {
-                }
+                false -> {}
             };
             clear_next_slots(next_frontier, next_len, pos + 1u64, next_slot, node_count)
         }
@@ -944,8 +910,7 @@ machine copy_frontier(
     terminates by len - pos
 {
     match pos < len {
-        false -> {
-        },
+        false -> {},
         true -> {
             dst[pos] = src[pos];
             copy_frontier(src, dst, pos + 1u64, len)
@@ -1427,23 +1392,18 @@ machine expand_forward_frontier(
                                                                                 zero_index: zidx
                                                                             };
                                                                         },
-                                                                        false -> {
-                                                                        }
+                                                                        false -> {}
                                                                     },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             }
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     }
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             }
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     match st2.status != SEARCH_UNREACHABLE {
                                         true -> st2,
@@ -1563,8 +1523,7 @@ machine forward_rounds(
                         true -> {
                             clear_next_slots(next_frontier, res.next_len, 0u64, next_slot, node_count)
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     match res.status != SEARCH_UNREACHABLE {
                         true -> res,
@@ -2262,8 +2221,7 @@ machine backward_rounds(
                         true -> {
                             clear_next_slots(next_frontier, res.next_len, 0u64, next_slot, node_count)
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     match res.status != SEARCH_UNREACHABLE {
                         true -> res,
@@ -2467,8 +2425,7 @@ machine append_steps(
     terminates by len - pos
 {
     match pos < len {
-        false -> {
-        },
+        false -> {},
         true -> {
             dst[dst_offset + pos] = src[pos];
             append_steps(dst, dst_offset, src, pos + 1u64, len)
@@ -2741,11 +2698,9 @@ public machine meet_at_zero_search(
                                                                         true -> {
                                                                             append_steps(out_steps, 0u64, back_steps, 0u64, b.step_count)
                                                                         },
-                                                                        false -> {
-                                                                        }
+                                                                        false -> {}
                                                                     },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             };
                                                             b
                                                         },
@@ -3408,11 +3363,9 @@ machine expand_contradiction_frontier(
                                                         st2
                                                     );
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     },
                                 false -> {
                                     let cw: OptI64 = carrier_upper_weight(carriers[at]);
@@ -3489,24 +3442,19 @@ machine expand_contradiction_frontier(
                                                                                         zero_index: INVALID_INDEX
                                                                                     };
                                                                                 },
-                                                                                false -> {
-                                                                                }
+                                                                                false -> {}
                                                                             }
                                                                     }
                                                                 },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     }
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             }
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     }
                                 }
                             };
@@ -3619,8 +3567,7 @@ machine contradiction_rounds(
                         true -> {
                             clear_next_slots(next_frontier, res.next_len, 0u64, next_slot, node_count)
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     match res.status != SEARCH_UNREACHABLE {
                         true -> res,
@@ -3790,6 +3737,462 @@ public machine contradiction_search(
                     }
                 }
             }
+        }
+    }
+}
+
+/*
+    1:1 mirror of `DirEdgeCsr::pack_overflow_edges` and `SmallDistances` open-addressed
+    spill in `proofs/prove/ordering/premise_order/premise_order.rs`.
+*/
+public data OverflowDirEdgeRow [copy] {
+    value_id: u64;
+    edge: DirEdge;
+}
+
+public data OverflowDirEdgeSummary [copy] {
+    key_count: u64;
+    edge_count: u64;
+}
+
+public data SliceRangeU64 [copy] {
+    start: u64;
+    end: u64;
+}
+
+machine insert_overflow_dir_edge_stable(
+    rows: @mutable [OverflowDirEdgeRow],
+    row: OverflowDirEdgeRow,
+    cursor: u64
+)
+    requires cursor < rows.length
+    terminates by cursor
+{
+    match cursor == 0u64 {
+        true -> {
+            rows[0u64] = row;
+        },
+        false -> {
+            let prev: OverflowDirEdgeRow = rows[cursor - 1u64];
+            // Strict `>` preserves authored insertion order among equal value_ids.
+            match prev.value_id > row.value_id {
+                false -> {
+                    rows[cursor] = row;
+                },
+                true -> {
+                    rows[cursor] = prev;
+                    insert_overflow_dir_edge_stable(rows, row, cursor - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_overflow_dir_edges_loop(
+    rows: @mutable [OverflowDirEdgeRow],
+    row_count: u64,
+    next_index: u64
+)
+    requires row_count <= rows.length
+    requires next_index <= row_count
+    terminates by row_count - next_index
+{
+    match next_index < row_count {
+        false -> {},
+        true -> {
+            let current: OverflowDirEdgeRow = rows[next_index];
+            insert_overflow_dir_edge_stable(rows, current, next_index);
+            sort_overflow_dir_edges_loop(rows, row_count, next_index + 1u64)
+        }
+    }
+}
+
+machine pack_overflow_dir_edges_loop(
+    rows: @[OverflowDirEdgeRow],
+    row_count: u64,
+    row_index: u64,
+    overflow_keys: @mutable [u64],
+    overflow_offsets: @mutable [u64],
+    overflow_edges: @mutable [DirEdge],
+    key_count: u64,
+    edge_count: u64
+) -> OverflowDirEdgeSummary
+    requires row_count <= rows.length
+    requires row_index <= row_count
+    requires key_count <= overflow_keys.length
+    requires key_count < overflow_offsets.length
+    requires edge_count <= overflow_edges.length
+    ensures result.key_count <= overflow_keys.length
+    ensures result.key_count < overflow_offsets.length
+    ensures result.edge_count <= overflow_edges.length
+    terminates by row_count - row_index
+{
+    match row_index < row_count {
+        false -> {
+            overflow_offsets[key_count] = edge_count;
+            OverflowDirEdgeSummary { key_count: key_count, edge_count: edge_count }
+        },
+        true -> {
+            let row: OverflowDirEdgeRow = rows[row_index];
+            let same_key: bool = match key_count > 0u64 {
+                true -> overflow_keys[key_count - 1u64] == row.value_id,
+                false -> false
+            };
+            match same_key {
+                true ->
+                    match edge_count < overflow_edges.length {
+                        true -> {
+                            overflow_edges[edge_count] = row.edge;
+                            pack_overflow_dir_edges_loop(
+                                rows,
+                                row_count,
+                                row_index + 1u64,
+                                overflow_keys,
+                                overflow_offsets,
+                                overflow_edges,
+                                key_count,
+                                edge_count + 1u64
+                            )
+                        },
+                        false -> {
+                            overflow_offsets[key_count] = edge_count;
+                            OverflowDirEdgeSummary { key_count: key_count, edge_count: edge_count }
+                        }
+                    },
+                false ->
+                    match key_count < overflow_keys.length && key_count + 1u64 < overflow_offsets.length && edge_count < overflow_edges.length {
+                        true -> {
+                            overflow_offsets[key_count] = edge_count;
+                            overflow_keys[key_count] = row.value_id;
+                            overflow_edges[edge_count] = row.edge;
+                            pack_overflow_dir_edges_loop(
+                                rows,
+                                row_count,
+                                row_index + 1u64,
+                                overflow_keys,
+                                overflow_offsets,
+                                overflow_edges,
+                                key_count + 1u64,
+                                edge_count + 1u64
+                            )
+                        },
+                        false -> {
+                            overflow_offsets[key_count] = edge_count;
+                            OverflowDirEdgeSummary { key_count: key_count, edge_count: edge_count }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine build_overflow_dir_edges_csr(
+    rows: @mutable [OverflowDirEdgeRow],
+    row_count: u64,
+    overflow_keys: @mutable [u64],
+    overflow_offsets: @mutable [u64],
+    overflow_edges: @mutable [DirEdge]
+) -> OverflowDirEdgeSummary
+    requires row_count <= rows.length
+    requires overflow_offsets.length > 0u64
+    ensures result.key_count <= overflow_keys.length
+    ensures result.key_count < overflow_offsets.length
+    ensures result.edge_count <= overflow_edges.length
+{
+    match row_count == 0u64 {
+        true -> {
+            overflow_offsets[0u64] = 0u64;
+            OverflowDirEdgeSummary { key_count: 0u64, edge_count: 0u64 }
+        },
+        false -> {
+            match row_count > 1u64 {
+                true -> {
+                    sort_overflow_dir_edges_loop(rows, row_count, 1u64);
+                },
+                false -> {}
+            };
+            pack_overflow_dir_edges_loop(rows, row_count, 0u64, overflow_keys, overflow_offsets, overflow_edges, 0u64, 0u64)
+        }
+    }
+}
+
+machine find_overflow_dir_edge_key_loop(
+    overflow_keys: @[u64],
+    key_count: u64,
+    target_value: u64,
+    lo: u64,
+    hi: u64,
+    remaining: u64
+) -> u64
+    requires key_count <= overflow_keys.length
+    requires lo <= hi
+    requires hi <= key_count
+    ensures result <= key_count
+    terminates by remaining
+{
+    match remaining == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match overflow_keys[mid] < target_value {
+                        true -> find_overflow_dir_edge_key_loop(overflow_keys, key_count, target_value, mid + 1u64, hi, remaining - 1u64),
+                        false -> find_overflow_dir_edge_key_loop(overflow_keys, key_count, target_value, lo, mid, remaining - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_overflow_dir_edges_range(
+    overflow_keys: @[u64],
+    overflow_offsets: @[u64],
+    key_count: u64,
+    target_value: u64
+) -> SliceRangeU64
+    requires key_count <= overflow_keys.length
+    requires key_count < overflow_offsets.length
+{
+    let key_index: u64 = find_overflow_dir_edge_key_loop(overflow_keys, key_count, target_value, 0u64, key_count, key_count);
+    match key_index < key_count && overflow_keys[key_index] == target_value {
+        true -> SliceRangeU64 {
+                start: overflow_offsets[key_index],
+                end: overflow_offsets[key_index + 1u64]
+            },
+        false -> SliceRangeU64 { start: 0u64, end: 0u64 }
+    }
+}
+
+public const INLINE_DISTANCE_LIMIT: u64 = 16u64;
+
+public data DistanceEntry [copy] {
+    subject: u64;
+    distance: i64;
+}
+
+public data DistanceSlot [copy] {
+    occupied: bool;
+    subject: u64;
+    distance: i64;
+}
+
+public data SmallDistanceTable [copy] {
+    inline_entries: [DistanceEntry; 16];
+    inline_count: u64;
+    spilled: bool;
+    occupied_count: u64;
+}
+
+public data DistanceRelaxOutcome [copy] {
+    was_new: bool;
+    improved: bool;
+}
+
+public machine subject_distance_hash(
+    subject: u64
+) -> u64 {
+    let low_bits: u64 = subject & 4294967295u64;
+    let high_bits: u64 = subject >> 32u64;
+    let step_0: u64 = subject ^ (low_bits << 17u64) ^ (high_bits << 23u64);
+    let step_1: u64 = step_0 ^ (step_0 >> 33u64);
+    step_1 ^ (step_1 >> 16u64)
+}
+
+public machine small_distance_table_new(
+) -> SmallDistanceTable {
+    let empty_entry: DistanceEntry = DistanceEntry { subject: 0u64, distance: 0i64 };
+    SmallDistanceTable {
+        inline_entries: [
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry,
+            empty_entry
+        ],
+        inline_count: 0u64,
+        spilled: false,
+        occupied_count: 0u64
+    }
+}
+
+machine find_inline_distance_loop(
+    entries: @[DistanceEntry],
+    count: u64,
+    subject: u64,
+    entry_index: u64
+) -> u64
+    requires count <= entries.length && entry_index <= count
+    ensures result <= count
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        false -> count,
+        true ->
+            match entries[entry_index].subject == subject {
+                true -> entry_index,
+                false -> find_inline_distance_loop(entries, count, subject, entry_index + 1u64)
+            }
+    }
+}
+
+machine relax_open_distance_slot_loop(
+    slots: @mutable [DistanceSlot],
+    subject: u64,
+    distance: i64,
+    slot_index: u64,
+    remaining_probes: u64
+) -> DistanceRelaxOutcome
+    requires slots.length > 0u64 && slot_index < slots.length
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> DistanceRelaxOutcome { was_new: false, improved: false },
+        false -> {
+            let current: DistanceSlot = slots[slot_index];
+            match current.occupied {
+                false -> {
+                    slots[slot_index] = DistanceSlot { occupied: true, subject: subject, distance: distance };
+                    DistanceRelaxOutcome { was_new: true, improved: true }
+                },
+                true ->
+                    match current.subject == subject {
+                        true ->
+                            match distance > current.distance {
+                                true -> {
+                                    slots[slot_index] = DistanceSlot { occupied: true, subject: subject, distance: distance };
+                                    DistanceRelaxOutcome { was_new: false, improved: true }
+                                },
+                                false -> DistanceRelaxOutcome { was_new: false, improved: false }
+                            },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            relax_open_distance_slot_loop(slots, subject, distance, next_slot, remaining_probes - 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine relax_open_distance_slot(
+    slots: @mutable [DistanceSlot],
+    subject: u64,
+    distance: i64
+) -> DistanceRelaxOutcome
+    requires slots.length > 0u64
+{
+    let slot_count: u64 = slots.length;
+    let start_slot: u64 = subject_distance_hash(subject) % slot_count;
+    relax_open_distance_slot_loop(slots, subject, distance, start_slot, slot_count)
+}
+
+machine spill_inline_distances_loop(
+    entries: @[DistanceEntry],
+    count: u64,
+    slots: @mutable [DistanceSlot],
+    entry_index: u64
+)
+    requires slots.length > 0u64 && count <= entries.length && entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        false -> {},
+        true -> {
+            let entry: DistanceEntry = entries[entry_index];
+            let outcome: DistanceRelaxOutcome = relax_open_distance_slot(slots, entry.subject, entry.distance);
+            match outcome.was_new {
+                true -> {},
+                false -> {}
+            };
+            spill_inline_distances_loop(entries, count, slots, entry_index + 1u64)
+        }
+    }
+}
+
+public machine small_distance_relax(
+    table: @mutable SmallDistanceTable,
+    overflow_slots: @mutable [DistanceSlot],
+    subject: u64,
+    distance: i64
+) -> DistanceRelaxOutcome
+    requires overflow_slots.length > 0u64
+{
+    match table.spilled {
+        false -> {
+            let current_inline: u64 = match table.inline_count <= INLINE_DISTANCE_LIMIT {
+                true -> table.inline_count,
+                false -> INLINE_DISTANCE_LIMIT
+            };
+            let found_index: u64 = find_inline_distance_loop(@table.inline_entries[..], current_inline, subject, 0u64);
+            match found_index < current_inline {
+                true -> {
+                    let prior: DistanceEntry = table.inline_entries[found_index];
+                    match distance > prior.distance {
+                        true -> {
+                            table.inline_entries[found_index] = DistanceEntry { subject: subject, distance: distance };
+                            DistanceRelaxOutcome { was_new: false, improved: true }
+                        },
+                        false -> DistanceRelaxOutcome { was_new: false, improved: false }
+                    }
+                },
+                false ->
+                    match current_inline < INLINE_DISTANCE_LIMIT {
+                        true -> {
+                            table.inline_entries[current_inline] = DistanceEntry { subject: subject, distance: distance };
+                            table.inline_count = current_inline + 1u64;
+                            table.occupied_count = table.inline_count;
+                            DistanceRelaxOutcome { was_new: true, improved: true }
+                        },
+                        false -> {
+                            spill_inline_distances_loop(@table.inline_entries[..], current_inline, overflow_slots, 0u64);
+                            table.spilled = true;
+                            let outcome: DistanceRelaxOutcome = relax_open_distance_slot(overflow_slots, subject, distance);
+                            match outcome.was_new {
+                                true -> {
+                                    match table.occupied_count < 18446744073709551615u64 {
+                                        true -> {
+                                            table.occupied_count = table.occupied_count + 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            outcome
+                        }
+                    }
+            }
+        },
+        true -> {
+            let outcome: DistanceRelaxOutcome = relax_open_distance_slot(overflow_slots, subject, distance);
+            match outcome.was_new {
+                true -> {
+                    match table.occupied_count < 18446744073709551615u64 {
+                        true -> {
+                            table.occupied_count = table.occupied_count + 1u64;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            outcome
         }
     }
 }
