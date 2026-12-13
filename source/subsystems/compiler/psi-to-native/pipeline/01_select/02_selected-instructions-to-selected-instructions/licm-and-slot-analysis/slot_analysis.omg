@@ -35,6 +35,55 @@ public data EtBinding [copy] {
     is_prunable: bool;
 }
 
+// Packed 512-bit dense ID bitset mirroring `VregSet`/`InstSet` in `vector_promotion/block_state.rs`.
+public data PackedIdBitset [copy] {
+    words: [u64; 8];
+}
+
+public machine packed_bitset_new(
+) -> PackedIdBitset {
+    PackedIdBitset { words: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] }
+}
+
+public machine packed_bitset_contains(
+    bitset: @PackedIdBitset,
+    element_id: u32
+) -> bool {
+    let raw_index: u64 = element_id as u64;
+    let word_index: u64 = raw_index >> 6u64;
+    let bit_offset: u64 = raw_index & 63u64;
+    match word_index < 8u64 {
+        false -> false,
+        true -> {
+            let bit_mask: u64 = 1u64 << bit_offset;
+            (bitset.words[word_index] & bit_mask) != 0u64
+        }
+    }
+}
+
+public machine packed_bitset_insert(
+    bitset: @mutable PackedIdBitset,
+    element_id: u32
+) -> bool {
+    let raw_index: u64 = element_id as u64;
+    let word_index: u64 = raw_index >> 6u64;
+    let bit_offset: u64 = raw_index & 63u64;
+    match word_index < 8u64 {
+        false -> false,
+        true -> {
+            let bit_mask: u64 = 1u64 << bit_offset;
+            let current_word: u64 = bitset.words[word_index];
+            match (current_word & bit_mask) != 0u64 {
+                true -> false,
+                false -> {
+                    bitset.words[word_index] = current_word | bit_mask;
+                    true
+                }
+            }
+        }
+    }
+}
+
 public machine mark_multi_def_vregs(
     param_defs: @[u32],
     inst_defs: @[u32],
@@ -186,8 +235,7 @@ public machine propagate_local_slot_ptrs(
                                             true -> {
                                                 escaped[s_idx] = true;
                                             },
-                                            false -> {
-                                            }
+                                            false -> {}
                                         };
                                         sweep(edges, slot_sizes, multi_def, ptr_table, escaped, edge_index + 1u64, added)
                                     }
