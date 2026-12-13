@@ -36,6 +36,14 @@ public machine remainder_mask(
     (authored & ~disabled & |catalog|::opt_bit(|catalog|::OPT_UNSIGNED_POWER_OF_TWO_REMAINDER_MASK)) != 0
 }
 
+public machine elide_fallthrough_jumps(
+    authored: u64,
+    disabled: u64
+) -> bool {
+    let selected: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: authored & ~disabled };
+    |selections|::opt_selections_contains(selected, |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS)
+}
+
 // Check the complete native target set before publishing any of its images.
 // Target operations precede layout, so report a lowering refusal first.
 public machine unsupported_arm64_rule(
