@@ -1,0 +1,176 @@
+use super::*;
+use crate::selected_rewrites::call_inlining::tests::caller_and_callee;
+use register_environment::baseline_target_register_environment;
+use selected_instruction_analyses::rewriting::instruction;
+use selected_instructions::{
+    SelectedInstructionId, VirtualRegister, VirtualRegisterId, terminator_instruction_mut,
+};
+use target::NativeTarget;
+
+fn example(target: NativeTarget, order: [u32; 4]) -> SelectedFunction {
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let mut function = caller_and_callee(&environment).caller;
+    let mut entry = function.blocks[0].clone();
+    let mut terminator = function.blocks[1].terminator.clone();
+    let template = function.calls[0].clone();
+    let call = entry.instructions[0].kind;
+    entry.instructions.clear();
+    function.calls.clear();
+    function.virtual_registers.clear();
+    let word = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let mut emit = |kind, key, registers: &[u32]| {
+        let position = SelectedInstructionId(entry.instructions.len() as u32);
+        let registers: Vec<_> = registers.iter().copied().map(VirtualRegisterId).collect();
+        let row = instruction(
+            position,
+            kind,
+            environment.constraint(key).unwrap(),
+            &registers,
+        );
+        let output = row.operands.last().unwrap();
+        function.virtual_registers.push(VirtualRegister {
+            id: output.virtual_register,
+            scalar_type: word,
+            class: output.class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: position,
+                operand: output.operand,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+        if kind == call {
+            let mut contract = template.clone();
+            contract.instruction = position;
+            function.calls.push(contract);
+        }
+        entry.instructions.push(row);
+    };
+    for number in 0..4 {
+        emit(call, keys.call_scalar[0], &[number * 2]);
+        emit(Kind::CopyI64, keys.copy_i64, &[number * 2, number * 2 + 1]);
+    }
+    let mut left = order[0] * 2 + 1;
+    for (input, index) in order[1..].iter().zip(8..11) {
+        emit(
+            Kind::BitwiseXorI64,
+            keys.subtract_i64,
+            &[left, input * 2 + 1, index],
+        );
+        left = index;
+    }
+    let last = terminator_instruction_mut(&mut terminator);
+    last.id = SelectedInstructionId(11);
+    last.operands[0].virtual_register = VirtualRegisterId(10);
+    entry.terminator = terminator;
+    function.blocks = vec![entry].into();
+    function
+}
+
+#[test]
+fn expression_order_and_issue_order_are_independent() {
+    let ready = Mode::parse("ready").unwrap();
+    let combined = Mode::parse("combined").unwrap();
+    for target in [NativeTarget::windows_x64(), NativeTarget::macos_arm64()] {
+        let sequential = example(target, [0, 1, 2, 3]);
+        let (earlier, _, _, changed, moved) = plan(&sequential, ready).unwrap();
+        assert_eq!((changed, moved), (false, 2));
+        assert!(certificate::valid(&sequential, &earlier, false, true));
+        assert_eq!((cost(&sequential).peak, cost(&earlier).peak), (4, 2));
+        let delayed = example(target, [0, 3, 1, 2]);
+        assert!(plan(&delayed, ready).is_none());
+        let (permuted, _, _, _, _) = plan(&delayed, Mode::parse("algebra").unwrap()).unwrap();
+        assert!(certificate::valid(&delayed, &permuted, true, false));
+        assert_eq!(cost(&permuted).peak, 4);
+        let (folded, _, _, _, _) = plan(&delayed, combined).unwrap();
+        assert!(certificate::valid(&delayed, &folded, true, true));
+        assert!(!certificate::valid(&delayed, &folded, false, true));
+        assert_eq!(cost(&folded).peak, 2);
+    }
+}
+
+#[test]
+fn reject_changed_effects_missing_leaves_and_illegal_sources() {
+    let mode = Mode::parse("combined").unwrap();
+    let original = example(NativeTarget::windows_x64(), [0, 3, 1, 2]);
+    let (candidate, _, _, _, _) = plan(&original, mode).unwrap();
+    let mut edited = candidate.clone();
+    edited.blocks[0].instructions.swap(0, 2);
+    assert!(!certificate::valid(&original, &edited, true, true));
+    let mut edited = candidate.clone();
+    edited.blocks[0].instructions[4].operands[0].virtual_register = VirtualRegisterId(3);
+    assert!(!certificate::valid(&original, &edited, true, true));
+    let mut edited = candidate.clone();
+    edited.calls[0].effect.output += 1;
+    assert!(!certificate::valid(&original, &edited, true, true));
+    for change in 0..5 {
+        let mut invalid = original.clone();
+        match change {
+            0 => invalid.blocks[0].instructions[8].kind = Kind::WrappingSubtractI64,
+            1 => {
+                invalid.blocks[0].instructions[9].operands[1].virtual_register =
+                    VirtualRegisterId(1)
+            }
+            2 => invalid.blocks[0].instructions[8]
+                .provenance
+                .obligations
+                .push(semantic_vocabulary::ObligationId::new(1).unwrap()),
+            3 => invalid.blocks[0].instructions[8].operands[0].tied_to = Some(1),
+            _ => {
+                invalid.virtual_registers[1].scalar_type =
+                    ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap())
+            }
+        }
+        assert!(plan(&invalid, mode).is_none());
+    }
+}
+
+#[test]
+fn stop_at_the_first_exhausted_resource_and_reindex_call_contracts() {
+    let original = example(NativeTarget::windows_x64(), [0, 3, 1, 2]);
+    let combined = Mode::parse("combined").unwrap();
+    for (limits, count) in [
+        ([1, 2, 1000, 2], 0),
+        ([1000, 2, 1, 2], 0),
+        ([1000, 1, 1000, 2], 1),
+        ([1000, 2, 1000, 1], 1),
+        ([1000, 2, 1000, 2], 2),
+    ] {
+        let [visits, candidates, checks, commits] = limits;
+        let budget = OptimizationWorkBudget::new(visits, candidates, checks, commits, 1).unwrap();
+        let mut input = [original.clone(), original.clone()];
+        assert_eq!(experiment(&mut input, combined, budget), count);
+        for function in &input[..count] {
+            assert_eq!(cost(function).peak, 2);
+            assert!(function.ids_are_positions());
+            let ids: Vec<_> = function
+                .instructions()
+                .filter(|row| matches!(row.kind, Kind::CallScalar { .. }))
+                .map(|row| row.id)
+                .collect();
+            assert_eq!(ids.len(), 4);
+            for (contract, expected) in function.calls.iter().zip(ids) {
+                assert_eq!(contract.instruction, expected);
+            }
+        }
+        assert!(input[count..].iter().all(|function| function == &original));
+    }
+}
+
+#[test]
+fn keep_terminal_reads_and_reject_observers_of_moved_flags() {
+    let combined = Mode::parse("combined").unwrap();
+    let mut original = example(NativeTarget::windows_x64(), [0, 3, 1, 2]);
+    let flags = original.blocks[0].instructions[8].clobbers[0];
+    let stack = original.blocks[0].instructions[0].implicit_uses[0];
+    assert_ne!(flags, stack);
+    terminator_instruction_mut(&mut original.blocks[0].terminator)
+        .implicit_uses
+        .push(stack);
+    let (candidate, _, _, _, _) = plan(&original, combined).unwrap();
+    assert!(certificate::valid(&original, &candidate, true, true));
+    original.blocks[0].instructions[4].implicit_uses.push(flags);
+    let (interfering, _, _, _, _) = plan(&original, combined).unwrap();
+    assert!(!certificate::valid(&original, &interfering, true, true));
+}

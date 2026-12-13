@@ -14,6 +14,9 @@ extern crate selected_instruction_analyses;
 #[path = "src/aegraph/mod.rs"]
 pub(crate) mod aegraph;
 mod optimization_output;
+#[cfg(test)]
+#[path = "src/pressure_order.rs"]
+mod pressure_order;
 #[path = "src/selected_rewrites/mod.rs"]
 mod selected_rewrites;
 
