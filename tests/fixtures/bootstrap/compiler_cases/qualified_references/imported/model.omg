@@ -1,0 +1,3 @@
+use tags.omg as kind;
+public data Key = Byte in |kind|::Id;
+public data Byte = u8;

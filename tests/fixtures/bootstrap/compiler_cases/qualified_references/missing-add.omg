@@ -1,0 +1,10 @@
+domain<T> T::Id;
+data Key = u8 in Id;
+machine see(value: @u8 in Id) -> u8 { $value as -Id }
+machine write(value: @mutable Key) { $value = 42; }
+machine update(value: @mutable u8 in Id) -> u8 { write(value); see(value) }
+machine main() -> u8 {
+    mutable value: Key = 7 as +Id;
+    let copy: u8 = update(@mutable value);
+    match copy == 42 && (value as -Id) == copy { true -> 42, _ -> 7 }
+}

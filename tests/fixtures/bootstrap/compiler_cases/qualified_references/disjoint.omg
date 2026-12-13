@@ -1,0 +1,9 @@
+domain<T> T::Tag;
+data Key = u8 in Tag;
+machine copy_value(dst: @mutable Key, src: @u8 in Tag) { $dst = $src; }
+machine main() -> u8 {
+    mutable dst: Key = 7 as +Tag;
+    let src: Key = 42 as +Tag;
+    copy_value(@mutable dst, @src);
+    dst as -Tag
+}

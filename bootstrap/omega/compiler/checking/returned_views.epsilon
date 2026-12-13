@@ -52,7 +52,7 @@ machine OmegaScalarCompiler::view_input_offset(@mutable self, source: @[u8], sta
     }
     machine matching(offset: i32, selected: i32, kind: i32) {
         transition (selected < 0) && (kind / 100000 == 4) &&
-            ((omega_slice_element(kind) > 0) || (omega_reference_target(kind) > 0)) {
+            ((omega_slice_element(kind) > 0) || (self.reference_target(kind) > 0)) {
             true -> parameter(offset + 1, offset)
             _ -> return -2
         }

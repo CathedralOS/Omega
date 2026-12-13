@@ -1,0 +1,5 @@
+domain<T> T::Word;
+machine invert(x: u32) -> u32 in Word { ~x as +Word }
+machine main() -> u8 {
+    transition (invert(0u32) as -Word) == 4294967295u32 { true -> 42, _ -> 7 }
+}

@@ -121,6 +121,17 @@ same location. Projected scalar fields and packed array elements require
 additional checks for the owner's invariants and storage width.
 [Scalar borrow cases](../../../tests/fixtures/bootstrap/compiler_cases/scalar_reference_parameters)
 
+Borrowing a scalar in a predicate-free carrier family preserves the
+declaration and scalar width, including through a type alias. A read
+such as `$value as -Id` dereferences the parameter before removing the
+domain. Accesses bind first, then the prefixes in the current group,
+then the cast. Parentheses can keep a prefix outside the cast.
+Shared and mutable references use the same table of up to 3,904
+distinct qualified scalar types per compilation. The constructor
+resolves a named referent when loading the signature. Indexed and
+access-controlled qualifications remain unsupported.
+[Qualified scalar borrows](../../../tests/fixtures/bootstrap/compiler_cases/qualified_references/cases.tsv)
+
 A shared scalar, record or fixed-array parameter can borrow a named binding
 or a supported field directly. For example, `read(cell.number)` and
 `read(@cell.number)` lend the same field. Passing `@mutable cell.number`

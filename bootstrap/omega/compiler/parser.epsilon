@@ -5385,31 +5385,13 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
 
-    // A borrow groups before its following cast. Only prefixes belonging to
-    // this group participate; explicit grouping can put the cast inside the
-    // borrowed operand instead. Reduce through the outermost pending borrow,
-    // leaving any earlier ordinary unary prefix outside the cast.
+    // Accesses form the operand, then every prefix in this group binds
+    // before the cast. A prefix outside explicit parentheses waits for
+    // that group to close.
     machine prepare_cast_prefixes() {
-        transition true { true -> prepare_framed_cast_prefixes() }
-    }
-    machine prepare_framed_cast_prefixes() {
         transition self.expression_group_count > 0 {
-            true -> find_cast_borrow(self.expression_group_prefix_bases[self.expression_group_count - 1])
-            _ -> find_cast_borrow(0)
-        }
-    }
-    machine find_cast_borrow(index: i32) {
-        transition index < self.expression_prefix_count {
-            true -> cast_prefix_kind(index)
-            _ -> begin_cast_from_expression()
-        }
-    }
-    machine cast_prefix_kind(index: i32) {
-        transition self.expression_prefix_operators[index] {
-            OmegaUnaryOperatorKind::SharedBorrow -> finish_cast_prefixes(index)
-            OmegaUnaryOperatorKind::MutableBorrow -> finish_cast_prefixes(index)
-            OmegaUnaryOperatorKind::WriteOnlyBorrow -> finish_cast_prefixes(index)
-            _ -> find_cast_borrow(index + 1)
+            true -> finish_cast_prefixes(self.expression_group_prefix_bases[self.expression_group_count - 1])
+            _ -> finish_cast_prefixes(0)
         }
     }
     machine finish_cast_prefixes(stop: i32) {

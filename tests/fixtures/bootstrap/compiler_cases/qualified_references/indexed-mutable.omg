@@ -1,0 +1,3 @@
+data Byte = u8;
+machine consume(value: @mutable Byte in Run::Live<u8, u8>) -> u8 { 42 }
+machine main() -> u8 { 42 }

@@ -1,0 +1,8 @@
+use model.omg as m;
+use ops.omg as ops;
+use tags.omg as t;
+machine main() -> u8 {
+    mutable value: |m|::Key = 7 as +|t|::Id;
+    |ops|::update(@mutable value);
+    |ops|::read(@value)
+}
