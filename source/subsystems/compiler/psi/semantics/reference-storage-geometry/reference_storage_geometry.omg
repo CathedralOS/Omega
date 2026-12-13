@@ -306,15 +306,13 @@ machine insert_span_down(
     terminates by pos
 {
     match pos == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let prev_idx: u64 = pos - 1u64;
             let cur: ByteSpanRow = buf[pos];
             let prev: ByteSpanRow = buf[prev_idx];
             match span_less(cur, prev) {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     buf[pos] = prev;
                     buf[prev_idx] = cur;
@@ -334,8 +332,7 @@ machine sort_spans_loop(
     terminates by count - idx
 {
     match idx < count {
-        false -> {
-        },
+        false -> {},
         true -> {
             insert_span_down(buf, idx);
             sort_spans_loop(buf, idx + 1u64, count)
@@ -441,7 +438,7 @@ public machine sum_bytes_are_initialized(
     sum_cases_initialized_loop(storage_size, shared_spans, case_spans, cases, 0u64, scratch)
 }
 
-// --- Iterative O(V+E) symbolic-layout DAG walk (layout_is_symbolic_indexed) ---
+// --- Iterative symbolic layout traversal (layout_is_symbolic_indexed) ---
 
 machine clear_u64_loop(
     buf: @mutable [u64],
@@ -451,8 +448,7 @@ machine clear_u64_loop(
     terminates by buf.length - idx
 {
     match idx < buf.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[idx] = 0u64;
             clear_u64_loop(buf, idx + 1u64)
@@ -460,188 +456,117 @@ machine clear_u64_loop(
     }
 }
 
-// state: 0 = unvisited, 1 = active, 2 = verified concrete.
-machine symbolic_dfs_loop(
+// Each frame resumes after its last child. A zero child handle means
+// traversal of the frame is complete. Catalog slot zero is a valid child.
+data LayoutStep [copy] {
+    symbolic: bool;
+    child_handle: u64;
+    resume_at: u64;
+}
+
+machine next_field_layout(
+    fields: @[TypeEdgeRow],
+    cursor: u64,
+    marks: @[u64],
+    node_count: u64
+) -> LayoutStep
+    requires cursor <= fields.length
+    terminates by fields.length - cursor
+{
+    match cursor == fields.length {
+        true -> LayoutStep { symbolic: false, child_handle: 0, resume_at: 0 },
+        false -> {
+            let field: TypeEdgeRow = fields[cursor];
+            let child: u64 = field.child_node;
+            match {
+                field.is_erased -> next_field_layout(fields, cursor + 1u64, marks, node_count),
+                field.is_symbolic_scalar || child >= node_count || child >= marks.length -> LayoutStep { symbolic: true, child_handle: 0, resume_at: 0 },
+                marks[child] != 0u64 -> next_field_layout(fields, cursor + 1u64, marks, node_count),
+                _ -> LayoutStep {
+                        symbolic: false,
+                        child_handle: child + 1u64,
+                        resume_at: cursor + 1u64
+                    }
+            }
+        }
+    }
+}
+
+machine next_layout_step(
+    node: TypeNodeRow,
+    edges: @[TypeEdgeRow],
+    cursor: u64,
+    marks: @[u64],
+    node_count: u64
+) -> LayoutStep {
+    let complete: LayoutStep = LayoutStep { symbolic: false, child_handle: 0, resume_at: 0 };
+    let unresolved: LayoutStep = LayoutStep { symbolic: true, child_handle: 0, resume_at: 0 };
+    match {
+        node.kind == TYPE_CONCRETE_LEAF || node.kind == TYPE_DESCRIPTOR_CARRIER -> complete,
+        node.kind == TYPE_SYMBOLIC_LEAF -> unresolved,
+        node.kind == TYPE_FIXED_ARRAY ->
+            match {
+                node.symbolic_length || node.element_node >= node_count || node.element_node >= marks.length -> unresolved,
+                cursor != 0u64 || marks[node.element_node] != 0u64 -> complete,
+                _ -> LayoutStep {
+                        symbolic: false,
+                        child_handle: node.element_node + 1u64,
+                        resume_at: 1
+                    }
+            },
+        cursor >= node.edge_len -> complete,
+        node.edge_start > edges.length -> unresolved,
+        node.edge_len > edges.length - node.edge_start -> unresolved,
+        _ -> {
+            let end: u64 = node.edge_start + node.edge_len;
+            next_field_layout(@edges[node.edge_start..end], cursor, marks, node_count)
+        }
+    }
+}
+
+// Marks: 0 = unvisited, 1 = active, 2 = verified concrete.
+// Each iteration either descends into a fresh node or finishes one frame.
+machine walk_symbolic_layout(
     nodes: @[TypeNodeRow],
     edges: @[TypeEdgeRow],
-    state: @mutable [u64],
+    marks: @mutable [u64],
     stack_node: @mutable [u64],
     stack_cursor: @mutable [u64],
-    stack_len: u64,
-    unvisited: u64,
-    stack_rem: u64
+    depth: u64,
+    remaining: u64
 ) -> bool
-    requires stack_node.length == stack_cursor.length
-        && stack_len <= stack_node.length
-        && edges.length <= 1000000u64
-        && unvisited <= 1000000u64
-        && stack_rem <= 1000000000000u64
-    terminates by 1000002u64 * unvisited + stack_rem
+    requires stack_node.length == stack_cursor.length && depth <= stack_node.length
+    terminates by remaining
 {
-    match stack_len == 0u64 {
-        true -> false,
-        false ->
-            match stack_rem == 0u64 {
-                true -> true,
-                false -> {
-                    let top: u64 = stack_len - 1u64;
-                    let cur: u64 = stack_node[top];
-                    let cursor: u64 = stack_cursor[top];
-                    match cur < nodes.length && cur < state.length {
-                        false -> true,
-                        true -> {
-                            let node: TypeNodeRow = nodes[cur];
-                            match node.kind {
-                                0u64 -> {
-                                    state [cur] = 2u64;
-                                    symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, top, unvisited, stack_rem - 1u64)
-                                },
-                                1u64 -> true,
-                                2u64 -> {
-                                    state [cur] = 2u64;
-                                    symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, top, unvisited, stack_rem - 1u64)
-                                },
-                                3u64 ->
-                                    match node.symbolic_length {
-                                        true -> true,
-                                        false ->
-                                            match cursor > 0u64 {
-                                                true -> {
-                                                    state [cur] = 2u64;
-                                                    symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, top, unvisited, stack_rem - 1u64)
-                                                },
-                                                false -> {
-                                                    stack_cursor[top] = 1u64;
-                                                    let child: u64 = node.element_node;
-                                                    match child < nodes.length && child < state.length {
-                                                        false -> true,
-                                                        true ->
-                                                            match state [child] == 0u64 {
-                                                                false ->
-                                                                    symbolic_dfs_loop(
-                                                                        nodes,
-                                                                        edges,
-                                                                        state,
-                                                                        stack_node,
-                                                                        stack_cursor,
-                                                                        stack_len,
-                                                                        unvisited,
-                                                                        stack_rem - 1u64
-                                                                    ),
-                                                                true ->
-                                                                    match stack_len < stack_node.length && unvisited > 0u64 && stack_rem + edges.length + 1u64 <= 1000000000000u64 {
-                                                                        false -> true,
-                                                                        true -> {
-                                                                            let next_u: u64 = unvisited - 1u64;
-                                                                            let next_s: u64 = stack_rem + edges.length + 1u64;
-                                                                            match 1000002u64 * next_u + next_s < 1000002u64 * unvisited + stack_rem {
-                                                                                false -> true,
-                                                                                true -> {
-                                                                                    state [child] = 1u64;
-                                                                                    stack_node[stack_len] = child;
-                                                                                    stack_cursor[stack_len] = 0u64;
-                                                                                    symbolic_dfs_loop(
-                                                                                        nodes,
-                                                                                        edges,
-                                                                                        state,
-                                                                                        stack_node,
-                                                                                        stack_cursor,
-                                                                                        stack_len + 1u64,
-                                                                                        next_u,
-                                                                                        next_s
-                                                                                    )
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    },
-                                _ ->
-                                    match cursor >= node.edge_len {
-                                        true -> {
-                                            state [cur] = 2u64;
-                                            symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, top, unvisited, stack_rem - 1u64)
-                                        },
-                                        false ->
-                                            match node.edge_start <= edges.length && cursor < edges.length - node.edge_start {
-                                                false -> true,
-                                                true -> {
-                                                    let edge: TypeEdgeRow = edges[node.edge_start + cursor];
-                                                    stack_cursor[top] = cursor + 1u64;
-                                                    match edge.is_erased {
-                                                        true ->
-                                                            symbolic_dfs_loop(
-                                                                nodes,
-                                                                edges,
-                                                                state,
-                                                                stack_node,
-                                                                stack_cursor,
-                                                                stack_len,
-                                                                unvisited,
-                                                                stack_rem - 1u64
-                                                            ),
-                                                        false ->
-                                                            match edge.is_symbolic_scalar {
-                                                                true -> true,
-                                                                false -> {
-                                                                    let child: u64 = edge.child_node;
-                                                                    match child < nodes.length && child < state.length {
-                                                                        false -> true,
-                                                                        true ->
-                                                                            match state [child] == 0u64 {
-                                                                                false ->
-                                                                                    symbolic_dfs_loop(
-                                                                                        nodes,
-                                                                                        edges,
-                                                                                        state,
-                                                                                        stack_node,
-                                                                                        stack_cursor,
-                                                                                        stack_len,
-                                                                                        unvisited,
-                                                                                        stack_rem - 1u64
-                                                                                    ),
-                                                                                true ->
-                                                                                    match stack_len < stack_node.length && unvisited > 0u64 && stack_rem + edges.length + 1u64 <= 1000000000000u64 {
-                                                                                        false -> true,
-                                                                                        true -> {
-                                                                                            let next_u: u64 = unvisited - 1u64;
-                                                                                            let next_s: u64 = stack_rem + edges.length + 1u64;
-                                                                                            match 1000002u64 * next_u + next_s < 1000002u64 * unvisited + stack_rem {
-                                                                                                false -> true,
-                                                                                                true -> {
-                                                                                                    state [child] = 1u64;
-                                                                                                    stack_node[stack_len] = child;
-                                                                                                    stack_cursor[stack_len] = 0u64;
-                                                                                                    symbolic_dfs_loop(
-                                                                                                        nodes,
-                                                                                                        edges,
-                                                                                                        state,
-                                                                                                        stack_node,
-                                                                                                        stack_cursor,
-                                                                                                        stack_len + 1u64,
-                                                                                                        next_u,
-                                                                                                        next_s
-                                                                                                    )
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
+    match {
+        depth == 0u64 -> false,
+        remaining == 0u64 -> true,
+        _ -> {
+            let top: u64 = depth - 1u64;
+            let slot: u64 = stack_node[top];
+            match slot < nodes.length && slot < marks.length {
+                false -> true,
+                true -> {
+                    let step: LayoutStep = next_layout_step(nodes[slot], edges, stack_cursor[top], @marks[..], nodes.length);
+                    match {
+                        step.symbolic -> true,
+                        step.child_handle == 0u64 -> {
+                            marks[slot] = 2u64;
+                            walk_symbolic_layout(nodes, edges, marks, stack_node, stack_cursor, top, remaining - 1u64)
+                        },
+                        depth == stack_node.length || step.child_handle > marks.length -> true,
+                        _ -> {
+                            let child: u64 = step.child_handle - 1u64;
+                            stack_cursor[top] = step.resume_at;
+                            marks[child] = 1u64;
+                            stack_node[depth] = child;
+                            stack_cursor[depth] = 0u64;
+                            walk_symbolic_layout(nodes, edges, marks, stack_node, stack_cursor, depth + 1u64, remaining - 1u64)
                         }
                     }
                 }
             }
+        }
     }
 }
 
@@ -655,14 +580,14 @@ public machine layout_is_symbolic(
 ) -> bool
     requires stack_node.length == stack_cursor.length
 {
-    match root < nodes.length && root < state.length && stack_node.length > 0u64 && nodes.length <= 1000000u64 && edges.length <= 1000000u64 {
+    match root < nodes.length && root < state.length && stack_node.length > 0u64 && nodes.length <= U64_MAX / 2u64 {
         false -> true,
         true -> {
             clear_u64_loop(state, 0u64);
             state [root] = 1u64;
             stack_node[0u64] = root;
             stack_cursor[0u64] = 0u64;
-            symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, 1u64, nodes.length, edges.length + 2u64)
+            walk_symbolic_layout(nodes, edges, state, stack_node, stack_cursor, 1u64, nodes.length * 2u64)
         }
     }
 }
