@@ -50,9 +50,9 @@ public data DescriptorRow [copy] {
 }
 
 public data ReaderSlotOutcome [copy] {
-    valid: bool;
     slot: u64;
     fd: i32;
+    valid: bool;
 }
 
 public data ErrnoMapping [copy] {

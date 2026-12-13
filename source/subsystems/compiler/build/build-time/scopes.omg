@@ -14,12 +14,12 @@ public data ScopeTargetKey [copy] {
 
 public data RetainedScopeSlot [copy] {
     key: ScopeTargetKey;
-    taken: bool;
     providers_hash: u64;
     carrier_layout_hash: u64;
     address_model_hash: u64;
-    has_application_roots: bool;
     application_roots_hash: u64;
+    taken: bool;
+    has_application_roots: bool;
 }
 
 public data ExtensionRootOverride [copy] {

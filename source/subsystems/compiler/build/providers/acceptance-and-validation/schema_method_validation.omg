@@ -420,10 +420,10 @@ public const COVERAGE_ERR_UNBOUND_METHOD: u8 = 2u8;
 public const COVERAGE_ERR_DUPLICATE_SELECTED_REQUIREMENT: u8 = 3u8;
 
 public data PlanHeaderCheck [copy] {
-    has_provider_declaration: bool;
-    provider_declaration_empty: bool;
     numeric_realization_count: u64;
     row_count: u64;
+    has_provider_declaration: bool;
+    provider_declaration_empty: bool;
     receiver_roster_valid: bool;
     selection_name_empty: bool;
     trait_name_empty: bool;
@@ -432,14 +432,14 @@ public data PlanHeaderCheck [copy] {
 public data ProviderRowBindingCheck [copy] {
     declared_requirement_id: u64;
     selected_requirement_id: u64;
+    syscall_number: i64;
+    vtable_slot_index: i64;
     has_calling_signature: bool;
     lifetime_partition_canonical: bool;
     binding_kind: u8;
     target_matches: bool;
     function_field_requirement_matches: bool;
-    syscall_number: i64;
     intrinsic_machine_non_empty: bool;
-    vtable_slot_index: i64;
     table_name_non_empty: bool;
     field_name_non_empty: bool;
     adapter_machine_valid: bool;
@@ -586,7 +586,21 @@ public machine validate_plan_row_coverage(
 ) -> u8
     requires methods.length <= 64u64
 {
-    match has_duplicate_selected_requirement(rows, 0u64) {
+    let has_duplicate: bool = match rows.length <= 1u64 {
+        true -> false,
+        false -> {
+            let ascending_state: u8 = scan_selected_requirements_ascending(rows, 1u64);
+            match ascending_state == 0u8 {
+                true -> false,
+                false ->
+                    match ascending_state == 1u8 {
+                        true -> true,
+                        false -> has_duplicate_selected_requirement(rows, 0u64)
+                    }
+            }
+        }
+    };
+    match has_duplicate {
         true -> COVERAGE_ERR_DUPLICATE_SELECTED_REQUIREMENT,
         false ->
             match any_row_unmatched(methods, rows, 0u64) {
@@ -603,6 +617,31 @@ public machine validate_plan_row_coverage(
                         }
                     }
             }
+    }
+
+    // Fast path: 0 = strictly ascending (unique), 1 = adjacent duplicate, 2 = unsorted (fallback).
+    machine scan_selected_requirements_ascending(
+        rows: @[SelectedRowBinding],
+        row_index: u64
+    ) -> u8
+        requires row_index >= 1u64 && row_index <= rows.length
+        terminates by rows.length - row_index
+    {
+        transition row_index < rows.length {
+            true -> {
+                let previous_requirement: u64 = rows[row_index - 1u64].selected_requirement_identity;
+                let current_requirement: u64 = rows[row_index].selected_requirement_identity;
+                match previous_requirement < current_requirement {
+                    true -> scan_selected_requirements_ascending(rows, row_index + 1u64),
+                    false ->
+                        match previous_requirement == current_requirement {
+                            true -> 1u8,
+                            false -> 2u8
+                        }
+                }
+            },
+            false -> 0u8
+        }
     }
 
     machine has_duplicate_selected_requirement(

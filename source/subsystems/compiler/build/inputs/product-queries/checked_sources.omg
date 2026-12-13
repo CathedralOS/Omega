@@ -11,10 +11,10 @@ public const CUSTODY_ERR_NO_CHECKED_PURPOSE: u8 = 4u8;
 
 public data BuildSourceCustody [copy] {
     source_file_count: u64;
-    has_build_execution_profile: bool;
     build_execution_profile: u64;
-    has_base_commitment: bool;
     base_commitment_digest: u64;
+    has_build_execution_profile: bool;
+    has_base_commitment: bool;
 }
 
 public data CheckedSourceCustody [copy] {
@@ -40,14 +40,14 @@ public data SemanticBindingLookup [copy] {
 }
 
 public data HandoffBuildResult [copy] {
-    status: u8;
     root_package: u64;
-    purpose: u8;
     target_profile: u64;
-    has_build_execution_profile: bool;
     build_execution_profile: u64;
     closure_digest: u64;
     consumption_commitment_digest: u64;
+    status: u8;
+    purpose: u8;
+    has_build_execution_profile: bool;
 }
 
 // Mirrors `BuildSourceCustody::seal`.

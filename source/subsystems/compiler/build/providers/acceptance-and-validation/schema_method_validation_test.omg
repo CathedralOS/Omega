@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -305,4 +304,66 @@ machine test_plan_header_row_bindings_and_coverage()
 
     let rows_unknown: [|schema_method_validation|::SelectedRowBinding; 1] = [|schema_method_validation|::SelectedRowBinding { declared_requirement_identity: 99u64, selected_requirement_identity: 99u64, method_name_hash: 999u64 }];
     assert_true(|schema_method_validation|::validate_plan_row_coverage(@methods[..], @rows_unknown[..], false) == |schema_method_validation|::COVERAGE_ERR_UNKNOWN_METHOD);
+
+    // 4. Duplicate selected-requirement detection across sorted and unsorted inputs.
+    let rows_sorted_unique: [|schema_method_validation|::SelectedRowBinding; 2] = [
+        |schema_method_validation|::SelectedRowBinding {
+            declared_requirement_identity: 10u64,
+            selected_requirement_identity: 10u64,
+            method_name_hash: 100u64
+        },
+        |schema_method_validation|::SelectedRowBinding {
+            declared_requirement_identity: 20u64,
+            selected_requirement_identity: 20u64,
+            method_name_hash: 200u64
+        }
+    ];
+    assert_true(|schema_method_validation|::validate_plan_row_coverage(@methods[..], @rows_sorted_unique[..], true) == |schema_method_validation|::COVERAGE_OK);
+
+    let rows_sorted_dup: [|schema_method_validation|::SelectedRowBinding; 2] = [
+        |schema_method_validation|::SelectedRowBinding {
+            declared_requirement_identity: 10u64,
+            selected_requirement_identity: 10u64,
+            method_name_hash: 100u64
+        },
+        |schema_method_validation|::SelectedRowBinding {
+            declared_requirement_identity: 10u64,
+            selected_requirement_identity: 10u64,
+            method_name_hash: 100u64
+        }
+    ];
+    assert_true(|schema_method_validation|::validate_plan_row_coverage(@methods[..], @rows_sorted_dup[..], true) == |schema_method_validation|::COVERAGE_ERR_DUPLICATE_SELECTED_REQUIREMENT);
+
+    let rows_unsorted_unique: [|schema_method_validation|::SelectedRowBinding; 2] = [
+        |schema_method_validation|::SelectedRowBinding {
+            declared_requirement_identity: 20u64,
+            selected_requirement_identity: 20u64,
+            method_name_hash: 200u64
+        },
+        |schema_method_validation|::SelectedRowBinding {
+            declared_requirement_identity: 10u64,
+            selected_requirement_identity: 10u64,
+            method_name_hash: 100u64
+        }
+    ];
+    assert_true(|schema_method_validation|::validate_plan_row_coverage(@methods[..], @rows_unsorted_unique[..], true) == |schema_method_validation|::COVERAGE_OK);
+
+    let rows_unsorted_dup: [|schema_method_validation|::SelectedRowBinding; 3] = [
+        |schema_method_validation|::SelectedRowBinding {
+            declared_requirement_identity: 20u64,
+            selected_requirement_identity: 20u64,
+            method_name_hash: 200u64
+        },
+        |schema_method_validation|::SelectedRowBinding {
+            declared_requirement_identity: 10u64,
+            selected_requirement_identity: 10u64,
+            method_name_hash: 100u64
+        },
+        |schema_method_validation|::SelectedRowBinding {
+            declared_requirement_identity: 20u64,
+            selected_requirement_identity: 20u64,
+            method_name_hash: 200u64
+        }
+    ];
+    assert_true(|schema_method_validation|::validate_plan_row_coverage(@methods[..], @rows_unsorted_dup[..], true) == |schema_method_validation|::COVERAGE_ERR_DUPLICATE_SELECTED_REQUIREMENT);
 }

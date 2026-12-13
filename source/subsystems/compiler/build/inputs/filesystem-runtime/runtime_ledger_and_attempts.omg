@@ -71,26 +71,26 @@ public data RuntimeLedgerState [copy] {
 }
 
 public data OperationAttemptRow [copy] {
+    result_scalar: i64;
+    result_handle: u64;
+    authorized_name: |obl|::TextSpan;
+    handle_input: u64;
+    handle_output: u64;
+    reserved_rows: u64;
+    reserved_bytes: u64;
+    post_error: i32;
     operation_tag: u8;
     provider: u8;
     result_kind: u8;
-    result_scalar: i64;
-    result_handle: u64;
-    post_error: i32;
     has_authorized: bool;
     authorized_root: u8;
     authorized_access: u8;
-    authorized_name: |obl|::TextSpan;
     has_handle_input: bool;
-    handle_input: u64;
     has_handle_output: bool;
-    handle_output: u64;
     handle_output_source: u8;
     has_grant_refusal: bool;
     refusal_access: u8;
     refusal_reason: u8;
-    reserved_rows: u64;
-    reserved_bytes: u64;
 }
 
 public data GrantRootOutcome [copy] {
@@ -104,18 +104,18 @@ public data BeginRuntimeOutcome [copy] {
 }
 
 public data SuccessorDirOutcome [copy] {
-    status: u8;
     relative: |obl|::TextSpan;
-    has_captured: bool;
     captured_snapshot_id: u64;
+    status: u8;
+    has_captured: bool;
 }
 
 public data RuntimeDirOutcome [copy] {
+    relative: |obl|::TextSpan;
+    captured_snapshot_id: u64;
     status: u8;
     kind: u8;
-    relative: |obl|::TextSpan;
     clears_delegated_dirs: bool;
-    captured_snapshot_id: u64;
 }
 
 public data ForwardAccountingOutcome [copy] {

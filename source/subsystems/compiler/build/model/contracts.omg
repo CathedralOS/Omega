@@ -72,27 +72,14 @@ public data OptSponsorLimits [copy] {
 }
 
 public data BuildEvaluationUsage [copy] {
-    measurement: EvaluationMeasurementIdentity;
-    usage_schema_version: u32;
-    step_schedule_marker: u32;
     invocation_work_budget: u64;
-    has_sponsor_schema_version: bool;
-    sponsor_schema_version: u32;
-    has_session_work_budget: bool;
     session_work_budget: u64;
-    has_session_build_log_byte_ceiling: bool;
     session_build_log_byte_ceiling: u64;
-    has_session_filesystem_attempt_ceiling: bool;
     session_filesystem_attempt_ceiling: u64;
-    has_session_live_filesystem_handle_ceiling: bool;
     session_live_filesystem_handle_ceiling: u64;
-    has_session_live_storage_cell_ceiling: bool;
     session_live_storage_cell_ceiling: u64;
-    has_session_live_payload_byte_ceiling: bool;
     session_live_payload_byte_ceiling: u64;
-    has_session_result_storage_cell_ceiling: bool;
     session_result_storage_cell_ceiling: u64;
-    has_session_result_payload_byte_ceiling: bool;
     session_result_payload_byte_ceiling: u64;
     session_peak_live_filesystem_handles: u64;
     session_peak_live_storage_cells: u64;
@@ -104,6 +91,19 @@ public data BuildEvaluationUsage [copy] {
     peak_live_payload_bytes: u64;
     result_storage_cells: u64;
     result_payload_bytes: u64;
+    measurement: EvaluationMeasurementIdentity;
+    usage_schema_version: u32;
+    step_schedule_marker: u32;
+    sponsor_schema_version: u32;
+    has_sponsor_schema_version: bool;
+    has_session_work_budget: bool;
+    has_session_build_log_byte_ceiling: bool;
+    has_session_filesystem_attempt_ceiling: bool;
+    has_session_live_filesystem_handle_ceiling: bool;
+    has_session_live_storage_cell_ceiling: bool;
+    has_session_live_payload_byte_ceiling: bool;
+    has_session_result_storage_cell_ceiling: bool;
+    has_session_result_payload_byte_ceiling: bool;
 }
 
 public machine measurement_current(

@@ -18,8 +18,8 @@ public data ByteSpan [copy] {
 
 public data MetadataRowRecord [copy] {
     path: ByteSpan;
-    kind: u8;
     byte_length: u64;
+    kind: u8;
     executable: bool;
 }
 
@@ -150,8 +150,7 @@ machine encode_service_spans(
     terminates by spans.length - span_index
 {
     transition span_index < spans.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             encode_span_bytes(enc, pool, spans[span_index]);
             encode_service_spans(enc, spans, pool, span_index + 1u64)
@@ -168,8 +167,7 @@ machine encode_package_digests(
     terminates by packages.length - package_index
 {
     transition package_index < packages.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             |de|::dde_raw(enc, @packages[package_index].bytes[..]);
             encode_package_digests(enc, packages, package_index + 1u64)
@@ -189,8 +187,7 @@ machine encode_closure_edges(
     terminates by edges.length - edge_index
 {
     transition edge_index < edges.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             encode_dependency_edge(enc, @edges[edge_index], alias_pool, empty_services, service_pool);
             encode_closure_edges(enc, edges, alias_pool, empty_services, service_pool, edge_index + 1u64)
@@ -241,8 +238,7 @@ machine encode_metadata_rows(
     terminates by rows.length - row_index
 {
     transition row_index < rows.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let row: MetadataRowRecord = rows[row_index];
             encode_span_bytes(enc, path_pool, row.path);

@@ -37,11 +37,11 @@ public data PackageBuildEntryRow [copy] {
 }
 
 public data CapturedBuildFileRow [copy] {
+    content_digest_low: u64;
+    content_digest_high: u64;
     name_start: u32;
     name_length: u32;
     is_canonical_path: bool;
-    content_digest_low: u64;
-    content_digest_high: u64;
     span_text_is_build: bool;
 }
 
@@ -263,8 +263,7 @@ public machine build_entries_from_selected(
                         true -> {
                             sort_entries(name_bytes, entries_out, raw_count, 1u64);
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     dedup_and_check_conflicts(name_bytes, entries_out, raw_count, 0u64, 0u64)
                 }
@@ -367,8 +366,7 @@ public machine build_entries_from_selected(
                     true -> {
                         buffer[insert_slot] = candidate;
                     },
-                    false -> {
-                    }
+                    false -> {}
                 }
             },
             false -> {
@@ -398,8 +396,7 @@ public machine build_entries_from_selected(
         terminates by buffer.length - sort_index
     {
         transition sort_index >= limit || sort_index >= buffer.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let candidate: PackageBuildEntryRow = buffer[sort_index];
                 shift_entry_down(bytes, buffer, sort_index, candidate);
@@ -629,8 +626,7 @@ public machine read_sorted_unique_build_entries(
         terminates by write_slot
     {
         transition write_slot <= stop_slot || write_slot == 0u64 || write_slot >= buffer.length {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let source_slot: u64 = write_slot - 1u64;
                 buffer[write_slot] = buffer[source_slot];

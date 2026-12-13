@@ -55,11 +55,11 @@ public const OUT_ERR_MANIFEST_MISMATCH: u8 = 17u8;
 public const OUT_ERR_SEMANTIC_MISMATCH: u8 = 18u8;
 
 public data NativeApplicationMeta [copy] {
+    name_hash: u64;
+    identifier_hash: u64;
     intent: u8;
     has_name: bool;
-    name_hash: u64;
     has_identifier: bool;
-    identifier_hash: u64;
 }
 
 public data ExecutableReceiptMeta [copy] {
@@ -79,21 +79,21 @@ public data PackageReceiptMeta [copy] {
 }
 
 public data CompletedProductState [copy] {
-    product_kind: u8;
-    wrote_output: bool;
-    has_runtime_provisions: bool;
     component_count: u64;
-    has_contained_artifact: bool;
-    target_object_format: u8;
     application: NativeApplicationMeta;
-    has_executable: bool;
     executable: ExecutableReceiptMeta;
-    has_package: bool;
     package_receipt: PackageReceiptMeta;
     native_identity_hash: u64;
     psi_manifest_hash: u64;
     psi_semantic_hash: u64;
     psi_byte_len: u64;
+    product_kind: u8;
+    wrote_output: bool;
+    has_runtime_provisions: bool;
+    has_contained_artifact: bool;
+    target_object_format: u8;
+    has_executable: bool;
+    has_package: bool;
 }
 
 public data ProductTransitionResult [copy] {
