@@ -20,7 +20,10 @@ public machine write_program(
     terminates?
 {
     mutable sync: ScalarSynchronization;
-    transition ranges(program, params.length, ops.length, arguments.length, 0) && project_synchronization(program, @mutable sync) && write_entry(selected, program.entry) {
+    transition ranges(program, params.length, ops.length, arguments.length, 0) && project_synchronization(program, @mutable sync) && write_entry(
+            selected,
+            program.entry
+        ) {
         false -> false,
         true -> {
             write_machines(program, params, ops, arguments, 0);

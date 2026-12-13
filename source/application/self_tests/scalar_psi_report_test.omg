@@ -1,0 +1,31 @@
+use app_test_fixtures.omg as fix;
+use cli/scalar_psi_report.omg as report;
+use {psi_artifact_codec}/scalar_inspection.omg as inspect;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+
+machine scalar_inspection_synchronization()
+    satisfies |fix|::AppUnitTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable program: |inspect|::ScalarProgram;
+    mutable sync: |report|::ScalarSynchronization;
+    program.entry = |prefix|::CallableEntry::None;
+    program.count = 2;
+    program.machines[0].id = 1;
+    program.machines[0].body.operation_count = 4;
+    program.machines[0].body.block_count = 3;
+    program.machines[1].id = 2;
+    program.machines[1].body.block_count = 1;
+    |fix|::require_true(|report|::project_synchronization(@program, @mutable sync));
+    |fix|::require_true(sync.summary.rows == 9 && sync.summary.obligations == 1 && sync.summary.first_row == 1 && sync.summary.first_tag == 255);
+    |fix|::require_true(sync.tags[0] == 255 && sync.tags[1] == 0 && sync.starts[0] == 1 && sync.starts[1] == 8);
+
+    // Selecting the second machine keeps the first machine's rows.
+    program.entry = |prefix|::CallableEntry::Machine { id: 2 };
+    |fix|::require_true(|report|::project_synchronization(@program, @mutable sync));
+    |fix|::require_true(sync.summary.rows == 8 && sync.summary.obligations == 0 && sync.summary.first_row == 0 && sync.summary.first_tag == 0);
+    |fix|::require_true(sync.tags[0] == 0 && sync.starts[0] == 0 && sync.starts[1] == 7);
+    program.entry = |prefix|::CallableEntry::Boundary { id: 2 };
+    |fix|::require_true(!|report|::project_synchronization(@program, @mutable sync));
+}
