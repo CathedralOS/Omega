@@ -1639,3 +1639,174 @@ public machine test_byte_placement_minimum_and_replay_verifier(
     );
     require_true(best_min.status == |bp|::PLACEMENT_FOUND && best_min.bytes == 12u64);
 }
+
+public machine test_cover_forest_koenig_matching_and_certificate(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    // 1. Forest certificate: c3 (root) has two choices:
+    //    - choice 0: 2B using 3 optional children [c0, c1, c1, c2] (repeated c1 counted once!) -> 2 + 3 + 4 + 2 = 11B
+    //    - choice 1: 15B leaf -> 15B
+    //    Because choice 0 has 3 distinct optional children, bipartite 2-child reduction does not apply,
+    //    so `cover_certificate` falls back to `COVER_KIND_FOREST` and agrees with `oracle_solve`.
+    let f_edges: [u32; 4] = [0u32, 1u32, 1u32, 2u32];
+    let f_choices: [|bo|::OracleChoice; 5] = [
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 3u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 2u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 2u32,
+            children_start: 0u32,
+            children_len: 4u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 15u32,
+            children_start: 0u32,
+            children_len: 0u32
+        }
+    ];
+    let f_classes: [|bo|::OracleClassSpan; 4] = [
+        |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 1u32 },
+        |bo|::OracleClassSpan { choices_start: 1u32, choices_len: 1u32 },
+        |bo|::OracleClassSpan { choices_start: 2u32, choices_len: 1u32 },
+        |bo|::OracleClassSpan { choices_start: 3u32, choices_len: 2u32 }
+    ];
+    let f_roots: [u32; 1] = [3u32];
+    let cert_forest: |nc|::CoverOutcome = |nc|::cover_certificate(
+        4u64,
+        @f_classes[..],
+        @f_choices[..],
+        @f_edges[..],
+        @f_roots[..],
+        @mutable bufs.noltis_ws,
+        @mutable bufs.oracle_ws
+    );
+    let oracle_forest: |bo|::OracleOutcome = |bo|::oracle_solve(
+        4u64,
+        @f_classes[..],
+        @f_choices[..],
+        @f_edges[..],
+        @f_roots[..],
+        100u64,
+        @mutable bufs.oracle_ws
+    );
+    require_true(cert_forest.valid && cert_forest.kind == |nc|::COVER_KIND_FOREST);
+    require_true(oracle_forest.status == |bo|::ORACLE_OK && cert_forest.exact_bytes == oracle_forest.bytes && cert_forest.exact_bytes == 11u64);
+
+    // 2. Unit-weight Koenig matching:
+    //    (a) Path 0-1-2-3 (left={0,2}, right={1,3}) peels completely without a 2-core (has_core == false).
+    bufs.noltis_ws.weight[0u64] = 4i64;
+    bufs.noltis_ws.weight[1u64] = 4i64;
+    bufs.noltis_ws.weight[2u64] = 4i64;
+    bufs.noltis_ws.weight[3u64] = 4i64;
+    bufs.noltis_ws.left_side[0u64] = true;
+    bufs.noltis_ws.left_side[1u64] = false;
+    bufs.noltis_ws.left_side[2u64] = true;
+    bufs.noltis_ws.left_side[3u64] = false;
+    bufs.noltis_ws.edges[0u64] = |nc|::CoverEdge { left: 0u64, right: 1u64 };
+    bufs.noltis_ws.edges[1u64] = |nc|::CoverEdge { left: 2u64, right: 1u64 };
+    bufs.noltis_ws.edges[2u64] = |nc|::CoverEdge { left: 2u64, right: 3u64 };
+    let path_match: |nc|::MatchingResult = |nc|::cover_matching_unit(4u64, 3u64, 4i64, @mutable bufs.noltis_ws);
+    require_true(path_match.valid && !path_match.has_core && path_match.cover_size == 2u64 && path_match.matching_edges == 2u64);
+
+    //    (b) 4-cycle C4 (add edge 0-3): no leaves -> has_core == true, augmenting-path BFS finds matching=2, cover=2.
+    bufs.noltis_ws.edges[3u64] = |nc|::CoverEdge { left: 0u64, right: 3u64 };
+    let cycle_match: |nc|::MatchingResult = |nc|::cover_matching_unit(4u64, 4u64, 4i64, @mutable bufs.noltis_ws);
+    require_true(cycle_match.valid && cycle_match.has_core && cycle_match.cover_size == 2u64 && cycle_match.matching_edges == 2u64);
+
+    // 3. `cover_certificate` classifies interacting edges (sharing vertex 1) as `COVER_KIND_INTERACTING`.
+    let i_edges: [u32; 8] = [0u32, 1u32, 0u32, 1u32, 1u32, 2u32, 1u32, 2u32];
+    let i_choices: [|bo|::OracleChoice; 9] = [
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 5u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 3u32,
+            children_start: 0u32,
+            children_len: 2u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 5u32,
+            children_start: 2u32,
+            children_len: 1u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 4u32,
+            children_start: 3u32,
+            children_len: 1u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 3u32,
+            children_start: 4u32,
+            children_len: 2u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 5u32,
+            children_start: 6u32,
+            children_len: 1u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 4u32,
+            children_start: 7u32,
+            children_len: 1u32
+        }
+    ];
+    let i_classes: [|bo|::OracleClassSpan; 5] = [
+        |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 1u32 },
+        |bo|::OracleClassSpan { choices_start: 1u32, choices_len: 1u32 },
+        |bo|::OracleClassSpan { choices_start: 2u32, choices_len: 1u32 },
+        |bo|::OracleClassSpan { choices_start: 3u32, choices_len: 3u32 },
+        |bo|::OracleClassSpan { choices_start: 6u32, choices_len: 3u32 }
+    ];
+    let i_roots: [u32; 2] = [3u32, 4u32];
+    let cert_inter: |nc|::CoverOutcome = |nc|::cover_certificate(
+        5u64,
+        @i_classes[..],
+        @i_choices[..],
+        @i_edges[..],
+        @i_roots[..],
+        @mutable bufs.noltis_ws,
+        @mutable bufs.oracle_ws
+    );
+    require_true(cert_inter.valid && cert_inter.kind == |nc|::COVER_KIND_INTERACTING && cert_inter.exact_bytes == 14u64);
+}
