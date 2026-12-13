@@ -178,22 +178,29 @@ pub struct ClosedReachCapture {
 }
 
 impl ClosedReachApplication {
-    pub fn parameters(&self) -> impl Iterator<Item = &ClosedReachParameter> {
+    fn captured_parameters(&self) -> &[ClosedReachParameter] {
         self.capture
-            .iter()
-            .flat_map(|capture| &capture.telescope)
-            .chain(&self.telescope)
+            .as_ref()
+            .map_or(&[], |capture| capture.telescope.as_slice())
+    }
+
+    pub fn parameter_count(&self) -> usize {
+        self.captured_parameters().len() + self.telescope.len()
+    }
+
+    /// The capture prefix and the method's own parameters share binder positions.
+    pub fn parameters(&self) -> impl Iterator<Item = &ClosedReachParameter> {
+        self.captured_parameters().iter().chain(&self.telescope)
     }
 
     pub fn parameter(&self, position: u32) -> Option<&ClosedReachParameter> {
+        let captured = self.captured_parameters();
         let index = position as usize;
-        if let Some(capture) = &self.capture {
-            if let Some(parameter) = capture.telescope.get(index) {
-                return Some(parameter);
-            }
-            return self.telescope.get(index - capture.telescope.len());
+        if index < captured.len() {
+            captured.get(index)
+        } else {
+            self.telescope.get(index - captured.len())
         }
-        self.telescope.get(index)
     }
 }
 

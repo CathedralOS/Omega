@@ -80,7 +80,7 @@ pub(crate) fn validate_machine_application_arguments(
 fn validate_operational_contract<'identity>(
     base: [u8; 32],
     commitment: [u8; 32],
-    parameters: &[&ClosedReachParameter],
+    application: &terminal_psi::ClosedReachApplication,
     suspension: &terminal_psi::ContractDependency<bool, Vec<u32>>,
     blocking: &terminal_psi::ContractDependency<bool, Vec<u32>>,
     crashes: &[terminal_psi::ContractDependency<bool, Vec<u32>>; 2],
@@ -95,7 +95,7 @@ fn validate_operational_contract<'identity>(
     if base == [0; 32]
         || terminal_psi::closed_reach_template_commitment(
             base,
-            parameters.iter().copied(),
+            application.parameters(),
             suspension,
             blocking,
             crashes,
@@ -111,8 +111,7 @@ fn validate_operational_contract<'identity>(
                     axis: usize|
      -> Result<bool, &'static str> {
         term.evaluate(|parameter| {
-            let Some(ClosedReachParameter::Machine(binding)) =
-                parameters.get(parameter as usize).copied()
+            let Some(ClosedReachParameter::Machine(binding)) = application.parameter(parameter)
             else {
                 return Err("closed callback dependency is outside its exact machine telescope");
             };
@@ -126,9 +125,7 @@ fn validate_operational_contract<'identity>(
         })
     };
     let writes = terminal_psi::evaluate_write_frame_dependency(write_frame, |parameter| {
-        let Some(ClosedReachParameter::Machine(binding)) =
-            parameters.get(parameter as usize).copied()
-        else {
+        let Some(ClosedReachParameter::Machine(binding)) = application.parameter(parameter) else {
             return Err("closed write-frame dependency is outside its exact machine telescope");
         };
         Ok(binding.selected_writes.as_deref())
@@ -451,7 +448,6 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                 return Err("closed reach capture lost its checked application commitment");
             }
         }
-        let parameters = application.parameters().collect::<Vec<_>>();
         let write_path = |formal, fields: &[semantic_vocabulary::StructuralFieldId]| {
             crate::borrowed_storage::portable_write_path(module, &machine.contract, formal, fields)
         };
@@ -459,7 +455,7 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
             validate_operational_contract(
                 application.template_base_commitment,
                 application.template_commitment,
-                &parameters,
+                application,
                 &application.suspension_dependency,
                 &application.blocking_dependency,
                 &application.crash_dependencies,
@@ -505,7 +501,7 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                 capture.template_commitment,
                 // The capture's template still owns the method binders.
                 // A closed method supplies those after its capture prefix.
-                &parameters,
+                application,
                 &capture.suspension_dependency,
                 &capture.blocking_dependency,
                 &capture.crash_dependencies,
@@ -644,7 +640,7 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
             .parameters
             .last()
             .map_or(0, |&binder| (binder as usize).saturating_add(1));
-        occurrences.reset(dependency_limit.min(parameters.len()));
+        occurrences.reset(dependency_limit.min(application.parameter_count()));
         for call in &application.forwarded_calls {
             if call.bindings.is_empty()
                 || call.bindings.windows(2).any(|pair| pair[0].0 >= pair[1].0)

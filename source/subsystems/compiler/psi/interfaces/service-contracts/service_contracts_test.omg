@@ -15,8 +15,7 @@ machine require_true(
     reaches none
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -274,29 +273,48 @@ machine non_observation_walk_test()
     ));
 }
 
-machine reach_parameter_slot_and_arg_identity_test()
+machine reach_parameter_slot_test()
     satisfies PsiInterfacesServiceContractsTests::run
     crashes? Trap
 {
-    let s0: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 1u64);
-    let s1: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 4u64);
-    let s_oob: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 5u64);
+    let captured: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 1u64);
+    let first_local: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 2u64);
+    let last_local: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 4u64);
+    let missing: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 5u64);
+    require_true(captured.valid && captured.in_capture && captured.local_index == 1u64);
+    require_true(first_local.valid && !first_local.in_capture && first_local.local_index == 0u64);
+    require_true(last_local.valid && !last_local.in_capture && last_local.local_index == 2u64);
+    require_true(!missing.valid && !missing.in_capture && missing.local_index == 0u64);
 
-    let m1: |reach|::ClosedReachArg = |reach|::ClosedReachArg {
+    let absent: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(false, 2u64, 1u64, 0u64);
+    let empty: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 0u64, 1u64, 0u64);
+    let captured_only: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 1u64, 0u64, 0u64);
+    require_true(absent.valid && !absent.in_capture && absent.local_index == 0u64);
+    require_true(empty.valid && !empty.in_capture && empty.local_index == 0u64);
+    require_true(captured_only.valid && captured_only.in_capture && captured_only.local_index == 0u64);
+    require_true(!|reach|::resolve_reach_parameter_slot(false, 1u64, 0u64, 0u64).valid);
+    require_true(!|reach|::resolve_reach_parameter_slot(true, 1u64, 0u64, 1u64).valid);
+}
+
+machine reach_argument_identity_test()
+    satisfies PsiInterfacesServiceContractsTests::run
+    crashes? Trap
+{
+    let machine_argument: |reach|::ClosedReachArg = |reach|::ClosedReachArg {
         kind: |reach|::ARG_MACHINE,
         identity: 7u32,
         value_identity: 0u32,
         contract_lo: 11u64,
         contract_hi: 22u64
     };
-    let m2: |reach|::ClosedReachArg = |reach|::ClosedReachArg {
+    let different_contract: |reach|::ClosedReachArg = |reach|::ClosedReachArg {
         kind: |reach|::ARG_MACHINE,
         identity: 7u32,
         value_identity: 0u32,
         contract_lo: 11u64,
         contract_hi: 23u64
     };
-    let c1: |reach|::ClosedReachArg = |reach|::ClosedReachArg {
+    let conformance: |reach|::ClosedReachArg = |reach|::ClosedReachArg {
         kind: |reach|::ARG_CONFORMANCE,
         identity: 8u32,
         value_identity: 9u32,
@@ -304,8 +322,8 @@ machine reach_parameter_slot_and_arg_identity_test()
         contract_hi: 0u64
     };
 
-    require_true(s0.valid && s0.in_capture && s0.local_index == 1u64 && s1.valid && !s1.in_capture && s1.local_index == 2u64 && !s_oob.valid && |reach|::reach_arg_same_identity(
-        m1,
-        m1
-    ) && !|reach|::reach_arg_same_identity(m1, m2) && |reach|::reach_arg_same_identity(c1, c1) && !|reach|::reach_arg_same_identity(m1, c1));
+    require_true(|reach|::reach_arg_same_identity(machine_argument, machine_argument));
+    require_true(!|reach|::reach_arg_same_identity(machine_argument, different_contract));
+    require_true(|reach|::reach_arg_same_identity(conformance, conformance));
+    require_true(!|reach|::reach_arg_same_identity(machine_argument, conformance));
 }
