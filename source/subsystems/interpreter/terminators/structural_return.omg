@@ -29,195 +29,111 @@ machine min_u64(
 }
 
 machine lower_bound_place(
-    rows: [ReturnFrontierRow; 8],
-    lo: u64,
-    span: u64,
-    place_id: u64
+    rows: @[ReturnFrontierRow],
+    start: u64,
+    end: u64,
+    place: u64
 ) -> u64
-    requires lo <= MAX_RET_FRONTIER
-    requires span <= MAX_RET_FRONTIER
-    terminates by span
+    requires start <= end && end <= rows.length
+    terminates by end - start
 {
-    transition (span == 0u64) {
-        true -> lo,
+    match start == end {
+        true -> start,
         false -> {
-            let span_minus_one: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            let mid: u64 = lo + half;
-            transition (half <= span_minus_one && mid < MAX_RET_FRONTIER) {
-                true -> {
-                    transition (rows[mid].place_id < place_id) {
-                        true -> lower_bound_place(rows, mid + 1u64, span_minus_one - half, place_id),
-                        false -> lower_bound_place(rows, lo, half, place_id)
-                    }
-                },
-                false -> lo
+            let middle: u64 = start + (end - start) / 2u64;
+            transition {
+                middle < start || middle >= end -> start,
+                end - (middle + 1u64) >= end - start || middle - start >= end - start -> start,
+                rows[middle].place_id < place -> lower_bound_place(rows, middle + 1u64, end, place),
+                _ -> lower_bound_place(rows, start, middle, place)
             }
         }
     }
 }
 
-// Mirrors range-scoped check: `live_affine_frontier.range(frontier_place_start(place)..)`
-// verifies that `place` has NO live frontier rows in O(1) out-of-range or O(log N).
+// A place outside the table has no candidate. A gap inside the table
+// still inspects the first row of the next place when checking a return.
+machine first_candidate(
+    rows: @[ReturnFrontierRow],
+    place: u64
+) -> u64 {
+    transition {
+        rows.length == 0u64 -> 0u64,
+        place < rows[0u64].place_id || place > rows[rows.length - 1u64].place_id -> rows.length,
+        place == rows[0u64].place_id -> 0u64,
+        rows.length <= 2u64 -> 1u64,
+        _ -> lower_bound_place(rows, 1u64, rows.length - 1u64, place)
+    }
+}
+
 public machine destination_frontier_is_vacant(
-    rows: [ReturnFrontierRow; 8],
+    rows: @[ReturnFrontierRow; 8],
     len: u64,
     place_id: u64
 ) -> bool {
-    let clamped: u64 = min_u64(len, MAX_RET_FRONTIER);
-    transition (clamped == 0u64) {
-        true -> true,
-        false -> {
-            let first: u64 = rows[0u64].place_id;
-            transition (place_id < first) {
-                true -> true,
-                false -> {
-                    transition (place_id == first) {
-                        true -> false,
-                        false -> {
-                            let last: u64 = rows[clamped - 1u64].place_id;
-                            transition (place_id > last) {
-                                true -> true,
-                                false -> {
-                                    transition (place_id == last) {
-                                        true -> false,
-                                        false -> {
-                                            let raw_start: u64 = lower_bound_place(rows, 0u64, clamped, place_id);
-                                            let start: u64 = min_u64(raw_start, MAX_RET_FRONTIER);
-                                            transition (start >= clamped || start >= MAX_RET_FRONTIER) {
-                                                true -> true,
-                                                false -> {
-                                                    rows[start].place_id != place_id
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let count: u64 = min_u64(len, MAX_RET_FRONTIER);
+    let start: u64 = first_candidate(@rows[..count], place_id);
+    start >= count || rows[start].place_id != place_id
 }
 
-// Mirrors range-scoped structural-return frontier check:
-// compares the slice of `live` entries for `source_place` against `expected`
-// in O(1) out-of-range or O(log N + K), breaking as soon as `place_id` advances past `source_place`.
 public machine frontier_matches_expected_for_place(
-    live: [ReturnFrontierRow; 8],
+    live: @[ReturnFrontierRow; 8],
     live_len: u64,
     source_place: u64,
-    expected: [ReturnFrontierRow; 8],
+    expected: @[ReturnFrontierRow; 8],
     expected_len: u64
 ) -> FrontierMatchResult {
-    let clamped_live: u64 = min_u64(live_len, MAX_RET_FRONTIER);
-    let clamped_exp: u64 = min_u64(expected_len, MAX_RET_FRONTIER);
-    transition (clamped_live == 0u64) {
-        true -> FrontierMatchResult { matches: clamped_exp == 0u64, rows_inspected: 0u64 },
-        false -> {
-            let first: u64 = live[0u64].place_id;
-            transition (source_place < first) {
-                true -> FrontierMatchResult { matches: clamped_exp == 0u64, rows_inspected: 0u64 },
-                false -> {
-                    let last: u64 = live[clamped_live - 1u64].place_id;
-                    transition (source_place > last) {
-                        true -> FrontierMatchResult { matches: clamped_exp == 0u64, rows_inspected: 0u64 },
-                        false -> {
-                            let raw_start: u64 = match source_place == first {
-                                true -> 0u64,
-                                false -> lower_bound_place(live, 0u64, clamped_live, source_place)
-                            };
-                            let start: u64 = min_u64(raw_start, MAX_RET_FRONTIER);
-                            compare_place_slice(live, start, clamped_live, source_place, expected, 0u64, clamped_exp, 0u64)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine sat_inc_ret(
-    n: u64
-) -> u64
-    requires n <= MAX_RET_FRONTIER
-    ensures result <= MAX_RET_FRONTIER
-{
-    transition (n < MAX_RET_FRONTIER) {
-        true -> {
-            n + 1u64
-        },
-        false -> MAX_RET_FRONTIER
+    let count: u64 = min_u64(live_len, MAX_RET_FRONTIER);
+    let expected_count: u64 = min_u64(expected_len, MAX_RET_FRONTIER);
+    let start: u64 = first_candidate(@live[..count], source_place);
+    match start >= count {
+        true -> FrontierMatchResult { matches: expected_count == 0u64, rows_inspected: 0u64 },
+        false -> compare_place_slice(@live[start..count], source_place, @expected[..expected_count], 0u64)
     }
 }
 
 machine compare_place_slice(
-    live: [ReturnFrontierRow; 8],
-    live_pos: u64,
-    live_len: u64,
+    live: @[ReturnFrontierRow],
     source_place: u64,
-    expected: [ReturnFrontierRow; 8],
-    exp_pos: u64,
-    exp_len: u64,
-    inspected: u64
+    expected: @[ReturnFrontierRow],
+    index: u64
 ) -> FrontierMatchResult
-    requires live_pos <= MAX_RET_FRONTIER
-    requires exp_pos <= MAX_RET_FRONTIER
-    requires inspected <= MAX_RET_FRONTIER
-    terminates by MAX_RET_FRONTIER - live_pos
+    requires index <= live.length
+    terminates by live.length - index
 {
-    transition (live_pos >= live_len || live_pos >= MAX_RET_FRONTIER) {
-        true -> FrontierMatchResult { matches: exp_pos == exp_len, rows_inspected: inspected },
-        false -> {
-            let cur: ReturnFrontierRow = live[live_pos];
-            let next_insp: u64 = sat_inc_ret(inspected);
-            transition (cur.place_id != source_place) {
-                true -> FrontierMatchResult { matches: exp_pos == exp_len, rows_inspected: next_insp },
-                false -> {
-                    transition (exp_pos >= exp_len || exp_pos >= MAX_RET_FRONTIER) {
-                        true -> FrontierMatchResult { matches: false, rows_inspected: next_insp },
-                        false -> {
-                            let exp_row: ReturnFrontierRow = expected[exp_pos];
-                            transition (cur.place_id != exp_row.place_id || cur.path_tag != exp_row.path_tag) {
-                                true -> FrontierMatchResult { matches: false, rows_inspected: next_insp },
-                                false -> compare_place_slice(live, live_pos + 1u64, live_len, source_place, expected, exp_pos + 1u64, exp_len, next_insp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    transition {
+        index == live.length -> FrontierMatchResult { matches: index == expected.length, rows_inspected: index },
+        live[index].place_id != source_place -> FrontierMatchResult {
+                matches: index == expected.length,
+                rows_inspected: index + 1u64
+            },
+        index >= expected.length || expected[index].place_id != source_place || live[index].path_tag != expected[index].path_tag ->
+            FrontierMatchResult { matches: false, rows_inspected: index + 1u64 },
+        _ -> compare_place_slice(live, source_place, expected, index + 1u64)
     }
 }
 
-// Mirrors `cleanup_actions.iter().any(|action| action.place() == *source)`.
 public machine cleanup_touches_source(
-    action_places: [u64; 8],
+    action_places: @[u64; 8],
     action_count: u64,
     source_place: u64
 ) -> bool {
-    cleanup_scan(action_places, 0u64, action_count, source_place)
+    let count: u64 = min_u64(action_count, MAX_RET_FRONTIER);
+    cleanup_scan(@action_places[..count], 0u64, source_place)
 }
 
 machine cleanup_scan(
-    action_places: [u64; 8],
-    idx: u64,
-    count: u64,
+    action_places: @[u64],
+    index: u64,
     source_place: u64
 ) -> bool
-    requires idx <= MAX_RET_FRONTIER
-    terminates by MAX_RET_FRONTIER - idx
+    requires index <= action_places.length
+    terminates by action_places.length - index
 {
-    transition (idx >= count || idx >= MAX_RET_FRONTIER) {
-        true -> false,
-        false -> {
-            transition (action_places[idx] == source_place) {
-                true -> true,
-                false -> cleanup_scan(action_places, idx + 1u64, count, source_place)
-            }
-        }
+    transition {
+        index == action_places.length -> false,
+        action_places[index] == source_place -> true,
+        _ -> cleanup_scan(action_places, index + 1u64, source_place)
     }
 }
 

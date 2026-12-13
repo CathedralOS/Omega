@@ -22,6 +22,37 @@ fn structural_type(raw: u64) -> StructuralTypeId {
     StructuralTypeId::new(raw).unwrap()
 }
 
+#[test]
+fn retiring_a_returned_place_preserves_neighboring_roots_and_projections() {
+    use super::{frontier_place_range, remove_affine_root};
+    use terminal_psi::StructuralAffineDiscard;
+
+    let row = |owner, path| StructuralAffineDiscard {
+        place: place(owner),
+        path,
+        structural_type: structural_type(1),
+    };
+    let first = row(2, vec![]);
+    let left = row(5, vec![field("left")]);
+    let right = row(5, vec![field("right")]);
+    let last = row(u64::MAX, vec![]);
+    let mut frontier =
+        crate::SortedIdSet::from([last.clone(), right.clone(), first.clone(), left.clone()]);
+    for missing in [1, 3, 6] {
+        assert!(frontier_place_range(&frontier, place(missing)).is_empty());
+    }
+    assert!(!remove_affine_root(&mut frontier, place(5)));
+    let source = frontier_place_range(&frontier, place(5));
+    assert_eq!(&frontier.as_slice()[source.clone()], &[left, right]);
+    frontier.remove_range(source);
+    assert_eq!(frontier.as_slice(), &[first, last]);
+    assert_eq!(frontier_place_range(&frontier, place(u64::MAX)), 1..2);
+    assert!(remove_affine_root(&mut frontier, place(u64::MAX)));
+    assert_eq!(frontier_place_range(&frontier, place(2)), 0..1);
+    assert!(remove_affine_root(&mut frontier, place(2)));
+    assert!(frontier_place_range(&frontier, place(2)).is_empty());
+}
+
 fn field(name: &str) -> StructuralPathSegment {
     let index = match name {
         "left" => 1,

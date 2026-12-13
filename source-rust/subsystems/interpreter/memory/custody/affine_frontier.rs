@@ -66,27 +66,46 @@ pub(crate) fn remove_frontier_entries_for_place(
     before - frontier.len()
 }
 
+// Place is the leading sort key. Search it directly without constructing a
+// synthetic discard or requiring a successor ID for the last possible place.
+fn place_lower_bound(entries: &[StructuralAffineDiscard], place: PlaceId) -> usize {
+    let Some((first, rest)) = entries.split_first() else {
+        return 0;
+    };
+    if first.place >= place {
+        return 0;
+    }
+    if entries.last().is_some_and(|last| last.place < place) {
+        return entries.len();
+    }
+    1 + rest.partition_point(|entry| entry.place < place)
+}
+
+pub(crate) fn frontier_place_range(
+    frontier: &crate::SortedIdSet<StructuralAffineDiscard>,
+    place: PlaceId,
+) -> std::ops::Range<usize> {
+    let entries = frontier.as_slice();
+    let start = place_lower_bound(entries, place);
+    let count = match &entries[start..] {
+        [first, rest @ ..] if first.place == place => {
+            if rest.first().is_some_and(|next| next.place == place) {
+                1 + rest.partition_point(|entry| entry.place == place)
+            } else {
+                1
+            }
+        }
+        _ => 0,
+    };
+    start..start + count
+}
+
 pub(crate) fn remove_affine_root(
     frontier: &mut crate::SortedIdSet<StructuralAffineDiscard>,
     place: PlaceId,
 ) -> bool {
     let entries = frontier.as_slice();
-    let Some(first) = entries.first() else {
-        return false;
-    };
-    let pos = if first.place >= place {
-        0
-    } else {
-        let last_index = entries.len() - 1;
-        if entries[last_index].place < place {
-            return false;
-        }
-        if last_index <= 1 {
-            1
-        } else {
-            1 + entries[1..last_index].partition_point(|entry| entry.place < place)
-        }
-    };
+    let pos = place_lower_bound(entries, place);
     if entries
         .get(pos)
         .is_some_and(|entry| entry.place == place && entry.path.is_empty())
