@@ -257,6 +257,17 @@ machine put_populated_full_module(
 ) -> PopulatedModuleOffsets
     crashes? Trap
 {
+    put_module_with_types(target, first_machine_id, second_machine_id, false)
+}
+
+machine put_module_with_types(
+    target: @mutable [u8],
+    first_machine_id: u64,
+    second_machine_id: u64,
+    elements: bool
+) -> PopulatedModuleOffsets
+    crashes? Trap
+{
     let identity_text: @[u8] = "mainServiceAAddressBorrow";
     mutable live_identities: [|prefix|::IdentitySlot; 4];
     live_identities[0u64] = |prefix|::IdentitySlot { start: 0u64, end: 4u64 };
@@ -287,14 +298,29 @@ machine put_populated_full_module(
     put_bool(@mutable writer, target, false); // unscoped_recipe
     put_zero_u32_list(@mutable writer, target, 8u64); // plan (5) + call_summaries + comp_count + pending
 
-    // Stage 3: structural_types (wrapped record, address and borrowed reference)
+    // Stage 3: two concrete types followed by a borrowed reference.
     let types_offset: u64 = writer.offset;
     put_u32(@mutable writer, target, 3);
-    put_bytes(
-        @mutable writer,
-        target,
-        "\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x11\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0"
-    );
+    match elements {
+        true -> {
+            // Array and shared view each point forward to type 3.
+            put_bytes(@mutable writer, target, "\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x02");
+            put_id(@mutable writer, target, 3);
+            put_u8(@mutable writer, target, 0);
+            put_id(@mutable writer, target, 4); // literal extent
+            put_bytes(@mutable writer, target, "\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x08");
+            put_id(@mutable writer, target, 3);
+            put_bool(@mutable writer, target, true);
+            put_u8(@mutable writer, target, 2);
+        },
+        false -> {
+            put_bytes(
+                @mutable writer,
+                target,
+                "\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x11\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0"
+            );
+        }
+    };
 
     // Structural ID 3, name 4, shared borrow of identity-only type 7.
     put_bytes(@mutable writer, target, "\0\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x07");
@@ -626,6 +652,7 @@ public machine test_structural_catalog_links(
     satisfies ModuleCatalogTests::run
     crashes? Trap
 {
+    verify_elements(buffers);
     let offsets: PopulatedModuleOffsets = put_populated_full_module(@mutable buffers.encoded[..], 1, 2);
     let length: u64 = offsets.total_length;
     transition length <= 4096 {
@@ -670,6 +697,34 @@ public machine test_structural_catalog_links(
                 false -> {
                     crash Trap;
                 }
+            }
+        }
+    }
+
+    machine verify_elements(
+        buffers: @mutable ModuleCatalogTestBuffers
+    )
+        crashes? Trap
+    {
+        let module: PopulatedModuleOffsets = put_module_with_types(@mutable buffers.encoded[..], 1, 2, true);
+        let size: u64 = module.total_length;
+        transition size <= 4096 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let result: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+                    @buffers.encoded[..size],
+                    @mutable buffers.identity_slots[..],
+                    @mutable buffers.tables
+                );
+                require_true(result.status == |codec|::CODEC_OK && result.next == size);
+                // Type 7 is legal only as a referent. Type 8 is absent.
+                bad_row(buffers, module, true, 28, 7);
+                bad_row(buffers, module, true, 28, 8);
+                bad_row(buffers, module, true, 69, 7);
+                bad_row(buffers, module, true, 69, 8);
+                bad_row(buffers, module, true, 78, 1); // owned backing
             }
         }
     }

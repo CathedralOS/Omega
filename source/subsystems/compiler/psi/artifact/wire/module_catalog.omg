@@ -28,6 +28,7 @@ use loading_and_sections.omg as loading;
 use semantic_prefix.omg as prefix;
 use prelude_and_proof_scope_catalog.omg as prelude;
 use structural_catalog.omg as structural;
+use structural_type_wire/structural_type_wire.omg as types;
 use structural_field_wire/structural_field_wire.omg as fields;
 use foundation_validation/foundation_validation.omg as foundation;
 use service_reach_catalog.omg as service_reach;
@@ -729,7 +730,7 @@ machine structural_catalog_error(
 }
 
 // Both catalogs have already established strict ID order. Look up each
-// reference in place and mark the identity-only slots that it uses.
+// link in place. Only references may use an identity-only declaration.
 machine structural_reference_error(
     tables: @ModuleCatalogTables,
     type_count: u64,
@@ -756,11 +757,12 @@ machine structural_reference_error(
         transition {
             index == type_count -> true,
             _ -> {
-                let target: u64 = tables.structural_types[index].reference_target;
+                let target: u64 = tables.structural_types[index].target_type;
                 transition {
                     target == 0 -> references(tables, type_count, used, index + 1),
-                    tables.structural_types[index].reference_access == |fields|::TAG_ACCESS_OWNED -> false,
+                    tables.structural_types[index].target_access == |fields|::TAG_ACCESS_OWNED -> false,
                     find(tables, false, target, 0, type_count) != 0 -> references(tables, type_count, used, index + 1),
+                    tables.structural_types[index].header.shape.shape_tag != |types|::TAG_REFERENCE -> false,
                     _ -> {
                         let slot: u64 = find(tables, true, target, 0, used.length);
                         transition {
