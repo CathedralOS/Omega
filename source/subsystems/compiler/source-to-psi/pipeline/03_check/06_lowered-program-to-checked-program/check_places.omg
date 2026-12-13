@@ -1646,10 +1646,11 @@ public machine check_store_inst(
                     true -> 0,
                     _ -> projected_array_base(ir, cs, def, source, root, parent)
                 };
-                match layout.ok && layout.byte_size > 0 && layout.byte_size <= 1000000 && base <= 4194304 {
+                let end: u64 = array_extent_end(base, make.imm, layout);
+                match end > base {
                     true -> {
                         cs.loan_byte_lo[lid] = base;
-                        cs.loan_byte_hi[lid] = base + make.imm * layout.byte_size;
+                        cs.loan_byte_hi[lid] = end;
                     },
                     _ -> {}
                 };
@@ -4154,6 +4155,46 @@ machine exact_stored_loan(
     }
 }
 
+// A zero end denotes an unknown or empty range, never disjointness.
+machine array_extent_end(
+    base: u64,
+    count: u64,
+    layout: |cmem|::LayoutTypeInfo
+) -> u64 {
+    transition base <= 4194304 && count > 0 && count <= 1000000000 && layout.ok && layout.byte_size > 0 && layout.byte_size <= 1000000 {
+        true -> base + count * layout.byte_size,
+        _ -> 0
+    }
+}
+
+// Full fixed-array arguments are lowered as REBORROW, STORE, MAKE_SLICE.
+// The second argument can arrive before either slice is bound to a local.
+// Recover the same extent here only for an exact temporary and a direct
+// projection from the root. Keep the field mask for all other accesses.
+machine projected_slice_end(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    idx: u64,
+    dst: u64,
+    base: u64
+) -> u64
+    requires dst < |psi|::MAX_VALS
+{
+    transition base <= 4194304 && idx > 0 && idx < 1022 && idx + 2 <= ir.inst_count {
+        true -> {
+            let bind: |psi|::Inst = ir.insts[idx + 1];
+            let make: |psi|::Inst = ir.insts[idx + 2];
+            let tmp: u64 = bind.dst;
+            transition bind.op == |psi|::OP_STORE && bind.arg0 == dst && tmp > 0 && tmp <= ir.place_count && tmp < |psi|::MAX_PLACES && make.op == |psi|::OP_MAKE_SLICE
+                    && make.arg0 == tmp && ir.places[tmp].kind == |psi|::PLACE_LOCAL && ir.places[tmp].field_count == make.imm && ir.places[tmp].elem_type == ir.val_elem_types[dst] {
+                true -> array_extent_end(base, make.imm, |cmem|::type_layout_info(prog, ir.val_elem_types[dst], 0, 1)),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 public machine check_reborrow_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -4412,8 +4453,18 @@ public machine check_reborrow_inst(
         let need_excl: bool = child_acc != sh;
         let root: u64 = cs.loan_root[plid] as u64;
         let cover_ok: bool = (cs.loan_field_mask[plid] & cmask) == cmask;
+        // Flattened field slots saturate at 255. Distinct arrays can
+        // therefore share a tag, even for two fields of the same record.
+        let base: u64 = match f_idx == 255 && ins.arg1 == f_idx && ins.op == |psi|::OP_REBORROW && |psi|::is_data_type(|psi|::strip_domains(
+                prog,
+                ir.places[parent_p].elem_type
+            )) {
+            true -> |cmem|::direct_field_base(cs, ins, root, plid),
+            _ -> |cint|::U64_MAX
+        };
+        let end: u64 = projected_slice_end(prog, ir, idx, dst, base);
         let state_ok: bool = p_act == |cst|::LOAN_ACTIVE || (p_act == |cst|::LOAN_FROZEN && child_acc == sh) || (p_act != |cst|::LOAN_DEAD && !is_whole
-            && cover_ok && !|cown|::has_reborrow_conflict_hf(cs, plid, root, cmask, chf, need_excl));
+            && cover_ok && !|cown|::has_reborrow_conflict_hf_bytes(cs, plid, root, cmask, chf, base, end, need_excl));
         let uninit_recast_blk: bool = cs.place_recast_uninit[parent_p] != 0 && (child_acc == sh || is_whole);
         transition {
             !state_ok -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
@@ -4423,7 +4474,18 @@ public machine check_reborrow_inst(
             (cs.place_rest_mask[parent_p] & cmask) != 0 -> |cint|::reject(cs, |cst|::CHK_RESTORE_MISSING, idx, ins.src_tok),
             cs.has_param_data_write != 0 && root > 0 && root < 32 && cs.param_field_written[root] != 0 && !|cari|::verify_param_standing_invariants(prog, ir, root, idx, ins.src_tok, cs) ->
                 false,
-            true -> alloc_child(prog, ir, dst, parent_p, plid, f_idx, p_kind, child_acc, cmask, chf, idx, ins.src_tok, cs)
+            true -> {
+                let ok: bool = alloc_child(prog, ir, dst, parent_p, plid, f_idx, p_kind, child_acc, cmask, chf, idx, ins.src_tok, cs);
+                let lid: u64 = cs.val_loan_id[dst] as u64;
+                match ok && end > base && lid > 0 && lid < 32 {
+                    true -> {
+                        cs.loan_byte_lo[lid] = base;
+                        cs.loan_byte_hi[lid] = end;
+                    },
+                    _ -> {}
+                };
+                ok
+            }
         }
     }
     machine alloc_child(
