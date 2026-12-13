@@ -1,0 +1,728 @@
+use service_reach_catalog.omg as catalog;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+
+public trait ServiceReachCatalogTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine write_ok(
+    status: u8
+)
+    crashes? Trap
+{
+    require_true(status == |codec|::CODEC_OK);
+}
+
+machine write_referent(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    referent_id: u64,
+    identity: u32,
+    foreign_descriptor: bool,
+    abstract_opaque: bool
+)
+    crashes? Trap
+{
+    write_ok(|wire|::write_u64(writer, buffer, referent_id));
+    write_ok(|wire|::write_u32(writer, buffer, identity));
+    write_ok(|wire|::write_bool(writer, buffer, foreign_descriptor));
+    write_ok(|wire|::write_bool(writer, buffer, abstract_opaque));
+}
+
+machine write_establishment(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    domain_id: u64,
+    route_raw: u64
+)
+    crashes? Trap
+{
+    write_ok(|wire|::write_u64(writer, buffer, domain_id));
+    write_ok(|wire|::write_u64(writer, buffer, route_raw));
+}
+
+machine write_change_header(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    machine_id: u64,
+    edge_id: u64,
+    argument_ordinal: u32,
+    source_id: u64,
+    destination_id: u64,
+    establishment_count: u32
+)
+    crashes? Trap
+{
+    write_ok(|wire|::write_u64(writer, buffer, machine_id));
+    write_ok(|wire|::write_u64(writer, buffer, edge_id));
+    write_ok(|wire|::write_u32(writer, buffer, argument_ordinal));
+    write_ok(|wire|::write_u64(writer, buffer, source_id));
+    write_ok(|wire|::write_u64(writer, buffer, destination_id));
+    write_ok(|wire|::write_u32(writer, buffer, establishment_count));
+}
+
+machine write_service_header(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    service_id: u64,
+    identity: u32,
+    parent_count: u32
+)
+    crashes? Trap
+{
+    write_ok(|wire|::write_u64(writer, buffer, service_id));
+    write_ok(|wire|::write_u32(writer, buffer, identity));
+    write_ok(|wire|::write_u32(writer, buffer, parent_count));
+}
+
+public machine test_structural_referents_valid_and_empty()
+    satisfies ServiceReachCatalogTests::run
+    crashes? Trap
+{
+    mutable rows: [|catalog|::StructuralReferentRow; 3];
+    let empty: |catalog|::StructuralReferentCatalogResult = |catalog|::decode_structural_referents("\0\0\0\0", 0u64, @mutable rows[0..0]);
+    require_true(empty.status == |codec|::CODEC_OK && empty.referent_count == 0u64 && empty.next == 4u64);
+
+    mutable buffer: [u8; 64];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 255u8));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    write_referent(@mutable writer, @mutable buffer[..], 2u64, 0u32, false, false);
+    write_referent(@mutable writer, @mutable buffer[..], 7u64, 19u32, true, false);
+    write_referent(@mutable writer, @mutable buffer[..], 42u64, 500u32, false, true);
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 170u8));
+    require_true(writer.offset == 48u64);
+
+    let decoded: |catalog|::StructuralReferentCatalogResult = |catalog|::decode_structural_referents(@buffer[0..48], 1u64, @mutable rows[..]);
+    require_true(decoded.status == |codec|::CODEC_OK && decoded.referent_count == 3u64 && decoded.next == 47u64);
+    require_true(rows[0].start == 5u64 && rows[0].end == 19u64 && rows[0].referent_id == 2u64 && rows[0].identity == 0u32 && !rows[0].foreign_descriptor
+        && !rows[0].abstract_opaque);
+    require_true(rows[1].start == 19u64 && rows[1].end == 33u64 && rows[1].referent_id == 7u64 && rows[1].identity == 19u32 && rows[1].foreign_descriptor
+        && !rows[1].abstract_opaque);
+    require_true(rows[2].start == 33u64 && rows[2].end == 47u64 && rows[2].referent_id == 42u64 && rows[2].identity == 500u32 && !rows[2].foreign_descriptor
+        && rows[2].abstract_opaque);
+
+    let small: |catalog|::StructuralReferentCatalogResult = |catalog|::decode_structural_referents(@buffer[0..48], 1u64, @mutable rows[0..2]);
+    require_true(small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small.referent_count == 0u64 && small.next == 1u64);
+
+    let truncated_tail: |catalog|::StructuralReferentCatalogResult = |catalog|::decode_structural_referents(@buffer[0..46], 1u64, @mutable rows[..]);
+    require_true(truncated_tail.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated_tail.referent_count == 0u64 && truncated_tail.next == 1u64);
+
+    let truncated_count: |catalog|::StructuralReferentCatalogResult = |catalog|::decode_structural_referents(@buffer[0..4], 1u64, @mutable rows[..]);
+    require_true(truncated_count.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated_count.referent_count == 0u64 && truncated_count.next == 1u64);
+
+    let past_end: |catalog|::StructuralReferentCatalogResult = |catalog|::decode_structural_referents(@buffer[0..48], 49u64, @mutable rows[..]);
+    require_true(past_end.status == |codec|::CODEC_ERR_UNEXPECTED_END && past_end.referent_count == 0u64 && past_end.next == 49u64);
+}
+
+public machine test_structural_referents_errors()
+    satisfies ServiceReachCatalogTests::run
+    crashes? Trap
+{
+    mutable rows: [|catalog|::StructuralReferentRow; 2];
+
+    // Duplicate referent_id -> non-canonical order.
+    mutable duplicate_buffer: [u8; 40];
+    mutable duplicate_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u8(@mutable duplicate_writer, @mutable duplicate_buffer[..], 9u8));
+    write_ok(|wire|::write_u32(@mutable duplicate_writer, @mutable duplicate_buffer[..], 2u32));
+    write_referent(@mutable duplicate_writer, @mutable duplicate_buffer[..], 7u64, 1u32, false, false);
+    write_referent(@mutable duplicate_writer, @mutable duplicate_buffer[..], 7u64, 2u32, true, false);
+    require_true(duplicate_writer.offset == 33u64);
+    let duplicate_result: |catalog|::StructuralReferentCatalogResult = |catalog|::decode_structural_referents(@duplicate_buffer[0..33], 1u64, @mutable rows[..]);
+    require_true(duplicate_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && duplicate_result.referent_count == 0u64 && duplicate_result.next == 1u64);
+
+    // Descending referent_id -> non-canonical order.
+    mutable descending_buffer: [u8; 40];
+    mutable descending_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u8(@mutable descending_writer, @mutable descending_buffer[..], 9u8));
+    write_ok(|wire|::write_u32(@mutable descending_writer, @mutable descending_buffer[..], 2u32));
+    write_referent(@mutable descending_writer, @mutable descending_buffer[..], 9u64, 1u32, false, false);
+    write_referent(@mutable descending_writer, @mutable descending_buffer[..], 4u64, 2u32, false, true);
+    require_true(descending_writer.offset == 33u64);
+    let descending_result: |catalog|::StructuralReferentCatalogResult = |catalog|::decode_structural_referents(
+        @descending_buffer[0..33],
+        1u64,
+        @mutable rows[..]
+    );
+    require_true(descending_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && descending_result.referent_count == 0u64 && descending_result.next == 1u64);
+
+    // Zero referent_id -> zero identity.
+    mutable zero_buffer: [u8; 40];
+    mutable zero_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u8(@mutable zero_writer, @mutable zero_buffer[..], 9u8));
+    write_ok(|wire|::write_u32(@mutable zero_writer, @mutable zero_buffer[..], 2u32));
+    write_referent(@mutable zero_writer, @mutable zero_buffer[..], 3u64, 1u32, false, false);
+    write_referent(@mutable zero_writer, @mutable zero_buffer[..], 0u64, 2u32, false, false);
+    require_true(zero_writer.offset == 33u64);
+    let zero_result: |catalog|::StructuralReferentCatalogResult = |catalog|::decode_structural_referents(@zero_buffer[0..33], 1u64, @mutable rows[..]);
+    require_true(zero_result.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_result.referent_count == 0u64 && zero_result.next == 1u64);
+
+    // Invalid foreign_descriptor and abstract_opaque booleans.
+    mutable boolean_buffer: [u8; 24];
+    mutable boolean_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u8(@mutable boolean_writer, @mutable boolean_buffer[..], 9u8));
+    write_ok(|wire|::write_u32(@mutable boolean_writer, @mutable boolean_buffer[..], 1u32));
+    write_referent(@mutable boolean_writer, @mutable boolean_buffer[..], 3u64, 1u32, false, false);
+    require_true(boolean_writer.offset == 19u64);
+    boolean_buffer[17] = 2u8;
+    let bad_foreign: |catalog|::StructuralReferentCatalogResult = |catalog|::decode_structural_referents(@boolean_buffer[0..19], 1u64, @mutable rows[..]);
+    require_true(bad_foreign.status == |codec|::CODEC_ERR_INVALID_BOOLEAN && bad_foreign.referent_count == 0u64 && bad_foreign.next == 1u64);
+    boolean_buffer[17] = 1u8;
+    boolean_buffer[18] = 255u8;
+    let bad_abstract: |catalog|::StructuralReferentCatalogResult = |catalog|::decode_structural_referents(@boolean_buffer[0..19], 1u64, @mutable rows[..]);
+    require_true(bad_abstract.status == |codec|::CODEC_ERR_INVALID_BOOLEAN && bad_abstract.referent_count == 0u64 && bad_abstract.next == 1u64);
+}
+
+public machine test_qualification_changes_valid_and_empty()
+    satisfies ServiceReachCatalogTests::run
+    crashes? Trap
+{
+    mutable changes: [|catalog|::StructuralQualificationChangeRow; 4];
+    mutable establishments: [|catalog|::QualificationEstablishmentRow; 5];
+
+    let empty: |catalog|::QualificationChangeCatalogResult = |catalog|::decode_structural_qualification_changes(
+        "\0\0\0\0",
+        0u64,
+        @mutable changes[0..0],
+        @mutable establishments[0..0]
+    );
+    require_true(empty.status == |codec|::CODEC_OK && empty.change_count == 0u64 && empty.establishment_count == 0u64 && empty.next == 4u64);
+
+    mutable buffer: [u8; 256];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 17u8));
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 34u8));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 4u32));
+
+    // Row 0: (1, 2, 0), 0 establishments.
+    write_change_header(@mutable writer, @mutable buffer[..], 1u64, 2u64, 0u32, 10u64, 20u64, 0u32);
+    // Row 1: (1, 2, 1), 2 establishments including route 0 and route u32::MAX.
+    write_change_header(@mutable writer, @mutable buffer[..], 1u64, 2u64, 1u32, 11u64, 21u64, 2u32);
+    write_establishment(@mutable writer, @mutable buffer[..], 3u64, 0u64);
+    write_establishment(@mutable writer, @mutable buffer[..], 9u64, 4294967295u64);
+    // Row 2: (1, 5, 0), edge advances while ordinal resets to 0.
+    write_change_header(@mutable writer, @mutable buffer[..], 1u64, 5u64, 0u32, 12u64, 22u64, 1u32);
+    write_establishment(@mutable writer, @mutable buffer[..], 1u64, 7u64);
+    // Row 3: (2, 1, 0), machine advances while edge resets to 1.
+    write_change_header(@mutable writer, @mutable buffer[..], 2u64, 1u64, 0u32, 13u64, 23u64, 2u32);
+    write_establishment(@mutable writer, @mutable buffer[..], 4u64, 2u64);
+    write_establishment(@mutable writer, @mutable buffer[..], 8u64, 9u64);
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 204u8));
+    require_true(writer.offset == 247u64);
+
+    let decoded: |catalog|::QualificationChangeCatalogResult = |catalog|::decode_structural_qualification_changes(
+        @buffer[0..247],
+        2u64,
+        @mutable changes[..],
+        @mutable establishments[..]
+    );
+    require_true(decoded.status == |codec|::CODEC_OK && decoded.change_count == 4u64 && decoded.establishment_count == 5u64 && decoded.next == 246u64);
+    require_true(changes[0].start == 6u64 && changes[0].end == 46u64 && changes[0].machine_id == 1u64 && changes[0].edge_id == 2u64 && changes[0].argument_ordinal == 0u32
+        && changes[0].source_id == 10u64 && changes[0].destination_id == 20u64 && changes[0].establishments_start == 0u64 && changes[0].establishments_count == 0u64);
+    require_true(changes[1].start == 46u64 && changes[1].end == 118u64 && changes[1].argument_ordinal == 1u32 && changes[1].establishments_start == 0u64
+        && changes[1].establishments_count == 2u64);
+    require_true(changes[2].start == 118u64 && changes[2].end == 174u64 && changes[2].edge_id == 5u64 && changes[2].argument_ordinal == 0u32 && changes[2].establishments_start == 2u64
+        && changes[2].establishments_count == 1u64);
+    require_true(changes[3].start == 174u64 && changes[3].end == 246u64 && changes[3].machine_id == 2u64 && changes[3].edge_id == 1u64 && changes[3].establishments_start == 3u64
+        && changes[3].establishments_count == 2u64);
+    require_true(establishments[0].domain_id == 3u64 && establishments[0].route_index == 0u32);
+    require_true(establishments[1].domain_id == 9u64 && establishments[1].route_index == 4294967295u32);
+    require_true(establishments[2].domain_id == 1u64 && establishments[2].route_index == 7u32);
+    require_true(establishments[3].domain_id == 4u64 && establishments[3].route_index == 2u32);
+    require_true(establishments[4].domain_id == 8u64 && establishments[4].route_index == 9u32);
+
+    let small_changes: |catalog|::QualificationChangeCatalogResult = |catalog|::decode_structural_qualification_changes(
+        @buffer[0..247],
+        2u64,
+        @mutable changes[0..3],
+        @mutable establishments[..]
+    );
+    require_true(small_changes.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_changes.change_count == 0u64 && small_changes.establishment_count == 0u64
+        && small_changes.next == 2u64);
+
+    let small_establishments: |catalog|::QualificationChangeCatalogResult = |catalog|::decode_structural_qualification_changes(
+        @buffer[0..247],
+        2u64,
+        @mutable changes[..],
+        @mutable establishments[0..4]
+    );
+    require_true(small_establishments.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_establishments.change_count == 0u64 && small_establishments.establishment_count == 0u64
+        && small_establishments.next == 2u64);
+
+    let truncated: |catalog|::QualificationChangeCatalogResult = |catalog|::decode_structural_qualification_changes(
+        @buffer[0..245],
+        2u64,
+        @mutable changes[..],
+        @mutable establishments[..]
+    );
+    require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.change_count == 0u64 && truncated.establishment_count == 0u64
+        && truncated.next == 2u64);
+}
+
+machine check_qualification_change_pair_status(
+    machine_first: u64,
+    edge_first: u64,
+    ordinal_first: u32,
+    machine_second: u64,
+    edge_second: u64,
+    ordinal_second: u32,
+    expected_status: u8
+)
+    crashes? Trap
+{
+    mutable buffer: [u8; 96];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 5u8));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    write_change_header(@mutable writer, @mutable buffer[..], machine_first, edge_first, ordinal_first, 10u64, 20u64, 0u32);
+    write_change_header(@mutable writer, @mutable buffer[..], machine_second, edge_second, ordinal_second, 11u64, 21u64, 0u32);
+    require_true(writer.offset == 85u64);
+    mutable changes: [|catalog|::StructuralQualificationChangeRow; 2];
+    mutable establishments: [|catalog|::QualificationEstablishmentRow; 1];
+    let result: |catalog|::QualificationChangeCatalogResult = |catalog|::decode_structural_qualification_changes(
+        @buffer[0..85],
+        1u64,
+        @mutable changes[..],
+        @mutable establishments[..]
+    );
+    require_true(result.status == expected_status && result.change_count == 0u64 && result.establishment_count == 0u64 && result.next == 1u64);
+}
+
+machine check_single_qualification_change_error(
+    machine_id: u64,
+    edge_id: u64,
+    source_id: u64,
+    destination_id: u64,
+    domain_first: u64,
+    route_first: u64,
+    domain_second: u64,
+    route_second: u64,
+    expected_status: u8
+)
+    crashes? Trap
+{
+    mutable buffer: [u8; 96];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 5u8));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    write_change_header(@mutable writer, @mutable buffer[..], machine_id, edge_id, 0u32, source_id, destination_id, 2u32);
+    write_establishment(@mutable writer, @mutable buffer[..], domain_first, route_first);
+    write_establishment(@mutable writer, @mutable buffer[..], domain_second, route_second);
+    require_true(writer.offset == 77u64);
+    mutable changes: [|catalog|::StructuralQualificationChangeRow; 1];
+    mutable establishments: [|catalog|::QualificationEstablishmentRow; 2];
+    let result: |catalog|::QualificationChangeCatalogResult = |catalog|::decode_structural_qualification_changes(
+        @buffer[0..77],
+        1u64,
+        @mutable changes[..],
+        @mutable establishments[..]
+    );
+    require_true(result.status == expected_status && result.change_count == 0u64 && result.establishment_count == 0u64 && result.next == 1u64);
+}
+
+public machine test_qualification_changes_errors()
+    satisfies ServiceReachCatalogTests::run
+    crashes? Trap
+{
+    // Outer tuple canonical order violations.
+    check_qualification_change_pair_status(2u64, 1u64, 0u32, 1u64, 9u64, 9u32, |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    check_qualification_change_pair_status(1u64, 5u64, 0u32, 1u64, 4u64, 9u32, |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    check_qualification_change_pair_status(1u64, 2u64, 3u32, 1u64, 2u64, 2u32, |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    check_qualification_change_pair_status(1u64, 2u64, 3u32, 1u64, 2u64, 3u32, |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+
+    // Inner establishment domain order violations.
+    check_single_qualification_change_error(1u64, 2u64, 3u64, 4u64, 5u64, 0u64, 5u64, 1u64, |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    check_single_qualification_change_error(1u64, 2u64, 3u64, 4u64, 8u64, 0u64, 3u64, 1u64, |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+
+    // Route index > u32::MAX -> malformed structural.
+    check_single_qualification_change_error(1u64, 2u64, 3u64, 4u64, 5u64, 4294967296u64, 9u64, 0u64, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+
+    // Zero IDs across every Id field.
+    check_single_qualification_change_error(0u64, 2u64, 3u64, 4u64, 5u64, 0u64, 9u64, 1u64, |codec|::CODEC_ERR_ZERO_IDENTITY);
+    check_single_qualification_change_error(1u64, 0u64, 3u64, 4u64, 5u64, 0u64, 9u64, 1u64, |codec|::CODEC_ERR_ZERO_IDENTITY);
+    check_single_qualification_change_error(1u64, 2u64, 0u64, 4u64, 5u64, 0u64, 9u64, 1u64, |codec|::CODEC_ERR_ZERO_IDENTITY);
+    check_single_qualification_change_error(1u64, 2u64, 3u64, 0u64, 5u64, 0u64, 9u64, 1u64, |codec|::CODEC_ERR_ZERO_IDENTITY);
+    check_single_qualification_change_error(1u64, 2u64, 3u64, 4u64, 5u64, 0u64, 0u64, 1u64, |codec|::CODEC_ERR_ZERO_IDENTITY);
+}
+
+public machine test_services_valid_and_errors()
+    satisfies ServiceReachCatalogTests::run
+    crashes? Trap
+{
+    mutable services: [|catalog|::ServiceDeclarationRow; 3];
+    mutable parents: [u64; 3];
+
+    let empty: |catalog|::ServiceCatalogResult = |catalog|::decode_services("\0\0\0\0", 0u64, @mutable services[0..0], @mutable parents[0..0]);
+    require_true(empty.status == |codec|::CODEC_OK && empty.service_count == 0u64 && empty.parent_count == 0u64 && empty.next == 4u64);
+
+    mutable buffer: [u8; 96];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 255u8));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    // Service 0: id=2, identity=10, parents=[]
+    write_service_header(@mutable writer, @mutable buffer[..], 2u64, 10u32, 0u32);
+    // Service 1: id=5, identity=11, parents=[2]
+    write_service_header(@mutable writer, @mutable buffer[..], 5u64, 11u32, 1u32);
+    write_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 2u64));
+    // Service 2: id=9, identity=0, parents=[2, 5]
+    write_service_header(@mutable writer, @mutable buffer[..], 9u64, 0u32, 2u32);
+    write_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 2u64));
+    write_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 5u64));
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 170u8));
+    require_true(writer.offset == 78u64);
+
+    let decoded: |catalog|::ServiceCatalogResult = |catalog|::decode_services(@buffer[0..78], 1u64, @mutable services[..], @mutable parents[..]);
+    require_true(decoded.status == |codec|::CODEC_OK && decoded.service_count == 3u64 && decoded.parent_count == 3u64 && decoded.next == 77u64);
+    require_true(services[0].start == 5u64 && services[0].end == 21u64 && services[0].service_id == 2u64 && services[0].identity == 10u32 && services[0].parents_start == 0u64
+        && services[0].parents_count == 0u64);
+    require_true(services[1].start == 21u64 && services[1].end == 45u64 && services[1].service_id == 5u64 && services[1].identity == 11u32 && services[1].parents_start == 0u64
+        && services[1].parents_count == 1u64);
+    require_true(services[2].start == 45u64 && services[2].end == 77u64 && services[2].service_id == 9u64 && services[2].identity == 0u32 && services[2].parents_start == 1u64
+        && services[2].parents_count == 2u64);
+    require_true(parents[0] == 2u64 && parents[1] == 2u64 && parents[2] == 5u64);
+
+    let small_services: |catalog|::ServiceCatalogResult = |catalog|::decode_services(@buffer[0..78], 1u64, @mutable services[0..2], @mutable parents[..]);
+    require_true(small_services.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_services.service_count == 0u64 && small_services.parent_count == 0u64
+        && small_services.next == 1u64);
+
+    let small_parents: |catalog|::ServiceCatalogResult = |catalog|::decode_services(@buffer[0..78], 1u64, @mutable services[..], @mutable parents[0..2]);
+    require_true(small_parents.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_parents.service_count == 0u64 && small_parents.parent_count == 0u64
+        && small_parents.next == 1u64);
+
+    let truncated: |catalog|::ServiceCatalogResult = |catalog|::decode_services(@buffer[0..76], 1u64, @mutable services[..], @mutable parents[..]);
+    require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.service_count == 0u64 && truncated.parent_count == 0u64 && truncated.next == 1u64);
+
+    // Out-of-order service IDs (duplicate and descending).
+    mutable bad_order_buffer: [u8; 48];
+    mutable bad_order_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable bad_order_writer, @mutable bad_order_buffer[..], 2u32));
+    write_service_header(@mutable bad_order_writer, @mutable bad_order_buffer[..], 5u64, 1u32, 0u32);
+    write_service_header(@mutable bad_order_writer, @mutable bad_order_buffer[..], 5u64, 2u32, 0u32);
+    require_true(bad_order_writer.offset == 36u64);
+    let duplicate_service: |catalog|::ServiceCatalogResult = |catalog|::decode_services(
+        @bad_order_buffer[0..36],
+        0u64,
+        @mutable services[..],
+        @mutable parents[..]
+    );
+    require_true(duplicate_service.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && duplicate_service.service_count == 0u64 && duplicate_service.parent_count == 0u64
+        && duplicate_service.next == 0u64);
+
+    // Descending parents inside a service.
+    mutable bad_parents_buffer: [u8; 48];
+    mutable bad_parents_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable bad_parents_writer, @mutable bad_parents_buffer[..], 1u32));
+    write_service_header(@mutable bad_parents_writer, @mutable bad_parents_buffer[..], 9u64, 1u32, 2u32);
+    write_ok(|wire|::write_u64(@mutable bad_parents_writer, @mutable bad_parents_buffer[..], 5u64));
+    write_ok(|wire|::write_u64(@mutable bad_parents_writer, @mutable bad_parents_buffer[..], 2u64));
+    require_true(bad_parents_writer.offset == 36u64);
+    let bad_parents: |catalog|::ServiceCatalogResult = |catalog|::decode_services(@bad_parents_buffer[0..36], 0u64, @mutable services[..], @mutable parents[..]);
+    require_true(bad_parents.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && bad_parents.service_count == 0u64 && bad_parents.parent_count == 0u64
+        && bad_parents.next == 0u64);
+
+    // Zero service_id -> zero identity.
+    mutable zero_service_buffer: [u8; 32];
+    mutable zero_service_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable zero_service_writer, @mutable zero_service_buffer[..], 1u32));
+    write_service_header(@mutable zero_service_writer, @mutable zero_service_buffer[..], 0u64, 1u32, 0u32);
+    require_true(zero_service_writer.offset == 20u64);
+    let zero_service: |catalog|::ServiceCatalogResult = |catalog|::decode_services(
+        @zero_service_buffer[0..20],
+        0u64,
+        @mutable services[..],
+        @mutable parents[..]
+    );
+    require_true(zero_service.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_service.service_count == 0u64 && zero_service.parent_count == 0u64
+        && zero_service.next == 0u64);
+
+    // Zero parent ID -> zero identity.
+    mutable zero_parent_buffer: [u8; 32];
+    mutable zero_parent_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable zero_parent_writer, @mutable zero_parent_buffer[..], 1u32));
+    write_service_header(@mutable zero_parent_writer, @mutable zero_parent_buffer[..], 4u64, 1u32, 1u32);
+    write_ok(|wire|::write_u64(@mutable zero_parent_writer, @mutable zero_parent_buffer[..], 0u64));
+    require_true(zero_parent_writer.offset == 28u64);
+    let zero_parent: |catalog|::ServiceCatalogResult = |catalog|::decode_services(@zero_parent_buffer[0..28], 0u64, @mutable services[..], @mutable parents[..]);
+    require_true(zero_parent.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_parent.service_count == 0u64 && zero_parent.parent_count == 0u64
+        && zero_parent.next == 0u64);
+}
+
+public machine test_root_service_reach_valid_and_errors()
+    satisfies ServiceReachCatalogTests::run
+    crashes? Trap
+{
+    mutable concrete: [u64; 3];
+    mutable dependencies: [|catalog|::ReachDependencyRow; 3];
+    mutable upper_bounds: [u64; 3];
+
+    let empty: |catalog|::RootServiceReachResult = |catalog|::decode_root_service_reach(
+        "\0\0\0\0\0\0\0\0",
+        0u64,
+        @mutable concrete[0..0],
+        @mutable dependencies[0..0],
+        @mutable upper_bounds[0..0]
+    );
+    require_true(empty.status == |codec|::CODEC_OK && empty.concrete_count == 0u64 && empty.dependency_count == 0u64 && empty.upper_bound_count == 0u64
+        && empty.next == 8u64);
+
+    mutable buffer: [u8; 96];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 255u8));
+    // concrete = [2, 5, 11]
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    write_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 2u64));
+    write_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 5u64));
+    write_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 11u64));
+    // installation_dependencies (3 rows; requirement_identity indices are not required to be numerically sorted)
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    // Dep 0: requirement_identity=9, upper_bound=[]
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 9u32));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
+    // Dep 1: requirement_identity=3, upper_bound=[2, 11]
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 3u32));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    write_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 2u64));
+    write_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 11u64));
+    // Dep 2: requirement_identity=7, upper_bound=[5]
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 7u32));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    write_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 5u64));
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 170u8));
+    require_true(writer.offset == 82u64);
+
+    let decoded: |catalog|::RootServiceReachResult = |catalog|::decode_root_service_reach(
+        @buffer[0..82],
+        1u64,
+        @mutable concrete[..],
+        @mutable dependencies[..],
+        @mutable upper_bounds[..]
+    );
+    require_true(decoded.status == |codec|::CODEC_OK && decoded.concrete_count == 3u64 && decoded.dependency_count == 3u64 && decoded.upper_bound_count == 3u64
+        && decoded.next == 81u64);
+    require_true(concrete[0] == 2u64 && concrete[1] == 5u64 && concrete[2] == 11u64);
+    require_true(dependencies[0].start == 33u64 && dependencies[0].end == 41u64 && dependencies[0].requirement_identity == 9u32 && dependencies[0].upper_bound_start == 0u64
+        && dependencies[0].upper_bound_count == 0u64);
+    require_true(dependencies[1].start == 41u64 && dependencies[1].end == 65u64 && dependencies[1].requirement_identity == 3u32 && dependencies[1].upper_bound_start == 0u64
+        && dependencies[1].upper_bound_count == 2u64);
+    require_true(dependencies[2].start == 65u64 && dependencies[2].end == 81u64 && dependencies[2].requirement_identity == 7u32 && dependencies[2].upper_bound_start == 2u64
+        && dependencies[2].upper_bound_count == 1u64);
+    require_true(upper_bounds[0] == 2u64 && upper_bounds[1] == 11u64 && upper_bounds[2] == 5u64);
+
+    let small_concrete: |catalog|::RootServiceReachResult = |catalog|::decode_root_service_reach(
+        @buffer[0..82],
+        1u64,
+        @mutable concrete[0..2],
+        @mutable dependencies[..],
+        @mutable upper_bounds[..]
+    );
+    require_true(small_concrete.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_concrete.concrete_count == 0u64 && small_concrete.dependency_count == 0u64
+        && small_concrete.upper_bound_count == 0u64 && small_concrete.next == 1u64);
+
+    let small_dependencies: |catalog|::RootServiceReachResult = |catalog|::decode_root_service_reach(
+        @buffer[0..82],
+        1u64,
+        @mutable concrete[..],
+        @mutable dependencies[0..2],
+        @mutable upper_bounds[..]
+    );
+    require_true(small_dependencies.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_dependencies.concrete_count == 0u64 && small_dependencies.dependency_count == 0u64
+        && small_dependencies.upper_bound_count == 0u64 && small_dependencies.next == 1u64);
+
+    let small_bounds: |catalog|::RootServiceReachResult = |catalog|::decode_root_service_reach(
+        @buffer[0..82],
+        1u64,
+        @mutable concrete[..],
+        @mutable dependencies[..],
+        @mutable upper_bounds[0..2]
+    );
+    require_true(small_bounds.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && small_bounds.concrete_count == 0u64 && small_bounds.dependency_count == 0u64
+        && small_bounds.upper_bound_count == 0u64 && small_bounds.next == 1u64);
+
+    let truncated: |catalog|::RootServiceReachResult = |catalog|::decode_root_service_reach(
+        @buffer[0..80],
+        1u64,
+        @mutable concrete[..],
+        @mutable dependencies[..],
+        @mutable upper_bounds[..]
+    );
+    require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.concrete_count == 0u64 && truncated.dependency_count == 0u64
+        && truncated.upper_bound_count == 0u64 && truncated.next == 1u64);
+
+    // Non-canonical concrete service IDs.
+    mutable bad_concrete_buffer: [u8; 32];
+    mutable bad_concrete_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable bad_concrete_writer, @mutable bad_concrete_buffer[..], 2u32));
+    write_ok(|wire|::write_u64(@mutable bad_concrete_writer, @mutable bad_concrete_buffer[..], 5u64));
+    write_ok(|wire|::write_u64(@mutable bad_concrete_writer, @mutable bad_concrete_buffer[..], 2u64));
+    write_ok(|wire|::write_u32(@mutable bad_concrete_writer, @mutable bad_concrete_buffer[..], 0u32));
+    require_true(bad_concrete_writer.offset == 24u64);
+    let bad_concrete: |catalog|::RootServiceReachResult = |catalog|::decode_root_service_reach(
+        @bad_concrete_buffer[0..24],
+        0u64,
+        @mutable concrete[..],
+        @mutable dependencies[..],
+        @mutable upper_bounds[..]
+    );
+    require_true(bad_concrete.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && bad_concrete.concrete_count == 0u64 && bad_concrete.dependency_count == 0u64
+        && bad_concrete.upper_bound_count == 0u64 && bad_concrete.next == 0u64);
+
+    // Non-canonical upper_bound IDs (duplicate).
+    mutable bad_bound_buffer: [u8; 40];
+    mutable bad_bound_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable bad_bound_writer, @mutable bad_bound_buffer[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable bad_bound_writer, @mutable bad_bound_buffer[..], 1u32));
+    write_ok(|wire|::write_u32(@mutable bad_bound_writer, @mutable bad_bound_buffer[..], 4u32));
+    write_ok(|wire|::write_u32(@mutable bad_bound_writer, @mutable bad_bound_buffer[..], 2u32));
+    write_ok(|wire|::write_u64(@mutable bad_bound_writer, @mutable bad_bound_buffer[..], 6u64));
+    write_ok(|wire|::write_u64(@mutable bad_bound_writer, @mutable bad_bound_buffer[..], 6u64));
+    require_true(bad_bound_writer.offset == 32u64);
+    let bad_bound: |catalog|::RootServiceReachResult = |catalog|::decode_root_service_reach(
+        @bad_bound_buffer[0..32],
+        0u64,
+        @mutable concrete[..],
+        @mutable dependencies[..],
+        @mutable upper_bounds[..]
+    );
+    require_true(bad_bound.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && bad_bound.concrete_count == 0u64 && bad_bound.dependency_count == 0u64
+        && bad_bound.upper_bound_count == 0u64 && bad_bound.next == 0u64);
+
+    // Zero ID in concrete -> zero identity.
+    mutable zero_concrete_buffer: [u8; 24];
+    mutable zero_concrete_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable zero_concrete_writer, @mutable zero_concrete_buffer[..], 1u32));
+    write_ok(|wire|::write_u64(@mutable zero_concrete_writer, @mutable zero_concrete_buffer[..], 0u64));
+    write_ok(|wire|::write_u32(@mutable zero_concrete_writer, @mutable zero_concrete_buffer[..], 0u32));
+    require_true(zero_concrete_writer.offset == 16u64);
+    let zero_concrete: |catalog|::RootServiceReachResult = |catalog|::decode_root_service_reach(
+        @zero_concrete_buffer[0..16],
+        0u64,
+        @mutable concrete[..],
+        @mutable dependencies[..],
+        @mutable upper_bounds[..]
+    );
+    require_true(zero_concrete.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_concrete.concrete_count == 0u64 && zero_concrete.dependency_count == 0u64
+        && zero_concrete.upper_bound_count == 0u64 && zero_concrete.next == 0u64);
+
+    // Zero ID in upper_bound -> zero identity.
+    mutable zero_bound_buffer: [u8; 32];
+    mutable zero_bound_writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u32(@mutable zero_bound_writer, @mutable zero_bound_buffer[..], 0u32));
+    write_ok(|wire|::write_u32(@mutable zero_bound_writer, @mutable zero_bound_buffer[..], 1u32));
+    write_ok(|wire|::write_u32(@mutable zero_bound_writer, @mutable zero_bound_buffer[..], 4u32));
+    write_ok(|wire|::write_u32(@mutable zero_bound_writer, @mutable zero_bound_buffer[..], 1u32));
+    write_ok(|wire|::write_u64(@mutable zero_bound_writer, @mutable zero_bound_buffer[..], 0u64));
+    require_true(zero_bound_writer.offset == 24u64);
+    let zero_bound: |catalog|::RootServiceReachResult = |catalog|::decode_root_service_reach(
+        @zero_bound_buffer[0..24],
+        0u64,
+        @mutable concrete[..],
+        @mutable dependencies[..],
+        @mutable upper_bounds[..]
+    );
+    require_true(zero_bound.status == |codec|::CODEC_ERR_ZERO_IDENTITY && zero_bound.concrete_count == 0u64 && zero_bound.dependency_count == 0u64
+        && zero_bound.upper_bound_count == 0u64 && zero_bound.next == 0u64);
+}
+
+public machine test_post_domain_service_reach_chain()
+    satisfies ServiceReachCatalogTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 160];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 187u8));
+
+    // 1. structural_qualification_changes: 1 row with 1 establishment.
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    write_change_header(@mutable writer, @mutable buffer[..], 10u64, 20u64, 0u32, 30u64, 40u64, 1u32);
+    write_establishment(@mutable writer, @mutable buffer[..], 50u64, 3u64);
+
+    // 2. services: 2 rows (0 parents, 1 parent).
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    write_service_header(@mutable writer, @mutable buffer[..], 1u64, 100u32, 0u32);
+    write_service_header(@mutable writer, @mutable buffer[..], 2u64, 101u32, 1u32);
+    write_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 1u64));
+
+    // 3. root_service_reach: 1 concrete service, 1 dependency with 2 upper bounds.
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    write_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 2u64));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 12u32));
+    write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
+    write_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 1u64));
+    write_ok(|wire|::write_u64(@mutable writer, @mutable buffer[..], 2u64));
+    write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 238u8));
+    require_true(writer.offset == 146u64);
+
+    mutable changes: [|catalog|::StructuralQualificationChangeRow; 1];
+    mutable establishments: [|catalog|::QualificationEstablishmentRow; 1];
+    mutable services: [|catalog|::ServiceDeclarationRow; 2];
+    mutable service_parents: [u64; 1];
+    mutable concrete_reach: [u64; 1];
+    mutable reach_dependencies: [|catalog|::ReachDependencyRow; 1];
+    mutable reach_upper_bounds: [u64; 2];
+
+    let decoded: |catalog|::PostDomainServiceReachResult = |catalog|::decode_post_domain_service_reach(
+        @buffer[0..146],
+        1u64,
+        @mutable changes[..],
+        @mutable establishments[..],
+        @mutable services[..],
+        @mutable service_parents[..],
+        @mutable concrete_reach[..],
+        @mutable reach_dependencies[..],
+        @mutable reach_upper_bounds[..]
+    );
+    require_true(decoded.status == |codec|::CODEC_OK && decoded.qualification_change_count == 1u64 && decoded.establishment_count == 1u64 && decoded.service_count == 2u64
+        && decoded.service_parent_count == 1u64 && decoded.concrete_reach_count == 1u64 && decoded.reach_dependency_count == 1u64 && decoded.reach_upper_bound_count == 2u64
+        && decoded.next == 145u64);
+
+    // Truncation in section 3 resets all counts and preserves the starting offset.
+    let truncated: |catalog|::PostDomainServiceReachResult = |catalog|::decode_post_domain_service_reach(
+        @buffer[0..144],
+        1u64,
+        @mutable changes[..],
+        @mutable establishments[..],
+        @mutable services[..],
+        @mutable service_parents[..],
+        @mutable concrete_reach[..],
+        @mutable reach_dependencies[..],
+        @mutable reach_upper_bounds[..]
+    );
+    require_true(truncated.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated.qualification_change_count == 0u64 && truncated.establishment_count == 0u64
+        && truncated.service_count == 0u64 && truncated.service_parent_count == 0u64 && truncated.concrete_reach_count == 0u64 && truncated.reach_dependency_count == 0u64
+        && truncated.reach_upper_bound_count == 0u64 && truncated.next == 1u64);
+
+    // Non-canonical upper bound in section 3 resets all counts and preserves the starting offset.
+    buffer[137] = 1u8;
+    let non_canonical: |catalog|::PostDomainServiceReachResult = |catalog|::decode_post_domain_service_reach(
+        @buffer[0..146],
+        1u64,
+        @mutable changes[..],
+        @mutable establishments[..],
+        @mutable services[..],
+        @mutable service_parents[..],
+        @mutable concrete_reach[..],
+        @mutable reach_dependencies[..],
+        @mutable reach_upper_bounds[..]
+    );
+    require_true(non_canonical.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && non_canonical.qualification_change_count == 0u64 && non_canonical.establishment_count == 0u64
+        && non_canonical.service_count == 0u64 && non_canonical.service_parent_count == 0u64 && non_canonical.concrete_reach_count == 0u64 && non_canonical.reach_dependency_count == 0u64
+        && non_canonical.reach_upper_bound_count == 0u64 && non_canonical.next == 1u64);
+}
