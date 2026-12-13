@@ -1,0 +1,3 @@
+machine value() -> u32 { 1 }
+
+machine main() -> u8 { transition (value() as bool) { true -> 42, _ -> 0 } }

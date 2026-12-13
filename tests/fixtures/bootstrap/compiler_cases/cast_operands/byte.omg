@@ -1,0 +1,3 @@
+machine main() -> u8 { answer() as u8 }
+
+machine answer() -> u8 { 42 }

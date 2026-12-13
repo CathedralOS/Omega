@@ -48,11 +48,12 @@ machine compile_tail_expr(
 machine call_is_tail(
     st: @mutable |acor|::CompilerState
 ) -> u64 {
-    // A bare call in a direct transition arm is a transfer. A larger
-    // expression beginning with a call needs parentheses or a block.
+    // A bare call forwards its result. A following cast must run here
+    // after the callee returns, even in a direct transition arm.
     transition {
         !st.tail_expr || st.op_sp != 0 -> 0,
         st.tok_kind == |acor|::TK_COMMA || st.tok_kind == |acor|::TK_RBRACE -> 1,
+        |acor|::tok_is2(st, 97, 115) -> 0,
         st.direct_arm -> {
             |acor|::set_err(st, |acor|::ERR_PARSING);
             0
@@ -881,9 +882,13 @@ machine expr_var_access(
     let exclusive: bool = st.v_access[vi] == |acor|::EXCLUSIVE;
     |acor|::check_record_read(st, vi);
     set_operand(st, dtype, exclusive);
-    match kind == |acor|::NONBYTE_SLOT {
+    match kind == |acor|::BOOL_SLOT || kind == |acor|::NONBYTE_SLOT {
         true -> {
-            st.last_expr_kind = |acor|::EXPR_NONBYTE;
+            let expression_kind: u64 = match kind == |acor|::BOOL_SLOT {
+                true -> |acor|::EXPR_BOOL,
+                _ -> |acor|::EXPR_NONBYTE
+            };
+            st.last_expr_kind = expression_kind;
         },
         _ -> {}
     };
@@ -2042,7 +2047,7 @@ machine check_byte_value(
         incompatible_byte(st.last_expr_kind) -> |acor|::set_err(st, |acor|::ERR_TYPING),
         st.last_expr_kind == |acor|::EXPR_CALL -> {
             let callee: u64 = st.last_callee;
-            constrain_result(st, callee, BYTE_RESULT);
+            |acor|::constrain_result(st, callee, |acor|::BYTE_RESULT);
         },
         _ -> {}
     }
@@ -2700,10 +2705,10 @@ machine parse_const_decl(
     let l: u64 = st.tok_len;
     |acor|::expect(st, |acor|::TK_IDENT);
     |acor|::expect(st, |acor|::TK_COLON);
-    let boolean: bool = |acor|::tok_is4(st, 98, 111, 111, 108);
     let signed: bool = |acor|::tok_is3(st, 105, 51, 50);
     let narrow: bool = signed || |acor|::tok_is3(st, 117, 51, 50);
     let kind: u64 = |acor|::parse_type_and_size(st) / 1000000;
+    let boolean: bool = kind == |acor|::BOOL_SLOT;
     |acor|::expect(st, |acor|::TK_EQ);
     let negative: bool = st.tok_kind == |acor|::TK_MINUS;
     match negative {
@@ -2717,7 +2722,7 @@ machine parse_const_decl(
     |acor|::next_tok(st);
     |acor|::expect(st, |acor|::TK_SEMI);
     transition {
-        kind != |acor|::BYTE_SLOT && kind != |acor|::NONBYTE_SLOT -> |acor|::set_err(st, |acor|::ERR_UNSUPPORTED),
+        !boolean && kind != |acor|::BYTE_SLOT && kind != |acor|::NONBYTE_SLOT -> |acor|::set_err(st, |acor|::ERR_UNSUPPORTED),
         !logical && !integer -> |acor|::set_err(st, |acor|::ERR_PARSING),
         logical != boolean || (logical && negative) -> |acor|::set_err(st, |acor|::ERR_TYPING),
         truth -> |acor|::add_const(st, s, l, 1, |acor|::EXPR_BOOL as u8),
@@ -2835,29 +2840,6 @@ machine parse_data_field_one(
     }
 }
 
-// A direct call in a byte context constrains its callee even when the
-// declaration follows the call. Zero means no result constraint yet.
-const BYTE_RESULT: u8 = 1;
-const OTHER_RESULT: u8 = 2;
-
-machine constrain_result(
-    st: @mutable |acor|::CompilerState,
-    index: u64,
-    result_kind: u8
-) {
-    transition index < |acor|::MAX_MACHINES {
-        true -> {
-            match st.m_byte_result[index] == 0 || st.m_byte_result[index] == result_kind {
-                true -> {
-                    st.m_byte_result[index] = result_kind;
-                },
-                _ -> |acor|::set_err(st, |acor|::ERR_TYPING)
-            };
-        },
-        _ -> |acor|::set_err(st, |acor|::ERR_CAPACITY)
-    }
-}
-
 machine parse_signature(
     st: @mutable |acor|::CompilerState,
     index: u64
@@ -2871,19 +2853,22 @@ machine parse_signature(
         true -> {
             |acor|::next_tok(st);
             st.cur_has_ret = 1;
-            match |acor|::tok_is2(st, 117, 56) {
+            let kind: u64 = |acor|::parse_type_and_size(st) / 1000000;
+            match kind == |acor|::BYTE_SLOT {
                 true -> {
                     st.cur_ret_u8 = 1;
+                    |acor|::constrain_result(st, index, |acor|::BYTE_RESULT);
                 },
-                _ -> {}
+                _ -> {
+                    let result: u8 = match kind == |acor|::BOOL_SLOT {
+                        true -> |acor|::BOOL_RESULT,
+                        _ -> |acor|::OTHER_RESULT
+                    };
+                    |acor|::constrain_result(st, index, result);
+                }
             };
-            _ = |acor|::parse_type_and_size(st);
         },
-        _ -> {}
-    };
-    match st.cur_ret_u8 == 1 {
-        true -> constrain_result(st, index, BYTE_RESULT),
-        _ -> constrain_result(st, index, OTHER_RESULT)
+        _ -> |acor|::constrain_result(st, index, |acor|::UNIT_RESULT)
     };
     nparams
 }
@@ -3266,7 +3251,7 @@ machine check_argument_result(
     transition slot < |acor|::MAX_MACHINES * |acor|::MAX_VARS {
         true -> {
             match st.m_param[slot] as u64 / 4 == |acor|::BYTE_PARAMETER + 1 {
-                true -> constrain_result(st, callee, BYTE_RESULT),
+                true -> |acor|::constrain_result(st, callee, |acor|::BYTE_RESULT),
                 _ -> {}
             };
         },

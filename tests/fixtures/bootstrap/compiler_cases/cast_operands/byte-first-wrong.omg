@@ -1,0 +1,3 @@
+machine main() -> u8 { let first: u8 = answer(); transition (answer() as u64) == 42 { true -> first, _ -> 0 } }
+
+machine answer() -> u32 { 42 }
