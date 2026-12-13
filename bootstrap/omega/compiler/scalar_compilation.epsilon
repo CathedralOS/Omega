@@ -5534,7 +5534,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine unit_import_view(unit: i32) {
-        self.load_construction_unit(source, unit);
+        self.load_construction_unit(unit);
         transition self.parser.status {
             OmegaParserStatus::Complete -> unit_import_check(unit)
             _ -> internal()
@@ -6797,7 +6797,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine start_unit_bodies(unit: i32) {
-        self.load_construction_unit(source, unit);
+        self.load_construction_unit(unit);
         transition self.parser.status {
             OmegaParserStatus::Complete -> nested_parameters(unit)
             _ -> internal()

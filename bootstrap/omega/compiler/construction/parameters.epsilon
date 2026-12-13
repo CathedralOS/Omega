@@ -1,0 +1,58 @@
+// Permanent slots identify public signatures across units. Nested slots
+// map to the syntax and owner of the currently loaded file.
+machine OmegaScalarCompiler::bind_construction_parameters(@mutable self, state: i32) {
+    let item: OmegaConstructionState = self.construction.states[state];
+    transition true { true -> parameter(item.first_parameter, item.syntax_parameter, item.parameter_count) }
+    machine parameter(slot: i32, syntax: i32, count: i32) {
+        transition count > 0 { true -> bind(slot, syntax, count) _ -> return }
+    }
+    machine bind(slot: i32, syntax: i32, count: i32) {
+        self.construction.parameter_rows[slot] = syntax;
+        self.construction.parameter_states[slot] = state;
+        transition true { true -> parameter(slot + 1, syntax + 1, count - 1) }
+    }
+}
+
+machine OmegaScalarCompiler::parameter_row_base(@mutable self, previous: i32) -> i32 {
+    transition self.construction.compact_parameters { 1 -> return 0 _ -> return previous }
+}
+
+machine OmegaScalarCompiler::parameter_syntax_row(@mutable self, slot: i32) -> i32 {
+    transition self.construction.compact_parameters {
+        1 -> return self.construction.parameter_rows[slot]
+        _ -> return slot
+    }
+}
+
+// Restore nested signatures while their syntax is loaded. Physical offsets
+// survive in the emitted tape, so a nested caller cannot alias the next file's
+// arguments even though both use the same temporary parameter slot numbers.
+machine OmegaScalarCompiler::prepare_nested_parameters(@mutable self, source: @[u8], unit: i32) -> i32 {
+    transition self.construction.compact_parameters {
+        1 -> slots(self.construction.total.root_parameters,
+            self.construction.total.root_parameters + self.construction.units[unit + 1].nested_parameters -
+            self.construction.units[unit].nested_parameters)
+        _ -> return 1
+    }
+    machine slots(slot: i32, limit: i32) {
+        transition slot < limit {
+            true -> check_slot(slot, limit)
+            _ -> return 1
+        }
+    }
+    machine check_slot(slot: i32, limit: i32) {
+        transition self.state_owners[self.construction.parameter_states[slot]] >= 0 {
+            true -> assign(slot, limit, self.parameter_type(source, slot))
+            _ -> slots(slot + 1, limit)
+        }
+    }
+    machine assign(slot: i32, limit: i32, kind: i32) {
+        self.parameter_types[slot] = kind;
+        self.param_write_start[slot] = -2;
+        self.param_write_end[slot] = 0;
+        transition self.require_cell(source, self.construction.parameter_states[slot], slot, kind) {
+            1 -> slots(slot + 1, limit)
+            _ -> return 0
+        }
+    }
+}
