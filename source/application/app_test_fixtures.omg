@@ -8,7 +8,7 @@ use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg;
+use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/pe64.omg;
 use {omega_interpreter}/psi_memory.omg as pmem;
 use {omega_interpreter}/psi_host.omg as phost;
 use cli/command_spec.omg as cspec;

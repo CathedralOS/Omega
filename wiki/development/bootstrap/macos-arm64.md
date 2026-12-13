@@ -193,7 +193,7 @@ and the CLI header checks changed. The diagnostic run above took 2,968.83
 seconds. It retained the same ten optimization choices, admitted the
 service files and counted all 1,172,072 expressions. The first directory
 failure moved to byte 19,065,566 at the start of unit 320,
-`psi-to-native/pipeline/03_emit/05_machine-program-to-verified-image/wasm/codec.omg`.
+`psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/wasm/codec.omg`.
 
 To check the cutoff, sort the 416 selected unit IDs in source order and
 sum their streaming state counts. The first 211 files held 16,309 states.

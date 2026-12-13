@@ -2,9 +2,9 @@ use cli/project_inventory.omg as inv;
 // Compile a loaded project in dependency order. Each batch resolves
 // declarations against the project index, lowers and checks its machines,
 // and optionally emits code into the same link view.
-use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
+use {compiler_source_to_psi}/pipeline/03_check/06_lowered-program-to-checked-program/check.omg as chk;
 use {compiler_source_to_psi}/driver/driver.omg;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/index.omg;
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
@@ -12,7 +12,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use cli/diagnostics.omg as diag;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
+use {compiler_psi_to_native}/pipeline/03_emit/04_bound-framed-machine-to-image/emit.omg;
 use {compiler_psi_to_native}/driver/driver.omg as native;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use cli/standalone.omg as cli;

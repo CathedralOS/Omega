@@ -1,5 +1,5 @@
 // Runtime-input codegen benchmark: Wave 6 Omega Compiler SIMD Lexer
-// (`source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-bytes-to-token-stream/cursor.omg`).
+// (`source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/cursor.omg`).
 //
 // Usage: bench_runtime_omega_lexer <iters> <file1> [file2 ...]
 //
@@ -16,7 +16,7 @@
 //   per-file token count and end position so nothing can be DCE'd.
 
 use {bench_runtime_harness}/harness.omg as h;
-use {compiler_source_to_psi}/pipeline/00_ingest/00_source-bytes-to-token-stream/cursor.omg as wave;
+use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/cursor.omg as wave;
 use {compiler_source_to_psi}/representations/ingest.omg as ing;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;

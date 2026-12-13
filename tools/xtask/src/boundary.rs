@@ -1552,7 +1552,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
     ),
     // Only checked publication imports the artifact writer in source-to-psi.
     (
-        "source/subsystems/compiler/source-to-psi/pipeline/03_check/08_checked-psi-to-published-psi",
+        "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
         &[
             "omega",
             "compiler_foundation",
@@ -3351,7 +3351,7 @@ mod tests {
             "../callable-encoding",
             false,
         );
-        let publisher = "source-to-psi/pipeline/03_check/08_checked-psi-to-published-psi";
+        let publisher = "source-to-psi/pipeline/03_check/07_checked-program-to-psi";
         let lowering = "source-to-psi/pipeline/02_lower";
         let build = compiler.join("source-to-psi/build.omg");
         fs::create_dir_all(build.parent().unwrap()).unwrap();

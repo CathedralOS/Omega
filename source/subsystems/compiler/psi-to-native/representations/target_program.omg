@@ -56,7 +56,7 @@ public const NATIVE_ERR_WASM_UNSUPPORTED: u8 = 7;
 public const NATIVE_ERR_WASM_CAPACITY: u8 = 8;
 public const NATIVE_ERR_WASM_VALIDATE: u8 = 9;
 
-// Output of 00_admit/00_published-psi-to-target-program:
+// Output of 00_admit/00_admitted-native-inputs-to-abstract-operations:
 public data TargetProgramHeader [copy] {
     ok: bool;
     err_code: u8;
@@ -160,7 +160,7 @@ public const AE_XOR: u8 = 10;
 public const AE_MADD: u8 = 11;
 public const AE_MSUB: u8 = 12;
 
-// Output of 02_allocate/03 (and 02_allocate/04 X->X machine opt):
+// Output of 02_allocate/03 (including optional machine optimization):
 public data MachineBodySummary [copy] {
     ok: bool;
     err_code: u8;
@@ -175,7 +175,7 @@ public data MachineBodySummary [copy] {
     opt_applied: bool;
 }
 
-// Output of 03_emit/05 image header verification:
+// Output of 03_emit/04 image header verification:
 public data VerifiedImageSummary [copy] {
     ok: bool;
     err_code: u8;

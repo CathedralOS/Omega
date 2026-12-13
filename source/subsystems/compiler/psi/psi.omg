@@ -2,9 +2,9 @@
 Mechanism (Notes Last Updated: 2026-12-10)
 
 This file is the anchor for `TerminalMachine` (the per-machine Psi IR
-representation) produced by `02_lower/05_prepared-program-to-lowered-psi`,
-verified by `03_check/06_lowered-psi-to-checked-psi`, optimized by
-`03_check/07_checked-psi-to-checked-psi`, and consumed by `psi-to-native`
+representation) produced by `02_lower/05_prepared-typed-trees-to-lowered-program`,
+verified by `03_check/06_lowered-program-to-checked-program`, optimized by
+`03_check/07_checked-program-to-psi`, and consumed by `psi-to-native`
 and `omega_interpreter`.
 
 `TerminalMachine` lives inside reusable per-machine scratch storage and is

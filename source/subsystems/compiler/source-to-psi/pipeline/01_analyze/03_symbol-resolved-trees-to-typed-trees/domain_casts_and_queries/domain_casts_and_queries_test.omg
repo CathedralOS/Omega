@@ -1,0 +1,419 @@
+use cast_operand_and_view_accounting.omg as cov;
+use domain_cast_accounting.omg as dca;
+use owner_and_step_accounting.omg as osa;
+use typing_queries.omg as tq;
+
+public trait DomainCastsAndQueriesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_domain_cast_run_extraction_and_accounting()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+{
+    // 1. Run extraction: chain expr 1 (first, op=0) -> expr 2 (non-first, op=1) -> expr 3 (non-first, op=2).
+    // Only expr 3 is outermost; expr 1 and expr 2 are inner.
+    let sites: [|dca|::CastSite; 3] = [
+        |dca|::CastSite {
+            expr_id: 1u32,
+            operand_id: 0u32,
+            is_first: true,
+            entry_kind: 0u8,
+            atom_id: 1u32,
+            is_policy: false
+        },
+        |dca|::CastSite {
+            expr_id: 2u32,
+            operand_id: 1u32,
+            is_first: false,
+            entry_kind: 1u8,
+            atom_id: 2u32,
+            is_policy: false
+        },
+        |dca|::CastSite {
+            expr_id: 3u32,
+            operand_id: 2u32,
+            is_first: false,
+            entry_kind: 2u8,
+            atom_id: 3u32,
+            is_policy: true
+        }
+    ];
+    mutable is_inner: [bool; 5] = [false, false, false, false, false];
+    let outer_count: u64 = |dca|::mark_inner_cast_entries(@sites[..], @mutable is_inner[..]);
+    require_true(outer_count == 1u64);
+    require_true(is_inner[1u64]);
+    require_true(is_inner[2u64]);
+    require_true(!is_inner[3u64]);
+
+    // 2. Valid simultaneous accounting: operand carries atoms {1, 2}; cast does `=1 -2 +3(policy)` -> result {1, 3}.
+    let carried: [bool; 5] = [false, true, true, false, false];
+    mutable seen: [bool; 5] = [false, false, false, false, false];
+    mutable result: [bool; 5] = [false, false, false, false, false];
+    let ok: |dca|::CastAccountResult = |dca|::account_domain_cast_run(@carried[..], @sites[..], @mutable seen[..], @mutable result[..]);
+    require_true(ok.status == 0u8);
+    require_true(ok.result_count == 2u64);
+    require_true(result[1u64]);
+    require_true(!result[2u64]);
+    require_true(result[3u64]);
+
+    // 3. Unaccounted carried domain atom 2 fails with status 2.
+    let partial_entries: [|dca|::CastSite; 1] = [|dca|::CastSite { expr_id: 1u32, operand_id: 0u32, is_first: true, entry_kind: 0u8, atom_id: 1u32, is_policy: false }];
+    mutable seen2: [bool; 5] = [false, false, false, false, false];
+    mutable result2: [bool; 5] = [false, false, false, false, false];
+    let unaccounted: |dca|::CastAccountResult = |dca|::account_domain_cast_run(@carried[..], @partial_entries[..], @mutable seen2[..], @mutable result2[..]);
+    require_true(unaccounted.status == 2u8);
+    require_true(unaccounted.offending_atom == 2u32);
+
+    // 4. Two arithmetic policies in the result set fails with status 5.
+    let dup_pol: [|dca|::CastSite; 4] = [
+        |dca|::CastSite {
+            expr_id: 1u32,
+            operand_id: 0u32,
+            is_first: true,
+            entry_kind: 0u8,
+            atom_id: 1u32,
+            is_policy: false
+        },
+        |dca|::CastSite {
+            expr_id: 2u32,
+            operand_id: 1u32,
+            is_first: false,
+            entry_kind: 1u8,
+            atom_id: 2u32,
+            is_policy: false
+        },
+        |dca|::CastSite {
+            expr_id: 3u32,
+            operand_id: 2u32,
+            is_first: false,
+            entry_kind: 2u8,
+            atom_id: 3u32,
+            is_policy: true
+        },
+        |dca|::CastSite {
+            expr_id: 4u32,
+            operand_id: 3u32,
+            is_first: false,
+            entry_kind: 2u8,
+            atom_id: 4u32,
+            is_policy: true
+        }
+    ];
+    mutable seen3: [bool; 5] = [false, false, false, false, false];
+    mutable result3: [bool; 5] = [false, false, false, false, false];
+    let pol_err: |dca|::CastAccountResult = |dca|::account_domain_cast_run(@carried[..], @dup_pol[..], @mutable seen3[..], @mutable result3[..]);
+    require_true(pol_err.status == 5u8);
+    require_true(pol_err.offending_atom == 4u32);
+}
+
+public machine test_typing_queries_fixed_byte_literal_match_join_and_arithmetic()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+{
+    // 1. Fixed byte-array literal landing validation.
+    require_true(|tq|::validate_fixed_byte_literal(|tq|::ByteLiteralQuery {
+        is_string_literal: true,
+        dest_is_fixed_array: false,
+        elem_is_u8: false,
+        has_closed_width: false,
+        expected_width: 0u64,
+        actual_bytes: 5u64
+    }) == 0u8);
+    require_true(|tq|::validate_fixed_byte_literal(|tq|::ByteLiteralQuery {
+        is_string_literal: true,
+        dest_is_fixed_array: true,
+        elem_is_u8: true,
+        has_closed_width: true,
+        expected_width: 4u64,
+        actual_bytes: 4u64
+    }) == 1u8);
+    require_true(|tq|::validate_fixed_byte_literal(|tq|::ByteLiteralQuery {
+        is_string_literal: true,
+        dest_is_fixed_array: true,
+        elem_is_u8: true,
+        has_closed_width: true,
+        expected_width: 4u64,
+        actual_bytes: 3u64
+    }) == 4u8);
+
+    // 2. Match arm type join with anonymous numeric literal adoption.
+    let ok_arms: [|tq|::MatchArmType; 3] = [
+        |tq|::MatchArmType {
+            is_anonymous_numeric: true,
+            has_type: false,
+            type_id: 0u32,
+            is_numeric_builtin: false
+        },
+        |tq|::MatchArmType {
+            is_anonymous_numeric: false,
+            has_type: true,
+            type_id: 7u32,
+            is_numeric_builtin: true
+        },
+        |tq|::MatchArmType {
+            is_anonymous_numeric: false,
+            has_type: true,
+            type_id: 7u32,
+            is_numeric_builtin: true
+        }
+    ];
+    let joined: |tq|::TypeJoinResult = |tq|::join_match_arm_types(@ok_arms[..]);
+    require_true(joined.valid);
+    require_true(joined.type_id == 7u32);
+
+    let bad_anon_arms: [|tq|::MatchArmType; 2] = [
+        |tq|::MatchArmType {
+            is_anonymous_numeric: true,
+            has_type: false,
+            type_id: 0u32,
+            is_numeric_builtin: false
+        },
+        |tq|::MatchArmType {
+            is_anonymous_numeric: false,
+            has_type: true,
+            type_id: 9u32,
+            is_numeric_builtin: false
+        }
+    ];
+    require_true(!|tq|::join_match_arm_types(@bad_anon_arms[..]).valid);
+
+    // 3. Arithmetic binary typing: shift returns left type; bitwise/policy preserves type parameter; exact rejects it.
+    let left_u64: |tq|::BinaryOperandInfo = |tq|::BinaryOperandInfo {
+        is_anonymous: false,
+        has_type: true,
+        symbol_id: 1u32,
+        type_id: 10u32,
+        kind: 1u8
+    };
+    let right_u8: |tq|::BinaryOperandInfo = |tq|::BinaryOperandInfo {
+        is_anonymous: false,
+        has_type: true,
+        symbol_id: 2u32,
+        type_id: 11u32,
+        kind: 1u8
+    };
+    let shift_res: |tq|::TypeJoinResult = |tq|::resolve_arithmetic_binary_type(true, false, left_u64, right_u8);
+    require_true(shift_res.valid);
+    require_true(shift_res.type_id == 10u32);
+
+    let tp: |tq|::BinaryOperandInfo = |tq|::BinaryOperandInfo {
+        is_anonymous: false,
+        has_type: true,
+        symbol_id: 5u32,
+        type_id: 20u32,
+        kind: 2u8
+    };
+    let anon: |tq|::BinaryOperandInfo = |tq|::BinaryOperandInfo {
+        is_anonymous: true,
+        has_type: false,
+        symbol_id: 0u32,
+        type_id: 0u32,
+        kind: 0u8
+    };
+    require_true(!|tq|::resolve_arithmetic_binary_type(false, false, tp, anon).valid);
+    let bitwise_tp: |tq|::TypeJoinResult = |tq|::resolve_arithmetic_binary_type(false, true, tp, anon);
+    require_true(bitwise_tp.valid);
+    require_true(bitwise_tp.type_id == 20u32);
+}
+
+public machine test_domain_cast_operand_walk_zero_alloc()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+{
+    // 0: plain expr, 1: first entry (value=0), 2: second entry (value=1), 3: plain cast (not domain entry)
+    let nodes: [|cov|::CastChainNode; 4] = [
+        |cov|::CastChainNode {
+            kind: |cov|::CAST_NODE_OTHER,
+            value_expr: 0u32,
+            is_first: false
+        },
+        |cov|::CastChainNode {
+            kind: |cov|::CAST_NODE_DOMAIN_ENTRY,
+            value_expr: 0u32,
+            is_first: true
+        },
+        |cov|::CastChainNode {
+            kind: |cov|::CAST_NODE_DOMAIN_ENTRY,
+            value_expr: 1u32,
+            is_first: false
+        },
+        |cov|::CastChainNode {
+            kind: |cov|::CAST_NODE_PLAIN_CAST,
+            value_expr: 2u32,
+            is_first: false
+        }
+    ];
+
+    let found: |cov|::CastOperandResult = |cov|::walk_domain_cast_operand(@nodes[..], 2u32);
+    require_true(found.found && found.operand_expr == 0u32);
+
+    let miss: |cov|::CastOperandResult = |cov|::walk_domain_cast_operand(@nodes[..], 3u32);
+    require_true(!miss.found);
+}
+
+public machine test_domain_cast_constrained_peeling_and_view_unwrap()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+{
+    // 0: Plain(u8), 1: Slice([u8]), 2: Constrained(Slice), 3: Reference(@Constrained(Slice)), 4: Constrained(@Constrained(Slice))
+    let nodes: [|cov|::CastTypeNode; 5] = [
+        |cov|::CastTypeNode { kind: |cov|::TNODE_PLAIN, inner: 0u32 },
+        |cov|::CastTypeNode { kind: |cov|::TNODE_SLICE, inner: 0u32 },
+        |cov|::CastTypeNode { kind: |cov|::TNODE_CONSTRAINED, inner: 1u32 },
+        |cov|::CastTypeNode { kind: |cov|::TNODE_REFERENCE, inner: 2u32 },
+        |cov|::CastTypeNode { kind: |cov|::TNODE_CONSTRAINED, inner: 3u32 }
+    ];
+
+    require_true(|cov|::peel_constrained_base_type(@nodes[..], 2u32) == 1u32);
+    require_true(|cov|::peel_constrained_base_type(@nodes[..], 4u32) == 3u32);
+
+    let slice_elem: |cov|::ViewUnwrapOutcome = |cov|::unwrap_domain_cast_view(@nodes[..], 4u32, true);
+    require_true(slice_elem.status == |cov|::VIEW_ACCOUNT_SLICE_ELEMENT && slice_elem.accounted_type == 0u32);
+
+    let ref_direct: |cov|::ViewUnwrapOutcome = |cov|::unwrap_domain_cast_view(@nodes[..], 3u32, false);
+    require_true(ref_direct.status == |cov|::VIEW_ACCOUNT_REFEREE && ref_direct.accounted_type == 2u32);
+
+    let bad_slice: |cov|::ViewUnwrapOutcome = |cov|::unwrap_domain_cast_view(@nodes[..], 0u32, true);
+    require_true(bad_slice.status == |cov|::VIEW_ACCOUNT_ERR_NOT_BORROWED_SLICE);
+
+    let direct: |cov|::ViewUnwrapOutcome = |cov|::unwrap_domain_cast_view(@nodes[..], 0u32, false);
+    require_true(direct.status == |cov|::VIEW_ACCOUNT_DIRECT && direct.accounted_type == 0u32);
+}
+
+public machine test_domain_cast_keep_reuse_and_policy_conflict_scan()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+{
+    require_true(|cov|::entry_reuses_before_type(|cov|::ENTRY_KIND_KEEP));
+    require_true(!|cov|::entry_reuses_before_type(|cov|::ENTRY_KIND_REMOVE));
+    require_true(!|cov|::entry_reuses_before_type(|cov|::ENTRY_KIND_ADD));
+
+    // Removing one policy and adding another leaves only 1 surviving policy -> no conflict.
+    let swap_kinds: [u8; 2] = [|cov|::ENTRY_KIND_REMOVE, |cov|::ENTRY_KIND_ADD];
+    let both_policy: [bool; 2] = [true, true];
+    require_true(!|cov|::has_competing_arithmetic_policies(@swap_kinds[..], @both_policy[..]));
+
+    // Keeping one policy and adding another leaves 2 surviving policies -> conflict!
+    let conflict_kinds: [u8; 2] = [|cov|::ENTRY_KIND_KEEP, |cov|::ENTRY_KIND_ADD];
+    require_true(|cov|::has_competing_arithmetic_policies(@conflict_kinds[..], @both_policy[..]));
+}
+
+public machine test_unique_cast_owner_and_non_exact_precheck()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+{
+    let init_map: [|osa|::InitializerOwnerMap; 2] = [
+        |osa|::InitializerOwnerMap { eval_entry_symbol: 90u32, const_decl_symbol: 12u32 },
+        |osa|::InitializerOwnerMap { eval_entry_symbol: 91u32, const_decl_symbol: 15u32 }
+    ];
+
+    // All invalid (0) owners -> OWNER_NONE.
+    let none_owners: [u32; 2] = [0u32, 0u32];
+    let none_res: |osa|::CastOwnerResolution = |osa|::resolve_unique_cast_owner(@none_owners[..], @init_map[..]);
+    require_true(none_res.status == |osa|::OWNER_NONE);
+
+    // Invalid (0), direct const_decl 12, and eval entry 90 remapping to 12 -> OWNER_UNIQUE(12).
+    let unique_owners: [u32; 3] = [0u32, 12u32, 90u32];
+    let unique_res: |osa|::CastOwnerResolution = |osa|::resolve_unique_cast_owner(@unique_owners[..], @init_map[..]);
+    require_true(unique_res.status == |osa|::OWNER_UNIQUE && unique_res.owner_symbol == 12u32);
+
+    // Remapped 90 -> 12 and 91 -> 15 -> OWNER_AMBIGUOUS short-circuit.
+    let ambig_owners: [u32; 2] = [90u32, 91u32];
+    let ambig_res: |osa|::CastOwnerResolution = |osa|::resolve_unique_cast_owner(@ambig_owners[..], @init_map[..]);
+    require_true(ambig_res.status == |osa|::OWNER_AMBIGUOUS);
+
+    // Zero-alloc non-Exact precheck: Exact-only passes; Policy or Domain triggers refusal.
+    let exact_only: [u8; 2] = [|osa|::CONSTRAINT_EXACT, |osa|::CONSTRAINT_EXACT];
+    require_true(!|osa|::has_non_exact_carried_domain(@exact_only[..]));
+
+    let with_domain: [u8; 2] = [|osa|::CONSTRAINT_EXACT, |osa|::CONSTRAINT_DOMAIN];
+    require_true(|osa|::has_non_exact_carried_domain(@with_domain[..]));
+}
+
+public machine test_incremental_domain_cast_step_type_reuse()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+{
+    let kinds: [u8; 4] = [
+        |osa|::STEP_KIND_KEEP,
+        |osa|::STEP_KIND_REMOVE,
+        |osa|::STEP_KIND_KEEP,
+        |osa|::STEP_KIND_ADD
+    ];
+    let zero_plan: |osa|::CastStepTypePlan = |osa|::CastStepTypePlan {
+        before_version: 0u32,
+        after_version: 0u32,
+        target_version: 0u32,
+        result_version: 0u32
+    };
+    mutable steps: [|osa|::CastStepTypePlan; 4] = [zero_plan, zero_plan, zero_plan, zero_plan];
+    let summary: |osa|::CastStepSummary = |osa|::plan_domain_cast_step_types(@kinds[..], @mutable steps[..]);
+
+    // 1 initial spell + 1 Remove + 1 Add = 3 spells (2 Keeps cost 0 spells, and each step reuses prev_after).
+    require_true(summary.spell_calls == 3u64);
+    require_true(summary.first_before_version == 1u32);
+    require_true(summary.last_after_version == 3u32);
+
+    // Step 0 (Keep): before=1, after=1, target=1.
+    require_true(steps[0u64].before_version == 1u32 && steps[0u64].after_version == 1u32 && steps[0u64].target_version == 1u32);
+    // Step 1 (Remove): before=1, after=2, target=2.
+    require_true(steps[1u64].before_version == 1u32 && steps[1u64].after_version == 2u32 && steps[1u64].target_version == 2u32);
+    // Step 2 (Keep): reuses after=2, before=2, after=2.
+    require_true(steps[2u64].before_version == 2u32 && steps[2u64].after_version == 2u32);
+    // Step 3 (Add): before=2, after=3, target=2 (before), result=3 (after).
+    require_true(steps[3u64].before_version == 2u32 && steps[3u64].after_version == 3u32 && steps[3u64].target_version == 2u32);
+}
+
+public machine test_cast_run_fast_paths_keep_remove_and_add()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+{
+    let keep_only: [u8; 2] = [|osa|::STEP_KIND_KEEP, |osa|::STEP_KIND_KEEP];
+    let p_keep: |osa|::CastRunFastPaths = |osa|::plan_cast_run_fast_paths(@keep_only[..]);
+    require_true(!p_keep.has_add && !p_keep.has_remove);
+    require_true(!p_keep.needs_ancestor_check && !p_keep.needs_initial_atoms && !p_keep.needs_added_domains_scan);
+
+    let remove_only: [u8; 2] = [|osa|::STEP_KIND_KEEP, |osa|::STEP_KIND_REMOVE];
+    let p_rem: |osa|::CastRunFastPaths = |osa|::plan_cast_run_fast_paths(@remove_only[..]);
+    require_true(!p_rem.has_add && p_rem.has_remove);
+    require_true(p_rem.needs_ancestor_check && !p_rem.needs_initial_atoms && !p_rem.needs_added_domains_scan);
+
+    let with_add: [u8; 2] = [|osa|::STEP_KIND_REMOVE, |osa|::STEP_KIND_ADD];
+    let p_add: |osa|::CastRunFastPaths = |osa|::plan_cast_run_fast_paths(@with_add[..]);
+    require_true(p_add.has_add && p_add.has_remove);
+    require_true(p_add.needs_ancestor_check && p_add.needs_initial_atoms && p_add.needs_added_domains_scan);
+}
+
+public machine test_cast_before_view_wrap_and_domain_label_prefix_gate()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+{
+    // Position 0 always wraps `before` for `first_before`.
+    require_true(|osa|::step_needs_before_view_wrap(0u64, |osa|::STEP_KIND_KEEP));
+    require_true(|osa|::step_needs_before_view_wrap(0u64, |osa|::STEP_KIND_REMOVE));
+    require_true(|osa|::step_needs_before_view_wrap(0u64, |osa|::STEP_KIND_ADD));
+
+    // Subsequent positions only wrap `before` for `+Add` (`target_type = before`).
+    require_true(!|osa|::step_needs_before_view_wrap(1u64, |osa|::STEP_KIND_KEEP));
+    require_true(!|osa|::step_needs_before_view_wrap(2u64, |osa|::STEP_KIND_REMOVE));
+    require_true(|osa|::step_needs_before_view_wrap(1u64, |osa|::STEP_KIND_ADD));
+
+    require_true(!|osa|::domain_label_may_strip_carrier_prefix(false));
+    require_true(|osa|::domain_label_may_strip_carrier_prefix(true));
+}

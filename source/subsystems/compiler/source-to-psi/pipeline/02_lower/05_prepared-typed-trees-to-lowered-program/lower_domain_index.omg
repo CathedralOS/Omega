@@ -1,0 +1,554 @@
+// Indexed-domain argument equivalence and trait equational-law checks for `let` bindings.
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_psi}/psi.omg;
+use representations/mono.omg;
+use representations/mono_core.omg as mcor;
+use pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_core.omg as lcor;
+
+data SpanPair [copy] {
+    ok: bool;
+    start: u64;
+    end: u64;
+}
+
+// Find `<...>` argument span inside a `... in Dom<...>` type span `s..e`.
+machine find_indexed_dom_arg(
+    src: @[u8],
+    s: u64,
+    e: u64
+) -> SpanPair
+    terminates?
+{
+    let empty: SpanPair = SpanPair { ok: false, start: 0, end: 0 };
+    transition s < e && e <= src.length {
+        true -> run(src, s, e, empty),
+        _ -> empty
+    }
+    machine run(
+        src: @[u8],
+        s: u64,
+        e: u64,
+        empty: SpanPair
+    ) -> SpanPair
+        requires s < e, e <= src.length
+        terminates?
+    {
+        let in_pos: u64 = |mcor|::find_in_kw_mono(src, s, e);
+        transition in_pos >= s && in_pos < e && (e - in_pos) > 4 {
+            true -> find_angles(src, in_pos + 4, e, empty),
+            _ -> empty
+        }
+    }
+    machine find_angles(
+        src: @[u8],
+        cur: u64,
+        e: u64,
+        empty: SpanPair
+    ) -> SpanPair
+        requires cur <= e, e <= src.length
+        terminates?
+    {
+        let lt: u64 = |mcor|::find_top_byte(src, cur, e, 60);
+        let gt: u64 = match lt < e && (e - lt) > 1 {
+            true -> find_close(src, lt + 1, e, 1),
+            _ -> e
+        };
+        transition lt < gt && gt < e && (gt - lt) > 1 {
+            true -> SpanPair { ok: true, start: lt + 1, end: gt },
+            _ -> empty
+        }
+    }
+    machine find_close(
+        src: @[u8],
+        i: u64,
+        e: u64,
+        d: u64
+    ) -> u64
+        requires i <= e, e <= src.length
+        terminates?
+    {
+        transition {
+            i >= e -> e,
+            src[i] == 60 && d < 32 -> find_close(src, i + 1, e, d + 1),
+            src[i] == 62 && d == 1 -> i,
+            src[i] == 62 && d > 1 -> find_close(src, i + 1, e, d - 1),
+            _ -> find_close(src, i + 1, e, d)
+        }
+    }
+}
+
+// Find the type-annotation span after a bound place's name in `src` (stops at `=`, `,`, `)`, or `;`).
+machine find_place_type_end(
+    src: @[u8],
+    i: u64,
+    lim: u64,
+    d: u64
+) -> u64
+    requires i <= lim, lim <= src.length
+    terminates?
+{
+    transition {
+        i >= lim -> lim,
+        d == 0 && (src[i] == 61 || src[i] == 44 || src[i] == 41 || src[i] == 59) -> i,
+        (src[i] == 60 || src[i] == 40 || src[i] == 91) && d < 32 -> find_place_type_end(src, i + 1, lim, d + 1),
+        (src[i] == 62 || src[i] == 41 || src[i] == 93) && d > 0 -> find_place_type_end(src, i + 1, lim, d - 1),
+        _ -> find_place_type_end(src, i + 1, lim, d)
+    }
+}
+
+machine spans_eq_nowsp(
+    src: @[u8],
+    s1: u64,
+    e1: u64,
+    s2: u64,
+    e2: u64
+) -> bool
+    requires s1 <= e1, e1 <= src.length, s2 <= e2, e2 <= src.length
+    terminates?
+{
+    let a: u64 = |mcor|::trim_start(src, s1, e1);
+    let b: u64 = |mcor|::trim_start(src, s2, e2);
+    transition {
+        a >= e1 && b >= e2 -> true,
+        a >= e1 || b >= e2 -> false,
+        src[a] == src[b] -> spans_eq_nowsp(src, a + 1, e1, b + 1, e2),
+        _ -> false
+    }
+}
+
+// Check if a trait `tr_did` declares an equational `ensures ... == ...` law on any member machine.
+machine trait_has_equational_law(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    tr_did: u64
+) -> bool
+    terminates?
+{
+    walk_d(src, prog, tr_did, 1)
+    machine walk_d(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        tr_did: u64,
+        d: u64
+    ) -> bool
+        terminates?
+    {
+        transition d <= prog.decl_count && d < |arena|::MAX_DECLS {
+            true -> step_d(src, prog, tr_did, d),
+            _ -> false
+        }
+    }
+    machine step_d(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        tr_did: u64,
+        d: u64
+    ) -> bool
+        requires d < |arena|::MAX_DECLS
+        terminates?
+    {
+        let decl: |ptab|::Decl = prog.decls[d];
+        let hit: bool = decl.kind == |arena|::DECL_MACHINE && decl.parent_decl == tr_did && decl.contract_count > 0 && has_eq_ensures(
+            src,
+            prog,
+            decl.first_contract,
+            decl.contract_count,
+            0
+        );
+        transition hit {
+            true -> true,
+            _ -> walk_d(src, prog, tr_did, d + 1)
+        }
+    }
+    machine has_eq_ensures(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        fc: u64,
+        cc: u64,
+        k: u64
+    ) -> bool
+        terminates?
+    {
+        transition k < cc && fc <= |arena|::MAX_CONTRACTS && k < |arena|::MAX_CONTRACTS && fc + k < |arena|::MAX_CONTRACTS {
+            true -> step_c(src, prog, fc, cc, k, fc + k),
+            _ -> false
+        }
+    }
+    machine step_c(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        fc: u64,
+        cc: u64,
+        k: u64,
+        slot: u64
+    ) -> bool
+        requires k < |arena|::MAX_CONTRACTS, slot < |arena|::MAX_CONTRACTS
+        terminates?
+    {
+        let cs: |ptab|::ContractSpan = prog.contracts[slot];
+        let ok_eq: bool = cs.kind == |arena|::CONTRACT_ENSURES && cs.len >= 4 && cs.start <= src.length && cs.len <= src.length - cs.start && span_has_eq2(
+            src,
+            cs.start,
+            cs.start + cs.len
+        );
+        transition ok_eq {
+            true -> true,
+            _ -> has_eq_ensures(src, prog, fc, cc, k + 1)
+        }
+    }
+    machine span_has_eq2(
+        src: @[u8],
+        i: u64,
+        e: u64
+    ) -> bool
+        requires i <= e, e <= src.length
+        terminates?
+    {
+        transition i < e && i < src.length {
+            true -> step_eq2(src, i, i + 1, e),
+            _ -> false
+        }
+        machine step_eq2(
+            src: @[u8],
+            i: u64,
+            i1: u64,
+            e: u64
+        ) -> bool
+            requires i < src.length, i1 <= e, e <= src.length
+            terminates?
+        {
+            transition {
+                i1 >= e -> false,
+                src[i] == 61 && i1 < src.length && src[i1] == 61 -> true,
+                _ -> span_has_eq2(src, i1, e)
+            }
+        }
+    }
+}
+
+// Find an open `GPARAM_TRAIT_IMPL` trait decl on `tpl_did` (0 if none).
+machine find_template_trait_bound(
+    prog: @|pops|::ProgramArena,
+    tpl_did: u64
+) -> u64
+    terminates?
+{
+    transition tpl_did > 0 && tpl_did < |arena|::MAX_DECLS {
+        true -> walk_gp(prog, prog.decls[tpl_did].first_gparam, prog.decls[tpl_did].gparam_count, 0),
+        _ -> 0
+    }
+    machine walk_gp(
+        prog: @|pops|::ProgramArena,
+        fg: u64,
+        gc: u64,
+        k: u64
+    ) -> u64
+        terminates?
+    {
+        transition k < gc && fg <= |arena|::MAX_GPARAMS && k < 16 && fg + k < |arena|::MAX_GPARAMS {
+            true -> step_gp(prog, fg, gc, k, fg + k),
+            _ -> 0
+        }
+    }
+    machine step_gp(
+        prog: @|pops|::ProgramArena,
+        fg: u64,
+        gc: u64,
+        k: u64,
+        slot: u64
+    ) -> u64
+        requires k < 16, slot < |arena|::MAX_GPARAMS
+        terminates?
+    {
+        let gp: |ptab|::GenericParam = prog.gparams[slot];
+        transition gp.kind == |arena|::GPARAM_TRAIT_IMPL && gp.trait_decl_id > 0 && gp.trait_decl_id < |arena|::MAX_DECLS {
+            true -> gp.trait_decl_id,
+            _ -> walk_gp(prog, fg, gc, k + 1)
+        }
+    }
+}
+
+// Check indexed domain argument compatibility when initializing `let x: T in Dom<E2> = y;`.
+public machine check_indexed_domain_let(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ts: @|lex|::TokenStream,
+    lhs_ty_s: u64,
+    lhs_ty_e: u64,
+    rhs_i: u64,
+    base: u64,
+    ir: @|psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    let lhs_arg: SpanPair = find_indexed_dom_arg(src, lhs_ty_s, lhs_ty_e);
+    let rhs_is_id: bool = lhs_arg.ok && rhs_i < 4094 && |lcor|::tok_kind(ts, rhs_i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, rhs_i + 1) == |lex|::TOK_SEMI;
+    let src_pid: u64 = match rhs_is_id {
+        true -> |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, rhs_i, base), |lcor|::tok_len(ts, rhs_i)),
+        _ -> 0
+    };
+    transition src_pid > 0 && src_pid < |psi|::MAX_PLACES {
+        true -> check_pair(src, prog, mono, lhs_arg, src_pid, ir),
+        _ -> true
+    }
+
+    machine check_pair(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        lhs_arg: SpanPair,
+        src_pid: u64,
+        ir: @|psi|::TerminalMachine
+    ) -> bool
+        requires src_pid < |psi|::MAX_PLACES
+        terminates?
+    {
+        let p: |psi|::Place = ir.places[src_pid];
+        let ns: u64 = p.name_start;
+        let nl: u64 = p.name_len;
+        let p_end_ok: bool = nl > 0 && ns <= src.length && nl <= src.length - ns;
+        let scan_s: u64 = match p_end_ok {
+            true -> ns + nl,
+            _ -> src.length
+        };
+        let scan_lim: u64 = match src.length - scan_s >= 256 {
+            true -> scan_s + 256,
+            _ -> src.length
+        };
+        let ty_end: u64 = match scan_s < scan_lim {
+            true -> find_place_type_end(src, scan_s, scan_lim, 0),
+            _ -> scan_s
+        };
+        let rhs_arg: SpanPair = match scan_s < ty_end {
+            true -> find_indexed_dom_arg(src, scan_s, ty_end),
+            _ -> SpanPair { ok: false, start: 0, end: 0 }
+        };
+        transition rhs_arg.ok && lhs_arg.start <= lhs_arg.end && lhs_arg.end <= src.length && rhs_arg.start <= rhs_arg.end && rhs_arg.end <= src.length {
+            true -> compare_indices(src, prog, mono, lhs_arg, rhs_arg),
+            _ -> true
+        }
+    }
+
+    machine compare_indices(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        lhs_arg: SpanPair,
+        rhs_arg: SpanPair
+    ) -> bool
+        requires lhs_arg.start <= lhs_arg.end, lhs_arg.end <= src.length, rhs_arg.start <= rhs_arg.end, rhs_arg.end <= src.length
+        terminates?
+    {
+        let exact: bool = spans_eq_nowsp(src, lhs_arg.start, lhs_arg.end, rhs_arg.start, rhs_arg.end);
+        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
+        let tr_did: u64 = match !exact && cur_s.template_decl > 0 {
+            true -> find_template_trait_bound(prog, cur_s.template_decl),
+            _ -> 0
+        };
+        let c1: |mcor|::ConstEvalRes = match !exact && tr_did == 0 {
+            true -> |mcor|::eval_const_u64(src, prog, lhs_arg.start, lhs_arg.end - lhs_arg.start, @cur_s),
+            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+        };
+        let c2: |mcor|::ConstEvalRes = match !exact && tr_did == 0 && c1.ok {
+            true -> |mcor|::eval_const_u64(src, prog, rhs_arg.start, rhs_arg.end - rhs_arg.start, @cur_s),
+            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+        };
+        // Resolve concrete type arguments before applying the constant-index
+        // proof rules. A law about a constant index cannot identify two types.
+        let specialization_depth: u64 = mono.cur_depth;
+        let saved_error_code: u8 = mono.err_code;
+        let saved_error_position: u64 = mono.err_pos;
+        let left_type: u16 = match !exact && !c1.ok {
+            true -> |lcor|::resolve_type_subst(src, prog, mono, lhs_arg.start, lhs_arg.end - lhs_arg.start, @cur_s, specialization_depth).type_id,
+            _ -> |psi|::TY_NONE
+        };
+        let right_type: u16 = match left_type != |psi|::TY_NONE {
+            true -> |lcor|::resolve_type_subst(src, prog, mono, rhs_arg.start, rhs_arg.end - rhs_arg.start, @cur_s, specialization_depth).type_id,
+            _ -> |psi|::TY_NONE
+        };
+        mono.err_code = saved_error_code;
+        mono.err_pos = saved_error_position;
+        transition {
+            exact -> true,
+            left_type != |psi|::TY_NONE && right_type != |psi|::TY_NONE -> (left_type == right_type),
+            tr_did > 0 -> trait_has_equational_law(src, prog, tr_did),
+            c1.ok && c2.ok -> (c1.val == c2.val),
+            _ -> true
+        }
+    }
+}
+
+// The legacy qualifier mask records the domain declaration. Compare the
+// application arguments from the selected operation and the destination
+// while both declaration scopes and substitutions are available.
+public machine matches_indexed_call_return(
+    source: @[u8],
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @|psi|::TerminalMachine,
+    value: u64,
+    place: u64
+) -> bool
+    terminates?
+{
+    let definition: u64 = |psi|::defining_inst(body, value, |psi|::MAX_INSTS);
+    transition definition > 0 && definition < |psi|::MAX_INSTS && place > 0 && place < |psi|::MAX_PLACES {
+        true -> inspect_call(source, program, mono, body.insts[definition], body.places[place], body.inst_contract[definition]),
+        _ -> false
+    }
+    machine inspect_call(
+        source: @[u8],
+        program: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        instruction: |psi|::Inst,
+        place: |psi|::Place,
+        contract: u64
+    ) -> bool
+        terminates?
+    {
+        let callee: u64 = instruction.arg0;
+        let name: u64 = place.name_start;
+        let length: u64 = place.name_len;
+        transition instruction.op == |psi|::OP_CALL && contract > 0 && contract != callee && callee > 0 && callee < |arena|::MAX_DECLS && instruction.type_id == place.type_id
+                && |psi|::type_domain_mask(program, place.type_id) != 0 && length > 0 && name <= source.length && length <= source.length - name {
+            true -> {
+                let callee_decl: |ptab|::Decl = program.decls[callee];
+                compare_return(source, program, mono, callee_decl, name + length)
+            },
+            _ -> false
+        }
+    }
+    machine compare_return(
+        source: @[u8],
+        program: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        callee: |ptab|::Decl,
+        local_start: u64
+    ) -> bool
+        requires local_start <= source.length
+        terminates?
+    {
+        let return_start: u64 = callee.ret_type_start;
+        let return_length: u64 = callee.ret_type_len;
+        transition return_start < source.length && return_length > 0 && return_length <= source.length - return_start {
+            true -> {
+                let local_end: u64 = find_place_type_end(source, local_start, source.length, 0);
+                let destination: SpanPair = terminal_domain_args(source, local_start, local_end);
+                let returned: SpanPair = terminal_domain_args(source, return_start, return_start + return_length);
+                let caller_substitution: |mcor|::TypeSubst = mono.cur_subst;
+                let callee_substitution: |mcor|::TypeSubst = match callee.mono_id > 0 {
+                    true -> |mono|::load_subst(mono, callee.mono_id),
+                    _ -> |mcor|::empty_subst()
+                };
+                let caller_file: u64 = program.mods.active_fid;
+                let saved_error: u8 = mono.err_code;
+                let saved_position: u64 = mono.err_pos;
+                let same: bool = destination.ok && returned.ok && compare_type_arguments(
+                    source,
+                    program,
+                    mono,
+                    destination,
+                    returned,
+                    @caller_substitution,
+                    @callee_substitution,
+                    caller_file,
+                    callee.file_id
+                );
+                program.mods.active_fid = caller_file;
+                mono.err_code = saved_error;
+                mono.err_pos = saved_position;
+                same
+            },
+            _ -> false
+        }
+    }
+    machine terminal_domain_args(
+        source: @[u8],
+        start: u64,
+        end: u64
+    ) -> SpanPair
+        terminates?
+    {
+        let args: SpanPair = find_indexed_dom_arg(source, start, end);
+        // The legacy mask does not associate separate applications with
+        // their argument lists. Only certify a single indexed qualification.
+        let qualifier: u64 = match start <= end && end <= source.length {
+            true -> |mcor|::find_in_kw_mono(source, start, end),
+            _ -> end
+        };
+        let single: bool = qualifier < args.start && |mcor|::find_top_byte(source, qualifier, args.start, 43) == args.start && |mcor|::find_top_byte(
+            source,
+            qualifier,
+            args.start,
+            38
+        ) == args.start;
+
+        transition args.ok && single && args.start < args.end && args.end < end && end <= source.length && |mcor|::trim_start(source, args.end + 1, end) == end {
+            true -> args,
+            _ -> SpanPair { .. }
+        }
+    }
+    machine compare_type_arguments(
+        source: @[u8],
+        program: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        destination: SpanPair,
+        returned: SpanPair,
+        caller_substitution: @|mcor|::TypeSubst,
+        callee_substitution: @|mcor|::TypeSubst,
+        caller_file: u64,
+        callee_file: u64
+    ) -> bool
+        terminates?
+    {
+        let expected_comma: u64 = |mcor|::find_top_byte(source, destination.start, destination.end, 44);
+        let returned_comma: u64 = |mcor|::find_top_byte(source, returned.start, returned.end, 44);
+        transition destination.start < expected_comma && expected_comma <= destination.end && returned.start < returned_comma && returned_comma <= returned.end {
+            true -> {
+                let depth: u64 = mono.cur_depth;
+                program.mods.active_fid = caller_file;
+                let expected_type: u16 = |lcor|::resolve_type_subst(
+                    source,
+                    program,
+                    mono,
+                    destination.start,
+                    expected_comma - destination.start,
+                    caller_substitution,
+                    depth
+                ).type_id;
+                program.mods.active_fid = callee_file;
+                let return_type: u16 = |lcor|::resolve_type_subst(
+                    source,
+                    program,
+                    mono,
+                    returned.start,
+                    returned_comma - returned.start,
+                    callee_substitution,
+                    depth
+                ).type_id;
+                transition {
+                    expected_type == |psi|::TY_NONE || expected_type != return_type -> false,
+                    expected_comma == destination.end && returned_comma == returned.end -> true,
+                    expected_comma < destination.end && returned_comma < returned.end ->
+                        compare_type_arguments(
+                            source,
+                            program,
+                            mono,
+                            SpanPair { ok: true, start: expected_comma + 1, end: destination.end },
+                            SpanPair { ok: true, start: returned_comma + 1, end: returned.end },
+                            caller_substitution,
+                            callee_substitution,
+                            caller_file,
+                            callee_file
+                        ),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}

@@ -1,0 +1,491 @@
+use auxiliary_declarations.omg as ad;
+use data_lowering.omg as dl;
+use domain_and_trait_lowering.omg as dtl;
+use item_lowering.omg as il;
+
+public trait Stage02DeclarationLoweringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_equal_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Single-pass data member partitioning separates active fields/variants from retired identities.
+public machine test_single_pass_data_member_partition()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+{
+    mutable members: [|dl|::DataMemberEntry; 5];
+    members[0u64] = |dl|::DataMemberEntry {
+        kind: |dl|::MEMBER_KIND_FIELD,
+        identity: 1u32,
+        has_authored_type: true
+    };
+    members[1u64] = |dl|::DataMemberEntry {
+        kind: |dl|::MEMBER_KIND_RETIRED,
+        identity: 77u32,
+        has_authored_type: false
+    };
+    members[2u64] = |dl|::DataMemberEntry {
+        kind: |dl|::MEMBER_KIND_VARIANT,
+        identity: 2u32,
+        has_authored_type: false
+    };
+    members[3u64] = |dl|::DataMemberEntry {
+        kind: |dl|::MEMBER_KIND_RETIRED,
+        identity: 88u32,
+        has_authored_type: false
+    };
+    members[4u64] = |dl|::DataMemberEntry {
+        kind: |dl|::MEMBER_KIND_FIELD,
+        identity: 3u32,
+        has_authored_type: true
+    };
+
+    mutable retired: [u32; 4];
+    retired[0u64] = 0u32;
+    retired[1u64] = 0u32;
+    retired[2u64] = 0u32;
+    retired[3u64] = 0u32;
+
+    let summary: |dl|::MemberPartitionSummary = |dl|::partition_data_members(@members[..], true, @mutable retired[..]);
+    assert_equal_u32(summary.active_count, 3u32);
+    assert_equal_u32(summary.retired_count, 2u32);
+    assert_equal_u32(summary.field_origin_count, 2u32);
+    assert_equal_u32(retired[0u64], 77u32);
+    assert_equal_u32(retired[1u64], 88u32);
+
+    let no_eq: |dl|::MemberPartitionSummary = |dl|::partition_data_members(@members[..], false, @mutable retired[..]);
+    assert_equal_u32(no_eq.field_origin_count, 0u32);
+}
+
+// 2. Type-parameter lowering validates mandatory contracts and records sparse pending service reaches.
+public machine test_type_parameter_lowering_and_sparse_reaches()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+{
+    mutable params: [|dl|::TypeParamEntry; 5];
+    params[0u64] = |dl|::TypeParamEntry { kind: |dl|::TYPE_PARAM_TYPE, has_contract: false };
+    params[1u64] = |dl|::TypeParamEntry { kind: |dl|::TYPE_PARAM_PROOF, has_contract: true };
+    params[2u64] = |dl|::TypeParamEntry { kind: |dl|::TYPE_PARAM_MACHINE_INFERRED, has_contract: true };
+    params[3u64] = |dl|::TypeParamEntry {
+        kind: |dl|::TYPE_PARAM_MACHINE_STRUCTURAL,
+        has_contract: true
+    };
+    params[4u64] = |dl|::TypeParamEntry { kind: |dl|::TYPE_PARAM_PROPOSITION, has_contract: true };
+
+    mutable reach_ordinals: [u32; 4];
+    reach_ordinals[0u64] = 0u32;
+    reach_ordinals[1u64] = 0u32;
+    reach_ordinals[2u64] = 0u32;
+    reach_ordinals[3u64] = 0u32;
+
+    let ok: |dl|::TypeParamLoweringSummary = |dl|::classify_type_parameters(@params[..], @mutable reach_ordinals[..]);
+    assert_equal_u8(ok.status, |dl|::TYPE_PARAM_STATUS_OK);
+    assert_equal_u32(ok.lowered_count, 5u32);
+    assert_equal_u32(ok.pending_service_reach_count, 2u32);
+    assert_equal_u32(ok.pending_callable_type_count, 1u32);
+    assert_equal_u32(reach_ordinals[0u64], 1u32);
+    assert_equal_u32(reach_ordinals[1u64], 3u32);
+
+    // Empty fast path returns cleanly.
+    let empty: |dl|::TypeParamLoweringSummary = |dl|::classify_type_parameters(@params[0u64..0u64], @mutable reach_ordinals[..]);
+    assert_equal_u8(empty.status, |dl|::TYPE_PARAM_STATUS_OK);
+    assert_equal_u32(empty.lowered_count, 0u32);
+
+    // Missing mandatory machine or proposition contract is refused.
+    params[2u64] = |dl|::TypeParamEntry { kind: |dl|::TYPE_PARAM_MACHINE_INFERRED, has_contract: false };
+    let bad_machine: |dl|::TypeParamLoweringSummary = |dl|::classify_type_parameters(@params[..], @mutable reach_ordinals[..]);
+    assert_equal_u8(bad_machine.status, |dl|::TYPE_PARAM_ERR_MISSING_MACHINE_CONTRACT);
+
+    params[2u64] = |dl|::TypeParamEntry { kind: |dl|::TYPE_PARAM_MACHINE_INFERRED, has_contract: true };
+    params[4u64] = |dl|::TypeParamEntry { kind: |dl|::TYPE_PARAM_PROPOSITION, has_contract: false };
+    let bad_prop: |dl|::TypeParamLoweringSummary = |dl|::classify_type_parameters(@params[..], @mutable reach_ordinals[..]);
+    assert_equal_u8(bad_prop.status, |dl|::TYPE_PARAM_ERR_MISSING_PROPOSITION_CONTRACT);
+}
+
+// 3. Derived const-argument origin walk deduplicates DAG nodes and collects normalization metadata.
+public machine test_derived_const_arg_origin_collection()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+{
+    mutable nodes: [|dl|::TypeRefOriginNode; 4];
+    // Node 0: generic application pointing to child_a=1, child_b=2, authored_origin=3
+    nodes[0u64] = |dl|::TypeRefOriginNode {
+        kind: |dl|::TYPE_GRAPH_BINARY,
+        child_a: 1u32,
+        child_b: 2u32,
+        has_authored_origin: true,
+        authored_origin: 3u32,
+        has_const_norm: true,
+        authored_expr_valid: true,
+        selection_count: 2u32,
+        operator_count: 1u32
+    };
+    // Node 1: unary pointing to shared leaf 2
+    nodes[1u64] = |dl|::TypeRefOriginNode {
+        kind: |dl|::TYPE_GRAPH_UNARY,
+        child_a: 2u32,
+        child_b: 0u32,
+        has_authored_origin: false,
+        authored_origin: 0u32,
+        has_const_norm: false,
+        authored_expr_valid: false,
+        selection_count: 0u32,
+        operator_count: 0u32
+    };
+    // Node 2: shared leaf (reached from both node 0 and node 1 — must be counted once!)
+    nodes[2u64] = |dl|::TypeRefOriginNode {
+        kind: |dl|::TYPE_GRAPH_LEAF,
+        child_a: 0u32,
+        child_b: 0u32,
+        has_authored_origin: false,
+        authored_origin: 0u32,
+        has_const_norm: true,
+        authored_expr_valid: false,
+        selection_count: 3u32,
+        operator_count: 2u32
+    };
+    // Node 3: authored origin leaf
+    nodes[3u64] = |dl|::TypeRefOriginNode {
+        kind: |dl|::TYPE_GRAPH_LEAF,
+        child_a: 0u32,
+        child_b: 0u32,
+        has_authored_origin: false,
+        authored_origin: 0u32,
+        has_const_norm: true,
+        authored_expr_valid: true,
+        selection_count: 1u32,
+        operator_count: 0u32
+    };
+
+    mutable visited: [u8; 4];
+    visited[0u64] = 0u8;
+    visited[1u64] = 0u8;
+    visited[2u64] = 0u8;
+    visited[3u64] = 0u8;
+
+    mutable worklist: [u32; 16];
+    worklist[0u64] = 0u32;
+    worklist[1u64] = 0u32;
+    worklist[2u64] = 0u32;
+    worklist[3u64] = 0u32;
+    worklist[4u64] = 0u32;
+    worklist[5u64] = 0u32;
+    worklist[6u64] = 0u32;
+    worklist[7u64] = 0u32;
+    worklist[8u64] = 0u32;
+    worklist[9u64] = 0u32;
+    worklist[10u64] = 0u32;
+    worklist[11u64] = 0u32;
+    worklist[12u64] = 0u32;
+    worklist[13u64] = 0u32;
+    worklist[14u64] = 0u32;
+    worklist[15u64] = 0u32;
+
+    let counts: |dl|::DerivedOriginCounts = |dl|::collect_derived_const_arg_origins(@nodes[..], 0u32, @mutable visited[..], @mutable worklist[..]);
+    assert_equal_u32(counts.visited_nodes, 4u32);
+    assert_equal_u32(counts.authored_expr_count, 2u32);
+    assert_equal_u32(counts.selection_origin_count, 6u32);
+    assert_equal_u32(counts.builtin_operator_count, 3u32);
+}
+
+// 4. Data zero-gating and missing field type unit default.
+public machine test_zero_gating_and_field_unit_default()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+{
+    assert_equal_bool(|dl|::classify_data_zero_gated(0u32), false);
+    assert_equal_bool(|dl|::classify_data_zero_gated(2u32), true);
+    assert_equal_bool(|dl|::field_uses_unit_default(false), true);
+    assert_equal_bool(|dl|::field_uses_unit_default(true), false);
+}
+
+// 5. Root item callable-scope ownership, declaration-input routing, and expression exposure.
+public machine test_item_dispatch_and_exposure()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+{
+    let pub_data: |il|::ItemDispatchPlan = |il|::plan_item_dispatch(|il|::ITEM_DATA, true, false, false);
+    assert_equal_u8(pub_data.scope_owner, |il|::SCOPE_OWNER_DATA);
+    assert_equal_u8(pub_data.declaration_input, |il|::DECL_INPUT_NONE);
+    assert_equal_bool(pub_data.records_data_equation_source, true);
+    assert_equal_u8(pub_data.exposure, |il|::ITEM_EXPOSURE_PUBLIC);
+
+    let pub_conf: |il|::ItemDispatchPlan = |il|::plan_item_dispatch(|il|::ITEM_CONFORMANCE, true, false, false);
+    assert_equal_u8(pub_conf.scope_owner, |il|::SCOPE_OWNER_CONFORMANCE);
+    assert_equal_u8(pub_conf.declaration_input, |il|::DECL_INPUT_CONFORMANCE);
+    assert_equal_u8(pub_conf.exposure, |il|::ITEM_EXPOSURE_PUBLIC);
+
+    let priv_trait: |il|::ItemDispatchPlan = |il|::plan_item_dispatch(|il|::ITEM_TRAIT, false, false, false);
+    assert_equal_u8(priv_trait.scope_owner, |il|::SCOPE_OWNER_TRAIT);
+    assert_equal_u8(priv_trait.declaration_input, |il|::DECL_INPUT_TRAIT);
+    assert_equal_u8(priv_trait.exposure, |il|::ITEM_EXPOSURE_PRIVATE);
+
+    // Non-token boundary machine exports public exposure; token-bearing boundary stays private.
+    let boundary_plain: |il|::ItemDispatchPlan = |il|::plan_item_dispatch(|il|::ITEM_MACHINE, false, true, false);
+    assert_equal_u8(boundary_plain.scope_owner, |il|::SCOPE_OWNER_ROOT);
+    assert_equal_u8(boundary_plain.exposure, |il|::ITEM_EXPOSURE_PUBLIC);
+
+    let boundary_token: |il|::ItemDispatchPlan = |il|::plan_item_dispatch(|il|::ITEM_MACHINE, false, true, true);
+    assert_equal_u8(boundary_token.exposure, |il|::ITEM_EXPOSURE_PRIVATE);
+}
+
+// 6. Const declaration evaluation plan covers pending, strict public, best-effort, and normalized initializers.
+public machine test_const_evaluation_plan()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+{
+    let pending_const: |il|::ConstEvaluationPlan = |il|::classify_const_evaluation_plan(false, true, true, true, true, false, false, true, true);
+    assert_equal_bool(pending_const.is_pending, true);
+    assert_equal_u8(pending_const.eval_action, |il|::CONST_EVAL_SKIP);
+    assert_equal_bool(pending_const.uses_normalized_authored_initializer, true);
+
+    let strict_pub: |il|::ConstEvaluationPlan = |il|::classify_const_evaluation_plan(true, true, true, false, false, false, false, false, true);
+    assert_equal_bool(strict_pub.is_pending, false);
+    assert_equal_u8(strict_pub.eval_action, |il|::CONST_EVAL_STRICT_PUBLIC);
+    assert_equal_bool(strict_pub.uses_normalized_authored_initializer, false);
+
+    let best_effort: |il|::ConstEvaluationPlan = |il|::classify_const_evaluation_plan(true, false, true, false, false, false, false, false, false);
+    assert_equal_u8(best_effort.eval_action, |il|::CONST_EVAL_BEST_EFFORT);
+
+    let skip_dest: |il|::ConstEvaluationPlan = |il|::classify_const_evaluation_plan(true, true, true, false, false, false, true, false, false);
+    assert_equal_u8(skip_dest.eval_action, |il|::CONST_EVAL_SKIP);
+}
+
+// 7. Closed conformance row lowering flags and selection target span merging.
+public machine test_conformance_row_lowering_and_span_merge()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+{
+    let inline_row: |il|::ConformanceRowPlan = |il|::classify_conformance_row_lowering(|il|::ROW_SOURCE_INLINE);
+    assert_equal_bool(inline_row.lowers_machine, true);
+    assert_equal_bool(inline_row.keeps_machine_satisfies, true);
+    assert_equal_bool(inline_row.records_authored_span, false);
+
+    let default_row: |il|::ConformanceRowPlan = |il|::classify_conformance_row_lowering(|il|::ROW_SOURCE_TRAIT_DEFAULT);
+    assert_equal_bool(default_row.lowers_machine, true);
+    assert_equal_bool(default_row.keeps_machine_satisfies, false);
+
+    let ref_row: |il|::ConformanceRowPlan = |il|::classify_conformance_row_lowering(|il|::ROW_SOURCE_REFERENCE);
+    assert_equal_bool(ref_row.lowers_machine, false);
+    assert_equal_bool(ref_row.records_authored_span, true);
+
+    let merged_ok: |il|::MergedSourceSpan = |il|::merge_selection_path_span(true, 5u32, 10u32, 5u32, 28u32);
+    assert_equal_bool(merged_ok.valid, true);
+    assert_equal_u32(merged_ok.source_id, 5u32);
+    assert_equal_u32(merged_ok.start, 10u32);
+    assert_equal_u32(merged_ok.end, 28u32);
+
+    let merged_cross_file: |il|::MergedSourceSpan = |il|::merge_selection_path_span(true, 5u32, 10u32, 6u32, 28u32);
+    assert_equal_bool(merged_cross_file.valid, false);
+}
+
+// 8. Domain semantic-identity scheme selection and lazy directory-namespace eligibility.
+public machine test_domain_semantic_identity_plan()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+{
+    let pkg: |dtl|::DomainIdentityPlan = |dtl|::classify_domain_identity_plan(true, true, |dtl|::ORIGIN_USER, false);
+    assert_equal_u8(pkg.scheme, |dtl|::ID_SCHEME_PACKAGE);
+    assert_equal_bool(pkg.uses_directory_namespace, true);
+
+    let core_non_prelude: |dtl|::DomainIdentityPlan = |dtl|::classify_domain_identity_plan(true, false, |dtl|::ORIGIN_TOOLCHAIN, false);
+    assert_equal_u8(core_non_prelude.scheme, |dtl|::ID_SCHEME_TOOLCHAIN);
+    assert_equal_bool(core_non_prelude.uses_directory_namespace, false);
+
+    let core_prelude: |dtl|::DomainIdentityPlan = |dtl|::classify_domain_identity_plan(true, false, |dtl|::ORIGIN_TOOLCHAIN, true);
+    assert_equal_u8(core_prelude.scheme, |dtl|::ID_SCHEME_TOOLCHAIN);
+    assert_equal_bool(core_prelude.uses_directory_namespace, true);
+
+    let tc_lib: |dtl|::DomainIdentityPlan = |dtl|::classify_domain_identity_plan(true, false, |dtl|::ORIGIN_TOOLCHAIN_LIBRARY, false);
+    assert_equal_u8(tc_lib.scheme, |dtl|::ID_SCHEME_TOOLCHAIN_LIBRARY);
+    assert_equal_bool(tc_lib.uses_directory_namespace, false);
+
+    let no_owner: |dtl|::DomainIdentityPlan = |dtl|::classify_domain_identity_plan(false, false, |dtl|::ORIGIN_USER, false);
+    assert_equal_u8(no_owner.scheme, |dtl|::ID_SCHEME_UNQUALIFIED);
+    assert_equal_bool(no_owner.uses_directory_namespace, false);
+}
+
+// 9. Proof-fact exclusion skips instantiation obligation offsets and tracks authored membership custody.
+public machine test_proof_fact_exclusion_and_membership_custody()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+{
+    mutable facts: [u8; 5];
+    facts[0u64] = |dtl|::FACT_KIND_EXPRESSION;
+    facts[1u64] = |dtl|::FACT_KIND_MEMBERSHIP;
+    facts[2u64] = |dtl|::FACT_KIND_EXPRESSION;
+    facts[3u64] = |dtl|::FACT_KIND_MEMBERSHIP;
+    facts[4u64] = |dtl|::FACT_KIND_MEMBERSHIP;
+
+    mutable excluded: [u32; 2];
+    excluded[0u64] = 1u32;
+    excluded[1u64] = 2u32;
+
+    let with_exp: |dtl|::ProofFactLoweringSummary = |dtl|::plan_proof_fact_lowering(@facts[..], @excluded[..], true);
+    assert_equal_u32(with_exp.retained_expression_count, 1u32);
+    assert_equal_u32(with_exp.retained_membership_count, 2u32);
+    assert_equal_u32(with_exp.pending_authored_membership_count, 2u32);
+    assert_equal_u32(with_exp.skipped_obligation_count, 2u32);
+
+    let no_exp: |dtl|::ProofFactLoweringSummary = |dtl|::plan_proof_fact_lowering(@facts[..], @excluded[..], false);
+    assert_equal_u32(no_exp.retained_membership_count, 2u32);
+    assert_equal_u32(no_exp.pending_authored_membership_count, 0u32);
+
+    let empty: |dtl|::ProofFactLoweringSummary = |dtl|::plan_proof_fact_lowering(@facts[0u64..0u64], @excluded[..], true);
+    assert_equal_u32(empty.retained_expression_count, 0u32);
+    assert_equal_u32(empty.skipped_obligation_count, 0u32);
+}
+
+// 10. Trait requirement head validation and empty requirements fast path.
+public machine test_trait_requirement_head_validation()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+{
+    assert_equal_bool(|dtl|::validate_trait_requirement_head(|dtl|::TRAIT_HEAD_NAMED), true);
+    assert_equal_bool(|dtl|::validate_trait_requirement_head(|dtl|::TRAIT_HEAD_GENERIC), true);
+    assert_equal_bool(|dtl|::validate_trait_requirement_head(|dtl|::TRAIT_HEAD_OTHER), false);
+
+    assert_equal_bool(|dtl|::trait_requirements_is_empty(0u32, 0u32), true);
+    assert_equal_bool(|dtl|::trait_requirements_is_empty(1u32, 0u32), false);
+    assert_equal_bool(|dtl|::trait_requirements_is_empty(0u32, 2u32), false);
+}
+
+// 11. Proposition binder classification and computed vs lexicographic measure validation.
+public machine test_proposition_binders_and_measure_validation()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+{
+    assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_TYPE), |ad|::PROP_OUTCOME_TYPE);
+    assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_CONST), |ad|::PROP_OUTCOME_CONST);
+    assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_MACHINE), |ad|::PROP_OUTCOME_MACHINE);
+    assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_SOME_TYPE), |ad|::PROP_OUTCOME_INVALID);
+    assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_PROOF), |ad|::PROP_OUTCOME_INVALID);
+    assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_VALUE), |ad|::PROP_OUTCOME_INVALID);
+    assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_IMPL), |ad|::PROP_OUTCOME_INVALID);
+    assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_PROPOSITION), |ad|::PROP_OUTCOME_INVALID);
+
+    assert_equal_bool(|ad|::validate_measure_definition(true, false, false), true);
+    assert_equal_bool(|ad|::validate_measure_definition(false, true, true), true);
+    assert_equal_bool(|ad|::validate_measure_definition(false, true, false), false);
+    assert_equal_bool(|ad|::validate_measure_definition(false, false, true), false);
+}
+
+// 12. Wire schema eligibility rejects generic/unnumbered/variant/empty records and counts fields + retired ids.
+public machine test_wire_schema_eligibility_and_counts()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+{
+    let base: |ad|::WireEligibilityInput = |ad|::WireEligibilityInput {
+        type_param_count: 0u32,
+        lifetime_param_count: 0u32,
+        has_default_properties: true,
+        requires_fact_count: 0u32,
+        supply_mode_is_checked_shape: true,
+        retired_identity_count: 2u32
+    };
+
+    mutable good_members: [|ad|::WireCandidateMember; 2];
+    good_members[0u64] = |ad|::WireCandidateMember { kind: |ad|::WIRE_MEMBER_FIELD, has_identity: true };
+    good_members[1u64] = |ad|::WireCandidateMember { kind: |ad|::WIRE_MEMBER_FIELD, has_identity: true };
+
+    let ok_plan: |ad|::WireSchemaPlan = |ad|::plan_wire_schema_derivation(base, @good_members[..]);
+    assert_equal_bool(ok_plan.eligible, true);
+    assert_equal_u32(ok_plan.field_count, 2u32);
+    assert_equal_u32(ok_plan.total_wire_members, 4u32);
+
+    // Missing field identity withholds wire schema.
+    good_members[1u64] = |ad|::WireCandidateMember { kind: |ad|::WIRE_MEMBER_FIELD, has_identity: false };
+    let missing_id: |ad|::WireSchemaPlan = |ad|::plan_wire_schema_derivation(base, @good_members[..]);
+    assert_equal_bool(missing_id.eligible, false);
+
+    // Variant member withholds wire schema.
+    good_members[1u64] = |ad|::WireCandidateMember { kind: |ad|::WIRE_MEMBER_VARIANT, has_identity: true };
+    let variant: |ad|::WireSchemaPlan = |ad|::plan_wire_schema_derivation(base, @good_members[..]);
+    assert_equal_bool(variant.eligible, false);
+
+    // Empty bodyless record with no retired identities is withheld.
+    let empty_input: |ad|::WireEligibilityInput = |ad|::WireEligibilityInput {
+        type_param_count: 0u32,
+        lifetime_param_count: 0u32,
+        has_default_properties: true,
+        requires_fact_count: 0u32,
+        supply_mode_is_checked_shape: true,
+        retired_identity_count: 0u32
+    };
+    let empty_plan: |ad|::WireSchemaPlan = |ad|::plan_wire_schema_derivation(empty_input, @good_members[0u64..0u64]);
+    assert_equal_bool(empty_plan.eligible, false);
+}
+
+// 13. Mathematical body exposure planning and local assembly block jump label resolution.
+public machine test_mathematical_body_and_assembly_jump_resolution()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+{
+    let pub_def: |ad|::MathBodyPlan = |ad|::classify_mathematical_body(true, |ad|::MATH_BODY_DEFINITION);
+    assert_equal_u8(pub_def.exposure, |ad|::EXPOSURE_PUBLIC);
+    assert_equal_bool(pub_def.lowers_arrow_binders, false);
+    assert_equal_bool(pub_def.lowers_body_expression, true);
+
+    let priv_arrow: |ad|::MathBodyPlan = |ad|::classify_mathematical_body(false, |ad|::MATH_BODY_DEPENDENT_ARROW);
+    assert_equal_u8(priv_arrow.exposure, |ad|::EXPOSURE_PRIVATE);
+    assert_equal_bool(priv_arrow.lowers_arrow_binders, true);
+    assert_equal_bool(priv_arrow.lowers_body_expression, true);
+
+    let assumption: |ad|::MathBodyPlan = |ad|::classify_mathematical_body(true, |ad|::MATH_BODY_ASSUMPTION);
+    assert_equal_u8(assumption.exposure, |ad|::EXPOSURE_NONE);
+    assert_equal_bool(assumption.lowers_body_expression, false);
+
+    mutable blocks: [|ad|::AsmBlockEntry; 3];
+    blocks[0u64] = |ad|::AsmBlockEntry { label_id: 10u32 };
+    blocks[1u64] = |ad|::AsmBlockEntry { label_id: 20u32 };
+    blocks[2u64] = |ad|::AsmBlockEntry { label_id: 30u32 };
+
+    let hit: |ad|::AsmJumpResolution = |ad|::resolve_assembly_jump_target(@blocks[..], 30u32);
+    assert_equal_bool(hit.found, true);
+    assert_equal_u32(hit.target_block, 2u32);
+
+    let miss: |ad|::AsmJumpResolution = |ad|::resolve_assembly_jump_target(@blocks[..], 99u32);
+    assert_equal_bool(miss.found, false);
+}

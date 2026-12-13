@@ -35,7 +35,7 @@ def declarations(file, signatures):
 
 def byte_writer_input(encode):
     output_buffer = ROOT / "source/subsystems/compiler/psi-to-native/representations/output_buffer.omg"
-    x64_ops = ROOT / "source/subsystems/compiler/psi-to-native/pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg"
+    x64_ops = ROOT / "source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/emit_x64_ops.omg"
     cases = ROOT / "tests/bootstrap/independent/fixtures/native/byte_writer.omg"
     obuf_src = output_buffer.read_bytes()
     cap_start = obuf_src.index(b"public const OUT_BUF_CAP:")

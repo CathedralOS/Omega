@@ -201,7 +201,7 @@ For the three-way comparison I used a single release driver with temporary contr
 
 The earlier latency experiment compared summed latency plus a register penalty, then latency and reciprocal throughput. The current extractor ranks complete schedules by encoded bytes first when all legal choices have known prices. Emission separately checks legality and output copies. The [paired test](#comparing-omega-and-noltis-on-the-same-tiles) records the operations absorbed by each fusion explicitly. Extending it to arbitrary saturated graphs would require tracking that information through rewrites.
 
-Keep loads, stores, calls, flags and trapping operations behind the existing safety boundaries. The [self-hosted target-operations pass](../../../../../../../../../source/subsystems/compiler/psi-to-native/pipeline/01_select/02_target-operations-to-target-operations/aegraph_dp.omg) is a separate implementation. Its multiply-add branch counts a match. Changing its counter would not demonstrate a changed instruction. Verify emission before claiming parity there.
+Keep loads, stores, calls, flags and trapping operations behind the existing safety boundaries. The [self-hosted target-operations pass](../../../../../../../../../source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph_dp.omg) is a separate implementation. Its multiply-add branch counts a match. Changing its counter would not demonstrate a changed instruction. Verify emission before claiming parity there.
 
 ## Repeat the checks
 

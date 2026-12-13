@@ -1,0 +1,949 @@
+use width_and_value_substitution.omg;
+use provider_method_dispatch.omg;
+use declaration_copy.omg;
+use application_dispatch.omg;
+use argument_and_overload_substitution.omg;
+
+public trait Stage04SpecializationApplicationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Single-pass width substitution matches both const-substituted and named-parameter integer families.
+public machine test_single_pass_width_substitution()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    mutable operands: [|width_and_value_substitution|::IntegerWidthOperand; 2];
+    operands[0u64] = |width_and_value_substitution|::IntegerWidthOperand {
+        parameter_symbol: 10u32,
+        const_type_reference: 100u32,
+        has_const_type_reference: true,
+        has_valid_positive_width: true,
+        bit_width: 13u64
+    };
+    operands[1u64] = |width_and_value_substitution|::IntegerWidthOperand {
+        parameter_symbol: 20u32,
+        const_type_reference: 0u32,
+        has_const_type_reference: false,
+        has_valid_positive_width: true,
+        bit_width: 32u64
+    };
+
+    mutable rows: [|width_and_value_substitution|::IntegerFamilyTypeRow; 3];
+    // Matched via const_type_reference.
+    rows[0u64] = |width_and_value_substitution|::IntegerFamilyTypeRow {
+        type_reference_handle: 500u32,
+        is_integer_family_generic: true,
+        family_symbol: 1u32,
+        is_signed_family: false,
+        argument_type_reference: 100u32,
+        argument_named_symbol: |width_and_value_substitution|::SUBSTITUTION_ABSENT
+    };
+    // Non-integer-family row (ignored).
+    rows[1u64] = |width_and_value_substitution|::IntegerFamilyTypeRow {
+        type_reference_handle: 501u32,
+        is_integer_family_generic: false,
+        family_symbol: 0u32,
+        is_signed_family: false,
+        argument_type_reference: 0u32,
+        argument_named_symbol: |width_and_value_substitution|::SUBSTITUTION_ABSENT
+    };
+    // Matched via parameter_symbol.
+    rows[2u64] = |width_and_value_substitution|::IntegerFamilyTypeRow {
+        type_reference_handle: 502u32,
+        is_integer_family_generic: true,
+        family_symbol: 2u32,
+        is_signed_family: true,
+        argument_type_reference: 999u32,
+        argument_named_symbol: 20u32
+    };
+
+    mutable matches: [|width_and_value_substitution|::WidthSubstitutionMatch; 4];
+    let summary: |width_and_value_substitution|::WidthSubstitutionSummary = |width_and_value_substitution|::collect_width_substitutions_single_pass(
+        @rows[..],
+        @operands[..],
+        @mutable matches[..]
+    );
+    assert_equal_u32(summary.status, |width_and_value_substitution|::WIDTH_STATUS_OK);
+    assert_equal_u32(summary.matched_count, 2u32);
+    assert_equal_u32(matches[0u64].type_reference_handle, 500u32);
+    assert_equal_u64(matches[0u64].bit_width, 13u64);
+    assert_equal_u32(matches[1u64].type_reference_handle, 502u32);
+    assert_equal_u64(matches[1u64].bit_width, 32u64);
+}
+
+// 2. Zero width triggers invalid width refusal during single-pass scan.
+public machine test_zero_width_refusal_and_requirement_binder_gating()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    mutable operands: [|width_and_value_substitution|::IntegerWidthOperand; 1];
+    operands[0u64] = |width_and_value_substitution|::IntegerWidthOperand {
+        parameter_symbol: 10u32,
+        const_type_reference: 0u32,
+        has_const_type_reference: false,
+        has_valid_positive_width: false,
+        bit_width: 0u64
+    };
+    mutable rows: [|width_and_value_substitution|::IntegerFamilyTypeRow; 1];
+    rows[0u64] = |width_and_value_substitution|::IntegerFamilyTypeRow {
+        type_reference_handle: 600u32,
+        is_integer_family_generic: true,
+        family_symbol: 1u32,
+        is_signed_family: false,
+        argument_type_reference: 0u32,
+        argument_named_symbol: 10u32
+    };
+    mutable matches: [|width_and_value_substitution|::WidthSubstitutionMatch; 2];
+    let rejected: |width_and_value_substitution|::WidthSubstitutionSummary = |width_and_value_substitution|::collect_width_substitutions_single_pass(
+        @rows[..],
+        @operands[..],
+        @mutable matches[..]
+    );
+    assert_equal_u32(rejected.status, |width_and_value_substitution|::WIDTH_STATUS_INVALID_WIDTH);
+
+    mutable binders: [u32; 2];
+    binders[0u64] = |width_and_value_substitution|::BINDER_KIND_CONST;
+    binders[1u64] = |width_and_value_substitution|::BINDER_KIND_VALUE;
+    assert_equal_u32(
+        |width_and_value_substitution|::classify_requirement_binder_eligibility(@binders[..], 2u32),
+        |width_and_value_substitution|::REQUIREMENT_BIND_READY
+    );
+    assert_equal_u32(
+        |width_and_value_substitution|::classify_requirement_binder_eligibility(@binders[..], 1u32),
+        |width_and_value_substitution|::REQUIREMENT_BIND_ARITY_MISMATCH
+    );
+    binders[1u64] = |width_and_value_substitution|::BINDER_KIND_TYPE;
+    assert_equal_u32(
+        |width_and_value_substitution|::classify_requirement_binder_eligibility(@binders[..], 2u32),
+        |width_and_value_substitution|::REQUIREMENT_BIND_SKIP
+    );
+}
+
+// 3. Sorted provider rows deduplicate exact triples and locate requirement partitions via binary search.
+public machine test_provider_dedup_and_requirement_partition()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    mutable rows: [|provider_method_dispatch|::ProviderMethodRow; 4];
+    rows[0u64] = |provider_method_dispatch|::ProviderMethodRow {
+        requirement_symbol: 10u32,
+        provider_symbol: 100u32,
+        member_symbol: 1000u32
+    };
+    rows[1u64] = |provider_method_dispatch|::ProviderMethodRow {
+        requirement_symbol: 10u32,
+        provider_symbol: 100u32,
+        member_symbol: 1000u32
+    };
+    rows[2u64] = |provider_method_dispatch|::ProviderMethodRow {
+        requirement_symbol: 20u32,
+        provider_symbol: 101u32,
+        member_symbol: 1001u32
+    };
+    rows[3u64] = |provider_method_dispatch|::ProviderMethodRow {
+        requirement_symbol: 20u32,
+        provider_symbol: 102u32,
+        member_symbol: 1002u32
+    };
+    mutable unique_rows: [|provider_method_dispatch|::ProviderMethodRow; 4];
+    let unique_count: u32 = |provider_method_dispatch|::deduplicate_sorted_provider_rows(@rows[..], @mutable unique_rows[..]);
+    assert_equal_u32(unique_count, 3u32);
+    assert_equal_u32(|provider_method_dispatch|::find_provider_requirement_partition(@unique_rows[..3u64], 20u32), 1u32);
+    assert_equal_u32(|provider_method_dispatch|::find_provider_requirement_partition(@unique_rows[..3u64], 30u32), 3u32);
+}
+
+// 4. Prepared (member, requirement) binary search skips already-prepared pairs accurately.
+public machine test_prepared_member_requirement_fast_skip()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    mutable prepared: [|provider_method_dispatch|::PreparedMemberPair; 3];
+    prepared[0u64] = |provider_method_dispatch|::PreparedMemberPair { member_symbol: 50u32, closed_requirement_symbol: 10u32 };
+    prepared[1u64] = |provider_method_dispatch|::PreparedMemberPair { member_symbol: 50u32, closed_requirement_symbol: 25u32 };
+    prepared[2u64] = |provider_method_dispatch|::PreparedMemberPair { member_symbol: 80u32, closed_requirement_symbol: 10u32 };
+    assert_equal_bool(|provider_method_dispatch|::is_member_requirement_prepared(@prepared[..], 50u32, 25u32), true);
+    assert_equal_bool(|provider_method_dispatch|::is_member_requirement_prepared(@prepared[..], 80u32, 10u32), true);
+    assert_equal_bool(|provider_method_dispatch|::is_member_requirement_prepared(@prepared[..], 50u32, 15u32), false);
+    assert_equal_bool(|provider_method_dispatch|::is_member_requirement_prepared(@prepared[..], 90u32, 10u32), false);
+}
+
+// 5. Template tree validation enforces root binder uniqueness, nested Type-only child binders,
+//    interface/witness eligibility, and early-stopping embedded type-expression checks.
+public machine test_template_tree_validation_and_early_refusals()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let root_binders: [u32; 2] = [10u32, 20u32];
+    let child_binders: [|declaration_copy|::TemplateBinderSpec; 2] = [
+        |declaration_copy|::TemplateBinderSpec { symbol: 10u32, kind: |declaration_copy|::COPY_PARAM_CONST },
+        |declaration_copy|::TemplateBinderSpec { symbol: 30u32, kind: |declaration_copy|::COPY_PARAM_TYPE }
+    ];
+    let ok_embedded: [|declaration_copy|::EmbeddedTypeExpr; 2] = [
+        |declaration_copy|::EmbeddedTypeExpr { contract_expression: true, has_static_operand: false },
+        |declaration_copy|::EmbeddedTypeExpr { contract_expression: false, has_static_operand: true }
+    ];
+    let parts_ok: [|declaration_copy|::TemplatePartSpec; 2] = [
+        |declaration_copy|::TemplatePartSpec {
+            machine_symbol: 1u32,
+            is_root: true,
+            plain_interface: true,
+            witness_custody_matches: true,
+            binder_start: 0u32,
+            binder_len: 0u32,
+            embedded_start: 0u32,
+            embedded_len: 1u32
+        },
+        |declaration_copy|::TemplatePartSpec {
+            machine_symbol: 2u32,
+            is_root: false,
+            plain_interface: true,
+            witness_custody_matches: true,
+            binder_start: 0u32,
+            binder_len: 2u32,
+            embedded_start: 1u32,
+            embedded_len: 1u32
+        }
+    ];
+    let r_ok: |declaration_copy|::TemplateValidationResult = |declaration_copy|::validate_template_tree(
+        @root_binders[..],
+        @parts_ok[..],
+        @child_binders[..],
+        @ok_embedded[..]
+    );
+    assert_equal_u32(r_ok.err_kind as u32, |declaration_copy|::COPY_ERR_NONE as u32);
+    assert_equal_u64(r_ok.checked_parts, 2u64);
+
+    // Duplicate root binder rejected before inspecting parts.
+    let dup_root: [u32; 2] = [10u32, 10u32];
+    let r_dup: |declaration_copy|::TemplateValidationResult = |declaration_copy|::validate_template_tree(
+        @dup_root[..],
+        @parts_ok[..],
+        @child_binders[..],
+        @ok_embedded[..]
+    );
+    assert_equal_u32(r_dup.err_kind as u32, |declaration_copy|::COPY_ERR_REPEATED_BINDER as u32);
+
+    // Nested child with its own Const binder (not in root) rejected.
+    let bad_child_binders: [|declaration_copy|::TemplateBinderSpec; 2] = [
+        |declaration_copy|::TemplateBinderSpec { symbol: 10u32, kind: |declaration_copy|::COPY_PARAM_CONST },
+        |declaration_copy|::TemplateBinderSpec { symbol: 30u32, kind: |declaration_copy|::COPY_PARAM_CONST }
+    ];
+    let r_child: |declaration_copy|::TemplateValidationResult = |declaration_copy|::validate_template_tree(
+        @root_binders[..],
+        @parts_ok[..],
+        @bad_child_binders[..],
+        @ok_embedded[..]
+    );
+    assert_equal_u32(r_child.err_kind as u32, |declaration_copy|::COPY_ERR_CHILD_NON_TYPE_BINDER as u32);
+    assert_equal_u64(r_child.failed_part_index, 1u64);
+
+    // Non-contract embedded type expression without retained static operand fails fast.
+    let bad_embedded: [|declaration_copy|::EmbeddedTypeExpr; 2] = [
+        |declaration_copy|::EmbeddedTypeExpr { contract_expression: false, has_static_operand: false },
+        |declaration_copy|::EmbeddedTypeExpr { contract_expression: false, has_static_operand: true }
+    ];
+    let r_emb: |declaration_copy|::TemplateValidationResult = |declaration_copy|::validate_template_tree(
+        @root_binders[..],
+        @parts_ok[..],
+        @child_binders[..],
+        @bad_embedded[..]
+    );
+    assert_equal_u32(r_emb.err_kind as u32, |declaration_copy|::COPY_ERR_UNSERVED_TYPE_EXPR as u32);
+    assert_equal_u64(r_emb.failed_part_index, 0u64);
+}
+
+// 6. Symbol rebinding filters remaining unbound type parameters, partitions runtime-value /
+//    conformance / machine operands once, and rejects duplicate source coordinates.
+public machine test_copied_symbol_rebinding_and_operand_partition()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let bound: [u32; 2] = [10u32, 30u32];
+    let src_type_params: [u32; 3] = [10u32, 20u32, 30u32];
+    let operands: [|declaration_copy|::CopyOperandSpec; 3] = [
+        |declaration_copy|::CopyOperandSpec {
+            parameter_symbol: 10u32,
+            kind: |declaration_copy|::OPERAND_KIND_RUNTIME_VALUE,
+            declaration_symbol: 0u32,
+            has_declaration: false
+        },
+        |declaration_copy|::CopyOperandSpec {
+            parameter_symbol: 30u32,
+            kind: |declaration_copy|::OPERAND_KIND_CONFORMANCE,
+            declaration_symbol: 500u32,
+            has_declaration: true
+        },
+        |declaration_copy|::CopyOperandSpec {
+            parameter_symbol: 40u32,
+            kind: |declaration_copy|::OPERAND_KIND_TYPE,
+            declaration_symbol: 0u32,
+            has_declaration: false
+        }
+    ];
+    let coords_ok: [u32; 3] = [100u32, 101u32, 102u32];
+    mutable rem_out: [u32; 4];
+    mutable seen_out: [u32; 4];
+
+    let plan: |declaration_copy|::RebindingPlanResult = |declaration_copy|::plan_copied_symbol_rebinding(
+        @bound[..],
+        @src_type_params[..],
+        @operands[..],
+        @coords_ok[..],
+        @mutable rem_out[..],
+        @mutable seen_out[..]
+    );
+    assert_equal_u32(plan.err_kind as u32, |declaration_copy|::COPY_ERR_NONE as u32);
+    assert_equal_u64(plan.remaining_param_count, 1u64);
+    assert_equal_u32(rem_out[0u64], 20u32);
+    assert_equal_u64(plan.promoted_runtime_count, 1u64);
+    assert_equal_u64(plan.conformance_arg_count, 1u64);
+    assert_equal_bool(plan.has_machine_operand, false);
+    assert_equal_u64(plan.unique_coord_count, 3u64);
+
+    // Repeated source coordinate triggers COPY_ERR_DUPLICATE_COORD.
+    let coords_dup: [u32; 3] = [100u32, 101u32, 100u32];
+    let plan_dup: |declaration_copy|::RebindingPlanResult = |declaration_copy|::plan_copied_symbol_rebinding(
+        @bound[..],
+        @src_type_params[..],
+        @operands[..],
+        @coords_dup[..],
+        @mutable rem_out[..],
+        @mutable seen_out[..]
+    );
+    assert_equal_u32(plan_dup.err_kind as u32, |declaration_copy|::COPY_ERR_DUPLICATE_COORD as u32);
+}
+
+// 7. Call-site routing separates missing-contract args, bodyless vs sealed-header,
+//    explicit proof requirements, generated copies, and remaining-arg trimming.
+public machine test_application_site_routing_and_forwarded_binder_shifting()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let missing_contract_args: |application_dispatch|::ApplicationSiteFacts = |application_dispatch|::ApplicationSiteFacts {
+        selected_otherwise: false,
+        application_valid: false,
+        is_static_machine_contract: true,
+        contract_param_count: 2u32,
+        is_closed_requirement: false,
+        entered_valid: false,
+        is_bodyless_preparable: false,
+        specializes_sealed_header: false,
+        is_trait_requirement: false,
+        arg_count: 0u32,
+        has_owned_proof_param: false,
+        is_generated_copy: false,
+        has_machine_decl: false,
+        is_evidence_requirement: false,
+        callable_param_count: 0u32,
+        is_declaration_query: false
+    };
+    assert_equal_u32(
+        |application_dispatch|::classify_application_site(missing_contract_args) as u32,
+        |application_dispatch|::ROUTE_REFUSE_MISSING_CONTRACT_ARGS as u32
+    );
+
+    let missing_proof: |application_dispatch|::ApplicationSiteFacts = |application_dispatch|::ApplicationSiteFacts {
+        selected_otherwise: false,
+        application_valid: true,
+        is_static_machine_contract: false,
+        contract_param_count: 0u32,
+        is_closed_requirement: false,
+        entered_valid: true,
+        is_bodyless_preparable: false,
+        specializes_sealed_header: false,
+        is_trait_requirement: false,
+        arg_count: 0u32,
+        has_owned_proof_param: true,
+        is_generated_copy: false,
+        has_machine_decl: true,
+        is_evidence_requirement: false,
+        callable_param_count: 1u32,
+        is_declaration_query: false
+    };
+    assert_equal_u32(|application_dispatch|::classify_application_site(missing_proof) as u32, |application_dispatch|::ROUTE_REFUSE_MISSING_PROOF_ARG as u32);
+
+    let trimmed_spec: |application_dispatch|::ApplicationSiteFacts = |application_dispatch|::ApplicationSiteFacts {
+        selected_otherwise: false,
+        application_valid: true,
+        is_static_machine_contract: false,
+        contract_param_count: 0u32,
+        is_closed_requirement: false,
+        entered_valid: true,
+        is_bodyless_preparable: true,
+        specializes_sealed_header: true,
+        is_trait_requirement: false,
+        arg_count: 3u32,
+        has_owned_proof_param: false,
+        is_generated_copy: false,
+        has_machine_decl: true,
+        is_evidence_requirement: false,
+        callable_param_count: 1u32,
+        is_declaration_query: false
+    };
+    assert_equal_u32(|application_dispatch|::classify_application_site(trimmed_spec) as u32, |application_dispatch|::ROUTE_SPECIALIZE_TRIMMED as u32);
+
+    let decl_query: |application_dispatch|::ApplicationSiteFacts = |application_dispatch|::ApplicationSiteFacts {
+        selected_otherwise: false,
+        application_valid: true,
+        is_static_machine_contract: false,
+        contract_param_count: 0u32,
+        is_closed_requirement: false,
+        entered_valid: true,
+        is_bodyless_preparable: false,
+        specializes_sealed_header: false,
+        is_trait_requirement: false,
+        arg_count: 1u32,
+        has_owned_proof_param: false,
+        is_generated_copy: false,
+        has_machine_decl: true,
+        is_evidence_requirement: false,
+        callable_param_count: 1u32,
+        is_declaration_query: true
+    };
+    assert_equal_u32(|application_dispatch|::classify_application_site(decl_query) as u32, |application_dispatch|::ROUTE_SKIP as u32);
+
+    // Forwarded machine binder shifting drops prefix positions < dropped and rebases survivors.
+    let forwarded: [|application_dispatch|::ForwardedBinderEntry; 3] = [
+        |application_dispatch|::ForwardedBinderEntry { position: 0u32, symbol: 100u32 },
+        |application_dispatch|::ForwardedBinderEntry { position: 2u32, symbol: 200u32 },
+        |application_dispatch|::ForwardedBinderEntry { position: 4u32, symbol: 300u32 }
+    ];
+    mutable shifted: [|application_dispatch|::ForwardedBinderEntry; 3];
+    let kept: u64 = |application_dispatch|::shift_forwarded_machine_binders(@forwarded[..], 2u32, @mutable shifted[..]);
+    assert_equal_u64(kept, 2u64);
+    assert_equal_u32(shifted[0u64].position, 0u32);
+    assert_equal_u32(shifted[0u64].symbol, 200u32);
+    assert_equal_u32(shifted[1u64].position, 2u32);
+    assert_equal_u32(shifted[1u64].symbol, 300u32);
+}
+
+// 8. Bound-argument verification takes the positional fast path when aligned, falls back
+//    to reordered lookup when permuted, and rejects open/mismatched/duplicate binders.
+public machine test_bound_arguments_positional_and_reordered_matching()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let params: [u32; 2] = [10u32, 20u32];
+    let req_ok: [|application_dispatch|::BoundArgEntry; 2] = [
+        |application_dispatch|::BoundArgEntry { parameter_symbol: 10u32, is_open: false, identity: 111u64 },
+        |application_dispatch|::BoundArgEntry { parameter_symbol: 20u32, is_open: false, identity: 222u64 }
+    ];
+    let sel_aligned: [|application_dispatch|::BoundArgEntry; 2] = [
+        |application_dispatch|::BoundArgEntry { parameter_symbol: 10u32, is_open: false, identity: 111u64 },
+        |application_dispatch|::BoundArgEntry { parameter_symbol: 20u32, is_open: false, identity: 222u64 }
+    ];
+    let r_fast: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(
+        @params[..],
+        @params[..],
+        @req_ok[..],
+        @sel_aligned[..]
+    );
+    assert_equal_u32(r_fast.status as u32, |application_dispatch|::BOUND_OK as u32);
+    assert_equal_bool(r_fast.used_positional_fast_path, true);
+    assert_equal_u64(r_fast.matched_count, 2u64);
+
+    // Reordered selection falls back without fast path and still validates identities.
+    let sel_swapped: [|application_dispatch|::BoundArgEntry; 2] = [
+        |application_dispatch|::BoundArgEntry { parameter_symbol: 20u32, is_open: false, identity: 222u64 },
+        |application_dispatch|::BoundArgEntry { parameter_symbol: 10u32, is_open: false, identity: 111u64 }
+    ];
+    let r_slow: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(
+        @params[..],
+        @params[..],
+        @req_ok[..],
+        @sel_swapped[..]
+    );
+    assert_equal_u32(r_slow.status as u32, |application_dispatch|::BOUND_OK as u32);
+    assert_equal_bool(r_slow.used_positional_fast_path, false);
+
+    // Open requested argument is refused.
+    let req_open: [|application_dispatch|::BoundArgEntry; 2] = [
+        |application_dispatch|::BoundArgEntry { parameter_symbol: 10u32, is_open: true, identity: 111u64 },
+        |application_dispatch|::BoundArgEntry { parameter_symbol: 20u32, is_open: false, identity: 222u64 }
+    ];
+    let r_open: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(
+        @params[..],
+        @params[..],
+        @req_open[..],
+        @sel_aligned[..]
+    );
+    assert_equal_u32(r_open.status as u32, |application_dispatch|::BOUND_ERR_OPEN_OR_DIFF as u32);
+
+    // Duplicate binder in selection is refused.
+    let sel_dup: [|application_dispatch|::BoundArgEntry; 2] = [
+        |application_dispatch|::BoundArgEntry { parameter_symbol: 10u32, is_open: false, identity: 111u64 },
+        |application_dispatch|::BoundArgEntry { parameter_symbol: 10u32, is_open: false, identity: 111u64 }
+    ];
+    let r_dup: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(@params[..], @params[..], @req_ok[..], @sel_dup[..]);
+    assert_equal_u32(r_dup.status as u32, |application_dispatch|::BOUND_ERR_DUPLICATE_BINDER as u32);
+}
+
+// 9. Requirement selection indexing avoids payload clones, and forwarded machine-binder
+//    collection short-circuits when no machine operands exist.
+public machine test_requirement_selection_indexing_and_forwarded_machine_binders()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let selections: [|argument_and_overload_substitution|::RequirementSelectionSpec; 2] = [
+        |argument_and_overload_substitution|::RequirementSelectionSpec { placeholder_symbol: 10u32, realization_state: 100u32 },
+        |argument_and_overload_substitution|::RequirementSelectionSpec { placeholder_symbol: 20u32, realization_state: 200u32 }
+    ];
+    let calls: [|argument_and_overload_substitution|::BodyCallTarget; 3] = [
+        |argument_and_overload_substitution|::BodyCallTarget { call_handle: 1u32, target_symbol: 99u32 },
+        |argument_and_overload_substitution|::BodyCallTarget { call_handle: 2u32, target_symbol: 20u32 },
+        |argument_and_overload_substitution|::BodyCallTarget { call_handle: 3u32, target_symbol: 10u32 }
+    ];
+    mutable matches: [|argument_and_overload_substitution|::RequirementDispatchMatch; 4];
+    let matched: u64 = |argument_and_overload_substitution|::plan_requirement_dispatch_selections(@calls[..], @selections[..], @mutable matches[..]);
+    assert_equal_u64(matched, 2u64);
+    assert_equal_u32(matches[0u64].call_handle, 2u32);
+    assert_equal_u32(matches[0u64].selection_index, 1u32);
+    assert_equal_u32(matches[1u64].call_handle, 3u32);
+    assert_equal_u32(matches[1u64].selection_index, 0u32);
+
+    let arg_syms: [u32; 3] = [50u32, 60u32, 70u32];
+    let no_mach: [u32; 0] = [];
+    mutable fwd: [|argument_and_overload_substitution|::ForwardedMachineBinder; 4];
+    let none_cnt: u64 = |argument_and_overload_substitution|::collect_forwarded_machine_binders(@arg_syms[..], @no_mach[..], @mutable fwd[..]);
+    assert_equal_u64(none_cnt, 0u64);
+
+    let mach_params: [u32; 1] = [60u32];
+    let one_cnt: u64 = |argument_and_overload_substitution|::collect_forwarded_machine_binders(@arg_syms[..], @mach_params[..], @mutable fwd[..]);
+    assert_equal_u64(one_cnt, 1u64);
+    assert_equal_u32(fwd[0u64].position, 1u32);
+    assert_equal_u32(fwd[0u64].parameter_symbol, 60u32);
+}
+
+// 10. Closed overload selection matches exact formal/result type identities, ignores
+//     generic/owned candidates, and short-circuits immediately on ambiguity.
+public machine test_closed_overload_selection_and_ambiguity_short_circuit()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let formals: [|argument_and_overload_substitution|::FormalParamType; 1] = [|argument_and_overload_substitution|::FormalParamType { symbol: 10u32, type_identity: 1001u64 }];
+    let operands: [|argument_and_overload_substitution|::OverloadOperandSpec; 2] = [
+        |argument_and_overload_substitution|::OverloadOperandSpec {
+            is_plain_name: true,
+            is_reserved_result: false,
+            symbol: 10u32
+        },
+        |argument_and_overload_substitution|::OverloadOperandSpec { is_plain_name: true, is_reserved_result: true, symbol: 0u32 }
+    ];
+    let param_types: [u64; 6] = [1001u64, 2002u64, 1001u64, 2002u64, 1001u64, 9999u64];
+    mutable scratch: [u64; 4];
+
+    // Unique match skips generic candidate 0 and selects non-generic ownerless candidate 1.
+    let cands_unique: [|argument_and_overload_substitution|::OverloadCandidateSpec; 3] = [
+        |argument_and_overload_substitution|::OverloadCandidateSpec {
+            machine_symbol: 500u32,
+            is_generic: true,
+            has_owner: false,
+            param_start: 0u32,
+            param_len: 2u32
+        },
+        |argument_and_overload_substitution|::OverloadCandidateSpec {
+            machine_symbol: 501u32,
+            is_generic: false,
+            has_owner: false,
+            param_start: 2u32,
+            param_len: 2u32
+        },
+        |argument_and_overload_substitution|::OverloadCandidateSpec {
+            machine_symbol: 502u32,
+            is_generic: false,
+            has_owner: false,
+            param_start: 4u32,
+            param_len: 2u32
+        }
+    ];
+    let r_uniq: |argument_and_overload_substitution|::OverloadSelectionResult = |argument_and_overload_substitution|::select_unique_closed_overload(
+        @operands[..],
+        @formals[..],
+        2002u64,
+        @cands_unique[..],
+        @param_types[..],
+        @mutable scratch[..]
+    );
+    assert_equal_u32(r_uniq.status as u32, |argument_and_overload_substitution|::OVERLOAD_UNIQUE as u32);
+    assert_equal_u32(r_uniq.selected_machine, 501u32);
+
+    // Ambiguous match short-circuits on candidate 1 without inspecting candidate 2.
+    let cands_ambig: [|argument_and_overload_substitution|::OverloadCandidateSpec; 3] = [
+        |argument_and_overload_substitution|::OverloadCandidateSpec {
+            machine_symbol: 500u32,
+            is_generic: false,
+            has_owner: false,
+            param_start: 0u32,
+            param_len: 2u32
+        },
+        |argument_and_overload_substitution|::OverloadCandidateSpec {
+            machine_symbol: 501u32,
+            is_generic: false,
+            has_owner: false,
+            param_start: 2u32,
+            param_len: 2u32
+        },
+        |argument_and_overload_substitution|::OverloadCandidateSpec {
+            machine_symbol: 502u32,
+            is_generic: false,
+            has_owner: false,
+            param_start: 4u32,
+            param_len: 2u32
+        }
+    ];
+    let r_ambig: |argument_and_overload_substitution|::OverloadSelectionResult = |argument_and_overload_substitution|::select_unique_closed_overload(
+        @operands[..],
+        @formals[..],
+        2002u64,
+        @cands_ambig[..],
+        @param_types[..],
+        @mutable scratch[..]
+    );
+    assert_equal_u32(r_ambig.status as u32, |argument_and_overload_substitution|::OVERLOAD_AMBIGUOUS as u32);
+    assert_equal_u64(r_ambig.candidates_checked, 2u64);
+}
+
+// 11. Remaining-arguments trimming takes the positional prefix/suffix fast path when aligned,
+//     falls back on permuted copied binders, and refuses changed binder properties or duplicates.
+public machine test_remaining_arguments_positional_fast_path_and_fallback()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let orig: [|application_dispatch|::OriginalBinderSpec; 3] = [
+        |application_dispatch|::OriginalBinderSpec { symbol: 10u32, kind: 1u8, bounds_hash: 100u64 },
+        |application_dispatch|::OriginalBinderSpec { symbol: 20u32, kind: 1u8, bounds_hash: 200u64 },
+        |application_dispatch|::OriginalBinderSpec { symbol: 30u32, kind: 2u8, bounds_hash: 300u64 }
+    ];
+    let enclosing: [u32; 1] = [10u32];
+    let copied_aligned: [|application_dispatch|::CopiedBinderSpec; 2] = [
+        |application_dispatch|::CopiedBinderSpec { generated_from: 20u32, kind: 1u8, bounds_hash: 200u64 },
+        |application_dispatch|::CopiedBinderSpec { generated_from: 30u32, kind: 2u8, bounds_hash: 300u64 }
+    ];
+    mutable pos_out: [u32; 4];
+
+    let r_fast: |application_dispatch|::RemainingTrimResult = |application_dispatch|::plan_remaining_arguments_trim(
+        @orig[..],
+        @enclosing[..],
+        @copied_aligned[..],
+        3u64,
+        @mutable pos_out[..]
+    );
+    assert_equal_u32(r_fast.status as u32, |application_dispatch|::TRIM_OK as u32);
+    assert_equal_bool(r_fast.used_positional_fast_path, true);
+    assert_equal_u64(r_fast.enclosing_count, 1u64);
+    assert_equal_u64(r_fast.remaining_count, 2u64);
+    assert_equal_u32(pos_out[0u64], 1u32);
+    assert_equal_u32(pos_out[1u64], 2u32);
+
+    // Permuted copied binders fall back cleanly and record exact original indices.
+    let copied_swapped: [|application_dispatch|::CopiedBinderSpec; 2] = [
+        |application_dispatch|::CopiedBinderSpec { generated_from: 30u32, kind: 2u8, bounds_hash: 300u64 },
+        |application_dispatch|::CopiedBinderSpec { generated_from: 20u32, kind: 1u8, bounds_hash: 200u64 }
+    ];
+    let r_fb: |application_dispatch|::RemainingTrimResult = |application_dispatch|::plan_remaining_arguments_trim(
+        @orig[..],
+        @enclosing[..],
+        @copied_swapped[..],
+        3u64,
+        @mutable pos_out[..]
+    );
+    assert_equal_u32(r_fb.status as u32, |application_dispatch|::TRIM_OK as u32);
+    assert_equal_bool(r_fb.used_positional_fast_path, false);
+    assert_equal_u32(pos_out[0u64], 2u32);
+    assert_equal_u32(pos_out[1u64], 1u32);
+
+    // Changed binder kind is rejected immediately.
+    let copied_bad: [|application_dispatch|::CopiedBinderSpec; 2] = [
+        |application_dispatch|::CopiedBinderSpec { generated_from: 20u32, kind: 9u8, bounds_hash: 200u64 },
+        |application_dispatch|::CopiedBinderSpec { generated_from: 30u32, kind: 2u8, bounds_hash: 300u64 }
+    ];
+    let r_bad: |application_dispatch|::RemainingTrimResult = |application_dispatch|::plan_remaining_arguments_trim(
+        @orig[..],
+        @enclosing[..],
+        @copied_bad[..],
+        3u64,
+        @mutable pos_out[..]
+    );
+    assert_equal_u32(r_bad.status as u32, |application_dispatch|::TRIM_ERR_BINDER_PROPERTY as u32);
+}
+
+// 12. Borrowed-key application index probe resolves hash collisions and distinguishes requirements/args.
+public machine test_borrowed_application_key_index_probe()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let empty: u32 = |application_dispatch|::APP_BUCKET_EMPTY;
+    let buckets: [u32; 4] = [empty, 0u32, 1u32, empty];
+    let entries: [|application_dispatch|::StoredAppKey; 2] = [
+        |application_dispatch|::StoredAppKey {
+            hash: 5u64,
+            template_slot: 10u32,
+            template_gen: 1u32,
+            has_requirement: false,
+            req_slot: 0u32,
+            req_gen: 0u32,
+            args_start: 0u32,
+            args_len: 2u32
+        },
+        |application_dispatch|::StoredAppKey {
+            hash: 5u64,
+            template_slot: 10u32,
+            template_gen: 1u32,
+            has_requirement: true,
+            req_slot: 77u32,
+            req_gen: 2u32,
+            args_start: 2u32,
+            args_len: 2u32
+        }
+    ];
+    let stored_args: [u64; 4] = [1001u64, 1002u64, 1001u64, 2002u64];
+    let q_first: [u64; 2] = [1001u64, 1002u64];
+    let q_second: [u64; 2] = [1001u64, 2002u64];
+    let q_miss: [u64; 2] = [1001u64, 9999u64];
+
+    let hit0: |application_dispatch|::AppProbeResult = |application_dispatch|::probe_application_key_index(
+        @buckets[..],
+        @entries[..],
+        @stored_args[..],
+        5u64,
+        10u32,
+        1u32,
+        false,
+        0u32,
+        0u32,
+        @q_first[..]
+    );
+    assert_equal_bool(hit0.found, true);
+    assert_equal_u32(hit0.entry_index, 0u32);
+    assert_equal_u64(hit0.probes, 1u64);
+
+    // Same hash collides on slot 1 and advances via linear probe to slot 2 (entry 1).
+    let hit1: |application_dispatch|::AppProbeResult = |application_dispatch|::probe_application_key_index(
+        @buckets[..],
+        @entries[..],
+        @stored_args[..],
+        5u64,
+        10u32,
+        1u32,
+        true,
+        77u32,
+        2u32,
+        @q_second[..]
+    );
+    assert_equal_bool(hit1.found, true);
+    assert_equal_u32(hit1.entry_index, 1u32);
+    assert_equal_u64(hit1.probes, 2u64);
+
+    // Unseen argument sequence probes past both occupied slots and stops at empty slot 3.
+    let miss: |application_dispatch|::AppProbeResult = |application_dispatch|::probe_application_key_index(
+        @buckets[..],
+        @entries[..],
+        @stored_args[..],
+        5u64,
+        10u32,
+        1u32,
+        true,
+        77u32,
+        2u32,
+        @q_miss[..]
+    );
+    assert_equal_bool(miss.found, false);
+    assert_equal_u64(miss.probes, 3u64);
+}
+
+// 13. Leaf-type pre-filter peels Reference/Slice/static FixedArray chains to Named/Unit
+//     without allocating staging tables, while flagging compound/const-expr and cycle nodes.
+public machine test_type_ref_embedded_expr_prefilter()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let none_idx: u32 = |declaration_copy|::TY_CHILD_NONE;
+    let nodes: [|declaration_copy|::TypeRefNodeSpec; 6] = [
+        |declaration_copy|::TypeRefNodeSpec {
+            kind: |declaration_copy|::TY_NODE_NAMED,
+            child_index: none_idx
+        },
+        |declaration_copy|::TypeRefNodeSpec { kind: |declaration_copy|::TY_NODE_SLICE, child_index: 0u32 },
+        |declaration_copy|::TypeRefNodeSpec {
+            kind: |declaration_copy|::TY_NODE_REFERENCE,
+            child_index: 1u32
+        },
+        |declaration_copy|::TypeRefNodeSpec {
+            kind: |declaration_copy|::TY_NODE_FIXED_ARRAY_STATIC_LEN,
+            child_index: 0u32
+        },
+        |declaration_copy|::TypeRefNodeSpec {
+            kind: |declaration_copy|::TY_NODE_COMPOUND_OR_EXPR,
+            child_index: none_idx
+        },
+        |declaration_copy|::TypeRefNodeSpec {
+            kind: |declaration_copy|::TY_NODE_REFERENCE,
+            child_index: 4u32
+        }
+    ];
+
+    // Pure leaf + wrapper chains skip staging completely.
+    let leaf_refs: [u32; 4] = [0u32, 2u32, 3u32, none_idx];
+    let leaf_summary: |declaration_copy|::TypeExprPrefilterSummary = |declaration_copy|::classify_type_ref_embedded_expr_scan(@nodes[..], @leaf_refs[..]);
+    assert_equal_bool(leaf_summary.any_needs_staging, false);
+    assert_equal_u64(leaf_summary.needs_staging_count, 0u64);
+    assert_equal_u64(leaf_summary.skipped_leaf_count, 4u64);
+
+    // Reference wrapping a compound/const-expr node triggers staging for that entry only.
+    let mixed_refs: [u32; 3] = [2u32, 5u32, 0u32];
+    let mixed_summary: |declaration_copy|::TypeExprPrefilterSummary = |declaration_copy|::classify_type_ref_embedded_expr_scan(@nodes[..], @mixed_refs[..]);
+    assert_equal_bool(mixed_summary.any_needs_staging, true);
+    assert_equal_u64(mixed_summary.needs_staging_count, 1u64);
+    assert_equal_u64(mixed_summary.skipped_leaf_count, 2u64);
+}
+
+// 14. Batched state-parameter copy promotes runtime-value binders on the root only,
+//     moves originals directly in `generate`, and skips lifetime cloning without an application.
+public machine test_batched_state_parameter_copy_and_originals_mode()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let root_gen: |declaration_copy|::BatchedStateCopyPlan = |declaration_copy|::plan_batched_state_parameters_copy(true, 2u64, 3u64, true, false);
+    assert_equal_u64(root_gen.total_state_params, 5u64);
+    assert_equal_u64(root_gen.promoted_prefix_len, 2u64);
+    assert_equal_bool(root_gen.move_originals_directly, true);
+    assert_equal_bool(root_gen.clone_lifetimes_for_generalize, true);
+
+    let child_copy: |declaration_copy|::BatchedStateCopyPlan = |declaration_copy|::plan_batched_state_parameters_copy(false, 2u64, 3u64, false, true);
+    assert_equal_u64(child_copy.total_state_params, 3u64);
+    assert_equal_u64(child_copy.promoted_prefix_len, 0u64);
+    assert_equal_bool(child_copy.move_originals_directly, false);
+    assert_equal_bool(child_copy.clone_lifetimes_for_generalize, false);
+}
+
+// 15. Static-argument replacement pre-check skips unchanged argument tuples and
+//     detects authored applications, operand matches, const expressions, and nested apps.
+public machine test_static_arguments_need_replacement_prefilter()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let params: [u32; 2] = [10u32, 20u32];
+    let unchanged: [|argument_and_overload_substitution|::StaticArgReplacementSpec; 2] = [
+        |argument_and_overload_substitution|::StaticArgReplacementSpec {
+            symbol: 99u32,
+            has_authored_application: false,
+            is_const_expr_type_ref: false,
+            has_nested_application: false
+        },
+        |argument_and_overload_substitution|::StaticArgReplacementSpec {
+            symbol: 100u32,
+            has_authored_application: false,
+            is_const_expr_type_ref: false,
+            has_nested_application: false
+        }
+    ];
+    assert_equal_bool(|argument_and_overload_substitution|::static_arguments_need_replacement(@unchanged[..], @params[..]), false);
+
+    let matched_param: [|argument_and_overload_substitution|::StaticArgReplacementSpec; 2] = [
+        |argument_and_overload_substitution|::StaticArgReplacementSpec {
+            symbol: 99u32,
+            has_authored_application: false,
+            is_const_expr_type_ref: false,
+            has_nested_application: false
+        },
+        |argument_and_overload_substitution|::StaticArgReplacementSpec {
+            symbol: 20u32,
+            has_authored_application: false,
+            is_const_expr_type_ref: false,
+            has_nested_application: false
+        }
+    ];
+    assert_equal_bool(|argument_and_overload_substitution|::static_arguments_need_replacement(@matched_param[..], @params[..]), true);
+
+    let const_expr_arg: [|argument_and_overload_substitution|::StaticArgReplacementSpec; 1] = [|argument_and_overload_substitution|::StaticArgReplacementSpec { symbol: 99u32, has_authored_application: false, is_const_expr_type_ref: true, has_nested_application: false }];
+    assert_equal_bool(|argument_and_overload_substitution|::static_arguments_need_replacement(@const_expr_arg[..], @params[..]), true);
+}
+
+// 16. Tracked projection-worklist folding collects only Member/Indexed nodes once,
+//     folds multi-depth nested projections across rounds, and stops on quiescence.
+public machine test_tracked_value_projection_fold_rounds()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let nodes: [|argument_and_overload_substitution|::ProjectionNodeSpec; 5] = [
+        |argument_and_overload_substitution|::ProjectionNodeSpec { handle: 1u32, is_projection: false, folds_on_round: 0u32 },
+        |argument_and_overload_substitution|::ProjectionNodeSpec { handle: 2u32, is_projection: true, folds_on_round: 1u32 },
+        |argument_and_overload_substitution|::ProjectionNodeSpec { handle: 3u32, is_projection: false, folds_on_round: 0u32 },
+        |argument_and_overload_substitution|::ProjectionNodeSpec { handle: 4u32, is_projection: true, folds_on_round: 2u32 },
+        |argument_and_overload_substitution|::ProjectionNodeSpec { handle: 5u32, is_projection: true, folds_on_round: 0u32 }
+    ];
+    mutable scratch: [u32; 8];
+    let summary: |argument_and_overload_substitution|::ProjectionFoldSummary = |argument_and_overload_substitution|::plan_value_projection_fold_rounds(
+        @nodes[..],
+        @mutable scratch[..]
+    );
+    assert_equal_u64(summary.initial_candidates, 3u64);
+    assert_equal_u64(summary.folded_total, 2u64);
+    assert_equal_u64(summary.rounds_run, 3u64);
+    assert_equal_u64(summary.remaining_candidates, 1u64);
+}
+
+// 17. Zero-alloc callable parameter checks gate `executable_application_template` probes
+//     and cheap-first open-application deferral short-circuits on callbacks and operands.
+public machine test_callable_parameter_gates_and_open_application_deferral()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    assert_equal_bool(|application_dispatch|::machine_has_callable_parameters(0u64, 0u64), false);
+    assert_equal_bool(|application_dispatch|::machine_has_callable_parameters(1u64, 0u64), true);
+    assert_equal_bool(|application_dispatch|::machine_has_callable_parameters(0u64, 1u64), true);
+
+    assert_equal_bool(|application_dispatch|::should_probe_executable_application_template(false, 0u64, 0u64), false);
+    assert_equal_bool(|application_dispatch|::should_probe_executable_application_template(true, 1u64, 0u64), false);
+    assert_equal_bool(|application_dispatch|::should_probe_executable_application_template(true, 0u64, 2u64), false);
+    assert_equal_bool(|application_dispatch|::should_probe_executable_application_template(true, 0u64, 0u64), true);
+
+    assert_equal_bool(|application_dispatch|::should_defer_open_application(true, false, false), true);
+    assert_equal_bool(|application_dispatch|::should_defer_open_application(false, true, false), true);
+    assert_equal_bool(|application_dispatch|::should_defer_open_application(false, false, true), true);
+    assert_equal_bool(|application_dispatch|::should_defer_open_application(false, false, false), false);
+}

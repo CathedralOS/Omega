@@ -1,0 +1,540 @@
+use atomic_calls.omg as ac;
+use items.omg as it;
+use machine_and_data_lowering.omg as mdl;
+
+public trait Stage03ItemsAndAtomicsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_atomic_call_selection_ordering_lattice_and_publish()
+    satisfies Stage03ItemsAndAtomicsTests::run
+    crashes? Trap
+{
+    let args: [|ac|::AtomicArgRow; 9] = [
+        |ac|::AtomicArgRow { expr_handle: 10u32, ordering_code: 1u8 },
+        |ac|::AtomicArgRow { expr_handle: 11u32, ordering_code: 2u8 },
+        |ac|::AtomicArgRow { expr_handle: 20u32, ordering_code: 255u8 },
+        |ac|::AtomicArgRow { expr_handle: 21u32, ordering_code: 2u8 },
+        |ac|::AtomicArgRow { expr_handle: 30u32, ordering_code: 255u8 },
+        |ac|::AtomicArgRow { expr_handle: 31u32, ordering_code: 255u8 },
+        |ac|::AtomicArgRow { expr_handle: 32u32, ordering_code: 3u8 },
+        |ac|::AtomicArgRow { expr_handle: 33u32, ordering_code: 1u8 },
+        |ac|::AtomicArgRow { expr_handle: 34u32, ordering_code: 2u8 }
+    ];
+
+    // 1. Valid atomic Load with Receive ordering
+    let load_ok: |ac|::AtomicSelectionResult = |ac|::select_parsed_atomic_call(
+        |ac|::AtomicCallInput {
+            operation: 1u8,
+            receiver_handle: 100u32,
+            receiver_is_atomic: true,
+            has_machine_arguments: false,
+            has_evidence_arguments: false,
+            has_operational_ack: false,
+            discards_result: false,
+            arg_start: 0u32,
+            arg_count: 1u32,
+            call_span: 500u32
+        },
+        @args[..]
+    );
+    require_true(load_ok.status == 1u8);
+    require_true(load_ok.plan_kind == 1u8);
+    require_true(load_ok.operand_count == 0u8);
+    require_true(load_ok.success_ordering == 1u8);
+
+    // 2. Invalid atomic Load with Publish ordering
+    let load_bad_ord: |ac|::AtomicSelectionResult = |ac|::select_parsed_atomic_call(
+        |ac|::AtomicCallInput {
+            operation: 1u8,
+            receiver_handle: 100u32,
+            receiver_is_atomic: true,
+            has_machine_arguments: false,
+            has_evidence_arguments: false,
+            has_operational_ack: false,
+            discards_result: false,
+            arg_start: 1u32,
+            arg_count: 1u32,
+            call_span: 501u32
+        },
+        @args[..]
+    );
+    require_true(load_bad_ord.status == 3u8);
+
+    // 3. Valid atomic Store statement, and rejected discards_result store
+    let store_ok: |ac|::AtomicSelectionResult = |ac|::select_atomic_store_statement(
+        |ac|::AtomicCallInput {
+            operation: 2u8,
+            receiver_handle: 101u32,
+            receiver_is_atomic: true,
+            has_machine_arguments: false,
+            has_evidence_arguments: false,
+            has_operational_ack: false,
+            discards_result: false,
+            arg_start: 2u32,
+            arg_count: 2u32,
+            call_span: 502u32
+        },
+        @args[..]
+    );
+    require_true(store_ok.status == 1u8);
+    require_true(store_ok.plan_kind == 2u8);
+    require_true(store_ok.operand_count == 1u8);
+    require_true(store_ok.operand_0 == 20u32);
+    require_true(store_ok.success_ordering == 2u8);
+
+    let store_discarded: |ac|::AtomicSelectionResult = |ac|::select_atomic_store_statement(
+        |ac|::AtomicCallInput {
+            operation: 2u8,
+            receiver_handle: 101u32,
+            receiver_is_atomic: true,
+            has_machine_arguments: false,
+            has_evidence_arguments: false,
+            has_operational_ack: false,
+            discards_result: true,
+            arg_start: 2u32,
+            arg_count: 2u32,
+            call_span: 502u32
+        },
+        @args[..]
+    );
+    require_true(store_discarded.status == 2u8);
+
+    // 4. Update initializer single-parse selection: Swap selected, Load skipped
+    let swap_init: |ac|::AtomicSelectionResult = |ac|::select_update_initializer(
+        |ac|::AtomicCallInput {
+            operation: 8u8,
+            receiver_handle: 102u32,
+            receiver_is_atomic: true,
+            has_machine_arguments: false,
+            has_evidence_arguments: false,
+            has_operational_ack: false,
+            discards_result: false,
+            arg_start: 2u32,
+            arg_count: 2u32,
+            call_span: 503u32
+        },
+        @args[..]
+    );
+    require_true(swap_init.status == 1u8);
+    require_true(swap_init.plan_kind == 4u8);
+    require_true(swap_init.operand_0 == 20u32);
+
+    let load_not_update: |ac|::AtomicSelectionResult = |ac|::select_update_initializer(
+        |ac|::AtomicCallInput {
+            operation: 1u8,
+            receiver_handle: 102u32,
+            receiver_is_atomic: true,
+            has_machine_arguments: false,
+            has_evidence_arguments: false,
+            has_operational_ack: false,
+            discards_result: false,
+            arg_start: 0u32,
+            arg_count: 1u32,
+            call_span: 503u32
+        },
+        @args[..]
+    );
+    require_true(load_not_update.status == 0u8);
+
+    // 5. CompareExchange with ReceivePublish / Receive succeeds; ReceivePublish / Publish fails
+    let cas_ok: |ac|::AtomicSelectionResult = |ac|::select_parsed_atomic_call(
+        |ac|::AtomicCallInput {
+            operation: 9u8,
+            receiver_handle: 103u32,
+            receiver_is_atomic: true,
+            has_machine_arguments: false,
+            has_evidence_arguments: false,
+            has_operational_ack: false,
+            discards_result: false,
+            arg_start: 4u32,
+            arg_count: 4u32,
+            call_span: 504u32
+        },
+        @args[..]
+    );
+    require_true(cas_ok.status == 1u8);
+    require_true(cas_ok.plan_kind == 5u8);
+    require_true(cas_ok.operand_count == 2u8);
+    require_true(cas_ok.operand_0 == 30u32);
+    require_true(cas_ok.operand_1 == 31u32);
+    require_true(cas_ok.success_ordering == 3u8);
+    require_true(cas_ok.failure_ordering == 1u8);
+
+    require_true(!|ac|::ordering_valid_compare_exchange_failure(3u8, 2u8));
+    require_true(!|ac|::ordering_valid_compare_exchange_failure(1u8, 4u8));
+    require_true(|ac|::ordering_valid_compare_exchange_failure(4u8, 4u8));
+    require_true(!|ac|::ordering_valid_for_store(1u8));
+    require_true(|ac|::ordering_valid_for_load(4u8));
+
+    // 6. Extra machine/evidence/ack arguments rejected
+    let extra_args: |ac|::AtomicSelectionResult = |ac|::select_parsed_atomic_call(
+        |ac|::AtomicCallInput {
+            operation: 1u8,
+            receiver_handle: 100u32,
+            receiver_is_atomic: true,
+            has_machine_arguments: true,
+            has_evidence_arguments: false,
+            has_operational_ack: false,
+            discards_result: false,
+            arg_start: 0u32,
+            arg_count: 1u32,
+            call_span: 505u32
+        },
+        @args[..]
+    );
+    require_true(extra_args.status == 2u8);
+
+    // 7. In-place atomic selection publication
+    mutable selections: [|ac|::AtomicSelectionRow; 4] = [
+        |ac|::AtomicSelectionRow {
+            kind: 0u8,
+            span: 500u32,
+            target_kind: 1u8,
+            intrinsic_op: 0u8,
+            attached_event: 0u32
+        },
+        |ac|::AtomicSelectionRow {
+            kind: 1u8,
+            span: 500u32,
+            target_kind: 1u8,
+            intrinsic_op: 0u8,
+            attached_event: 0u32
+        },
+        |ac|::AtomicSelectionRow {
+            kind: 1u8,
+            span: 500u32,
+            target_kind: 2u8,
+            intrinsic_op: 1u8,
+            attached_event: 0u32
+        },
+        |ac|::AtomicSelectionRow {
+            kind: 1u8,
+            span: 500u32,
+            target_kind: 2u8,
+            intrinsic_op: 2u8,
+            attached_event: 0u32
+        }
+    ];
+    let occs_ok: [u32; 3] = [0u32, 1u32, 2u32];
+    let pub_ok: |ac|::AtomicPublishOutcome = |ac|::publish_atomic_call_selection(1u8, 500u32, 777u32, @occs_ok[..], @mutable selections[..]);
+    require_true(pub_ok.status == 0u8);
+    require_true(pub_ok.finalized_count == 1u32);
+    require_true(pub_ok.attached_count == 2u32);
+    require_true(selections[1u64].target_kind == 2u8);
+    require_true(selections[1u64].intrinsic_op == 1u8);
+    require_true(selections[1u64].attached_event == 777u32);
+    require_true(selections[2u64].attached_event == 777u32);
+    require_true(selections[0u64].attached_event == 0u32);
+
+    let occs_conflict: [u32; 1] = [3u32];
+    let pub_conflict: |ac|::AtomicPublishOutcome = |ac|::publish_atomic_call_selection(1u8, 500u32, 778u32, @occs_conflict[..], @mutable selections[..]);
+    require_true(pub_conflict.status == 2u8);
+}
+
+public machine test_domain_progress_profile_cleanup_type_alias_and_conformance_items()
+    satisfies Stage03ItemsAndAtomicsTests::run
+    crashes? Trap
+{
+    // 1. ProgressProfile domain validation
+    require_true(|it|::validate_progress_profile_domain(|it|::DomainHeaderRow {
+        classification: 1u8,
+        has_alias: false,
+        predicate_presence: 0u8,
+        fact_count: 0u32,
+        has_access_policy: true
+    }) == 0u8);
+    require_true(|it|::validate_progress_profile_domain(|it|::DomainHeaderRow {
+        classification: 1u8,
+        has_alias: true,
+        predicate_presence: 0u8,
+        fact_count: 0u32,
+        has_access_policy: true
+    }) == 1u8);
+    require_true(|it|::validate_progress_profile_domain(|it|::DomainHeaderRow {
+        classification: 1u8,
+        has_alias: false,
+        predicate_presence: 1u8,
+        fact_count: 0u32,
+        has_access_policy: true
+    }) == 2u8);
+    require_true(|it|::validate_progress_profile_domain(|it|::DomainHeaderRow {
+        classification: 1u8,
+        has_alias: false,
+        predicate_presence: 0u8,
+        fact_count: 2u32,
+        has_access_policy: true
+    }) == 2u8);
+    require_true(|it|::validate_progress_profile_domain(|it|::DomainHeaderRow {
+        classification: 1u8,
+        has_alias: false,
+        predicate_presence: 0u8,
+        fact_count: 0u32,
+        has_access_policy: false
+    }) == 3u8);
+    require_true(|it|::validate_progress_profile_domain(|it|::DomainHeaderRow {
+        classification: 0u8,
+        has_alias: true,
+        predicate_presence: 1u8,
+        fact_count: 3u32,
+        has_access_policy: false
+    }) == 0u8);
+
+    // 2. Domain cleanup lifetime binding (empty fast path + indexed lookup + arity mismatch)
+    let machines: [|it|::CleanupMachineRow; 1] = [|it|::CleanupMachineRow { machine_symbol: 10u32, lifetime_param_start: 0u32, lifetime_param_count: 2u32, }];
+    let machine_lps: [u32; 2] = [100u32, 101u32];
+    let valid_args: [u32; 2] = [200u32, 201u32];
+    let bad_args: [u32; 1] = [200u32];
+    mutable bindings: [|it|::CleanupLifetimeBinding; 2] = [
+        |it|::CleanupLifetimeBinding { parameter_name_id: 0u32, argument_name_id: 0u32 },
+        |it|::CleanupLifetimeBinding { parameter_name_id: 0u32, argument_name_id: 0u32 }
+    ];
+
+    let fast_empty: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(
+        0u32,
+        true,
+        @machines[..],
+        @machine_lps[..],
+        @valid_args[0u64..0u64],
+        @mutable bindings[..]
+    );
+    require_true(fast_empty.status == 0u8);
+    require_true(fast_empty.bound_count == 0u32);
+    require_true(!fast_empty.looked_up_machine);
+
+    let bound_ok: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(0u32, true, @machines[..], @machine_lps[..], @valid_args[..], @mutable bindings[..]);
+    require_true(bound_ok.status == 0u8);
+    require_true(bound_ok.bound_count == 2u32);
+    require_true(bound_ok.looked_up_machine);
+    require_true(bindings[0u64].parameter_name_id == 100u32);
+    require_true(bindings[0u64].argument_name_id == 200u32);
+    require_true(bindings[1u64].parameter_name_id == 101u32);
+    require_true(bindings[1u64].argument_name_id == 201u32);
+
+    let bound_arity_err: |it|::CleanupBindOutcome = |it|::bind_cleanup_lifetimes(
+        0u32,
+        true,
+        @machines[..],
+        @machine_lps[..],
+        @bad_args[..],
+        @mutable bindings[..]
+    );
+    require_true(bound_arity_err.status == 1u8);
+
+    // 3. Type alias asserted multiplicity check
+    require_true(|it|::check_type_alias_multiplicity(0u8, 2u8) == 0u8);
+    require_true(|it|::check_type_alias_multiplicity(1u8, 1u8) == 0u8);
+    require_true(|it|::check_type_alias_multiplicity(3u8, 3u8) == 0u8);
+    require_true(|it|::check_type_alias_multiplicity(1u8, 2u8) == 1u8);
+    require_true(|it|::check_type_alias_multiplicity(3u8, 2u8) == 1u8);
+
+    // 4. Conformance refinement refusal and trait lifetime ordinal binding
+    let conf_lps: [u32; 3] = [50u32, 60u32, 70u32];
+    let trait_largs: [u32; 2] = [70u32, 50u32];
+    let bad_trait_largs: [u32; 1] = [99u32];
+    mutable out_ords: [u32; 2] = [0u32, 0u32];
+
+    let ref_err: |it|::ConformanceBindOutcome = |it|::validate_conformance_target_and_bind_lifetimes(
+        true,
+        @conf_lps[..],
+        @trait_largs[0u64..0u64],
+        @mutable out_ords[..]
+    );
+    require_true(ref_err.status == 1u8);
+
+    let conf_empty: |it|::ConformanceBindOutcome = |it|::validate_conformance_target_and_bind_lifetimes(
+        false,
+        @conf_lps[..],
+        @trait_largs[0u64..0u64],
+        @mutable out_ords[..]
+    );
+    require_true(conf_empty.status == 0u8);
+    require_true(conf_empty.ordinal_count == 0u32);
+
+    let conf_ok: |it|::ConformanceBindOutcome = |it|::validate_conformance_target_and_bind_lifetimes(
+        false,
+        @conf_lps[..],
+        @trait_largs[..],
+        @mutable out_ords[..]
+    );
+    require_true(conf_ok.status == 0u8);
+    require_true(conf_ok.ordinal_count == 2u32);
+    require_true(out_ords[0u64] == 2u32);
+    require_true(out_ords[1u64] == 0u32);
+
+    let conf_missing: |it|::ConformanceBindOutcome = |it|::validate_conformance_target_and_bind_lifetimes(
+        false,
+        @conf_lps[..],
+        @bad_trait_largs[..],
+        @mutable out_ords[..]
+    );
+    require_true(conf_missing.status == 2u8);
+}
+
+public machine test_generic_data_derivation_and_body_completion_checks()
+    satisfies Stage03ItemsAndAtomicsTests::run
+    crashes? Trap
+{
+    let none_check: |mdl|::GenericDataOriginCheck = |mdl|::GenericDataOriginCheck {
+        template_source_backed: false,
+        template_symbol: 0u32,
+        closed_owner_symbol: 0u32,
+        machine_symbol: 10u32,
+        machine_attached_data: 0u32,
+        template_found: false,
+        owner_found: false,
+        template_has_nested_origin: false,
+        spans_match: false,
+        visibility_and_mode_match: false,
+        machine_has_type_params: false,
+        owner_generic_base_matches_template_data: false
+    };
+    require_true(|mdl|::validate_generic_data_derivation(none_check) == |mdl|::DERIVATION_NONE);
+
+    let valid_check: |mdl|::GenericDataOriginCheck = |mdl|::GenericDataOriginCheck {
+        template_source_backed: true,
+        template_symbol: 20u32,
+        closed_owner_symbol: 30u32,
+        machine_symbol: 10u32,
+        machine_attached_data: 30u32,
+        template_found: true,
+        owner_found: true,
+        template_has_nested_origin: false,
+        spans_match: true,
+        visibility_and_mode_match: true,
+        machine_has_type_params: false,
+        owner_generic_base_matches_template_data: true
+    };
+    require_true(|mdl|::validate_generic_data_derivation(valid_check) == |mdl|::DERIVATION_VALID);
+
+    let bad_nested: |mdl|::GenericDataOriginCheck = |mdl|::GenericDataOriginCheck {
+        template_source_backed: true,
+        template_symbol: 20u32,
+        closed_owner_symbol: 30u32,
+        machine_symbol: 10u32,
+        machine_attached_data: 30u32,
+        template_found: true,
+        owner_found: true,
+        template_has_nested_origin: true,
+        spans_match: true,
+        visibility_and_mode_match: true,
+        machine_has_type_params: false,
+        owner_generic_base_matches_template_data: true
+    };
+    require_true(|mdl|::validate_generic_data_derivation(bad_nested) == |mdl|::DERIVATION_INVALID);
+
+    // Body completion: valid without witness skips ranking-view scan; removed state fails.
+    let ok_comp: |mdl|::BodyCompletionOutcome = |mdl|::validate_machine_body_completion(|mdl|::BodyCompletionCheck {
+        source_is_complete: true,
+        typed_is_deferred: true,
+        symbols_match: true,
+        source_owned_count: 1u32,
+        typed_owned_count: 1u32,
+        all_owned_match_and_uninit: true,
+        source_conformance_count: 1u32,
+        typed_conformance_count: 1u32,
+        source_state_count: 3u32,
+        retained_state_count: 1u32,
+        has_implementation_witness: false
+    });
+    require_true(ok_comp.status == |mdl|::COMPLETE_OK && !ok_comp.needs_ranking_view_scan && ok_comp.new_states_to_lower == 2u32);
+
+    let bad_states: |mdl|::BodyCompletionOutcome = |mdl|::validate_machine_body_completion(|mdl|::BodyCompletionCheck {
+        source_is_complete: true,
+        typed_is_deferred: true,
+        symbols_match: true,
+        source_owned_count: 0u32,
+        typed_owned_count: 0u32,
+        all_owned_match_and_uninit: true,
+        source_conformance_count: 0u32,
+        typed_conformance_count: 0u32,
+        source_state_count: 1u32,
+        retained_state_count: 2u32,
+        has_implementation_witness: true
+    });
+    require_true(bad_states.status == |mdl|::COMPLETE_ERR_STATE_REMOVED);
+}
+
+public machine test_data_parameter_partitioning_and_cleanup_subject()
+    satisfies Stage03ItemsAndAtomicsTests::run
+    crashes? Trap
+{
+    let mixed: [bool; 4] = [false, true, false, true];
+    let p_gen: |mdl|::DataParamPartition = |mdl|::partition_data_type_parameters(@mixed[..], false);
+    require_true(p_gen.public_count == 2u64 && p_gen.hidden_package_count == 2u64);
+    require_true(p_gen.cleanup_subject_strategy == |mdl|::CLEANUP_SUBJ_GENERIC_PARAMS);
+
+    let p_inst: |mdl|::DataParamPartition = |mdl|::partition_data_type_parameters(@mixed[..], true);
+    require_true(p_inst.cleanup_subject_strategy == |mdl|::CLEANUP_SUBJ_GENERIC_INSTANCE);
+
+    let hidden_only: [bool; 2] = [true, true];
+    let p_nullary: |mdl|::DataParamPartition = |mdl|::partition_data_type_parameters(@hidden_only[..], false);
+    require_true(p_nullary.public_count == 0u64 && p_nullary.hidden_package_count == 2u64);
+    require_true(p_nullary.cleanup_subject_strategy == |mdl|::CLEANUP_SUBJ_NAMED_NULLARY);
+}
+
+public machine test_machine_header_fast_paths_and_owned_data_cow_gate()
+    satisfies Stage03ItemsAndAtomicsTests::run
+    crashes? Trap
+{
+    let top_plain: |mdl|::HeaderLoweringPlan = |mdl|::plan_machine_header_fast_paths(false, 0u32);
+    require_true(!top_plain.needs_enclosing_parameters && !top_plain.needs_conformance_bounds && !top_plain.clones_implementation_witness);
+
+    let top_bounded: |mdl|::HeaderLoweringPlan = |mdl|::plan_machine_header_fast_paths(false, 2u32);
+    require_true(!top_bounded.needs_enclosing_parameters && top_bounded.needs_conformance_bounds && !top_bounded.clones_implementation_witness);
+
+    let nested_plain: |mdl|::HeaderLoweringPlan = |mdl|::plan_machine_header_fast_paths(true, 0u32);
+    require_true(nested_plain.needs_enclosing_parameters && nested_plain.needs_conformance_bounds && !nested_plain.clones_implementation_witness);
+
+    require_true(|mdl|::decide_owned_data_update(10u32, 10u32, false, false) == |mdl|::OWNED_UPDATE_SKIP_COW);
+    require_true(|mdl|::decide_owned_data_update(10u32, 10u32, false, true) == |mdl|::OWNED_UPDATE_LOWER_INIT);
+    require_true(|mdl|::decide_owned_data_update(10u32, 11u32, false, false) == |mdl|::OWNED_UPDATE_MISMATCH);
+    require_true(|mdl|::decide_owned_data_update(10u32, 10u32, true, false) == |mdl|::OWNED_UPDATE_MISMATCH);
+}
+
+public machine test_state_proof_output_execution_and_scalar_selection()
+    satisfies Stage03ItemsAndAtomicsTests::run
+    crashes? Trap
+{
+    // Non-direct or missing target defaults to executing
+    require_true(|mdl|::proof_output_call_requires_execution(false, false, false, true, 1u32, 0u32));
+    require_true(|mdl|::proof_output_call_requires_execution(true, false, false, true, 1u32, 0u32));
+    // Checked single-state empty body with void return does not require runtime execution
+    require_true(!|mdl|::proof_output_call_requires_execution(true, true, true, true, 1u32, 0u32));
+    // Non-empty statements or non-CheckedBody or multi-state with void return requires execution
+    require_true(|mdl|::proof_output_call_requires_execution(true, true, true, true, 1u32, 2u32));
+    require_true(|mdl|::proof_output_call_requires_execution(true, true, true, false, 1u32, 0u32));
+    require_true(|mdl|::proof_output_call_requires_execution(true, true, true, true, 2u32, 0u32));
+    // Non-void return already has synthesized local, so no separate runtime call needed
+    require_true(!|mdl|::proof_output_call_requires_execution(true, true, false, false, 2u32, 3u32));
+
+    let sel_rt: |mdl|::ProofOutputCallSelection = |mdl|::classify_proof_output_call_selection(true, false, 0u32, 0u32);
+    require_true(sel_rt.status == |mdl|::CALL_SEL_NONE);
+
+    let sel_synth: |mdl|::ProofOutputCallSelection = |mdl|::classify_proof_output_call_selection(false, true, 0u32, 0u32);
+    require_true(sel_synth.status == |mdl|::CALL_SEL_NONE);
+
+    let sel_one: |mdl|::ProofOutputCallSelection = |mdl|::classify_proof_output_call_selection(false, false, 1u32, 42u32);
+    require_true(sel_one.status == |mdl|::CALL_SEL_SINGLE && sel_one.selected_occurrence == 42u32);
+
+    let sel_zero: |mdl|::ProofOutputCallSelection = |mdl|::classify_proof_output_call_selection(false, false, 0u32, 0u32);
+    require_true(sel_zero.status == |mdl|::CALL_SEL_COUNT_ERROR);
+
+    let sel_two: |mdl|::ProofOutputCallSelection = |mdl|::classify_proof_output_call_selection(false, false, 2u32, 42u32);
+    require_true(sel_two.status == |mdl|::CALL_SEL_COUNT_ERROR);
+}
