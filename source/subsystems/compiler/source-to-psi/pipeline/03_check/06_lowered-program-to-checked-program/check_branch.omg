@@ -261,6 +261,11 @@ public machine tighten_branch(
                                 let pid: u64 = ins.arg0;
                                 let p_ok: bool = pid > 0 && pid < |psi|::MAX_PLACES && cs.place_ver[pid] == 0;
                                 transition {
+                                    // A postcondition names the integer value produced by this
+                                    // particular call. Reuse that value without replaying the call
+                                    // or treating its arguments as unchanged.
+                                    (op == |psi|::OP_CALL || op == |psi|::OP_CALL_INDIRECT) && ins.dst == v && v > 0 && v < |psi|::MAX_VALS && v <= ir.val_count && cs.val_known[v] == 1 && |cint|::is_interval_int_ty(ir.vals[v].type_id) ->
+                                        run_ewl(ir, cs, ewl, ncnt, steps + 1),
                                     op == |psi|::OP_CONST_INT -> run_ewl(ir, cs, ewl, ncnt, steps + 1),
                                     (op == |psi|::OP_READ || op == |psi|::OP_FIELD_READ || op == |psi|::OP_DEREF_FIELD_READ || op == |psi|::OP_SLICE_LEN || op == |psi|::OP_GET_TAG || op == |psi|::OP_CASE_PAYLOAD) && p_ok ->
                                         run_ewl(ir, cs, ewl, ncnt, steps + 1),

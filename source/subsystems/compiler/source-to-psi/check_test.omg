@@ -8182,6 +8182,29 @@ machine check_wide_field_join_calls(
     require_true(!compile_and_check_mono(join_cond_zero_write, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW);
 }
 
+machine check_guarded_call_results(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let positive: @[u8] = "machine next(y:u64,x:u64)->u64 ensures result == 0 || result < x { transition y > 0 && y < x && y < 1024 { true -> y, _ -> 0 } } machine walk(y:u64,first:u64,x:u64)->u64 terminates by x { let n:u64 = next(y,x); transition n > 0 { true -> walk(y,first,n), _ -> 0 } }";
+    require_true(compile_and_check_mono(positive, ts, prog, mono, ir, cs));
+    let nested: @[u8] = "machine next(y:u64,x:u64)->u64 ensures result == 0 || (result < x && result < 1024) { transition y > 0 && y < x && y < 1024 { true -> y, _ -> 0 } } machine walk(y:u64,first:u64,x:u64)->u64 terminates by x { let n:u64 = next(y,x); transition first > 0 && n >= first && n < 1024 { true -> walk(y,first,n), _ -> 0 } }";
+    require_true(compile_and_check_mono(nested, ts, prog, mono, ir, cs));
+    let weak: @[u8] = "machine next(y:u64,x:u64)->u64 ensures result == 0 || result <= x { transition y > 0 && y < x && y < 1024 { true -> y, _ -> 0 } } machine walk(y:u64,first:u64,x:u64)->u64 terminates by x { let n:u64 = next(y,x); transition first > 0 && n >= first && n < 1024 { true -> walk(y,first,n), _ -> 0 } }";
+    require_true(!compile_and_check_mono(weak, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
+    let unguarded: @[u8] = "machine next(y:u64,x:u64)->u64 ensures result == 0 || result < x { transition y > 0 && y < x && y < 1024 { true -> y, _ -> 0 } } machine walk(y:u64,first:u64,x:u64)->u64 terminates by x { let n:u64 = next(y,x); transition n < 1024 { true -> walk(y,first,n), _ -> 0 } }";
+    require_true(!compile_and_check_mono(unguarded, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
+    let changed: @[u8] = "machine next(y:u64,x:u64)->u64 ensures result == 0 || result < x { transition y > 0 && y < x && y < 1024 { true -> y, _ -> 0 } } machine walk(y:u64,first:u64,x:u64)->u64 terminates by x { mutable n:u64 = next(y,x); n = x; transition n > 0 { true -> walk(y,first,n), _ -> 0 } }";
+    require_true(!compile_and_check_mono(changed, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
+}
+
 machine check_wide_field_preconditions(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
