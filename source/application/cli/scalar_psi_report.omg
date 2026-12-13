@@ -3,6 +3,8 @@ use {omega}/language/core/authority/process_authority.omg;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_codec}/scalar_inspection.omg as inspect;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_psi}/sync-executable/report.omg as sync_report;
 use {wire}/digest_encoder.omg as digest;
 use {system}/console.omg;
 
@@ -17,12 +19,170 @@ public machine write_program(
     reaches |process_authority|::StandardOutput
     terminates?
 {
-    transition ranges(program, params.length, ops.length, arguments.length, 0) && write_entry(selected, program.entry) {
+    mutable sync: ScalarSynchronization;
+    transition ranges(program, params.length, ops.length, arguments.length, 0) && project_synchronization(program, @mutable sync) && write_entry(
+            selected,
+            program.entry
+        ) {
         false -> false,
         true -> {
             write_machines(program, params, ops, arguments, 0);
+            write_synchronization(program, ops, @sync);
             finish(@program.identity.program_fingerprint);
             true
+        }
+    }
+}
+
+// The closed scalar profile admits only local operations, direct calls
+// and ordinary terminators. Each contributes a zero row, including in
+// unselected machines. An absent entry adds one global obligation first.
+public data ScalarSynchronization {
+    summary: |pops|::SynchronizationReport;
+    starts: [u64; 128];
+    tags: [u8; 6144];
+}
+
+public machine project_synchronization(
+    program: @|inspect|::ScalarProgram,
+    sync: @mutable ScalarSynchronization
+) -> bool {
+    sync.summary = |pops|::SynchronizationReport { .. };
+    let entry: bool = match program.entry {
+        |prefix|::CallableEntry::None -> observe(sync, 255),
+        |prefix|::CallableEntry::Machine { id } -> id != 0,
+        _ -> false
+    };
+    entry && machines(program, sync, 0)
+
+    machine machines(
+        program: @|inspect|::ScalarProgram,
+        sync: @mutable ScalarSynchronization,
+        i: u64
+    ) -> bool
+        requires i <= program.count
+        terminates by program.count - i
+    {
+        transition {
+            i == program.count -> true,
+            i >= program.machines.length || i >= sync.starts.length -> false,
+            _ -> {
+                let body: |scalar|::ScalarBodyResult = program.machines[i].body;
+                sync.starts[i] = sync.summary.rows;
+                transition body.block_count != 0 && local_rows(sync, body.operation_count) && local_rows(sync, body.block_count) {
+                    true -> machines(program, sync, i + 1),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine local_rows(
+        sync: @mutable ScalarSynchronization,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            !observe(sync, 0) -> false,
+            _ -> local_rows(sync, remaining - 1)
+        }
+    }
+
+    machine observe(
+        sync: @mutable ScalarSynchronization,
+        tag: u8
+    ) -> bool {
+        let row: u64 = sync.summary.rows;
+        transition row < sync.tags.length {
+            true -> {
+                sync.tags[row] = tag;
+                sync.summary = |sync_report|::observe(sync.summary, tag);
+                true
+            },
+            _ -> false
+        }
+    }
+}
+
+machine write_synchronization(
+    program: @|inspect|::ScalarProgram,
+    ops: @[|scalar|::ScalarOperation],
+    sync: @ScalarSynchronization
+)
+    reaches |process_authority|::StandardOutput
+    terminates?
+{
+    let summary: |pops|::SynchronizationReport = sync.summary;
+    |console|::Console::write("psisync-v6.1 report rows=");
+    |output|::write_u64(summary.rows);
+    |console|::Console::write(" obligations=");
+    |output|::write_u64(summary.obligations);
+    |console|::Console::write(" first_row=");
+    |output|::write_u64(summary.first_row);
+    |console|::Console::write(" first_tag=");
+    |output|::write_u64(summary.first_tag as u64);
+    layout(program, ops, sync, 0);
+    |console|::Console::write(" map=");
+    mutable hex: [u8; 12288];
+    match summary.rows <= sync.tags.length {
+        true -> {
+            let encoded: |digest|::HexEncodeResult = |digest|::hex_encode(@sync.tags[..summary.rows], @mutable hex[..]);
+            match encoded.ok && encoded.out_len <= hex.length {
+                true -> |console|::Console::write_line(@hex[..encoded.out_len]),
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+
+    machine layout(
+        program: @|inspect|::ScalarProgram,
+        ops: @[|scalar|::ScalarOperation],
+        sync: @ScalarSynchronization,
+        i: u64
+    )
+        reaches |process_authority|::StandardOutput
+        terminates?
+    {
+        transition {
+            i >= program.count || i >= program.machines.length || i >= sync.starts.length -> {},
+            _ -> {
+                let row: |inspect|::MachineSummary = program.machines[i];
+                match i == 0 {
+                    true -> |console|::Console::write(" layout="),
+                    _ -> |console|::Console::write(",")
+                };
+                |output|::write_u64(row.id);
+                |console|::Console::write(":");
+                |output|::write_u64(sync.starts[i]);
+                callees(ops, row.first_operation, row.body.operation_count);
+                layout(program, ops, sync, i + 1)
+            }
+        }
+    }
+
+    machine callees(
+        ops: @[|scalar|::ScalarOperation],
+        i: u64,
+        remaining: u64
+    )
+        reaches |process_authority|::StandardOutput
+        terminates?
+    {
+        transition {
+            remaining == 0 || i >= ops.length -> {},
+            _ -> {
+                match |scalar|::direct_call(ops[i].kind) {
+                    true -> {
+                        |console|::Console::write(":");
+                        |output|::write_u64(ops[i].callee);
+                    },
+                    _ -> {}
+                };
+                callees(ops, i + 1, remaining - 1)
+            }
         }
     }
 }

@@ -17,6 +17,7 @@ use self_tests/lang_module_resolution_test.omg as mod_test;
 use self_tests/psi_opt_build_test.omg as m25_test;
 use self_tests/backend_dynlink_abi_test.omg as m26_test;
 use self_tests/psi_interpreter_cli_test.omg as m27_test;
+use self_tests/scalar_psi_report_test.omg;
 use self_tests/pkg_exact_math_txn_test.omg as m28_test;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
