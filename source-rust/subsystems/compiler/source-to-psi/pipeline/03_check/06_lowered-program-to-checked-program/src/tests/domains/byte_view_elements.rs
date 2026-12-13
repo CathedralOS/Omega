@@ -529,6 +529,42 @@ fn a_subslice_keeps_the_selected_bytes_and_exact_extent() {
 }
 
 #[test]
+fn a_subslice_of_a_returned_window_keeps_the_indexed_inline_field() {
+    let source = r#"
+        data Row { bytes: [u8; 4]; length: u64; }
+        data Table { rows: [Row; 2]; }
+        machine prefix(row: @Row) -> @[u8] {
+            transition row.length <= 4 {
+                true -> @row.bytes[0..row.length],
+                false -> @row.bytes[0..0]
+            }
+        }
+        machine consume(bytes: @[u8]) {}
+        machine build_entry(table: @Table, index: u64) requires index < 2 {
+            let bytes: @[u8] = prefix(@table.rows[index]);
+            match bytes.length > 1 {
+                true -> consume(@bytes[1..bytes.length]),
+                false -> {}
+            };
+        }
+    "#;
+    assert_eq!(
+        verdict(&source.replace("rows[index]", "rows[1]")),
+        "accepted"
+    );
+    assert_eq!(verdict(source), "accepted");
+
+    // The row has four bytes, but its returned prefix can be shorter.
+    let past_end = source.replace("1..bytes.length", "1..4");
+    assert!(verdict(&past_end).starts_with("rejected"));
+
+    let upgrade = source
+        .replace("consume(bytes: @[u8])", "consume(bytes: @mutable [u8])")
+        .replace("consume(@bytes", "consume(@mutable bytes");
+    assert_ne!(verdict(&upgrade), "accepted");
+}
+
+#[test]
 fn mutable_windows_reborrow_the_same_backing_without_moving_the_parent() {
     let source = r#"
         machine write(bytes: @mutable [u8]) requires bytes.length > 0 { bytes[0] = 7; }
