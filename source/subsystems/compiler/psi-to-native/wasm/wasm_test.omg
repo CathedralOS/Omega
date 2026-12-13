@@ -1689,3 +1689,110 @@ public machine test_wasm_stackifier_scope_crossing_dsu(
     require_ok(fwd_spans[3u64].start_pos == 6u64);
     require_ok(fwd_spans[4u64].start_pos == 0u64);
 }
+
+public machine test_wasm_codec_validator_wit_and_storage_soundness(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // 1. OP_DROP_TAG no longer collides with OP_I64_ADD and encodes to 0x1A; OP_I32_ADD encodes to 0x6A.
+    require_ok(|lss|::OP_DROP_TAG != |am|::OP_I64_ADD);
+    let drop_res: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|lss|::OP_DROP_TAG));
+    require_ok(drop_res.status == |leb|::CODEC_OK && drop_res.next_cursor == 1u64 && bufs.bytes_buf[0u64] == 0x1Au8);
+    let add32_res: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|lss|::OP_I32_ADD_TAG));
+    require_ok(add32_res.status == |leb|::CODEC_OK && add32_res.next_cursor == 1u64 && bufs.bytes_buf[0u64] == 0x6Au8);
+    let i64_add_res: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I64_ADD));
+    require_ok(i64_add_res.status == |leb|::CODEC_OK && i64_add_res.next_cursor == 1u64 && bufs.bytes_buf[0u64] == 0x7Cu8);
+
+    // Unknown WasmOp.kind fails closed instead of silently emitting 0x00 0x00.
+    let bad_op_res: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(250u8));
+    require_ok(bad_op_res.status == |mc|::CODEC_ERR_INVALID_ENCODING && bad_op_res.next_cursor == 0u64);
+
+    // Prefixed op with imm_len > 6 fails closed instead of silently truncating immediates.
+    mutable bad_imm_op: |am|::WasmOp = |am|::wasm_op_simple(|am|::OP_PREFIXED);
+    bad_imm_op.prefix = 0xFCu8;
+    bad_imm_op.subopcode = 10u32;
+    bad_imm_op.imm_len = 7u8;
+    let bad_imm_res: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, bad_imm_op);
+    require_ok(bad_imm_res.status == |mc|::CODEC_ERR_INVALID_ENCODING);
+
+    // 2. WasmLimits fails closed on wasm32 > u32::MAX, shared without max, and min > max.
+    let lim_u32_ovf: |mc|::WasmLimits = |mc|::WasmLimits {
+        min: 0x100000001u64,
+        max: 0u64,
+        has_max: false,
+        is_memory64: false,
+        is_shared: false
+    };
+    require_ok(|mc|::encode_wasm_limits(@mutable bufs.bytes_buf[..], 0u64, lim_u32_ovf).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+
+    let lim_shared_no_max: |mc|::WasmLimits = |mc|::WasmLimits {
+        min: 1u64,
+        max: 0u64,
+        has_max: false,
+        is_memory64: false,
+        is_shared: true
+    };
+    require_ok(|mc|::encode_wasm_limits(@mutable bufs.bytes_buf[..], 0u64, lim_shared_no_max).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+
+    let lim_min_gt_max: |mc|::WasmLimits = |mc|::WasmLimits {
+        min: 4u64,
+        max: 2u64,
+        has_max: true,
+        is_memory64: false,
+        is_shared: false
+    };
+    require_ok(|mc|::encode_wasm_limits(@mutable bufs.bytes_buf[..], 0u64, lim_min_gt_max).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+
+    // Unknown WasmConstOp opcode fails closed.
+    let bad_const: [|mc|::WasmConstOp; 1] = [|mc|::WasmConstOp { imm_u64: 0u64, imm_u32: 0u32, opcode: 0x99u8, ref_type: 0u8 }];
+    require_ok(|mc|::encode_wasm_const_expr(@mutable bufs.bytes_buf[..], 0u64, @bad_const[..], 1u64).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+
+    // 3. Validator rejects custom section with invalid UTF-8 name and refuses reading LEB128 past byte_length.
+    let bad_custom: [u8; 13] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x03u8,
+        0x02u8,
+        0xFFu8,
+        0xFEu8
+    ];
+    let bad_custom_scan: |vb|::SectionScanResult = |vb|::scan_wasm_sections(@bad_custom[..], 13u64);
+    require_ok(bad_custom_scan.status == |vb|::VALIDATE_ERR_BAD_CUSTOM_NAME);
+
+    // Truncated LEB128 at byte_length=10 must NOT read continuation byte at index 10.
+    let trunc_leb: [u8; 11] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x01u8,
+        0x80u8,
+        0x00u8
+    ];
+    let trunc_scan: |vb|::SectionScanResult = |vb|::scan_wasm_sections(@trunc_leb[..], 10u64);
+    require_ok(trunc_scan.status == |vb|::VALIDATE_ERR_BAD_LEB128);
+
+    // 4. Empty WIT record CABI size is 1 (matching Rust wit.rs).
+    let empty_fields: [u8; 0] = [];
+    let empty_lay: |wwp|::CabiLayout = |wwp|::compute_record_cabi_layout(@empty_fields[..]);
+    require_ok(empty_lay.byte_size == 1u32 && empty_lay.alignment == 1u32 && empty_lay.flat_len == 0u32 && !empty_lay.indirect_params);
+
+    // 5. Shadow-stack scratch allocation fails closed on u64 alignment/size overflow.
+    let ovf_scr: |lss|::FrameAllocScratchResult = |lss|::frame_alloc_scratch(0xFFFFFFFFFFFFFFFCu64, 8u64, 16u64);
+    require_ok(!ovf_scr.ok);
+    let ok_scr: |lss|::FrameAllocScratchResult = |lss|::frame_alloc_scratch(12u64, 8u64, 8u64);
+    require_ok(ok_scr.ok && ok_scr.offset == 16u64 && ok_scr.next_cursor == 24u64);
+}
