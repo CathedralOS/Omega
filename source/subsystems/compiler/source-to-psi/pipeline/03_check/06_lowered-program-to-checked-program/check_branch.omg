@@ -1680,12 +1680,21 @@ public machine tighten_branch(
             let di: u64 = ir.vals[v].def_inst;
             transition di > 0 && di < |psi|::MAX_INSTS {
                 true -> {
-                    let op: |psi|::Inst = ir.insts[di];
-                    transition op.arg0 > 0 && op.arg0 < |psi|::MAX_VALS && op.arg1 > 0 && op.arg1 < |psi|::MAX_VALS {
-                        true -> cmp_bound(ir, cs, op.op, op.arg0, op.arg1),
-                        _ -> empty_disj()
-                    }
+                    let ins: |psi|::Inst = ir.insts[di];
+                    checked_comparison(ir, cs, ins.op, ins.arg0, ins.arg1)
                 },
+                _ -> empty_disj()
+            }
+        }
+        machine checked_comparison(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            op: u8,
+            a: u64,
+            b: u64
+        ) -> |crel|::DisjBound {
+            transition a > 0 && a < |psi|::MAX_VALS && b > 0 && b < |psi|::MAX_VALS {
+                true -> cmp_bound(ir, cs, op, a, b),
                 _ -> empty_disj()
             }
         }
