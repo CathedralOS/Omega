@@ -1,5 +1,5 @@
 use super::super::{
-    has_service, has_structural_type, require_known_services, validate_service_parent_graph,
+    has_structural_type, require_known_services, validate_service_parent_graph,
     validate_structural_parameters, validate_structural_qualifications,
 };
 
@@ -74,15 +74,6 @@ pub(crate) fn validate_domains(module: &TerminalModule) -> Result<(), CodecError
 }
 
 pub(crate) fn validate_services(module: &TerminalModule) -> Result<(), CodecError> {
-    for service in &module.interfaces.services {
-        if service
-            .parents
-            .iter()
-            .any(|parent| *parent == service.id || !has_service(module, *parent))
-        {
-            return malformed("service references itself or an unknown parent");
-        }
-    }
     validate_service_parent_graph(module)?;
     require_known_services(module, &module.interfaces.root_service_reach.concrete)?;
     for dependency in &module
