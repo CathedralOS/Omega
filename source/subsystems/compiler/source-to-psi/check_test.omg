@@ -6676,6 +6676,27 @@ machine check_m9_user_domains_refinement_and_casts(
     require_true(test_check_m9_user_domains_refinement_and_casts(ts, prog, mono, ir, cs));
 }
 
+machine check_result_snapshots(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let forward: @[u8] = "data Receipt [linear] dropped by drop_receipt { code: u64; } machine drop_receipt(r: Receipt) requires r.code == 7 { let Receipt { code as _ } = move r; } data Pair { items: [Receipt; 2]; } machine issue(x: u64) -> Pair ensures result.items[0].code == 7 && result.items[1].code == x { Pair { items: [Receipt { code: 7 }, Receipt { code: x }] } } machine consume(r: Receipt) requires r.code == 7 {} machine main() { consume(issue(7).items[0]); }";
+    require_true(compile_and_check_mono(forward, ts, prog, mono, ir, cs));
+    let reverse: @[u8] = "data Receipt [linear] dropped by drop_receipt { code: u64; } machine drop_receipt(r: Receipt) requires r.code == 7 { let Receipt { code as _ } = move r; } data Pair { items: [Receipt; 2]; } machine issue(x: u64) -> Pair ensures result.items[1].code == x, result.items[0].code == 7 { Pair { items: [Receipt { code: 7 }, Receipt { code: x }] } } machine consume(r: Receipt) requires r.code == 7 {} machine main() { consume(issue(7).items[0]); }";
+    require_true(compile_and_check_mono(reverse, ts, prog, mono, ir, cs));
+    let bad_drop: @[u8] = "data Receipt [linear] dropped by drop_receipt { code: u64; } machine drop_receipt(r: Receipt) requires r.code == 7 { let Receipt { code as _ } = move r; } data Pair { items: [Receipt; 2]; } machine issue(x: u64) -> Pair ensures result.items[0].code == 7 && result.items[1].code == x { Pair { items: [Receipt { code: 7 }, Receipt { code: x }] } } machine consume(r: Receipt) requires r.code == 7 {} machine main() { consume(issue(8).items[0]); }";
+    require_true(!compile_and_check_mono(bad_drop, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+    let bad_call: @[u8] = "data Receipt [linear] dropped by drop_receipt { code: u64; } machine drop_receipt(r: Receipt) requires r.code == 7 { let Receipt { code as _ } = move r; } data Pair { items: [Receipt; 2]; } machine issue(x: u64) -> Pair ensures result.items[1].code == x, result.items[0].code == 7 { Pair { items: [Receipt { code: 7 }, Receipt { code: x }] } } machine consume(r: Receipt) requires r.code == 7 {} machine main() { consume(issue(8).items[1]); }";
+    require_true(!compile_and_check_mono(bad_call, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_m9_dropped_by_cleanup(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

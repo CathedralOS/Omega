@@ -2280,9 +2280,8 @@ public machine check_field_read_inst(
             _ -> |cint|::reject(cs, |cst|::CHK_UNINIT_READ, idx, ins.src_tok)
         }
     }
-    // The contract observes the call's aggregate before the caller stores it.
-    // Reuse that snapshot only for an immutable destination of the same SSA
-    // value. The scalar type and physical byte offset must both match.
+    // Independently replayable postconditions may each snapshot the same
+    // call result. Recover every matching observation before the owner store.
     machine recover_result_element(
         body: @|psi|::TerminalMachine,
         before: u64,
@@ -2302,20 +2301,9 @@ public machine check_field_read_inst(
                 transition {
                     instruction.op == |psi|::OP_STORE && instruction.dst == owner && instruction.type_id == body.places[owner].type_id && value > 0 && value < |psi|::MAX_VALS -> {
                         let definition: u64 = body.vals[value].def_inst;
-                        match definition > 0 && definition < |psi|::MAX_INSTS - 1 && definition + 1 < before - 1 && body.insts[definition].op == |psi|::OP_CALL {
-                            true -> {
-                                let snapshot: |psi|::Inst = body.insts[definition + 1];
-                                let place: u64 = snapshot.dst;
-                                match snapshot.op == |psi|::OP_STORE && snapshot.arg0 == value && snapshot.type_id == instruction.type_id && place > 0
-                                        && place < |psi|::MAX_PLACES && (body.place_flags[place] & |psi|::PLACE_ERASED) != 0 && |psi|::observed_place_unchanged(
-                                        body,
-                                        definition + 1,
-                                        before - 1
-                                    ) {
-                                    true -> |crel|::tighten_from_prior_index_reads(body, before - 1, destination, place, offset, ty, cs),
-                                    _ -> {}
-                                };
-                            },
+                        match definition > 0 && definition < |psi|::MAX_INSTS - 1 && definition + 1 < before - 1 && body.insts[definition].op == |psi|::OP_CALL
+                                && |psi|::observed_place_unchanged(body, definition + 1, before - 1) {
+                            true -> recover_snapshots(body, definition, before - 1, before - 1, value, instruction.type_id, destination, offset, ty, cs),
                             _ -> {}
                         };
                     },
@@ -2324,6 +2312,35 @@ public machine check_field_read_inst(
                         recover_result_element(body, before - 1, owner, destination, offset, ty, cs),
                     _ -> {}
                 }
+            },
+            _ -> {}
+        }
+    }
+    machine recover_snapshots(
+        body: @|psi|::TerminalMachine,
+        definition: u64,
+        cursor: u64,
+        end: u64,
+        value: u64,
+        aggregate: u16,
+        destination: u64,
+        offset: u64,
+        ty: u16,
+        cs: @mutable |cst|::CheckState
+    )
+        requires destination < |psi|::MAX_VALS
+        terminates by cursor
+    {
+        transition cursor > 1 && cursor <= |psi|::MAX_INSTS && cursor - 1 > definition {
+            true -> {
+                let snapshot: |psi|::Inst = body.insts[cursor - 1];
+                let place: u64 = snapshot.dst;
+                match snapshot.op == |psi|::OP_STORE && snapshot.arg0 == value && snapshot.type_id == aggregate && place > 0 && place < |psi|::MAX_PLACES
+                        && (body.place_flags[place] & |psi|::PLACE_ERASED) != 0 && body.places[place].mutable_flag == 0 {
+                    true -> |crel|::tighten_from_prior_index_reads(body, end, destination, place, offset, ty, cs),
+                    _ -> {}
+                };
+                recover_snapshots(body, definition, cursor - 1, end, value, aggregate, destination, offset, ty, cs)
             },
             _ -> {}
         }
