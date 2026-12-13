@@ -1856,6 +1856,7 @@ data OmegaParser {
     assembly_name: OmegaRelativeSpan;
     assembly_first_operand: i32;
     assembly_first_member: i32;
+    assembly_first_unary: i32;
     state_first_static_parameter: i32;
     active_static_first: i32;
     property_owner: OmegaPropertyOwner;

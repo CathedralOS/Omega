@@ -1,0 +1,9 @@
+machine copy(dest: @mutable [u8; 16], src: @[u8; 15]) { $dest = $src; }
+machine main() -> u8 {
+    mutable a: [u8; 15];
+    mutable b: [u8; 16];
+    a[14] = 42;
+    copy(@mutable b, @a);
+    a[14] = 9;
+    b[15]
+}

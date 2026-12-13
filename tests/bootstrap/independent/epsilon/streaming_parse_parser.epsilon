@@ -283,6 +283,50 @@ machine Main::check_integer(@mutable self, source: @[u8], row: OmegaExpressionSy
     }
 }
 
+machine Main::check_reference_operands(@mutable self) {
+    let text: @[u8] = "machine f() { asm { vpaddb $out, plain, $src; sample $next, 8 } }";
+    self.parser.parse_view(text);
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> operands(text)
+        _ -> self.console.exit_process(45)
+    }
+    machine operands(source: @[u8]) {
+        assert self.parser.statement_count == 2;
+        let first: OmegaExpressionSyntax = self.parser.expressions[self.parser.statements[0].item_index];
+        let second: OmegaExpressionSyntax = self.parser.expressions[self.parser.statements[1].item_index];
+        assert first.payload3 == 3;
+        assert second.payload3 == 2;
+        self.check_reference(source, first.payload2, "out");
+        self.check_reference(source, first.payload2 + 2, "src");
+        self.check_reference(source, second.payload2, "next");
+        self.check_integer(source, self.parser.expressions[second.payload2 + 1], "8");
+    }
+}
+
+machine Main::check_reference(@mutable self, source: @[u8], index: i32, expected: @[u8]) {
+    let node: OmegaExpressionSyntax = self.parser.expressions[index];
+    transition node.kind {
+        OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[node.payload0])
+        _ -> self.console.exit_process(46)
+    }
+    machine unary(row: OmegaUnaryExpressionSyntax) {
+        assert self.parser.scan.span_equals(source, row.operator_start, row.operator_end, "$") == 1;
+        transition row.operator {
+            OmegaUnaryOperatorKind::Dereference -> path(self.parser.expressions[row.operand])
+            _ -> self.console.exit_process(47)
+        }
+    }
+    machine path(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Path -> member(self.parser.members[row.payload0])
+            _ -> self.console.exit_process(48)
+        }
+    }
+    machine member(span: OmegaRelativeSpan) {
+        assert self.parser.scan.span_equals(source, span.start, span.end, expected) == 1;
+    }
+}
+
 machine Main::main(@mutable self) {
     self.check_real_product_units();
     self.check_streaming_ceilings();
@@ -291,5 +335,6 @@ machine Main::main(@mutable self) {
     self.check_static_domains();
     self.check_subject_after_guard();
     self.check_immediate_operands();
+    self.check_reference_operands();
     self.console.write_byte(80);
 }

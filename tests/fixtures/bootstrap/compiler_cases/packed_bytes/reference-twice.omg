@@ -1,0 +1,10 @@
+machine twice(left: @[u8; 16]) -> u8 {
+    mutable dest: [u8; 16];
+    asm { vpaddb dest, $left, $left }
+    dest[15]
+}
+machine main() -> u8 {
+    mutable a: [u8; 16];
+    a[15] = 21;
+    twice(@a)
+}

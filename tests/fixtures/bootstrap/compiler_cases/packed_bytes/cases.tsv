@@ -22,3 +22,16 @@ unknown-instruction	refuse	2
 immediate-source	refuse	1	0	7
 immediate-output	refuse	1	0	11u32
 immediate-unsupported	refuse	2	0	vpsrld
+add-through-references	exit	42
+update-through-reference	exit	42
+reference-twice	exit	42
+copy-through-references	exit	42
+shared-output-reference	refuse	1
+overlapping-reference-loans	refuse	1
+dereference-owned-array	refuse	1
+dereference-owned-input	refuse	1
+dereference-integer	refuse	1
+missing-reference-name	refuse	1
+unknown-reference-instruction	refuse	2
+copy-wrong-extent	refuse	1
+copy-shared-reference	refuse	1
