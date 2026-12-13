@@ -268,7 +268,7 @@ machine OmegaScalarCompiler::matching_in_file(
     machine advance(index: i32, selected: i32) {
         let group: i32 = omega_indexed_declaration_group(kind);
         transition (self.names.active == 1) && (group >= 0) {
-            true -> linked(self.names.links[group * 4096 + index], selected)
+            true -> linked(self.names.links[self.names.first[group] + index], selected)
             _ -> declarations(index + 1, selected)
         }
     }

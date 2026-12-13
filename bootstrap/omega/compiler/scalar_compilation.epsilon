@@ -220,7 +220,7 @@ data OmegaScalarCompiler {
     family_reference_count: i32;
     family_reference_slots: [i32; 32768];
     family_referents: [i32; 3904];
-    static_bodies: [OmegaStaticBody; 4096];
+    static_bodies: [OmegaStaticBody; 16384];
     build: ConstructionBuildResult;
     // A nonempty site belongs to the independently supplied standalone
     // deployment. It is scoped to this compilation and cleared on return.
@@ -234,7 +234,7 @@ data OmegaScalarCompiler {
     demand: OmegaDeclarationDemand;
     names: OmegaDeclarationIndex;
     entry_unit: i32;
-    byte_observations: [OmegaByteObservation; 4096];
+    byte_observations: [OmegaByteObservation; 16384];
     exit_service: i32;
     exit_result: i32;
     exit_primitive: i32;
@@ -254,7 +254,7 @@ data OmegaScalarCompiler {
     // Durable first-arrow anchor for the current transition block.
     transition_anchor: i32;
     selected_machine: i32;
-    machine_labels: [i32; 4096];
+    machine_labels: [i32; 16384];
     // Checked terminal forms: 3 = selected transition row, 4 = value
     // expression result, 5 = dynamic Boolean or nullary-sum transition, 6 = Unit
     // completion after every statement, 7 = explicit Trap, 8 = no-return
@@ -378,7 +378,7 @@ data OmegaScalarCompiler {
     cell_sizes: [i32; 81920];
     cell_offsets: [i32; 81920];
     frame_offsets: [i32; 81920];
-    frame_sizes: [i32; 4096];
+    frame_sizes: [i32; 16384];
     storage_size: i32;
     // Structural places retain their root and exact projected byte range.
     // A reference root is dereferenced once when its location is captured.
@@ -421,7 +421,7 @@ data OmegaScalarCompiler {
     rank_offsets: [i32; 16384];
     // -1 = omitted, 0 = blocks false, 1 = blocks. A private omitted
     // bound infers. The published envelope is distinct from its call marker.
-    block_bounds: [i32; 4096];
+    block_bounds: [i32; 16384];
     // Declared and inferred effects share the blocking, Trap and Abort bits.
     state_effects: [i32; 16384];
     state_incoming: [i32; 16384];

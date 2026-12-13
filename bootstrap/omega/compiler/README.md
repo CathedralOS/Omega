@@ -326,8 +326,12 @@ owned local storage or an exclusive input still requires a retained loan.
 A machine without a result completes with Unit.
 The declaration directory retains names, visibility, owner files and disjoint
 ranges for data declarations, fields, sum cases, payloads, machines, states
-and parameters. Up to 16,384 state labels can span a construction request.
-Each file still parses at most 4,096 states.
+and parameters. Up to 16,384 machines and 16,384 state labels can span a
+construction request. Each file still parses at most 4,096 roots and
+4,096 states. The name index assigns disjoint link ranges from actual
+declaration counts. The demand queue tags each item with its declaration
+kind, so machine 4,096 cannot be mistaken for data declaration zero.
+[Product machine directory controls](../../../tests/bootstrap/independent/product_machine_rows.epsilon)
 
 When the pooled syntax arena fills, the directory can retain each file's
 leading imports. Reloading a file restores their syntax rows and resumes

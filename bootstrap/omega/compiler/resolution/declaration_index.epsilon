@@ -4,7 +4,10 @@
 data OmegaDeclarationIndex {
     active: i32;
     heads: [i32; 1280];
-    links: [i32; 20480];
+    // Five disjoint ranges, sized from the actual declaration counts.
+    first: [i32; 5];
+    links: [i32; 32768];
+    link_count: i32;
     used: [i32; 1280];
     used_count: i32;
 }
@@ -44,6 +47,7 @@ machine OmegaScalarCompiler::index_product_declarations(@mutable self, source: @
     }
     machine begin() {
         self.names.used_count = 0;
+        self.names.link_count = 0;
         transition true { true -> group(0) }
     }
     machine group(number: i32) {
@@ -57,10 +61,15 @@ machine OmegaScalarCompiler::index_product_declarations(@mutable self, source: @
         }
     }
     machine rows(number: i32, kind: OmegaDeclarationKind, count: i32) {
-        transition (count >= 0) && (count <= 4096) {
-            true -> row(number, kind, count)
+        transition (count >= 0) && (count <= 32768 - self.names.link_count) {
+            true -> reserve(number, kind, count)
             _ -> return
         }
+    }
+    machine reserve(number: i32, kind: OmegaDeclarationKind, count: i32) {
+        self.names.first[number] = self.names.link_count;
+        self.names.link_count = self.names.link_count + count;
+        transition true { true -> row(number, kind, count) }
     }
     machine row(number: i32, kind: OmegaDeclarationKind, node: i32) {
         transition node > 0 {
@@ -98,7 +107,7 @@ machine OmegaScalarCompiler::index_product_declarations(@mutable self, source: @
         transition true { true -> insert(number, kind, node, id) }
     }
     machine insert(number: i32, kind: OmegaDeclarationKind, node: i32, id: i32) {
-        self.names.links[number * 4096 + node - 1] = self.names.heads[id];
+        self.names.links[self.names.first[number] + node - 1] = self.names.heads[id];
         self.names.heads[id] = node;
         transition true { true -> row(number, kind, node - 1) }
     }

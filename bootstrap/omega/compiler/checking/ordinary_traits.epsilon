@@ -33,7 +33,7 @@ machine OmegaScalarCompiler::signature_result(@mutable self, source: @[u8], row:
 machine OmegaScalarCompiler::collect_inline_members(@mutable self, source: @[u8],
     machines: i32, implementations: i32, first: i32, free_start: i32, services: i32) {
     self.construction.collected_blocks = 0;
-    transition (self.parser.machine_count <= 4096 - machines) &&
+    transition (self.parser.machine_count <= 16384 - machines) &&
         (self.parser.implementation_count <= 4096 - implementations) {
         true -> free(free_start)
         _ -> return
@@ -87,7 +87,7 @@ machine OmegaScalarCompiler::collect_inline_members(@mutable self, source: @[u8]
         }
     }
     machine body(index: i32, owner: i32, item: OmegaMachineSyntax) {
-        transition (self.concrete_inline_body(item) == 1) && (machines + self.parser.machine_count < 4096) {
+        transition (self.concrete_inline_body(item) == 1) && (machines + self.parser.machine_count < 16384) {
             true -> retain(index, owner, item, self.parser.machine_count)
             _ -> candidate(index + 1)
         }
@@ -113,7 +113,7 @@ machine OmegaScalarCompiler::collect_service_members(@mutable self, source: @[u8
     row: OmegaImplementationSyntax, machines: i32, services: i32) -> i32 {
     let unit: i32 = self.parser.sources.unit_at(row.start);
     transition (self.parser.sources.packages[self.parser.sources.units[unit].package].role == 0) &&
-        (row.member_count <= 4096 - machines - self.parser.machine_count) {
+        (row.member_count <= 16384 - machines - self.parser.machine_count) {
         true -> target(unit, self.parser.type_references[row.trait_type])
         _ -> return 0
     }
@@ -213,7 +213,7 @@ machine OmegaScalarCompiler::local_ordinary_requirement(@mutable self, source: @
 }
 
 machine OmegaScalarCompiler::inline_member(@mutable self, index: i32) -> i32 {
-    transition (self.build.checking_scope == 0) && (index >= 0) && (index < 4096) &&
+    transition (self.build.checking_scope == 0) && (index >= 0) && (index < 16384) &&
         ((self.construction.active == 1) || (self.construction.pooled_inline_count > 0)) {
         true -> return self.construction.member_traits[index] != 0
         _ -> return 0
