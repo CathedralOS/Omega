@@ -1,0 +1,5 @@
+data Callback = machine();
+machine main() -> u8 {
+    let flag: Callback = 1;
+    42
+}

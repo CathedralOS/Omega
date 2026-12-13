@@ -9,7 +9,7 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
         }
     }
     machine zero(index: i32) {
-        self.alias_carriers[index] = 0;
+        self.aliases[index] = OmegaAliasResolution::Unresolved;
         transition true { true -> clear(index + 1) }
     }
     machine header(index: i32) {
@@ -51,8 +51,34 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
     machine target(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax) {
         transition ref.kind {
             OmegaTypeReferenceKind::Named -> named(index, row, ref)
+            OmegaTypeReferenceKind::Callable -> signature(index, row, self.parser.callable_signatures[ref.payload0])
             _ -> unsupported(row.start)
         }
+    }
+    // The adapter profile admits the same concrete Unit signatures as
+    // ordinary requirements. Check the referents in the defining file.
+    machine signature(index: i32, row: OmegaTypeAliasSyntax, signature: OmegaCallableSignatureSyntax) {
+        transition self.concrete_unit_signature(source, signature) {
+            true -> exposure(index, row, signature.first_parameter, signature.parameter_count)
+            _ -> unsupported(row.start)
+        }
+    }
+    machine exposure(index: i32, row: OmegaTypeAliasSyntax, first: i32, count: i32) {
+        transition (row.is_public == 1) && (count > 0) {
+            true -> argument(index, row, first, count, self.parser.machine_parameters[first])
+            _ -> callable(index)
+        }
+    }
+    machine argument(index: i32, row: OmegaTypeAliasSyntax, first: i32, count: i32, item: OmegaMachineParameterSyntax) {
+        transition self.public_type(source, item.type_reference) {
+            OmegaTypeVisibility::Public -> exposure(index, row, first + 1, count - 1)
+            OmegaTypeVisibility::Private -> rejected(item.name.start)
+            _ -> unsupported(item.name.start)
+        }
+    }
+    machine callable(index: i32) {
+        self.aliases[index] = OmegaAliasResolution::Callable(index);
+        transition true { true -> header(index + 1) }
     }
     machine named(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax) {
         let kind: i32 = self.scalar_name(source, ref.payload0, ref.payload1);
@@ -86,12 +112,11 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
         }
     }
     machine bound(index: i32, carrier: i32) {
-        self.alias_carriers[index] = carrier;
+        self.aliases[index] = OmegaAliasResolution::Carrier(carrier);
         transition true { true -> header(index + 1) }
     }
     machine link(index: i32, next: i32) {
-        self.alias_links[index] = next;
-        self.alias_carriers[index] = 0;
+        self.aliases[index] = OmegaAliasResolution::Forward(next);
         transition true { true -> header(index + 1) }
     }
     machine expand(index: i32) {
@@ -105,32 +130,31 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
     }
     machine walk(first: i32, index: i32) {
         transition self.demand.aliases[index] {
-            1 -> walk_carrier(first, index, self.alias_carriers[index])
+            1 -> visit(first, index, self.aliases[index])
             _ -> unsupported(self.declaration_name(OmegaDeclarationKind::Alias, index).start)
         }
     }
-    machine walk_carrier(first: i32, index: i32, carrier: i32) {
-        transition carrier > 0 { true -> publish(first, first, carrier) _ -> visit(first, index, carrier) }
-    }
-    machine visit(first: i32, index: i32, carrier: i32) {
-        transition carrier < 0 {
-            true -> cycle(self.declaration_name(OmegaDeclarationKind::Alias, index))
-            _ -> follow(first, index)
+    machine visit(first: i32, index: i32, resolution: OmegaAliasResolution) {
+        transition resolution {
+            OmegaAliasResolution::Forward{target} -> follow(first, index, target)
+            OmegaAliasResolution::Visiting{target} -> cycle(self.declaration_name(OmegaDeclarationKind::Alias, index))
+            OmegaAliasResolution::Unresolved -> unsupported(self.declaration_name(OmegaDeclarationKind::Alias, index).start)
+            _ -> publish(first, first, resolution)
         }
     }
-    machine follow(first: i32, index: i32) {
-        self.alias_carriers[index] = -1;
-        transition true { true -> walk(first, self.alias_links[index]) }
+    machine follow(first: i32, index: i32, next: i32) {
+        self.aliases[index] = OmegaAliasResolution::Visiting(next);
+        transition true { true -> walk(first, next) }
     }
-    machine publish(first: i32, index: i32, carrier: i32) {
-        transition self.alias_carriers[index] < 0 {
-            true -> compress(first, index, carrier)
+    machine publish(first: i32, index: i32, resolution: OmegaAliasResolution) {
+        transition self.aliases[index] {
+            OmegaAliasResolution::Visiting{target} -> compress(first, index, target, resolution)
             _ -> expand(first + 1)
         }
     }
-    machine compress(first: i32, index: i32, carrier: i32) {
-        self.alias_carriers[index] = carrier;
-        transition true { true -> publish(first, self.alias_links[index], carrier) }
+    machine compress(first: i32, index: i32, next: i32, resolution: OmegaAliasResolution) {
+        self.aliases[index] = resolution;
+        transition true { true -> publish(first, next, resolution) }
     }
     machine ready() { self.aliases_ready = 1; return 1; }
     machine cycle(name: OmegaRelativeSpan) { transition true { true -> rejected(name.start) } }
@@ -139,5 +163,11 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
 }
 machine OmegaScalarCompiler::named_alias_carrier(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     let alias: i32 = self.resolve_declaration(source, start, end, OmegaDeclarationKind::Alias);
-    transition alias >= 0 { true -> return self.alias_carriers[alias] _ -> return 0 }
+    transition alias >= 0 { true -> resolved(alias) _ -> return 0 }
+    machine resolved(index: i32) {
+        transition self.aliases[index] {
+            OmegaAliasResolution::Carrier{value} -> return value
+            _ -> return 0
+        }
+    }
 }

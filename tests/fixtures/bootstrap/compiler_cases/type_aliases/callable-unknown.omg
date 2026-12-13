@@ -1,0 +1,2 @@
+data Callback = machine(state: @mutable Missing);
+machine main() -> u8 { 42 }

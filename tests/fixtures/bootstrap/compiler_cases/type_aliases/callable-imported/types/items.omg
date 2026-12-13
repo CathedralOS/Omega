@@ -1,0 +1,3 @@
+public data Cell { value: u8; }
+public data Apply = Action;
+public data Action = machine(cell: @mutable Cell) crashes? Trap terminates?;

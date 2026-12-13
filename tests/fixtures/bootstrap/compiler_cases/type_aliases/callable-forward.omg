@@ -1,0 +1,5 @@
+public data Run = Callback;
+public data Cell { value: u8; }
+public data Callback = machine(state: @mutable Cell) crashes? Trap;
+
+machine main() -> u8 { 42 }

@@ -1,0 +1,3 @@
+data Check = machine() crashes? Trap terminates?;
+
+machine main() -> u8 { 42 }

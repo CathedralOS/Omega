@@ -1,0 +1,5 @@
+use {types}/items.omg;
+
+data Check = |items|::Apply;
+
+machine main() -> u8 { 42 }
