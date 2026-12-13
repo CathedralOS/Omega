@@ -1033,55 +1033,7 @@ fn returns_with_previous_authority(
             pred_edges,
         }
     } else {
-        let mut positions: Vec<DescriptorPosition> = Vec::new();
-        let mut pending = vec![birth];
-        while let Some(position) = pending.pop() {
-            if positions.last().is_some_and(|&last| last < position) {
-                positions.push(position);
-            } else {
-                match positions.binary_search(&position) {
-                    Ok(_) => continue,
-                    Err(index) => positions.insert(index, position),
-                }
-            }
-            let step = steps.get(&position)?;
-            for edge in &step.successors {
-                pending.push(edge.target);
-            }
-        }
-        let step_refs: Vec<&DescriptorFlowStep> = positions.iter().map(|p| &steps[p]).collect();
-        let root_masks: Vec<StepRootMasks> = step_refs
-            .iter()
-            .map(|step| StepRootMasks::for_step(step))
-            .collect();
-        let step_indices: Vec<Option<Box<StepIndex<'_>>>> = step_refs
-            .iter()
-            .map(|step| StepIndex::build(step))
-            .collect();
-        let mut edge_target_offsets = Vec::with_capacity(positions.len() + 1);
-        edge_target_offsets.push(0u32);
-        let mut edge_targets = Vec::new();
-        for step in &step_refs {
-            for edge in &step.successors {
-                let target_idx = positions
-                    .binary_search(&edge.target)
-                    .map_or(u32::MAX, |idx| idx as u32);
-                edge_targets.push(target_idx);
-            }
-            edge_target_offsets.push(edge_targets.len() as u32);
-        }
-        let (pred_edge_offsets, pred_edges) =
-            build_pred_edges_csr(&step_refs, &edge_target_offsets, &edge_targets);
-        FlowPredecessors {
-            positions,
-            steps: step_refs,
-            root_masks,
-            step_indices,
-            edge_target_offsets,
-            edge_targets,
-            pred_edge_offsets,
-            pred_edges,
-        }
+        build_unindexed_reachable_predecessors(steps, birth)?
     };
     let birth_idx = returns.position_index(birth)? as usize;
     let arrivals = returns.pred_edges_for(birth_idx);
@@ -1116,6 +1068,81 @@ fn returns_with_previous_authority(
     }
     permissions.insert(birth, FlatIdSet::from([source.clone()]));
     Some(permissions)
+}
+
+/// Reachable subgraph construction when no prebuilt `FlowPredecessors` index
+/// was supplied: collects reachable global step indices via a dense `seen`
+/// bitmap, sorts once to preserve ascending `DescriptorPosition` order, and
+/// remaps saved edge targets in O(1) without O(P^2) sorted-vector shifts.
+fn build_unindexed_reachable_predecessors<'a>(
+    steps: &'a FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
+    birth: DescriptorPosition,
+) -> Option<FlowPredecessors<'a>> {
+    let step_entries = steps.as_slice();
+    let birth_global = step_entries
+        .binary_search_by_key(&birth, |(position, _)| *position)
+        .ok()?;
+    let total = step_entries.len();
+    let mut seen = vec![false; total];
+    let mut pending = vec![birth_global];
+    let mut reachable: Vec<(usize, u32, u32)> = Vec::new();
+    let mut dfs_targets: Vec<u32> = Vec::new();
+    while let Some(global_idx) = pending.pop() {
+        if seen[global_idx] {
+            continue;
+        }
+        seen[global_idx] = true;
+        let step = &step_entries[global_idx].1;
+        let edge_start = dfs_targets.len() as u32;
+        for edge in &step.successors {
+            let target_global = step_entries
+                .binary_search_by_key(&edge.target, |(position, _)| *position)
+                .ok()?;
+            dfs_targets.push(target_global as u32);
+            if !seen[target_global] {
+                pending.push(target_global);
+            }
+        }
+        let edge_end = dfs_targets.len() as u32;
+        reachable.push((global_idx, edge_start, edge_end));
+    }
+    if reachable.len() > 1 && !reachable.is_sorted_by_key(|&(global_idx, _, _)| global_idx) {
+        reachable.sort_unstable_by_key(|&(global_idx, _, _)| global_idx);
+    }
+    let mut remap = vec![u32::MAX; total];
+    for (local_idx, &(global_idx, _, _)) in reachable.iter().enumerate() {
+        remap[global_idx] = local_idx as u32;
+    }
+    let mut positions = Vec::with_capacity(reachable.len());
+    let mut step_refs = Vec::with_capacity(reachable.len());
+    let mut root_masks = Vec::with_capacity(reachable.len());
+    let mut step_indices = Vec::with_capacity(reachable.len());
+    let mut edge_target_offsets = Vec::with_capacity(reachable.len() + 1);
+    edge_target_offsets.push(0u32);
+    let mut edge_targets = Vec::with_capacity(dfs_targets.len());
+    for &(global_idx, edge_start, edge_end) in &reachable {
+        let (position, step) = &step_entries[global_idx];
+        positions.push(*position);
+        step_refs.push(step);
+        root_masks.push(StepRootMasks::for_step(step));
+        step_indices.push(StepIndex::build(step));
+        for &target_global in &dfs_targets[edge_start as usize..edge_end as usize] {
+            edge_targets.push(remap[target_global as usize]);
+        }
+        edge_target_offsets.push(edge_targets.len() as u32);
+    }
+    let (pred_edge_offsets, pred_edges) =
+        build_pred_edges_csr(&step_refs, &edge_target_offsets, &edge_targets);
+    Some(FlowPredecessors {
+        positions,
+        steps: step_refs,
+        root_masks,
+        step_indices,
+        edge_target_offsets,
+        edge_targets,
+        pred_edge_offsets,
+        pred_edges,
+    })
 }
 
 fn is_fresh_definition_indexed(
@@ -1225,4 +1252,48 @@ fn compact_location_coverage_matches_every_subset_of_nested_locations() {
             }
         }
     }
+}
+
+#[test]
+fn unindexed_reachable_predecessors_compacts_and_orders_subgraph() {
+    use semantic_vocabulary::{BlockId, EdgeId};
+
+    let p0 = (BlockId::new(1).unwrap(), 0u32);
+    let p1 = (BlockId::new(1).unwrap(), 1u32);
+    let p2 = (BlockId::new(2).unwrap(), 0u32);
+    let p3 = (BlockId::new(3).unwrap(), 0u32);
+    let edge = |id, target| DescriptorFlowEdge {
+        borrowed_header_ends: Box::new([]),
+        definitions: Vec::new(),
+        edge: Some(EdgeId::new(id).unwrap()),
+        effects: Vec::new(),
+        target,
+        parameters: Vec::new(),
+        bindings: Vec::new(),
+    };
+    let step_with = |successors| DescriptorFlowStep {
+        successors,
+        ..DescriptorFlowStep::default()
+    };
+
+    // Unreachable node p0; birth at p2 -> [p3, p1], p3 -> [p1], p1 -> [].
+    // Sorted reachable order must be [p1, p2, p3] with compacted local targets.
+    let mut steps = FlatIdMap::new();
+    steps.insert(p0, step_with(vec![edge(1, p1)]));
+    steps.insert(p1, step_with(Vec::new()));
+    steps.insert(p2, step_with(vec![edge(2, p3), edge(3, p1)]));
+    steps.insert(p3, step_with(vec![edge(4, p1)]));
+
+    let sub = build_unindexed_reachable_predecessors(&steps, p2).expect("reachable subgraph");
+    assert_eq!(sub.positions, vec![p1, p2, p3]);
+    // Local indices: p1=0, p2=1, p3=2.
+    assert_eq!(sub.edge_targets_for(0), &[] as &[u32]);
+    assert_eq!(sub.edge_targets_for(1), &[2, 0]);
+    assert_eq!(sub.edge_targets_for(2), &[0]);
+
+    // Missing successor target returns None (fail closed).
+    let missing = (BlockId::new(9).unwrap(), 0u32);
+    let mut broken = FlatIdMap::new();
+    broken.insert(p1, step_with(vec![edge(5, missing)]));
+    assert!(build_unindexed_reachable_predecessors(&broken, p1).is_none());
 }
