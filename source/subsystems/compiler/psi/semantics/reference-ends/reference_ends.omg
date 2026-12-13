@@ -143,8 +143,7 @@ machine reset_blocks(
             unsafe_block[slot] = false;
             reset_blocks(visits, in_cycle, unsafe_block, count, slot + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -176,8 +175,7 @@ machine index_edges(
                                     in_cycle[source.slot] = true;
                                     unsafe_block[source.slot] = true;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             true
                         },
@@ -189,8 +187,7 @@ machine index_edges(
                                         true -> {
                                             unsafe_block[target.slot] = true;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     successors[edge_index] = BlockSuccessor {
                                         target: target.slot,
@@ -286,8 +283,7 @@ machine visit_blocks(
                                         true -> {
                                             visits[block].lowlink = visits[target].discovery;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     current
                                 }
@@ -309,19 +305,16 @@ machine visit_blocks(
                                 true -> {
                                     visits[parent - 1u64].lowlink = lowlink;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     visit_blocks(visits, successors, in_cycle, parent, remaining_head, number, steps - 1u64)
                 }
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -342,13 +335,11 @@ machine mark_block_cycles(
                 true -> {
                     visit_blocks(visits, successors, in_cycle, start + 1u64, 0u64, 0u64, steps);
                 },
-                false -> {
-                }
+                false -> {}
             };
             mark_block_cycles(visits, successors, in_cycle, count, start + 1u64, steps)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -362,8 +353,7 @@ machine clear_bools(
     terminates by count - slot
 {
     match slot >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             flags[slot] = false;
             clear_bools(flags, count, slot + 1u64)
@@ -438,8 +428,7 @@ machine clear_live_slots(
             slots[count - 1u64] = LiveSlot { first_parent: 0u64, next_child: 0u64 };
             clear_live_slots(slots, count - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -528,12 +517,10 @@ machine visit_live_parents(
                     };
                     visit_live_parents(dependencies, live, count, slots, previous_parent, next_head, remaining - 1u64)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -554,8 +541,7 @@ public machine propagate_live_deps(
             let head: u64 = index_live_parents(dependencies, @live[..], count, slots, previous_parent, 0u64, 0u64);
             visit_live_parents(dependencies, live, count, slots, @previous_parent[..], head, dependencies.length)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -656,13 +642,11 @@ machine prune_parents_rounds(
     terminates by rounds
 {
     match rounds == 0u64 {
-        true -> {
-        },
+        true -> {},
         false ->
             match prune_parents_step(count, selected, deps, 0u64, false) {
                 true -> prune_parents_rounds(count, selected, deps, rounds - 1u64),
-                false -> {
-                }
+                false -> {}
             }
     }
 }
@@ -677,8 +661,7 @@ machine clear_u64s(
     terminates by len - idx
 {
     match idx >= len {
-        true -> {
-        },
+        true -> {},
         false -> {
             buf[idx] = 0u64;
             clear_u64s(buf, len, idx + 1u64)
@@ -699,16 +682,14 @@ machine count_in_degrees_loop(
     terminates by deps.length - idx
 {
     match idx >= deps.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             let d: DepPair = deps[idx];
             match d.child_idx < count && d.parent_idx < count && selected[d.child_idx] && selected[d.parent_idx] {
                 true -> {
                     in_degree[d.parent_idx] = in_degree[d.parent_idx] +% 1u64;
                 },
-                false -> {
-                }
+                false -> {}
             };
             count_in_degrees_loop(count, selected, deps, in_degree, idx + 1u64)
         }
@@ -775,8 +756,7 @@ machine decrement_parents_loop(
     terminates by deps.length - idx
 {
     match idx >= deps.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             let d: DepPair = deps[idx];
             match d.child_idx == child_idx && d.parent_idx < count && selected[d.parent_idx] {
@@ -786,12 +766,10 @@ machine decrement_parents_loop(
                         true -> {
                             in_degree[d.parent_idx] = cur_deg - 1u64;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             decrement_parents_loop(count, selected, deps, in_degree, child_idx, idx + 1u64)
         }
@@ -854,8 +832,7 @@ machine heap_sift_up(
     terminates by child_slot
 {
     transition child_slot == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let parent_slot: u64 = (child_slot - 1u64) / 2u64;
             let child_value: u64 = ready_heap[child_slot];
@@ -866,8 +843,7 @@ machine heap_sift_up(
                     ready_heap[parent_slot] = child_value;
                     heap_sift_up(ready_heap, parent_slot)
                 },
-                false -> {
-                }
+                false -> {}
             }
         }
     }
@@ -884,18 +860,15 @@ machine heap_sift_down(
     terminates by remaining_steps
 {
     transition remaining_steps == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let max_parent: u64 = 9223372036854775807u64;
             transition parent_slot < max_parent {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     let left_slot: u64 = parent_slot + parent_slot + 1u64;
                     transition left_slot < heap_size && left_slot < ready_heap.length {
-                        false -> {
-                        },
+                        false -> {},
                         true -> {
                             let parent_value: u64 = ready_heap[parent_slot];
                             let left_value: u64 = ready_heap[left_slot];
@@ -924,8 +897,7 @@ machine heap_sift_down(
                                     ready_heap[smallest_slot] = parent_value;
                                     heap_sift_down(ready_heap, heap_size, smallest_slot, remaining_steps - 1u64)
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             }
                         }
                     }
@@ -964,8 +936,7 @@ machine heap_pop_slot(
             ready_heap[0u64] = ready_heap[remaining_size];
             heap_sift_down(ready_heap, remaining_size, 0u64, remaining_size);
         },
-        false -> {
-        }
+        false -> {}
     };
     HeapPopResult { next_slot: smallest, heap_size: remaining_size }
 }
@@ -989,8 +960,7 @@ machine clear_release_slots(
             slots[count - 1u64] = ReleaseSlot { first_parent: 0u64, remaining_children: 0u64 };
             clear_release_slots(slots, count - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1025,13 +995,11 @@ machine index_release_parents(
                         }
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             index_release_parents(count, selected, dependencies, slots, previous_parent, edge_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1356,8 +1324,7 @@ machine shift_candidate_entries_right(
     terminates by cursor - insert_index
 {
     transition cursor <= insert_index {
-        true -> {
-        },
+        true -> {},
         false -> {
             entries[cursor] = entries[cursor - 1u64];
             shift_candidate_entries_right(entries, insert_index, cursor - 1u64)
@@ -1400,12 +1367,10 @@ machine move_candidate_tail(
                     releases[destination + offset] = releases[source + offset];
                     move_candidate_tail(releases, source, destination, count, cursor + 1u64)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1422,8 +1387,7 @@ machine write_candidates(
             destination[index] = group[index];
             write_candidates(destination, group, index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1445,8 +1409,7 @@ machine rebase_candidate_ends(
             entries[index].candidate_end = end -% removed +% added;
             rebase_candidate_ends(entries, count, index + 1u64, removed, added)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1531,8 +1494,7 @@ public machine candidates_upsert_position(
                 _ -> {
                     match new_end != end {
                         true -> move_candidate_tail(releases, end, new_end, tail, 0u64),
-                        false -> {
-                        }
+                        false -> {}
                     };
                     write_candidates(@mutable releases[offset..new_end], group, 0u64);
                     let next_count: u64 = match !found && entry_count < entries.length {
@@ -1545,8 +1507,7 @@ public machine candidates_upsert_position(
                     entries[index] = CandidateEntry { position: target, candidate_end: new_end };
                     match new_end != end && index + 1u64 < next_count && next_count <= entries.length {
                         true -> rebase_candidate_ends(entries, next_count, index + 1u64, end - offset, group.length),
-                        false -> {
-                        }
+                        false -> {}
                     };
                     TableInsertResult {
                         entry_count: next_count,
@@ -1605,8 +1566,7 @@ public machine build_scc_caller_dag_csr(
         terminates by scc_count - scc_index
     {
         transition scc_index < scc_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 last_caller[scc_index] = NO_CALLER_SCC;
                 rem_callees[scc_index] = 0u64;
@@ -1625,8 +1585,7 @@ public machine build_scc_caller_dag_csr(
         terminates by scc_count - scc_index
     {
         transition scc_index < scc_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 last_caller[scc_index] = NO_CALLER_SCC;
                 reset_last_caller(scc_count, last_caller, scc_index + 1u64)
@@ -1665,15 +1624,13 @@ public machine build_scc_caller_dag_csr(
                             true -> {
                                 rem_callees[caller_index] = rem_callees[caller_index] + 1u64;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         match caller_counts[callee_index] < 1048576u64 {
                             true -> {
                                 caller_counts[callee_index] = caller_counts[callee_index] + 1u64;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         count_scc_edges(scc_count, edges, last_caller, rem_callees, caller_counts, edge_index + 1u64, unique_count + 1u64)
                     }
@@ -1721,15 +1678,13 @@ public machine build_scc_caller_dag_csr(
         terminates by edges.length - edge_index
     {
         transition edge_index < edges.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let edge: SccDependencyEdge = edges[edge_index];
                 let callee_index: u64 = edge.callee_scc as u64;
                 let caller_index: u64 = edge.caller_scc as u64;
                 match callee_index < scc_count && caller_index < scc_count && callee_index != caller_index && last_caller[callee_index] != edge.caller_scc {
-                    false -> {
-                    },
+                    false -> {},
                     true -> {
                         last_caller[callee_index] = edge.caller_scc;
                         let write_slot: u64 = cursors[callee_index];
@@ -1738,8 +1693,7 @@ public machine build_scc_caller_dag_csr(
                                 caller_ids_out[write_slot] = edge.caller_scc;
                                 cursors[callee_index] = write_slot + 1u64;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                     }
                 };
