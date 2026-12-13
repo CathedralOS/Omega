@@ -233,8 +233,7 @@ public machine set_err(
         true -> {
             st.err = code;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -496,8 +495,7 @@ public machine emit_slot_addr(
             emit_imm(st, 4, off);
             emit_rr(st, OP_ADD, dst, 4);
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -532,8 +530,7 @@ machine emit_pop_args(
             emit_rr(st, OP_STORE, 1, 0);
             emit_pop_args(st, idx)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -762,8 +759,7 @@ machine skip_ws(
     let end: u64 = st.src_end;
     match p <= end {
         true -> walk(st, p, end),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine walk(
@@ -790,20 +786,16 @@ machine skip_ws(
                             true -> {
                                 transition end - next_p < end - p {
                                     true -> walk(st, next_p, end),
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 }
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -881,8 +873,7 @@ machine lex_ident(
     let end: u64 = st.src_end;
     match p <= end {
         true -> lex_ident_loop(st, p, end),
-        _ -> {
-        }
+        _ -> {}
     };
     st.tok_len = ((st.pos as + |numeric_policy|::Wrapping) - start) as - |numeric_policy|::Wrapping;
 
@@ -900,8 +891,7 @@ machine lex_ident(
                 st.pos = p + 1;
                 lex_ident_loop(st, p + 1, end)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -917,8 +907,7 @@ machine lex_int(
     let end: u64 = st.src_end;
     match p <= end {
         true -> lex_int_loop(st, p, end),
-        _ -> {
-        }
+        _ -> {}
     };
     st.tok_len = ((st.pos as + |numeric_policy|::Wrapping) - start) as - |numeric_policy|::Wrapping;
 
@@ -938,8 +927,7 @@ machine lex_int(
                 st.pos = p + 1;
                 lex_int_loop(st, p + 1, end)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -955,8 +943,7 @@ machine lex_str(
     let end: u64 = st.src_end;
     match p <= end {
         true -> lex_str_loop(st, p, end),
-        _ -> {
-        }
+        _ -> {}
     };
     match st.pos < st.src_end {
         true -> {
@@ -981,8 +968,7 @@ machine lex_str(
                 st.pos = p + 1;
                 lex_str_loop(st, p + 1, end)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1002,57 +988,49 @@ machine lex_punct(
         true -> {
             st.tok_kind = TK_LPAREN;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 41 {
         true -> {
             st.tok_kind = TK_RPAREN;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 123 {
         true -> {
             st.tok_kind = TK_LBRACE;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 125 {
         true -> {
             st.tok_kind = TK_RBRACE;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 91 {
         true -> {
             st.tok_kind = TK_LBRACK;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 93 {
         true -> {
             st.tok_kind = TK_RBRACK;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 59 {
         true -> {
             st.tok_kind = TK_SEMI;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 44 {
         true -> {
             st.tok_kind = TK_COMMA;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 46 {
         true -> {
@@ -1067,50 +1045,43 @@ machine lex_punct(
                 }
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 43 {
         true -> {
             st.tok_kind = TK_PLUS;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 42 {
         true -> {
             st.tok_kind = TK_STAR;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 47 {
         true -> {
             st.tok_kind = TK_SLASH;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 37 {
         true -> {
             st.tok_kind = TK_PCT;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 64 {
         true -> {
             st.tok_kind = TK_AT;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 63 {
         true -> {
             st.tok_kind = TK_QUEST;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 58 {
         true -> {
@@ -1125,8 +1096,7 @@ machine lex_punct(
                 }
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 45 {
         true -> {
@@ -1141,8 +1111,7 @@ machine lex_punct(
                 }
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 61 {
         true -> {
@@ -1157,8 +1126,7 @@ machine lex_punct(
                 }
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 33 {
         true -> {
@@ -1173,8 +1141,7 @@ machine lex_punct(
                 }
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 60 {
         true -> {
@@ -1189,8 +1156,7 @@ machine lex_punct(
                 }
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 62 {
         true -> {
@@ -1205,8 +1171,7 @@ machine lex_punct(
                 }
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 38 && has2 && b2 == 38 {
         true -> {
@@ -1214,8 +1179,7 @@ machine lex_punct(
             st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
             st.tok_len = 2;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match b == 124 {
         true -> {
@@ -1230,15 +1194,13 @@ machine lex_punct(
                 }
             };
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match st.tok_kind == TK_EOF {
         true -> {
             set_err(st, ERR_LEXICAL);
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -1365,8 +1327,7 @@ public machine set_data_size(
 ) {
     transition idx < MAX_DATAS {
         true -> set_data_size_ok(st, idx, sz),
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1730,8 +1691,7 @@ public machine constrain_parameter(
                     true -> {
                         compiler.m_param_access[slot] = access;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             }
         }
@@ -1751,8 +1711,7 @@ public machine check_record_read(
     st.last_origin = st.v_origin[variable];
     st.last_explicit = 0;
     transition {
-        st.tok_kind != TK_DOT || record >= MAX_DATAS || depth == 0 -> {
-        },
+        st.tok_kind != TK_DOT || record >= MAX_DATAS || depth == 0 -> {},
         depth > MAX_OPS -> set_err(st, ERR_CAPACITY),
         st.last_origin >= MAX_VARS -> set_err(st, ERR_UNSUPPORTED),
         _ -> check_open_calls(st, MAX_MACHINES, 0, record, depth)
@@ -1815,13 +1774,11 @@ machine check_open_calls(
             let prior: u64 = depth - 1;
             match st.op_k[prior] == OPK_CALL {
                 true -> check_prior_arguments(st, callee, position, record, prior, 0),
-                _ -> {
-                }
+                _ -> {}
             };
             check_open_calls(st, callee, position, record, prior)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1851,19 +1808,16 @@ machine check_prior_arguments(
                             constrain_parameter(st, first, index, SHARED, record);
                             match callee < MAX_MACHINES {
                                 true -> constrain_parameter(st, callee, position, SHARED, record),
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         }
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             check_prior_arguments(st, callee, position, record, prior, index + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1928,8 +1882,7 @@ machine add_var_ok(
         true -> {
             st.has_local_struct = 1;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     st.frame_size = ((st.frame_size as + |numeric_policy|::Wrapping) + size) as - |numeric_policy|::Wrapping;
     off
@@ -1973,8 +1926,7 @@ machine register_binding(
         true -> {
             set_err(st, ERR_RESOLUTION);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     st.v_start[idx] = s;
     st.v_len[idx] = l;
@@ -2008,8 +1960,7 @@ public machine finish_binding(
             true -> {
                 st.v_origin[idx] = st.last_origin;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         st.v_visible[idx] = 1;
     }
@@ -2070,8 +2021,7 @@ public machine parse_type_and_size(
                     st.last_access = EXCLUSIVE;
                     next_tok(st);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match st.tok_kind == TK_LBRACK {
                 true -> {
@@ -2115,8 +2065,7 @@ machine parse_array_type(
         true -> {
             res = ((cnt as + |numeric_policy|::Wrapping) + 3000000) as - |numeric_policy|::Wrapping;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     res
 }
@@ -2144,8 +2093,7 @@ machine parse_named_type(
                     let dsz: u64 = data_size_of(st, di);
                     res = ((dsz as + |numeric_policy|::Wrapping) + 2000000) as - |numeric_policy|::Wrapping;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     };
@@ -2198,8 +2146,7 @@ machine skip_type_path_tail(
     let end: u64 = st.src_end;
     match p <= end {
         true -> walk(st, p, end),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine walk(
@@ -2219,16 +2166,13 @@ machine skip_type_path_tail(
                     true -> {
                         transition end - next_p < end - p {
                             true -> walk(st, next_p, end),
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -2292,43 +2236,37 @@ public machine op_prec(
         true -> {
             r = 1;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k == OPK_AND {
         true -> {
             r = 2;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k >= OPK_EQ && k <= OPK_GE {
         true -> {
             r = 3;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k == OPK_ADD || k == OPK_SUB {
         true -> {
             r = 4;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k >= OPK_MUL && k <= OPK_MOD {
         true -> {
             r = 5;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k == OPK_NOT || k == OPK_NEG {
         true -> {
             r = 6;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     r
 }
@@ -2341,92 +2279,79 @@ public machine tok_to_binop(
         true -> {
             r = OPK_OR;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match tk == TK_ANDAND {
         true -> {
             r = OPK_AND;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match tk == TK_EQEQ {
         true -> {
             r = OPK_EQ;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match tk == TK_NEQ {
         true -> {
             r = OPK_NEQ;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match tk == TK_LT {
         true -> {
             r = OPK_LT;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match tk == TK_LE {
         true -> {
             r = OPK_LE;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match tk == TK_GT {
         true -> {
             r = OPK_GT;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match tk == TK_GE {
         true -> {
             r = OPK_GE;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match tk == TK_PLUS {
         true -> {
             r = OPK_ADD;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match tk == TK_MINUS {
         true -> {
             r = OPK_SUB;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match tk == TK_STAR {
         true -> {
             r = OPK_MUL;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match tk == TK_SLASH {
         true -> {
             r = OPK_DIV;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match tk == TK_PCT {
         true -> {
             r = OPK_MOD;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     r
 }
@@ -2437,8 +2362,7 @@ machine apply_top_op(
     let sp: u64 = st.op_sp;
     transition sp > 0 && sp <= MAX_OPS {
         true -> apply_top_op_ok(st, sp - 1),
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -2461,8 +2385,7 @@ machine apply_top_op_ok(
             patch_here(st, p2);
             st.last_expr_kind = EXPR_BOOL;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k == OPK_NEG {
         true -> {
@@ -2471,8 +2394,7 @@ machine apply_top_op_ok(
             emit_rr(st, OP_MOV, 0, 1);
             st.last_expr_kind = 0;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k == OPK_AND {
         true -> {
@@ -2485,8 +2407,7 @@ machine apply_top_op_ok(
             patch_here(st, pend);
             st.last_expr_kind = EXPR_BOOL;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k == OPK_OR {
         true -> {
@@ -2499,15 +2420,13 @@ machine apply_top_op_ok(
             patch_here(st, pend);
             st.last_expr_kind = EXPR_BOOL;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k >= OPK_EQ && k <= OPK_MOD {
         true -> {
             apply_binop(st, k);
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -2522,8 +2441,7 @@ machine apply_binop(
             emit_rr(st, OP_MOV, 0, 1);
             st.last_expr_kind = 0;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k == OPK_SUB {
         true -> {
@@ -2531,8 +2449,7 @@ machine apply_binop(
             emit_rr(st, OP_MOV, 0, 1);
             st.last_expr_kind = 0;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k == OPK_MUL {
         true -> {
@@ -2540,8 +2457,7 @@ machine apply_binop(
             emit_rr(st, OP_MOV, 0, 1);
             st.last_expr_kind = 0;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k == OPK_DIV {
         true -> {
@@ -2549,8 +2465,7 @@ machine apply_binop(
             emit_rr(st, OP_MOV, 0, 1);
             st.last_expr_kind = 0;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k == OPK_MOD {
         true -> {
@@ -2558,8 +2473,7 @@ machine apply_binop(
             emit_rr(st, OP_MOV, 0, 1);
             st.last_expr_kind = 0;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k == OPK_EQ {
         true -> {
@@ -2571,8 +2485,7 @@ machine apply_binop(
             patch_here(st, p2);
             st.last_expr_kind = EXPR_BOOL;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k == OPK_NEQ {
         true -> {
@@ -2584,8 +2497,7 @@ machine apply_binop(
             patch_here(st, p2);
             st.last_expr_kind = EXPR_BOOL;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k == OPK_LT {
         true -> {
@@ -2597,8 +2509,7 @@ machine apply_binop(
             patch_here(st, p2);
             st.last_expr_kind = EXPR_BOOL;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k == OPK_GT {
         true -> {
@@ -2610,8 +2521,7 @@ machine apply_binop(
             patch_here(st, p2);
             st.last_expr_kind = EXPR_BOOL;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k == OPK_LE {
         true -> {
@@ -2623,8 +2533,7 @@ machine apply_binop(
             patch_here(st, p2);
             st.last_expr_kind = EXPR_BOOL;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     match k == OPK_GE {
         true -> {
@@ -2636,8 +2545,7 @@ machine apply_binop(
             patch_here(st, p2);
             st.last_expr_kind = EXPR_BOOL;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 
@@ -2649,8 +2557,7 @@ public machine reduce_ops(
     let sp: u64 = st.op_sp;
     match sp <= MAX_OPS {
         true -> walk(st, base, min_prec, sp),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine walk(
@@ -2669,8 +2576,7 @@ public machine reduce_ops(
                 apply_top_op(st);
                 walk(st, base, min_prec, sp - 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -2682,8 +2588,7 @@ public machine compile_cast_tail(
     let end: u64 = st.src_end;
     match p <= end {
         true -> walk(st, p, end),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine walk(
@@ -2702,16 +2607,13 @@ public machine compile_cast_tail(
                     true -> {
                         transition end - next_p < end - p {
                             true -> walk(st, next_p, end),
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -2744,8 +2646,7 @@ machine compile_cast_step(
                     emit_imm(st, 1, 256);
                     emit_rr(st, OP_MOD, 0, 1);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     };
@@ -2761,8 +2662,7 @@ public machine emit_finished_call(
     check_arity(st, fn_idx, argc);
     transition st.err == ERR_OK {
         true -> emit_checked_call(st, fn_idx, argc, is_tail),
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -2798,8 +2698,7 @@ machine emit_checked_call(
                         true -> {
                             emit_u8(st, OP_RET);
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 }
             };
