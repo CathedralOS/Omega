@@ -2376,7 +2376,6 @@ public data StreamMachineSignature [copy] {
 // On a machine summary FLAG_HAS_BODY records an ordinary source body.
 // A restored declaration has no local body span and retains only proof evidence.
 public data StreamDeclSummary [copy] {
-    signature: StreamMachineSignature;
     name_hash: u64; // 64-bit FNV-1a of declaration name.
     const_val: u64; // Full 64-bit const_val (DECL_CONST), byte_size (DECL_DATA), or ret_sum_hi (DECL_MACHINE).
     ret_lo: u64; // Return lower bound or retained type span start for an array constant.
@@ -2394,6 +2393,7 @@ public data StreamDeclSummary [copy] {
     trait_parameter_count: u8; // Non-lifetime generic parameters of a trait or boundary.
     ret_valid: u8; // Cross-batch return summary valid/sign flags (1 | (lo_neg << 1) | (hi_neg << 2)).
     ret_le_mask: u8; // Bitmask of params where result <= param_k.
+    signature: StreamMachineSignature;
 }
 
 public data StreamFieldSummary [copy] {
