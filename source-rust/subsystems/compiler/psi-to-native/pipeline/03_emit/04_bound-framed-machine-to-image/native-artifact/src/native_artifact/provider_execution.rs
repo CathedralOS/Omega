@@ -7,13 +7,294 @@ selected plan commitments, and confirm that the artifact's reported
 `NativeProviderExecution` roster matches the required set in canonical order.
 */
 
+use std::cell::OnceCell;
+
 use image_emission::{ObjectBoundarySettlement, ObjectForeignCall};
 use provider_admission::ProviderExecutionEvidence;
 
 use super::{NativeProviderExecution, NativeSelectedProviderPlan};
 use crate::physical::sole_terminal_operation;
-use semantic_vocabulary::BoundaryCompletion;
+use semantic_vocabulary::{BoundaryCompletion, BoundaryMachineId, CallingAbiIdentity};
 use terminal_psi::find_boundary_machine;
+
+pub(crate) enum SelectedPlanRequirementMatch<'a> {
+    Absent,
+    Unique(&'a NativeSelectedProviderPlan),
+    Ambiguous,
+}
+
+enum ReportIdentityLookup {
+    StrictlySorted,
+    SortedEntries(Vec<(u64, usize)>),
+}
+
+pub(crate) struct SelectedProviderPlanIndex<'a> {
+    plans: &'a [NativeSelectedProviderPlan],
+    report_lookup: OnceCell<ReportIdentityLookup>,
+    requirement_entries: OnceCell<Vec<(&'a str, usize)>>,
+}
+
+impl<'a> SelectedProviderPlanIndex<'a> {
+    pub(crate) fn new(plans: &'a [NativeSelectedProviderPlan]) -> Self {
+        Self {
+            plans,
+            report_lookup: OnceCell::new(),
+            requirement_entries: OnceCell::new(),
+        }
+    }
+
+    fn report_lookup(&self) -> &ReportIdentityLookup {
+        self.report_lookup.get_or_init(|| {
+            if self
+                .plans
+                .windows(2)
+                .all(|pair| pair[0].report_identity < pair[1].report_identity)
+            {
+                ReportIdentityLookup::StrictlySorted
+            } else {
+                let mut entries: Vec<(u64, usize)> = self
+                    .plans
+                    .iter()
+                    .enumerate()
+                    .map(|(plan_index, plan)| (plan.report_identity, plan_index))
+                    .collect();
+                entries.sort_unstable();
+                ReportIdentityLookup::SortedEntries(entries)
+            }
+        })
+    }
+
+    pub(crate) fn find_first_by_report_identity(
+        &self,
+        report_identity: u64,
+    ) -> Option<&'a NativeSelectedProviderPlan> {
+        if self.plans.len() <= 4 {
+            return self
+                .plans
+                .iter()
+                .find(|plan| plan.report_identity == report_identity);
+        }
+        match self.report_lookup() {
+            ReportIdentityLookup::StrictlySorted => self
+                .plans
+                .binary_search_by_key(&report_identity, |plan| plan.report_identity)
+                .ok()
+                .map(|plan_index| &self.plans[plan_index]),
+            ReportIdentityLookup::SortedEntries(entries) => {
+                let start = entries.partition_point(|&(id, _)| id < report_identity);
+                entries
+                    .get(start)
+                    .filter(|&&(id, _)| id == report_identity)
+                    .map(|&(_, plan_index)| &self.plans[plan_index])
+            }
+        }
+    }
+
+    fn any_plan_with_report_identity(
+        &self,
+        report_identity: u64,
+        predicate: impl Fn(&NativeSelectedProviderPlan) -> bool,
+    ) -> bool {
+        if self.plans.len() <= 4 {
+            return self
+                .plans
+                .iter()
+                .any(|plan| plan.report_identity == report_identity && predicate(plan));
+        }
+        match self.report_lookup() {
+            ReportIdentityLookup::StrictlySorted => self
+                .plans
+                .binary_search_by_key(&report_identity, |plan| plan.report_identity)
+                .ok()
+                .is_some_and(|plan_index| predicate(&self.plans[plan_index])),
+            ReportIdentityLookup::SortedEntries(entries) => {
+                let start = entries.partition_point(|&(id, _)| id < report_identity);
+                entries[start..]
+                    .iter()
+                    .take_while(|&&(id, _)| id == report_identity)
+                    .any(|&(_, plan_index)| predicate(&self.plans[plan_index]))
+            }
+        }
+    }
+
+    pub(crate) fn find_unique_by_requirement(
+        &self,
+        requirement: &str,
+    ) -> SelectedPlanRequirementMatch<'a> {
+        if self.plans.len() <= 2 {
+            let mut matched = None;
+            for plan in self.plans {
+                if plan
+                    .requirement_identities()
+                    .iter()
+                    .any(|identity| identity == requirement)
+                {
+                    if matched.is_some() {
+                        return SelectedPlanRequirementMatch::Ambiguous;
+                    }
+                    matched = Some(plan);
+                }
+            }
+            return match matched {
+                Some(plan) => SelectedPlanRequirementMatch::Unique(plan),
+                None => SelectedPlanRequirementMatch::Absent,
+            };
+        }
+        let entries = self.requirement_entries.get_or_init(|| {
+            let total_requirements = self
+                .plans
+                .iter()
+                .map(|plan| plan.requirement_identities().len())
+                .sum();
+            let mut flattened = Vec::with_capacity(total_requirements);
+            for (plan_index, plan) in self.plans.iter().enumerate() {
+                for identity in plan.requirement_identities() {
+                    flattened.push((identity.as_str(), plan_index));
+                }
+            }
+            flattened.sort_unstable();
+            flattened.dedup();
+            flattened
+        });
+        let start = entries.partition_point(|&(identity, _)| identity < requirement);
+        let Some(&(matched_identity, plan_index)) = entries.get(start) else {
+            return SelectedPlanRequirementMatch::Absent;
+        };
+        if matched_identity != requirement {
+            return SelectedPlanRequirementMatch::Absent;
+        }
+        if entries
+            .get(start + 1)
+            .is_some_and(|&(next_identity, _)| next_identity == requirement)
+        {
+            return SelectedPlanRequirementMatch::Ambiguous;
+        }
+        SelectedPlanRequirementMatch::Unique(&self.plans[plan_index])
+    }
+}
+
+enum BoundaryRowLookup {
+    StrictlySorted,
+    SortedEntries(Vec<(BoundaryMachineId, usize)>),
+}
+
+enum CallingAbiLookup {
+    StrictlySorted,
+    SortedIndices(Vec<usize>),
+}
+
+pub(crate) struct NativeForeignLookupIndex<'a> {
+    retained: &'a native_binding_admission::RetainedNativeBindings,
+    calling: &'a [calling_conventions::BoundaryCallingApplication],
+    boundary_lookup: OnceCell<BoundaryRowLookup>,
+    calling_lookup: OnceCell<CallingAbiLookup>,
+}
+
+impl<'a> NativeForeignLookupIndex<'a> {
+    pub(crate) fn new(
+        retained: &'a native_binding_admission::RetainedNativeBindings,
+        calling: &'a [calling_conventions::BoundaryCallingApplication],
+    ) -> Self {
+        Self {
+            retained,
+            calling,
+            boundary_lookup: OnceCell::new(),
+            calling_lookup: OnceCell::new(),
+        }
+    }
+
+    fn unique_retained_row(
+        &self,
+        boundary: BoundaryMachineId,
+    ) -> Option<&'a native_binding_admission::RetainedNativeBinding> {
+        let rows = &self.retained.rows;
+        if rows.len() <= 4 {
+            let mut matching = rows.iter().filter(|row| row.boundary == boundary);
+            return matching.next().filter(|_| matching.next().is_none());
+        }
+        let lookup = self.boundary_lookup.get_or_init(|| {
+            if rows
+                .windows(2)
+                .all(|pair| pair[0].boundary < pair[1].boundary)
+            {
+                BoundaryRowLookup::StrictlySorted
+            } else {
+                let mut entries: Vec<(BoundaryMachineId, usize)> = rows
+                    .iter()
+                    .enumerate()
+                    .map(|(row_index, row)| (row.boundary, row_index))
+                    .collect();
+                entries.sort_unstable();
+                BoundaryRowLookup::SortedEntries(entries)
+            }
+        });
+        match lookup {
+            BoundaryRowLookup::StrictlySorted => rows
+                .binary_search_by_key(&boundary, |row| row.boundary)
+                .ok()
+                .map(|row_index| &rows[row_index]),
+            BoundaryRowLookup::SortedEntries(entries) => {
+                let start = entries.partition_point(|&(id, _)| id < boundary);
+                let &(matched_id, row_index) = entries.get(start)?;
+                if matched_id != boundary {
+                    return None;
+                }
+                if entries
+                    .get(start + 1)
+                    .is_some_and(|&(next_id, _)| next_id == boundary)
+                {
+                    return None;
+                }
+                Some(&rows[row_index])
+            }
+        }
+    }
+
+    fn unique_calling_application(
+        &self,
+        abi: &CallingAbiIdentity,
+    ) -> Option<&'a calling_conventions::BoundaryCallingApplication> {
+        let calling = self.calling;
+        if calling.len() <= 4 {
+            let mut matching = calling.iter().filter(|application| &application.abi == abi);
+            return matching.next().filter(|_| matching.next().is_none());
+        }
+        let lookup = self.calling_lookup.get_or_init(|| {
+            if calling.windows(2).all(|pair| pair[0].abi < pair[1].abi) {
+                CallingAbiLookup::StrictlySorted
+            } else {
+                let mut indices: Vec<usize> = (0..calling.len()).collect();
+                indices.sort_unstable_by(|&left, &right| {
+                    calling[left]
+                        .abi
+                        .cmp(&calling[right].abi)
+                        .then_with(|| left.cmp(&right))
+                });
+                CallingAbiLookup::SortedIndices(indices)
+            }
+        });
+        match lookup {
+            CallingAbiLookup::StrictlySorted => calling
+                .binary_search_by(|application| application.abi.cmp(abi))
+                .ok()
+                .map(|app_index| &calling[app_index]),
+            CallingAbiLookup::SortedIndices(indices) => {
+                let start = indices.partition_point(|&app_index| &calling[app_index].abi < abi);
+                let &app_index = indices.get(start)?;
+                if &calling[app_index].abi != abi {
+                    return None;
+                }
+                if indices
+                    .get(start + 1)
+                    .is_some_and(|&next_index| &calling[next_index].abi == abi)
+                {
+                    return None;
+                }
+                Some(&calling[app_index])
+            }
+        }
+    }
+}
 
 pub(super) fn replay_provider_executions(
     module: &terminal_psi::TerminalModule,
@@ -24,6 +305,8 @@ pub(super) fn replay_provider_executions(
     native_bindings: &native_binding_admission::RetainedNativeBindings,
     native_calling: &[calling_conventions::BoundaryCallingApplication],
 ) -> Result<(), ProviderExecutionReplayError> {
+    let plan_index = SelectedProviderPlanIndex::new(selected_provider_plans);
+    let native_index = NativeForeignLookupIndex::new(native_bindings, native_calling);
     let mut required_executions = Vec::new();
     let mut required_strictly_increasing = true;
     for installed in boundary_settlements {
@@ -49,7 +332,7 @@ pub(super) fn replay_provider_executions(
             .identities
             .text(boundary.identity)
             .unwrap_or_default();
-        let key = required_report_key(requirement, execution, selected_provider_plans)?;
+        let key = required_report_key_indexed(requirement, execution, &plan_index)?;
         push_unique_sorted_tracking(
             &mut required_executions,
             &mut required_strictly_increasing,
@@ -121,28 +404,24 @@ pub(super) fn replay_provider_executions(
                     .identities
                     .text(boundary.identity)
                     .ok_or(ProviderExecutionReplayError::AbsentForeignBoundary)?;
-                let mut plans = selected_provider_plans.iter().filter(|plan| {
-                    plan.requirement_identities()
-                        .iter()
-                        .any(|identity| identity == requirement)
-                });
-                let plan = plans.next().filter(|_| plans.next().is_none()).ok_or(
-                    ProviderExecutionReplayError::Shared(
+                let SelectedPlanRequirementMatch::Unique(plan) =
+                    plan_index.find_unique_by_requirement(requirement)
+                else {
+                    return Err(ProviderExecutionReplayError::Shared(
                         "compiler import has no unique selected primitive plan",
-                    ),
-                )?;
+                    ));
+                };
                 rejoin_compiler_import(module, boundary, foreign, import, plan)
                     .map_err(ProviderExecutionReplayError::Shared)?;
                 continue;
             }
             machine_code::ExternalExecutionRecord::Provider(provider) => provider,
             machine_code::ExternalExecutionRecord::NativeBinding(_) => {
-                rejoin_native_foreign_execution(
+                rejoin_native_foreign_execution_indexed(
                     module,
                     boundary_id,
                     foreign,
-                    native_bindings,
-                    native_calling,
+                    &native_index,
                 )
                 .map_err(ProviderExecutionReplayError::Shared)?;
                 continue;
@@ -152,14 +431,14 @@ pub(super) fn replay_provider_executions(
             .identities
             .text(boundary.identity)
             .unwrap_or_default();
-        validate_foreign_provider_binding(
+        validate_foreign_provider_binding_indexed(
             requirement,
             foreign,
-            selected_provider_plans,
+            &plan_index,
             &module.identities,
         )
         .map_err(ProviderExecutionReplayError::Shared)?;
-        let key = required_report_key(requirement, execution, selected_provider_plans)?;
+        let key = required_report_key_indexed(requirement, execution, &plan_index)?;
         push_unique_sorted_tracking(
             &mut required_executions,
             &mut required_strictly_increasing,
@@ -369,6 +648,20 @@ pub(crate) fn validate_foreign_provider_binding(
     requirement: &str,
     foreign: &ObjectForeignCall,
     selected_provider_plans: &[NativeSelectedProviderPlan],
+    identities: &terminal_psi::TerminalIdentityTable,
+) -> Result<(), &'static str> {
+    validate_foreign_provider_binding_indexed(
+        requirement,
+        foreign,
+        &SelectedProviderPlanIndex::new(selected_provider_plans),
+        identities,
+    )
+}
+
+fn validate_foreign_provider_binding_indexed(
+    requirement: &str,
+    foreign: &ObjectForeignCall,
+    plan_index: &SelectedProviderPlanIndex<'_>,
     _identities: &terminal_psi::TerminalIdentityTable,
 ) -> Result<(), &'static str> {
     let machine_code::ExternalExecutionRecord::Provider(execution) = foreign.provider_execution
@@ -378,10 +671,11 @@ pub(crate) fn validate_foreign_provider_binding(
     if foreign.binding.native_binding_receipt().is_some() {
         return Err("provider execution cannot use native-binding backing");
     }
-    let selected_plan = selected_provider_plans
-        .iter()
-        .find(|plan| plan.report_identity == execution.provider_plan_report_identity)
-        .ok_or("native external call names an unselected provider plan")?;
+    let Some(selected_plan) =
+        plan_index.find_first_by_report_identity(execution.provider_plan_report_identity)
+    else {
+        return Err("native external call names an unselected provider plan");
+    };
     let binding_identities = selected_plan.identities();
     let selected_requirement = selected_plan.selected_requirement_identity(requirement);
     if foreign.binding.requirement_identity(binding_identities) != Some(selected_requirement)
@@ -390,7 +684,7 @@ pub(crate) fn validate_foreign_provider_binding(
         return Err("native external call binding differs from its requirement");
     }
     if let Some(contribution) = foreign.binding.same_stack_contribution() {
-        validate_foreign_stack_contribution(
+        validate_foreign_stack_contribution_indexed(
             requirement,
             execution,
             binding_identities
@@ -398,7 +692,7 @@ pub(crate) fn validate_foreign_provider_binding(
                 .unwrap_or_default(),
             contribution.provider_plan_report_identity(),
             contribution.provider_plan_commitment().as_bytes(),
-            selected_provider_plans,
+            plan_index,
         )?;
     } else if let Some(kernel) = foreign.binding.system_call() {
         let matches_plan = |plan: &NativeSelectedProviderPlan| {
@@ -413,7 +707,12 @@ pub(crate) fn validate_foreign_provider_binding(
                     .binary_search_by(|candidate| candidate.as_str().cmp(requirement))
                     .is_ok()
         };
-        if !matches_plan(selected_plan) && !selected_provider_plans.iter().any(matches_plan) {
+        if !matches_plan(selected_plan)
+            && !plan_index.any_plan_with_report_identity(
+                execution.provider_plan_report_identity,
+                matches_plan,
+            )
+        {
             return Err("native kernel entry differs from its selected provider commitment");
         }
         if foreign.x86_floating_control.is_some()
@@ -428,34 +727,29 @@ pub(crate) fn validate_foreign_provider_binding(
 
 /// Rejoin an emitted native leaf with the evaluated Build receipt, complete
 /// requirement schema and exact calling application retained by admission.
-pub(crate) fn rejoin_native_foreign_execution(
+pub(crate) fn rejoin_native_foreign_execution_indexed(
     module: &terminal_psi::TerminalModule,
     boundary: semantic_vocabulary::BoundaryMachineId,
     foreign: &ObjectForeignCall,
-    retained: &native_binding_admission::RetainedNativeBindings,
-    calling: &[calling_conventions::BoundaryCallingApplication],
+    native_index: &NativeForeignLookupIndex<'_>,
 ) -> Result<target_vocabulary::NativeBindingExecution, &'static str> {
     let machine_code::ExternalExecutionRecord::NativeBinding(execution) =
         foreign.provider_execution
     else {
         return Err("native binding has provider execution custody");
     };
-    let mut rows = retained.rows.iter().filter(|row| row.boundary == boundary);
-    let row = rows
-        .next()
-        .filter(|_| rows.next().is_none())
+    let row = native_index
+        .unique_retained_row(boundary)
         .ok_or("native call has no unique retained Build binding")?;
     let abi = module
         .calling_abi_identity(boundary)
         .map_err(|_| "native call has no exact declared ABI")?;
-    let mut applications = calling.iter().filter(|application| application.abi == abi);
-    let application = applications
-        .next()
-        .filter(|_| applications.next().is_none())
+    let application = native_index
+        .unique_calling_application(&abi)
         .ok_or("native call has no unique retained calling application")?;
     let checked = native_binding_admission::validate_native_binding_realization(
         row,
-        retained,
+        native_index.retained,
         module,
         row.binding.target(),
         application,
@@ -539,14 +833,13 @@ impl ProviderExecutionReplayError {
 
 type ProviderExecutionReportKey<'a> = (&'a str, u64, u64, u64, u64, u64);
 
-fn required_report_key<'a>(
+fn required_report_key_indexed<'a>(
     requirement: &'a str,
     execution: machine_code::ProviderExecutionRecord,
-    selected_provider_plans: &'a [NativeSelectedProviderPlan],
+    plan_index: &SelectedProviderPlanIndex<'a>,
 ) -> Result<ProviderExecutionReportKey<'a>, ProviderExecutionReplayError> {
-    let selected_plan = selected_provider_plans
-        .iter()
-        .find(|plan| plan.report_identity() == execution.provider_plan_report_identity)
+    let selected_plan = plan_index
+        .find_first_by_report_identity(execution.provider_plan_report_identity)
         .ok_or(ProviderExecutionReplayError::Shared(
             "native execution names an unselected provider plan",
         ))?;
@@ -665,14 +958,31 @@ pub(super) fn validate_foreign_stack_contribution(
     contribution_provider_plan_commitment: [u8; 32],
     selected_provider_plans: &[NativeSelectedProviderPlan],
 ) -> Result<(), &'static str> {
+    validate_foreign_stack_contribution_indexed(
+        requirement_identity,
+        execution,
+        contribution_requirement_identity,
+        contribution_provider_plan_report_identity,
+        contribution_provider_plan_commitment,
+        &SelectedProviderPlanIndex::new(selected_provider_plans),
+    )
+}
+
+fn validate_foreign_stack_contribution_indexed(
+    requirement_identity: &str,
+    execution: machine_code::ProviderExecutionRecord,
+    contribution_requirement_identity: &str,
+    contribution_provider_plan_report_identity: u64,
+    contribution_provider_plan_commitment: [u8; 32],
+    plan_index: &SelectedProviderPlanIndex<'_>,
+) -> Result<(), &'static str> {
     if contribution_provider_plan_report_identity != execution.provider_plan_report_identity {
         return Err(
             "native artifact foreign stack contribution disagrees with its semantic requirement or provider execution",
         );
     }
-    let Some(selected_plan) = selected_provider_plans
-        .iter()
-        .find(|plan| plan.report_identity() == contribution_provider_plan_report_identity)
+    let Some(selected_plan) =
+        plan_index.find_first_by_report_identity(contribution_provider_plan_report_identity)
     else {
         return Err("native artifact foreign stack contribution names an unselected provider plan");
     };
@@ -689,4 +999,83 @@ pub(super) fn validate_foreign_stack_contribution(
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SelectedPlanRequirementMatch, SelectedProviderPlanIndex};
+    use crate::NativeSelectedProviderPlan;
+    use crate::native_artifact::NativeSelectedProviderPlanDigest;
+
+    fn sample_plan(
+        report_identity: u64,
+        digest_byte: u8,
+        requirements: &[&str],
+    ) -> NativeSelectedProviderPlan {
+        NativeSelectedProviderPlan {
+            report_identity,
+            plan_digest: NativeSelectedProviderPlanDigest([digest_byte; 32]),
+            requirement_identities: requirements.iter().map(|&req| req.to_owned()).collect(),
+            external_requirement_applications: Vec::new(),
+            identities: terminal_psi::TerminalIdentityTable::default(),
+            closed_requirement_rows: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn selected_provider_plan_index_handles_sorted_unsorted_and_duplicate_plans() {
+        // Strictly sorted fast path (> 4 plans).
+        let sorted_plans = vec![
+            sample_plan(10, 1, &["req.a", "req.shared"]),
+            sample_plan(20, 2, &["req.b"]),
+            sample_plan(30, 3, &["req.c", "req.c"]),
+            sample_plan(40, 4, &["req.d", "req.shared"]),
+            sample_plan(50, 5, &["req.e"]),
+        ];
+        let sorted_index = SelectedProviderPlanIndex::new(&sorted_plans);
+        assert_eq!(
+            sorted_index
+                .find_first_by_report_identity(30)
+                .map(|plan| plan.plan_digest.as_bytes()[0]),
+            Some(3)
+        );
+        assert!(sorted_index.find_first_by_report_identity(25).is_none());
+        assert!(matches!(
+            sorted_index.find_unique_by_requirement("req.c"),
+            SelectedPlanRequirementMatch::Unique(plan) if plan.report_identity == 30
+        ));
+        assert!(matches!(
+            sorted_index.find_unique_by_requirement("req.shared"),
+            SelectedPlanRequirementMatch::Ambiguous
+        ));
+        assert!(matches!(
+            sorted_index.find_unique_by_requirement("req.missing"),
+            SelectedPlanRequirementMatch::Absent
+        ));
+
+        // Unsorted fallback with duplicate report_identity: preserves first-match order
+        // while `any_plan_with_report_identity` still inspects later duplicates.
+        let unsorted_plans = vec![
+            sample_plan(50, 5, &["req.e"]),
+            sample_plan(20, 2, &["req.b1"]),
+            sample_plan(40, 4, &["req.d"]),
+            sample_plan(20, 9, &["req.b2"]),
+            sample_plan(10, 1, &["req.a"]),
+        ];
+        let unsorted_index = SelectedProviderPlanIndex::new(&unsorted_plans);
+        assert_eq!(
+            unsorted_index
+                .find_first_by_report_identity(20)
+                .map(|plan| plan.plan_digest.as_bytes()[0]),
+            Some(2)
+        );
+        assert!(
+            unsorted_index
+                .any_plan_with_report_identity(20, |plan| { plan.plan_digest.as_bytes()[0] == 9 })
+        );
+        assert!(
+            !unsorted_index
+                .any_plan_with_report_identity(20, |plan| { plan.plan_digest.as_bytes()[0] == 7 })
+        );
+    }
 }
