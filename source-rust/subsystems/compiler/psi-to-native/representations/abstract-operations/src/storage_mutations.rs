@@ -110,13 +110,51 @@ impl AbstractOperation {
             _ => visit_exclusive(self.invocation_arguments(), &mut predicate),
         }
     }
+}
 
-    pub fn storage_mutations(&self) -> Vec<StorageMutation<'_>> {
-        let mut mutations = Vec::new();
-        let _ = self.any_storage_mutation(|mutation| {
-            mutations.push(mutation);
-            false
-        });
-        mutations
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{EdgeId, MachineId};
+    use terminal_psi::{StructuralAccess, StructuralArgument};
+
+    #[test]
+    fn invocation_mutations_stop_at_the_first_matching_exclusive_borrow() {
+        let argument = |place, access| StructuralArgument {
+            place: PlaceId::new(place).unwrap(),
+            path: vec![StructuralPathSegment::FixedIndex(place)],
+            access,
+        };
+        let call = AbstractOperation::InvokeNoNormal {
+            psi_edge: EdgeId::new(1).unwrap(),
+            callee: MachineId::new(1).unwrap(),
+            arguments: Vec::new(),
+            structural_arguments: vec![
+                argument(1, StructuralAccess::Owned),
+                argument(2, StructuralAccess::MutableBorrow),
+                argument(3, StructuralAccess::SharedBorrow),
+                argument(4, StructuralAccess::WriteOnlyBorrow),
+            ],
+            claim_transfers: Vec::new(),
+            requirement_obligations: Vec::new(),
+            crash_continuations: Vec::new(),
+        };
+
+        for (target, expected_match, expected_places) in [
+            (2, true, &[2][..]),
+            (4, true, &[2, 4][..]),
+            (3, false, &[2, 4][..]),
+        ] {
+            let mut places = expected_places.iter();
+            let matched = call.any_storage_mutation(|mutation| {
+                let place = mutation.place.get();
+                assert_eq!(places.next(), Some(&place));
+                assert_eq!(mutation.path, [StructuralPathSegment::FixedIndex(place)]);
+                assert_eq!(mutation.field, None);
+                place == target
+            });
+            assert_eq!(matched, expected_match);
+            assert_eq!(places.next(), None);
+        }
     }
 }
