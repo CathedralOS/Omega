@@ -506,6 +506,8 @@ machine test_g8_source_and_packages(
     let good_src: [u8; 25] = "machine main() -> u64 {0}";
     let bad_src: [u8; 18] = "machine @@@ ??? { ";
     let sp_ok: u8 = |cspec|::cli_source_parse(@good_src[..], true, @mutable ts, @mutable prog);
+    let sp_syntax: u8 = |cspec|::cli_source_parse("data D { x []: Nat; } machine f() { f(); }", true, @mutable ts, @mutable prog);
+    let sp_duplicate: u8 = |cspec|::cli_source_parse("use a.omg; use a.omg;", true, @mutable ts, @mutable prog);
     let sp_bad: u8 = |cspec|::cli_source_parse(@bad_src[..], true, @mutable ts, @mutable prog);
     let sp_inc: u8 = |cspec|::cli_source_parse(@good_src[..], false, @mutable ts, @mutable prog);
 
@@ -640,10 +642,10 @@ machine test_g8_source_and_packages(
         && fmt_plan.source_format_paths.positions[2] == 6 && fmt_hlp_rc == |cspec|::EXIT_COMPLETE && fmt_hlp_plan.source_format_help && fmt_miss_rc == |cspec|::EXIT_INCOMPLETE
         && fmt_dup_rc == |cspec|::EXIT_INCOMPLETE && fmt_unk_rc == |cspec|::EXIT_INCOMPLETE;
 
-    sp_ok == |cspec|::EXIT_COMPLETE && sp_bad == |cspec|::EXIT_REJECT && sp_inc == |cspec|::EXIT_INCOMPLETE && rw_rc == |cspec|::EXIT_USAGE_ERROR
-        && rw_exec == |cspec|::EXIT_USAGE_ERROR && pkg_parse_rc == |cspec|::EXIT_COMPLETE && pkg_plan.pkg_offline && pkg_plan.pkg_details && neg_unacc == |cspec|::EXIT_REJECT
-        && neg_http == |cspec|::EXIT_REJECT && ok_pkg == |cspec|::EXIT_COMPLETE && unknown_packages_subcommand == |cspec|::EXIT_USAGE_ERROR && flat_install_rejected
-        && neg_conf == |cspec|::EXIT_USAGE_ERROR && fmt_cli_ok
+    sp_ok == |cspec|::EXIT_COMPLETE && sp_syntax == |cspec|::EXIT_COMPLETE && sp_duplicate == |cspec|::EXIT_REJECT && sp_bad == |cspec|::EXIT_REJECT
+        && sp_inc == |cspec|::EXIT_INCOMPLETE && rw_rc == |cspec|::EXIT_USAGE_ERROR && rw_exec == |cspec|::EXIT_USAGE_ERROR && pkg_parse_rc == |cspec|::EXIT_COMPLETE
+        && pkg_plan.pkg_offline && pkg_plan.pkg_details && neg_unacc == |cspec|::EXIT_REJECT && neg_http == |cspec|::EXIT_REJECT && ok_pkg == |cspec|::EXIT_COMPLETE
+        && unknown_packages_subcommand == |cspec|::EXIT_USAGE_ERROR && flat_install_rejected && neg_conf == |cspec|::EXIT_USAGE_ERROR && fmt_cli_ok
 }
 
 // --- G9: Saved `.psi` Trust/Containment & `omega run` Batch Case Runner ---

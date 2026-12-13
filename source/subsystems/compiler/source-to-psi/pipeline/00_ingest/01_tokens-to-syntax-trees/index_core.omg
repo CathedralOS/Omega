@@ -170,6 +170,24 @@ public machine binding_properties(
     }
 }
 
+// The token inside the last opening delimiter is where Rust deepens
+// the expression or type cursor. Report its span before reading further.
+public const MAX_SYNTAX_DEPTH: u64 = 1024;
+
+public machine fail_depth(
+    ts: @|lex|::TokenStream,
+    i: u64,
+    prog: @mutable |pops|::ProgramArena
+) -> u64 {
+    transition i <= ts.count && i < |lex|::TOK_CAP {
+        true -> {
+            _ = |pops|::fail_program_span(prog, |ptab|::CHK_SYNTAX_DEPTH, ts.tokens[i].start, ts.tokens[i].len);
+            0
+        },
+        _ -> fail_zero(prog, tok_start(ts, i))
+    }
+}
+
 public machine fail_zero_kind(
     prog: @mutable |pops|::ProgramArena,
     kind: u8,
@@ -711,6 +729,7 @@ public machine check_body_syntax(
     let in_properties: bool = binding == LOCAL_RELEVANCE || binding == AFTER_ERASED || binding == AFTER_ERASED_COMMA;
     let path: bool = binding == LOCAL_PATH;
     transition {
+        delimiters.count >= MAX_SYNTAX_DEPTH -> |pops|::fail_program_span(program, |ptab|::CHK_SYNTAX_DEPTH, token.start, token.len),
         in_properties -> {
             let next: u8 = property_step(src, 0, token, binding);
             delimiters.binding = next;

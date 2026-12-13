@@ -1975,7 +1975,7 @@ public machine cli_source_parse(
     transition !has_file {
         true -> EXIT_INCOMPLETE,
         _ ->
-            match |index|::scan_file(src, ts, prog) {
+            match |index|::parse_file(src, ts, prog) {
                 true -> EXIT_COMPLETE,
                 _ -> EXIT_REJECT
             }
