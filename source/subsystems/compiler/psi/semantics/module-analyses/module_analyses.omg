@@ -163,50 +163,92 @@ public machine contains_sorted_u64(
     }
 }
 
-machine insert_u64_loop(
+machine sift_down_u64(
     values: @mutable [u64],
-    pos: u64,
-    key: u64
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < values.length
-    terminates by pos
+    requires heap_len <= values.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition pos > 0u64 {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            let prev_idx: u64 = pos - 1u64;
-            let prev: u64 = values[prev_idx];
-            transition prev > key {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            transition left_child < heap_len && left_child < values.length {
                 true -> {
-                    values[pos] = prev;
-                    insert_u64_loop(values, prev_idx, key)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < values.length && values[right_child] > values[left_child] {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    transition largest_child < heap_len && largest_child < values.length && values[largest_child] > values[root_index] {
+                        true -> {
+                            let tmp: u64 = values[root_index];
+                            values[root_index] = values[largest_child];
+                            values[largest_child] = tmp;
+                            sift_down_u64(values, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                    values[pos] = key;
-                }
+                false -> {}
             }
         },
-        false -> {
-            values[0u64] = key;
-        }
+        false -> {}
     }
 }
 
-machine sort_u64_loop(
+machine build_u64_heap(
     values: @mutable [u64],
     count: u64,
-    idx: u64
+    remaining: u64
 )
-    requires count <= values.length
-    requires idx <= count
-    terminates by count - idx
+    requires count <= values.length && remaining <= count
+    terminates by remaining
 {
-    transition idx < count {
+    transition remaining > 0u64 {
         true -> {
-            let key: u64 = values[idx];
-            insert_u64_loop(values, idx, key);
-            sort_u64_loop(values, count, idx + 1u64)
+            let node_index: u64 = remaining - 1u64;
+            sift_down_u64(values, count, node_index, count);
+            build_u64_heap(values, count, node_index)
         },
         false -> {}
+    }
+}
+
+machine extract_u64_heap(
+    values: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= values.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_value: u64 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            sift_down_u64(values, last_index, 0u64, last_index);
+            extract_u64_heap(values, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_u64_heapsort(
+    values: @mutable [u64],
+    count: u64
+)
+    requires count <= values.length
+{
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            build_u64_heap(values, count, count / 2u64);
+            extract_u64_heap(values, count)
+        }
     }
 }
 
@@ -282,7 +324,7 @@ public machine sort_u64_if_needed(
             transition is_sorted_u64_loop(@values[..], count, 1u64) {
                 true -> {},
                 false -> {
-                    sort_u64_loop(values, count, 1u64);
+                    sort_u64_heapsort(values, count);
                 }
             }
         },
@@ -343,7 +385,7 @@ public machine sort_dedup_u64(
                     transition order == ORDER_SORTED_WITH_DUP {
                         true -> dedup_sorted_u64_loop(values, count, 0u64, 0u64),
                         false -> {
-                            sort_u64_loop(values, count, 1u64);
+                            sort_u64_heapsort(values, count);
                             dedup_sorted_u64_loop(values, count, 0u64, 0u64)
                         }
                     }

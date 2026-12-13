@@ -51,50 +51,91 @@ machine copy_ids_loop(
     }
 }
 
-machine insert_entry_loop(
+machine sift_down_machine_slots(
     entries: @mutable [MachineSlotEntry],
-    position: u64,
-    key: MachineSlotEntry
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires position < entries.length
-    terminates by position
+    requires heap_len <= entries.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition position > 0u64 {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            let previous_index: u64 = position - 1u64;
-            let previous: MachineSlotEntry = entries[previous_index];
-            transition previous.id > key.id {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            transition left_child < heap_len && left_child < entries.length {
                 true -> {
-                    entries[position] = previous;
-                    insert_entry_loop(entries, previous_index, key)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < entries.length && entries[right_child].id > entries[left_child].id {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    transition largest_child < heap_len && largest_child < entries.length && entries[largest_child].id > entries[root_index].id {
+                        true -> {
+                            let tmp: MachineSlotEntry = entries[root_index];
+                            entries[root_index] = entries[largest_child];
+                            entries[largest_child] = tmp;
+                            sift_down_machine_slots(entries, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                    entries[position] = key;
-                }
+                false -> {}
             }
         },
-        false -> {
-            entries[0u64] = key;
-        }
+        false -> {}
     }
 }
 
-machine sort_entries_loop(
+machine build_machine_slots_heap(
     entries: @mutable [MachineSlotEntry],
     count: u64,
-    index: u64
+    remaining: u64
+)
+    requires count <= entries.length && remaining <= count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_machine_slots(entries, count, node_index, count);
+            build_machine_slots_heap(entries, count, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_machine_slots_heap(
+    entries: @mutable [MachineSlotEntry],
+    heap_len: u64
+)
+    requires heap_len <= entries.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_entry: MachineSlotEntry = entries[0u64];
+            entries[0u64] = entries[last_index];
+            entries[last_index] = top_entry;
+            sift_down_machine_slots(entries, last_index, 0u64, last_index);
+            extract_machine_slots_heap(entries, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_machine_slots_heapsort(
+    entries: @mutable [MachineSlotEntry],
+    count: u64
 )
     requires count <= entries.length
-    requires index <= count
-    terminates by count - index
 {
-    transition index < count {
-        true -> {
-            let key: MachineSlotEntry = entries[index];
-            insert_entry_loop(entries, index, key);
-            sort_entries_loop(entries, count, index + 1u64)
-        },
+    transition count <= 1u64 {
+        true -> {},
         false -> {
+            build_machine_slots_heap(entries, count, count / 2u64);
+            extract_machine_slots_heap(entries, count)
         }
     }
 }
@@ -131,8 +172,7 @@ machine clear_dense_handles(
             handles[index] = 0u32;
             clear_dense_handles(handles, index + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -151,13 +191,11 @@ machine fill_dense_handles(
                 true -> {
                     handles[identity] = (slot + 1) as u32;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             fill_dense_handles(machine_ids, handles, slot + 1)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -184,10 +222,9 @@ public machine build_machine_slots(
             let sorted: bool = copy_ids_loop(machine_ids, 0, by_id, true, 0);
             match !sorted && count > 1 {
                 true -> {
-                    sort_entries_loop(by_id, count, 1);
+                    sort_machine_slots_heapsort(by_id, count);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let duplicate_index: u64 = first_duplicate(@by_id[0..count], 0);
             match duplicate_index < count {

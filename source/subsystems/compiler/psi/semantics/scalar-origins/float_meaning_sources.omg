@@ -385,49 +385,91 @@ machine is_strictly_sorted_loop(
     }
 }
 
-machine insert_one(
+machine sift_down_float_sources(
     entries: @mutable [FloatSourceEntry],
-    key: FloatSourceEntry,
-    pos: u64
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < entries.length
-    terminates by pos
+    requires heap_len <= entries.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    transition (pos == 0u64) {
+    transition (steps_remaining > 0u64 && root_index < 1073741824u64) {
         true -> {
-            entries[0u64] = key;
-        },
-        false -> {
-            let prev: FloatSourceEntry = entries[pos - 1u64];
-            transition (prev.value_id <= key.value_id) {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            transition (left_child < heap_len && left_child < entries.length) {
                 true -> {
-                    entries[pos] = key;
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match (right_child < heap_len && right_child < entries.length && entries[right_child].value_id > entries[left_child].value_id) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    transition (largest_child < heap_len && largest_child < entries.length && entries[largest_child].value_id > entries[root_index].value_id) {
+                        true -> {
+                            let tmp: FloatSourceEntry = entries[root_index];
+                            entries[root_index] = entries[largest_child];
+                            entries[largest_child] = tmp;
+                            sift_down_float_sources(entries, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                    entries[pos] = prev;
-                    insert_one(entries, key, pos - 1u64)
-                }
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine sort_entries_loop(
+machine build_float_sources_heap(
     entries: @mutable [FloatSourceEntry],
     count: u64,
-    idx: u64
+    remaining: u64
+)
+    requires count <= entries.length && remaining <= count
+    terminates by remaining
+{
+    transition (remaining > 0u64) {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_float_sources(entries, count, node_index, count);
+            build_float_sources_heap(entries, count, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_float_sources_heap(
+    entries: @mutable [FloatSourceEntry],
+    heap_len: u64
+)
+    requires heap_len <= entries.length
+    terminates by heap_len
+{
+    transition (heap_len > 1u64) {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_entry: FloatSourceEntry = entries[0u64];
+            entries[0u64] = entries[last_index];
+            entries[last_index] = top_entry;
+            sift_down_float_sources(entries, last_index, 0u64, last_index);
+            extract_float_sources_heap(entries, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_float_sources_heapsort(
+    entries: @mutable [FloatSourceEntry],
+    count: u64
 )
     requires count <= entries.length
-    requires idx <= count
-    terminates by count - idx
 {
-    transition (idx == count) {
-        true -> {
-        },
+    transition (count <= 1u64) {
+        true -> {},
         false -> {
-            let key: FloatSourceEntry = entries[idx];
-            insert_one(entries, key, idx);
-            sort_entries_loop(entries, count, idx + 1u64)
+            build_float_sources_heap(entries, count, count / 2u64);
+            extract_float_sources_heap(entries, count)
         }
     }
 }
@@ -465,7 +507,7 @@ machine finalize_sorted_sources(
             transition (is_strictly_sorted_loop(out, count, 0u64)) {
                 true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: true },
                 false -> {
-                    sort_entries_loop(out, count, 1u64);
+                    sort_float_sources_heapsort(out, count);
                     transition (has_duplicate_loop(out, count, 0u64)) {
                         true -> BuildSourcesResult {
                                 error: ERR_DUPLICATE_PRODUCER,
