@@ -482,47 +482,91 @@ public machine classify_crash_interface(
     }
 }
 
-public machine sort_and_dedup_keys_insert_loop(
+machine sift_down_keys(
     keys: @mutable [u64],
-    pos: u64
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < keys.length
-    terminates by pos
+    requires heap_len <= keys.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-        },
-        false -> {
-            let prev: u64 = keys[pos - 1u64];
-            let curr: u64 = keys[pos];
-            match prev > curr {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < keys.length {
                 true -> {
-                    keys[pos - 1u64] = curr;
-                    keys[pos] = prev;
-                    sort_and_dedup_keys_insert_loop(keys, pos - 1u64)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < keys.length && keys[right_child] > keys[left_child] {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < keys.length && keys[largest_child] > keys[root_index] {
+                        true -> {
+                            let tmp: u64 = keys[root_index];
+                            keys[root_index] = keys[largest_child];
+                            keys[largest_child] = tmp;
+                            sift_down_keys(keys, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                }
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-public machine sort_keys_loop(
+machine build_keys_heap(
     keys: @mutable [u64],
     count: u64,
-    idx: u64
+    remaining: u64
+)
+    requires count <= keys.length && remaining <= count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_keys(keys, count, node_index, count);
+            build_keys_heap(keys, count, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_keys_heap(
+    keys: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= keys.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_key: u64 = keys[0u64];
+            keys[0u64] = keys[last_index];
+            keys[last_index] = top_key;
+            sift_down_keys(keys, last_index, 0u64, last_index);
+            extract_keys_heap(keys, last_index)
+        },
+        false -> {}
+    }
+}
+
+public machine sort_keys_heapsort(
+    keys: @mutable [u64],
+    count: u64
 )
     requires count <= keys.length
-    requires idx <= count
-    terminates by count - idx
 {
-    match idx == count {
-        true -> {
-        },
+    match count <= 1u64 {
+        true -> {},
         false -> {
-            sort_and_dedup_keys_insert_loop(keys, idx);
-            sort_keys_loop(keys, count, idx + 1u64)
+            build_keys_heap(keys, count, count / 2u64);
+            extract_keys_heap(keys, count)
         }
     }
 }
@@ -568,7 +612,7 @@ public machine canonicalize_contract_keys(
     match count <= 1u64 {
         true -> count,
         false -> {
-            sort_keys_loop(keys, count, 1u64);
+            sort_keys_heapsort(keys, count);
             dedup_sorted_keys_loop(keys, count, 1u64, 1u64)
         }
     }

@@ -1,46 +1,88 @@
-machine insert_sorted_step(
+machine sift_down_exclusions(
     buf: @mutable [u64],
-    pos: u64,
-    key: u64
-) -> bool
-    requires pos < buf.length
-    terminates by pos
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= buf.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            buf[0u64] = key;
-            true
-        },
-        false -> {
-            let prev: u64 = buf[pos - 1u64];
-            match prev > key {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < buf.length {
                 true -> {
-                    buf[pos] = prev;
-                    insert_sorted_step(buf, pos - 1u64, key)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < buf.length && buf[right_child] > buf[left_child] {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < buf.length && buf[largest_child] > buf[root_index] {
+                        true -> {
+                            let tmp: u64 = buf[root_index];
+                            buf[root_index] = buf[largest_child];
+                            buf[largest_child] = tmp;
+                            sift_down_exclusions(buf, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                    buf[pos] = key;
-                    true
-                }
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine sort_loop(
+machine build_exclusions_heap(
     buf: @mutable [u64],
     len: u64,
-    idx: u64
-) -> bool
-    requires idx <= len && len <= buf.length
-    terminates by len - idx
+    remaining: u64
+)
+    requires len <= buf.length && remaining <= len
+    terminates by remaining
 {
-    match idx == len {
-        true -> true,
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_exclusions(buf, len, node_index, len);
+            build_exclusions_heap(buf, len, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_exclusions_heap(
+    buf: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= buf.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_val: u64 = buf[0u64];
+            buf[0u64] = buf[last_index];
+            buf[last_index] = top_val;
+            sift_down_exclusions(buf, last_index, 0u64, last_index);
+            extract_exclusions_heap(buf, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_exclusions_heapsort(
+    buf: @mutable [u64],
+    len: u64
+)
+    requires len <= buf.length
+{
+    match len <= 1u64 {
+        true -> {},
         false -> {
-            let key: u64 = buf[idx];
-            _ = insert_sorted_step(buf, idx, key);
-            sort_loop(buf, len, idx + 1u64)
+            build_exclusions_heap(buf, len, len / 2u64);
+            extract_exclusions_heap(buf, len)
         }
     }
 }
@@ -83,7 +125,7 @@ public machine normalize_exclusions(
             match len <= 1u64 {
                 true -> len,
                 false -> {
-                    _ = sort_loop(buf, len, 1u64);
+                    sort_exclusions_heapsort(buf, len);
                     dedup_sorted_loop(buf, len, 1u64, 1u64)
                 }
             }

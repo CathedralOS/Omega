@@ -337,51 +337,93 @@ machine emit_unconditional_crashes_loop(
 }
 
 /*
-    Insertion sort `out[0..len]` into canonical `DeclaredClauseRow` order.
+    In-place O(N log N) heapsort `out[0..len]` into canonical `DeclaredClauseRow` order.
 */
-machine insert_clause_step(
+machine sift_down_clauses(
     out: @mutable [DeclaredClauseRow],
-    pos: u64,
-    key: DeclaredClauseRow
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires pos < out.length
-    terminates by pos
+    requires heap_len <= out.length && root_index < heap_len
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            out[0u64] = key;
-        },
-        false -> {
-            let prev: DeclaredClauseRow = out[pos - 1u64];
-            match clause_less_than(key, prev) {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < out.length {
                 true -> {
-                    out[pos] = prev;
-                    insert_clause_step(out, pos - 1u64, key)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < out.length && clause_less_than(out[left_child], out[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < out.length && clause_less_than(out[root_index], out[largest_child]) {
+                        true -> {
+                            let tmp: DeclaredClauseRow = out[root_index];
+                            out[root_index] = out[largest_child];
+                            out[largest_child] = tmp;
+                            sift_down_clauses(out, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                    out[pos] = key;
-                }
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine sort_clauses_loop(
+machine build_clauses_heap(
     out: @mutable [DeclaredClauseRow],
     len: u64,
-    idx: u64
+    remaining: u64
+)
+    requires len <= out.length && remaining <= len
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_clauses(out, len, node_index, len);
+            build_clauses_heap(out, len, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_clauses_heap(
+    out: @mutable [DeclaredClauseRow],
+    heap_len: u64
+)
+    requires heap_len <= out.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_row: DeclaredClauseRow = out[0u64];
+            out[0u64] = out[last_index];
+            out[last_index] = top_row;
+            sift_down_clauses(out, last_index, 0u64, last_index);
+            extract_clauses_heap(out, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_clauses_heapsort(
+    out: @mutable [DeclaredClauseRow],
+    len: u64
 )
     requires len <= out.length
-    requires idx <= len
-    terminates by len - idx
 {
-    match idx < len {
+    match len <= 1u64 {
+        true -> {},
         false -> {
-        },
-        true -> {
-            let key: DeclaredClauseRow = out[idx];
-            insert_clause_step(out, idx, key);
-            sort_clauses_loop(out, len, idx + 1u64)
+            build_clauses_heap(out, len, len / 2u64);
+            extract_clauses_heap(out, len)
         }
     }
 }
@@ -402,7 +444,7 @@ public machine normalize_declared_contracts(
     let total: u64 = emit_unconditional_crashes_loop(buckets, bucket_len, 0u64, out, after_guarded);
     match total > 1u64 {
         true -> {
-            sort_clauses_loop(out, total, 1u64);
+            sort_clauses_heapsort(out, total);
             total
         },
         false -> total
