@@ -940,6 +940,24 @@ machine index_wide_parameters(
     write(@mutable source[5779..5796], ") -> u32 { 9u32 }", 0);
     require_true(|index|::scan_file(@source[7..5796], ts, prog));
     require_true(prog.decl_count == 1 && prog.decls[1].param_count == 640 && prog.param_count == 640 && prog.params[640].name_start == 5764);
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    mutable generics: [u64; 16];
+    let original: u64 = |arena|::canon_hash_decl_param_types(@source[7..5796], prog, prog.decls[1], 1, 0, 1, @generics, 0, @generics, 0);
+    // Only the final input changes. It must affect both the trait signature and the restored type.
+    write(@mutable source[5776..5779], "u64", 0);
+    require_true(|index|::scan_file(@source[7..5796], ts, prog));
+    let changed: u64 = |arena|::canon_hash_decl_param_types(@source[7..5796], prog, prog.decls[1], 1, 0, 1, @generics, 0, @generics, 0);
+    require_true(changed != original);
+    declarations.param_ty_count = |arena|::MAX_STREAM_PARAMS - 640;
+    |arena|::stream_decl_record_batch(@source[7..5796], prog, 0, 1, true, @mutable declarations);
+    let summary: |tables|::StreamDeclSummary = declarations.entries[1];
+    require_true(declarations.overflow_count == 0 && declarations.count == 1 && declarations.param_ty_count == |arena|::MAX_STREAM_PARAMS);
+    require_true(summary.sub_count == 640 && (summary.first_sub as u64) == |arena|::MAX_STREAM_PARAMS - 640);
+    |arena|::reset_program(prog);
+    require_true(|arena|::restore_stream_parameters(prog, @declarations, summary.first_sub as u64, summary.sub_count as u64, 0) == 1);
+    require_true(prog.param_count == 640 && prog.params[1].type_id == |psi|::TY_U32 && prog.params[639].type_id == |psi|::TY_U32 && prog.params[640].type_id == |psi|::TY_U64);
+    write(@mutable source[5776..5779], "u32", 0);
     write(@mutable source[0..20], "data Wide = machine(", 0);
     write(@mutable source[5779..5788], ") -> u32;", 0);
     require_true(|index|::scan_file(@source[0..5788], ts, prog));
@@ -980,6 +998,33 @@ machine index_wide_parameters(
             _ -> {}
         }
     }
+}
+
+machine index_stream_parameter_capacity(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "machine mixed(witness [erased]: u32, value: u64) {}";
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    require_true(|index|::scan_file(source, ts, prog));
+    declarations.param_ty_count = |arena|::MAX_STREAM_PARAMS - 1;
+    |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.count == 0 && declarations.overflow_count == 1 && declarations.param_ty_count == |arena|::MAX_STREAM_PARAMS - 1);
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
+    require_true(declarations.count == 1 && declarations.param_ty_count == 2);
+    |arena|::reset_program(prog);
+    require_true(|arena|::restore_stream_parameters(prog, @declarations, 0, 2, 0) == 1);
+    require_true(prog.param_flags[1] == |arena|::PARAM_ERASED && prog.param_flags[2] == 0 && prog.params[2].type_id == |psi|::TY_U64);
+    require_true(|arena|::restore_stream_parameters(prog, @declarations, 1, 2, 7) == 0 && !prog.ok && prog.err_pos == 7 && prog.param_count == 2);
+    |arena|::reset_program(prog);
+    prog.param_count = |arena|::MAX_PARAMS - 2;
+    require_true(|arena|::restore_stream_parameters(prog, @declarations, 0, 2, 9) == 0 && !prog.ok && prog.err_pos == 9 && prog.param_count == |arena|::MAX_PARAMS - 2);
 }
 
 machine index_named_callable_aliases_and_inline_refusals(

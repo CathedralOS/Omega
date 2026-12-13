@@ -5920,7 +5920,7 @@ public machine validate_stream_sat_sidx(
         let te: |ptab|::StreamDeclSummary = sidx.entries[eslot];
         let sat_pos: u64 = prog.decls[sat_did].name_start;
         let req_gcnt: u64 = match te.ret_valid != 0 {
-            true -> te.param_count as u64,
+            true -> te.trait_parameter_count as u64,
             _ -> 0
         };
         let arity_ok: bool = match te.ret_valid == 2 {

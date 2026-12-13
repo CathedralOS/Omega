@@ -2904,55 +2904,6 @@ public machine materialize_stream_stubs_for_file_ex(
         }
     }
 
-    machine push_stub_params(
-        prog: @mutable |pops|::ProgramArena,
-        sidx: @|pops|::StreamDeclIndex,
-        pstart: u64,
-        pcnt: u64,
-        k: u64,
-        acc: u64
-    ) -> u64
-        terminates?
-    {
-        transition k < pcnt && k < 64 && pstart < 32768 && pstart + k < 32768 && prog.param_count < |arena|::MAX_PARAMS - 1 {
-            true -> step_sp(prog, sidx, pstart, pcnt, k, pstart + k, acc),
-            _ -> acc
-        }
-        machine step_sp(
-            prog: @mutable |pops|::ProgramArena,
-            sidx: @|pops|::StreamDeclIndex,
-            pstart: u64,
-            pcnt: u64,
-            k: u64,
-            pslot: u64,
-            acc: u64
-        ) -> u64
-            requires k < 64, pslot < 32768, prog.param_count < |arena|::MAX_PARAMS - 1
-            terminates?
-        {
-            let pty: u16 = sidx.param_tys[pslot];
-            let pushed: bool = |arena|::push_param(
-                prog,
-                |ptab|::Param {
-                    type_id: pty,
-                    lifetime_id: 0,
-                    name_start: 0,
-                    name_len: 0,
-                    type_start: 0,
-                    type_len: 0
-                },
-                0
-            );
-            let nacc: u64 = match pushed && acc < 1024 {
-                true -> acc + 1,
-                _ -> acc
-            };
-            transition {
-                _ -> push_stub_params(prog, sidx, pstart, pcnt, k + 1, nacc)
-            }
-        }
-    }
-
     machine push_stub_decl(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -3045,22 +2996,11 @@ public machine materialize_stream_stubs_for_file_ex(
                             }
                     }
             };
-            let fp: u64 = match is_mach && prog.param_count < |arena|::MAX_PARAMS - 1 {
-                true -> prog.param_count + 1,
+            let parameter_count: u64 = match is_mach {
+                true -> e.sub_count as u64,
                 _ -> 0
             };
-            let pc_mat: u64 = match is_mach {
-                true -> push_stub_params(prog, sidx, e.first_sub as u64, e.sub_count as u64, 0, 0),
-                _ -> 0
-            };
-            let pcnt: u64 = match e.kind == |arena|::DECL_MACHINE || e.kind == |arena|::DECL_MATH_DEF {
-                true ->
-                    match pc_mat > 0 {
-                        true -> pc_mat,
-                        _ -> (e.param_count as u64)
-                    },
-                _ -> 0
-            };
+            let first_parameter: u64 = |arena|::restore_stream_parameters(prog, sidx, e.first_sub as u64, parameter_count, ns);
             let deferred_sub: u64 = match !with_fields && e.kind == |arena|::DECL_DATA && (e.flags & |arena|::FLAG_IS_SUM) == 0 && e.sub_count > 0 {
                 true -> ((e.first_sub as u64) << 16) | (e.sub_count as u64),
                 _ -> 0
@@ -3092,8 +3032,8 @@ public machine materialize_stream_stubs_for_file_ex(
                 name_len: nl,
                 body_start: deferred_sub,
                 body_len: 0,
-                first_param: fp,
-                param_count: pcnt,
+                first_param: first_parameter,
+                param_count: parameter_count,
                 first_member: fm,
                 member_count: mc,
                 ret_type_start: match is_arr_c {
@@ -3120,7 +3060,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 align: aln,
                 const_val: cval
             };
-            let pushed: bool = |arena|::push_decl(prog, d, ns);
+            let pushed: bool = (!is_mach || first_parameter > 0) && |arena|::push_decl(prog, d, ns);
             let new_did: u64 = prog.decl_count;
             match pushed && nl > 0 && new_did > 0 && new_did < |arena|::MAX_DECLS {
                 true -> {
@@ -3754,17 +3694,9 @@ public machine materialize_stream_stubs_for_file_ex(
                 true -> f2.array_len as u64,
                 _ -> (f0.array_len as u64) & 65535
             };
-            let fp: u64 = match ex_sig == 0 && has_f2 && pc_in > 0 && prog.param_count < |arena|::MAX_PARAMS - 1 {
-                true -> prog.param_count + 1,
+            let first_parameter: u64 = match ex_sig == 0 && has_f2 {
+                true -> |arena|::restore_stream_parameters(prog, sidx, f2.byte_offset as u64, pc_in, op_s),
                 _ -> 0
-            };
-            let pc_mat: u64 = match ex_sig == 0 && has_f2 && pc_in > 0 {
-                true -> push_stub_params(prog, sidx, f2.byte_offset as u64, pc_in, 0, 0),
-                _ -> 0
-            };
-            let pcnt: u64 = match fp > 0 {
-                true -> pc_mat,
-                _ -> pc_in
             };
             let has_data_ret: bool = has_f2 && f2.name_hash != 0 && (f0.type_id == 0 || f0.type_id >= 100);
             let bsz: u64 = match f0.type_id > 0 && f0.type_id < 100 {
@@ -3786,7 +3718,7 @@ public machine materialize_stream_stubs_for_file_ex(
             let sig_did: u64 = match ex_sig > 0 {
                 true -> ex_sig,
                 _ ->
-                    match bfid > 0 && bfid < |arena|::MAX_FILES && prog.decl_count < |arena|::MAX_DECLS - 1 {
+                    match (pc_in == 0 || first_parameter > 0) && bfid > 0 && bfid < |arena|::MAX_FILES && prog.decl_count < |arena|::MAX_DECLS - 1 {
                         true ->
                             push_op_decl(
                                 src,
@@ -3796,8 +3728,8 @@ public machine materialize_stream_stubs_for_file_ex(
                                 |arena|::FLAG_PUBLIC | |arena|::FLAG_BOUNDARY_OP,
                                 op_s,
                                 op_l,
-                                fp,
-                                pcnt,
+                                first_parameter,
+                                pc_in,
                                 bsz,
                                 cval,
                                 dhash,
