@@ -9,11 +9,9 @@ use diagnostics::{Diagnostic, PreparationRefusalKind};
 use symbols::SymbolHandle;
 use typed_trees::static_operand_binding::Stop;
 
-use std::cmp::Ordering;
-
 type ProviderRow = (SymbolHandle, SymbolHandle, SymbolHandle);
 type ProviderOrder = ((u32, u32), (u32, u32), (u32, u32));
-type PreparedOrder = ((u32, u32), (u32, u32));
+type PreparedPairKey = (SymbolHandle, SymbolHandle);
 
 #[inline]
 fn provider_order(&(requirement, provider, member): &ProviderRow) -> ProviderOrder {
@@ -24,9 +22,112 @@ fn provider_order(&(requirement, provider, member): &ProviderRow) -> ProviderOrd
     )
 }
 
-#[inline]
-fn prepared_order(&(member, signature): &(SymbolHandle, SymbolHandle)) -> PreparedOrder {
-    (symbol_order(member), symbol_order(signature))
+const INLINE_PREPARED_PAIR_LIMIT: usize = 16;
+
+fn prepared_pair_hash((member, signature): PreparedPairKey) -> usize {
+    let member_bits = (member.arena_index() as u64) ^ ((member.generation() as u64) << 17);
+    let sig_bits = (signature.arena_index() as u64) ^ ((signature.generation() as u64) << 17);
+    let low_sig = sig_bits & 4_294_967_295u64;
+    let mut mixed = member_bits ^ (low_sig << 13) ^ (sig_bits >> 11);
+    mixed ^= mixed >> 33;
+    mixed ^= mixed >> 16;
+    mixed as usize
+}
+
+enum PreparedPairSet {
+    Inline {
+        entries: [PreparedPairKey; INLINE_PREPARED_PAIR_LIMIT],
+        count: usize,
+    },
+    Spilled {
+        slots: Vec<Option<PreparedPairKey>>,
+        occupied_count: usize,
+    },
+}
+
+impl PreparedPairSet {
+    fn new() -> Self {
+        Self::Inline {
+            entries: [(SymbolHandle::invalid(), SymbolHandle::invalid());
+                INLINE_PREPARED_PAIR_LIMIT],
+            count: 0,
+        }
+    }
+
+    fn contains(&self, pair: PreparedPairKey) -> bool {
+        match self {
+            Self::Inline { entries, count } => entries[..*count].contains(&pair),
+            Self::Spilled { slots, .. } => {
+                let mask = slots.len() - 1;
+                let mut slot_index = prepared_pair_hash(pair) & mask;
+                loop {
+                    match slots[slot_index] {
+                        None => return false,
+                        Some(existing) if existing == pair => return true,
+                        Some(_) => slot_index = (slot_index + 1) & mask,
+                    }
+                }
+            }
+        }
+    }
+
+    fn insert(&mut self, pair: PreparedPairKey) -> bool {
+        match self {
+            Self::Inline { entries, count } => {
+                if entries[..*count].contains(&pair) {
+                    return false;
+                }
+                if *count < INLINE_PREPARED_PAIR_LIMIT {
+                    entries[*count] = pair;
+                    *count += 1;
+                    return true;
+                }
+                let mut slots = vec![None; 64];
+                for existing in &entries[..*count] {
+                    insert_prepared_pair_slot(&mut slots, *existing);
+                }
+                let inserted = insert_prepared_pair_slot(&mut slots, pair);
+                let occupied_count = *count + usize::from(inserted);
+                *self = Self::Spilled {
+                    slots,
+                    occupied_count,
+                };
+                inserted
+            }
+            Self::Spilled {
+                slots,
+                occupied_count,
+            } => {
+                if (*occupied_count + 1) * 10 >= slots.len() * 7 {
+                    let mut grown = vec![None; slots.len() * 2];
+                    for existing in slots.iter().copied().flatten() {
+                        insert_prepared_pair_slot(&mut grown, existing);
+                    }
+                    *slots = grown;
+                }
+                let inserted = insert_prepared_pair_slot(slots, pair);
+                if inserted {
+                    *occupied_count += 1;
+                }
+                inserted
+            }
+        }
+    }
+}
+
+fn insert_prepared_pair_slot(slots: &mut [Option<PreparedPairKey>], pair: PreparedPairKey) -> bool {
+    let mask = slots.len() - 1;
+    let mut slot_index = prepared_pair_hash(pair) & mask;
+    loop {
+        match slots[slot_index] {
+            None => {
+                slots[slot_index] = Some(pair);
+                return true;
+            }
+            Some(existing) if existing == pair => return false,
+            Some(_) => slot_index = (slot_index + 1) & mask,
+        }
+    }
 }
 
 fn sort_and_dedup_providers(providers: &mut Vec<ProviderRow>) {
@@ -68,7 +169,7 @@ pub(super) struct SelectedMethods {
     providers: Vec<ProviderRow>,
     scanned_conformances: usize,
     scanned_applied_signatures_revision: Option<u64>,
-    prepared: Vec<(SymbolHandle, SymbolHandle)>,
+    prepared: PreparedPairSet,
 }
 
 impl SelectedMethods {
@@ -110,7 +211,7 @@ impl SelectedMethods {
             providers,
             scanned_conformances: program.conformances().len(),
             scanned_applied_signatures_revision: None,
-            prepared: Vec::new(),
+            prepared: PreparedPairSet::new(),
         }
     }
 
@@ -178,23 +279,9 @@ impl SelectedMethods {
             {
                 for &(_, provider, member) in requirement_group {
                     let pair = (member, closed.signature.symbol);
-                    let prepared_key = prepared_order(&pair);
-                    let slot = match self.prepared.last() {
-                        None => 0,
-                        Some(last) => match prepared_order(last).cmp(&prepared_key) {
-                            Ordering::Equal => continue,
-                            Ordering::Less => self.prepared.len(),
-                            Ordering::Greater => {
-                                let Err(slot) = self
-                                    .prepared
-                                    .binary_search_by_key(&prepared_key, prepared_order)
-                                else {
-                                    continue;
-                                };
-                                slot
-                            }
-                        },
-                    };
+                    if self.prepared.contains(pair) {
+                        continue;
+                    }
                     let scope = program
                         .conformance_by_symbol(provider)
                         .and_then(|record| AppliedTraitScope::from_conformance(program, record))
@@ -205,11 +292,7 @@ impl SelectedMethods {
                             &scope,
                         )
                     }) {
-                        if slot == self.prepared.len() {
-                            self.prepared.push(pair);
-                        } else {
-                            self.prepared.insert(slot, pair);
-                        }
+                        self.prepared.insert(pair);
                         pending.push((closed.signature.symbol, closed.application, member));
                     }
                 }
@@ -308,7 +391,7 @@ mod tests {
             providers,
             scanned_conformances: 0,
             scanned_applied_signatures_revision: None,
-            prepared: Vec::new(),
+            prepared: PreparedPairSet::new(),
         };
 
         let groups: Vec<&[ProviderRow]> = selected
@@ -329,5 +412,30 @@ mod tests {
         assert!(!selected.should_rescan_applications(false, 7));
         assert!(selected.should_rescan_applications(false, 8));
         assert!(selected.should_rescan_applications(true, 7));
+    }
+
+    #[test]
+    fn prepared_pair_set_handles_inline_spill_growth_and_generations() {
+        let mut prepared = PreparedPairSet::new();
+        for item_index in (0u32..80).rev() {
+            let pair = (
+                SymbolHandle::from_parts(item_index, 1),
+                SymbolHandle::from_parts(item_index + 500, 1),
+            );
+            assert!(!prepared.contains(pair));
+            assert!(prepared.insert(pair));
+            assert!(prepared.contains(pair));
+            assert!(!prepared.insert(pair));
+        }
+        // Same arena indices with different generations remain distinct.
+        for item_index in 0u32..40 {
+            let pair_gen2 = (
+                SymbolHandle::from_parts(item_index, 2),
+                SymbolHandle::from_parts(item_index + 500, 1),
+            );
+            assert!(!prepared.contains(pair_gen2));
+            assert!(prepared.insert(pair_gen2));
+            assert!(prepared.contains(pair_gen2));
+        }
     }
 }
