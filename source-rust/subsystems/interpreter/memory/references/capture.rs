@@ -65,6 +65,27 @@ fn lookup_structural_domain(
         .map(|offset| &domains[offset + 1])
 }
 
+// Storage normalization only shortens a source prefix or appends one window.
+// Keep the original argument for the common unchanged path and access.
+fn capture_argument(
+    source: &StructuralArgument,
+    prefix_len: usize,
+    window: Option<StructuralPathSegment>,
+    access: StructuralAccess,
+) -> std::borrow::Cow<'_, StructuralArgument> {
+    if prefix_len == source.path.len() && window.is_none() && access == source.access {
+        return std::borrow::Cow::Borrowed(source);
+    }
+    let mut path = Vec::with_capacity(prefix_len + usize::from(window.is_some()));
+    path.extend_from_slice(&source.path[..prefix_len]);
+    path.extend(window);
+    std::borrow::Cow::Owned(StructuralArgument {
+        place: source.place,
+        path,
+        access,
+    })
+}
+
 impl TerminalExecution<'_> {
     pub(crate) fn reference_carrier_access(
         &self,
@@ -284,14 +305,13 @@ impl TerminalExecution<'_> {
         identity_cursor: &mut Option<u64>,
     ) -> Result<PreparedReference, TerminalInterpretError> {
         let (referent_type, access) = self.reference_contract(reference_type)?;
-        let mut normalized_source = source.clone();
-        normalized_source.path = terminal_semantics::reference_source_storage_path(
+        let root_type = self.live_structural_type(source.place)?;
+        let storage_path = terminal_semantics::reference_source_storage_path(
             self.structural_types(),
-            self.live_structural_type(source.place)?,
+            root_type,
             &source.path,
-        )
-        .to_vec();
-        if let Some(terminal_psi::ReferenceStorageView {
+        );
+        let window = if let Some(terminal_psi::ReferenceStorageView {
             byte_offset,
             window_end: Some((end, _)),
             ..
@@ -317,19 +337,17 @@ impl TerminalExecution<'_> {
             let end = endpoint(end)?;
             let geometry = crate::storage::provider_storage::value_image::geometry::ImageGeometry::for_execution(self);
             if !geometry
-                .byte_window_recast(
-                    self.live_structural_type(source.place)?,
-                    &normalized_source.path,
-                    reference_type,
-                )
+                .byte_window_recast(root_type, storage_path, reference_type)
                 .is_some_and(|window| window.accepts(start, end))
             {
                 return Err(malformed());
             }
-            normalized_source
-                .path
-                .push(StructuralPathSegment::FixedRange { start, end });
-        }
+            Some(StructuralPathSegment::FixedRange { start, end })
+        } else {
+            None
+        };
+        let mut normalized_source =
+            capture_argument(source, storage_path.len(), window, source.access);
         let mut storage = storage;
         if let Some(view) = storage.as_mut()
             && view.stored_scalar.is_none()
@@ -346,11 +364,7 @@ impl TerminalExecution<'_> {
             } else {
                 let geometry = crate::storage::provider_storage::value_image::geometry::ImageGeometry::for_execution(self);
                 if !geometry
-                    .byte_window_recast(
-                        self.live_structural_type(source.place)?,
-                        backing,
-                        reference_type,
-                    )
+                    .byte_window_recast(root_type, backing, reference_type)
                     .is_some_and(|window| window.accepts(*start, *end))
                     || !matches!(
                         self.scalar_value(view.byte_offset)?,
@@ -364,19 +378,19 @@ impl TerminalExecution<'_> {
                 }
                 *start
             };
-            *normalized_source.path.last_mut().ok_or(malformed())? =
-                StructuralPathSegment::FixedIndex(first);
+            *normalized_source
+                .to_mut()
+                .path
+                .last_mut()
+                .ok_or(malformed())? = StructuralPathSegment::FixedIndex(first);
             view.stored_scalar = Some(scalar);
         }
-        let source = &normalized_source;
+        let source = normalized_source.as_ref();
         let mut byte_region = None;
         let mut region_referent = None;
         let mut aggregate_view = None;
         let mut collection_loan = if storage.is_none() && access_covers(source.access, access) {
-            let argument = StructuralArgument {
-                access,
-                ..source.clone()
-            };
+            let argument = capture_argument(source, source.path.len(), None, access);
             self.prepare_scalar_array_reference(
                 referent_type,
                 &argument,
@@ -390,13 +404,13 @@ impl TerminalExecution<'_> {
         let field_compatible = storage.is_none()
             && (terminal_semantics::reference_source_projection_compatible(
                 self.structural_types(),
-                self.live_structural_type(source.place)?,
+                root_type,
                 &source.path,
                 reference_type,
             ) || terminal_semantics::reference_byte_field_compatible(
                 self.structural_types(),
                 self.program.catalogs.types.structural_domains.iter(),
-                self.live_structural_type(source.place)?,
+                root_type,
                 &source.path,
                 reference_type,
                 projected_qualifications,
@@ -441,7 +455,6 @@ impl TerminalExecution<'_> {
             self.structural_declaration(referent_type)?.shape,
             StructuralTypeShape::PrimitiveScalar(_)
         ) {
-            let root_type = self.live_structural_type(source.place)?;
             let observed = (source.access == StructuralAccess::SharedBorrow)
                 .then(|| {
                     terminal_semantics::borrowed_primitive_projection_declaration(
@@ -643,7 +656,6 @@ impl TerminalExecution<'_> {
                     return Err(malformed());
                 };
                 let geometry = crate::storage::provider_storage::value_image::geometry::ImageGeometry::for_execution(self);
-                let root_type = self.live_structural_type(source.place)?;
                 let tip = terminal_semantics::runtime_structural_path_tip(
                     self.structural_types(),
                     root_type,
@@ -661,10 +673,11 @@ impl TerminalExecution<'_> {
                 let array_window = geometry
                     .region(root_type, &source.path)
                     .and_then(|region| region.array);
-                let mut backing_source = source.clone();
-                if array_window.is_some() {
-                    backing_source.path.pop().ok_or(malformed())?;
-                }
+                let backing_path = if array_window.is_some() {
+                    source.path.split_last().ok_or(malformed())?.1
+                } else {
+                    source.path.as_slice()
+                };
                 let original_type = tip
                     .or(inline_byte)
                     .or_else(|| array_window.map(|window| window.declaration))
@@ -718,10 +731,7 @@ impl TerminalExecution<'_> {
                     None
                 };
                 if collection_loan.is_none() && !byte_endpoint {
-                    let argument = StructuralArgument {
-                        access,
-                        ..backing_source.clone()
-                    };
+                    let argument = capture_argument(source, backing_path.len(), None, access);
                     collection_loan = self
                         .prepare_scalar_array_reference(
                             original_type,
@@ -740,9 +750,9 @@ impl TerminalExecution<'_> {
                             (backing.clone(), None)
                         } else {
                             let projected = self.resolve_live_storage_projection(
-                                backing_source.place,
-                                &backing_source.path,
-                                backing_source.access,
+                                source.place,
+                                backing_path,
+                                source.access,
                             )?;
                             collection_loan = projected
                                 .array_loan
@@ -1680,4 +1690,27 @@ impl TerminalExecution<'_> {
         }
         Ok(())
     }
+}
+
+#[test]
+fn capture_argument_preserves_the_source_when_adjusting_paths_and_access() {
+    use StructuralPathSegment::{FixedIndex, FixedRange, Referent};
+    let source = StructuralArgument {
+        place: PlaceId::new(1).unwrap(),
+        path: vec![FixedIndex(4), Referent],
+        access: StructuralAccess::MutableBorrow,
+    };
+    let unchanged = capture_argument(&source, 2, None, source.access);
+    assert_eq!(unchanged.as_ref(), &source);
+    let stripped = capture_argument(&source, 1, None, source.access);
+    assert_eq!(stripped.path, [FixedIndex(4)]);
+    assert_eq!(stripped.place, source.place);
+    let shared = capture_argument(&source, 2, None, StructuralAccess::SharedBorrow);
+    assert_eq!(shared.path, source.path);
+    assert_eq!(shared.access, StructuralAccess::SharedBorrow);
+    let window = FixedRange { start: 2, end: 6 };
+    let ranged = capture_argument(&source, 1, Some(window.clone()), source.access);
+    assert_eq!(ranged.path, [FixedIndex(4), window]);
+    assert_eq!(source.path, [FixedIndex(4), Referent]);
+    assert_eq!(source.access, StructuralAccess::MutableBorrow);
 }
