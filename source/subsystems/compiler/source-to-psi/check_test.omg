@@ -5089,6 +5089,93 @@ machine check_slice_field_frames(
     require_true(!compile_and_check_mono(after_join, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
 }
 
+machine check_slice_field_lengths(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let store: @[u8] = "data Context<'fields> { storage: @'fields mutable [u8]; fields: @'fields mutable [u8]; count:u64; } machine remember(context:@mutable Context) requires context.count < context.fields.length { context.fields[context.count] = 1; }";
+    require_true(compile_and_check_mono(store, tokens, program, mono, ir, state) && state.ok);
+    let store_add: @[u8] = "data Context<'fields> { storage: @'fields mutable [u8]; fields: @'fields mutable [u8]; count:u64; } machine remember(context:@mutable Context) requires context.count < context.fields.length { context.fields[context.count] = 1; context.count = context.count + 1; }";
+    require_true(compile_and_check_mono(store_add, tokens, program, mono, ir, state) && state.ok);
+    let read: @[u8] = "data Context<'fields> { storage: @'fields mutable [u8]; fields: @'fields mutable [u8]; count:u64; } machine remember(context:@mutable Context) requires context.count < context.fields.length { let byte:u8 = context.fields[context.count]; }";
+    require_true(compile_and_check_mono(read, tokens, program, mono, ir, state) && state.ok);
+    let mismatch: @[u8] = "data Context<'fields> { storage: @'fields mutable [u8]; fields: @'fields mutable [u8]; count:u64; } machine remember(context:@mutable Context) requires context.count < context.fields.length { context.storage[context.count] = 1; }";
+    require_true(!compile_and_check_mono(mismatch, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let wrong_index: @[u8] = "data Context<'fields> { storage: @'fields mutable [u8]; fields: @'fields mutable [u8]; count:u64; other:u64; } machine remember(context:@mutable Context) requires context.count < context.fields.length { context.fields[context.other] = 1; }";
+    require_true(!compile_and_check_mono(wrong_index, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let weaker: @[u8] = "data Context<'fields> { storage: @'fields mutable [u8]; fields: @'fields mutable [u8]; count:u64; } machine remember(context:@mutable Context) requires context.count <= context.fields.length { context.fields[context.count] = 1; }";
+    require_true(!compile_and_check_mono(weaker, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let changed_count: @[u8] = "data Context<'fields> { storage: @'fields mutable [u8]; fields: @'fields mutable [u8]; count:u64; } machine remember(context:@mutable Context) requires context.count < context.fields.length { context.count = context.fields.length; context.fields[context.count] = 1; }";
+    require_true(!compile_and_check_mono(changed_count, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let cross: @[u8] = "data Context<'fields> { storage: @'fields mutable [u8]; fields: @'fields mutable [u8]; count:u64; } machine remember(context:@mutable Context, other:@mutable Context) requires context.count < context.fields.length { other.fields[context.count] = 1; }";
+    require_true(!compile_and_check_mono(cross, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let alias: @[u8] = "data Context<'fields> { storage: @'fields mutable [u8]; fields: @'fields mutable [u8]; count:u64; } machine remember(context:@mutable Context) requires context.count < context.fields.length { overwrite(@mutable context.count); context.fields[context.count] = 1; } machine overwrite(value:@mutable u64){ $value = 100; }";
+    require_true(!compile_and_check_mono(alias, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let shorter: @[u8] = "data Context<'fields> { storage: @'fields mutable [u8]; fields: @'fields mutable [u8]; count:u64; } machine remember(context:@mutable Context) requires context.count < context.fields.length { let whole:@mutable [u8] = @mutable context.fields[..]; let short:@mutable [u8] = @mutable whole[..0]; short[context.count] = 1; }";
+    require_true(!compile_and_check_mono(shorter, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let replacement: @[u8] = "data Context<'fields> { storage: @'fields mutable [u8]; fields: @'fields mutable [u8]; count:u64; } machine remember(context:@mutable Context) requires context.count < context.fields.length { context.fields = @mutable context.storage[..]; context.fields[context.count] = 1; }";
+    require_true(!compile_and_check_mono(replacement, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let read_other: @[u8] = "data Context<'fields> { storage: @'fields mutable [u8]; fields: @'fields mutable [u8]; count:u64; } machine remember(context:@mutable Context) requires context.count < context.fields.length { let byte:u8 = context.storage[context.count]; }";
+    require_true(!compile_and_check_mono(read_other, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let read_count: @[u8] = "data Context<'fields> { storage: @'fields mutable [u8]; fields: @'fields mutable [u8]; count:u64; } machine remember(context:@mutable Context) requires context.count < context.fields.length { context.count = context.fields.length; let byte:u8 = context.fields[context.count]; }";
+    require_true(!compile_and_check_mono(read_count, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let owned: @[u8] = "data Context<'fields> { storage: @'fields mutable [u8]; fields: @'fields mutable [u8]; count:u64; } machine remember(context:Context) requires context.count < context.fields.length { let byte:u8 = context.fields[context.count]; }";
+    require_true(compile_and_check_mono(owned, tokens, program, mono, ir, state) && state.ok);
+}
+
+machine check_record_slice_write(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let whole: @[u8] = "data Packet [copy] { number:u64; start:u64; end:u64; } machine put(items:@mutable [Packet]) requires items.length == 1 { items[0] = Packet { number:51u64, start:123u64, end:456u64 }; }";
+    require_true(compile_and_check_mono(whole, tokens, program, mono, ir, state) && state.ok);
+    require_true(project_write(ir, 1) && !|chk|::check_machine(program, ir, state) && state.err_kind == |cst|::CHK_CONST_RANGE);
+    let projected: @[u8] = "data Packet [copy] { number:u64; start:u64; end:u64; } data Context<'fields> { storage: @'fields mutable [u8]; fields: @'fields mutable [Packet]; count:u64; } machine remember(context:@mutable Context) requires context.count < context.fields.length { context.fields[context.count] = Packet { number:51u64, start:123u64, end:456u64 }; context.count = context.count + 1u64; }";
+    require_true(compile_and_check_mono(projected, tokens, program, mono, ir, state) && state.ok);
+    let wrong_nominal: @[u8] = "data Packet [copy] { number:u64; start:u64; end:u64; } data Other [copy] { number:u64; start:u64; end:u64; } machine put(items:@mutable [Packet], value:Other) requires items.length == 1 { items[0] = value; }";
+    require_true(!compile_and_check_mono(wrong_nominal, tokens, program, mono, ir, state));
+    let wrong_copy: @[u8] = "data Packet { number:u64; start:u64; end:u64; } machine put(items:@mutable [Packet]) requires items.length == 1 { items[0] = Packet { number:51u64, start:123u64, end:456u64 }; }";
+    require_true(!compile_and_check_mono(wrong_copy, tokens, program, mono, ir, state));
+    let weak_bounds: @[u8] = "data Packet [copy] { number:u64; start:u64; end:u64; } machine put(items:@mutable [Packet], position:u64) requires position <= items.length { items[position] = Packet { number:51u64, start:123u64, end:456u64 }; }";
+    require_true(!compile_and_check_mono(weak_bounds, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    // A write to part of a record cannot use a proof of a whole copy.
+    machine project_write(
+        body: @mutable |psi|::TerminalMachine,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition index <= body.inst_count && index < |psi|::MAX_INSTS {
+            true -> {
+                let write: |psi|::Inst = body.insts[index];
+                transition {
+                    write.op != |psi|::OP_SLICE_WRITE -> project_write(body, index + 1),
+                    write.imm == 0 -> {
+                        body.insts[index].imm = 1;
+                        true
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 machine check_indexed_invariant_cells(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
