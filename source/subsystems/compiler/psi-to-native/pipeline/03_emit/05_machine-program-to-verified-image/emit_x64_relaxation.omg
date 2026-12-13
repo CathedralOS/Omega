@@ -1,0 +1,266 @@
+// Translate the current body's local branch relocations into the shared
+// layout planner. Keep other code opaque, including local instruction
+// sequences whose internal jumps have already been patched.
+use {encoding_and_layout}/x86_branch_relaxation.omg as br;
+use representations/output_buffer.omg as obuf;
+
+public machine relax_branches(
+    out: @mutable |obuf|::OutputBuffer,
+    first: u64,
+    count: u64
+) -> bool {
+    transition {
+        count == 0 || count >= 512 || first > out.fixup_count || out.fixup_count > |obuf|::OUT_MAX_FIXUPS || out.len > |obuf|::X64_CODE_CAP -> false,
+        first == out.fixup_count -> true,
+        _ -> plan_body(out, first, count)
+    }
+}
+
+machine plan_body(
+    out: @mutable |obuf|::OutputBuffer,
+    first: u64,
+    count: u64
+) -> bool
+    requires count > 0, count < 512, first <= |obuf|::OUT_MAX_FIXUPS
+{
+    mutable blocks: [|br|::BlockLayout; 1024];
+    mutable rows: [|br|::InstRow; 1536];
+    mutable offsets: [|br|::BlockOffsetEntry; 1024];
+    mutable branches: [u64; 2048];
+    let base: u64 = out.block_offsets[1];
+    transition describe(out, @mutable blocks[..], @mutable rows[..], count, 1) && collect(out, @mutable rows[..], @mutable branches[..], count, 1, first) {
+        false -> false,
+        _ -> {
+            // At most 511 conditional terminators can shrink once each,
+            // followed by one sweep that commits no further changes.
+            let budget: |br|::RelaxWorkBudget = |br|::RelaxWorkBudget {
+                iterations: 512,
+                rule_evaluations: 262144,
+                candidates: 262144,
+                validation_steps: 262144,
+                commits: 512
+            };
+            let result: |br|::RelaxOutcome = |br|::relax_function_branches(
+                @mutable blocks[..],
+                count * 2,
+                @mutable rows[..],
+                count * 3,
+                @mutable offsets[..],
+                budget
+            );
+            result.status == |br|::RELAX_OK && base <= out.len && result.total_bytes <= out.len - base && publish_offsets(out, @blocks[..], count, 1, base)
+                && compact(out, @rows[..], @branches[..], first, first, base, 0) && base <= out.len && out.len - base == result.total_bytes
+        }
+    }
+}
+
+// Each source block has a prefix and at most one conditional terminator.
+// Give its fallthrough a separate label for the optional E9 suffix. Empty
+// blocks and empty suffixes can share an offset without sharing a label.
+machine describe(
+    out: @|obuf|::OutputBuffer,
+    blocks: @mutable [|br|::BlockLayout],
+    rows: @mutable [|br|::InstRow],
+    count: u64,
+    bid: u64
+) -> bool
+    requires count < 512, bid > 0, bid <= 512,
+    blocks.length == 1024, rows.length == 1536
+    terminates by 512u64 - bid
+{
+    transition {
+        bid > count -> true,
+        _ -> {
+            let b: u64 = (bid - 1) * 2;
+            let r: u64 = (bid - 1) * 3;
+            let start: u64 = out.block_offsets[bid];
+            let end: u64 = match bid < count {
+                true -> out.block_offsets[bid + 1],
+                _ -> out.len
+            };
+            transition {
+                start > end || end > out.len -> false,
+                _ -> {
+                    blocks[b] = |br|::BlockLayout { block_id: b + 1, inst_start: r, inst_len: 2, .. };
+                    blocks[b + 1] = |br|::BlockLayout { block_id: b + 2, inst_start: r + 2, inst_len: 1, .. };
+                    rows[r] = |br|::InstRow { byte_len: end - start, .. };
+                    rows[r + 1] = |br|::InstRow { byte_len: 0, .. };
+                    rows[r + 2] = |br|::InstRow { byte_len: 0, .. };
+                    describe(out, blocks, rows, count, bid + 1)
+                }
+            }
+        }
+    }
+}
+
+// Only FIXUP_BLOCK operands identify inter-block branches. Row zero
+// is always a prefix, so it can also mark an unchanged relocation.
+machine collect(
+    out: @|obuf|::OutputBuffer,
+    rows: @mutable [|br|::InstRow],
+    branches: @mutable [u64],
+    count: u64,
+    bid: u64,
+    fix: u64
+) -> bool
+    requires count < 512, bid > 0, bid <= count, fix <= 2048, rows.length == 1536, branches.length == 2048
+    terminates by ((512u64 - bid) + (2048u64 - fix))
+{
+    transition {
+        fix >= out.fixup_count -> true,
+        fix >= 2048 -> false,
+        _ -> {
+            let f: |obuf|::Fixup = out.fixups[fix];
+            let pos: u64 = f.patch_pos as u64;
+            let target: u64 = f.target_id as u64;
+            branches[fix] = 0;
+            transition {
+                pos >= out.len || pos >= |obuf|::X64_CODE_CAP || (fix > 0 && f.patch_pos < out.fixups[fix - 1].patch_pos) -> false,
+                f.kind != |obuf|::FIXUP_BLOCK -> collect(out, rows, branches, count, bid, fix + 1),
+                target == 0 || target > count || pos == 0 || pos + 4 > out.len -> false,
+                out.bytes[pos - 1] == 233 -> collect(out, rows, branches, count, bid, fix + 1),
+                pos < 2 || out.bytes[pos - 2] != 15 || (out.bytes[pos - 1] & 240) != 128 -> false,
+                bid < count && out.block_offsets[bid + 1] <= pos - 2 -> collect(out, rows, branches, count, bid + 1, fix),
+                _ -> {
+                    let r: u64 = (bid - 1) * 3;
+                    let start: u64 = out.block_offsets[bid];
+                    let end: u64 = match bid < count {
+                        true -> out.block_offsets[bid + 1],
+                        _ -> out.len
+                    };
+                    transition {
+                        start > pos - 2 || end < pos + 4 || rows[r + 1].branch_kind != |br|::BRANCH_NONE -> false,
+                        _ -> {
+                            rows[r].byte_len = pos - 2 - start;
+                            rows[r + 1] = |br|::InstRow {
+                                byte_len: |br|::NEAR_WIDTH,
+                                branch_kind: |br|::BRANCH_CONDITIONAL,
+                                target_block: (target -1) * 2 + 1,
+                                fallthrough_block: bid * 2,
+                                ..
+                            };
+                            rows[r + 2].byte_len = end - (pos + 4);
+                            branches[fix] = r + 1;
+                            collect(out, rows, branches, count, bid, fix + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine publish_offsets(
+    out: @mutable |obuf|::OutputBuffer,
+    blocks: @[|br|::BlockLayout],
+    count: u64,
+    bid: u64,
+    base: u64
+) -> bool
+    requires count < 512, bid > 0, bid <= 512,
+    blocks.length == 1024
+    terminates by 512u64 - bid
+{
+    transition {
+        bid > count -> true,
+        _ -> {
+            let off: u64 = blocks[(bid - 1) * 2].offset;
+            transition {
+                base > |obuf|::X64_CODE_CAP || off > |obuf|::X64_CODE_CAP || base + off > out.len -> false,
+                _ -> {
+                    out.block_offsets[bid] = base + off;
+                    publish_offsets(out, blocks, count, bid + 1, base)
+                }
+            }
+        }
+    }
+}
+
+// Copy forward in place. Drop only resolved rel8 fixups and move every
+// surviving patch site by the number of bytes removed before it.
+machine compact(
+    out: @mutable |obuf|::OutputBuffer,
+    rows: @[|br|::InstRow],
+    branches: @[u64],
+    read: u64,
+    write: u64,
+    src: u64,
+    saved: u64
+) -> bool
+    requires read <= 2048, write <= read, branches.length == 2048
+    terminates by 2048u64 - read
+{
+    transition {
+        saved > src || src > out.len || out.len > |obuf|::X64_CODE_CAP -> false,
+        read >= out.fixup_count -> {
+            let end: u64 = out.len;
+            shift(out, src, end, saved);
+            out.len = end - saved;
+            out.fixup_count = write;
+            true
+        },
+        read >= 2048 -> false,
+        _ -> {
+            let f: |obuf|::Fixup = out.fixups[read];
+            let pos: u64 = f.patch_pos as u64;
+            let row: u64 = branches[read];
+            transition {
+                row >= rows.length || pos < saved -> false,
+                row == 0 || rows[row].byte_len != |br|::SHORT_WIDTH -> {
+                    out.fixups[write] = |obuf|::Fixup {
+                        kind: f.kind,
+                        patch_pos: (pos - saved) as u32,
+                        target_id: f.target_id
+                    };
+                    compact(out, rows, branches, read + 1, write + 1, src, saved)
+                },
+                pos < 2 || pos >= |obuf|::X64_CODE_CAP || pos - 2 < src || pos + 4 > out.len -> false,
+                _ -> {
+                    let disp: i64 = rows[row].displacement;
+                    let op: u8 = out.bytes[pos - 1];
+                    let dst: u64 = pos - 2 - saved;
+                    transition {
+                        dst >= |obuf|::X64_CODE_CAP - 1 || op < 128 || op > 143 || disp < -128i64 || disp > 127i64 -> false,
+                        _ -> {
+                            let byte: u8 = encode_disp(disp);
+                            shift(out, src, pos - 2, saved);
+                            out.bytes[dst] = op - 16;
+                            out.bytes[dst + 1] = byte;
+                            compact(out, rows, branches, read + 1, write, pos + 4, saved + 4)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift(
+    out: @mutable |obuf|::OutputBuffer,
+    src: u64,
+    end: u64,
+    saved: u64
+)
+    requires saved <= src, src <= end, end <= |obuf|::X64_CODE_CAP
+    terminates by end - src
+{
+    transition {
+        saved == 0 || src == end -> {
+        },
+        _ -> {
+            out.bytes[src - saved] = out.bytes[src];
+            shift(out, src + 1, end, saved)
+        }
+    }
+}
+
+machine encode_disp(
+    disp: i64
+) -> u8
+    requires disp >= -128i64, disp <= 127i64
+{
+    transition {
+        disp < 0i64 -> (disp + 256i64) as u8,
+        _ -> disp as u8
+    }
+}
