@@ -3732,6 +3732,114 @@ fn x86_frame_address_alignment_1_rematerializes_across_live_flags_while_overalig
 }
 
 #[test]
+fn entry_result_pointer_tracks_its_surviving_spill_instruction() {
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let place = PlaceId::new(1).unwrap();
+    let pointer = VirtualRegisterId(0);
+    let slot = LocalStorageSlotId::Spill {
+        register: VirtualRegisterId(1),
+    };
+    let view = environment.physical().model().view_named("rdi").unwrap().id;
+    for keep_copy in [false, true] {
+        let mut body = Body {
+            environment: &environment,
+            instructions: Vec::new(),
+        };
+        let copy = body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
+        let direct_store = SelectedInstructionKind::Store64 {
+            slot: slot_of(slot),
+            byte_offset: 0,
+        };
+        let store = body.push(direct_store, keys.store64.unwrap(), &[1, 2]);
+        let output = |id, instruction| VirtualRegister {
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction,
+                operand: 1,
+            },
+            ..scratch(id, class, unsigned(64))
+        };
+        let transport = |instruction| VirtualRegisterOrigin::AbiTransport {
+            instruction,
+            place,
+            byte_offset: 0,
+        };
+        let mut registers = vec![
+            VirtualRegister {
+                origin: transport(copy),
+                entry_fixed_view: Some(view),
+                ..scratch(0, class, unsigned(64))
+            },
+            output(1, copy),
+            output(2, store),
+        ];
+        // A second use of the copy's destination keeps its instruction live.
+        if keep_copy {
+            let other = body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[1, 3]);
+            registers.push(output(3, other));
+        }
+        let mut selected = program(
+            &environment,
+            vec![SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 8,
+                alignment: 8,
+            }],
+            registers,
+            body,
+            Vec::new(),
+        );
+        let function = &mut Arc::make_mut(&mut selected.plan).functions[0];
+        Arc::make_mut(&mut function.contracts).structural =
+            Some(target_vocabulary::LegalizedStructuralContract {
+                result: Some(terminal_psi::StructuralResultDeclaration {
+                    place,
+                    structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    reference_sources: Vec::new(),
+                }),
+                structural_types: Default::default(),
+                parameters: Vec::new(),
+                structural_places: Vec::new(),
+                entry_claims: Vec::new(),
+                published_service_ceiling: Vec::new(),
+            });
+        selected_instructions::verify_selected_function_invariants(function).unwrap();
+        let spilled = spill_selected_runtime_value(
+            &selected,
+            0,
+            pointer,
+            &environment,
+            budget(),
+            &dominance(&selected),
+        )
+        .unwrap();
+        let result = &spilled.transformed().functions[0];
+        selected_instructions::verify_selected_function_invariants(result).unwrap();
+        let instructions = &result.blocks[0].instructions;
+        assert_eq!(instructions.iter().any(|inst| inst.id == copy), keep_copy);
+        let entry = result.virtual_register(pointer).unwrap();
+        assert!(result.is_entry_register(entry));
+        assert_eq!(entry.entry_fixed_view, Some(view));
+        let anchor = if keep_copy {
+            copy
+        } else {
+            let [direct] = instructions.as_slice() else {
+                panic!("expected one direct entry store: {instructions:?}")
+            };
+            assert_eq!(direct.operands[0].virtual_register, pointer);
+            assert_eq!(direct.kind, direct_store);
+            direct.id
+        };
+        assert_eq!(entry.origin, transport(anchor));
+        assign(&environment, &spilled).unwrap();
+    }
+}
+
+#[test]
 fn spill_coalesces_into_store64_target_slot_and_elides_same_slot_copy() {
     use operation_evidence::provenance::ValueDefinitionSite;
     use register_model::RegisterInstructionConstraint;
