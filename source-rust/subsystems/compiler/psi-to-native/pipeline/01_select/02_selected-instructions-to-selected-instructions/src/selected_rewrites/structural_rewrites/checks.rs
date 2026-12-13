@@ -318,12 +318,128 @@ impl InputCallGraph {
     }
 }
 
+const OTHER_CALL_TARGETS_INLINE_LIMIT: usize = 16;
+
+enum OtherCallTargetSet {
+    Inline(Vec<SelectedCallTarget>),
+    Table {
+        slots: Box<[Option<SelectedCallTarget>]>,
+        occupied: usize,
+    },
+}
+
+impl Default for OtherCallTargetSet {
+    fn default() -> Self {
+        Self::Inline(Vec::new())
+    }
+}
+
+impl OtherCallTargetSet {
+    fn target_hash(target: SelectedCallTarget) -> usize {
+        let (tag, raw) = match target {
+            SelectedCallTarget::Machine(machine) => (0u64, machine.get()),
+            SelectedCallTarget::Callable { contract } => (1u64, contract.get()),
+        };
+        let mixed =
+            tag.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ raw.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        (mixed ^ (mixed >> 30)).wrapping_mul(0x94d0_49bb_1331_11eb) as usize
+    }
+
+    fn clear(&mut self) {
+        match self {
+            Self::Inline(entries) => entries.clear(),
+            Self::Table { slots, occupied } => {
+                if *occupied > 0 {
+                    slots.fill(None);
+                    *occupied = 0;
+                }
+            }
+        }
+    }
+
+    fn contains(&self, target: &SelectedCallTarget) -> bool {
+        match self {
+            Self::Inline(entries) => entries.contains(target),
+            Self::Table { slots, .. } => {
+                let mask = slots.len() - 1;
+                let mut slot_index = Self::target_hash(*target) & mask;
+                loop {
+                    match slots[slot_index] {
+                        None => return false,
+                        Some(existing) if existing == *target => return true,
+                        Some(_) => slot_index = (slot_index + 1) & mask,
+                    }
+                }
+            }
+        }
+    }
+
+    fn insert(&mut self, target: SelectedCallTarget) -> bool {
+        match self {
+            Self::Inline(entries) => {
+                if entries.contains(&target) {
+                    return false;
+                }
+                if entries.len() < OTHER_CALL_TARGETS_INLINE_LIMIT {
+                    entries.push(target);
+                    return true;
+                }
+                let mut slots = vec![None; OTHER_CALL_TARGETS_INLINE_LIMIT * 4].into_boxed_slice();
+                let mut occupied = 0usize;
+                for existing in entries.drain(..) {
+                    if Self::insert_into_slots(&mut slots, existing) {
+                        occupied += 1;
+                    }
+                }
+                let inserted = Self::insert_into_slots(&mut slots, target);
+                if inserted {
+                    occupied += 1;
+                }
+                *self = Self::Table { slots, occupied };
+                inserted
+            }
+            Self::Table { slots, occupied } => {
+                if (*occupied + 1) * 10 >= slots.len() * 7 {
+                    let mut grown = vec![None; slots.len() * 2].into_boxed_slice();
+                    for existing in slots.iter().flatten().copied() {
+                        Self::insert_into_slots(&mut grown, existing);
+                    }
+                    *slots = grown;
+                }
+                let inserted = Self::insert_into_slots(slots, target);
+                if inserted {
+                    *occupied += 1;
+                }
+                inserted
+            }
+        }
+    }
+
+    fn insert_into_slots(
+        slots: &mut [Option<SelectedCallTarget>],
+        target: SelectedCallTarget,
+    ) -> bool {
+        let mask = slots.len() - 1;
+        let mut slot_index = Self::target_hash(target) & mask;
+        loop {
+            match slots[slot_index] {
+                None => {
+                    slots[slot_index] = Some(target);
+                    return true;
+                }
+                Some(existing) if existing == target => return false,
+                Some(_) => slot_index = (slot_index + 1) & mask,
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct ReachabilityScratch {
     reached_stamp: Vec<u32>,
     expanded_stamp: Vec<u32>,
     current_stamp: u32,
-    other_targets: Vec<SelectedCallTarget>,
+    other_targets: OtherCallTargetSet,
     pending: Vec<usize>,
 }
 
@@ -398,12 +514,7 @@ fn calls_stay_within_reach(
                     }
                 }
                 None => {
-                    if let Err(insert_index) = scratch
-                        .other_targets
-                        .binary_search_by(|candidate| cmp_call_target(candidate, target))
-                    {
-                        scratch.other_targets.insert(insert_index, *target);
-                    }
+                    scratch.other_targets.insert(*target);
                 }
             }
         }
@@ -414,12 +525,7 @@ fn calls_stay_within_reach(
             _ => None,
         };
         callee.map_or_else(
-            || {
-                scratch
-                    .other_targets
-                    .binary_search_by(|candidate| cmp_call_target(candidate, &target))
-                    .is_ok()
-            },
+            || scratch.other_targets.contains(&target),
             |callee| scratch.reached_stamp[callee] == stamp,
         )
     })
@@ -482,3 +588,46 @@ failed_display!(
 
 #[path = "tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod other_call_target_set_tests {
+    use super::*;
+    use semantic_vocabulary::CallableContractId;
+
+    #[test]
+    fn other_call_target_set_deduplicates_grows_and_clears() {
+        let mut set = OtherCallTargetSet::default();
+        for entry_index in 1u64..=24 {
+            let machine = SelectedCallTarget::Machine(
+                MachineId::new(entry_index).expect("nonzero machine id"),
+            );
+            let callable = SelectedCallTarget::Callable {
+                contract: CallableContractId::new(entry_index).expect("nonzero contract id"),
+            };
+            assert!(set.insert(machine));
+            assert!(!set.insert(machine));
+            assert!(set.insert(callable));
+            assert!(!set.insert(callable));
+        }
+        assert!(matches!(set, OtherCallTargetSet::Table { .. }));
+        for entry_index in 1u64..=24 {
+            assert!(set.contains(&SelectedCallTarget::Machine(
+                MachineId::new(entry_index).expect("nonzero machine id"),
+            )));
+            assert!(set.contains(&SelectedCallTarget::Callable {
+                contract: CallableContractId::new(entry_index).expect("nonzero contract id"),
+            }));
+        }
+        assert!(!set.contains(&SelectedCallTarget::Machine(
+            MachineId::new(999).expect("nonzero machine id"),
+        )));
+
+        set.clear();
+        assert!(!set.contains(&SelectedCallTarget::Machine(
+            MachineId::new(1).expect("nonzero machine id"),
+        )));
+        let fresh = SelectedCallTarget::Machine(MachineId::new(77).expect("nonzero machine id"));
+        assert!(set.insert(fresh));
+        assert!(set.contains(&fresh));
+    }
+}

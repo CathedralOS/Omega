@@ -38,127 +38,351 @@ use selected_instructions::{
 use semantic_vocabulary::{BlockId, IntegerSign, IntegerType, MachineId, OperationId, ScalarType};
 use target_vocabulary::{CallSiteOwner, NativeCallOrigin};
 
-/// Compact flat sorted map for function-local IDs (O(1) amortized append when
-/// keys arrive in ascending order, O(log N) binary search, zero hash buckets).
-struct SortedMap<K, V> {
-    entries: Vec<(K, V)>,
+use std::hash::{Hash, Hasher};
+
+const FLAT_ID_TABLE_INLINE_LIMIT: usize = 16;
+
+struct FlatKeyHasher {
+    state: u64,
 }
 
-impl<K: Ord, V> SortedMap<K, V> {
+impl FlatKeyHasher {
+    #[inline]
     fn new() -> Self {
         Self {
-            entries: Vec::new(),
+            state: 0xcbf2_9ce4_8422_2325,
         }
     }
 
+    #[inline]
+    fn mix(&mut self, word: u64) {
+        self.state ^= word;
+        self.state = self.state.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+
+    #[inline]
+    fn hash_key<K: Hash>(key: &K) -> usize {
+        let mut hasher = Self::new();
+        key.hash(&mut hasher);
+        hasher.finish() as usize
+    }
+}
+
+impl Hasher for FlatKeyHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        let mixed = (self.state ^ (self.state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb)
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.mix(u64::from(byte));
+        }
+    }
+
+    #[inline]
+    fn write_u8(&mut self, value: u8) {
+        self.mix(u64::from(value));
+    }
+
+    #[inline]
+    fn write_u16(&mut self, value: u16) {
+        self.mix(u64::from(value));
+    }
+
+    #[inline]
+    fn write_u32(&mut self, value: u32) {
+        self.mix(u64::from(value));
+    }
+
+    #[inline]
+    fn write_u64(&mut self, value: u64) {
+        self.mix(value);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, value: usize) {
+        self.mix(value as u64);
+    }
+}
+
+#[inline]
+fn flat_table_capacity(expected_entries: usize) -> usize {
+    expected_entries
+        .saturating_mul(10)
+        .div_ceil(7)
+        .next_power_of_two()
+        .max(FLAT_ID_TABLE_INLINE_LIMIT * 4)
+}
+
+/// Compact inline-to-open-addressed map for function-local IDs (O(1) lookup and
+/// insert, zero tree nodes). Never iterated, so slot order does not affect output.
+enum FlatIdMap<K, V> {
+    Inline(Vec<(K, V)>),
+    Table {
+        slots: Box<[Option<(K, V)>]>,
+        occupied: usize,
+    },
+}
+
+impl<K: Eq + Hash, V> FlatIdMap<K, V> {
+    fn new() -> Self {
+        Self::Inline(Vec::new())
+    }
+
     fn with_capacity(capacity: usize) -> Self {
-        Self {
-            entries: Vec::with_capacity(capacity),
+        if capacity <= FLAT_ID_TABLE_INLINE_LIMIT {
+            Self::Inline(Vec::with_capacity(capacity))
+        } else {
+            let slot_count = flat_table_capacity(capacity);
+            let mut slots = Vec::with_capacity(slot_count);
+            slots.resize_with(slot_count, || None);
+            Self::Table {
+                slots: slots.into_boxed_slice(),
+                occupied: 0,
+            }
         }
     }
 
     fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        match self {
+            Self::Inline(entries) => entries.is_empty(),
+            Self::Table { occupied, .. } => *occupied == 0,
+        }
     }
 
     fn get(&self, key: &K) -> Option<&V> {
-        self.entries
-            .binary_search_by(|(k, _)| k.cmp(key))
-            .ok()
-            .map(|idx| &self.entries[idx].1)
+        match self {
+            Self::Inline(entries) => entries
+                .iter()
+                .find_map(|(existing, value)| (existing == key).then_some(value)),
+            Self::Table { slots, .. } => {
+                let mask = slots.len() - 1;
+                let mut slot_index = FlatKeyHasher::hash_key(key) & mask;
+                loop {
+                    match &slots[slot_index] {
+                        None => return None,
+                        Some((existing, value)) if existing == key => return Some(value),
+                        Some(_) => slot_index = (slot_index + 1) & mask,
+                    }
+                }
+            }
+        }
     }
 
     fn contains_key(&self, key: &K) -> bool {
-        self.entries.binary_search_by(|(k, _)| k.cmp(key)).is_ok()
+        self.get(key).is_some()
     }
 
     fn insert(&mut self, key: K, value: V) -> Option<V> {
-        if self.entries.last().is_none_or(|(last, _)| *last < key) {
-            self.entries.push((key, value));
-            return None;
-        }
-        match self.entries.binary_search_by(|(k, _)| k.cmp(&key)) {
-            Ok(idx) => Some(std::mem::replace(&mut self.entries[idx].1, value)),
-            Err(idx) => {
-                self.entries.insert(idx, (key, value));
-                None
-            }
-        }
-    }
-}
-
-impl<K: Ord, V> FromIterator<(K, V)> for SortedMap<K, V> {
-    fn from_iter<I: IntoIterator<Item = (K, V)>>(iter: I) -> Self {
-        let mut entries: Vec<(K, V)> = iter.into_iter().collect();
-        if !entries.is_sorted_by(|(a, _), (b, _)| a <= b) {
-            entries.sort_by(|(a, _), (b, _)| a.cmp(b));
-        }
-        // Keep last value for any duplicate key, matching HashMap::from_iter, in place.
-        if entries.len() > 1 && entries.windows(2).any(|w| w[0].0 == w[1].0) {
-            let mut write = 0usize;
-            for read in 0..entries.len() {
-                if write > 0 && entries[write - 1].0 == entries[read].0 {
-                    entries.swap(write - 1, read);
-                } else {
-                    if write != read {
-                        entries.swap(write, read);
+        match self {
+            Self::Inline(entries) => {
+                for (existing, existing_value) in entries.iter_mut() {
+                    if *existing == key {
+                        return Some(std::mem::replace(existing_value, value));
                     }
-                    write += 1;
                 }
+                if entries.len() < FLAT_ID_TABLE_INLINE_LIMIT {
+                    entries.push((key, value));
+                    return None;
+                }
+                let slot_count = FLAT_ID_TABLE_INLINE_LIMIT * 4;
+                let mut slots_vec = Vec::with_capacity(slot_count);
+                slots_vec.resize_with(slot_count, || None);
+                let mut slots = slots_vec.into_boxed_slice();
+                let mut occupied = 0usize;
+                for (existing_key, existing_value) in entries.drain(..) {
+                    if Self::insert_into_slots(&mut slots, existing_key, existing_value).is_none() {
+                        occupied += 1;
+                    }
+                }
+                let previous = Self::insert_into_slots(&mut slots, key, value);
+                if previous.is_none() {
+                    occupied += 1;
+                }
+                *self = Self::Table { slots, occupied };
+                previous
             }
-            entries.truncate(write);
+            Self::Table { slots, occupied } => {
+                if (*occupied + 1) * 10 >= slots.len() * 7 {
+                    let grown_count = slots.len() * 2;
+                    let mut grown_vec = Vec::with_capacity(grown_count);
+                    grown_vec.resize_with(grown_count, || None);
+                    let mut grown = grown_vec.into_boxed_slice();
+                    for entry in slots.iter_mut() {
+                        if let Some((existing_key, existing_value)) = entry.take() {
+                            Self::insert_into_slots(&mut grown, existing_key, existing_value);
+                        }
+                    }
+                    *slots = grown;
+                }
+                let previous = Self::insert_into_slots(slots, key, value);
+                if previous.is_none() {
+                    *occupied += 1;
+                }
+                previous
+            }
         }
-        Self { entries }
+    }
+
+    fn insert_into_slots(slots: &mut [Option<(K, V)>], key: K, value: V) -> Option<V> {
+        let mask = slots.len() - 1;
+        let mut slot_index = FlatKeyHasher::hash_key(&key) & mask;
+        loop {
+            match &mut slots[slot_index] {
+                None => {
+                    slots[slot_index] = Some((key, value));
+                    return None;
+                }
+                Some((existing, existing_value)) if *existing == key => {
+                    return Some(std::mem::replace(existing_value, value));
+                }
+                Some(_) => slot_index = (slot_index + 1) & mask,
+            }
+        }
     }
 }
 
-impl<K: Ord, V> std::ops::Index<&K> for SortedMap<K, V> {
+impl<K: Eq + Hash, V> FromIterator<(K, V)> for FlatIdMap<K, V> {
+    fn from_iter<I: IntoIterator<Item = (K, V)>>(iter: I) -> Self {
+        let iter = iter.into_iter();
+        let mut map = Self::with_capacity(iter.size_hint().0);
+        for (key, value) in iter {
+            map.insert(key, value);
+        }
+        map
+    }
+}
+
+impl<K: Eq + Hash, V> std::ops::Index<&K> for FlatIdMap<K, V> {
     type Output = V;
 
     fn index(&self, key: &K) -> &V {
-        self.get(key).expect("key missing from SortedMap")
+        self.get(key).expect("key missing from FlatIdMap")
     }
 }
 
-/// Compact flat sorted set for function-local IDs.
-struct SortedSet<K> {
-    entries: Vec<K>,
+/// Compact inline-to-open-addressed set for function-local IDs (O(1) lookup and
+/// insert). Never iterated, so slot order does not affect output.
+enum FlatIdSet<K> {
+    Inline(Vec<K>),
+    Table {
+        slots: Box<[Option<K>]>,
+        occupied: usize,
+    },
 }
 
-impl<K: Ord> SortedSet<K> {
+impl<K: Eq + Hash> FlatIdSet<K> {
     fn new() -> Self {
-        Self {
-            entries: Vec::new(),
+        Self::Inline(Vec::new())
+    }
+
+    fn with_capacity(capacity: usize) -> Self {
+        if capacity <= FLAT_ID_TABLE_INLINE_LIMIT {
+            Self::Inline(Vec::with_capacity(capacity))
+        } else {
+            let slot_count = flat_table_capacity(capacity);
+            let mut slots = Vec::with_capacity(slot_count);
+            slots.resize_with(slot_count, || None);
+            Self::Table {
+                slots: slots.into_boxed_slice(),
+                occupied: 0,
+            }
         }
     }
 
     fn contains(&self, key: &K) -> bool {
-        self.entries.binary_search(key).is_ok()
+        match self {
+            Self::Inline(entries) => entries.contains(key),
+            Self::Table { slots, .. } => {
+                let mask = slots.len() - 1;
+                let mut slot_index = FlatKeyHasher::hash_key(key) & mask;
+                loop {
+                    match &slots[slot_index] {
+                        None => return false,
+                        Some(existing) if existing == key => return true,
+                        Some(_) => slot_index = (slot_index + 1) & mask,
+                    }
+                }
+            }
+        }
     }
 
     fn insert(&mut self, key: K) -> bool {
-        if self.entries.last().is_none_or(|last| *last < key) {
-            self.entries.push(key);
-            return true;
+        match self {
+            Self::Inline(entries) => {
+                if entries.contains(&key) {
+                    return false;
+                }
+                if entries.len() < FLAT_ID_TABLE_INLINE_LIMIT {
+                    entries.push(key);
+                    return true;
+                }
+                let slot_count = FLAT_ID_TABLE_INLINE_LIMIT * 4;
+                let mut slots_vec = Vec::with_capacity(slot_count);
+                slots_vec.resize_with(slot_count, || None);
+                let mut slots = slots_vec.into_boxed_slice();
+                let mut occupied = 0usize;
+                for existing in entries.drain(..) {
+                    if Self::insert_into_slots(&mut slots, existing) {
+                        occupied += 1;
+                    }
+                }
+                let inserted = Self::insert_into_slots(&mut slots, key);
+                if inserted {
+                    occupied += 1;
+                }
+                *self = Self::Table { slots, occupied };
+                inserted
+            }
+            Self::Table { slots, occupied } => {
+                if (*occupied + 1) * 10 >= slots.len() * 7 {
+                    let grown_count = slots.len() * 2;
+                    let mut grown_vec = Vec::with_capacity(grown_count);
+                    grown_vec.resize_with(grown_count, || None);
+                    let mut grown = grown_vec.into_boxed_slice();
+                    for entry in slots.iter_mut() {
+                        if let Some(existing) = entry.take() {
+                            Self::insert_into_slots(&mut grown, existing);
+                        }
+                    }
+                    *slots = grown;
+                }
+                let inserted = Self::insert_into_slots(slots, key);
+                if inserted {
+                    *occupied += 1;
+                }
+                inserted
+            }
         }
-        match self.entries.binary_search(&key) {
-            Ok(_) => false,
-            Err(idx) => {
-                self.entries.insert(idx, key);
-                true
+    }
+
+    fn insert_into_slots(slots: &mut [Option<K>], key: K) -> bool {
+        let mask = slots.len() - 1;
+        let mut slot_index = FlatKeyHasher::hash_key(&key) & mask;
+        loop {
+            match &slots[slot_index] {
+                None => {
+                    slots[slot_index] = Some(key);
+                    return true;
+                }
+                Some(existing) if *existing == key => return false,
+                Some(_) => slot_index = (slot_index + 1) & mask,
             }
         }
     }
 }
 
-impl<K: Ord> FromIterator<K> for SortedSet<K> {
+impl<K: Eq + Hash> FromIterator<K> for FlatIdSet<K> {
     fn from_iter<I: IntoIterator<Item = K>>(iter: I) -> Self {
-        let mut entries: Vec<K> = iter.into_iter().collect();
-        if !entries.is_sorted() {
-            entries.sort_unstable();
+        let iter = iter.into_iter();
+        let mut set = Self::with_capacity(iter.size_hint().0);
+        for key in iter {
+            set.insert(key);
         }
-        entries.dedup();
-        Self { entries }
+        set
     }
 }
 
@@ -518,18 +742,18 @@ struct InlinedPlan {
     /// `Return` and `TailCall` terminators stay as exits carrying this return edge
     /// rather than branching to a continuation block.
     tail_return_edge: Option<semantic_vocabulary::EdgeId>,
-    slot_map: SortedMap<LocalStorageSlotId, LocalStorageSlotId>,
+    slot_map: FlatIdMap<LocalStorageSlotId, LocalStorageSlotId>,
     outgoing_slots: Vec<SelectedOutgoingArgumentSlot>,
-    outgoing_map: SortedMap<OutgoingArgumentSlotId, LocalStorageSlotId>,
-    callee_outgoing_map: SortedMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId>,
-    reg_map: SortedMap<VirtualRegisterId, VirtualRegisterId>,
+    outgoing_map: FlatIdMap<OutgoingArgumentSlotId, LocalStorageSlotId>,
+    callee_outgoing_map: FlatIdMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId>,
+    reg_map: FlatIdMap<VirtualRegisterId, VirtualRegisterId>,
     arg_copies: Vec<ParamCopySpec>,
     /// Copies from each callee return block's return registers into the call's result registers.
     ret_copies: Vec<Option<Vec<(VirtualRegisterId, VirtualRegisterId)>>>,
     /// Non-tail call specs for callee `TailCall` terminators demoted at a body call site.
     demoted_tail_calls: Vec<Option<DemotedTailCallSpec>>,
     multi_pred_joins: Vec<MultiPredJoinSpec>,
-    multi_pred_param_slots: SortedMap<VirtualRegisterId, LocalStorageSlotId>,
+    multi_pred_param_slots: FlatIdMap<VirtualRegisterId, LocalStorageSlotId>,
     edge_transfers: Vec<EdgeTransferSpec>,
     extra_inlined_slots: Vec<(LocalStorageSlotId, SelectedLocalStorageSlot)>,
     call_work_provenance: Option<SelectedInstructionProvenance>,
@@ -874,8 +1098,8 @@ fn check_inline_eligibility(
     // Map callee's own outgoing argument slots (from at most one remaining internal call) onto
     // `call_site`, which is freed when `caller`'s outgoing slots for `call_site` are converted to
     // local inlined slots.
-    let mut callee_outgoing_map: SortedMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId> =
-        SortedMap::with_capacity(callee.outgoing_arguments.len());
+    let mut callee_outgoing_map: FlatIdMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId> =
+        FlatIdMap::with_capacity(callee.outgoing_arguments.len());
     if !callee.outgoing_arguments.is_empty() {
         let first_site = callee.outgoing_arguments[0].id.invocation_site;
         for slot in &callee.outgoing_arguments {
@@ -899,8 +1123,8 @@ fn check_inline_eligibility(
         .cloned()
         .collect();
     let mut next_slot_index: u32 = callee.local_storage_slots.len() as u32;
-    let mut outgoing_map: SortedMap<OutgoingArgumentSlotId, LocalStorageSlotId> =
-        SortedMap::with_capacity(outgoing_slots.len());
+    let mut outgoing_map: FlatIdMap<OutgoingArgumentSlotId, LocalStorageSlotId> =
+        FlatIdMap::with_capacity(outgoing_slots.len());
     let mut extra_inlined_slots: Vec<(LocalStorageSlotId, SelectedLocalStorageSlot)> = Vec::new();
     for slot in &outgoing_slots {
         let mapped = LocalStorageSlotId::Inlined {
@@ -974,9 +1198,9 @@ fn check_inline_eligibility(
     let tail_exit_work = split_prov.tail_exit_work;
 
     // Index call operands by `fixed_view`.
-    let mut call_use_by_view: SortedMap<RegisterViewId, &SelectedOperand> = SortedMap::new();
+    let mut call_use_by_view: FlatIdMap<RegisterViewId, &SelectedOperand> = FlatIdMap::new();
     let mut call_defs: Vec<&SelectedOperand> = Vec::new();
-    let mut seen_def_views = SortedSet::new();
+    let mut seen_def_views = FlatIdSet::new();
     for operand in &call_inst.operands {
         let view = operand.fixed_view?;
         match operand.access {
@@ -1003,7 +1227,7 @@ fn check_inline_eligibility(
 
     // Check that all callee blocks, instructions, terminators, and edges can be inlined.
     let mut return_block_indices = Vec::new();
-    let slot_map: SortedMap<LocalStorageSlotId, LocalStorageSlotId> = callee
+    let slot_map: FlatIdMap<LocalStorageSlotId, LocalStorageSlotId> = callee
         .local_storage_slots
         .iter()
         .enumerate()
@@ -1191,7 +1415,7 @@ fn check_inline_eligibility(
         &block_param_entries[start..end]
     };
     let mut multi_pred_joins = Vec::new();
-    let mut multi_pred_param_slots = SortedMap::new();
+    let mut multi_pred_param_slots = FlatIdMap::new();
     let mut multi_pred_candidates = Vec::new();
     let mut param_cursor = 0usize;
     while param_cursor < block_param_entries.len() {
@@ -1225,7 +1449,7 @@ fn check_inline_eligibility(
     }
 
     let mut edge_transfers = Vec::new();
-    let mut case_payload_targets: SortedSet<usize> = SortedSet::new();
+    let mut case_payload_targets: FlatIdSet<usize> = FlatIdSet::new();
     let mut seen_params = StampSet::new();
     for (src_b_idx, block) in callee.blocks.iter().enumerate() {
         for (succ_idx, succ) in terminator_successors(&block.terminator).iter().enumerate() {
@@ -1377,7 +1601,7 @@ fn check_inline_eligibility(
     if tail_return_edge.is_none() && !call_defs.is_empty() {
         for &return_block in &return_block_indices {
             let ret_inst = terminator_instruction(&callee.blocks[return_block].terminator);
-            let mut ret_uses: SortedMap<RegisterViewId, &SelectedOperand> = SortedMap::new();
+            let mut ret_uses: FlatIdMap<RegisterViewId, &SelectedOperand> = FlatIdMap::new();
             for op in &ret_inst.operands {
                 if op.access == RegisterOperandAccess::Use {
                     let view = op.fixed_view?;
@@ -1407,7 +1631,7 @@ fn check_inline_eligibility(
 
     // Match entry parameter registers and verify all entry-fixed registers are accounted for.
     let mut arg_copies = Vec::new();
-    let mut used_param_views = SortedSet::new();
+    let mut used_param_views = FlatIdSet::new();
     for reg in &callee.virtual_registers {
         if matches!(reg.origin, VirtualRegisterOrigin::ActivationOwner) {
             return None;
@@ -1478,7 +1702,7 @@ fn check_inline_eligibility(
         outgoing_slots,
         outgoing_map,
         callee_outgoing_map,
-        reg_map: SortedMap::with_capacity(callee.virtual_registers.len()),
+        reg_map: FlatIdMap::with_capacity(callee.virtual_registers.len()),
         arg_copies,
         ret_copies,
         demoted_tail_calls,
@@ -1586,9 +1810,9 @@ fn build_demoted_tail_call_spec(
 
 fn instruction_is_inline_safe(
     inst: &SelectedInstruction,
-    slot_map: &SortedMap<LocalStorageSlotId, LocalStorageSlotId>,
+    slot_map: &FlatIdMap<LocalStorageSlotId, LocalStorageSlotId>,
     outgoing_slots: &[SelectedOutgoingArgumentSlot],
-    callee_outgoing_map: &SortedMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId>,
+    callee_outgoing_map: &FlatIdMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId>,
 ) -> bool {
     if let Some((slot, byte_offset, allows_incoming)) = frame_slot_and_offset(&inst.kind) {
         return match slot {
@@ -1728,8 +1952,8 @@ fn apply_inline(
     caller
         .virtual_registers
         .reserve(callee.virtual_registers.len());
-    let mut param_source_values: SortedMap<VirtualRegisterId, semantic_vocabulary::ValueId> =
-        SortedMap::new();
+    let mut param_source_values: FlatIdMap<VirtualRegisterId, semantic_vocabulary::ValueId> =
+        FlatIdMap::new();
     for (idx, reg) in callee.virtual_registers.iter().enumerate() {
         let new_id = VirtualRegisterId(reg_base + idx as u32);
         plan.reg_map.insert(reg.id, new_id);
@@ -1744,8 +1968,8 @@ fn apply_inline(
 
     // Allocate fresh block IDs for cloned callee blocks + continuation block.
     let block_base = caller.blocks.len() as u32;
-    let mut block_map: SortedMap<SelectedBlockId, SelectedBlockId> =
-        SortedMap::with_capacity(callee.blocks.len());
+    let mut block_map: FlatIdMap<SelectedBlockId, SelectedBlockId> =
+        FlatIdMap::with_capacity(callee.blocks.len());
     for (idx, block) in callee.blocks.iter().enumerate() {
         block_map.insert(block.id, SelectedBlockId(block_base + idx as u32));
     }
@@ -1896,7 +2120,7 @@ fn apply_inline(
     };
 
     // 4. Clone and remap callee blocks + instructions + memory accesses.
-    let mut inst_map: SortedMap<SelectedInstructionId, SelectedInstructionId> = SortedMap::new();
+    let mut inst_map: FlatIdMap<SelectedInstructionId, SelectedInstructionId> = FlatIdMap::new();
     let mut cloned_blocks = Vec::with_capacity(callee.blocks.len() + 1);
     let mut ret_copies = plan.ret_copies;
     let mut demoted_tail_calls = plan.demoted_tail_calls;
@@ -2315,7 +2539,7 @@ fn apply_inline(
             }
         } else {
             // Single-predecessor BlockParameter: resolve any parallel-copy hazards, then copy.
-            let dst_set: SortedSet<VirtualRegisterId> = edge
+            let dst_set: FlatIdSet<VirtualRegisterId> = edge
                 .transfers
                 .iter()
                 .map(|&(_, param)| plan.reg_map[&param])
@@ -2531,11 +2755,11 @@ fn remap_callee_instruction(
     new_id: SelectedInstructionId,
     provenance: SelectedInstructionProvenance,
     callee_machine: MachineId,
-    reg_map: &SortedMap<VirtualRegisterId, VirtualRegisterId>,
-    slot_map: &SortedMap<LocalStorageSlotId, LocalStorageSlotId>,
+    reg_map: &FlatIdMap<VirtualRegisterId, VirtualRegisterId>,
+    slot_map: &FlatIdMap<LocalStorageSlotId, LocalStorageSlotId>,
     outgoing_slots: &[SelectedOutgoingArgumentSlot],
-    outgoing_map: &SortedMap<OutgoingArgumentSlotId, LocalStorageSlotId>,
-    callee_outgoing_map: &SortedMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId>,
+    outgoing_map: &FlatIdMap<OutgoingArgumentSlotId, LocalStorageSlotId>,
+    callee_outgoing_map: &FlatIdMap<OutgoingArgumentSlotId, OutgoingArgumentSlotId>,
 ) -> SelectedInstruction {
     let mut cloned = inst.clone();
     cloned.id = new_id;
@@ -2672,3 +2896,63 @@ use cfg_cleanup::{cancel_float_bit_roundtrips, fold_branchless_float_minmax_diam
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod flat_id_table_tests {
+    use super::*;
+
+    #[test]
+    fn flat_id_map_supports_inline_table_growth_overwrite_and_from_iter() {
+        let mut map = FlatIdMap::new();
+        assert!(map.is_empty());
+        for entry_index in 0u32..48 {
+            let key = VirtualRegisterId(entry_index * 3 + 1);
+            assert_eq!(map.insert(key, entry_index * 10), None);
+            assert!(map.contains_key(&key));
+            assert_eq!(map[&key], entry_index * 10);
+        }
+        assert!(matches!(map, FlatIdMap::Table { .. }));
+        assert!(!map.is_empty());
+        for entry_index in 0u32..48 {
+            let key = VirtualRegisterId(entry_index * 3 + 1);
+            assert_eq!(map.insert(key, entry_index * 20), Some(entry_index * 10));
+            assert_eq!(map.get(&key), Some(&(entry_index * 20)));
+        }
+
+        let collected: FlatIdMap<VirtualRegisterId, u32> = (0u32..40)
+            .map(|entry_index| (VirtualRegisterId(entry_index % 25), entry_index))
+            .collect();
+        assert!(matches!(collected, FlatIdMap::Table { .. }));
+        for key_index in 0u32..25 {
+            let expected = if key_index + 25 < 40 {
+                key_index + 25
+            } else {
+                key_index
+            };
+            assert_eq!(
+                collected.get(&VirtualRegisterId(key_index)),
+                Some(&expected)
+            );
+        }
+    }
+
+    #[test]
+    fn flat_id_set_deduplicates_across_inline_and_table_growth() {
+        let mut set = FlatIdSet::new();
+        for entry_index in 0u32..48 {
+            let key = VirtualRegisterId(entry_index * 5 + 2);
+            assert!(set.insert(key));
+            assert!(!set.insert(key));
+            assert!(set.contains(&key));
+        }
+        assert!(matches!(set, FlatIdSet::Table { .. }));
+        assert!(!set.contains(&VirtualRegisterId(9999)));
+
+        let collected: FlatIdSet<usize> = (0usize..50).map(|value| value % 24).collect();
+        assert!(matches!(collected, FlatIdSet::Table { .. }));
+        for value in 0usize..24 {
+            assert!(collected.contains(&value));
+        }
+        assert!(!collected.contains(&24));
+    }
+}
