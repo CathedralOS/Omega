@@ -629,7 +629,10 @@ machine call_rows(
         _ -> {
             let row: |scope|::GraphMachine = graph.rows[index];
             reach.rows[index] = CallTargets { .. };
-            calls(graph, @mutable reach.rows[index], row.first_call, row.call_count, row.decl.envelope_terminates) && call_rows(graph, reach, index + 1)
+            transition calls(graph, @mutable reach.rows[index], row.first_call, row.call_count, row.decl.envelope_terminates) {
+                true -> call_rows(graph, reach, index + 1),
+                _ -> false
+            }
         }
     }
 
