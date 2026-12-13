@@ -1,6 +1,97 @@
 use crate::FixedPrecoloredSplitRequirementError;
 use register_homes::{VirtualLegalitySpan, VirtualRegisterAllocationLegality};
-use selected_instructions::{LiveRangeEdgeConnector, LiveRangeFragment, VirtualLiveRange};
+use selected_instructions::{
+    LiveRangeEdgeConnector, LiveRangeFragment, SelectedBlockId, VirtualLiveRange,
+};
+
+const ADMITTED_INLINE_BITS: usize = 256;
+const ADMITTED_OVERFLOW_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn hash_block_id(block: SelectedBlockId) -> u64 {
+    std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, block.0)
+}
+
+#[derive(Default)]
+struct AdmittedBlockSet {
+    inline_words: [u64; 4],
+    overflow_entries: Vec<SelectedBlockId>,
+    overflow_slots: Option<Box<[Option<usize>]>>,
+}
+
+impl AdmittedBlockSet {
+    fn contains(&self, block: SelectedBlockId) -> bool {
+        let bit_index = block.0 as usize;
+        if bit_index < ADMITTED_INLINE_BITS {
+            return (self.inline_words[bit_index >> 6] & (1u64 << (bit_index & 63))) != 0;
+        }
+        let Some(slots) = self.overflow_slots.as_deref() else {
+            return self.overflow_entries.contains(&block);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (hash_block_id(block) as usize) & slot_mask;
+        while let Some(entry_index) = slots[slot_position] {
+            if self.overflow_entries[entry_index] == block {
+                return true;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        false
+    }
+
+    fn insert(&mut self, block: SelectedBlockId) {
+        let bit_index = block.0 as usize;
+        if bit_index < ADMITTED_INLINE_BITS {
+            self.inline_words[bit_index >> 6] |= 1u64 << (bit_index & 63);
+            return;
+        }
+        if self.contains(block) {
+            return;
+        }
+        let entry_index = self.overflow_entries.len();
+        self.overflow_entries.push(block);
+        if self.overflow_slots.is_some() {
+            if self.overflow_entries.len() * 2
+                > self.overflow_slots.as_ref().map_or(0, |slots| slots.len())
+            {
+                self.rehash_overflow();
+            } else {
+                self.place_overflow_slot(entry_index);
+            }
+        } else if self.overflow_entries.len() > ADMITTED_OVERFLOW_INLINE_LIMIT {
+            self.rehash_overflow();
+        }
+    }
+
+    fn rehash_overflow(&mut self) {
+        let slot_count = (self.overflow_entries.len() * 2)
+            .next_power_of_two()
+            .max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, &entry_block) in self.overflow_entries.iter().enumerate() {
+            let mut slot_position = (hash_block_id(entry_block) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.overflow_slots = Some(slots);
+    }
+
+    fn place_overflow_slot(&mut self, entry_index: usize) {
+        let block_hash = hash_block_id(self.overflow_entries[entry_index]);
+        let Some(slots) = self.overflow_slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (block_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+}
 
 pub(super) struct FragmentInput<'a> {
     pub(super) fragment: &'a LiveRangeFragment,
@@ -37,7 +128,7 @@ pub(super) fn tree<'a>(
     }
 
     let mut span_offset = 0usize;
-    let mut admitted = Vec::with_capacity(range.fragments.len());
+    let mut admitted = AdmittedBlockSet::default();
     let mut inputs = Vec::with_capacity(range.fragments.len());
     for fragment in &range.fragments {
         if fragment.start > fragment.end {
@@ -74,7 +165,7 @@ pub(super) fn tree<'a>(
             .ok()
             .and_then(|pos| connectors[pos].1.take());
         match incoming {
-            Some(connector) if admitted.binary_search(&connector.source).is_ok() => {
+            Some(connector) if admitted.contains(connector.source) => {
                 inputs.push(FragmentInput {
                     fragment,
                     spans,
@@ -97,19 +188,7 @@ pub(super) fn tree<'a>(
                 );
             }
         }
-        if let Some(&last_block) = admitted.last() {
-            match last_block.cmp(&fragment.block) {
-                std::cmp::Ordering::Less => admitted.push(fragment.block),
-                std::cmp::Ordering::Equal => {}
-                std::cmp::Ordering::Greater => {
-                    if let Err(pos) = admitted.binary_search(&fragment.block) {
-                        admitted.insert(pos, fragment.block);
-                    }
-                }
-            }
-        } else {
-            admitted.push(fragment.block);
-        }
+        admitted.insert(fragment.block);
     }
     if span_offset != legality.spans.len() {
         return Err(
@@ -117,4 +196,30 @@ pub(super) fn tree<'a>(
         );
     }
     Ok(inputs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admitted_block_set_handles_dense_and_high_blocks() {
+        let mut set = AdmittedBlockSet::default();
+        for block_id in [0u32, 17, 255] {
+            assert!(!set.contains(SelectedBlockId(block_id)));
+            set.insert(SelectedBlockId(block_id));
+            assert!(set.contains(SelectedBlockId(block_id)));
+        }
+        for step in (0u32..36).rev() {
+            let block = SelectedBlockId(300 + step * 5);
+            set.insert(block);
+            set.insert(block);
+        }
+        assert!(set.overflow_slots.is_some());
+        assert_eq!(set.overflow_entries.len(), 36);
+        for step in 0u32..36 {
+            assert!(set.contains(SelectedBlockId(300 + step * 5)));
+        }
+        assert!(!set.contains(SelectedBlockId(9999)));
+    }
 }

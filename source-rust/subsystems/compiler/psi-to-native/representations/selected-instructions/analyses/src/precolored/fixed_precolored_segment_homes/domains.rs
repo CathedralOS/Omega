@@ -10,6 +10,96 @@ use selected_instructions::LiveRangePoint;
 
 use crate::work_accounting::Work;
 
+const BLOCK_TABLE_INLINE_LIMIT: usize = 16;
+
+#[inline]
+fn hash_block_id(block: SelectedBlockId) -> u64 {
+    std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, block.0)
+}
+
+#[derive(Default)]
+struct BlockDomainTable {
+    entries: Vec<(SelectedBlockId, usize)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl BlockDomainTable {
+    fn clear(&mut self) {
+        self.entries.clear();
+        if let Some(slots) = self.slots.as_deref_mut() {
+            slots.fill(None);
+        }
+    }
+
+    fn find_index(&self, block: SelectedBlockId) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|&(existing, _)| existing == block);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (hash_block_id(block) as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.entries[entry_index].0 == block {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn get(&self, block: SelectedBlockId) -> Option<usize> {
+        let entry_index = self.find_index(block)?;
+        Some(self.entries[entry_index].1)
+    }
+
+    fn insert(&mut self, block: SelectedBlockId, domain: usize) {
+        if let Some(entry_index) = self.find_index(block) {
+            self.entries[entry_index].1 = domain;
+            return;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((block, domain));
+        if self.slots.is_some() {
+            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+                self.rehash();
+            } else {
+                self.place_slot(entry_index);
+            }
+        } else if self.entries.len() > BLOCK_TABLE_INLINE_LIMIT {
+            self.rehash();
+        }
+    }
+
+    fn rehash(&mut self) {
+        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, &(entry_block, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (hash_block_id(entry_block) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn place_slot(&mut self, entry_index: usize) {
+        let block_hash = hash_block_id(self.entries[entry_index].0);
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (block_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct Segment {
     pub(super) id: FixedPrecoloredSourceSegmentId,
@@ -54,7 +144,7 @@ pub(super) fn build(
     work.validation_steps(1)?;
     work.iterations(1)?;
     let mut domains = Vec::<Domain>::new();
-    let mut closing_by_block = Vec::<(SelectedBlockId, usize)>::new();
+    let mut closing_by_block = BlockDomainTable::default();
     for register in &requirements.registers {
         work.rule_evaluations(1)?;
         work.validation_steps(1)?;
@@ -76,21 +166,13 @@ pub(super) fn build(
                         work,
                     )?,
                     FixedPrecoloredSourceSegmentOpening::IncomingSourceEdgeV1 { connector } => {
-                        let domain = closing_by_block
-                            .get(connector.source.0 as usize)
-                            .filter(|&&(block, _)| block == connector.source)
-                            .map(|&(_, domain)| domain)
-                            .or_else(|| {
-                                closing_by_block
-                                    .binary_search_by_key(&connector.source, |&(block, _)| block)
-                                    .ok()
-                                    .map(|pos| closing_by_block[pos].1)
-                            })
-                            .ok_or(FixedPrecoloredSegmentHomeError::MissingIncomingDomain {
+                        let domain = closing_by_block.get(connector.source).ok_or(
+                            FixedPrecoloredSegmentHomeError::MissingIncomingDomain {
                                 function,
                                 register: register.virtual_register.0,
                                 block: connector.source.0,
-                            })?;
+                            },
+                        )?;
                         intersect(
                             function,
                             register.virtual_register,
@@ -124,22 +206,7 @@ pub(super) fn build(
                 register: register.virtual_register.0,
                 segment: 0,
             })?;
-            if let Some(last) = closing_by_block.last_mut() {
-                if last.0 < fragment.block {
-                    closing_by_block.push((fragment.block, current));
-                } else if last.0 == fragment.block {
-                    last.1 = current;
-                } else {
-                    match closing_by_block
-                        .binary_search_by_key(&fragment.block, |&(block, _)| block)
-                    {
-                        Ok(pos) => closing_by_block[pos].1 = current,
-                        Err(pos) => closing_by_block.insert(pos, (fragment.block, current)),
-                    }
-                }
-            } else {
-                closing_by_block.push((fragment.block, current));
-            }
+            closing_by_block.insert(fragment.block, current);
         }
     }
     Ok(domains)
@@ -194,4 +261,31 @@ fn intersect(
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn block_domain_table_rehashes_overwrites_and_clears() {
+        let mut table = BlockDomainTable::default();
+        for step in (1u32..=36).rev() {
+            let block = SelectedBlockId(step * 7);
+            table.insert(block, step as usize);
+            table.insert(block, step as usize + 100);
+        }
+        assert!(table.slots.is_some());
+        for step in 1u32..=36 {
+            assert_eq!(
+                table.get(SelectedBlockId(step * 7)),
+                Some(step as usize + 100)
+            );
+        }
+        assert_eq!(table.get(SelectedBlockId(9999)), None);
+        table.clear();
+        assert_eq!(table.get(SelectedBlockId(7)), None);
+        table.insert(SelectedBlockId(7), 42);
+        assert_eq!(table.get(SelectedBlockId(7)), Some(42));
+    }
 }
