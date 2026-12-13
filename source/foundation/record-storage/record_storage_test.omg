@@ -89,11 +89,33 @@ machine test_primitives_utf8_and_limits_roundtrip(
     bufs.buf[43] = 0u8;
     require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..44]).code == |lim|::REC_ERR_TRAILING);
 
-    // Shared layout calculation for `[usize; 2]` + u64 (8B, align 8) = 24B.
+    // Shared layout calculation for `[usize; 2]` + u64 (8B, align 8) = 24B, and 10B align 32 = 64B.
     let lay: |lim|::OptSize = |lim|::shared_allocation_bytes(8u64, 8u64);
     require_true(lay.some && lay.value == 24u64);
+    let lay32: |lim|::OptSize = |lim|::shared_allocation_bytes(10u64, 32u64);
+    require_true(lay32.some && lay32.value == 64u64);
     let lay_bad: |lim|::OptSize = |lim|::shared_allocation_bytes(8u64, 3u64);
     require_true(!lay_bad.some);
+
+    // Empty string, multibyte UTF-8 ("é"), i64::MIN, and 2-byte varint boundary round-trip.
+    let empty_s: [u8; 0] = [];
+    let utf8_s: [u8; 6] = [97u8, 195u8, 169u8, 226u8, 130u8, 172u8]; // "aé€"
+    |wr|::rw_init(@mutable bufs.writer, limits);
+    require_true(|wr|::rw_write_str(@mutable bufs.writer, @mutable bufs.buf[..], @empty_s[..]).code == |lim|::REC_OK);
+    require_true(|wr|::rw_write_str(@mutable bufs.writer, @mutable bufs.buf[..], @utf8_s[..]).code == |lim|::REC_OK);
+    require_true(|wr|::rw_write_i64(@mutable bufs.writer, @mutable bufs.buf[..], -9223372036854775808i64).code == |lim|::REC_OK);
+    require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 16383u64).code == |lim|::REC_OK);
+    require_true(bufs.writer.pos == 18u64);
+    require_true(|rd|::rr_init(@mutable bufs.reader, 18u64, limits).code == |lim|::REC_OK);
+    let rs0: |rd|::TakeResult = |rd|::rr_read_str(@mutable bufs.reader, @bufs.buf[0..18]);
+    let rs1: |rd|::TakeResult = |rd|::rr_read_str(@mutable bufs.reader, @bufs.buf[0..18]);
+    let rmin: |rd|::ReadI64Res = |rd|::rr_read_i64(@mutable bufs.reader, @bufs.buf[0..18]);
+    let rv2: |rd|::ReadU64Res = |rd|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[0..18]);
+    require_true(rs0.status.code == |lim|::REC_OK && rs0.start == rs0.end);
+    require_true(rs1.status.code == |lim|::REC_OK && rs1.end >= rs1.start && rs1.end - rs1.start == 6u64);
+    require_true(rmin.status.code == |lim|::REC_OK && rmin.value == -9223372036854775808i64);
+    require_true(rv2.status.code == |lim|::REC_OK && rv2.value == 16383u64);
+    require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..18]).code == |lim|::REC_OK);
 }
 
 machine test_shared_identity_external_and_cycle_rejection(
