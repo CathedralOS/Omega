@@ -373,8 +373,10 @@ fn validate_field_decl(
         {
             malformed(unknown_msg)
         }
-        StructuralFieldType::Erased { type_identity, .. } if type_identity.is_absent() => {
-            malformed("opaque structural field type must have a nonempty type identity")
+        StructuralFieldType::Erased { type_identity, .. }
+            if type_identity.is_absent() || module.identities.text(*type_identity).is_none() =>
+        {
+            malformed("opaque structural field type requires a nonempty module identity")
         }
         StructuralFieldType::Erased { .. }
             if !field.relevance.is_erased() && !allow_attachment_erased =>
@@ -448,6 +450,32 @@ mod authored_storage_envelope_tests {
         BindingRelevance, StructuralCaseDeclaration, StructuralFieldDeclaration,
         StructuralFieldType, StructuralRecordStorage, StructuralTypeShape,
     };
+
+    #[test]
+    fn erased_field_types_require_a_live_module_identity() {
+        let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+        module.identities = crate::semantic_module::entry_tests::identity_table(2);
+        let catalog = super::StructuralCatalog::from(&module);
+        for scalar in [None, Some(ScalarType::Boolean)] {
+            for index in [2, 0, 3, u32::MAX] {
+                let field = StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: StructuralFieldId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex(1),
+                    relevance: BindingRelevance::Erased,
+                    field_type: StructuralFieldType::Erased {
+                        type_identity: TerminalIdentityIndex(index),
+                        scalar,
+                    },
+                    storage: None,
+                };
+                let result =
+                    super::validate_field_decl(&catalog, &field, false, "unknown", "erased");
+                assert_eq!(result.is_ok(), index == 2, "{index} {scalar:?}: {result:?}");
+            }
+        }
+    }
 
     #[test]
     fn field_geometry_requires_the_record_envelope_in_every_field_roster() {

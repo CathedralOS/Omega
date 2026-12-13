@@ -236,6 +236,32 @@ public machine test_nested_case_fields_and_requirements()
     check_status(@bytes[..], |codec|::CODEC_ERR_INVALID_BOOLEAN);
 }
 
+public machine test_erased_field_type_identity()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 56];
+    single_header(@mutable bytes[..], 1); // packed record
+    bytes[28] = 1; // field count
+    bytes[32] = 1; // field ID
+    bytes[40] = 3; // field name
+    bytes[48] = 2; // erased
+    bytes[50] = 3; // opaque type
+    bytes[51] = 5; // last live identity
+    check_status(@bytes[0..55], |codec|::CODEC_OK);
+    bytes[51] = 6;
+    check_status(@bytes[0..55], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[51] = 0;
+    check_status(@bytes[0..55], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[50] = 11; // opaque type with a Boolean carrier
+    bytes[55] = 1;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[51] = 6;
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[51] = 5;
+    check_status(@bytes[..], |codec|::CODEC_OK);
+}
+
 public machine test_structural_shape_payload_boundaries()
     satisfies StructuralCatalogTests::run
     crashes? Trap
