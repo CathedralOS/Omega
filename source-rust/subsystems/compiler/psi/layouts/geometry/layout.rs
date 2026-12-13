@@ -109,8 +109,9 @@ mod private_callback_placements {
         }
         let storage_size = usize::try_from(storage_size)
             .map_err(|_| "private callback storage exceeds host range")?;
-        let mut sources = Vec::with_capacity(placements.len());
         let mut destinations = Vec::with_capacity(placements.len());
+        let mut contiguous_covered = 0u64;
+        let mut sources_contiguous = true;
         for placement in placements {
             let LayoutPlacementReport::Bits {
                 container,
@@ -147,25 +148,44 @@ mod private_callback_placements {
             let destination_end = destination_start
                 .checked_add(width)
                 .ok_or("private callback fragment destination overflows")?;
-            sources.push((source_lsb, source_end));
+            if sources_contiguous && source_lsb == contiguous_covered {
+                contiguous_covered = source_end;
+            } else {
+                sources_contiguous = false;
+            }
             destinations.push((destination_start, destination_end));
         }
-        if !sources.is_sorted() {
-            sources.sort_unstable();
-        }
-        let mut covered = 0;
-        for (start, end) in sources {
-            if start != covered {
+        if sources_contiguous {
+            if contiguous_covered != source_bits {
                 return Err(
-                    "private callback fragments have missing or overlapping source bits".into(),
+                    "private callback fragments do not cover the complete target pointer".into(),
                 );
             }
-            covered = end;
-        }
-        if covered != source_bits {
-            return Err(
-                "private callback fragments do not cover the complete target pointer".into(),
-            );
+        } else {
+            let mut sources = Vec::with_capacity(placements.len());
+            for placement in placements {
+                if let LayoutPlacementReport::Bits {
+                    source_lsb, width, ..
+                } = *placement
+                {
+                    sources.push((source_lsb, source_lsb + width));
+                }
+            }
+            sources.sort_unstable();
+            let mut covered = 0;
+            for (start, end) in sources {
+                if start != covered {
+                    return Err(
+                        "private callback fragments have missing or overlapping source bits".into(),
+                    );
+                }
+                covered = end;
+            }
+            if covered != source_bits {
+                return Err(
+                    "private callback fragments do not cover the complete target pointer".into(),
+                );
+            }
         }
         if !destinations.is_sorted() {
             destinations.sort_unstable();
