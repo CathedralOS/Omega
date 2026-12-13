@@ -402,24 +402,6 @@ machine validate_and_copy_facts(
     }
 }
 
-machine insert_fact_shift(
-    out_sorted: @mutable [AcceptedObligationFactRecord; 64],
-    key: AcceptedObligationFactRecord,
-    j: u64
-) -> u64
-    requires j < MAX_FACTS
-    ensures result < MAX_FACTS
-    terminates by j
-{
-    transition j > 0u64 && fact_key_lt(key, out_sorted[j - 1u64]) {
-        true -> {
-            out_sorted[j] = out_sorted[j - 1u64];
-            insert_fact_shift(out_sorted, key, j - 1u64)
-        },
-        _ -> j
-    }
-}
-
 const FACTS_ORDER_STRICTLY_ASCENDING: u8 = 0u8;
 const FACTS_ORDER_DUPLICATE: u8 = 1u8;
 const FACTS_ORDER_UNSORTED: u8 = 2u8;
@@ -449,27 +431,95 @@ machine classify_facts_order(
     }
 }
 
-machine sort_facts_loop(
+machine sift_down_facts(
     out_sorted: @mutable [AcceptedObligationFactRecord; 64],
-    s: u64,
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= MAX_FACTS && root_index < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < MAX_FACTS {
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < MAX_FACTS && fact_key_lt(
+                            out_sorted[left_child],
+                            out_sorted[right_child]
+                        ) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < MAX_FACTS && fact_key_lt(out_sorted[root_index], out_sorted[largest_child]) {
+                        true -> {
+                            let tmp: AcceptedObligationFactRecord = out_sorted[root_index];
+                            out_sorted[root_index] = out_sorted[largest_child];
+                            out_sorted[largest_child] = tmp;
+                            sift_down_facts(out_sorted, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine build_facts_heap(
+    out_sorted: @mutable [AcceptedObligationFactRecord; 64],
+    n: u64,
+    remaining: u64
+)
+    requires n <= MAX_FACTS && remaining <= n
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_facts(out_sorted, n, node_index, n);
+            build_facts_heap(out_sorted, n, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_facts_heap(
+    out_sorted: @mutable [AcceptedObligationFactRecord; 64],
+    heap_len: u64
+)
+    requires heap_len <= MAX_FACTS
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_fact: AcceptedObligationFactRecord = out_sorted[0u64];
+            out_sorted[0u64] = out_sorted[last_index];
+            out_sorted[last_index] = top_fact;
+            sift_down_facts(out_sorted, last_index, 0u64, last_index);
+            extract_facts_heap(out_sorted, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_facts_heapsort(
+    out_sorted: @mutable [AcceptedObligationFactRecord; 64],
     n: u64
 )
-    requires n <= MAX_FACTS && s <= n
-    terminates by n - s
+    requires n <= MAX_FACTS
 {
-    transition s < n {
-        true -> {
-            let key: AcceptedObligationFactRecord = out_sorted[s];
-            match s > 0u64 && fact_key_lt(key, out_sorted[s - 1u64]) {
-                true -> {
-                    let dst: u64 = insert_fact_shift(out_sorted, key, s);
-                    out_sorted[dst] = key;
-                },
-                _ -> {}
-            };
-            sort_facts_loop(out_sorted, s + 1u64, n)
-        },
-        _ -> {}
+    match n <= 1u64 {
+        true -> {},
+        false -> {
+            build_facts_heap(out_sorted, n, n / 2u64);
+            extract_facts_heap(out_sorted, n)
+        }
     }
 }
 
@@ -522,7 +572,7 @@ public machine attach_accepted_obligation_facts(
                                             match order_kind == FACTS_ORDER_DUPLICATE {
                                                 true -> ATTACH_DUPLICATE_OWNER,
                                                 _ -> {
-                                                    sort_facts_loop(out_sorted, 1u64, n);
+                                                    sort_facts_heapsort(out_sorted, n);
                                                     match check_dup_facts(out_sorted, 0u64, n - 1u64) {
                                                         true -> ATTACH_DUPLICATE_OWNER,
                                                         _ -> ATTACH_OK
