@@ -49,8 +49,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -580,4 +579,84 @@ public machine test_collect_region_live_units_and_clobber_check(
     require_true(!|rp|::clobbers_live_unit_at(@bufs.live_after[0u64..3u64], 0u64, 1u64));
     require_true(!|rp|::clobbers_live_unit_at(@bufs.live_after[0u64..3u64], 1u64, 5u64));
     require_true(|rp|::clobbers_live_unit_at(@bufs.live_after[0u64..3u64], 2u64, 1u64));
+}
+
+machine test_vreg_range_csr_worklist_propagation(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // Reverse-ordered 4-step range chain starting from v0 in [16, 120]:
+    //   prop 0: v4 = shr_u(v3, 2)    -> narrows to [4, 30]
+    //   prop 1: v3 = and_mask(v2, 8) -> narrows to [16, 120]
+    //   prop 2: v2 = copy(v1)        -> narrows to [16, 120]
+    //   prop 3: v1 = zext_u8(v0)     -> narrows to [16, 120]
+    //   prop 4: v6 = copy(v5)        -> unrelated, stays empty and never popped
+    let def_counts: [u32; 7] = [1u32, 1u32, 1u32, 1u32, 1u32, 1u32, 1u32];
+    let propagators: [|vis|::RangePropagatorSpec; 5] = [
+        |vis|::RangePropagatorSpec {
+            op_kind: |vis|::RANGE_OP_SHR_U_IMM,
+            dst_vreg: 4u64,
+            src_vreg: 3u64,
+            param_u8: 2u8
+        },
+        |vis|::RangePropagatorSpec {
+            op_kind: |vis|::RANGE_OP_AND_MASK,
+            dst_vreg: 3u64,
+            src_vreg: 2u64,
+            param_u8: 8u8
+        },
+        |vis|::RangePropagatorSpec {
+            op_kind: |vis|::RANGE_OP_COPY,
+            dst_vreg: 2u64,
+            src_vreg: 1u64,
+            param_u8: 0u8
+        },
+        |vis|::RangePropagatorSpec {
+            op_kind: |vis|::RANGE_OP_ZEXT_U8,
+            dst_vreg: 1u64,
+            src_vreg: 0u64,
+            param_u8: 0u8
+        },
+        |vis|::RangePropagatorSpec {
+            op_kind: |vis|::RANGE_OP_COPY,
+            dst_vreg: 6u64,
+            src_vreg: 5u64,
+            param_u8: 0u8
+        }
+    ];
+    let empty: |vis|::VregRangeInterval = |vis|::VregRangeInterval { has_range: false, min_val: 0u64, max_val: 0u64 };
+    mutable ranges: [|vis|::VregRangeInterval; 7] = [
+        |vis|::VregRangeInterval { has_range: true, min_val: 16u64, max_val: 120u64 },
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty
+    ];
+    mutable watch_offsets: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable watch_props: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable worklist: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable in_worklist: [bool; 7] = [false, false, false, false, false, false, false];
+    mutable pop_counts: [u8; 7] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+
+    let total_pops: u64 = |vis|::propagate_vreg_ranges_csr_worklist(
+        7u64,
+        @def_counts[..],
+        @propagators[..],
+        @mutable ranges[..],
+        @mutable watch_offsets[..],
+        @mutable watch_props[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..],
+        @mutable pop_counts[..]
+    );
+    require_true(total_pops >= 3u64);
+    require_true(ranges[1u64].has_range && ranges[1u64].min_val == 16u64 && ranges[1u64].max_val == 120u64);
+    require_true(ranges[2u64].has_range && ranges[2u64].min_val == 16u64 && ranges[2u64].max_val == 120u64);
+    require_true(ranges[3u64].has_range && ranges[3u64].min_val == 16u64 && ranges[3u64].max_val == 120u64);
+    require_true(ranges[4u64].has_range && ranges[4u64].min_val == 4u64 && ranges[4u64].max_val == 30u64);
+    require_true(!ranges[6u64].has_range && pop_counts[5u64] == 0u8 && pop_counts[6u64] == 0u8);
 }

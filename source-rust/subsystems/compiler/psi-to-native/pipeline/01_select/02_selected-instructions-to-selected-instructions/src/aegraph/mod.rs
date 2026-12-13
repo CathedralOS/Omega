@@ -868,6 +868,7 @@ fn propagate_function_vreg_ranges(
     ranges: &mut [Option<operation_evidence::value_ranges::ValueRange>],
 ) {
     use operation_evidence::value_ranges::ValueRange;
+    use std::collections::VecDeque;
 
     let i16_carrier = ValueRange {
         min: i128::from(i16::MIN),
@@ -882,249 +883,366 @@ fn propagate_function_vreg_ranges(
         max: i128::from(u64::MAX),
     };
 
-    for _pass in 0..2 {
-        let mut changed = false;
-        for block in &function.blocks {
-            for inst in &block.instructions {
-                let n_ops = inst.operands.len();
-                if n_ops == 0 {
-                    continue;
+    let derive_range = |inst: &SelectedInstruction,
+                        ranges: &[Option<ValueRange>]|
+     -> Option<ValueRange> {
+        let get = |op_idx: usize| -> Option<ValueRange> {
+            let idx = inst.operands.get(op_idx)?.virtual_register.0 as usize;
+            ranges.get(idx).copied().flatten()
+        };
+        #[allow(clippy::wildcard_enum_match_arm)]
+        // Only pure, side-effect-free single-def scalar/vector ops propagate ranges.
+        match inst.kind {
+            SelectedInstructionKind::MaterializeI64 { value } => integer_value_to_u64(value)
+                .and_then(|c| ValueRange::new(i128::from(c), i128::from(c))),
+            SelectedInstructionKind::CopyI64 | SelectedInstructionKind::PackedCopy128Reg => get(0),
+            SelectedInstructionKind::ZeroExtendU8 => {
+                let base = ValueRange { min: 0, max: 255 };
+                match get(0) {
+                    Some(r) if r.min >= 0 => r.intersect(base).or(Some(base)),
+                    _ => Some(base),
                 }
-                let last = &inst.operands[n_ops - 1];
-                if last.access != RegisterOperandAccess::Def {
-                    continue;
+            }
+            SelectedInstructionKind::ZeroExtendU16 => {
+                let base = ValueRange { min: 0, max: 65535 };
+                match get(0) {
+                    Some(r) if r.min >= 0 => r.intersect(base).or(Some(base)),
+                    _ => Some(base),
                 }
-                let dst_idx = last.virtual_register.0 as usize;
-                if dst_idx >= ranges.len() || def_count[dst_idx] != 1 {
-                    continue;
-                }
-                let get = |op_idx: usize| -> Option<ValueRange> {
-                    let idx = inst.operands.get(op_idx)?.virtual_register.0 as usize;
-                    ranges.get(idx).copied().flatten()
+            }
+            SelectedInstructionKind::ZeroExtendU32 => {
+                let base = ValueRange {
+                    min: 0,
+                    max: i128::from(u32::MAX),
                 };
-                #[allow(clippy::wildcard_enum_match_arm)]
-                // Only pure, side-effect-free single-def scalar/vector ops propagate ranges.
-                let derived: Option<ValueRange> = match inst.kind {
-                    SelectedInstructionKind::MaterializeI64 { value } => {
-                        integer_value_to_u64(value)
-                            .and_then(|c| ValueRange::new(i128::from(c), i128::from(c)))
-                    }
-                    SelectedInstructionKind::CopyI64
-                    | SelectedInstructionKind::PackedCopy128Reg => get(0),
-                    SelectedInstructionKind::ZeroExtendU8 => {
-                        let base = ValueRange { min: 0, max: 255 };
-                        match get(0) {
-                            Some(r) if r.min >= 0 => r.intersect(base).or(Some(base)),
-                            _ => Some(base),
-                        }
-                    }
-                    SelectedInstructionKind::ZeroExtendU16 => {
-                        let base = ValueRange { min: 0, max: 65535 };
-                        match get(0) {
-                            Some(r) if r.min >= 0 => r.intersect(base).or(Some(base)),
-                            _ => Some(base),
-                        }
-                    }
-                    SelectedInstructionKind::ZeroExtendU32 => {
-                        let base = ValueRange {
-                            min: 0,
-                            max: i128::from(u32::MAX),
-                        };
-                        match get(0) {
-                            Some(r) if r.min >= 0 => r.intersect(base).or(Some(base)),
-                            _ => Some(base),
-                        }
-                    }
-                    SelectedInstructionKind::SignExtendI8 => ValueRange::new(-128, 127),
-                    SelectedInstructionKind::SignExtendI16 => Some(i16_carrier),
-                    SelectedInstructionKind::SignExtendI32 => Some(i32_carrier),
-                    SelectedInstructionKind::BitwiseAndI64Mask { width }
-                        if (1..=63).contains(&width) =>
-                    {
-                        let base = ValueRange {
-                            min: 0,
-                            max: (1i128 << width) - 1,
-                        };
-                        match get(0) {
-                            Some(r) if r.min >= 0 => r.intersect(base).or(Some(base)),
-                            _ => Some(base),
-                        }
-                    }
-                    SelectedInstructionKind::BitwiseAndI64 => match (get(0), get(1)) {
-                        (Some(ra), Some(rb)) if ra.min >= 0 || rb.min >= 0 => {
-                            Some(ra.bitwise_and(rb, u64_carrier))
-                        }
-                        (Some(ra), None) if ra.min >= 0 && ra.max <= u64_carrier.max => {
-                            ValueRange::new(0, ra.max)
-                        }
-                        (None, Some(rb)) if rb.min >= 0 && rb.max <= u64_carrier.max => {
-                            ValueRange::new(0, rb.max)
-                        }
-                        _ => None,
-                    },
-                    SelectedInstructionKind::ExtractBitsU64 { shift, width } => {
-                        egraph::extracted_range(get(0), shift, width)
-                    }
-                    SelectedInstructionKind::ShiftRightU64Immediate { shift }
-                        if (1..=63).contains(&shift) =>
-                    {
-                        if let Some(r) = get(0)
-                            && r.min >= 0
-                            && r.max <= u64_carrier.max
-                        {
-                            ValueRange::new(r.min >> shift, r.max >> shift)
-                        } else {
-                            ValueRange::new(0, i128::from(u64::MAX >> shift))
-                        }
-                    }
-                    SelectedInstructionKind::ShiftRightI64Immediate { shift }
-                        if (1..=63).contains(&shift) =>
-                    {
-                        if let Some(r) = get(0)
-                            && r.min >= i128::from(i64::MIN)
-                            && r.max <= i128::from(i64::MAX)
-                        {
-                            ValueRange::new(
-                                i128::from((r.min as i64) >> shift),
-                                i128::from((r.max as i64) >> shift),
-                            )
-                        } else {
-                            None
-                        }
-                    }
-                    SelectedInstructionKind::PackedMaterializeZero => ValueRange::new(0, 0),
-                    SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg => ValueRange::new(0, 255),
-                    SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
-                    | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg => get(0)
-                        .and_then(|r| r.intersect(i16_carrier))
-                        .or(Some(i16_carrier)),
-                    SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg => {
-                        match (get(0), get(1)) {
-                            (Some(rl), Some(rh)) => {
-                                let hull = rl.union(rh);
-                                ValueRange::new(
-                                    hull.min.clamp(i16_carrier.min, i16_carrier.max),
-                                    hull.max.clamp(i16_carrier.min, i16_carrier.max),
-                                )
-                            }
-                            _ => Some(i16_carrier),
-                        }
-                    }
-                    SelectedInstructionKind::PackedAddI16x8Reg => match (get(0), get(1)) {
-                        (Some(ra), Some(rb)) => Some(ra.add_wrapping(rb, i16_carrier)),
-                        _ => Some(i16_carrier),
-                    },
-                    SelectedInstructionKind::PackedSubI16x8Reg => match (get(0), get(1)) {
-                        (Some(ra), Some(rb)) => Some(ra.sub_wrapping(rb, i16_carrier)),
-                        _ => Some(i16_carrier),
-                    },
-                    SelectedInstructionKind::PackedMulI16x8Reg => match (get(0), get(1)) {
-                        (Some(ra), Some(rb)) => Some(ra.mul_wrapping(rb, i16_carrier)),
-                        _ => Some(i16_carrier),
-                    },
-                    SelectedInstructionKind::PackedSaturatingAddI16x8Reg => {
-                        match (get(0), get(1)) {
-                            (Some(ra), Some(rb)) => Some(ra.saturating_add(rb, i16_carrier)),
-                            _ => Some(i16_carrier),
-                        }
-                    }
-                    SelectedInstructionKind::PackedSaturatingSubI16x8Reg => {
-                        match (get(0), get(1)) {
-                            (Some(ra), Some(rb)) => Some(ra.saturating_sub(rb, i16_carrier)),
-                            _ => Some(i16_carrier),
-                        }
-                    }
-                    SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count }
-                        if (1..=16).contains(&count) =>
-                    {
-                        if let Some(ra) = get(0)
-                            && ra.min >= i16_carrier.min
-                            && ra.max <= i16_carrier.max
-                        {
-                            let shift = count.min(15);
-                            ValueRange::new(
-                                i128::from((ra.min as i16) >> shift),
-                                i128::from((ra.max as i16) >> shift),
-                            )
-                        } else {
-                            Some(i16_carrier)
-                        }
-                    }
-                    SelectedInstructionKind::PackedAddU32x4Reg => {
-                        if let (Some(ra), Some(rb)) = (get(0), get(1))
-                            && let (Some(lo), Some(hi)) =
-                                (ra.min.checked_add(rb.min), ra.max.checked_add(rb.max))
-                            && lo >= i32_carrier.min
-                            && hi <= i32_carrier.max
-                        {
-                            ValueRange::new(lo, hi)
-                        } else {
-                            None
-                        }
-                    }
-                    SelectedInstructionKind::PackedSubI32x4Reg => {
-                        if let (Some(ra), Some(rb)) = (get(0), get(1))
-                            && let (Some(lo), Some(hi)) =
-                                (ra.min.checked_sub(rb.max), ra.max.checked_sub(rb.min))
-                            && lo >= i32_carrier.min
-                            && hi <= i32_carrier.max
-                        {
-                            ValueRange::new(lo, hi)
-                        } else {
-                            None
-                        }
-                    }
-                    SelectedInstructionKind::PackedMulI32x4Reg => {
-                        if let (Some(ra), Some(rb)) = (get(0), get(1))
-                            && let (Some(p1), Some(p2), Some(p3), Some(p4)) = (
-                                ra.min.checked_mul(rb.min),
-                                ra.min.checked_mul(rb.max),
-                                ra.max.checked_mul(rb.min),
-                                ra.max.checked_mul(rb.max),
-                            )
-                        {
-                            let lo = p1.min(p2).min(p3).min(p4);
-                            let hi = p1.max(p2).max(p3).max(p4);
-                            if lo >= i32_carrier.min && hi <= i32_carrier.max {
-                                ValueRange::new(lo, hi)
-                            } else {
-                                None
-                            }
-                        } else {
-                            None
-                        }
-                    }
-                    SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { count }
-                        if (1..=31).contains(&count) =>
-                    {
-                        if let Some(ra) = get(0)
-                            && ra.min >= i32_carrier.min
-                            && ra.max <= i32_carrier.max
-                        {
-                            ValueRange::new(
-                                i128::from((ra.min as i32) >> count),
-                                i128::from((ra.max as i32) >> count),
-                            )
-                        } else {
-                            None
-                        }
-                    }
-                    _ => None,
+                match get(0) {
+                    Some(r) if r.min >= 0 => r.intersect(base).or(Some(base)),
+                    _ => Some(base),
+                }
+            }
+            SelectedInstructionKind::SignExtendI8 => ValueRange::new(-128, 127),
+            SelectedInstructionKind::SignExtendI16 => Some(i16_carrier),
+            SelectedInstructionKind::SignExtendI32 => Some(i32_carrier),
+            SelectedInstructionKind::BitwiseAndI64Mask { width } if (1..=63).contains(&width) => {
+                let base = ValueRange {
+                    min: 0,
+                    max: (1i128 << width) - 1,
                 };
-                if let Some(new_r) = derived {
-                    let updated = match ranges[dst_idx] {
-                        Some(existing) => existing.intersect(new_r).or(Some(existing)),
-                        None => Some(new_r),
-                    };
-                    if updated != ranges[dst_idx] {
-                        ranges[dst_idx] = updated;
-                        changed = true;
+                match get(0) {
+                    Some(r) if r.min >= 0 => r.intersect(base).or(Some(base)),
+                    _ => Some(base),
+                }
+            }
+            SelectedInstructionKind::BitwiseAndI64 => match (get(0), get(1)) {
+                (Some(ra), Some(rb)) if ra.min >= 0 || rb.min >= 0 => {
+                    Some(ra.bitwise_and(rb, u64_carrier))
+                }
+                (Some(ra), None) if ra.min >= 0 && ra.max <= u64_carrier.max => {
+                    ValueRange::new(0, ra.max)
+                }
+                (None, Some(rb)) if rb.min >= 0 && rb.max <= u64_carrier.max => {
+                    ValueRange::new(0, rb.max)
+                }
+                _ => None,
+            },
+            SelectedInstructionKind::ExtractBitsU64 { shift, width } => {
+                egraph::extracted_range(get(0), shift, width)
+            }
+            SelectedInstructionKind::ShiftRightU64Immediate { shift }
+                if (1..=63).contains(&shift) =>
+            {
+                if let Some(r) = get(0)
+                    && r.min >= 0
+                    && r.max <= u64_carrier.max
+                {
+                    ValueRange::new(r.min >> shift, r.max >> shift)
+                } else {
+                    ValueRange::new(0, i128::from(u64::MAX >> shift))
+                }
+            }
+            SelectedInstructionKind::ShiftRightI64Immediate { shift }
+                if (1..=63).contains(&shift) =>
+            {
+                if let Some(r) = get(0)
+                    && r.min >= i128::from(i64::MIN)
+                    && r.max <= i128::from(i64::MAX)
+                {
+                    ValueRange::new(
+                        i128::from((r.min as i64) >> shift),
+                        i128::from((r.max as i64) >> shift),
+                    )
+                } else {
+                    None
+                }
+            }
+            SelectedInstructionKind::PackedMaterializeZero => ValueRange::new(0, 0),
+            SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg => ValueRange::new(0, 255),
+            SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
+            | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg => get(0)
+                .and_then(|r| r.intersect(i16_carrier))
+                .or(Some(i16_carrier)),
+            SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg => {
+                match (get(0), get(1)) {
+                    (Some(rl), Some(rh)) => {
+                        let hull = rl.union(rh);
+                        ValueRange::new(
+                            hull.min.clamp(i16_carrier.min, i16_carrier.max),
+                            hull.max.clamp(i16_carrier.min, i16_carrier.max),
+                        )
+                    }
+                    _ => Some(i16_carrier),
+                }
+            }
+            SelectedInstructionKind::PackedAddI16x8Reg => match (get(0), get(1)) {
+                (Some(ra), Some(rb)) => Some(ra.add_wrapping(rb, i16_carrier)),
+                _ => Some(i16_carrier),
+            },
+            SelectedInstructionKind::PackedSubI16x8Reg => match (get(0), get(1)) {
+                (Some(ra), Some(rb)) => Some(ra.sub_wrapping(rb, i16_carrier)),
+                _ => Some(i16_carrier),
+            },
+            SelectedInstructionKind::PackedMulI16x8Reg => match (get(0), get(1)) {
+                (Some(ra), Some(rb)) => Some(ra.mul_wrapping(rb, i16_carrier)),
+                _ => Some(i16_carrier),
+            },
+            SelectedInstructionKind::PackedSaturatingAddI16x8Reg => match (get(0), get(1)) {
+                (Some(ra), Some(rb)) => Some(ra.saturating_add(rb, i16_carrier)),
+                _ => Some(i16_carrier),
+            },
+            SelectedInstructionKind::PackedSaturatingSubI16x8Reg => match (get(0), get(1)) {
+                (Some(ra), Some(rb)) => Some(ra.saturating_sub(rb, i16_carrier)),
+                _ => Some(i16_carrier),
+            },
+            SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count }
+                if (1..=16).contains(&count) =>
+            {
+                if let Some(ra) = get(0)
+                    && ra.min >= i16_carrier.min
+                    && ra.max <= i16_carrier.max
+                {
+                    let shift = count.min(15);
+                    ValueRange::new(
+                        i128::from((ra.min as i16) >> shift),
+                        i128::from((ra.max as i16) >> shift),
+                    )
+                } else {
+                    Some(i16_carrier)
+                }
+            }
+            SelectedInstructionKind::PackedAddU32x4Reg => {
+                if let (Some(ra), Some(rb)) = (get(0), get(1))
+                    && let (Some(lo), Some(hi)) =
+                        (ra.min.checked_add(rb.min), ra.max.checked_add(rb.max))
+                    && lo >= i32_carrier.min
+                    && hi <= i32_carrier.max
+                {
+                    ValueRange::new(lo, hi)
+                } else {
+                    None
+                }
+            }
+            SelectedInstructionKind::PackedSubI32x4Reg => {
+                if let (Some(ra), Some(rb)) = (get(0), get(1))
+                    && let (Some(lo), Some(hi)) =
+                        (ra.min.checked_sub(rb.max), ra.max.checked_sub(rb.min))
+                    && lo >= i32_carrier.min
+                    && hi <= i32_carrier.max
+                {
+                    ValueRange::new(lo, hi)
+                } else {
+                    None
+                }
+            }
+            SelectedInstructionKind::PackedMulI32x4Reg => {
+                if let (Some(ra), Some(rb)) = (get(0), get(1))
+                    && let (Some(p1), Some(p2), Some(p3), Some(p4)) = (
+                        ra.min.checked_mul(rb.min),
+                        ra.min.checked_mul(rb.max),
+                        ra.max.checked_mul(rb.min),
+                        ra.max.checked_mul(rb.max),
+                    )
+                {
+                    let lo = p1.min(p2).min(p3).min(p4);
+                    let hi = p1.max(p2).max(p3).max(p4);
+                    if lo >= i32_carrier.min && hi <= i32_carrier.max {
+                        ValueRange::new(lo, hi)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { count }
+                if (1..=31).contains(&count) =>
+            {
+                if let Some(ra) = get(0)
+                    && ra.min >= i32_carrier.min
+                    && ra.max <= i32_carrier.max
+                {
+                    ValueRange::new(
+                        i128::from((ra.min as i32) >> count),
+                        i128::from((ra.max as i32) >> count),
+                    )
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    };
+
+    let input_arity = |kind: &SelectedInstructionKind| -> u8 {
+        #[allow(clippy::wildcard_enum_match_arm)]
+        match kind {
+            SelectedInstructionKind::CopyI64
+            | SelectedInstructionKind::PackedCopy128Reg
+            | SelectedInstructionKind::ZeroExtendU8
+            | SelectedInstructionKind::ZeroExtendU16
+            | SelectedInstructionKind::ZeroExtendU32
+            | SelectedInstructionKind::BitwiseAndI64Mask { .. }
+            | SelectedInstructionKind::ExtractBitsU64 { .. }
+            | SelectedInstructionKind::ShiftRightU64Immediate { .. }
+            | SelectedInstructionKind::ShiftRightI64Immediate { .. }
+            | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
+            | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg
+            | SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { .. }
+            | SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. } => 1,
+            SelectedInstructionKind::BitwiseAndI64
+            | SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg
+            | SelectedInstructionKind::PackedAddI16x8Reg
+            | SelectedInstructionKind::PackedSubI16x8Reg
+            | SelectedInstructionKind::PackedMulI16x8Reg
+            | SelectedInstructionKind::PackedSaturatingAddI16x8Reg
+            | SelectedInstructionKind::PackedSaturatingSubI16x8Reg
+            | SelectedInstructionKind::PackedAddU32x4Reg
+            | SelectedInstructionKind::PackedSubI32x4Reg
+            | SelectedInstructionKind::PackedMulI32x4Reg => 2,
+            _ => 0,
+        }
+    };
+
+    // Single linear scan over `function.blocks`: evaluate every single-def
+    // range-propagating instruction once and record only input-dependent
+    // propagators for O(|changed| + |watched|) CSR worklist refinement.
+    let vreg_count = ranges.len();
+    let mut propagators: Vec<(&SelectedInstruction, usize, usize, usize)> = Vec::new();
+    let mut in_worklist = vec![false; vreg_count];
+    let mut worklist: VecDeque<usize> = VecDeque::new();
+
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            let n_ops = inst.operands.len();
+            if n_ops == 0 {
+                continue;
+            }
+            let last = &inst.operands[n_ops - 1];
+            if last.access != RegisterOperandAccess::Def {
+                continue;
+            }
+            let dst_idx = last.virtual_register.0 as usize;
+            if dst_idx >= vreg_count || def_count[dst_idx] != 1 {
+                continue;
+            }
+            let arity = input_arity(&inst.kind);
+            if arity > 0 {
+                let src0 = inst
+                    .operands
+                    .first()
+                    .map(|op| op.virtual_register.0 as usize)
+                    .filter(|&idx| idx < vreg_count)
+                    .unwrap_or(usize::MAX);
+                let src1 = if arity >= 2 {
+                    inst.operands
+                        .get(1)
+                        .map(|op| op.virtual_register.0 as usize)
+                        .filter(|&idx| idx < vreg_count && idx != src0)
+                        .unwrap_or(usize::MAX)
+                } else {
+                    usize::MAX
+                };
+                if src0 != usize::MAX || src1 != usize::MAX {
+                    propagators.push((inst, dst_idx, src0, src1));
+                }
+            }
+            if let Some(new_r) = derive_range(inst, ranges) {
+                let updated = match ranges[dst_idx] {
+                    Some(existing) => existing.intersect(new_r).or(Some(existing)),
+                    None => Some(new_r),
+                };
+                if updated != ranges[dst_idx] {
+                    ranges[dst_idx] = updated;
+                    if !in_worklist[dst_idx] {
+                        in_worklist[dst_idx] = true;
+                        worklist.push_back(dst_idx);
                     }
                 }
             }
         }
-        if !changed {
-            break;
+    }
+
+    if worklist.is_empty() || propagators.is_empty() {
+        return;
+    }
+
+    let mut watch_counts = vec![0usize; vreg_count];
+    let mut total_watches = 0usize;
+    for &(_, _, src0, src1) in &propagators {
+        if src0 != usize::MAX {
+            watch_counts[src0] += 1;
+            total_watches += 1;
+        }
+        if src1 != usize::MAX {
+            watch_counts[src1] += 1;
+            total_watches += 1;
+        }
+    }
+    let mut watch_offsets = Vec::with_capacity(vreg_count + 1);
+    let mut watch_cursors = Vec::with_capacity(vreg_count);
+    let mut running = 0usize;
+    watch_offsets.push(0);
+    for &count in &watch_counts {
+        watch_cursors.push(running);
+        running += count;
+        watch_offsets.push(running);
+    }
+    let mut watch_propagators = vec![0usize; total_watches];
+    for (prop_index, &(_, _, src0, src1)) in propagators.iter().enumerate() {
+        if src0 != usize::MAX {
+            let write_pos = watch_cursors[src0];
+            watch_propagators[write_pos] = prop_index;
+            watch_cursors[src0] = write_pos + 1;
+        }
+        if src1 != usize::MAX {
+            let write_pos = watch_cursors[src1];
+            watch_propagators[write_pos] = prop_index;
+            watch_cursors[src1] = write_pos + 1;
+        }
+    }
+
+    let mut pop_counts = vec![0u8; vreg_count];
+    while let Some(vreg_idx) = worklist.pop_front() {
+        in_worklist[vreg_idx] = false;
+        if pop_counts[vreg_idx] >= 4 {
+            continue;
+        }
+        pop_counts[vreg_idx] += 1;
+        for &prop_index in &watch_propagators[watch_offsets[vreg_idx]..watch_offsets[vreg_idx + 1]]
+        {
+            let (inst, dst_idx, _, _) = propagators[prop_index];
+            if let Some(new_r) = derive_range(inst, ranges) {
+                let updated = match ranges[dst_idx] {
+                    Some(existing) => existing.intersect(new_r).or(Some(existing)),
+                    None => Some(new_r),
+                };
+                if updated != ranges[dst_idx] {
+                    ranges[dst_idx] = updated;
+                    if !in_worklist[dst_idx] && pop_counts[dst_idx] < 4 {
+                        in_worklist[dst_idx] = true;
+                        worklist.push_back(dst_idx);
+                    }
+                }
+            }
         }
     }
 }

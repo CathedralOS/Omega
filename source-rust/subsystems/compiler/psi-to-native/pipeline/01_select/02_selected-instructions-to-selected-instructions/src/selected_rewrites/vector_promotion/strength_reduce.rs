@@ -311,7 +311,8 @@ fn collect_single_def_constants(function: &SelectedFunction) -> Vec<Option<u64>>
     }
 
     let mut consts = vec![None; len];
-    let mut has_copy_candidates = false;
+    let mut worklist: Vec<usize> = Vec::new();
+    let mut copy_edges: Vec<(usize, usize)> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
             if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
@@ -319,41 +320,52 @@ fn collect_single_def_constants(function: &SelectedFunction) -> Vec<Option<u64>>
                 && let Some(c) = integer_value_to_u64(value)
             {
                 let dst = inst.operands[0].virtual_register.0 as usize;
-                if dst < len && def_counts[dst] <= 1 {
+                if dst < len && def_counts[dst] <= 1 && consts[dst].is_none() {
                     consts[dst] = Some(c);
+                    worklist.push(dst);
                 }
             } else if matches!(inst.kind, SelectedInstructionKind::CopyI64)
                 && inst.operands.len() == 2
             {
-                has_copy_candidates = true;
+                let src = inst.operands[0].virtual_register.0 as usize;
+                let dst = inst.operands[1].virtual_register.0 as usize;
+                if src < len && dst < len && def_counts[dst] <= 1 {
+                    copy_edges.push((src, dst));
+                }
             }
         }
     }
-    // Propagate through single-def CopyI64 chains (such as x86-64 fixed-register
-    // divisor copies emitted before ExactDivideU64 / ExactRemainderU64).
-    if has_copy_candidates {
-        for _ in 0..2 {
-            let mut changed = false;
-            for block in &function.blocks {
-                for inst in &block.instructions {
-                    if matches!(inst.kind, SelectedInstructionKind::CopyI64)
-                        && inst.operands.len() == 2
-                    {
-                        let src = inst.operands[0].virtual_register.0 as usize;
-                        let dst = inst.operands[1].virtual_register.0 as usize;
-                        if dst < len
-                            && def_counts[dst] <= 1
-                            && consts[dst].is_none()
-                            && let Some(c) = consts.get(src).copied().flatten()
-                        {
-                            consts[dst] = Some(c);
-                            changed = true;
-                        }
-                    }
+    // Propagate through single-def CopyI64 chains in O(V + E_copy) via CSR BFS
+    // without rescanning the function's instruction stream.
+    if !copy_edges.is_empty() && !worklist.is_empty() {
+        let mut copy_counts = vec![0usize; len];
+        for &(src, _) in &copy_edges {
+            copy_counts[src] += 1;
+        }
+        let mut copy_offsets = Vec::with_capacity(len + 1);
+        let mut copy_cursors = Vec::with_capacity(len);
+        let mut running = 0usize;
+        copy_offsets.push(0);
+        for &count in &copy_counts {
+            copy_cursors.push(running);
+            running += count;
+            copy_offsets.push(running);
+        }
+        let mut copy_targets = vec![0usize; copy_edges.len()];
+        for &(src, dst) in &copy_edges {
+            let write_pos = copy_cursors[src];
+            copy_targets[write_pos] = dst;
+            copy_cursors[src] = write_pos + 1;
+        }
+        while let Some(src) = worklist.pop() {
+            let Some(c) = consts[src] else {
+                continue;
+            };
+            for &dst in &copy_targets[copy_offsets[src]..copy_offsets[src + 1]] {
+                if consts[dst].is_none() {
+                    consts[dst] = Some(c);
+                    worklist.push(dst);
                 }
-            }
-            if !changed {
-                break;
             }
         }
     }

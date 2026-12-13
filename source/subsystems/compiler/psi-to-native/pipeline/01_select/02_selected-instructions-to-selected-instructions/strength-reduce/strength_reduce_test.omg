@@ -41,8 +41,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -1004,4 +1003,44 @@ machine test_word_folder_alu_compare_test_and_move_guards(
         && cmp_fold.shift_amount == 2u8 && cmp_fold.lhs_register == 11u32 && cmp_fold.rhs_register == 8u32);
     // Removed inst 7 carries work/obligation and inst 9 is a barrier/crash -> cannot move!
     require_true(!|swf|::word_fold_can_move(@insts[..], cmp_fold, 10u64));
+}
+
+machine test_single_def_copy_const_csr_propagation(
+    bufs: @mutable TestBufs
+)
+    satisfies StrengthReduceTests::run
+    crashes? Trap
+{
+    // 4-hop reverse-ordered CopyI64 chain: v0 (const 42) -> v1 -> v2 -> v3 -> v4,
+    // plus v1 -> v5 where v5 has def_count == 2 (multi-def => must stay unknown).
+    let def_counts: [u8; 6] = [1u8, 1u8, 1u8, 1u8, 1u8, 2u8];
+    let copy_edges: [|rs|::CopyConstEdge; 5] = [
+        |rs|::CopyConstEdge { source_vreg: 3u64, dest_vreg: 4u64 },
+        |rs|::CopyConstEdge { source_vreg: 2u64, dest_vreg: 3u64 },
+        |rs|::CopyConstEdge { source_vreg: 1u64, dest_vreg: 2u64 },
+        |rs|::CopyConstEdge { source_vreg: 0u64, dest_vreg: 1u64 },
+        |rs|::CopyConstEdge { source_vreg: 1u64, dest_vreg: 5u64 }
+    ];
+    mutable has_const: [bool; 6] = [true, false, false, false, false, false];
+    mutable const_values: [u64; 6] = [42u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable copy_offsets: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable copy_targets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable worklist: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let total: u64 = |rs|::propagate_single_def_copy_consts_csr(
+        6u64,
+        @def_counts[..],
+        @copy_edges[..],
+        @mutable has_const[..],
+        @mutable const_values[..],
+        @mutable copy_offsets[..],
+        @mutable copy_targets[..],
+        @mutable worklist[..]
+    );
+    require_true(total == 5u64);
+    require_true(has_const[1u64] && const_values[1u64] == 42u64);
+    require_true(has_const[2u64] && const_values[2u64] == 42u64);
+    require_true(has_const[3u64] && const_values[3u64] == 42u64);
+    require_true(has_const[4u64] && const_values[4u64] == 42u64);
+    require_true(!has_const[5u64]);
 }
