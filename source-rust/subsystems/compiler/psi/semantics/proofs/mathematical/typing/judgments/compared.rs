@@ -7,6 +7,8 @@ pub(super) fn resume_compared<'a>(
     arena: &mut TermArena,
     context: &mut Context,
     pending: &mut Vec<Pending<'a>>,
+    spines: &mut SpineBuffers,
+    inferred_types: &mut InferredTypes,
     conclusion: Compared,
     equal: bool,
     budget: &mut Budget,
@@ -189,6 +191,31 @@ pub(super) fn resume_compared<'a>(
             Ok(StepOutcome::Value(JudgmentValue::Inferred(substitute(
                 arena, codomain, argument,
             ))))
+        }
+        Compared::SpineArgument {
+            mut state,
+            domain,
+            codomain,
+            argument_type,
+        } => {
+            if !equal {
+                spines.truncate(state.args_start as usize);
+                return Err(CoreError::ArgumentTypeMismatch {
+                    expected: domain,
+                    actual: argument_type,
+                });
+            }
+            state.next_arg += 1;
+            advance_apply_spine(
+                arena,
+                context,
+                pending,
+                spines,
+                inferred_types,
+                state,
+                codomain,
+                budget,
+            )
         }
         Compared::Annotation {
             domain,

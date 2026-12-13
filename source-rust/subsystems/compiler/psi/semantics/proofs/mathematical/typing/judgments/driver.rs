@@ -14,10 +14,12 @@ pub(super) fn drive_in_context<'a>(
 ) -> Result<JudgmentValue, CoreError> {
     let mut context = context.clone();
     let mut pending = Vec::new();
+    let mut spines = SpineBuffers::default();
     drive_in_mut_context(
         arena,
         &mut context,
         &mut pending,
+        &mut spines,
         operation,
         budget,
         inferred_types,
@@ -28,15 +30,26 @@ pub(super) fn drive_in_mut_context<'a>(
     arena: &mut TermArena,
     context: &mut Context,
     pending: &mut Vec<Pending<'a>>,
+    spines: &mut SpineBuffers,
     operation: Operation<'a>,
     budget: &mut Budget,
     inferred_types: &mut InferredTypes,
 ) -> Result<JudgmentValue, CoreError> {
     let base_bindings = context.bindings.len();
     pending.clear();
-    let result = drive_loop(arena, context, pending, operation, budget, inferred_types);
+    spines.clear();
+    let result = drive_loop(
+        arena,
+        context,
+        pending,
+        spines,
+        operation,
+        budget,
+        inferred_types,
+    );
     context.bindings.truncate(base_bindings);
     pending.clear();
+    spines.clear();
     result
 }
 
@@ -46,7 +59,7 @@ pub(super) fn drive_in_mut_context<'a>(
 /// or cached arena leaves. Returns `None` for any non-leaf or error/fallback
 /// case so `step_operation` handles it identically.
 #[inline]
-fn try_infer_trivial_leaf(
+pub(super) fn try_infer_trivial_leaf(
     arena: &mut TermArena,
     context: &Context,
     term: TermHandle,
@@ -77,10 +90,111 @@ fn try_infer_trivial_leaf(
     }
 }
 
+/// Advances a peeled `Term::Apply` spine (`head a0 a1 ... a_{k-1}`) along its
+/// `Pi` telescope without allocating intermediate substituted `Pi` chains.
+/// Arguments applied since `state.applied_base` stay in `spines.args` and are
+/// substituted simultaneously via `instantiate` only for dependent domains,
+/// non-`Pi` weak-head reductions, and the final result type.
+pub(super) fn advance_apply_spine<'a>(
+    arena: &mut TermArena,
+    context: &mut Context,
+    pending: &mut Vec<Pending<'a>>,
+    spines: &mut SpineBuffers,
+    inferred_types: &mut InferredTypes,
+    mut state: ApplySpineState,
+    mut raw_type: TermHandle,
+    budget: &mut Budget,
+) -> Result<StepOutcome<'a>, CoreError> {
+    let start = state.args_start as usize;
+    let end = start + state.args_len as usize;
+    let checked_env = context.has_checked_environment();
+    while (state.next_arg as usize) < state.args_len as usize {
+        let arg_pos = start + state.next_arg as usize;
+        let (raw_domain, codomain) = match *arena.node(raw_type) {
+            Term::Pi { domain, codomain } => (domain, codomain),
+            _ => {
+                let applied = &spines.args[state.applied_base as usize..arg_pos];
+                let flushed = if applied.is_empty() {
+                    raw_type
+                } else {
+                    instantiate(arena, raw_type, applied)
+                };
+                let head = weak_head_normalize(arena, context.signature(), flushed, budget)?;
+                let Term::Pi { domain, codomain } = *arena.node(head) else {
+                    let function = spines.prefixes[arg_pos];
+                    spines.truncate(start);
+                    return Err(CoreError::NotAFunction {
+                        function,
+                        actual_type: head,
+                    });
+                };
+                state.applied_base = arg_pos as u32;
+                (domain, codomain)
+            }
+        };
+        let applied = &spines.args[state.applied_base as usize..arg_pos];
+        let expected_domain = if applied.is_empty() {
+            raw_domain
+        } else {
+            instantiate(arena, raw_domain, applied)
+        };
+        let argument = spines.args[arg_pos];
+        if matches!(arena.node(argument), Term::Pair { .. }) {
+            pending.push(Pending::ApplySpinePair { state, codomain });
+            return Ok(StepOutcome::Next(Operation::CheckFormed {
+                term: argument,
+                expected: expected_domain,
+                sort: None,
+            }));
+        }
+        if checked_env {
+            let known_arg_ty = if let Some(ty) = try_infer_trivial_leaf(arena, context, argument) {
+                Some(ty)
+            } else {
+                let arg_scope = if arena.required_bindings(argument) == Some(0) {
+                    InferenceScope(0)
+                } else {
+                    inferred_types.scope(context)
+                };
+                inferred_types.get(arg_scope, argument)
+            };
+            if let Some(arg_ty) = known_arg_ty {
+                if arg_ty == expected_domain {
+                    raw_type = codomain;
+                    state.next_arg += 1;
+                    continue;
+                }
+                pending.push(Pending::ApplySpineDomain {
+                    state,
+                    domain: expected_domain,
+                    codomain,
+                    argument_type: arg_ty,
+                });
+                return Ok(StepOutcome::Next(Operation::Infer(expected_domain)));
+            }
+        }
+        pending.push(Pending::ApplySpineArg {
+            state,
+            domain: expected_domain,
+            codomain,
+        });
+        return Ok(StepOutcome::Next(Operation::Infer(argument)));
+    }
+    let final_applied = &spines.args[state.applied_base as usize..end];
+    let result = if final_applied.is_empty() {
+        raw_type
+    } else {
+        instantiate(arena, raw_type, final_applied)
+    };
+    spines.truncate(start);
+    Ok(StepOutcome::Value(JudgmentValue::Inferred(result)))
+}
+
 fn drive_loop<'a>(
     arena: &mut TermArena,
     context: &mut Context,
     pending: &mut Vec<Pending<'a>>,
+    spines: &mut SpineBuffers,
     operation: Operation<'a>,
     budget: &mut Budget,
     inferred_types: &mut InferredTypes,
@@ -100,7 +214,15 @@ fn drive_loop<'a>(
                     JudgmentValue::Inferred(ty)
                 } else {
                     pending.push(Pending::RememberInference { scope, term });
-                    match step_operation(arena, context, pending, Operation::Infer(term), budget)? {
+                    match step_operation(
+                        arena,
+                        context,
+                        pending,
+                        spines,
+                        inferred_types,
+                        Operation::Infer(term),
+                        budget,
+                    )? {
                         StepOutcome::Value(value) => value,
                         StepOutcome::Next(next) => {
                             current = next;
@@ -110,7 +232,15 @@ fn drive_loop<'a>(
                 }
             }
         } else {
-            match step_operation(arena, context, pending, current, budget)? {
+            match step_operation(
+                arena,
+                context,
+                pending,
+                spines,
+                inferred_types,
+                current,
+                budget,
+            )? {
                 StepOutcome::Value(value) => value,
                 StepOutcome::Next(next) => {
                     current = next;
@@ -237,6 +367,29 @@ fn drive_loop<'a>(
                     value.require_checked();
                     value = JudgmentValue::Inferred(substitute(arena, codomain, argument));
                 }
+                Some(Pending::ApplySpinePair {
+                    mut state,
+                    codomain,
+                }) => {
+                    value.require_checked();
+                    state.next_arg += 1;
+                    match advance_apply_spine(
+                        arena,
+                        context,
+                        pending,
+                        spines,
+                        inferred_types,
+                        state,
+                        codomain,
+                        budget,
+                    )? {
+                        StepOutcome::Value(next_value) => value = next_value,
+                        StepOutcome::Next(next) => {
+                            current = next;
+                            break;
+                        }
+                    }
+                }
                 Some(Pending::IdentityLeft { ty, right, sort }) => {
                     value.require_checked();
                     pending.push(Pending::IdentityRight { sort: sort.clone() });
@@ -355,7 +508,16 @@ fn drive_loop<'a>(
                 }
                 Some(Pending::Compared(conclusion)) => {
                     let equal = value.require_converted();
-                    match resume_compared(arena, context, pending, conclusion, equal, budget)? {
+                    match resume_compared(
+                        arena,
+                        context,
+                        pending,
+                        spines,
+                        inferred_types,
+                        conclusion,
+                        equal,
+                        budget,
+                    )? {
                         StepOutcome::Value(next_value) => value = next_value,
                         StepOutcome::Next(next) => {
                             current = next;
@@ -365,7 +527,16 @@ fn drive_loop<'a>(
                 }
                 Some(frame) => {
                     let inferred = value.require_inferred();
-                    match resume_inferred_frame(arena, context, pending, frame, inferred, budget)? {
+                    match resume_inferred_frame(
+                        arena,
+                        context,
+                        pending,
+                        spines,
+                        inferred_types,
+                        frame,
+                        inferred,
+                        budget,
+                    )? {
                         StepOutcome::Value(next_value) => value = next_value,
                         StepOutcome::Next(next) => {
                             current = next;

@@ -351,19 +351,60 @@ const MAX_DIRECT_CONSTANTS: usize = 8192;
 
 #[derive(Clone, Copy)]
 struct BindingSummary {
-    generation: u32,
     required_bindings: u32,
-    has_level_params: bool,
-    valid: bool,
+    /// `0` when absent/invalid. Otherwise bits `0..31` hold the 1-based handle
+    /// generation (`< 2^31`) and bit 31 holds `has_level_params`.
+    meta: u32,
 }
 
 impl BindingSummary {
+    const HAS_LEVEL_PARAMS_BIT: u32 = 1u32 << 31;
+    const GENERATION_MASK: u32 = !Self::HAS_LEVEL_PARAMS_BIT;
     const NONE: Self = Self {
-        generation: 0,
         required_bindings: 0,
-        has_level_params: false,
-        valid: false,
+        meta: 0,
     };
+
+    #[inline]
+    const fn new(generation: u32, required_bindings: u32, has_level_params: bool) -> Self {
+        if generation == 0 || (generation & Self::HAS_LEVEL_PARAMS_BIT) != 0 {
+            Self::NONE
+        } else {
+            Self {
+                required_bindings,
+                meta: generation
+                    | if has_level_params {
+                        Self::HAS_LEVEL_PARAMS_BIT
+                    } else {
+                        0
+                    },
+            }
+        }
+    }
+
+    #[inline]
+    const fn for_generation(self, generation: u32) -> Option<(u32, bool)> {
+        if self.meta != 0 && (self.meta & Self::GENERATION_MASK) == generation {
+            Some((
+                self.required_bindings,
+                (self.meta & Self::HAS_LEVEL_PARAMS_BIT) != 0,
+            ))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    const fn for_gen1(self) -> Option<(u32, bool)> {
+        if (self.meta & Self::GENERATION_MASK) == 1 {
+            Some((
+                self.required_bindings,
+                (self.meta & Self::HAS_LEVEL_PARAMS_BIT) != 0,
+            ))
+        } else {
+            None
+        }
+    }
 }
 
 #[inline]
@@ -691,6 +732,53 @@ impl TermInternTable {
         }
     }
 
+    /// Probes the table once, returning `Ok(handle)` on a hit or `Err(Some(pos))`
+    /// with the exact empty slot ready for direct insertion when no grow is needed.
+    #[inline]
+    fn find_or_slot(
+        &self,
+        hash: u64,
+        mut matches: impl FnMut(u32) -> bool,
+    ) -> Result<TermHandle, Option<usize>> {
+        if self.slots.is_empty() {
+            return Err(None);
+        }
+        let mask = self.slots.len() - 1;
+        let tag = intern_tag(hash);
+        let mut pos = (hash as usize) & mask;
+        loop {
+            let slot = self.slots[pos];
+            if slot.tag == 0 {
+                let fits = (self.len + 1) * 10 <= self.slots.len() * 7;
+                return Err(fits.then_some(pos));
+            }
+            if slot.tag == tag && matches(slot.index) {
+                return Ok(TermHandle::from_parts(slot.index, 1));
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn insert_at_or_grow(
+        &mut self,
+        hash: u64,
+        index: u32,
+        empty_slot: Option<usize>,
+        hash_of_index: impl FnMut(u32) -> u64,
+    ) {
+        if let Some(pos) = empty_slot {
+            debug_assert!(self.slots[pos].tag == 0);
+            self.slots[pos] = InternSlot {
+                tag: intern_tag(hash),
+                index,
+            };
+            self.len += 1;
+        } else {
+            self.insert_unique(hash, index, hash_of_index);
+        }
+    }
+
     #[inline]
     fn insert_unique(&mut self, hash: u64, index: u32, hash_of_index: impl FnMut(u32) -> u64) {
         if self.slots.is_empty() || (self.len + 1) * 10 > self.slots.len() * 7 {
@@ -713,7 +801,7 @@ impl TermInternTable {
     #[inline(never)]
     fn grow(&mut self, mut hash_of_index: impl FnMut(u32) -> u64) {
         let new_cap = if self.slots.is_empty() {
-            64
+            128
         } else {
             self.slots.len() * 2
         };
@@ -1048,11 +1136,13 @@ impl TermArena {
         let cached_type_zero = prefix.cached_type_zero;
         let cached_strict_zero = prefix.cached_strict_zero;
         let cached_vars = prefix.cached_vars;
+        let mut binding_requirements = Vec::with_capacity(65);
+        binding_requirements.push(BindingSummary::NONE);
         Self {
             base: Some(prefix),
             base_len,
             terms: Arena::with_capacity(64),
-            binding_requirements: Vec::with_capacity(65),
+            binding_requirements,
             intern: TermInternTable::default(),
             all_valid_and_interned: true,
             prefix_id,
@@ -1070,25 +1160,101 @@ impl TermArena {
     #[inline]
     fn record_summary(&mut self, handle: TermHandle, summary: Option<(u32, u32, bool)>) {
         let local_slot = (handle.arena_index() as usize) - self.base_len();
-        if local_slot >= self.binding_requirements.len() {
-            self.binding_requirements
-                .resize(local_slot + 1, BindingSummary::NONE);
-        }
-        self.binding_requirements[local_slot] = match summary {
-            Some((generation, required_bindings, has_level_params)) => BindingSummary {
-                generation,
-                required_bindings,
-                has_level_params,
-                valid: true,
-            },
+        let entry = match summary {
+            Some((generation, required_bindings, has_level_params)) => {
+                BindingSummary::new(generation, required_bindings, has_level_params)
+            }
             None => BindingSummary::NONE,
         };
+        if local_slot == self.binding_requirements.len() {
+            self.binding_requirements.push(entry);
+        } else {
+            if local_slot >= self.binding_requirements.len() {
+                self.binding_requirements
+                    .resize(local_slot + 1, BindingSummary::NONE);
+            }
+            self.binding_requirements[local_slot] = entry;
+        }
     }
 
     pub fn insert(&mut self, term: Term) -> TermHandle {
         let mut precomputed_hash: Option<u64> = None;
+        let mut empty_intern_slot: Option<usize> = None;
         if self.all_valid_and_interned {
             match &term {
+                &Term::Apply { function, argument } => {
+                    let hash = finalize_hash(mix64(
+                        mix64(5, handle_bits(function)),
+                        handle_bits(argument),
+                    ));
+                    let base_len = self.base_len;
+                    if function.arena_index() <= base_len
+                        && argument.arena_index() <= base_len
+                        && let Some(base) = &self.base
+                        && let Some(existing) = base.intern.find(hash, |idx| {
+                            matches!(
+                                base.terms[(idx - 1) as usize],
+                                Term::Apply {
+                                    function: f,
+                                    argument: a,
+                                } if f == function && a == argument
+                            )
+                        })
+                    {
+                        return existing;
+                    }
+                    let local_terms = self.terms.storage_slice();
+                    let empty_slot = match self.intern.find_or_slot(hash, |idx| {
+                        matches!(
+                            local_terms[(idx - base_len - 1) as usize],
+                            Term::Apply {
+                                function: f,
+                                argument: a,
+                            } if f == function && a == argument
+                        )
+                    }) {
+                        Ok(existing) => return existing,
+                        Err(slot) => slot,
+                    };
+                    let summary = match (
+                        self.child_summary_for_insert(function),
+                        self.child_summary_for_insert(argument),
+                    ) {
+                        (Ok(Some((fr, fl))), Ok(Some((ar, al)))) => {
+                            let handle = self.push_term(term);
+                            let local_terms = self.terms.storage_slice();
+                            self.intern.insert_at_or_grow(
+                                hash,
+                                handle.arena_index(),
+                                empty_slot,
+                                |idx| local_terms[(idx - base_len - 1) as usize].fast_hash(),
+                            );
+                            self.record_summary(
+                                handle,
+                                Some((handle.generation(), fr.max(ar), fl || al)),
+                            );
+                            return handle;
+                        }
+                        (Ok(_), Ok(_)) => {
+                            let handle = self.push_term(term);
+                            let local_terms = self.terms.storage_slice();
+                            self.intern.insert_at_or_grow(
+                                hash,
+                                handle.arena_index(),
+                                empty_slot,
+                                |idx| local_terms[(idx - base_len - 1) as usize].fast_hash(),
+                            );
+                            self.record_summary(handle, None);
+                            return handle;
+                        }
+                        _ => None,
+                    };
+                    self.all_valid_and_interned = false;
+                    self.prefix_id = 0;
+                    let handle = self.push_term(term);
+                    self.record_summary(handle, summary);
+                    return handle;
+                }
                 Term::Two => {
                     if let Some(handle) = self.cached_two {
                         return handle;
@@ -1168,10 +1334,11 @@ impl TermArena {
                         let hash = term.fast_hash();
                         let base_len = self.base_len;
                         let local_terms = self.terms.storage_slice();
-                        if let Some(existing) = self.intern.find(hash, |idx| {
+                        match self.intern.find_or_slot(hash, |idx| {
                             local_terms[(idx - base_len - 1) as usize].fast_eq(&term)
                         }) {
-                            return existing;
+                            Ok(existing) => return existing,
+                            Err(empty) => empty_intern_slot = empty,
                         }
                         precomputed_hash = Some(hash);
                     } else {
@@ -1207,10 +1374,11 @@ impl TermArena {
                         return existing;
                     }
                     let local_terms = self.terms.storage_slice();
-                    if let Some(existing) = self.intern.find(hash, |idx| {
+                    match self.intern.find_or_slot(hash, |idx| {
                         local_terms[(idx - base_len - 1) as usize].fast_eq(&term)
                     }) {
-                        return existing;
+                        Ok(existing) => return existing,
+                        Err(empty) => empty_intern_slot = empty,
                     }
                     precomputed_hash = Some(hash);
                 }
@@ -1235,7 +1403,7 @@ impl TermArena {
                 local_terms[(handle.arena_index() - base_len - 1) as usize].fast_hash()
             });
             self.intern
-                .insert_unique(hash, handle.arena_index(), |idx| {
+                .insert_at_or_grow(hash, handle.arena_index(), empty_intern_slot, |idx| {
                     local_terms[(idx - base_len - 1) as usize].fast_hash()
                 });
         }
@@ -1261,9 +1429,7 @@ impl TermArena {
                 return Err(());
             }
             let base = self.base.as_ref().ok_or(())?;
-            let entry = base.binding_requirements[idx as usize];
-            return Ok((entry.valid && entry.generation == 1)
-                .then_some((entry.required_bindings, entry.has_level_params)));
+            return Ok(base.binding_requirements[idx as usize].for_gen1());
         }
         let local_idx = (idx - base_len) as usize;
         if self.all_valid_and_interned {
@@ -1275,8 +1441,7 @@ impl TermArena {
                 .get(local_idx)
                 .copied()
                 .unwrap_or(BindingSummary::NONE);
-            return Ok((entry.valid && entry.generation == 1)
-                .then_some((entry.required_bindings, entry.has_level_params)));
+            return Ok(entry.for_gen1());
         }
         if self
             .terms
@@ -1379,8 +1544,7 @@ impl TermArena {
         } else {
             *self.binding_requirements.get(idx - base_len)?
         };
-        (entry.valid && entry.generation == term.generation())
-            .then_some((entry.required_bindings, entry.has_level_params))
+        entry.for_generation(term.generation())
     }
 
     #[inline]
