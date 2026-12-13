@@ -1,0 +1,1523 @@
+// Tests for Stage 06 storage loan origin resolution (`sources.rs`),
+// loan formation and reborrow derivation (`formation.rs`), and per-site
+// loan activation, release, and invalidation effects (`site_effects.rs`).
+
+use conflicts.omg as conflicts_mod;
+use ancestry.omg as ancestry_mod;
+use sources_and_formation.omg as sources_formation_mod;
+
+public trait SourcesAndFormationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_default_formation_input(
+) -> |sources_formation_mod|::LoanFormationInput {
+    |sources_formation_mod|::LoanFormationInput {
+        operation_kind: |sources_formation_mod|::OP_ESTABLISH_REFERENCE,
+        result_is_reference: true,
+        declared_access: |conflicts_mod|::STRUCT_SHARED_BORROW,
+        source_access: |conflicts_mod|::STRUCT_SHARED_BORROW,
+        captured_place: 10u64,
+        has_captured_place: true,
+        upgrade_geometry_preserved: true,
+        upgrade_input_is_reference: true,
+        array_view_valid: true,
+        source_is_view_or_borrowed_view: false,
+        is_access_reference: false,
+        has_resident_plan: false,
+        access_reference_compatible: true,
+        access_correspondence_reason: |sources_formation_mod|::ACCESS_REASON_PROGRAM_VIOLATION,
+        has_storage_view: false,
+        storage_view_source_valid: true,
+        storage_view_source_reason: |sources_formation_mod|::REF_VIEW_REASON_FOREIGN_OTHER,
+        storage_view_has_window_end: false,
+        storage_view_window_layout_valid: true,
+        storage_view_window_layout_reason: |sources_formation_mod|::REF_VIEW_REASON_FOREIGN_OTHER,
+        storage_view_has_stored_scalar: false,
+        storage_view_offset_zero_valid: true,
+        storage_view_compatible: true,
+        storage_view_compatible_reason: |sources_formation_mod|::REF_VIEW_REASON_FOREIGN_OTHER,
+        ordinary_referent_compatible: true,
+        last_segment_kind: |conflicts_mod|::SEG_FIELD,
+        has_element_count: false,
+        native_slice_is_valid: true,
+        native_slice_access: |conflicts_mod|::STRUCT_SHARED_BORROW,
+        address_is_address_integer: true,
+        address_is_unsigned_sixty_four: true,
+        element_count_is_unsigned_sixty_four: true,
+        native_origin_expired: false,
+        native_origin_only_expired: false,
+        native_receives_expired_address: false,
+        native_any_source_immutable_image: false,
+        native_origin_exact: true,
+        native_source_count: 1u64,
+        native_tip_matches_referent: true,
+        lender_status: |sources_formation_mod|::STATUS_OK,
+        has_expected_lender: true,
+        expected_lender_kind: |conflicts_mod|::LENDER_OWNER,
+        has_parent_access: false,
+        parent_access: |conflicts_mod|::REF_NONE,
+        has_from_query: false,
+        permitted: true,
+        region_kind: |conflicts_mod|::REGION_STORAGE,
+        region_provider_access: |conflicts_mod|::STRUCT_OWNED,
+        region_root_place: 10u64,
+        region_path_start: 0u64,
+        region_path_length: 0u64,
+        has_narrowed_window: false,
+        narrowed_contained_in_array: false,
+        narrowed_root_place: 0u64,
+        narrowed_path_start: 0u64,
+        narrowed_path_length: 0u64
+    }
+}
+
+machine make_default_source_lender_input(
+) -> |sources_formation_mod|::SourceLenderInput {
+    |sources_formation_mod|::SourceLenderInput {
+        root_place_kind: |sources_formation_mod|::PLACE_KIND_TRIVIAL_AFFINE_LOCAL,
+        root_is_shared_readable_byte_view: false,
+        has_actual_storage_authority: true,
+        projection_accessible: true,
+        requested_access: |conflicts_mod|::REF_SHARED,
+        borrowed_resource: |sources_formation_mod|::RESOURCE_STORAGE,
+        has_view_projection_authority: false,
+        view_projection_authority: |conflicts_mod|::STRUCT_OWNED,
+        has_exact_view_descriptor: false,
+        has_view_element_prefix: false,
+        has_view_element_canonical_path: false,
+        has_view_element_authority: false,
+        view_element_authority: |conflicts_mod|::STRUCT_OWNED,
+        has_exact_view_element_descriptor: false,
+        has_reference_parent: false,
+        reference_parent_access: |conflicts_mod|::STRUCT_OWNED,
+        reference_parent_valid: false,
+        incoming_access: |conflicts_mod|::STRUCT_OWNED
+    }
+}
+
+public machine test_stored_input_view_sparing_and_reborrow_carrier_match_rust()
+    satisfies SourcesAndFormationTests::run
+    crashes? Trap
+{
+    // Contents steps pool:
+    // [0..2]: Referent, Field(3) (for borrows_stored_input_through)
+    // [2..5]: Field(1), FixedIndex(0), Element (valid stored_view_slot with 2 inline steps)
+    // [5..7]: Field(1), Referent (invalid stored_view_slot because Referent is not Element)
+    let contents_steps: [|sources_formation_mod|::DescriptorContentsStep; 7] = [
+        |sources_formation_mod|::DescriptorContentsStep {
+            step_kind: |sources_formation_mod|::CONTENTS_STEP_ADDRESS,
+            segment_kind: |sources_formation_mod|::SEG_REFERENT,
+            segment_value: 0u64
+        },
+        |sources_formation_mod|::DescriptorContentsStep {
+            step_kind: |sources_formation_mod|::CONTENTS_STEP_ADDRESS,
+            segment_kind: |conflicts_mod|::SEG_FIELD,
+            segment_value: 3u64
+        },
+        |sources_formation_mod|::DescriptorContentsStep {
+            step_kind: |sources_formation_mod|::CONTENTS_STEP_ADDRESS,
+            segment_kind: |conflicts_mod|::SEG_FIELD,
+            segment_value: 1u64
+        },
+        |sources_formation_mod|::DescriptorContentsStep {
+            step_kind: |sources_formation_mod|::CONTENTS_STEP_ADDRESS,
+            segment_kind: |conflicts_mod|::SEG_FIXED_INDEX,
+            segment_value: 0u64
+        },
+        |sources_formation_mod|::DescriptorContentsStep {
+            step_kind: |sources_formation_mod|::CONTENTS_STEP_ELEMENT,
+            segment_kind: 0u64,
+            segment_value: 0u64
+        },
+        |sources_formation_mod|::DescriptorContentsStep {
+            step_kind: |sources_formation_mod|::CONTENTS_STEP_ADDRESS,
+            segment_kind: |conflicts_mod|::SEG_FIELD,
+            segment_value: 1u64
+        },
+        |sources_formation_mod|::DescriptorContentsStep {
+            step_kind: |sources_formation_mod|::CONTENTS_STEP_ADDRESS,
+            segment_kind: |sources_formation_mod|::SEG_REFERENT,
+            segment_value: 0u64
+        }
+    ];
+    // Segment pool:
+    // [0..1]: Field(7) (parent_place)
+    // [1..3]: Field(7), Field(3) (slot_place)
+    // [3..6]: Field(7), Field(3), Referent (target_place)
+    // [6..7]: Field(1) (replaced holder prefix)
+    // [7..8]: Field(2) (disjoint field)
+    let segments: [|conflicts_mod|::PathSegment; 8] = [
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 7u64 },
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 7u64 },
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 3u64 },
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 7u64 },
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 3u64 },
+        |conflicts_mod|::PathSegment {
+            kind: |sources_formation_mod|::SEG_REFERENT,
+            index_or_field: 0u64
+        },
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 1u64 },
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 2u64 }
+    ];
+    let holders: [|sources_formation_mod|::LifetimeHolderEntry; 3] = [
+        |sources_formation_mod|::LifetimeHolderEntry {
+            block_identifier: 1u64,
+            operation_position: 4u64,
+            holder_place: 20u64,
+            is_authorized: true,
+            is_surviving: true
+        },
+        |sources_formation_mod|::LifetimeHolderEntry {
+            block_identifier: 1u64,
+            operation_position: 6u64,
+            holder_place: 30u64,
+            is_authorized: true,
+            is_surviving: true
+        },
+        |sources_formation_mod|::LifetimeHolderEntry {
+            block_identifier: 1u64,
+            operation_position: 4u64,
+            holder_place: 20u64,
+            is_authorized: true,
+            is_surviving: false
+        }
+    ];
+    mutable call_loan: |sources_formation_mod|::FormedLoanRecord = |sources_formation_mod|::empty_formed_loan_record();
+    call_loan.obligation = 11u64;
+    call_loan.has_invocation = true;
+    call_loan.invocation_identifier = 1u64;
+    call_loan.lender_kind = |conflicts_mod|::LENDER_INCOMING;
+    call_loan.permitted = true;
+    call_loan.has_from_query = true;
+    call_loan.from_root_place = 20u64;
+    call_loan.from_step_start = 0u64;
+    call_loan.from_step_count = 2u64;
+    call_loan.at_block = 1u64;
+    call_loan.at_position = 4u64;
+
+    mutable carrier_loan: |sources_formation_mod|::FormedLoanRecord = |sources_formation_mod|::empty_formed_loan_record();
+    carrier_loan.obligation = 1u64;
+    carrier_loan.access = |conflicts_mod|::REF_MUTABLE;
+    carrier_loan.has_lifetime = true;
+    carrier_loan.holder_start = 0u64;
+    carrier_loan.holder_count = 1u64;
+
+    let parent_place: |sources_formation_mod|::LineageSlice = |sources_formation_mod|::LineageSlice {
+        root_place: 100u64,
+        segment_start: 0u64,
+        segment_count: 1u64
+    };
+    let slot_place: |sources_formation_mod|::LineageSlice = |sources_formation_mod|::LineageSlice {
+        root_place: 100u64,
+        segment_start: 1u64,
+        segment_count: 2u64
+    };
+    let target_place: |sources_formation_mod|::LineageSlice = |sources_formation_mod|::LineageSlice {
+        root_place: 100u64,
+        segment_start: 3u64,
+        segment_count: 3u64
+    };
+
+    // Positive: mutable carrier authorizes and survives source at call.at with exact parent->slot->target chain.
+    assert_true(|sources_formation_mod|::borrows_stored_input_through(
+        call_loan,
+        carrier_loan,
+        @contents_steps[..],
+        @holders[..],
+        @segments[..],
+        parent_place,
+        slot_place,
+        target_place,
+        true
+    ));
+    // Negative: carrier only authorizes (does not survive) at call.at.
+    mutable non_surviving_carrier: |sources_formation_mod|::FormedLoanRecord = carrier_loan;
+    non_surviving_carrier.holder_start = 2u64;
+    non_surviving_carrier.holder_count = 1u64;
+    assert_true(!|sources_formation_mod|::borrows_stored_input_through(
+        call_loan,
+        non_surviving_carrier,
+        @contents_steps[..],
+        @holders[..],
+        @segments[..],
+        parent_place,
+        slot_place,
+        target_place,
+        true
+    ));
+    // Negative: shared carrier cannot authorize stored input through exclusive slot.
+    mutable shared_carrier: |sources_formation_mod|::FormedLoanRecord = carrier_loan;
+    shared_carrier.access = |conflicts_mod|::REF_SHARED;
+    assert_true(!|sources_formation_mod|::borrows_stored_input_through(
+        call_loan,
+        shared_carrier,
+        @contents_steps[..],
+        @holders[..],
+        @segments[..],
+        parent_place,
+        slot_place,
+        target_place,
+        true
+    ));
+
+    // Stored view slot positive and negative tests.
+    mutable payload_loan: |sources_formation_mod|::FormedLoanRecord = |sources_formation_mod|::empty_formed_loan_record();
+    payload_loan.obligation = 3u64;
+    payload_loan.lender_kind = |conflicts_mod|::LENDER_INCOMING;
+    payload_loan.permitted = true;
+    payload_loan.has_from_query = true;
+    payload_loan.from_root_place = 30u64;
+    payload_loan.from_step_start = 2u64;
+    payload_loan.from_step_count = 3u64;
+    payload_loan.from_slot_is_view_descriptor = true;
+    payload_loan.at_block = 1u64;
+    payload_loan.at_position = 6u64;
+
+    let valid_slot: |sources_formation_mod|::StoredViewSlotResult = |sources_formation_mod|::stored_view_slot(payload_loan, @contents_steps[..]);
+    assert_true(valid_slot.found && valid_slot.root_place == 30u64 && valid_slot.inline_segment_count == 2u64);
+
+    mutable invalid_tail_payload: |sources_formation_mod|::FormedLoanRecord = payload_loan;
+    invalid_tail_payload.from_step_start = 5u64;
+    invalid_tail_payload.from_step_count = 2u64;
+    assert_true(!|sources_formation_mod|::stored_view_slot(invalid_tail_payload, @contents_steps[..]).found);
+
+    // borrows_stored_view_through via a mutable reborrow descending from carrier.
+    mutable reborrow_loan: |sources_formation_mod|::FormedLoanRecord = |sources_formation_mod|::empty_formed_loan_record();
+    reborrow_loan.obligation = 2u64;
+    reborrow_loan.access = |conflicts_mod|::REF_MUTABLE;
+    reborrow_loan.lender_kind = |conflicts_mod|::LENDER_LOAN;
+    reborrow_loan.lender_loan = 1u64;
+    reborrow_loan.has_lifetime = true;
+    reborrow_loan.holder_start = 1u64;
+    reborrow_loan.holder_count = 1u64;
+
+    mutable unrelated_carrier: |sources_formation_mod|::FormedLoanRecord = |sources_formation_mod|::empty_formed_loan_record();
+    unrelated_carrier.obligation = 4u64;
+    unrelated_carrier.access = |conflicts_mod|::REF_MUTABLE;
+
+    let formed_records: [|sources_formation_mod|::FormedLoanRecord; 4] = [carrier_loan, reborrow_loan, payload_loan, unrelated_carrier];
+    let formed_nodes: [|ancestry_mod|::FormedLoanNode; 4] = [
+        |ancestry_mod|::FormedLoanNode {
+            obligation: 1u64,
+            access: |conflicts_mod|::REF_MUTABLE,
+            upgrades_shared: false,
+            lender_kind: |conflicts_mod|::LENDER_OWNER,
+            parent_obligation: 0u64,
+            selected_start: 0u64,
+            selected_count: 0u64,
+            co_live_mask: 15u64
+        },
+        |ancestry_mod|::FormedLoanNode {
+            obligation: 2u64,
+            access: |conflicts_mod|::REF_MUTABLE,
+            upgrades_shared: false,
+            lender_kind: |conflicts_mod|::LENDER_LOAN,
+            parent_obligation: 1u64,
+            selected_start: 0u64,
+            selected_count: 0u64,
+            co_live_mask: 15u64
+        },
+        |ancestry_mod|::FormedLoanNode {
+            obligation: 3u64,
+            access: |conflicts_mod|::REF_SHARED,
+            upgrades_shared: false,
+            lender_kind: |conflicts_mod|::LENDER_INCOMING,
+            parent_obligation: 0u64,
+            selected_start: 0u64,
+            selected_count: 0u64,
+            co_live_mask: 15u64
+        },
+        |ancestry_mod|::FormedLoanNode {
+            obligation: 4u64,
+            access: |conflicts_mod|::REF_MUTABLE,
+            upgrades_shared: false,
+            lender_kind: |conflicts_mod|::LENDER_OWNER,
+            parent_obligation: 0u64,
+            selected_start: 0u64,
+            selected_count: 0u64,
+            co_live_mask: 15u64
+        }
+    ];
+    let empty_selected: [u64; 1] = [0u64];
+    mutable by_obligation: [u64; 8];
+    let _built_index: u64 = |ancestry_mod|::build_obligation_index(@formed_nodes[..], 4u64, @mutable by_obligation[..]);
+    mutable visited: [u64; 4];
+    mutable dfs_stack: [|ancestry_mod|::DfsFrame; 4] = [
+        |ancestry_mod|::empty_dfs_frame(),
+        |ancestry_mod|::empty_dfs_frame(),
+        |ancestry_mod|::empty_dfs_frame(),
+        |ancestry_mod|::empty_dfs_frame()
+    ];
+
+    assert_true(|sources_formation_mod|::borrows_stored_view_through(
+        2u64,
+        0u64,
+        @formed_records[..],
+        @formed_nodes[..],
+        4u64,
+        @contents_steps[..],
+        @holders[..],
+        @empty_selected[..],
+        @by_obligation[..],
+        @mutable visited[..],
+        @mutable dfs_stack[..]
+    ));
+    assert_true(!|sources_formation_mod|::borrows_stored_view_through(
+        2u64,
+        3u64,
+        @formed_records[..],
+        @formed_nodes[..],
+        4u64,
+        @contents_steps[..],
+        @holders[..],
+        @empty_selected[..],
+        @by_obligation[..],
+        @mutable visited[..],
+        @mutable dfs_stack[..]
+    ));
+
+    // Write-only call replacing enclosing holder spares stored payload; disjoint field or mutable call does not.
+    mutable write_only_call: |sources_formation_mod|::FormedLoanRecord = |sources_formation_mod|::empty_formed_loan_record();
+    write_only_call.obligation = 9u64;
+    write_only_call.has_invocation = true;
+    write_only_call.access = |conflicts_mod|::REF_WRITE_ONLY;
+    write_only_call.region_kind = |conflicts_mod|::REGION_STORAGE;
+    write_only_call.region_root_place = 30u64;
+    write_only_call.region_path_start = 6u64;
+    write_only_call.region_path_length = 1u64;
+    write_only_call.has_single_place = true;
+    assert_true(|sources_formation_mod|::write_only_call_spares(write_only_call, payload_loan, @contents_steps[..], @segments[..]));
+
+    mutable disjoint_write_only_call: |sources_formation_mod|::FormedLoanRecord = write_only_call;
+    disjoint_write_only_call.region_path_start = 7u64;
+    assert_true(!|sources_formation_mod|::write_only_call_spares(disjoint_write_only_call, payload_loan, @contents_steps[..], @segments[..]));
+
+    mutable mutable_call: |sources_formation_mod|::FormedLoanRecord = write_only_call;
+    mutable_call.access = |conflicts_mod|::REF_MUTABLE;
+    assert_true(!|sources_formation_mod|::write_only_call_spares(mutable_call, payload_loan, @contents_steps[..], @segments[..]));
+
+    // releases_view_slot matches exact ReleaseReference at (block, pos) with identical slot lineage.
+    let block_operations: [|sources_formation_mod|::BlockOperationSummary; 1] = [|sources_formation_mod|::BlockOperationSummary { block_identifier: 2u64, operation_position: 5u64, operation_kind: |sources_formation_mod|::OP_RELEASE_REFERENCE, source_place: 30u64, source_path_empty: false, start_value: 0u64, end_value: 0u64, release_root_place: 30u64, release_segment_start: 6u64, release_segment_count: 1u64 }];
+    let target_slot: |sources_formation_mod|::LineageSlice = |sources_formation_mod|::LineageSlice {
+        root_place: 30u64,
+        segment_start: 6u64,
+        segment_count: 1u64
+    };
+    let wrong_slot: |sources_formation_mod|::LineageSlice = |sources_formation_mod|::LineageSlice {
+        root_place: 30u64,
+        segment_start: 7u64,
+        segment_count: 1u64
+    };
+    assert_true(|sources_formation_mod|::releases_view_slot(@block_operations[..], 1u64, 2u64, 5u64, target_slot, @segments[..]));
+    assert_true(!|sources_formation_mod|::releases_view_slot(@block_operations[..], 1u64, 2u64, 5u64, wrong_slot, @segments[..]));
+}
+
+public machine test_origin_capture_external_referent_source_lender_and_release_validation()
+    satisfies SourcesAndFormationTests::run
+    crashes? Trap
+{
+    // Segment pool:
+    // [0..2]: Field(1), Referent (exact static reference parent)
+    // [2..4]: RuntimeIndex(0), Referent (runtime-selected reference parent)
+    // [4..5]: Field(1) (no referent crossing)
+    let segments: [|conflicts_mod|::PathSegment; 5] = [
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 1u64 },
+        |conflicts_mod|::PathSegment {
+            kind: |sources_formation_mod|::SEG_REFERENT,
+            index_or_field: 0u64
+        },
+        |conflicts_mod|::PathSegment {
+            kind: |conflicts_mod|::SEG_RUNTIME_INDEX,
+            index_or_field: 0u64
+        },
+        |conflicts_mod|::PathSegment {
+            kind: |sources_formation_mod|::SEG_REFERENT,
+            index_or_field: 0u64
+        },
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 1u64 }
+    ];
+    let static_ref_lineage: |sources_formation_mod|::LineageSlice = |sources_formation_mod|::LineageSlice {
+        root_place: 5u64,
+        segment_start: 0u64,
+        segment_count: 2u64
+    };
+    let runtime_ref_lineage: |sources_formation_mod|::LineageSlice = |sources_formation_mod|::LineageSlice {
+        root_place: 5u64,
+        segment_start: 2u64,
+        segment_count: 2u64
+    };
+    let inline_lineage: |sources_formation_mod|::LineageSlice = |sources_formation_mod|::LineageSlice {
+        root_place: 5u64,
+        segment_start: 4u64,
+        segment_count: 1u64
+    };
+
+    let static_parent: |sources_formation_mod|::ReferenceParentResult = |sources_formation_mod|::find_reference_parent(
+        static_ref_lineage,
+        @segments[..],
+        true,
+        |conflicts_mod|::STRUCT_MUTABLE_BORROW,
+        42u64
+    );
+    assert_true(static_parent.status == |sources_formation_mod|::STATUS_OK && static_parent.found && !static_parent.has_runtime_selector && static_parent.crossing_index == 1u64);
+    let runtime_parent: |sources_formation_mod|::ReferenceParentResult = |sources_formation_mod|::find_reference_parent(
+        runtime_ref_lineage,
+        @segments[..],
+        true,
+        |conflicts_mod|::STRUCT_SHARED_BORROW,
+        42u64
+    );
+    assert_true(runtime_parent.status == |sources_formation_mod|::STATUS_OK && runtime_parent.found && runtime_parent.has_runtime_selector);
+    let bad_shape_parent: |sources_formation_mod|::ReferenceParentResult = |sources_formation_mod|::find_reference_parent(
+        static_ref_lineage,
+        @segments[..],
+        false,
+        |conflicts_mod|::STRUCT_SHARED_BORROW,
+        42u64
+    );
+    assert_true(bad_shape_parent.status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
+
+    // External referent classification: Provider, Native (+ enclosing bound), and negative cases.
+    let provider_origin: |sources_formation_mod|::DescriptorSourceOriginRow = |sources_formation_mod|::DescriptorSourceOriginRow {
+        origin_kind: |sources_formation_mod|::ORIGIN_PROVIDER,
+        source_place: 0u64,
+        literal_machine: 0u64,
+        is_local_native_slice: false,
+        covered_by_native_bound: false,
+        has_captured_storage_path: false,
+        has_indexed_window_backing: false,
+        is_borrowed_arrival: false,
+        has_enclosing_storage: false,
+        query_is_exact_location: false,
+        is_native_enclosing_storage: false,
+        resolved_region_kind: |conflicts_mod|::REGION_PROVIDER,
+        resolved_provider_access: |conflicts_mod|::STRUCT_MUTABLE_BORROW,
+        resolved_root_place: 0u64,
+        resolved_path_start: 0u64,
+        resolved_path_length: 0u64,
+        resolved_has_single_place: false
+    };
+    let native_origin: |sources_formation_mod|::DescriptorSourceOriginRow = |sources_formation_mod|::DescriptorSourceOriginRow {
+        origin_kind: |sources_formation_mod|::ORIGIN_BACKING_NATIVE_ADDRESS,
+        source_place: 7u64,
+        literal_machine: 0u64,
+        is_local_native_slice: false,
+        covered_by_native_bound: false,
+        has_captured_storage_path: false,
+        has_indexed_window_backing: false,
+        is_borrowed_arrival: false,
+        has_enclosing_storage: false,
+        query_is_exact_location: false,
+        is_native_enclosing_storage: false,
+        resolved_region_kind: |conflicts_mod|::REGION_STORAGE,
+        resolved_provider_access: |conflicts_mod|::STRUCT_OWNED,
+        resolved_root_place: 7u64,
+        resolved_path_start: 0u64,
+        resolved_path_length: 0u64,
+        resolved_has_single_place: true
+    };
+    let enclosing_bound_origin: |sources_formation_mod|::DescriptorSourceOriginRow = |sources_formation_mod|::DescriptorSourceOriginRow {
+        origin_kind: |sources_formation_mod|::ORIGIN_BACKING_ARGUMENT,
+        source_place: 8u64,
+        literal_machine: 0u64,
+        is_local_native_slice: false,
+        covered_by_native_bound: false,
+        has_captured_storage_path: true,
+        has_indexed_window_backing: false,
+        is_borrowed_arrival: false,
+        has_enclosing_storage: true,
+        query_is_exact_location: true,
+        is_native_enclosing_storage: true,
+        resolved_region_kind: |conflicts_mod|::REGION_STORAGE,
+        resolved_provider_access: |conflicts_mod|::STRUCT_OWNED,
+        resolved_root_place: 8u64,
+        resolved_path_start: 0u64,
+        resolved_path_length: 0u64,
+        resolved_has_single_place: true
+    };
+    let literal_origin: |sources_formation_mod|::DescriptorSourceOriginRow = |sources_formation_mod|::DescriptorSourceOriginRow {
+        origin_kind: |sources_formation_mod|::ORIGIN_BACKING_LITERAL,
+        source_place: 9u64,
+        literal_machine: 1u64,
+        is_local_native_slice: false,
+        covered_by_native_bound: false,
+        has_captured_storage_path: false,
+        has_indexed_window_backing: false,
+        is_borrowed_arrival: false,
+        has_enclosing_storage: false,
+        query_is_exact_location: false,
+        is_native_enclosing_storage: false,
+        resolved_region_kind: |conflicts_mod|::REGION_IMMUTABLE_IMAGE_BYTES,
+        resolved_provider_access: |conflicts_mod|::STRUCT_SHARED_BORROW,
+        resolved_root_place: 0u64,
+        resolved_path_start: 0u64,
+        resolved_path_length: 0u64,
+        resolved_has_single_place: false
+    };
+    let invocation_origin: |sources_formation_mod|::DescriptorSourceOriginRow = |sources_formation_mod|::DescriptorSourceOriginRow {
+        origin_kind: |sources_formation_mod|::ORIGIN_BACKING_INVOCATION,
+        source_place: 10u64,
+        literal_machine: 0u64,
+        is_local_native_slice: false,
+        covered_by_native_bound: false,
+        has_captured_storage_path: false,
+        has_indexed_window_backing: false,
+        is_borrowed_arrival: false,
+        has_enclosing_storage: false,
+        query_is_exact_location: false,
+        is_native_enclosing_storage: false,
+        resolved_region_kind: |conflicts_mod|::REGION_STORAGE,
+        resolved_provider_access: |conflicts_mod|::STRUCT_OWNED,
+        resolved_root_place: 0u64,
+        resolved_path_start: 0u64,
+        resolved_path_length: 0u64,
+        resolved_has_single_place: false
+    };
+
+    let only_provider: [|sources_formation_mod|::DescriptorSourceOriginRow; 1] = [provider_origin];
+    let provider_ext: |sources_formation_mod|::ExternalReferentResult = |sources_formation_mod|::classify_provider_referent(
+        static_ref_lineage,
+        @segments[..],
+        true,
+        |conflicts_mod|::STRUCT_MUTABLE_BORROW,
+        42u64,
+        @only_provider[..],
+        1u64,
+        true
+    );
+    assert_true(provider_ext.status == |sources_formation_mod|::STATUS_OK && provider_ext.referent_kind == |sources_formation_mod|::EXTERNAL_REFERENT_PROVIDER
+        && provider_ext.referent_type == 42u64);
+    let bad_provider_ext: |sources_formation_mod|::ExternalReferentResult = |sources_formation_mod|::classify_provider_referent(
+        static_ref_lineage,
+        @segments[..],
+        true,
+        |conflicts_mod|::STRUCT_MUTABLE_BORROW,
+        42u64,
+        @only_provider[..],
+        1u64,
+        false
+    );
+    assert_true(bad_provider_ext.status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
+
+    let native_and_bound: [|sources_formation_mod|::DescriptorSourceOriginRow; 2] = [native_origin, enclosing_bound_origin];
+    let native_ext: |sources_formation_mod|::ExternalReferentResult = |sources_formation_mod|::classify_external_referent(
+        static_ref_lineage,
+        @segments[..],
+        true,
+        |conflicts_mod|::STRUCT_SHARED_BORROW,
+        42u64,
+        @native_and_bound[..],
+        2u64,
+        true
+    );
+    assert_true(native_ext.status == |sources_formation_mod|::STATUS_OK && native_ext.referent_kind == |sources_formation_mod|::EXTERNAL_REFERENT_NATIVE);
+    // Write-only access never classifies as EXTERNAL_REFERENT_NATIVE.
+    let write_only_native: |sources_formation_mod|::ExternalReferentResult = |sources_formation_mod|::classify_external_referent(
+        static_ref_lineage,
+        @segments[..],
+        true,
+        |conflicts_mod|::STRUCT_WRITE_ONLY_BORROW,
+        42u64,
+        @native_and_bound[..],
+        2u64,
+        true
+    );
+    assert_true(write_only_native.status == |sources_formation_mod|::STATUS_OK && write_only_native.referent_kind == |sources_formation_mod|::EXTERNAL_REFERENT_NONE);
+
+    // Payload capture: literals, mixed provider+storage, exact argument, unserved invocation, unestablished.
+    let only_literals: [|sources_formation_mod|::DescriptorSourceOriginRow; 1] = [literal_origin];
+    let literal_capture: |sources_formation_mod|::PayloadCaptureResult = |sources_formation_mod|::capture_payload_origins(
+        5u64,
+        0u64,
+        0u64,
+        @only_literals[..],
+        1u64,
+        |conflicts_mod|::STRUCT_SHARED_BORROW,
+        true,
+        false
+    );
+    assert_true(literal_capture.status == |sources_formation_mod|::STATUS_OK && literal_capture.region_kind == |conflicts_mod|::REGION_IMMUTABLE_IMAGE_BYTES
+        && !literal_capture.exact);
+
+    let mixed_provider_arg: [|sources_formation_mod|::DescriptorSourceOriginRow; 2] = [provider_origin, enclosing_bound_origin];
+    let mixed_capture: |sources_formation_mod|::PayloadCaptureResult = |sources_formation_mod|::capture_payload_origins(
+        5u64,
+        0u64,
+        0u64,
+        @mixed_provider_arg[..],
+        2u64,
+        |conflicts_mod|::STRUCT_MUTABLE_BORROW,
+        true,
+        false
+    );
+    assert_true(mixed_capture.status == |sources_formation_mod|::STATUS_OK && mixed_capture.region_kind == |conflicts_mod|::REGION_PROVIDER_AND_STORAGE
+        && mixed_capture.root_place == 8u64 && !mixed_capture.exact);
+
+    let exact_arg_only: [|sources_formation_mod|::DescriptorSourceOriginRow; 1] = [enclosing_bound_origin];
+    let exact_capture: |sources_formation_mod|::PayloadCaptureResult = |sources_formation_mod|::capture_payload_origins(
+        5u64,
+        0u64,
+        0u64,
+        @exact_arg_only[..],
+        1u64,
+        |conflicts_mod|::STRUCT_SHARED_BORROW,
+        true,
+        false
+    );
+    assert_true(exact_capture.status == |sources_formation_mod|::STATUS_OK && exact_capture.region_kind == |conflicts_mod|::REGION_STORAGE && exact_capture.exact
+        && exact_capture.root_place == 8u64);
+
+    let invocation_only: [|sources_formation_mod|::DescriptorSourceOriginRow; 1] = [invocation_origin];
+    assert_true(|sources_formation_mod|::capture_payload_origins(
+        5u64,
+        0u64,
+        0u64,
+        @invocation_only[..],
+        1u64,
+        |conflicts_mod|::STRUCT_SHARED_BORROW,
+        true,
+        false
+    ).status == |sources_formation_mod|::STATUS_UNSUPPORTED);
+    assert_true(|sources_formation_mod|::capture_payload_origins(5u64, 0u64, 0u64, @exact_arg_only[..], 1u64, |conflicts_mod|::STRUCT_SHARED_BORROW, true, true).status == |sources_formation_mod|::STATUS_UNESTABLISHED);
+
+    // storage_loan_region overrides with non-exact inner view capture, or short-circuits on provider_referent.
+    let provider_storage: |sources_formation_mod|::PayloadCaptureResult = |sources_formation_mod|::resolve_storage_loan_region(
+        provider_ext,
+        8u64,
+        0u64,
+        0u64,
+        true,
+        false,
+        literal_capture
+    );
+    assert_true(provider_storage.region_kind == |conflicts_mod|::REGION_PROVIDER && provider_storage.provider_access == |conflicts_mod|::STRUCT_MUTABLE_BORROW);
+    let no_external: |sources_formation_mod|::ExternalReferentResult = |sources_formation_mod|::ExternalReferentResult {
+        status: |sources_formation_mod|::STATUS_OK,
+        referent_kind: |sources_formation_mod|::EXTERNAL_REFERENT_NONE,
+        referent_type: 0u64,
+        access: |conflicts_mod|::STRUCT_OWNED
+    };
+    let inner_override: |sources_formation_mod|::PayloadCaptureResult = |sources_formation_mod|::resolve_storage_loan_region(
+        no_external,
+        8u64,
+        0u64,
+        0u64,
+        true,
+        true,
+        literal_capture
+    );
+    assert_true(inner_override.region_kind == |conflicts_mod|::REGION_IMMUTABLE_IMAGE_BYTES);
+
+    // source_lender priority and error cases.
+    let owned_lender: |sources_formation_mod|::SourceLenderResult = |sources_formation_mod|::resolve_source_lender(make_default_source_lender_input());
+    assert_true(owned_lender.status == |sources_formation_mod|::STATUS_OK && owned_lender.has_expected_lender && owned_lender.expected_lender_kind == |conflicts_mod|::LENDER_OWNER
+        && owned_lender.permitted);
+
+    mutable incoming_param_input: |sources_formation_mod|::SourceLenderInput = make_default_source_lender_input();
+    incoming_param_input.root_place_kind = |sources_formation_mod|::PLACE_KIND_PARAMETER;
+    incoming_param_input.incoming_access = |conflicts_mod|::STRUCT_SHARED_BORROW;
+    let incoming_lender: |sources_formation_mod|::SourceLenderResult = |sources_formation_mod|::resolve_source_lender(incoming_param_input);
+    assert_true(incoming_lender.status == |sources_formation_mod|::STATUS_OK && incoming_lender.has_expected_lender && incoming_lender.expected_lender_kind == |conflicts_mod|::LENDER_INCOMING
+        && incoming_lender.parent_access == |conflicts_mod|::REF_SHARED);
+
+    mutable incoming_block_param_input: |sources_formation_mod|::SourceLenderInput = incoming_param_input;
+    incoming_block_param_input.root_place_kind = |sources_formation_mod|::PLACE_KIND_BLOCK_PARAMETER;
+    let incoming_block_lender: |sources_formation_mod|::SourceLenderResult = |sources_formation_mod|::resolve_source_lender(incoming_block_param_input);
+    assert_true(incoming_block_lender.status == |sources_formation_mod|::STATUS_OK && !incoming_block_lender.has_expected_lender && incoming_block_lender.has_from_query);
+
+    mutable bad_result_root: |sources_formation_mod|::SourceLenderInput = make_default_source_lender_input();
+    bad_result_root.root_place_kind = |sources_formation_mod|::PLACE_KIND_RESULT;
+    assert_true(|sources_formation_mod|::resolve_source_lender(bad_result_root).status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
+
+    // validate_released_reference: owned inline descriptor succeeds; referent crossing or borrowed root fails.
+    assert_true(|sources_formation_mod|::validate_released_reference(|conflicts_mod|::STRUCT_OWNED, inline_lineage, @segments[..], true) == |sources_formation_mod|::STATUS_OK);
+    assert_true(|sources_formation_mod|::validate_released_reference(|conflicts_mod|::STRUCT_MUTABLE_BORROW, inline_lineage, @segments[..], true) == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
+    assert_true(|sources_formation_mod|::validate_released_reference(|conflicts_mod|::STRUCT_OWNED, static_ref_lineage, @segments[..], true) == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
+    assert_true(|sources_formation_mod|::validate_released_reference(|conflicts_mod|::STRUCT_OWNED, inline_lineage, @segments[..], false) == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
+}
+
+public machine test_call_loans_formation_raw_address_and_immediate_subslice()
+    satisfies SourcesAndFormationTests::run
+    crashes? Trap
+{
+    // Segment pool for call argument [0..1] (Field(1)) and narrower retained [1..3] (Field(1), Field(2)), plus outside [3..4] (Field(9)).
+    let segments: [|conflicts_mod|::PathSegment; 4] = [
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 1u64 },
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 1u64 },
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 2u64 },
+        |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 9u64 }
+    ];
+    mutable occurrence_rows: [|conflicts_mod|::LoanOccurrenceRow; 3] = [
+        |conflicts_mod|::LoanOccurrenceRow {
+            point_block: 1u64,
+            point_pos: 2u64,
+            exact_place: 10u64,
+            access: |conflicts_mod|::REF_SHARED,
+            obligation: 100u64,
+            lender_kind: |conflicts_mod|::LENDER_OWNER,
+            lender_loan: 0u64
+        },
+        |conflicts_mod|::LoanOccurrenceRow {
+            point_block: 1u64,
+            point_pos: 2u64,
+            exact_place: 11u64,
+            access: |conflicts_mod|::REF_MUTABLE,
+            obligation: 101u64,
+            lender_kind: |conflicts_mod|::LENDER_OWNER,
+            lender_loan: 0u64
+        },
+        |conflicts_mod|::LoanOccurrenceRow {
+            point_block: 2u64,
+            point_pos: 0u64,
+            exact_place: 20u64,
+            access: |conflicts_mod|::REF_MUTABLE,
+            obligation: 200u64,
+            lender_kind: |conflicts_mod|::LENDER_OWNER,
+            lender_loan: 0u64
+        }
+    ];
+    mutable occurrence_next: [u64; 3];
+    let _built_occurrences: u64 = |conflicts_mod|::build_loan_occurrences(@mutable occurrence_rows[..], @mutable occurrence_next[..], 3u64);
+
+    let call_arguments: [|sources_formation_mod|::CallLoanArgumentSpec; 1] = [|sources_formation_mod|::CallLoanArgumentSpec { structural_position: 0u64, actual_position: 0u64, actual_place: 10u64, argument_access: |conflicts_mod|::STRUCT_SHARED_BORROW, formal_access: |conflicts_mod|::STRUCT_SHARED_BORROW, lineage_matches_place: true, byte_array_presentation_valid: true, is_view_payload_parameter: false, argument_root_place: 10u64, argument_path_start: 0u64, argument_path_length: 1u64, lender_status: |sources_formation_mod|::STATUS_OK, has_expected_lender: true, expected_lender_kind: |conflicts_mod|::LENDER_OWNER, has_parent_access: false, parent_access: |conflicts_mod|::REF_NONE, has_from_query: false, permitted: true, region_kind: |conflicts_mod|::REGION_STORAGE, region_provider_access: |conflicts_mod|::STRUCT_OWNED, region_root_place: 10u64, region_path_start: 0u64, region_path_length: 1u64 }];
+    let narrower_retained: [|sources_formation_mod|::RetainedCallLoanSpec; 1] = [|sources_formation_mod|::RetainedCallLoanSpec { structural_position: 0u64, upgraded_mutability: true, upgraded_view_descriptor_indexed: false, captured_place: 11u64, path_start: 1u64, path_length: 2u64, lender_status: |sources_formation_mod|::STATUS_OK, has_expected_lender: true, expected_lender_kind: |conflicts_mod|::LENDER_OWNER, has_parent_access: false, parent_access: |conflicts_mod|::REF_NONE, has_from_query: false, permitted: true, region_kind: |conflicts_mod|::REGION_STORAGE, region_provider_access: |conflicts_mod|::STRUCT_OWNED, region_root_place: 10u64, region_path_start: 1u64, region_path_length: 2u64, live_start: 0u64, live_count: 1u64, holder_start: 0u64, holder_count: 1u64, reborrows_previous: false }];
+    mutable out_formed: [|sources_formation_mod|::FormedLoanRecord; 4] = [
+        |sources_formation_mod|::empty_formed_loan_record(),
+        |sources_formation_mod|::empty_formed_loan_record(),
+        |sources_formation_mod|::empty_formed_loan_record(),
+        |sources_formation_mod|::empty_formed_loan_record()
+    ];
+
+    let call_result: |sources_formation_mod|::CallLoansResult = |sources_formation_mod|::collect_call_loans(
+        true,
+        55u64,
+        true,
+        1u64,
+        1u64,
+        1u64,
+        2u64,
+        5u64,
+        @call_arguments[..],
+        1u64,
+        @segments[..],
+        @narrower_retained[..],
+        1u64,
+        @occurrence_rows[..],
+        @mutable occurrence_next[..],
+        3u64,
+        @mutable out_formed[..],
+        0u64
+    );
+    assert_true(call_result.status == |sources_formation_mod|::STATUS_OK && call_result.formed_count == 2u64);
+    assert_true(out_formed[0u64].obligation == 100u64 && out_formed[0u64].has_invocation && !out_formed[0u64].has_lifetime);
+    assert_true(out_formed[1u64].obligation == 101u64 && !out_formed[1u64].has_invocation && out_formed[1u64].has_returned_by && out_formed[1u64].returned_by_invocation == 55u64
+        && out_formed[1u64].upgrades_shared && out_formed[1u64].access == |conflicts_mod|::REF_MUTABLE);
+
+    // Negative: all-owned call with a retained call loan is rejected with STATUS_FOREIGN_IDENTITY.
+    mutable owned_call_argument: |sources_formation_mod|::CallLoanArgumentSpec = call_arguments[0u64];
+    owned_call_argument.argument_access = |conflicts_mod|::STRUCT_OWNED;
+    owned_call_argument.formal_access = |conflicts_mod|::STRUCT_OWNED;
+    let owned_arguments: [|sources_formation_mod|::CallLoanArgumentSpec; 1] = [owned_call_argument];
+    let owned_with_retained: |sources_formation_mod|::CallLoansResult = |sources_formation_mod|::collect_call_loans(
+        true,
+        56u64,
+        true,
+        1u64,
+        1u64,
+        1u64,
+        2u64,
+        5u64,
+        @owned_arguments[..],
+        1u64,
+        @segments[..],
+        @narrower_retained[..],
+        1u64,
+        @occurrence_rows[..],
+        @mutable occurrence_next[..],
+        3u64,
+        @mutable out_formed[..],
+        0u64
+    );
+    assert_true(owned_with_retained.status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
+
+    // Negative: narrower retained region outside argument prefix (Field(9) vs Field(1)) is rejected.
+    let _reset_occurrences_for_outside: u64 = |conflicts_mod|::build_loan_occurrences(@mutable occurrence_rows[..], @mutable occurrence_next[..], 3u64);
+    mutable outside_retained_entry: |sources_formation_mod|::RetainedCallLoanSpec = narrower_retained[0u64];
+    outside_retained_entry.path_start = 3u64;
+    outside_retained_entry.path_length = 1u64;
+    let outside_retained: [|sources_formation_mod|::RetainedCallLoanSpec; 1] = [outside_retained_entry];
+    let outside_result: |sources_formation_mod|::CallLoansResult = |sources_formation_mod|::collect_call_loans(
+        true,
+        57u64,
+        true,
+        1u64,
+        1u64,
+        1u64,
+        2u64,
+        5u64,
+        @call_arguments[..],
+        1u64,
+        @segments[..],
+        @outside_retained[..],
+        1u64,
+        @occurrence_rows[..],
+        @mutable occurrence_next[..],
+        3u64,
+        @mutable out_formed[..],
+        0u64
+    );
+    assert_true(outside_result.status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
+    let _reset_occurrences_after_outside: u64 = |conflicts_mod|::build_loan_occurrences(@mutable occurrence_rows[..], @mutable occurrence_next[..], 3u64);
+
+    // Refusal classification matches formation.rs exactly.
+    assert_true(|sources_formation_mod|::classify_access_correspondence_refusal(|sources_formation_mod|::ACCESS_REASON_LOST_EXACT_ACCESS_SLOT) == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
+    assert_true(|sources_formation_mod|::classify_access_correspondence_refusal(|sources_formation_mod|::ACCESS_REASON_PROGRAM_VIOLATION) == |sources_formation_mod|::STATUS_VIOLATION);
+    assert_true(|sources_formation_mod|::classify_reference_view_refusal(|sources_formation_mod|::REF_VIEW_REASON_WINDOW_SIZE_ALIGNMENT) == |sources_formation_mod|::STATUS_VIOLATION);
+    assert_true(|sources_formation_mod|::classify_reference_view_refusal(|sources_formation_mod|::REF_VIEW_REASON_FOREIGN_OTHER) == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
+
+    // evaluate_loan_formation: storage view narrowing, upgrade mutability, and raw address formation.
+    mutable window_view_input: |sources_formation_mod|::LoanFormationInput = make_default_formation_input();
+    window_view_input.has_storage_view = true;
+    window_view_input.storage_view_has_window_end = true;
+    window_view_input.has_narrowed_window = true;
+    window_view_input.narrowed_contained_in_array = true;
+    window_view_input.narrowed_root_place = 77u64;
+    window_view_input.narrowed_path_start = 1u64;
+    window_view_input.narrowed_path_length = 2u64;
+    let window_view_result: |sources_formation_mod|::FormationResult = |sources_formation_mod|::evaluate_loan_formation(window_view_input);
+    assert_true(window_view_result.status == |sources_formation_mod|::STATUS_OK && window_view_result.region_root_place == 77u64);
+
+    // Negative: storage view with window_end and stored_scalar -> STATUS_VIOLATION.
+    mutable bad_stored_scalar: |sources_formation_mod|::LoanFormationInput = window_view_input;
+    bad_stored_scalar.storage_view_has_stored_scalar = true;
+    assert_true(|sources_formation_mod|::evaluate_loan_formation(bad_stored_scalar).status == |sources_formation_mod|::STATUS_VIOLATION);
+
+    // Raw address formation: valid mutable slice, expired violation, write-only rejected.
+    mutable raw_slice_input: |sources_formation_mod|::LoanFormationInput = make_default_formation_input();
+    raw_slice_input.operation_kind = |sources_formation_mod|::OP_BORROW_AT;
+    raw_slice_input.has_element_count = true;
+    raw_slice_input.native_slice_access = |conflicts_mod|::STRUCT_MUTABLE_BORROW;
+    let raw_slice_result: |sources_formation_mod|::FormationResult = |sources_formation_mod|::evaluate_loan_formation(raw_slice_input);
+    assert_true(raw_slice_result.status == |sources_formation_mod|::STATUS_OK && raw_slice_result.access == |conflicts_mod|::REF_MUTABLE && raw_slice_result.expected_lender_kind == |sources_formation_mod|::LENDER_NATIVE_ADDRESS
+        && raw_slice_result.native_exact);
+
+    mutable expired_raw_input: |sources_formation_mod|::LoanFormationInput = raw_slice_input;
+    expired_raw_input.native_origin_expired = true;
+    assert_true(|sources_formation_mod|::evaluate_loan_formation(expired_raw_input).status == |sources_formation_mod|::STATUS_VIOLATION);
+
+    mutable write_only_raw_input: |sources_formation_mod|::LoanFormationInput = raw_slice_input;
+    write_only_raw_input.native_slice_access = |conflicts_mod|::STRUCT_WRITE_ONLY_BORROW;
+    assert_true(|sources_formation_mod|::evaluate_loan_formation(write_only_raw_input).status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
+
+    // find_immediate_subslice: length + constant + subslice with only whole-place release elsewhere succeeds.
+    let subslice_ops: [|sources_formation_mod|::BlockOperationSummary; 3] = [
+        |sources_formation_mod|::BlockOperationSummary {
+            block_identifier: 2u64,
+            operation_position: 1u64,
+            operation_kind: |sources_formation_mod|::OP_ELEMENT_VIEW_LENGTH,
+            source_place: 20u64,
+            source_path_empty: true,
+            start_value: 0u64,
+            end_value: 0u64,
+            release_root_place: 0u64,
+            release_segment_start: 0u64,
+            release_segment_count: 0u64
+        },
+        |sources_formation_mod|::BlockOperationSummary {
+            block_identifier: 2u64,
+            operation_position: 2u64,
+            operation_kind: |sources_formation_mod|::OP_INTEGER_ARITHMETIC,
+            source_place: 0u64,
+            source_path_empty: true,
+            start_value: 0u64,
+            end_value: 0u64,
+            release_root_place: 0u64,
+            release_segment_start: 0u64,
+            release_segment_count: 0u64
+        },
+        |sources_formation_mod|::BlockOperationSummary {
+            block_identifier: 2u64,
+            operation_position: 3u64,
+            operation_kind: |sources_formation_mod|::OP_ELEMENT_VIEW_SUBSLICE,
+            source_place: 20u64,
+            source_path_empty: true,
+            start_value: 500u64,
+            end_value: 501u64,
+            release_root_place: 0u64,
+            release_segment_start: 0u64,
+            release_segment_count: 0u64
+        }
+    ];
+    let benign_flow_uses: [|sources_formation_mod|::FlowUseEntry; 3] = [
+        |sources_formation_mod|::FlowUseEntry {
+            block_identifier: 2u64,
+            operation_position: 1u64,
+            used_place: 20u64,
+            is_whole_place_release: false
+        },
+        |sources_formation_mod|::FlowUseEntry {
+            block_identifier: 2u64,
+            operation_position: 3u64,
+            used_place: 20u64,
+            is_whole_place_release: false
+        },
+        |sources_formation_mod|::FlowUseEntry {
+            block_identifier: 2u64,
+            operation_position: 4u64,
+            used_place: 20u64,
+            is_whole_place_release: true
+        }
+    ];
+    let other_successor_args: [u64; 1] = [99u64];
+    let subslice_found: |sources_formation_mod|::ImmediateSubsliceResult = |sources_formation_mod|::find_immediate_subslice(
+        20u64,
+        2u64,
+        0u64,
+        @subslice_ops[..],
+        3u64,
+        @benign_flow_uses[..],
+        3u64,
+        @other_successor_args[..],
+        1u64
+    );
+    assert_true(subslice_found.found && subslice_found.start_value == 500u64 && subslice_found.end_value == 501u64 && subslice_found.subslice_position == 3u64);
+
+    // Negative: place escapes via successor block argument -> not an immediate subslice.
+    let escaping_successor_args: [u64; 1] = [20u64];
+    assert_true(!|sources_formation_mod|::find_immediate_subslice(
+        20u64,
+        2u64,
+        0u64,
+        @subslice_ops[..],
+        3u64,
+        @benign_flow_uses[..],
+        3u64,
+        @escaping_successor_args[..],
+        1u64
+    ).found);
+
+    // form_reference_loan: self-overlapping static exclusive loan triggers STATUS_CONFLICT_TWICE_EXCLUSIVE.
+    mutable ref_loan_input: |sources_formation_mod|::LoanFormationInput = make_default_formation_input();
+    ref_loan_input.operation_kind = |sources_formation_mod|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW;
+    ref_loan_input.source_access = |conflicts_mod|::STRUCT_MUTABLE_BORROW;
+    ref_loan_input.declared_access = |conflicts_mod|::STRUCT_MUTABLE_BORROW;
+    ref_loan_input.captured_place = 20u64;
+
+    // First test clean formation (uses occurrence 200 at (2, 0)).
+    let formed_ref_ok: |sources_formation_mod|::ReferenceLoanResult = |sources_formation_mod|::form_reference_loan(
+        true,
+        2u64,
+        0u64,
+        ref_loan_input,
+        @occurrence_rows[..],
+        @mutable occurrence_next[..],
+        3u64,
+        true,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        subslice_found
+    );
+    assert_true(formed_ref_ok.status == |sources_formation_mod|::STATUS_OK && formed_ref_ok.obligation == 200u64 && formed_ref_ok.narrowed_by_subslice
+        && formed_ref_ok.subslice_start_value == 500u64);
+
+    // Re-initialize occurrences to test self-overlap TwiceExclusive conflict vs Unsupported.
+    let _rebuilt_occ: u64 = |conflicts_mod|::build_loan_occurrences(@mutable occurrence_rows[..], @mutable occurrence_next[..], 3u64);
+    let self_conflict_result: |sources_formation_mod|::ReferenceLoanResult = |sources_formation_mod|::form_reference_loan(
+        true,
+        2u64,
+        0u64,
+        ref_loan_input,
+        @occurrence_rows[..],
+        @mutable occurrence_next[..],
+        3u64,
+        true,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false,
+        subslice_found
+    );
+    assert_true(self_conflict_result.status == |sources_formation_mod|::STATUS_CONFLICT_TWICE_EXCLUSIVE && self_conflict_result.conflict_kind == |conflicts_mod|::CONFLICT_TWICE_EXCLUSIVE);
+
+    let _rebuilt_occ_again: u64 = |conflicts_mod|::build_loan_occurrences(@mutable occurrence_rows[..], @mutable occurrence_next[..], 3u64);
+    let dynamic_self_conflict: |sources_formation_mod|::ReferenceLoanResult = |sources_formation_mod|::form_reference_loan(
+        true,
+        2u64,
+        0u64,
+        ref_loan_input,
+        @occurrence_rows[..],
+        @mutable occurrence_next[..],
+        3u64,
+        true,
+        true,
+        false,
+        true,
+        true,
+        false,
+        false,
+        subslice_found
+    );
+    assert_true(dynamic_self_conflict.status == |sources_formation_mod|::STATUS_UNSUPPORTED);
+}
+
+public machine test_site_effects_indices_concurrent_earlier_and_touch_classification()
+    satisfies SourcesAndFormationTests::run
+    crashes? Trap
+{
+    // Live positions pool:
+    // [0..2]: (1, 1), (1, 2) for loan 0
+    // [2..3]: (1, 2) for loan 1
+    let live_positions: [|sources_formation_mod|::DescriptorPosition; 3] = [
+        |sources_formation_mod|::DescriptorPosition { block_identifier: 1u64, operation_position: 1u64 },
+        |sources_formation_mod|::DescriptorPosition { block_identifier: 1u64, operation_position: 2u64 },
+        |sources_formation_mod|::DescriptorPosition { block_identifier: 1u64, operation_position: 2u64 }
+    ];
+    // Holders pool:
+    // [0..2]: loan 0 authorized at (1, 1), surviving at (1, 3)
+    // [2..3]: loan 1 surviving-only at (1, 4) (no authorized holder -> excluded from ActiveLoanIndex!)
+    let holders: [|sources_formation_mod|::LifetimeHolderEntry; 3] = [
+        |sources_formation_mod|::LifetimeHolderEntry {
+            block_identifier: 1u64,
+            operation_position: 1u64,
+            holder_place: 10u64,
+            is_authorized: true,
+            is_surviving: true
+        },
+        |sources_formation_mod|::LifetimeHolderEntry {
+            block_identifier: 1u64,
+            operation_position: 3u64,
+            holder_place: 10u64,
+            is_authorized: false,
+            is_surviving: true
+        },
+        |sources_formation_mod|::LifetimeHolderEntry {
+            block_identifier: 1u64,
+            operation_position: 4u64,
+            holder_place: 11u64,
+            is_authorized: false,
+            is_surviving: true
+        }
+    ];
+
+    mutable loan_zero: |sources_formation_mod|::FormedLoanRecord = |sources_formation_mod|::empty_formed_loan_record();
+    loan_zero.obligation = 1u64;
+    loan_zero.has_invocation = true;
+    loan_zero.invocation_identifier = 7u64;
+    loan_zero.at_block = 1u64;
+    loan_zero.at_position = 0u64;
+    loan_zero.has_lifetime = true;
+    loan_zero.live_start = 0u64;
+    loan_zero.live_count = 2u64;
+    loan_zero.holder_start = 0u64;
+    loan_zero.holder_count = 2u64;
+    loan_zero.access = |conflicts_mod|::REF_SHARED;
+
+    mutable loan_one: |sources_formation_mod|::FormedLoanRecord = |sources_formation_mod|::empty_formed_loan_record();
+    loan_one.obligation = 2u64;
+    loan_one.has_invocation = true;
+    loan_one.invocation_identifier = 7u64;
+    loan_one.at_block = 1u64;
+    loan_one.at_position = 2u64;
+    loan_one.has_lifetime = true;
+    loan_one.live_start = 2u64;
+    loan_one.live_count = 1u64;
+    loan_one.holder_start = 2u64;
+    loan_one.holder_count = 1u64;
+    loan_one.access = |conflicts_mod|::REF_MUTABLE;
+
+    mutable loan_two: |sources_formation_mod|::FormedLoanRecord = |sources_formation_mod|::empty_formed_loan_record();
+    loan_two.obligation = 3u64;
+    loan_two.has_invocation = true;
+    loan_two.invocation_identifier = 7u64;
+    loan_two.at_block = 1u64;
+    loan_two.at_position = 3u64;
+    loan_two.has_lifetime = false;
+    loan_two.access = |conflicts_mod|::REF_MUTABLE;
+
+    let formed_records: [|sources_formation_mod|::FormedLoanRecord; 3] = [loan_zero, loan_one, loan_two];
+
+    // lifetime_holds_at: live at (1, 1), surviving-only at (1, 3), false at (1, 5).
+    assert_true(|sources_formation_mod|::lifetime_holds_at(loan_zero, @live_positions[..], @holders[..], 1u64, 1u64));
+    assert_true(|sources_formation_mod|::lifetime_holds_at(loan_zero, @live_positions[..], @holders[..], 1u64, 3u64));
+    assert_true(!|sources_formation_mod|::lifetime_holds_at(loan_zero, @live_positions[..], @holders[..], 1u64, 5u64));
+
+    // ActiveLoanIndex skips loan_one (no authorized holders) and indexes loan_zero at (1, 1) and (1, 3).
+    mutable by_obligation: [u64; 6];
+    mutable active_entries: [|sources_formation_mod|::PositionLoanPair; 8] = [
+        |sources_formation_mod|::empty_position_loan_pair(),
+        |sources_formation_mod|::empty_position_loan_pair(),
+        |sources_formation_mod|::empty_position_loan_pair(),
+        |sources_formation_mod|::empty_position_loan_pair(),
+        |sources_formation_mod|::empty_position_loan_pair(),
+        |sources_formation_mod|::empty_position_loan_pair(),
+        |sources_formation_mod|::empty_position_loan_pair(),
+        |sources_formation_mod|::empty_position_loan_pair()
+    ];
+    let active_built: |sources_formation_mod|::ActiveIndexBuildResult = |sources_formation_mod|::build_active_loan_index(
+        @formed_records[..],
+        3u64,
+        @holders[..],
+        @mutable by_obligation[..],
+        @mutable active_entries[..]
+    );
+    assert_true(active_built.status == |sources_formation_mod|::STATUS_OK && active_built.entry_count == 2u64);
+    assert_true(by_obligation[1u64] == 0u64 && by_obligation[2u64] == 1u64 && by_obligation[3u64] == 2u64);
+    let active_at_1_3: |sources_formation_mod|::PositionBucketRange = |sources_formation_mod|::lookup_active_loans_at(
+        @active_entries[..],
+        active_built.entry_count,
+        1u64,
+        3u64
+    );
+    assert_true(active_at_1_3.end_index - active_at_1_3.start_index == 1u64);
+    assert_true(active_at_1_3.start_index < active_entries.length);
+    assert_true(active_entries[active_at_1_3.start_index].loan_index == 0u64);
+    let active_at_1_4: |sources_formation_mod|::PositionBucketRange = |sources_formation_mod|::lookup_active_loans_at(
+        @active_entries[..],
+        active_built.entry_count,
+        1u64,
+        4u64
+    );
+    assert_true(active_at_1_4.start_index == active_at_1_4.end_index);
+
+    // PostRetentionLoanIndex and concurrent_earlier for loan_two (same invocation as 0 & 1, plus loan 0 holds at (1, 3)).
+    mutable scratch_holding: [|sources_formation_mod|::PositionLoanPair; 8] = [
+        |sources_formation_mod|::empty_position_loan_pair(),
+        |sources_formation_mod|::empty_position_loan_pair(),
+        |sources_formation_mod|::empty_position_loan_pair(),
+        |sources_formation_mod|::empty_position_loan_pair(),
+        |sources_formation_mod|::empty_position_loan_pair(),
+        |sources_formation_mod|::empty_position_loan_pair(),
+        |sources_formation_mod|::empty_position_loan_pair(),
+        |sources_formation_mod|::empty_position_loan_pair()
+    ];
+    mutable holding_positions: [|sources_formation_mod|::DescriptorPosition; 8] = [
+        |sources_formation_mod|::empty_descriptor_position(),
+        |sources_formation_mod|::empty_descriptor_position(),
+        |sources_formation_mod|::empty_descriptor_position(),
+        |sources_formation_mod|::empty_descriptor_position(),
+        |sources_formation_mod|::empty_descriptor_position(),
+        |sources_formation_mod|::empty_descriptor_position(),
+        |sources_formation_mod|::empty_descriptor_position(),
+        |sources_formation_mod|::empty_descriptor_position()
+    ];
+    mutable holding_ranges: [|sources_formation_mod|::PositionBucketRange; 8] = [
+        |sources_formation_mod|::empty_position_bucket_range(),
+        |sources_formation_mod|::empty_position_bucket_range(),
+        |sources_formation_mod|::empty_position_bucket_range(),
+        |sources_formation_mod|::empty_position_bucket_range(),
+        |sources_formation_mod|::empty_position_bucket_range(),
+        |sources_formation_mod|::empty_position_bucket_range(),
+        |sources_formation_mod|::empty_position_bucket_range(),
+        |sources_formation_mod|::empty_position_bucket_range()
+    ];
+    mutable holding_indices: [u64; 8];
+    mutable scratch_formed: [|sources_formation_mod|::PositionLoanPair; 4] = [
+        |sources_formation_mod|::empty_position_loan_pair(),
+        |sources_formation_mod|::empty_position_loan_pair(),
+        |sources_formation_mod|::empty_position_loan_pair(),
+        |sources_formation_mod|::empty_position_loan_pair()
+    ];
+    mutable formed_positions: [|sources_formation_mod|::DescriptorPosition; 4] = [
+        |sources_formation_mod|::empty_descriptor_position(),
+        |sources_formation_mod|::empty_descriptor_position(),
+        |sources_formation_mod|::empty_descriptor_position(),
+        |sources_formation_mod|::empty_descriptor_position()
+    ];
+    mutable formed_ranges: [|sources_formation_mod|::PositionBucketRange; 4] = [
+        |sources_formation_mod|::empty_position_bucket_range(),
+        |sources_formation_mod|::empty_position_bucket_range(),
+        |sources_formation_mod|::empty_position_bucket_range(),
+        |sources_formation_mod|::empty_position_bucket_range()
+    ];
+    mutable formed_indices: [u64; 4];
+    mutable by_invocation: [|sources_formation_mod|::InvocationLoanPair; 4] = [
+        |sources_formation_mod|::empty_invocation_loan_pair(),
+        |sources_formation_mod|::empty_invocation_loan_pair(),
+        |sources_formation_mod|::empty_invocation_loan_pair(),
+        |sources_formation_mod|::empty_invocation_loan_pair()
+    ];
+
+    let post_built: |sources_formation_mod|::PostRetentionBuildResult = |sources_formation_mod|::build_post_retention_index(
+        @formed_records[..],
+        3u64,
+        @live_positions[..],
+        @holders[..],
+        @mutable scratch_holding[..],
+        @mutable holding_positions[..],
+        @mutable holding_ranges[..],
+        @mutable holding_indices[..],
+        @mutable scratch_formed[..],
+        @mutable formed_positions[..],
+        @mutable formed_ranges[..],
+        @mutable formed_indices[..],
+        @mutable by_invocation[..]
+    );
+    assert_true(post_built.status == |sources_formation_mod|::STATUS_OK && post_built.invocation_count == 3u64);
+
+    mutable earlier_output: [u64; 8];
+    let earlier_count: u64 = |sources_formation_mod|::collect_concurrent_earlier_loans(
+        2u64,
+        loan_two,
+        @live_positions[..],
+        @holders[..],
+        @holding_positions[..],
+        @holding_ranges[..],
+        @holding_indices[..],
+        post_built.holding_bucket_count,
+        @formed_positions[..],
+        @formed_ranges[..],
+        @formed_indices[..],
+        post_built.formed_bucket_count,
+        @by_invocation[..],
+        post_built.invocation_count,
+        @mutable earlier_output[..]
+    );
+    assert_true(earlier_count == 2u64 && earlier_output[0u64] == 0u64 && earlier_output[1u64] == 1u64);
+
+    // LoanCheckEvent ordering, block site layout, release preparation, and cleanup lookup.
+    let release_event: |sources_formation_mod|::LoanCheckEventKey = |sources_formation_mod|::LoanCheckEventKey {
+        event_kind: |sources_formation_mod|::EVENT_RELEASE,
+        release_index: 0u64,
+        edge_position: 0u64,
+        edge_identifier: 0u64,
+        cleanup_ordinal: 0u64,
+        action_index: 0u64
+    };
+    let cleanup_event_a: |sources_formation_mod|::LoanCheckEventKey = |sources_formation_mod|::LoanCheckEventKey {
+        event_kind: |sources_formation_mod|::EVENT_CLEANUP,
+        release_index: 0u64,
+        edge_position: 0u64,
+        edge_identifier: 4u64,
+        cleanup_ordinal: 1u64,
+        action_index: 0u64
+    };
+    let cleanup_event_b: |sources_formation_mod|::LoanCheckEventKey = |sources_formation_mod|::LoanCheckEventKey {
+        event_kind: |sources_formation_mod|::EVENT_CLEANUP,
+        release_index: 0u64,
+        edge_position: 0u64,
+        edge_identifier: 4u64,
+        cleanup_ordinal: 2u64,
+        action_index: 0u64
+    };
+    assert_true(|sources_formation_mod|::loan_check_event_less(release_event, cleanup_event_a));
+    assert_true(|sources_formation_mod|::loan_check_event_less(cleanup_event_a, cleanup_event_b));
+    assert_true(!|sources_formation_mod|::loan_check_event_less(cleanup_event_b, cleanup_event_a));
+
+    let block_layouts: [|sources_formation_mod|::BlockSiteLayout; 2] = [
+        |sources_formation_mod|::BlockSiteLayout { block_identifier: 2u64, operation_count: 3u64 },
+        |sources_formation_mod|::BlockSiteLayout { block_identifier: 5u64, operation_count: 4u64 }
+    ];
+    mutable block_slots: [u64; 8];
+    mutable block_offsets: [u64; 2];
+    let layout_result: |sources_formation_mod|::PreparedBlockLayoutResult = |sources_formation_mod|::build_block_site_offsets(
+        @block_layouts[..],
+        2u64,
+        @mutable block_slots[..],
+        @mutable block_offsets[..]
+    );
+    assert_true(layout_result.status == |sources_formation_mod|::STATUS_OK && layout_result.total_operation_count == 7u64);
+    assert_true(|sources_formation_mod|::lookup_block_slot(@block_slots[..], 2u64) == 0u64);
+    assert_true(|sources_formation_mod|::lookup_block_slot(@block_slots[..], 5u64) == 1u64);
+    assert_true(|sources_formation_mod|::lookup_block_slot(@block_slots[..], 3u64) == |conflicts_mod|::ABSENT_U64);
+    assert_true(block_offsets[0u64] == 0u64 && block_offsets[1u64] == 3u64);
+
+    // Prepared release op collection: skipped when has_retained_loans=false, validated when true.
+    let release_segments: [|conflicts_mod|::PathSegment; 1] = [|conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 0u64 }];
+    let valid_release_inputs: [|sources_formation_mod|::ReleaseOpInput; 1] = [|sources_formation_mod|::ReleaseOpInput { block_index: 0u64, block_identifier: 2u64, operation_position: 1u64, operation_identifier: 90u64, root_access: |conflicts_mod|::STRUCT_OWNED, root_place: 10u64, segment_start: 0u64, segment_count: 1u64, inline_is_descriptor: true, has_exact_descriptor_identity: true }];
+    mutable prepared_releases: [|sources_formation_mod|::PreparedReleaseOpRecord; 2] = [
+        |sources_formation_mod|::empty_prepared_release_op(),
+        |sources_formation_mod|::empty_prepared_release_op()
+    ];
+    let skipped_releases: |sources_formation_mod|::ReleaseOpsBuildResult = |sources_formation_mod|::collect_prepared_release_ops(
+        false,
+        @valid_release_inputs[..],
+        1u64,
+        @release_segments[..],
+        @mutable prepared_releases[..]
+    );
+    assert_true(skipped_releases.status == |sources_formation_mod|::STATUS_OK && skipped_releases.release_count == 0u64);
+    let collected_releases: |sources_formation_mod|::ReleaseOpsBuildResult = |sources_formation_mod|::collect_prepared_release_ops(
+        true,
+        @valid_release_inputs[..],
+        1u64,
+        @release_segments[..],
+        @mutable prepared_releases[..]
+    );
+    assert_true(collected_releases.status == |sources_formation_mod|::STATUS_OK && collected_releases.release_count == 1u64);
+    assert_true(prepared_releases[0u64].operation_identifier == 90u64 && prepared_releases[0u64].descriptor_root_place == 10u64);
+
+    mutable invalid_release_entry: |sources_formation_mod|::ReleaseOpInput = valid_release_inputs[0u64];
+    invalid_release_entry.root_access = |conflicts_mod|::STRUCT_MUTABLE_BORROW;
+    let invalid_release_inputs: [|sources_formation_mod|::ReleaseOpInput; 1] = [invalid_release_entry];
+    let rejected_releases: |sources_formation_mod|::ReleaseOpsBuildResult = |sources_formation_mod|::collect_prepared_release_ops(
+        true,
+        @invalid_release_inputs[..],
+        1u64,
+        @release_segments[..],
+        @mutable prepared_releases[..]
+    );
+    assert_true(rejected_releases.status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
+
+    // Site effect resolution and Touch vs Loan conflict classification.
+    assert_true(|sources_formation_mod|::operation_change_touch(|sources_formation_mod|::OP_ATOMIC_ACCESS) == |sources_formation_mod|::TOUCH_ATOMIC_CHANGE);
+    assert_true(|sources_formation_mod|::operation_change_touch(|sources_formation_mod|::OP_OTHER) == |sources_formation_mod|::TOUCH_CHANGE);
+
+    let call_upgrade_effect: |sources_formation_mod|::ResolvedSiteEffect = |sources_formation_mod|::resolve_site_effect(|sources_formation_mod|::StorageEffectInput {
+        effect_kind: |sources_formation_mod|::STORAGE_EFFECT_CALL_WRITE,
+        call_write_access: |sources_formation_mod|::CALL_WRITE_BORROW_UPGRADE,
+        base_touch: |sources_formation_mod|::TOUCH_CHANGE,
+        place_root: 10u64,
+        place_segment_start: 0u64,
+        place_segment_count: 0u64,
+        backing_region_kind: |conflicts_mod|::REGION_STORAGE,
+        backing_provider_access: |conflicts_mod|::STRUCT_OWNED,
+        backing_root_place: 10u64,
+        backing_path_start: 0u64,
+        backing_path_length: 0u64,
+        has_provider_referent: true,
+        provider_referent_access: |conflicts_mod|::STRUCT_MUTABLE_BORROW,
+        payload_region_kind: |conflicts_mod|::REGION_STORAGE,
+        payload_provider_access: |conflicts_mod|::STRUCT_OWNED,
+        payload_root_place: 0u64,
+        payload_path_start: 0u64,
+        payload_path_length: 0u64,
+        storage_region_kind: |conflicts_mod|::REGION_STORAGE,
+        storage_provider_access: |conflicts_mod|::STRUCT_OWNED,
+        storage_root_place: 0u64,
+        storage_path_start: 0u64,
+        storage_path_length: 0u64
+    });
+    assert_true(call_upgrade_effect.region_kind == |conflicts_mod|::REGION_PROVIDER && call_upgrade_effect.touch == |sources_formation_mod|::TOUCH_CALL_UPGRADE);
+
+    let cleanup_entries: [|sources_formation_mod|::CleanupEffectKey; 2] = [
+        |sources_formation_mod|::CleanupEffectKey {
+            edge_identifier: 3u64,
+            cleanup_ordinal: 0u64,
+            cleaned_root_place: 10u64,
+            cleaned_path_start: 0u64,
+            cleaned_path_length: 0u64,
+            has_accesses: false,
+            access_start: 0u64,
+            access_count: 0u64
+        },
+        |sources_formation_mod|::CleanupEffectKey {
+            edge_identifier: 3u64,
+            cleanup_ordinal: 2u64,
+            cleaned_root_place: 11u64,
+            cleaned_path_start: 0u64,
+            cleaned_path_length: 0u64,
+            has_accesses: true,
+            access_start: 0u64,
+            access_count: 1u64
+        }
+    ];
+    let found_cleanup: |sources_formation_mod|::CleanupLookupResult = |sources_formation_mod|::lookup_cleanup_effect(@cleanup_entries[..], 2u64, 3u64, 2u64);
+    assert_true(found_cleanup.found && found_cleanup.entry_index == 1u64);
+    let missed_cleanup: |sources_formation_mod|::CleanupLookupResult = |sources_formation_mod|::lookup_cleanup_effect(@cleanup_entries[..], 2u64, 3u64, 1u64);
+    assert_true(!missed_cleanup.found && missed_cleanup.entry_index == 1u64);
+
+    // Touch vs Loan verdicts: AtomicChange permitted against shared, rejected against exclusive; NativeWrite ignores proved_distinct.
+    let empty_steps: [|sources_formation_mod|::DescriptorContentsStep; 1] = [|sources_formation_mod|::DescriptorContentsStep { step_kind: |sources_formation_mod|::CONTENTS_STEP_ELEMENT, segment_kind: 0u64, segment_value: 0u64 }];
+    let empty_segments: [|conflicts_mod|::PathSegment; 1] = [|conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 0u64 }];
+    let touched_place: |sources_formation_mod|::LineageSlice = |sources_formation_mod|::LineageSlice {
+        root_place: 0u64,
+        segment_start: 0u64,
+        segment_count: 0u64
+    };
+    let touched_region: |conflicts_mod|::LoanRegionSpec = |sources_formation_mod|::make_loan_region_spec(
+        |conflicts_mod|::REGION_STORAGE,
+        |conflicts_mod|::STRUCT_OWNED,
+        0u64,
+        0u64,
+        0u64
+    );
+
+    let atomic_on_shared: |sources_formation_mod|::SiteTouchVerdict = |sources_formation_mod|::classify_site_touch_against_loan(
+        |sources_formation_mod|::TOUCH_ATOMIC_CHANGE,
+        loan_zero,
+        touched_place,
+        touched_region,
+        @empty_steps[..],
+        @empty_segments[..],
+        false,
+        false,
+        false
+    );
+    assert_true(atomic_on_shared.conflict == |conflicts_mod|::CONFLICT_NONE && atomic_on_shared.spared);
+
+    let change_on_shared: |sources_formation_mod|::SiteTouchVerdict = |sources_formation_mod|::classify_site_touch_against_loan(
+        |sources_formation_mod|::TOUCH_CHANGE,
+        loan_zero,
+        touched_place,
+        touched_region,
+        @empty_steps[..],
+        @empty_segments[..],
+        false,
+        false,
+        false
+    );
+    assert_true(change_on_shared.conflict == |conflicts_mod|::CONFLICT_CHANGE_WHILE_BORROWED && change_on_shared.requires_exclusive_descendant);
+
+    let read_on_exclusive: |sources_formation_mod|::SiteTouchVerdict = |sources_formation_mod|::classify_site_touch_against_loan(
+        |sources_formation_mod|::TOUCH_READ,
+        loan_one,
+        touched_place,
+        touched_region,
+        @empty_steps[..],
+        @empty_segments[..],
+        false,
+        false,
+        false
+    );
+    assert_true(read_on_exclusive.conflict == |conflicts_mod|::CONFLICT_OBSERVE_WHILE_EXCLUSIVE);
+
+    // NativeWrite cannot be exempted by proved_distinct_elements!
+    let native_write_distinct: |sources_formation_mod|::SiteTouchVerdict = |sources_formation_mod|::classify_site_touch_against_loan(
+        |sources_formation_mod|::TOUCH_NATIVE_WRITE,
+        loan_one,
+        touched_place,
+        touched_region,
+        @empty_steps[..],
+        @empty_segments[..],
+        true,
+        false,
+        false
+    );
+    assert_true(native_write_distinct.conflict == |conflicts_mod|::CONFLICT_CHANGE_WHILE_BORROWED && !native_write_distinct.spared);
+
+    // Ordinary Change IS exempted by proved_distinct_elements.
+    let ordinary_change_distinct: |sources_formation_mod|::SiteTouchVerdict = |sources_formation_mod|::classify_site_touch_against_loan(
+        |sources_formation_mod|::TOUCH_CHANGE,
+        loan_one,
+        touched_place,
+        touched_region,
+        @empty_steps[..],
+        @empty_segments[..],
+        true,
+        false,
+        false
+    );
+    assert_true(ordinary_change_distinct.conflict == |conflicts_mod|::CONFLICT_NONE && ordinary_change_distinct.spared);
+}
