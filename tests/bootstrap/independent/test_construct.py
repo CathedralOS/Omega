@@ -246,6 +246,41 @@ class ConstructionInputTests(unittest.TestCase):
 
 
 class GenerationBehaviorTests(unittest.TestCase):
+    def test_replay_binds_the_original_native_constructor_observation(self):
+        import whole_rebuild as rebuild
+
+        tape = b'first tape'
+        packet = construct.digest(b'input')
+        runner = construct.digest(b'constructor')
+        report = dict(input_sha256=packet, source_revision='a' * 40, closed_set_version=2,
+                      units=3, build_units=1, epsilon_compiler_sha256=runner,
+                      first_generation=dict(route='constructor', runner_sha256=runner))
+        stage = dict(stage='build-omega-1', runner_sha256=runner, input_sha256=packet,
+                     exit=0, epsilon_exit=0, stdout_bytes=5 + len(tape),
+                     stdout_sha256=construct.digest(bytes(5) + tape),
+                     stderr_bytes=0, stderr_sha256=construct.digest(b''))
+        prior = dict(report, verified=True, first_tape_sha256=construct.digest(tape), stages=[stage])
+        rebuild.verify_rebuild(prior, report, tape)
+        for field, replacement in (
+            ('verified', 1), ('verified', False), ('input_sha256', runner),
+            ('first_generation', dict(route='direct-delta', runner_sha256=runner)),
+            ('epsilon_compiler_sha256', packet), ('source_revision', 'b' * 40),
+            ('units', 4), ('build_units', True), ('closed_set_version', 1),
+            ('first_tape_sha256', packet), ('stages', []), ('stages', [None]),
+        ):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                rebuild.verify_rebuild({**prior, field: replacement}, report, tape)
+        for field, replacement in (
+            ('stage', 'omega-1-return-42'), ('runner_sha256', packet), ('input_sha256', runner),
+            ('exit', False), ('exit', 1), ('epsilon_exit', 2), ('stdout_bytes', len(tape)),
+            ('stdout_sha256', construct.digest(tape)), ('stderr_bytes', 1), ('stderr_sha256', runner),
+        ):
+            with self.subTest(stage=field), self.assertRaises(ValueError):
+                changed = dict(prior, stages=[{**stage, field: replacement}])
+                rebuild.verify_rebuild(changed, report, tape)
+        with self.assertRaises(ValueError):
+            rebuild.verify_rebuild(prior, report, tape + b'changed')
+
     def test_individually_valid_refusals_must_agree(self):
         import whole_rebuild as rebuild
 
@@ -278,9 +313,11 @@ class GenerationBehaviorTests(unittest.TestCase):
         from unittest.mock import patch
         import whole_rebuild as rebuild
 
-        cases = rebuild.compiler_cases(['byte_literals', 'word_literal_overflow'])
+        cases = rebuild.compiler_cases(['byte_literals', 'word_literal_overflow', 'byte_arguments', 'scalar_constants'])
         entries = {row[0]: row for row in cases}
         self.assertEqual(len(entries), len(cases))
+        self.assertEqual(entries['byte_arguments-literal-over'][3], (249,))
+        self.assertEqual(entries['scalar_constants-word-byte-cast'][3], (249,))
         self.assertEqual(entries['byte_literals-over-local'][3], (249,))
         self.assertEqual(entries['word_literal_overflow-over-word'][3], (246,))
         program = next(row for row in cases if row[0].startswith('byte_literals-') and row[2] is not None)

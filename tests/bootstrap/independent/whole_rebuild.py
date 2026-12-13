@@ -35,14 +35,42 @@ def verify_receipt(packet, receipt, tape, producer_hash):
         "input_sha256": digest(packet), "tape_bytes": len(tape), "tape_sha256": digest(tape),
         "stdout_bytes": len(framed), "stdout_sha256": digest(framed),
     }
-    if not isinstance(receipt, dict):
-        raise ValueError("first-generation receipt must be an object")
-    for key, value in expected.items():
-        actual = receipt.get(key)
-        if type(actual) is not type(value) or actual != value:
-            raise ValueError(f"first-generation receipt disagrees at {key}")
+    require_fields(receipt, expected, "first-generation receipt")
     if not tape:
         raise ValueError("first-generation tape is empty")
+
+
+def require_fields(record, expected, name):
+    if not isinstance(record, dict):
+        raise ValueError(f"{name} must be an object")
+    for key, value in expected.items():
+        actual = record.get(key)
+        if type(actual) is not type(value) or actual != value:
+            raise ValueError(f"{name} disagrees at {key}")
+
+
+def verify_rebuild(prior, report, tape):
+    # Only reuse a directly observed constructor run. A replay starts with
+    # the controls, so it cannot stand in for the original observation.
+    require_fields(prior, {
+        "verified": True, "input_sha256": report["input_sha256"],
+        "source_revision": report.get("source_revision"),
+        "closed_set_version": report["closed_set_version"],
+        "units": report["units"], "build_units": report["build_units"],
+        "first_generation": report["first_generation"],
+        "epsilon_compiler_sha256": report["epsilon_compiler_sha256"],
+        "first_tape_sha256": digest(tape),
+    }, "prior rebuild")
+    stages = prior.get("stages")
+    if not isinstance(stages, list) or not stages or not tape:
+        raise ValueError("missing first-generation observation or tape")
+    framed = bytes(5) + tape
+    require_fields(stages[0], {
+        "stage": "build-omega-1", "runner_sha256": report["epsilon_compiler_sha256"],
+        "input_sha256": report["input_sha256"], "exit": 0, "epsilon_exit": 0,
+        "stdout_bytes": len(framed), "stdout_sha256": digest(framed),
+        "stderr_bytes": 0, "stderr_sha256": digest(b""),
+    }, "constructor observation")
 
 
 def observe(directory, report, runner, packet, label):
@@ -84,6 +112,8 @@ CONSTRUCTION_REFUSALS = {
     "record_operands": 249,
     "byte_call_results": 249,
     "byte_bindings": 249,
+    "byte_arguments": 249,
+    "scalar_constants": 249,
     "byte_literals": 249,
     "word_immediates": 249,
     "word_literal_overflow": 246,
@@ -172,8 +202,11 @@ def main():
     parser.add_argument("input", type=Path, help="product.bin captured by construct.py")
     parser.add_argument("first_runner", type=Path, help="seed-built executable for the selected first-generation route")
     parser.add_argument("output", type=Path, help="fresh directory for tapes and evidence")
-    parser.add_argument("--reuse-tape", type=Path,
-                        help="reuse a previous --epsilon-compiler output and its matching input.result.json")
+    reuse = parser.add_mutually_exclusive_group()
+    reuse.add_argument("--reuse-tape", type=Path,
+                       help="reuse a previous --epsilon-compiler output and its matching input.result.json")
+    reuse.add_argument("--reuse-rebuild", type=Path, metavar="DIRECTORY",
+                       help="reuse omega-1.tape from a verified native constructor run in this directory")
     parser.add_argument("--deployment-revision", metavar="COMMIT",
                         help="check a v2 packet against this immutable production source revision")
     parser.add_argument("--first-route", choices=("constructor", "epsilon-evaluator", "direct-delta"),
@@ -188,8 +221,8 @@ def main():
         parser.error("select each --compiler-cases suite only once")
     if args.bootstrap_revision and args.first_mode == "constructor":
         parser.error("--bootstrap-revision applies to interpreted source; a compiled constructor is identified by its digest")
-    if args.reuse_tape and args.first_mode != "constructor":
-        parser.error("--reuse-tape requires the native constructor receipt written by construct.py")
+    if (args.reuse_tape or args.reuse_rebuild) and args.first_mode != "constructor":
+        parser.error("first-generation reuse requires the native constructor route")
     cases = compiler_cases(args.compiler_cases)
     packet = args.input.read_bytes()
     # Reconstruct the selected source tree once to rule out a substitute customer.
@@ -218,7 +251,13 @@ def main():
     report["compiler_cases"] = [name for name, *_ in cases]
     run = partial(observe, directory, report)
     try:
-        if args.reuse_tape:
+        if args.reuse_rebuild:
+            prior_bytes = (args.reuse_rebuild / "result.json").read_bytes()
+            prior = json.loads(prior_bytes)
+            first = (args.reuse_rebuild / "omega-1.tape").read_bytes()
+            verify_rebuild(prior, report, first)
+            report["reused_rebuild_sha256"] = digest(prior_bytes)
+        elif args.reuse_tape:
             first = args.reuse_tape.read_bytes()
             receipt_path = args.input.with_suffix(".result.json")
             receipt_bytes = receipt_path.read_bytes()
@@ -245,6 +284,8 @@ def main():
                 if rebuilt != previous:
                     raise ValueError("Omega generations two and three differ")
             previous = rebuilt
+        if args.reuse_rebuild and prior.get("reproduced_tape_sha256") != digest(previous):
+            raise ValueError("reproduced tape differs from the prior rebuild")
         report.update(verified=True, reproduced_tape_sha256=digest(previous))
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         report["failure"] = str(error)

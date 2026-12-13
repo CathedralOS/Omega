@@ -1251,6 +1251,30 @@ completed first generation, add `--reuse-tape PATH` and supply the matching
 `product.result.json` from `construct.py --epsilon-compiler` beside the input.
 A refusal leaves the recorded stages available for inspection.
 
+### Repeat the controls on a verified constructor build
+
+On the [368-unit Linux run](../../../wiki/development/bootstrap/linux-construction.md)
+the constructor took about 79 minutes and each Omega self-build took about
+seven seconds. To add controls after a successful native run, keep the
+original directory and select a fresh output directory. Use the same
+constructor executable, packet and deployment revision as the original.
+
+```sh
+python3 tests/bootstrap/independent/whole_rebuild.py \
+    --deployment-revision "$revision" --reuse-rebuild "$work/self-rebuild" \
+    --compiler-cases record_operands --compiler-cases byte_call_results \
+    "$work/product.bin" "$work/omega" "$work/replay"
+```
+
+The verifier checks `omega-1.tape` against the original `result.json`,
+including the constructor identity, both exit codes and the exact framed
+output. Supply a trusted original run that executed the constructor
+directly. A replay cannot serve as that original. The new report records
+its predecessor's digest. Both generations compile and execute the
+requested controls again, rebuild the frozen packet and reproduce the
+original fixed point. On deployments with the corresponding checks, add
+`--compiler-cases byte_arguments` and `--compiler-cases scalar_constants`.
+
 ### Interpret Epsilon for the first generation
 
 The self-rebuild verifier can start from the Delta-written Epsilon
