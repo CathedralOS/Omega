@@ -633,6 +633,49 @@ fn referenced_compaction(
     Some((kept_assumptions, kept_axioms))
 }
 
+/// Keep the premise rows cited by this proof evidence and renumber their
+/// references in place before resolving knowledge rows to propositions.
+pub(super) fn compact_premise_rows<'a>(
+    proof_evidence: &mut ProofEvidenceEnvelope,
+    assumption_rows: &'a [KnowledgeId],
+    axiom_rows: &'a [KnowledgeId],
+) -> (
+    std::borrow::Cow<'a, [KnowledgeId]>,
+    std::borrow::Cow<'a, [KnowledgeId]>,
+) {
+    let old_ambient = assumption_rows.len();
+    let old_graph_axioms = axiom_rows.len();
+    let Some((kept_assumptions, kept_axioms)) =
+        referenced_compaction(old_ambient, old_graph_axioms, &proof_evidence.proof)
+    else {
+        return (
+            std::borrow::Cow::Borrowed(assumption_rows),
+            std::borrow::Cow::Borrowed(axiom_rows),
+        );
+    };
+    let mut remapped = RemappedProofNodes::default();
+    remap_proof_indices(
+        &mut proof_evidence.proof,
+        old_ambient,
+        old_graph_axioms,
+        &kept_assumptions,
+        &kept_axioms,
+        &mut remapped,
+    );
+    let kept_assumption_rows = kept_assumptions
+        .into_iter()
+        .map(|assumption_index| assumption_rows[assumption_index])
+        .collect();
+    let kept_axiom_rows = kept_axioms
+        .into_iter()
+        .map(|axiom_index| axiom_rows[axiom_index])
+        .collect();
+    (
+        std::borrow::Cow::Owned(kept_assumption_rows),
+        std::borrow::Cow::Owned(kept_axiom_rows),
+    )
+}
+
 /// Keep the premises cited by this proof evidence and renumber their references.
 pub(super) fn compact_premises(
     proof_evidence: &mut ProofEvidenceEnvelope,
@@ -1048,5 +1091,63 @@ mod tests {
             "compaction must preserve shared Arc<ProofNode> conjunction DAGs"
         );
         assert!(matches!(left_conj.rule, ProofRule::Assumption { index: 0 }));
+    }
+
+    #[test]
+    fn compact_premise_rows_matches_compact_premises_without_resolving_unused_rows() {
+        let unused_assumption =
+            Proposition::Atom(semantic_vocabulary::PropositionId::new(10).unwrap());
+        let cited_assumption =
+            Proposition::Atom(semantic_vocabulary::PropositionId::new(11).unwrap());
+        let unused_axiom = Proposition::Atom(semantic_vocabulary::PropositionId::new(12).unwrap());
+        let cited_axiom = Proposition::Atom(semantic_vocabulary::PropositionId::new(13).unwrap());
+        let combined =
+            Proposition::Conjunction(vec![cited_assumption.clone(), cited_axiom.clone()]);
+
+        let proof_template = ProofEvidenceEnvelope {
+            identity: EvidenceIdentity::new(7).unwrap(),
+            proof_system_marker: ProofSystemMarker::CURRENT,
+            proof: ProofNode {
+                conclusion: combined,
+                rule: ProofRule::ConjunctionIntroduction(vec![
+                    Arc::new(ProofNode {
+                        conclusion: cited_assumption.clone(),
+                        rule: ProofRule::Assumption { index: 1 },
+                    }),
+                    Arc::new(ProofNode {
+                        conclusion: cited_axiom.clone(),
+                        rule: ProofRule::SemanticAxiom { index: 1 },
+                    }),
+                ]),
+            },
+        };
+        let assumption_rows = vec![
+            KnowledgeId::new(1).unwrap(),
+            KnowledgeId::new(2).unwrap(),
+            KnowledgeId::new(3).unwrap(),
+        ];
+        let axiom_rows = vec![KnowledgeId::new(4).unwrap(), KnowledgeId::new(5).unwrap()];
+
+        let mut rows_first_proof = proof_template.clone();
+        let (kept_assumption_rows, kept_axiom_rows) =
+            compact_premise_rows(&mut rows_first_proof, &assumption_rows, &axiom_rows);
+
+        let mut propositions_first_proof = proof_template;
+        let mut assumptions = vec![
+            unused_assumption.clone(),
+            cited_assumption.clone(),
+            unused_assumption,
+        ];
+        let mut axioms = vec![unused_axiom, cited_axiom.clone()];
+        compact_premises(&mut propositions_first_proof, &mut assumptions, &mut axioms);
+
+        assert_eq!(
+            kept_assumption_rows.as_ref(),
+            &[KnowledgeId::new(2).unwrap()]
+        );
+        assert_eq!(kept_axiom_rows.as_ref(), &[KnowledgeId::new(5).unwrap()]);
+        assert_eq!(rows_first_proof, propositions_first_proof);
+        assert_eq!(assumptions, vec![cited_assumption]);
+        assert_eq!(axioms, vec![cited_axiom]);
     }
 }
