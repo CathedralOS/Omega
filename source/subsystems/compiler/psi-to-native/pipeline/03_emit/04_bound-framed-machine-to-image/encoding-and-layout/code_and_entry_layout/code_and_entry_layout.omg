@@ -115,47 +115,102 @@ public machine validate_and_collect_fragment_spans(
     }
 }
 
-machine insert_region_loop(
+machine region_lt(
+    left_region: NativeCodeRegion,
+    right_region: NativeCodeRegion
+) -> bool {
+    left_region.section_offset < right_region.section_offset || (left_region.section_offset == right_region.section_offset && left_region.length < right_region.length)
+}
+
+machine sift_down_regions(
     regions: @mutable [NativeCodeRegion],
-    key: NativeCodeRegion,
-    pos: u64
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < regions.length
-    terminates by pos
+    requires heap_count <= regions.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            regions[0u64] = key;
-        },
-        false -> {
-            let prev: NativeCodeRegion = regions[pos - 1u64];
-            match prev.section_offset > key.section_offset {
-                false -> {
-                    regions[pos] = key;
-                },
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < regions.length {
+                false -> {},
                 true -> {
-                    regions[pos] = prev;
-                    insert_region_loop(regions, key, pos - 1u64)
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < regions.length {
+                        true ->
+                            match region_lt(regions[left_child], regions[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match region_lt(regions[root_index], regions[best_child]) {
+                        false -> {},
+                        true -> {
+                            let saved_root: NativeCodeRegion = regions[root_index];
+                            regions[root_index] = regions[best_child];
+                            regions[best_child] = saved_root;
+                            sift_down_regions(regions, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_regions_loop(
+machine build_regions_heap(
     regions: @mutable [NativeCodeRegion],
-    count: u64,
-    index: u64
+    remaining_roots: u64,
+    region_count: u64
 )
-    requires count <= regions.length && index <= count
-    terminates by count - index
+    requires region_count <= regions.length && remaining_roots <= region_count
+    terminates by remaining_roots
 {
-    match index >= count {
+    match remaining_roots == 0u64 {
         true -> {},
         false -> {
-            let key: NativeCodeRegion = regions[index];
-            insert_region_loop(regions, key, index);
-            sort_regions_loop(regions, count, index + 1u64)
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_regions(regions, root_index, region_count, 64u64);
+            build_regions_heap(regions, root_index, region_count)
+        }
+    }
+}
+
+machine drain_regions_heap(
+    regions: @mutable [NativeCodeRegion],
+    heap_count: u64
+)
+    requires heap_count <= regions.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_region: NativeCodeRegion = regions[0u64];
+            regions[0u64] = regions[last_index];
+            regions[last_index] = top_region;
+            sift_down_regions(regions, 0u64, last_index, 64u64);
+            drain_regions_heap(regions, last_index)
+        }
+    }
+}
+
+machine sort_regions_heapsort(
+    regions: @mutable [NativeCodeRegion],
+    region_count: u64
+)
+    requires region_count <= regions.length
+{
+    match region_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_regions_heap(regions, region_count / 2u64, region_count);
+            drain_regions_heap(regions, region_count)
         }
     }
 }
@@ -217,7 +272,7 @@ public machine canonical_regions(
         false -> CanonicalRegionsResult { ok: false, count: 0u64 },
         true -> {
             match count > 1u64 {
-                true -> sort_regions_loop(regions, count, 1u64),
+                true -> sort_regions_heapsort(regions, count),
                 false -> {}
             };
             coalesce_regions_loop(regions, count, 0u64, 0u64, 0u64)

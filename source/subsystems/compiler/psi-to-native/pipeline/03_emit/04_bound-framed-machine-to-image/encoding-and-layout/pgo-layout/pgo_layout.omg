@@ -586,43 +586,95 @@ machine flip_cand_better(
     }
 }
 
-machine insert_flip_step(
-    cands: @mutable [FlipCandidate],
-    pos: u64
+machine sift_down_flip_cands(
+    candidates: @mutable [FlipCandidate],
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < cands.length
-    terminates by pos
+    requires heap_count <= candidates.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    transition (pos == 0u64) {
-        true -> {},
-        false -> {
-            let prev: FlipCandidate = cands[pos - 1u64];
-            let cur: FlipCandidate = cands[pos];
-            match flip_cand_better(cur, prev) {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < candidates.length {
+                false -> {},
                 true -> {
-                    cands[pos - 1u64] = cur;
-                    cands[pos] = prev;
-                    insert_flip_step(cands, pos - 1u64)
-                },
-                false -> {}
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < candidates.length {
+                        true ->
+                            match flip_cand_better(candidates[left_child], candidates[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match flip_cand_better(candidates[root_index], candidates[best_child]) {
+                        false -> {},
+                        true -> {
+                            let saved_root: FlipCandidate = candidates[root_index];
+                            candidates[root_index] = candidates[best_child];
+                            candidates[best_child] = saved_root;
+                            sift_down_flip_cands(candidates, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-machine sort_flip_cands_loop(
-    cands: @mutable [FlipCandidate],
-    len: u64,
-    idx: u64
+machine build_flip_cands_heap(
+    candidates: @mutable [FlipCandidate],
+    remaining_roots: u64,
+    candidate_count: u64
 )
-    requires len <= cands.length && idx <= len
-    terminates by len - idx
+    requires candidate_count <= candidates.length && remaining_roots <= candidate_count
+    terminates by remaining_roots
 {
-    transition (idx < len) {
-        false -> {},
-        true -> {
-            insert_flip_step(cands, idx);
-            sort_flip_cands_loop(cands, len, idx + 1u64)
+    match remaining_roots == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_flip_cands(candidates, root_index, candidate_count, 64u64);
+            build_flip_cands_heap(candidates, root_index, candidate_count)
+        }
+    }
+}
+
+machine drain_flip_cands_heap(
+    candidates: @mutable [FlipCandidate],
+    heap_count: u64
+)
+    requires heap_count <= candidates.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_candidate: FlipCandidate = candidates[0u64];
+            candidates[0u64] = candidates[last_index];
+            candidates[last_index] = top_candidate;
+            sift_down_flip_cands(candidates, 0u64, last_index, 64u64);
+            drain_flip_cands_heap(candidates, last_index)
+        }
+    }
+}
+
+machine sort_flip_cands_heapsort(
+    candidates: @mutable [FlipCandidate],
+    candidate_count: u64
+)
+    requires candidate_count <= candidates.length
+{
+    match candidate_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_flip_cands_heap(candidates, candidate_count / 2u64, candidate_count);
+            drain_flip_cands_heap(candidates, candidate_count)
         }
     }
 }
@@ -641,43 +693,95 @@ machine jump_cand_better(
     }
 }
 
-machine insert_jump_step(
-    cands: @mutable [JumpCandidate],
-    pos: u64
+machine sift_down_jump_cands(
+    candidates: @mutable [JumpCandidate],
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < cands.length
-    terminates by pos
+    requires heap_count <= candidates.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    transition (pos == 0u64) {
-        true -> {},
-        false -> {
-            let prev: JumpCandidate = cands[pos - 1u64];
-            let cur: JumpCandidate = cands[pos];
-            match jump_cand_better(cur, prev) {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < candidates.length {
+                false -> {},
                 true -> {
-                    cands[pos - 1u64] = cur;
-                    cands[pos] = prev;
-                    insert_jump_step(cands, pos - 1u64)
-                },
-                false -> {}
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < candidates.length {
+                        true ->
+                            match jump_cand_better(candidates[left_child], candidates[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match jump_cand_better(candidates[root_index], candidates[best_child]) {
+                        false -> {},
+                        true -> {
+                            let saved_root: JumpCandidate = candidates[root_index];
+                            candidates[root_index] = candidates[best_child];
+                            candidates[best_child] = saved_root;
+                            sift_down_jump_cands(candidates, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-machine sort_jump_cands_loop(
-    cands: @mutable [JumpCandidate],
-    len: u64,
-    idx: u64
+machine build_jump_cands_heap(
+    candidates: @mutable [JumpCandidate],
+    remaining_roots: u64,
+    candidate_count: u64
 )
-    requires len <= cands.length && idx <= len
-    terminates by len - idx
+    requires candidate_count <= candidates.length && remaining_roots <= candidate_count
+    terminates by remaining_roots
 {
-    transition (idx < len) {
-        false -> {},
-        true -> {
-            insert_jump_step(cands, idx);
-            sort_jump_cands_loop(cands, len, idx + 1u64)
+    match remaining_roots == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_jump_cands(candidates, root_index, candidate_count, 64u64);
+            build_jump_cands_heap(candidates, root_index, candidate_count)
+        }
+    }
+}
+
+machine drain_jump_cands_heap(
+    candidates: @mutable [JumpCandidate],
+    heap_count: u64
+)
+    requires heap_count <= candidates.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_candidate: JumpCandidate = candidates[0u64];
+            candidates[0u64] = candidates[last_index];
+            candidates[last_index] = top_candidate;
+            sift_down_jump_cands(candidates, 0u64, last_index, 64u64);
+            drain_jump_cands_heap(candidates, last_index)
+        }
+    }
+}
+
+machine sort_jump_cands_heapsort(
+    candidates: @mutable [JumpCandidate],
+    candidate_count: u64
+)
+    requires candidate_count <= candidates.length
+{
+    match candidate_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_jump_cands_heap(candidates, candidate_count / 2u64, candidate_count);
+            drain_jump_cands_heap(candidates, candidate_count)
         }
     }
 }
@@ -1355,7 +1459,7 @@ public machine compute_pgo_block_layout(
                     let f_len: u64 = collect_flip_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, 0u64, flip_cands, 0u64);
                     match f_len > 1u64 {
                         true -> {
-                            sort_flip_cands_loop(flip_cands, f_len, 1u64);
+                            sort_flip_cands_heapsort(flip_cands, f_len);
                         },
                         false -> {}
                     };
@@ -1367,7 +1471,7 @@ public machine compute_pgo_block_layout(
                     let j_len: u64 = collect_jump_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, 0u64, jump_cands, 0u64);
                     match j_len > 1u64 {
                         true -> {
-                            sort_jump_cands_loop(jump_cands, j_len, 1u64);
+                            sort_jump_cands_heapsort(jump_cands, j_len);
                         },
                         false -> {}
                     };
