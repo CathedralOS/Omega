@@ -226,6 +226,10 @@ public machine scan_one_contract_clause(
             transition {
                 prefix == 0 -> push_runtime(src, ts, i, end_i, kind, first_p, p_cnt, prog),
                 prefix == end_i -> push_clause(src, ts, i, end_i, kind, first_p, p_cnt, fgp, gpc, grp_id, prog),
+                // A reflexive atom in a compound predicate is a Boolean guard,
+                // not a standalone equation defining the type argument.
+                i < 4092 && prefix == i + 3 && |icor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT && |icor|::find_type_gparam_idx(src, prog, fgp, gpc, ts.tokens[i].start, ts.tokens[i].len) == |icor|::find_type_gparam_idx(src, prog, fgp, gpc, ts.tokens[i + 2].start, ts.tokens[i + 2].len) ->
+                    push_runtime(src, ts, i, end_i, kind, first_p, p_cnt, prog),
                 prefix > i && prefix < end_i && prefix + 1 < end_i -> {
                     let equations: u64 = |ityp|::try_record_type_eq_req(src, ts, i, prefix, fgp, gpc, grp_id, prog);
                     transition equations == 1 {

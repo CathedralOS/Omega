@@ -512,8 +512,7 @@ machine tws_step_app_args(
                     true -> {
                         prog.member_count = prog.member_count + mc;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 prog.mods.active_fid = prog.decls[did].file_id;
                 stk.mode = 1;
@@ -674,8 +673,7 @@ machine tws_step_app_args(
                     true -> {
                         prog.variant_count = prog.variant_count + vc;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 prog.mods.active_fid = prog.decls[did].file_id;
                 stk.mode = 1;
@@ -1881,8 +1879,7 @@ machine tws_step_deliver(
             true -> {
                 stk.alias_depth = stk.alias_depth - 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         prog.mods.active_fid = stk.frames[top].saved_fid;
         stk.sp = top;
@@ -2015,8 +2012,7 @@ machine tws_step_deliver(
         let idx: u64 = stk.frames[top].u3;
         match stk.val.ok && idx < 16 {
             true -> commit_ty_arg(prog, stk, top, idx),
-            _ -> {
-            }
+            _ -> {}
         };
         tws_step_app_args(src, prog, mono, stk, base_depth);
         machine commit_ty_arg(
@@ -4362,6 +4358,132 @@ public machine parse_explicit_gargs(
     }
 }
 
+// The equality table spells a finite domain only when every alternative
+// binds the same single unrestricted type parameter. Other binders and
+// intersections still need their own admission proofs.
+public machine queue_finite_types(
+    source: @[u8],
+    program: @mutable |pops|::ProgramArena,
+    table: @mutable |mcor|::MonoTable,
+    template: u64
+) -> bool
+    requires template < |arena|::MAX_DECLS
+    terminates?
+{
+    let declaration: |ptab|::Decl = program.decls[template];
+    let parameter: u64 = declaration.first_gparam;
+    let first: u64 = declaration.first_req;
+    let count: u64 = declaration.req_count;
+    transition {
+        declaration.gparam_count != 1 || declaration.parent_decl != 0 || count == 0 -> true,
+        parameter == 0 || parameter >= |arena|::MAX_GPARAMS || first >= |arena|::MAX_REQS || count > |arena|::MAX_REQS - first ->
+            |mcor|::fail_mono(table, |arena|::CHK_GENERIC_ARITY, declaration.name_start),
+        program.gparams[parameter].kind != |arena|::GPARAM_TYPE || program.gparams[parameter].prop_bound != 0 || program.gparams[parameter].trait_decl_id != 0 ->
+            true,
+        _ -> {
+            let end: u64 = first + count;
+            let group: u64 = equality_group(source, program, template, first, end, 0);
+            transition {
+                group == 0 -> true,
+                _ -> {
+                    let saved: u64 = program.mods.active_fid;
+                    program.mods.active_fid = match declaration.file_id > 0 {
+                        true -> declaration.file_id,
+                        _ -> saved
+                    };
+                    let checked: bool = queue(source, program, table, template, first, end);
+                    program.mods.active_fid = saved;
+                    checked
+                }
+            }
+        }
+    }
+
+    machine equality_group(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        template: u64,
+        cursor: u64,
+        end: u64,
+        key: u64
+    ) -> u64
+        terminates?
+    {
+        transition cursor < end && cursor < |arena|::MAX_REQS {
+            true -> {
+                let clause: |ptab|::ReqClause = program.reqs[cursor];
+                transition {
+                    clause.op != |arena|::REQ_TYPE_EQ -> equality_group(source, program, template, cursor + 1, end, key),
+                    (clause.param_index & 15) != 1 || (clause.param_index >> 4) >= 8 || (key != 0 && key != clause.param_index) -> 0,
+                    // In a disjunction a reflexive alternative leaves the domain open.
+                    // A lone reflexive equation instead defines the binder cyclically.
+                    (key != 0 || (cursor + 1 < end && cursor + 1 < |arena|::MAX_REQS && program.reqs[cursor + 1].op == |arena|::REQ_TYPE_EQ && program.reqs[cursor + 1].param_index == clause.param_index)) && |mcor|::find_non_lt_gparam(source, program, template, |arena|::GPARAM_TYPE, clause.imm >> 32, clause.imm & 4294967295) != 0 ->
+                        0,
+                    _ -> equality_group(source, program, template, cursor + 1, end, clause.param_index)
+                }
+            },
+            _ -> key
+        }
+    }
+
+    machine queue(
+        source: @[u8],
+        program: @mutable |pops|::ProgramArena,
+        table: @mutable |mcor|::MonoTable,
+        template: u64,
+        cursor: u64,
+        end: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            cursor == end -> true,
+            cursor < end && cursor < |arena|::MAX_REQS -> {
+                let clause: |ptab|::ReqClause = program.reqs[cursor];
+                let admitted: bool = clause.op != |arena|::REQ_TYPE_EQ || admit(source, program, table, template, clause.imm);
+                transition admitted {
+                    true -> queue(source, program, table, template, cursor + 1, end),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine admit(
+        source: @[u8],
+        program: @mutable |pops|::ProgramArena,
+        table: @mutable |mcor|::MonoTable,
+        template: u64,
+        span: u64
+    ) -> bool
+        terminates?
+    {
+        let start: u64 = span >> 32;
+        let length: u64 = span & 4294967295;
+        let empty: |mcor|::TypeSubst = empty_subst();
+        mutable candidate: |mcor|::TypeSubst = empty_subst();
+        transition length > 0 && |mcor|::find_non_lt_gparam(source, program, template, |arena|::GPARAM_TYPE, start, length) == 0 && parse_explicit_gargs(
+                source,
+                program,
+                table,
+                template,
+                start,
+                start + length,
+                @empty,
+                0,
+                @mutable candidate
+            ) && candidate.arg_count == 1 && candidate.arg_kinds[0] == |arena|::GPARAM_TYPE && candidate.arg_types[0] != |psi|::TY_NONE {
+            true -> {
+                let instance: u64 = instantiate_decl(source, program, table, template, @candidate, 0);
+                instance != 0 && instance <= program.decl_count && instance < |arena|::MAX_DECLS && program.decls[instance].mono_origin_decl == template
+                    && table.ok
+            },
+            _ -> |mcor|::fail_mono(table, |arena|::CHK_TYPE_EQ_FAILED, start)
+        }
+    }
+}
+
 // --- Check REQ_TYPE_EQ disjunction groups (acyclic: calls resolve_type_mono) ---
 
 machine check_type_eq_reqs(
@@ -4726,17 +4848,14 @@ machine clone_machine_params_and_reqs(
                                 let cdid: u64 = prog.decl_count;
                                 _ = |arena|::index_decl(src, prog, cdid);
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 seed_const_gparams(src, prog, new_did, fid, fg, gc, k + 1, next_seen, subst)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -4803,13 +4922,11 @@ public machine instantiate_decl(
                     true -> {
                         arguments.arg_consts[slot] = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 clear_runtime_arguments(arguments, slot + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -4894,8 +5011,7 @@ public machine instantiate_decl(
         let rc: u64 = prog.decls[template_id].req_count;
         match rc > 0 && fr <= |arena|::MAX_REQS && rc <= |arena|::MAX_REQS && fr + rc <= |arena|::MAX_REQS {
             true -> walk_g(src, prog, mono, fr, rc, depth, 0, @mutable out),
-            _ -> {
-            }
+            _ -> {}
         };
         out
         machine walk_g(
@@ -4916,13 +5032,11 @@ public machine instantiate_decl(
                     let cnt: u64 = count_grp(prog, fr, rc, grp, 0, 0);
                     match cnt == 1 {
                         true -> apply_single(src, prog, mono, fr, rc, grp, depth, 0, out),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     walk_g(src, prog, mono, fr, rc, depth, grp + 1, out)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine count_grp(
@@ -5001,15 +5115,13 @@ public machine instantiate_decl(
                                         _ -> 0
                                     };
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         },
                         _ -> apply_single(src, prog, mono, fr, rc, grp, depth, k + 1, out)
                     }
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -5072,8 +5184,7 @@ public machine instantiate_decl(
                     true -> {
                         prog.variant_count = prog.variant_count + td.member_count;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk_sv(src, prog, mono, new_did, new_mid, td.first_member, td.member_count, nvf, 0, 0, 1, 0, 0, 0, subst, depth)
             },
@@ -5082,8 +5193,7 @@ public machine instantiate_decl(
                     true -> {
                         prog.member_count = prog.member_count + td.member_count;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk_f(src, prog, mono, new_did, new_mid, td.first_member, td.member_count, nfm, 0, 0, 1, 0, 0, 0, subst, depth)
             },
@@ -5213,8 +5323,7 @@ public machine instantiate_decl(
                     true -> {
                         prog.member_count = prog.member_count + tv_fc;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 let sv_res: SumVarRes = match (tv_fc == 0 || v_fm > 0) && tv_ff <= |arena|::MAX_MEMBERS && tv_fc <= |arena|::MAX_MEMBERS && tv_ff + tv_fc <= |arena|::MAX_MEMBERS {
                     true -> walk_svf(src, prog, mono, new_did, tv_ff, tv_fc, v_fm, 0, 0, 1, 0, anc, aln, subst, depth),
@@ -5302,8 +5411,7 @@ public machine instantiate_decl(
                     true -> {
                         prog.mods.active_fid = tfid;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 let rt: |mcor|::ResolvedType = match tm.type_len == 0 && tm.type_id != 0 {
                     true -> resolve_stub_member_ty(prog, tm.type_id, subst),
@@ -5451,8 +5559,7 @@ public machine instantiate_decl(
             };
             match max_sz > 0 && p_base <= 64 && nvf <= |arena|::MAX_VARIANTS && vc <= 64 && nvf + vc <= |arena|::MAX_VARIANTS {
                 true -> rb_sum_v(prog, nvf, vc, 0, p_base),
-                _ -> {
-                }
+                _ -> {}
             };
             prog.decls[new_did].first_member = nvf;
             prog.decls[new_did].member_count = vc;
@@ -5502,13 +5609,11 @@ public machine instantiate_decl(
                     let v: |ptab|::Variant = prog.variants[fv + vk];
                     match v.first_field <= |arena|::MAX_MEMBERS && v.field_count <= |arena|::MAX_MEMBERS && v.first_field + v.field_count <= |arena|::MAX_MEMBERS {
                         true -> rb_mf(prog, v.first_field, v.field_count, 0, base_off),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     rb_sum_v(prog, fv, vc, vk + 1, base_off)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
             machine rb_mf(
                 prog: @mutable |pops|::ProgramArena,
@@ -5530,8 +5635,7 @@ public machine instantiate_decl(
                         };
                         rb_mf(prog, ff, fc, fk + 1, base_off)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             }
         }
@@ -5572,8 +5676,7 @@ public machine instantiate_decl(
                     true -> {
                         prog.mods.active_fid = tfid;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 let rt: |mcor|::ResolvedType = match tm.type_len == 0 && tm.type_id != 0 {
                     true -> resolve_stub_member_ty(prog, tm.type_id, subst),
@@ -5754,8 +5857,7 @@ public machine instantiate_decl(
             true -> {
                 prog.mods.active_fid = tfid;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let ok_pr: bool = clone_machine_params_and_reqs(src, prog, mono, template_id, new_did, subst, depth);
         prog.mods.active_fid = saved_fid;
@@ -5870,12 +5972,10 @@ public machine instantiate_decl(
                     true -> {
                         prog.ret_lifetime_mask[new_cid] = prog.ret_lifetime_mask[child_tid];
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition pushed && new_cid < |arena|::MAX_DECLS && cmid < |mcor|::MAX_MONOS {
             true -> finish_ch(src, prog, mono, child_tid, new_cid, cmid, subst, depth),
@@ -5926,8 +6026,7 @@ public machine instantiate_decl(
                     mono.arg_consts[base + k] = subst.arg_consts[k];
                     copy_slots(mono, base, subst, k + 1)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -6741,8 +6840,7 @@ public machine instantiate_default_op_ex(
                 prog.decls[sig_did].first_gparam = prog.decls[tdid].first_gparam;
                 prog.decls[sig_did].gparam_count = prog.decls[tdid].gparam_count;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         merged.template_decl = sig_did;
         let slot: u64 = merged.arg_count as u64;
@@ -6780,8 +6878,7 @@ public machine instantiate_default_op_ex(
                         out.arg_count = (dst + 1) as u8;
                         append_tr(tr_s, k + 1, out)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             }
         }
@@ -6855,8 +6952,7 @@ public machine instantiate_default_op_ex(
             true -> {
                 prog.mods.active_fid = tfid;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let ok: bool = clone_machine_params_and_reqs(src, prog, mono, sig_did, new_did, sub, depth);
         prog.mods.active_fid = saved_fid;
@@ -7172,8 +7268,7 @@ public machine instantiate_sat_op(
                 prog.decls[impl_did].first_gparam = prog.decls[sat_did].first_gparam;
                 prog.decls[impl_did].gparam_count = prog.decls[sat_did].gparam_count;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         mutable sub: |mcor|::TypeSubst = |mcor|::empty_subst();
         sub.template_decl = impl_did;
@@ -7213,8 +7308,7 @@ public machine instantiate_sat_op(
                             true -> {
                                 sub.arg_kinds[k] = |mcor|::ARG_STATIC_AGGREGATE;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         sub.arg_types[k] = slot_subst.arg_types[slot_idx - 1];
                         sub.arg_consts[k] = slot_subst.arg_consts[slot_idx - 1];
@@ -7229,8 +7323,7 @@ public machine instantiate_sat_op(
                 };
                 fill_sub(src, prog, sat_did, slot_did, slot_subst, want_sat, k + 1, sub)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine read_hit(
@@ -7277,8 +7370,7 @@ public machine instantiate_sat_op(
             true -> {
                 prog.mods.active_fid = tfid;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let ok: bool = clone_machine_params_and_reqs(src, prog, mono, impl_did, new_did, sub, depth);
         prog.mods.active_fid = saved_fid;

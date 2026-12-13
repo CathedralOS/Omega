@@ -962,6 +962,7 @@ machine scalar_type_equation(
             let right: u64 = |lcor|::ctok_abs_start(tokens, token + 2, base);
             let size: u64 = |lcor|::ctok_len(tokens, token + 2);
             let expected: u16 = |lcor|::resolve_builtin_type(src, right, size);
+            let right_slot: u64 = |mcor|::find_non_lt_gparam(src, prog, template, |arena|::GPARAM_TYPE, right, size);
             let shadowed: bool = match owner > 0 {
                 true ->
                     |lcor|::lookup_callee_param_arg(src, prog, ir, owner, arguments, name, length) > 0 || |lcor|::lookup_callee_param_arg(
@@ -976,11 +977,13 @@ machine scalar_type_equation(
                 _ -> |lcor|::lookup_place(src, ir, name, length) > 0 || |lcor|::lookup_place(src, ir, right, size) > 0
             };
             transition !shadowed && slot > 0 && slot <= 16 && slot <= (substitution.arg_count as u64) && substitution.arg_kinds[slot - 1] == |arena|::GPARAM_TYPE
-                    && (expected == |psi|::TY_BOOL || |psi|::int_bit_width(expected) > 0) && |lcor|::lookup_const_decl(src, prog, right, size) == 0
-                    && |mcor|::find_non_lt_gparam(src, prog, template, |arena|::GPARAM_TYPE, right, size) == 0 {
+                    && |lcor|::lookup_const_decl(src, prog, right, size) == 0 && (slot == right_slot || (right_slot == 0 && (expected == |psi|::TY_BOOL
+                    || |psi|::int_bit_width(expected) > 0))) {
                 true -> {
                     let selected: u16 = substitution.arg_types[slot - 1];
                     match {
+                        selected == |psi|::TY_NONE -> 0,
+                        slot == right_slot -> 2,
                         selected == expected -> 2,
                         selected == |psi|::TY_BOOL || |psi|::int_bit_width(selected) > 0 -> 1,
                         _ -> 0

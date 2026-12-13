@@ -2546,7 +2546,7 @@ public machine cli_run_loaded_prog_psi(
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, efid, ens, enl, ts, prog, mt, did, main_id, ir, cs, psi_mod, psi_buf, exec_st, budget),
             _ ->
-                match |chk|::verify_program_termination(prog, cs) {
+                match |driver|::check_finite_types_empty(src, prog, mt, ts, ir, cs) && |chk|::verify_program_termination(prog, cs) {
                     true -> run_encoded(prog, main_id, psi_mod, psi_buf, exec_st, budget),
                     false -> |pw_cod|::PsiExecResult {
                             outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
@@ -2680,7 +2680,7 @@ public machine cli_run_source_psi(
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, ts, prog, mt, did, main_id, ir, cs, psi_mod, psi_buf, exec_st, budget),
             _ ->
-                match |chk|::verify_program_termination(prog, cs) {
+                match |driver|::check_finite_types_empty(src, prog, mt, ts, ir, cs) && |chk|::verify_program_termination(prog, cs) {
                     true -> run_encoded(prog, main_id, psi_mod, psi_buf, exec_st, budget),
                     false -> |pw_cod|::PsiExecResult {
                             outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
@@ -2796,7 +2796,7 @@ public machine cli_build_emit_code(
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, target, ts, prog, mt, did, main_id, ir, cs, out),
             _ ->
-                match |chk|::verify_program_termination(prog, cs) {
+                match |driver|::check_finite_types_empty(src, prog, mt, ts, ir, cs) && |chk|::verify_program_termination(prog, cs) {
                     true -> |native|::finish_program(target, main_id, out),
                     false -> 0
                 }

@@ -2641,19 +2641,8 @@ public machine cli_check_loaded_prog_prov_excl_entry(
     ));
     let ok0: bool = match ok_pp && prov.ok {
         true ->
-            walk(src, ts, prog, @check_prov, ef, @mutable mt, 1, ir, cs) && check_uninst_user_tpls(
-                src,
-                ts,
-                prog,
-                @check_prov,
-                ef,
-                @mutable mt,
-                1,
-                orig_dc,
-                0,
-                ir,
-                cs
-            ) && |chk|::verify_program_termination(prog, cs),
+            walk(src, ts, prog, @check_prov, ef, @mutable mt, 1, ir, cs) && |driver|::check_finite_types(src, prog, @check_prov, @mutable mt, ts, ir, cs)
+                && check_uninst_user_tpls(src, ts, prog, @check_prov, ef, @mutable mt, 1, orig_dc, 0, ir, cs) && |chk|::verify_program_termination(prog, cs),
         _ ->
             match !prov.ok {
                 true -> {
@@ -3129,7 +3118,11 @@ public machine cli_publish_loaded_psi(
     {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step_sorted(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, did, main_id, ir, cs, psi_mod, publication),
-            _ -> finish_check_encode(src, efid, ens, enl, prog, prov, ef, main_id, cs, psi_mod, publication)
+            _ ->
+                match |driver|::check_finite_types(src, prog, check_prov, mt, ts, ir, cs) {
+                    true -> finish_check_encode(src, efid, ens, enl, prog, prov, ef, main_id, cs, psi_mod, publication),
+                    _ -> false
+                }
         }
     }
     machine step_sorted(
@@ -3538,7 +3531,11 @@ public machine cli_build_loaded_prog_unlinked(
     {
         let nd: u64 = cli_find_next_needed(prog, emitted, needed, 1);
         transition {
-            nd == 0 -> finish_build_check(src, efid, ens, enl, prog, prov, ef, main_id, cs),
+            nd == 0 ->
+                match |driver|::check_finite_types(src, prog, check_prov, mt, ts, ir, cs) {
+                    true -> finish_build_check(src, efid, ens, enl, prog, prov, ef, main_id, cs),
+                    _ -> 0
+                },
             nd < |arena|::MAX_DECLS && steps < |arena|::MAX_DECLS ->
                 step_need(src, efid, ens, enl, target, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, main_id, nd, ir, cs, out, steps),
             _ -> 0

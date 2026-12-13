@@ -5972,6 +5972,73 @@ machine check_type_equality_clause_boundaries(
     require_true(!|index|::scan_file(@over_limit[..], ts, prog));
 }
 
+machine check_finite_type_alternatives(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid_data: @[u8] = "data Bucket<Item, const Count:u64> { items:[Item;Count]; } machine pack<Kind, Item, const Count:u64>(value:@Bucket<Item, Count>) requires Kind == Bucket<Item, Count> {} machine scalar<Kind>(value:@Kind) requires Kind == i32 || Kind == u32 {} machine choose<Kind>(value:@Kind) requires Kind == Bucket<i32, 4> || Kind == i32 || Kind == u32 { transition { Kind == Bucket<i32, 4> -> pack::<Kind, i32, 4>(value), _ -> scalar::<Kind>(value) } } machine main() { mutable item:Bucket<i32, 4>; choose::<Bucket<i32, 4>>(@item); }";
+    require_true(|drv|::check_source(valid_data, tokens, program, ir, state) && state.ok && selected_body_count(program, 1, 0) == 3);
+    let valid_scalar: @[u8] = "data Bucket<Item, const Count:u64> { items:[Item;Count]; } machine pack<Kind, Item, const Count:u64>(value:@Bucket<Item, Count>) requires Kind == Bucket<Item, Count> {} machine scalar<Kind>(value:@Kind) requires Kind == i32 || Kind == u32 {} machine choose<Kind>(value:@Kind) requires Kind == Bucket<i32, 4> || Kind == i32 || Kind == u32 { transition { Kind == Bucket<i32, 4> -> pack::<Kind, i32, 4>(value), _ -> scalar::<Kind>(value) } } machine main() { mutable item:i32; choose::<i32>(@item); }";
+    require_true(|drv|::check_source(valid_scalar, tokens, program, ir, state) && state.ok && selected_body_count(program, 1, 0) == 3);
+    let bad_inactive: @[u8] = "data Bucket<Item, const Count:u64> { items:[Item;Count]; } machine pack<Kind, Item, const Count:u64>(value:@Bucket<Item, Count>) requires Kind == Bucket<Item, Count> {} machine scalar<Kind>(value:@Kind) requires Kind == u64 || Kind == i64 {} machine choose<Kind>(value:@Kind) requires Kind == Bucket<i32, 4> || Kind == i32 || Kind == u32 { transition { Kind == Bucket<i32, 4> -> pack::<Kind, i32, 4>(value), _ -> scalar::<Kind>(value) } } machine main() { mutable item:Bucket<i32, 4>; choose::<Bucket<i32, 4>>(@item); }";
+    require_true(!|drv|::check_source(bad_inactive, tokens, program, ir, state) && ir.err_diag == 174);
+    let bad_inactive_data: @[u8] = "data Bucket<Item, const Count:u64> { items:[Item;Count]; } machine pack<Kind, Item, const Count:u64>(value:@Bucket<Item, Count>) requires Kind == Bucket<Item, 7> {} machine scalar<Kind>(value:@Kind) requires Kind == i32 || Kind == u32 {} machine choose<Kind>(value:@Kind) requires Kind == Bucket<i32, 4> || Kind == i32 || Kind == u32 { transition { Kind == Bucket<i32, 4> -> pack::<Kind, i32, 4>(value), _ -> scalar::<Kind>(value) } } machine main() { mutable item:i32; choose::<i32>(@item); }";
+    require_true(!|drv|::check_source(bad_inactive_data, tokens, program, ir, state) && ir.err_diag == 174);
+    let bad_inactive_post: @[u8] = "machine choose<Kind>(value:@Kind) -> u64 requires Kind == i32 || Kind == u32 ensures result == 1 { transition { Kind == i32 -> 1, _ -> 2 } } machine main() { mutable item:i32; _ = choose::<i32>(@item); }";
+    require_true(!|drv|::check_source(bad_inactive_post, tokens, program, ir, state) && state.err_kind == |cst|::CHK_POSTCOND);
+    let bad_unused: @[u8] = "data Bucket<Item, const Count:u64> { items:[Item;Count]; } machine pack<Kind, Item, const Count:u64>(value:@Bucket<Item, Count>) requires Kind == Bucket<Item, Count> {} machine scalar<Kind>(value:@Kind) requires Kind == u64 || Kind == i64 {} machine choose<Kind>(value:@Kind) requires Kind == Bucket<i32, 4> || Kind == i32 || Kind == u32 { transition { Kind == Bucket<i32, 4> -> pack::<Kind, i32, 4>(value), _ -> scalar::<Kind>(value) } } machine main() {}";
+    require_true(!|drv|::check_source(bad_unused, tokens, program, ir, state) && ir.err_diag == 174);
+    let valid_unused: @[u8] = "data Bucket<Item, const Count:u64> { items:[Item;Count]; } machine pack<Kind, Item, const Count:u64>(value:@Bucket<Item, Count>) requires Kind == Bucket<Item, Count> {} machine scalar<Kind>(value:@Kind) requires Kind == i32 || Kind == u32 {} machine choose<Kind>(value:@Kind) requires Kind == Bucket<i32, 4> || Kind == i32 || Kind == u32 { transition { Kind == Bucket<i32, 4> -> pack::<Kind, i32, 4>(value), _ -> scalar::<Kind>(value) } } machine main() {}";
+    require_true(|drv|::check_source(valid_unused, tokens, program, ir, state) && state.ok && selected_body_count(program, 1, 0) == 1);
+
+    let open_group: @[u8] = "machine choose<Kind>(value:@Kind) requires Kind == i32 || Kind == Kind { } machine main() { mutable item:u32; choose::<u32>(@item); }";
+    require_true(|drv|::check_source(open_group, tokens, program, ir, state) && state.ok && selected_body_count(program, 1, 0) == 2);
+    let cyclic: @[u8] = "machine choose<Kind>(value:@Kind, count:u64) requires Kind == Kind { } machine main() { mutable item:u32; choose::<u32>(@item, 1u64); }";
+    require_true(!|drv|::check_source(cyclic, tokens, program, ir, state) && state.err_kind == |cst|::CHK_TYPE_EQ_FAILED);
+    let cyclic_last: @[u8] = "machine choose<Kind>(value:@Kind, count:u64) requires count > 0u64, Kind == Kind { } machine main() { mutable item:u32; choose::<u32>(@item, 1u64); }";
+    require_true(!|drv|::check_source(cyclic_last, tokens, program, ir, state) && state.err_kind == |cst|::CHK_TYPE_EQ_FAILED);
+    let cyclic_first: @[u8] = "machine choose<Kind>(value:@Kind, count:u64) requires Kind == Kind, count > 0u64 { } machine main() { mutable item:u32; choose::<u32>(@item, 1u64); }";
+    require_true(!|drv|::check_source(cyclic_first, tokens, program, ir, state) && state.err_kind == |cst|::CHK_TYPE_EQ_FAILED);
+    let open_first: @[u8] = "machine choose<Kind>(value:@Kind, count:u64) requires Kind == Kind || Kind == i32 { } machine main() { mutable item:u32; choose::<u32>(@item, 1u64); }";
+    require_true(|drv|::check_source(open_first, tokens, program, ir, state) && state.ok && selected_body_count(program, 1, 0) == 2);
+    let identity_first: @[u8] = "machine choose<Kind>(value:@Kind, count:u64) requires Kind == Kind && count > 0u64 { } machine main() { mutable item:u32; choose::<u32>(@item, 1u64); }";
+    require_true(|drv|::check_source(identity_first, tokens, program, ir, state) && state.ok && selected_body_count(program, 1, 0) == 2);
+    let identity_last: @[u8] = "machine choose<Kind>(value:@Kind, count:u64) requires count > 0u64 && Kind == Kind { } machine main() { mutable item:u32; choose::<u32>(@item, 1u64); }";
+    require_true(|drv|::check_source(identity_last, tokens, program, ir, state) && state.ok && selected_body_count(program, 1, 0) == 2);
+    let wrong_count: @[u8] = "machine choose<Kind>(value:@Kind, count:u64) requires Kind == Kind && count > 0u64 { } machine main() { mutable item:u32; choose::<u32>(@item, 0u64); }";
+    require_true(!|drv|::check_source(wrong_count, tokens, program, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let last_invalid: @[u8] = "machine use_value<Kind>(value:@Kind) requires Kind == i32 {} machine choose<Kind>(value:@Kind) requires Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == u32 { use_value::<Kind>(value) } machine main() {mutable item:i32; choose::<i32>(@item);}";
+    require_true(!|drv|::check_source(last_invalid, tokens, program, ir, state) && ir.err_diag == 174);
+    let last_valid: @[u8] = "machine use_value<Kind>(value:@Kind) requires Kind == i32 || Kind == u32 {} machine choose<Kind>(value:@Kind) requires Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == i32 || Kind == u32 { use_value::<Kind>(value) } machine main() {mutable item:u32; choose::<u32>(@item);}";
+    require_true(|drv|::check_source(last_valid, tokens, program, ir, state) && state.ok && selected_body_count(program, 1, 0) == 3);
+
+    machine selected_body_count(
+        program: @|pops|::ProgramArena,
+        declaration: u64,
+        total: u64
+    ) -> u64
+        terminates?
+    {
+        transition declaration <= program.decl_count && declaration < |arena|::MAX_DECLS && total < |arena|::MAX_DECLS {
+            true -> {
+                let next: u64 = match |drv|::selects_body(program, declaration, false) {
+                    true -> total + 1,
+                    _ -> total
+                };
+                selected_body_count(program, declaration + 1, next)
+            },
+            _ -> total
+        }
+    }
+}
+
 machine check_applied_type_guard_calls(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,

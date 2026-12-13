@@ -871,10 +871,10 @@ public machine try_record_type_eq_req(
         added: u64,
         prog: @mutable |pops|::ProgramArena
     ) -> u64
-        requires added <= 16
-        terminates by 16u64 - added
+        requires added <= |lex|::TOK_LAST
+        terminates by |lex|::TOK_LAST - added
     {
-        transition cur < end_i && cur < 4092 && added < 16 {
+        transition cur < end_i && cur < 4092 && added < |lex|::TOK_LAST {
             true -> {
                 let gidx: u64 = match |icor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, cur + 1) == |lex|::TOK_EQ2 {
                     true -> |icor|::find_type_gparam_idx(src, prog, fgp, gpc, ts.tokens[cur].start, ts.tokens[cur].len),
@@ -909,7 +909,11 @@ public machine try_record_type_eq_req(
                     _ -> 0
                 }
             },
-            _ -> added
+            _ ->
+                match cur == end_i {
+                    true -> added,
+                    _ -> 0
+                }
         }
     }
     machine find_or_end(

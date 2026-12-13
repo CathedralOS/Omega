@@ -135,6 +135,7 @@ public data ProgramArena {
     decls: [|ptab|::Decl; 4096]; // :ProgramSentinelZero â€” live entries 1..=decl_count.
     first_child_start: [u64; 4096]; // Earliest direct nested machine `name_start` per DeclId (0 if none), O(1) effective_body_len.
     decl_count: u64; // Always <= 4095.
+    proof_only: [bool; 4096]; // Additional type-equation proofs are never execution roots.
     decl_buckets: [u32; 8192]; // Open-addressed FNV-1a hash table keyed by (name, parent_decl); 0 = empty (M20 widened to u32).
     dirty_buckets: [u16; 4096]; // Indices written into decl_buckets[] for O(active) reset_program.
     dirty_bucket_count: u64; // Always <= 4096.
