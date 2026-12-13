@@ -738,6 +738,7 @@ pub(super) fn promote_scalar_floats(
     next_inst_id: &mut u32,
     next_vreg_id: &mut u32,
     next_value_id: &mut u64,
+    parameter_budget: &mut VectorParameterBudget,
     folded_ext_load_groups: &mut Vec<FoldedExtLoadGroup>,
 ) {
     let Some(sf) = ScalarFloatKeys::resolve(environment, keys, packed_keys, vec128_class) else {
@@ -960,6 +961,9 @@ pub(super) fn promote_scalar_floats(
                     let Ok(position) = u32::try_from(param_idx) else {
                         break;
                     };
+                    if !parameter_budget.reserve(b) {
+                        break;
+                    }
                     let param_xmm = VirtualRegisterId(*next_vreg_id);
                     *next_vreg_id = next_vreg_id.saturating_add(1);
                     let param_source_value = alloc_value_id(next_value_id);

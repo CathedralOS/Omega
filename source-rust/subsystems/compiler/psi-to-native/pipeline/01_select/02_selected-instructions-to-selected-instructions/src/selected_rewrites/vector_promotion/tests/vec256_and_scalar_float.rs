@@ -5916,8 +5916,7 @@ fn forwards_packed_reduce_int_reg_local_store_load32_without_stack_roundtrip() {
     }
 }
 
-#[test]
-fn vec256_promotion_forwarded_param_across_split_block_avoids_same_home_interference() {
+fn promote_split_vector_blocks(narrow_chunks: u32) -> SelectedFunction {
     use selected_instructions::SelectedSuccessor;
     use semantic_vocabulary::{OperationId, PlaceId};
     let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
@@ -6277,7 +6276,73 @@ fn vec256_promotion_forwarded_param_across_split_block_avoids_same_home_interfer
         },
     ]);
 
+    // Add disjoint 16-byte chunks after the original 32-byte accumulator.
+    // Each chunk is initialized before the split and consumed after the join.
+    let load = keys.packed_load_128.unwrap();
+    let store = keys.packed_store_128.unwrap();
+    let load_row = env.constraint(load).unwrap();
+    let store_row = env.constraint(store).unwrap();
+    let class = load_row.operands[1].class;
+    if narrow_chunks != 0 {
+        Arc::make_mut(&mut func.contracts).local_storage_slots[0].byte_size = 160;
+    }
+    for chunk in 0..narrow_chunks {
+        let byte_offset = 32 + 16 * chunk;
+        for (block, input, output, instruction) in [
+            (0, in_ptr, p_entry, 60 + chunk * 4),
+            (3, p_b3, out_ptr, 62 + chunk * 4),
+        ] {
+            let register = VirtualRegisterId(func.virtual_registers.len() as u32);
+            func.virtual_registers.push(VirtualRegister {
+                scalar_type: packed_vector_scalar_type(),
+                ..make_vreg(register, class, SelectedInstructionId(instruction), 1)
+            });
+            func.blocks[block].instructions.splice(
+                1..1,
+                [
+                    mk(
+                        instruction,
+                        SelectedInstructionKind::PackedLoad128 { byte_offset },
+                        load,
+                        load_row,
+                        &[input, register],
+                    ),
+                    mk(
+                        instruction + 1,
+                        SelectedInstructionKind::PackedStore128 { byte_offset },
+                        store,
+                        store_row,
+                        &[output, register],
+                    ),
+                ],
+            );
+        }
+    }
     promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+    func
+}
+
+#[test]
+fn mixed_vector_widths_share_the_branch_parameter_budget() {
+    for (narrow_chunks, expected_wide) in [(7, 1), (8, 0)] {
+        let function = promote_split_vector_blocks(narrow_chunks);
+        let incoming = terminator_successors(&function.blocks[0].terminator);
+        let bindings = &incoming[0].bindings;
+        assert_eq!(bindings.len(), 8);
+        assert_eq!(
+            bindings
+                .iter()
+                .filter(|binding| binding.semantic.scalar_type
+                    == vec256_promotion::packed_vec256_scalar_type())
+                .count(),
+            expected_wide
+        );
+    }
+}
+
+#[test]
+fn vec256_promotion_forwarded_param_across_split_block_avoids_same_home_interference() {
+    let func = promote_split_vector_blocks(0);
 
     // B4 must forward B1's vec256 BlockParameter directly to B3 without emitting a
     // PackedCopy256Reg that would interfere with B1's param still live into B5.
