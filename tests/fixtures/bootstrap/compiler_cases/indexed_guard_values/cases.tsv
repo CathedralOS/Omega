@@ -14,4 +14,4 @@ mutated-addend	refuse	2
 same-low-wide-addend	refuse	2
 other-backing	refuse	2
 qualified-index	exit	42
-qualified-index-outside	refuse	2
+qualified-index-outside	refuse	1
