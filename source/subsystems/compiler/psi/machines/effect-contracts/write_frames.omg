@@ -208,6 +208,7 @@ machine minimize_sorted_paths_loop(
     requires w <= r
     requires w > 0u64
     requires r <= len
+    ensures result <= len
     terminates by len - r
 {
     transition r >= len {
@@ -232,6 +233,7 @@ public machine normalize_write_frame_paths(
     len: u64
 ) -> u64
     requires len <= paths.length
+    ensures result <= len
 {
     transition len <= 1u64 || is_normalized_write_frame_paths(@paths[..], len) {
         true -> len,
@@ -717,6 +719,7 @@ machine dedup_mappings_loop(
     requires w <= r
     requires w > 0u64
     requires r <= len
+    ensures result <= len
     terminates by len - r
 {
     transition r >= len {
@@ -771,6 +774,7 @@ public machine normalize_write_frame_mappings(
     len: u64
 ) -> u64
     requires len <= mappings.length
+    ensures result <= len
 {
     transition len <= 1u64 || is_strictly_increasing_mappings(@mappings[..], len) {
         true -> len,
@@ -781,59 +785,225 @@ public machine normalize_write_frame_mappings(
     }
 }
 
-machine copy_mappings_loop(
-    src: @[WriteFrameBinderMapping],
-    idx: u64,
-    src_len: u64,
-    dst: @mutable [WriteFrameBinderMapping],
-    dst_len: u64
-) -> u64
-    requires src_len <= src.length
-    requires idx <= src_len
-    terminates by src_len - idx
+data JoinedCount [copy] {
+    count: u64;
+    overflow: bool;
+}
+
+// In a canonical row, only the last entry at or before the candidate
+// can cover it. A longer path cannot cover the candidate.
+machine covered_in_row(
+    paths: @[WritePath],
+    candidate: WritePath,
+    strict: bool,
+    start: u64,
+    span: u64
+) -> bool
+    requires start <= paths.length && span <= paths.length - start
+    terminates by span
 {
-    let dcap: u64 = dst.length;
-    transition idx >= src_len || dst_len >= dcap {
-        true -> dst_len,
+    transition span == 0u64 {
+        true -> {
+            start > 0u64 && (!strict || paths[start - 1u64].depth < candidate.depth) && path_covers(paths[start - 1u64], candidate)
+        },
         false -> {
-            dst[dst_len] = src[idx];
-            copy_mappings_loop(src, idx + 1u64, src_len, dst, dst_len + 1u64)
+            let half: u64 = span / 2u64;
+            let remaining: u64 = span - half;
+            transition half < span && half <= paths.length - start && remaining > 0u64 {
+                true -> {
+                    let middle: u64 = start + half;
+                    transition path_less(candidate, paths[middle]) {
+                        true -> covered_in_row(paths, candidate, strict, start, half),
+                        false -> covered_in_row(paths, candidate, strict, middle + 1u64, remaining - 1u64)
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+// An unordered input may supply the shorter prefix after a descendant.
+machine has_shorter_prefix(
+    paths: @[WritePath],
+    candidate: WritePath,
+    position: u64
+) -> bool
+    requires position <= paths.length
+    terminates by paths.length - position
+{
+    transition {
+        position == paths.length -> false,
+        paths[position].depth < candidate.depth && path_covers(paths[position], candidate) -> true,
+        _ -> has_shorter_prefix(paths, candidate, position + 1u64)
+    }
+}
+
+// Reclaim slots before inserting anything. An incoming path that sorts
+// early can need space freed by a later prefix.
+machine retain_uncovered(
+    destination: @mutable [WritePath],
+    source: @[WritePath],
+    canonical: bool,
+    read: u64,
+    kept: u64
+) -> u64
+    requires kept <= read && read <= destination.length
+    ensures result <= destination.length
+    terminates by destination.length - read
+{
+    transition read >= destination.length {
+        true -> kept,
+        false -> {
+            let candidate: WritePath = destination[read];
+            let covered: bool = match canonical {
+                true -> covered_in_row(source, candidate, true, 0u64, source.length),
+                false -> has_shorter_prefix(source, candidate, 0u64)
+            };
+            transition covered {
+                true -> retain_uncovered(destination, source, canonical, read + 1u64, kept),
+                false -> {
+                    let next: u64 = kept + 1u64;
+                    match kept != read {
+                        true -> {
+                            destination[kept] = candidate;
+                        },
+                        false -> {}
+                    };
+                    retain_uncovered(destination, source, canonical, read + 1u64, next)
+                }
+            }
+        }
+    }
+}
+
+machine join_paths(
+    destination: @mutable [WritePath],
+    count: u64,
+    source: @[WritePath],
+    canonical: bool,
+    position: u64
+) -> JoinedCount
+    requires count <= destination.length
+    requires position <= source.length
+    terminates by source.length - position
+{
+    transition position == source.length {
+        true -> JoinedCount { count: count, .. },
+        false -> {
+            let candidate: WritePath = source[position];
+            transition {
+                (!canonical && has_shorter_prefix(source, candidate, 0u64)) || covered_in_row(@destination[..count], candidate, false, 0u64, count) ->
+                    join_paths(destination, count, source, canonical, position + 1u64),
+                count == destination.length -> JoinedCount { overflow: true, .. },
+                _ -> {
+                    _ = insert_sorted_path_step(destination, count, candidate);
+                    join_paths(destination, count + 1u64, source, canonical, position + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine contains_mapping(
+    mappings: @[WriteFrameBinderMapping],
+    candidate: WriteFrameBinderMapping,
+    start: u64,
+    span: u64
+) -> bool
+    requires start <= mappings.length && span <= mappings.length - start
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> false,
+        false -> {
+            let half: u64 = span / 2u64;
+            let remaining: u64 = span - half;
+            transition half < span && half <= mappings.length - start && remaining > 0u64 {
+                true -> {
+                    let middle: u64 = start + half;
+                    let mapping: WriteFrameBinderMapping = mappings[middle];
+                    transition {
+                        mapping_less(candidate, mapping) -> contains_mapping(mappings, candidate, start, half),
+                        mapping_less(mapping, candidate) -> contains_mapping(mappings, candidate, middle + 1u64, remaining - 1u64),
+                        _ -> true
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine join_mappings(
+    destination: @mutable [WriteFrameBinderMapping],
+    count: u64,
+    source: @[WriteFrameBinderMapping],
+    position: u64
+) -> JoinedCount
+    requires count <= destination.length
+    requires position <= source.length
+    terminates by source.length - position
+{
+    transition position == source.length {
+        true -> JoinedCount { count: count, .. },
+        false -> {
+            let candidate: WriteFrameBinderMapping = source[position];
+            transition {
+                contains_mapping(@destination[..count], candidate, 0u64, count) -> join_mappings(destination, count, source, position + 1u64),
+                count == destination.length -> JoinedCount { overflow: true, .. },
+                _ -> {
+                    _ = insert_sorted_mapping_step(destination, count, candidate);
+                    join_mappings(destination, count + 1u64, source, position + 1u64)
+                }
+            }
         }
     }
 }
 
 public machine join_write_frame_dependency(
-    dst_opaque: bool,
-    dst_concrete: @mutable [WritePath],
-    dst_concrete_len: u64,
-    dst_mappings: @mutable [WriteFrameBinderMapping],
-    dst_mappings_len: u64,
-    src_opaque: bool,
-    src_concrete: @[WritePath],
-    src_concrete_len: u64,
-    src_mappings: @[WriteFrameBinderMapping],
-    src_mappings_len: u64
+    destination_opaque: bool,
+    destination_paths: @mutable [WritePath],
+    destination_count: u64,
+    destination_mappings: @mutable [WriteFrameBinderMapping],
+    destination_mapping_count: u64,
+    source_opaque: bool,
+    source_paths: @[WritePath],
+    source_count: u64,
+    source_mappings: @[WriteFrameBinderMapping],
+    source_mapping_count: u64
 ) -> JoinWriteFrameResult
-    requires dst_concrete_len <= dst_concrete.length
-    requires dst_mappings_len <= dst_mappings.length
-    requires src_concrete_len <= src_concrete.length
-    requires src_mappings_len <= src_mappings.length
+    requires destination_count <= destination_paths.length
+    requires destination_mapping_count <= destination_mappings.length
+    requires source_count <= source_paths.length
+    requires source_mapping_count <= source_mappings.length
 {
-    transition dst_opaque || src_opaque {
-        true -> JoinWriteFrameResult { is_opaque: true, concrete_count: 0u64, mapping_count: 0u64 },
+    let opaque: JoinWriteFrameResult = JoinWriteFrameResult { is_opaque: true, .. };
+    transition destination_opaque || source_opaque {
+        true -> opaque,
         false -> {
-            let ccap: u64 = dst_concrete.length;
-            let mcap: u64 = dst_mappings.length;
-            let c_total: u64 = copy_paths_loop(src_concrete, 0u64, src_concrete_len, dst_concrete, dst_concrete_len);
-            let m_total: u64 = copy_mappings_loop(src_mappings, 0u64, src_mappings_len, dst_mappings, dst_mappings_len);
-            transition src_concrete_len > ccap - dst_concrete_len || src_mappings_len > mcap - dst_mappings_len || c_total > ccap || m_total > mcap {
-                true -> JoinWriteFrameResult { is_opaque: true, concrete_count: 0u64, mapping_count: 0u64 },
-                false ->
-                    JoinWriteFrameResult {
-                        is_opaque: false,
-                        concrete_count: normalize_write_frame_paths(dst_concrete, c_total),
-                        mapping_count: normalize_write_frame_mappings(dst_mappings, m_total)
+            let count: u64 = normalize_write_frame_paths(destination_paths, destination_count);
+            let incoming: @[WritePath] = @source_paths[..source_count];
+            let canonical: bool = is_normalized_write_frame_paths(incoming, source_count);
+            let kept: u64 = match source_count == 0u64 {
+                true -> count,
+                false -> retain_uncovered(@mutable destination_paths[..count], incoming, canonical, 0u64, 0u64)
+            };
+            let paths: JoinedCount = join_paths(destination_paths, kept, incoming, canonical, 0u64);
+            transition paths.overflow {
+                true -> opaque,
+                false -> {
+                    let normalized: u64 = normalize_write_frame_mappings(destination_mappings, destination_mapping_count);
+                    let mappings: JoinedCount = join_mappings(destination_mappings, normalized, @source_mappings[..source_mapping_count], 0u64);
+                    transition mappings.overflow {
+                        true -> opaque,
+                        false -> JoinWriteFrameResult {
+                                concrete_count: paths.count,
+                                mapping_count: mappings.count,
+                                ..
+                            }
                     }
+                }
             }
         }
     }

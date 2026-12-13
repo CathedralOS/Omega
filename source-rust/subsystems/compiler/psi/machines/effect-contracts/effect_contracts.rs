@@ -85,25 +85,6 @@ fn sort_and_dedup<T: Ord>(items: &mut Vec<T>) {
     items.dedup();
 }
 
-fn sorted_contains<T: Ord>(sorted: &[T], item: &T) -> bool {
-    if sorted.is_empty() {
-        return false;
-    }
-    let first = &sorted[0];
-    if item <= first {
-        return item == first;
-    }
-    let last_index = sorted.len() - 1;
-    let last = &sorted[last_index];
-    if item >= last {
-        return item == last;
-    }
-    if last_index <= 1 {
-        return false;
-    }
-    sorted[1..last_index].binary_search(item).is_ok()
-}
-
 fn insert_unique_sorted<T: Ord>(items: &mut Vec<T>, item: T) {
     if let Some(last) = items.last() {
         match last.cmp(&item) {
@@ -140,31 +121,36 @@ fn insert_unique_sorted<T: Ord>(items: &mut Vec<T>, item: T) {
 /// Return whether the destination grew. Count only absent entries before
 /// growing, then merge backwards until the unread prefix is in place.
 pub fn union_sorted_dependencies<T: Ord + Copy>(target: &mut Vec<T>, source: &[T]) -> bool {
-    let Some(&first) = source.first() else {
+    union_sorted_rows(target, source, T::eq, || source[0])
+}
+
+// A row can cover later entries in its own namespace. Both inputs are
+// canonical, and the caller has removed target rows subsumed by the source.
+// The empty slot factory lets owned rows move without cloning their payloads.
+fn union_sorted_rows<T: Ord + Clone>(
+    target: &mut Vec<T>,
+    source: &[T],
+    covers: impl Fn(&T, &T) -> bool,
+    empty_slot: impl FnMut() -> T,
+) -> bool {
+    let Some(first) = source.first() else {
         return false;
     };
-    if target.last().is_none_or(|&last| last < first) {
+    if target
+        .last()
+        .is_none_or(|last| last < first && !covers(last, first))
+    {
         target.extend_from_slice(source);
         return true;
     }
 
-    let mut target_index = 0;
+    let mut target_end = 0;
     let mut missing = 0;
-    for (source_index, &item) in source.iter().enumerate() {
-        while target_index < target.len() && target[target_index] < item {
-            target_index += 1;
+    for item in source {
+        while target_end < target.len() && &target[target_end] <= item {
+            target_end += 1;
         }
-        if target_index == target.len() {
-            if missing == 0 {
-                target.extend_from_slice(&source[source_index..]);
-                return true;
-            }
-            missing += source.len() - source_index;
-            break;
-        }
-        if target[target_index] == item {
-            target_index += 1;
-        } else {
+        if target_end == 0 || !covers(&target[target_end - 1], item) {
             missing += 1;
         }
     }
@@ -172,24 +158,24 @@ pub fn union_sorted_dependencies<T: Ord + Copy>(target: &mut Vec<T>, source: &[T
         return false;
     }
 
-    let mut target_end = target.len();
-    let mut source_end = source.len();
+    target_end = target.len();
     let mut output_end = target_end + missing;
-    target.resize(output_end, first);
-    while output_end > target_end {
-        let item = source[source_end - 1];
-        output_end -= 1;
-        if target_end > 0 && target[target_end - 1] > item {
+    target.resize_with(output_end, empty_slot);
+    for item in source.iter().rev() {
+        while output_end > target_end && target_end > 0 && &target[target_end - 1] > item {
             target_end -= 1;
-            target[output_end] = target[target_end];
-        } else {
-            if target_end > 0 && target[target_end - 1] == item {
-                target_end -= 1;
-            }
-            source_end -= 1;
-            target[output_end] = item;
+            output_end -= 1;
+            target.swap(output_end, target_end);
+        }
+        if output_end == target_end {
+            break;
+        }
+        if target_end == 0 || !covers(&target[target_end - 1], item) {
+            output_end -= 1;
+            target[output_end] = item.clone();
         }
     }
+    debug_assert_eq!(output_end, target_end);
     true
 }
 
