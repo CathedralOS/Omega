@@ -831,3 +831,98 @@ public machine lookup_variant_in_owner_sum(
         false -> fallback_scan_variant_definitions(definitions, members, target_variant, 0u64, 0u8, 0u32)
     }
 }
+
+public data GenericInstanceEntry [copy] {
+    base_symbol: u32;
+    type_arg_fingerprint: u64;
+    definition_index: u32;
+}
+
+public data GenericInstanceLookup [copy] {
+    found: bool;
+    definition_index: u32;
+    inspected_count: u64;
+}
+
+// Binary search for the first slot whose `base_symbol >= target_base` in an entry table
+// sorted by `(base_symbol, definition_index)`.
+machine generic_instance_lower_bound(
+    sorted_entries: @[GenericInstanceEntry],
+    target_base: u32,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index && high_index <= sorted_entries.length
+    ensures result >= low_index && result <= high_index
+    terminates by remaining_steps
+{
+    transition low_index < high_index && remaining_steps > 0u64 {
+        false -> low_index,
+        true -> {
+            let span: u64 = high_index - low_index;
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half;
+                    match sorted_entries[mid_index].base_symbol < target_base {
+                        true -> generic_instance_lower_bound(sorted_entries, target_base, mid_index + 1u64, high_index, remaining_steps - 1u64),
+                        false -> generic_instance_lower_bound(sorted_entries, target_base, low_index, mid_index, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Stage 03 `GenericDataInstanceIndex::find_instance`: jumps to the base-symbol run
+// via binary search and scans only instances of `target_base` in ascending `definition_index`
+// order.
+public machine find_generic_data_instance_indexed(
+    sorted_entries: @[GenericInstanceEntry],
+    target_base: u32,
+    target_arg_fingerprint: u64
+) -> GenericInstanceLookup {
+    let start: u64 = generic_instance_lower_bound(sorted_entries, target_base, 0u64, sorted_entries.length, sorted_entries.length);
+    scan_matching_base(sorted_entries, target_base, target_arg_fingerprint, start, 0u64)
+
+    machine scan_matching_base(
+        sorted_entries: @[GenericInstanceEntry],
+        target_base: u32,
+        target_arg_fingerprint: u64,
+        slot_index: u64,
+        inspected: u64
+    ) -> GenericInstanceLookup
+        requires slot_index <= sorted_entries.length
+        requires inspected <= slot_index
+        terminates by sorted_entries.length - slot_index
+    {
+        transition slot_index < sorted_entries.length {
+            true -> {
+                let entry: GenericInstanceEntry = sorted_entries[slot_index];
+                match entry.base_symbol != target_base {
+                    true -> GenericInstanceLookup {
+                            found: false,
+                            definition_index: 0u32,
+                            inspected_count: inspected
+                        },
+                    false ->
+                        match entry.type_arg_fingerprint == target_arg_fingerprint {
+                            true -> GenericInstanceLookup {
+                                    found: true,
+                                    definition_index: entry.definition_index,
+                                    inspected_count: inspected + 1u64
+                                },
+                            false -> scan_matching_base(sorted_entries, target_base, target_arg_fingerprint, slot_index + 1u64, inspected + 1u64)
+                        }
+                }
+            },
+            false -> GenericInstanceLookup {
+                    found: false,
+                    definition_index: 0u32,
+                    inspected_count: inspected
+                }
+        }
+    }
+}

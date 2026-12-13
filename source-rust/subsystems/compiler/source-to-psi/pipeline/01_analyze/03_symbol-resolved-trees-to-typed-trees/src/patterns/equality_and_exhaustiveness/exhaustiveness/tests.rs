@@ -194,11 +194,13 @@ fn opaque_and_atomic_carriers_do_not_gain_shared_stability() {
     );
     let machine = &program.machines[0];
     let state = program.machine_state(program.machine_state_handles(machine.states)[0]);
+    let generic_instances = std::cell::OnceCell::new();
     let scope = DispatchScope {
         program: &program,
         machine,
         state,
         bindings: Vec::new(),
+        generic_instances: &generic_instances,
     };
     let bindings = coverage_bindings(&scope);
     assert_eq!(bindings.len(), 2);
@@ -325,11 +327,13 @@ fn partial_matrix_search_retains_exact_witnesses_and_bounds_work() {
                 ..Default::default()
             }))
     });
+    let generic_instances = std::cell::OnceCell::new();
     let mut scope = DispatchScope {
         program: &program,
         machine: &program.machines[0],
         state: program.machine_state(state_handle),
         bindings: Vec::new(),
+        generic_instances: &generic_instances,
     };
     scope.bindings = coverage_bindings(&scope);
     let boolean = |position: usize, value| FiniteConstraint::Bool {
@@ -564,8 +568,75 @@ fn a_case_pattern_belongs_to_its_subjects_exact_sum() {
         assert!(
             error.message.contains(
                 "match pattern does not select a record or case of its subject's exact carrier"
-            ) && error.message.contains("`Other::Value` is not a case of `Choice<u64>`"),
+            ) && error
+                .message
+                .contains("`Other::Value` is not a case of `Choice<u64>`"),
             "{error:?}"
         );
+    }
+}
+
+#[test]
+fn generic_data_instance_index_matches_linear_lookup_across_multiple_instantiations() {
+    let program = resolve(
+        r#"
+data Choice<T [copy]> [copy] {
+    case Value(value: T);
+    case Empty;
+}
+data Wrap<T [copy]> [copy] {
+    case Inner(item: T);
+    case None;
+}
+machine dispatch_many(a: Choice<u64>, b: Choice<bool>, c: Wrap<u64>) -> u64 {
+    let first: u64 = match a {
+        Choice::Value { value } -> value,
+        Choice::Empty -> 0u64,
+    };
+    let second: u64 = match b {
+        Choice::Value { value } -> match value { true -> 1u64, false -> 2u64 },
+        Choice::Empty -> 3u64,
+    };
+    let third: u64 = match c {
+        Wrap::Inner { item } -> item,
+        Wrap::None -> 0u64,
+    };
+    first + second + third
+}
+"#,
+    );
+    validate_case_dispatch_exhaustiveness_in(&program, &TypingCohort::default())
+        .expect("exhaustive dispatches across multiple generic instantiations pass");
+
+    let index = super::subjects::GenericDataInstanceIndex::from_program(&program);
+    let machine = &program.machines[0];
+    let state = program.machine_state(program.machine_state_handles(machine.states)[0]);
+    let generic_instances = std::cell::OnceCell::new();
+    let scope = DispatchScope {
+        program: &program,
+        machine,
+        state,
+        bindings: Vec::new(),
+        generic_instances: &generic_instances,
+    };
+    for parameter in program.state_parameters(state.parameters) {
+        let indexed = super::subjects::data_index_for_type(&scope, &parameter.type_reference);
+        if let resolved::types::TypeReference::Generic(generic) = &parameter.type_reference {
+            let direct = index.find_instance(&program, generic.base_symbol, generic.arguments);
+            let linear = program.data_definitions.iter().position(|definition| {
+                matches!(
+                    &definition.generic_instance,
+                    Some(resolved::types::TypeReference::Generic(instance))
+                        if instance.base_symbol == generic.base_symbol
+                            && super::subjects::type_arguments_equal(
+                                &program,
+                                instance.arguments,
+                                generic.arguments,
+                            )
+                )
+            });
+            assert_eq!(indexed, linear);
+            assert_eq!(direct, linear);
+        }
     }
 }

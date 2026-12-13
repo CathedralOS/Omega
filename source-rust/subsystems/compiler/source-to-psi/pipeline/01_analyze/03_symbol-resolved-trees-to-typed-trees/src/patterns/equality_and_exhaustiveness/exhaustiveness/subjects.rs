@@ -8,7 +8,7 @@ use symbols::SymbolHandle;
 use super::DispatchScope;
 use super::storage_stability::{
     builtin_binary_subject, builtin_conversion_type, builtin_operand, nominal_member_field,
-    selected_member_type,
+    selected_member_type, symbol_key,
 };
 use crate::expressions::call_results::declared_call_return;
 use crate::source_resolved as resolved;
@@ -137,7 +137,7 @@ pub(super) fn subject_data_index(
     let type_reference = subject_declared_type(scope, subject);
     type_reference
         .as_deref()
-        .and_then(|t| data_index_for_type(scope.program, t))
+        .and_then(|t| data_index_for_type(scope, t))
 }
 
 pub(super) fn subject_declared_type<'program>(
@@ -249,7 +249,7 @@ pub(super) fn declared_member_field<'program>(
 ) -> Option<&'program resolved::data::DataField> {
     let program = scope.program;
     let receiver = subject_declared_type(scope, member.receiver)?;
-    let definition = &program.data_definitions[data_index_for_type(program, &receiver)?];
+    let definition = &program.data_definitions[data_index_for_type(scope, &receiver)?];
     declared_field_in(program, definition, member)
 }
 
@@ -355,32 +355,72 @@ pub(super) fn field_declared_type<'program>(
     None
 }
 
+/// Sorted index of generic data instantiations keyed by `(base_symbol_key, definition_index)`.
+/// Built lazily once per exhaustiveness pass so `data_index_for_type` probes only instances of
+/// the requested base declaration in O(log G + k) instead of scanning all `data_definitions`.
+pub(super) struct GenericDataInstanceIndex {
+    entries: Vec<((u32, u32), usize)>,
+}
+
+impl GenericDataInstanceIndex {
+    pub(super) fn from_program(program: &SymbolResolvedTrees) -> Self {
+        let mut entries = Vec::new();
+        for (definition_index, definition) in program.data_definitions.iter().enumerate() {
+            if let Some(base_symbol) = generic_base_symbol(definition) {
+                entries.push((symbol_key(base_symbol), definition_index));
+            }
+        }
+        entries.sort_unstable();
+        Self { entries }
+    }
+
+    pub(super) fn find_instance(
+        &self,
+        program: &SymbolResolvedTrees,
+        base_symbol: SymbolHandle,
+        arguments: HandleSpan<TypeReference>,
+    ) -> Option<usize> {
+        let target_key = symbol_key(base_symbol);
+        let start = self
+            .entries
+            .partition_point(|&(base_key, _)| base_key < target_key);
+        for &(base_key, definition_index) in &self.entries[start..] {
+            if base_key != target_key {
+                break;
+            }
+            if let Some(TypeReference::Generic(instance)) =
+                &program.data_definitions[definition_index].generic_instance
+                && instance.base_symbol == base_symbol
+                && type_arguments_equal(program, instance.arguments, arguments)
+            {
+                return Some(definition_index);
+            }
+        }
+        None
+    }
+}
+
 pub(super) fn data_index_for_type(
-    program: &SymbolResolvedTrees,
+    scope: &DispatchScope<'_>,
     type_reference: &TypeReference,
 ) -> Option<usize> {
+    let program = scope.program;
     match type_reference {
         TypeReference::Named { symbol, .. } => program
             .data_definitions
             .position_by_symbol(*symbol)
             .map(|position| position as usize),
-        TypeReference::Generic(generic) => program.data_definitions.iter().position(|definition| {
-            matches!(
-                &definition.generic_instance,
-                Some(TypeReference::Generic(instance))
-                    if instance.base_symbol == generic.base_symbol
-                        && type_arguments_equal(
-                            program,
-                            instance.arguments,
-                            generic.arguments,
-                        )
-            )
-        }),
+        TypeReference::Generic(generic) => {
+            let generic_index = scope
+                .generic_instances
+                .get_or_init(|| GenericDataInstanceIndex::from_program(program));
+            generic_index.find_instance(program, generic.base_symbol, generic.arguments)
+        }
         TypeReference::Reference(reference) => {
-            data_index_for_type(program, program.child_type_reference(reference.referee))
+            data_index_for_type(scope, program.child_type_reference(reference.referee))
         }
         TypeReference::Constrained(constrained) => {
-            data_index_for_type(program, program.child_type_reference(constrained.base_type))
+            data_index_for_type(scope, program.child_type_reference(constrained.base_type))
         }
         _ => None,
     }
