@@ -53,18 +53,42 @@ def observe(runner, directory, work, library, *, mode=None):
 def selected_imports(plan, revision, packages):
     # The source roots normally exclude nested packages. The compiler's
     # admitted source map tells us exactly which files crossed that boundary.
-    sources = {row[1].replace('installed/', 'source/library/', 1)
-               if row[1].startswith('installed/') else row[1] for row in plan if row[0] == 'source'}
+    sources = {(row[2], row[1].replace('installed/', 'source/library/', 1)
+                if row[1].startswith('installed/') else row[1]) for row in plan if row[0] == 'source'}
     imports = {}
     for package in packages:
         root = package['root'].encode('ascii')
         ordinary = deployment_origins.package_blobs(construct.ROOT, revision, root)
         prefix = package['root'] + '/'
-        selected = {path[len(prefix):].encode('ascii') for path in sources if path.startswith(prefix)}
+        owner = '-' if package['role'] == 1 else package['name']
+        selected = {path[len(prefix):].encode('ascii') for name, path in sources
+                    if name == owner and path.startswith(prefix)}
         nested = selected - ordinary.keys()
         if nested:
             imports[root] = nested
     return imports
+
+
+def verify_load_inputs(imported, declared, runner, frozen, work, library):
+    # Test imports are resolved before the Product selection. For any extra
+    # file in the constructor input, require a specific missing-import refusal
+    # when that file alone is withheld from the private replay tree.
+    for root, paths in sorted(declared.items()):
+        for path in sorted(paths - imported.get(root, set())):
+            relative = path.decode('ascii')
+            file = frozen / root.decode('ascii') / relative
+            parked = work / 'withheld.omg'
+            file.rename(parked)
+            try:
+                observe(runner, frozen, work, library)
+            except ValueError as error:
+                if 'SourceImportInvalid' not in str(error) or f'`{relative}`' not in str(error):
+                    raise
+                imported.setdefault(root, set()).add(path)
+            else:
+                raise ValueError(f'unused explicit hosted import: {file}')
+            finally:
+                parked.rename(file)
 
 
 def check_deployment(plan, packet, manifest):
@@ -176,14 +200,19 @@ def main():
     # Keep the complete installed vocabulary, including Build sources outside the Product packages.
     reference_tree(construct.ROOT, args.revision, reference)
     frozen_tree(packet, manifest, frozen)
-    library = reference / 'source/library'
+    # Both snapshots must see the same installation outside their source
+    # roots, even for a dependency with a path inside source/library.
+    reference_tree(construct.ROOT, args.revision, work / 'installed', ('source/library',))
+    library = work / 'installed/source/library'
     runner = args.plan_runner.resolve(strict=True)
     reference_plan = observe(runner, reference, work, library)
     imported = selected_imports(reference_plan, args.revision, manifest['packages'])
+    declared = deployment_origins.hosted_imports(construct.ROOT, args.revision)
+    verify_load_inputs(imported, declared, runner, frozen, work, library)
     observed = work / 'hosted-imports.sources'
     observed.write_bytes(b''.join(root + b' ' + path + b'\n' for root, paths in sorted(imported.items())
                                   for path in sorted(paths)))
-    if imported != deployment_origins.hosted_imports(construct.ROOT, args.revision):
+    if imported != declared:
         raise ValueError(f'captured nested Product imports differ from evaluated selections; see {observed}')
     check_deployment(reference_plan, packet, manifest)
     frozen_plan = observe(runner, frozen, work, library)

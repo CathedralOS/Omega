@@ -129,9 +129,6 @@ def verify(snapshot, revision, roots, wire, *, reader=None, omega="omega"):
     if len(roots) != len(set(roots)) or not all(map(canonical_path, roots)):
         raise ValueError('package roots must be distinct canonical relative paths')
 
-    if any(other.startswith(root + b'/') for root in roots for other in roots):
-        raise ValueError('overlapping package roots require a separate package inventory')
-
     if reader is None:
         with TemporaryDirectory(prefix='omega-deployment-reader-') as temporary:
             package_count, arena, rows = read_source_rows(wire, build_reader(omega, Path(temporary)))
@@ -152,11 +149,20 @@ def verify(snapshot, revision, roots, wire, *, reader=None, omega="omega"):
     imports = hosted_imports(snapshot, revision) if roots[0] == b'source/application' else {}
     if not imports.keys() <= set(roots):
         raise ValueError('explicit hosted import belongs to an absent package')
+    # A separate Build can own a package inside another package's tree.
+    # Check the physical paths before either owner can populate a frozen tree.
+    claimed = set()
     for root, expected in zip(roots, supplied):
         inventory = package_blobs(snapshot, revision, root, imports.get(root, ()))
+        if any(root.startswith(parent + b'/') for parent in roots) and b'build.omg' not in inventory:
+            raise ValueError(f'nested package lacks an independent Build at {root!r}')
         if inventory.keys() != expected.keys():
             raise ValueError(f'package source inventory differs at {root!r}')
         for path, oid in inventory.items():
+            physical = root + b'/' + path
+            if physical in claimed:
+                raise ValueError(f'package inventories overlap at {physical!r}')
+            claimed.add(physical)
             if git_object(snapshot, 'cat-file', 'blob', oid) != expected[path]:
                 raise ValueError(f'package source differs at {root!r}/{path!r}')
     return b''.join(root + b'\0' for root in roots)

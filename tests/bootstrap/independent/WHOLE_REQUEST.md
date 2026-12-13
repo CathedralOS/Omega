@@ -145,18 +145,14 @@ These cases exercise named-arm execution on small programs. The complete
 
 The hosted CLI selects `source/application/main.omg` through
 `source/application/build.omg` and its interpreted Build, `product.omg`.
-To capture this customer from immutable sources and check its complete file
-inventory against the same Git commit, run from the repository root:
+To capture this customer from immutable sources, run the following command
+from the repository root. Use the [hosted Build replay](#replay-the-selected-hosted-build)
+to check all roots from the same commit and prepare the selected constructor.
 
 ```sh
 revision=$(git rev-parse HEAD)
 work=/tmp/omega-hosted-cli
 python3 tests/bootstrap/independent/whole_request.py "$work" --product-cli --deployment-revision "$revision"
-python3 tests/bootstrap/independent/deployment_origins.py . "$revision" "$work/product.bin" "$work/roots" \
-  source/application source/subsystems/source source/subsystems/compiler/foundation \
-  source/subsystems/compiler/source-to-psi source/subsystems/compiler/psi-to-native \
-  source/subsystems/interpreter source/subsystems/package-manager source/subsystems/compiler/math-kernel \
-  source/foundation/bignum source/foundation/wire source/library/system source/library/core
 ```
 
 At `0f2caac0356e`, the hosted packet contained 12 packages, 17 direct dependency
@@ -236,6 +232,16 @@ other with only the verified deployment files. The runner compares the
 interpreted successor, application name, requester-local Product edges,
 selected sources and optimization settings before Product code generation.
 The `reference.tsv` and `frozen.tsv` outputs retain the two observations.
+
+The hosted graph can include a package inside another package's directory.
+Each such root needs its own Build. The Git check rejects any file claimed
+by two package inventories. Replay attributes selected imports to their
+declared owner and uses one installed library outside both snapshots.
+Test files can require an import during loading even when Product selection
+later drops it. For each such entry in [the pinned list](hosted-imports.sources),
+replay withholds the file from its private tree and requires the planner to
+report that missing import. Replay restores every file before comparing the
+complete plans.
 
 ```sh
 mbx build --release -p package-manager --example bootstrap-hosted-build
