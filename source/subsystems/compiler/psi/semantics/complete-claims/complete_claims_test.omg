@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -155,6 +154,16 @@ public machine test_sorted_claim_frontier_validation()
     let held_dup: [u64; 3] = [10u64, 20u64, 20u64];
     let r_dup: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_dup[..], @expected_sub[..]);
     assert_true(r_dup.status == |cc|::ERR_REPEATED_CLAIM);
+}
+
+public machine test_repeated_leaf_cannot_mask_an_extra_claim()
+    satisfies CompleteClaimsTests::run
+    crashes? Trap
+{
+    let held: [u64; 3] = [10u64, 20u64, 30u64];
+    let repeated: [u64; 3] = [30u64, 10u64, 30u64];
+    let result: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held[..], @repeated[..]);
+    assert_true(result.status == |cc|::ERR_REPEATED_CLAIM && result.consumed == 2u64);
 }
 
 public machine test_dense_and_sparse_lookup_and_sorted_frontier()

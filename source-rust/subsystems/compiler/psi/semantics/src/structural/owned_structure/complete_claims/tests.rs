@@ -107,3 +107,45 @@ fn claim_scratch_follows_declared_rows_with_sparse_identities() {
     fields[0].field_type = StructuralFieldType::Structural(self_id);
     assert!(ClaimTypes::new([&declarations[1]]).is_err());
 }
+
+#[test]
+fn complete_frontier_cannot_spend_one_claim_on_two_fields() {
+    let mut leaf = empty(1);
+    leaf.owns_linear_claim = true;
+    leaf.multiplicity = StructuralMultiplicity::Linear;
+    let mut root = empty(2);
+    let held = (1..=65)
+        .map(|identity| [Path::Field(TerminalIdentityIndex(identity))])
+        .collect::<Vec<_>>();
+    let validate = |root: &StructuralTypeDeclaration| {
+        let types = ClaimTypes::new([&leaf, root]).unwrap();
+        validate_complete_claim_frontier(
+            &types,
+            root.id,
+            &[],
+            held.iter().map(|path| path.as_slice()),
+            &|_, _| false,
+        )
+    };
+    let StructuralTypeShape::Record { fields, .. } = &mut root.shape else {
+        unreachable!()
+    };
+    for identity in (1..=65).rev() {
+        fields.push(terminal_psi::StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            id: semantic_vocabulary::StructuralFieldId::new(u64::from(identity)).unwrap(),
+            identity: TerminalIdentityIndex(identity),
+            relevance: BindingRelevance::Relevant,
+            storage: None,
+            field_type: StructuralFieldType::Structural(leaf.id),
+            inline_carrier: None,
+        });
+    }
+    validate(&root).unwrap();
+    // A repeated leaf in a malformed declaration cannot cover the unused claim.
+    let StructuralTypeShape::Record { fields, .. } = &mut root.shape else {
+        unreachable!()
+    };
+    fields[64].identity = fields[0].identity;
+    assert!(validate(&root).is_err());
+}
