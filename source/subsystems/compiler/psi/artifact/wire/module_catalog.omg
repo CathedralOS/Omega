@@ -1,0 +1,838 @@
+// Unified full-module TerminalModule wire catalog decoder chaining all 15
+// stages of `module_wire.rs` from byte 0 (`PSITERM\0`) through exact EOF
+// (`assembly_linear_disposals`):
+//   1. semantic_prefix (header, vocabulary marker, entry, identities)
+//   2. prelude_and_proof_scope (lines 184-193)
+//   3. structural_types (line 194)
+//   4. structural_referents (line 195)
+//   5. structural_domains (line 196)
+//   6. post_domain_service_reach (lines 197-199)
+//   7. access_and_calling (lines 200-207)
+//   8. provider_and_schema (lines 208-216)
+//   9. callables (line 217)
+//  10. proof_and_crash (lines 218-232)
+//  11. declaration_contracts (line 233)
+//  12. machines (line 234: body fields 1-12 + field 13 contract, strict machine_id order)
+//  13. layouts (lines 235-236: target_layout_applications + native_layouts)
+//  14. tail_applications (lines 237-243)
+//  15. exact EOF check (`next == bytes.length`)
+//
+// Zero `crashes?`, zero heap allocation, full rollback to zero counts and
+// original offset on any refusal, with `failed_section` pinpointing the exact
+// failing stage (`1..=15`).
+
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/structural_fields.omg as paths;
+use loading_and_sections.omg as loading;
+use semantic_prefix.omg as prefix;
+use prelude_and_proof_scope_catalog.omg as prelude;
+use structural_catalog.omg as structural;
+use service_reach_catalog.omg as service_reach;
+use structural_domain_catalog.omg as domains;
+use access_and_calling_catalog.omg as access_calling;
+use service_schema_wire/service_schema_wire.omg as schema_wire;
+use provider_and_schema_catalog.omg as provider_schema;
+use callable_and_contract_catalog.omg as callable_contract;
+use proof_and_crash_catalog.omg as proof_crash;
+use machine_body_catalog.omg as machine_body;
+use layout_catalog.omg as layouts;
+use tail_application_catalog.omg as tail_apps;
+
+public const SECTION_NONE: u8 = 0u8;
+public const SECTION_SEMANTIC_PREFIX: u8 = 1u8;
+public const SECTION_PRELUDE_AND_PROOF_SCOPE: u8 = 2u8;
+public const SECTION_STRUCTURAL_TYPES: u8 = 3u8;
+public const SECTION_STRUCTURAL_REFERENTS: u8 = 4u8;
+public const SECTION_STRUCTURAL_DOMAINS: u8 = 5u8;
+public const SECTION_POST_DOMAIN_SERVICE_REACH: u8 = 6u8;
+public const SECTION_ACCESS_AND_CALLING: u8 = 7u8;
+public const SECTION_PROVIDER_AND_SCHEMA: u8 = 8u8;
+public const SECTION_CALLABLES: u8 = 9u8;
+public const SECTION_PROOF_AND_CRASH: u8 = 10u8;
+public const SECTION_DECLARATION_CONTRACTS: u8 = 11u8;
+public const SECTION_MACHINES: u8 = 12u8;
+public const SECTION_LAYOUTS: u8 = 13u8;
+public const SECTION_TAIL_APPLICATIONS: u8 = 14u8;
+public const SECTION_EOF: u8 = 15u8;
+
+public data MachineEntryRow [copy] {
+    start: u64;
+    end: u64;
+    body: |machine_body|::MachineBodyRow;
+    contract: |callable_contract|::MachineContractSummary;
+}
+
+public data MachinesCatalogResult [copy] {
+    status: u8;
+    machine_count: u64;
+    next: u64;
+}
+
+public data ModuleSectionCounts [copy] {
+    // Stage 2: prelude_and_proof_scope (lines 184-193)
+    theorem_parameter_count: u64;
+    theorem_application_count: u64;
+    theorem_citation_count: u64;
+    indexed_theorem_count: u64;
+    mathematical_carrier_count: u64;
+    identity_formation_count: u64;
+    scalar_domain_count: u64;
+    scalar_return_count: u64;
+    scalar_qualification_set_count: u64;
+    scalar_field_qualification_count: u64;
+    scalar_primitive_qualification_count: u64;
+    scalar_coercion_count: u64;
+    scalar_float_entry_range_count: u64;
+    scalar_integer_entry_range_count: u64;
+    quotient_representation_count: u64;
+    quotient_operation_count: u64;
+    quotient_adaptation_count: u64;
+    folded_constant_has_target: bool;
+    folded_constant_dependency_count: u64;
+    scalar_application_count: u64;
+    scalar_range_condition_count: u64;
+    scalar_predicate_condition_count: u64;
+    scalar_completion_condition_count: u64;
+    proof_declaration_count: u64;
+    proof_callable_header_count: u64;
+    proof_callable_association_count: u64;
+    proof_plan_machine_count: u64;
+    proof_call_summary_count: u64;
+    proof_pending_evaluation_condition_count: u64;
+    proof_recursive_component_count: u64;
+    // Stage 3: structural_types (line 194)
+    structural_type_count: u64;
+    // Stage 4: structural_referents (line 195)
+    structural_referent_count: u64;
+    // Stage 5: structural_domains (line 196)
+    structural_domain_count: u64;
+    // Stage 6: post_domain_service_reach (lines 197-199)
+    qualification_change_count: u64;
+    qualification_establishment_count: u64;
+    service_count: u64;
+    service_parent_count: u64;
+    concrete_reach_count: u64;
+    reach_dependency_count: u64;
+    reach_upper_bound_count: u64;
+    // Stage 7: access_and_calling (lines 200-207)
+    access_view_plan_count: u64;
+    access_lifecycle_plan_count: u64;
+    access_view_input_count: u64;
+    reborrow_restored_call_use_count: u64;
+    boundary_machine_count: u64;
+    calling_signature_count: u64;
+    calling_abi_signature_count: u64;
+    calling_policy_request_count: u64;
+    // Stage 8: provider_and_schema (lines 208-216)
+    service_schema_count: u64;
+    program_entry_contract_count: u64;
+    provider_selection_count: u64;
+    provider_export_count: u64;
+    opaque_representation_count: u64;
+    unoptimized_behavior_count: u64;
+    external_provider_count: u64;
+    provider_candidate_count: u64;
+    provider_instance_requirements_count: u64;
+    // Stage 9: callables (line 217)
+    callable_contract_count: u64;
+    callable_descriptor_count: u64;
+    machine_envelope_count: u64;
+    boundary_envelope_count: u64;
+    declaration_envelope_count: u64;
+    // Stage 10: proof_and_crash (lines 218-232)
+    float_meaning_projection_count: u64;
+    float_meaning_equality_count: u64;
+    proposition_declaration_count: u64;
+    scalar_predicate_count: u64;
+    proposition_application_count: u64;
+    evidence_term_count: u64;
+    evidence_contract_lane_count: u64;
+    proof_output_call_count: u64;
+    proof_recursive_component_catalog_count: u64;
+    closed_conformance_count: u64;
+    suspension_call_plan_declared_count: u32;
+    suspension_call_site_count: u64;
+    suspension_call_plan_count: u64;
+    scalar_block_invariant_count: u64;
+    operation_crash_contract_count: u64;
+    // Stage 11: declaration_contracts (line 233)
+    declaration_contract_count: u64;
+    // Stage 12: machines (line 234)
+    machine_count: u64;
+    // Stage 13: layouts (lines 235-236)
+    target_layout_application_count: u64;
+    native_layout_record_count: u64;
+    // Stage 14: tail_applications (lines 237-243)
+    boundary_demand_count: u64;
+    callback_application_count: u64;
+    installed_interrupt_count: u64;
+    boundary_candidate_count: u64;
+    task_activation_demand_count: u64;
+    package_schema_count: u64;
+    package_opening_count: u64;
+    package_site_count: u64;
+    assembly_linear_disposal_count: u64;
+}
+
+public data ModuleCatalogResult [copy] {
+    status: u8;
+    failed_section: u8;
+    failed_offset: u64;
+    next: u64;
+    counts: ModuleSectionCounts;
+}
+
+public data SemanticModuleResult [copy] {
+    status: u8;
+    failed_section: u8;
+    failed_offset: u64;
+    entry: |prefix|::CallableEntry;
+    identity_count: u64;
+    identity_start: u64;
+    first_table_offset: u64;
+    next: u64;
+    counts: ModuleSectionCounts;
+}
+
+public data ModuleCatalogTables {
+    path_scratch: [|paths|::CanonicalStructuralSegment; 256];
+    param_types_scratch: [u32; 256];
+    service_schema_identities: [|schema_wire|::ByteSpan; 256];
+    structural_types: [|structural|::StructuralRow; 256];
+    structural_referents: [|service_reach|::StructuralReferentRow; 256];
+    structural_domains: [|domains|::StructuralDomainRow; 256];
+    qualification_changes: [|service_reach|::StructuralQualificationChangeRow; 256];
+    qualification_establishments: [|service_reach|::QualificationEstablishmentRow; 512];
+    services: [|service_reach|::ServiceDeclarationRow; 128];
+    service_parents: [u64; 256];
+    concrete_reach: [u64; 256];
+    reach_dependencies: [|service_reach|::ReachDependencyRow; 128];
+    reach_upper_bounds: [u64; 256];
+    access_view_plans: [|access_calling|::AccessViewPlanRow; 256];
+    access_lifecycle_plans: [|access_calling|::AccessLifecyclePlanRow; 256];
+    access_view_inputs: [|access_calling|::AccessViewInputRow; 256];
+    reborrow_restored_call_uses: [|access_calling|::ReborrowRestoredCallUseRow; 256];
+    boundary_machines: [|access_calling|::BoundaryMachineRow; 512];
+    calling_signatures: [|access_calling|::CallingSignatureRow; 512];
+    calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; 512];
+    calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; 256];
+    service_schemas: [|provider_schema|::ServiceSchemaRow; 128];
+    program_entry_contracts: [|provider_schema|::ProgramEntryContractRow; 64];
+    provider_selections: [|provider_schema|::ProviderSelectionRow; 256];
+    provider_exports: [|provider_schema|::ProviderExportRow; 256];
+    opaque_representations: [|provider_schema|::OpaqueRepresentationRow; 256];
+    unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; 512];
+    external_providers: [|provider_schema|::ExternalProviderRow; 512];
+    provider_candidates: [|provider_schema|::ProviderCandidateRow; 512];
+    provider_instance_requirements: [|provider_schema|::ProviderInstanceRequirementsRow; 512];
+    callable_contracts: [|callable_contract|::CallableContractRow; 512];
+    callable_descriptors: [|callable_contract|::MachineDescriptorRow; 512];
+    machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; 512];
+    boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; 512];
+    declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; 512];
+    declaration_contracts: [|callable_contract|::MachineContractSummary; 512];
+    machines: [MachineEntryRow; 512];
+    target_layout_applications: [|layouts|::TargetLayoutApplicationRow; 512];
+    native_layouts: [|layouts|::NativeLayoutRecordRow; 512];
+}
+
+public machine zero_machine_entry_row(
+) -> MachineEntryRow {
+    MachineEntryRow {
+        start: 0u64,
+        end: 0u64,
+        body: |machine_body|::zero_machine_body_row(),
+        contract: |callable_contract|::zero_machine_contract_summary()
+    }
+}
+
+public machine zero_module_section_counts(
+) -> ModuleSectionCounts {
+    ModuleSectionCounts {
+        theorem_parameter_count: 0u64,
+        theorem_application_count: 0u64,
+        theorem_citation_count: 0u64,
+        indexed_theorem_count: 0u64,
+        mathematical_carrier_count: 0u64,
+        identity_formation_count: 0u64,
+        scalar_domain_count: 0u64,
+        scalar_return_count: 0u64,
+        scalar_qualification_set_count: 0u64,
+        scalar_field_qualification_count: 0u64,
+        scalar_primitive_qualification_count: 0u64,
+        scalar_coercion_count: 0u64,
+        scalar_float_entry_range_count: 0u64,
+        scalar_integer_entry_range_count: 0u64,
+        quotient_representation_count: 0u64,
+        quotient_operation_count: 0u64,
+        quotient_adaptation_count: 0u64,
+        folded_constant_has_target: false,
+        folded_constant_dependency_count: 0u64,
+        scalar_application_count: 0u64,
+        scalar_range_condition_count: 0u64,
+        scalar_predicate_condition_count: 0u64,
+        scalar_completion_condition_count: 0u64,
+        proof_declaration_count: 0u64,
+        proof_callable_header_count: 0u64,
+        proof_callable_association_count: 0u64,
+        proof_plan_machine_count: 0u64,
+        proof_call_summary_count: 0u64,
+        proof_pending_evaluation_condition_count: 0u64,
+        proof_recursive_component_count: 0u64,
+        structural_type_count: 0u64,
+        structural_referent_count: 0u64,
+        structural_domain_count: 0u64,
+        qualification_change_count: 0u64,
+        qualification_establishment_count: 0u64,
+        service_count: 0u64,
+        service_parent_count: 0u64,
+        concrete_reach_count: 0u64,
+        reach_dependency_count: 0u64,
+        reach_upper_bound_count: 0u64,
+        access_view_plan_count: 0u64,
+        access_lifecycle_plan_count: 0u64,
+        access_view_input_count: 0u64,
+        reborrow_restored_call_use_count: 0u64,
+        boundary_machine_count: 0u64,
+        calling_signature_count: 0u64,
+        calling_abi_signature_count: 0u64,
+        calling_policy_request_count: 0u64,
+        service_schema_count: 0u64,
+        program_entry_contract_count: 0u64,
+        provider_selection_count: 0u64,
+        provider_export_count: 0u64,
+        opaque_representation_count: 0u64,
+        unoptimized_behavior_count: 0u64,
+        external_provider_count: 0u64,
+        provider_candidate_count: 0u64,
+        provider_instance_requirements_count: 0u64,
+        callable_contract_count: 0u64,
+        callable_descriptor_count: 0u64,
+        machine_envelope_count: 0u64,
+        boundary_envelope_count: 0u64,
+        declaration_envelope_count: 0u64,
+        float_meaning_projection_count: 0u64,
+        float_meaning_equality_count: 0u64,
+        proposition_declaration_count: 0u64,
+        scalar_predicate_count: 0u64,
+        proposition_application_count: 0u64,
+        evidence_term_count: 0u64,
+        evidence_contract_lane_count: 0u64,
+        proof_output_call_count: 0u64,
+        proof_recursive_component_catalog_count: 0u64,
+        closed_conformance_count: 0u64,
+        suspension_call_plan_declared_count: 0u32,
+        suspension_call_site_count: 0u64,
+        suspension_call_plan_count: 0u64,
+        scalar_block_invariant_count: 0u64,
+        operation_crash_contract_count: 0u64,
+        declaration_contract_count: 0u64,
+        machine_count: 0u64,
+        target_layout_application_count: 0u64,
+        native_layout_record_count: 0u64,
+        boundary_demand_count: 0u64,
+        callback_application_count: 0u64,
+        installed_interrupt_count: 0u64,
+        boundary_candidate_count: 0u64,
+        task_activation_demand_count: 0u64,
+        package_schema_count: 0u64,
+        package_opening_count: 0u64,
+        package_site_count: 0u64,
+        assembly_linear_disposal_count: 0u64
+    }
+}
+
+machine failed_module_catalog(
+    status: u8,
+    failed_section: u8,
+    failed_offset: u64,
+    origin_offset: u64
+) -> ModuleCatalogResult {
+    ModuleCatalogResult {
+        status: status,
+        failed_section: failed_section,
+        failed_offset: failed_offset,
+        next: origin_offset,
+        counts: zero_module_section_counts()
+    }
+}
+
+machine failed_semantic_module(
+    status: u8,
+    failed_section: u8,
+    failed_offset: u64
+) -> SemanticModuleResult {
+    SemanticModuleResult {
+        status: status,
+        failed_section: failed_section,
+        failed_offset: failed_offset,
+        entry: |prefix|::CallableEntry::None,
+        identity_count: 0u64,
+        identity_start: 0u64,
+        first_table_offset: 0u64,
+        next: 0u64,
+        counts: zero_module_section_counts()
+    }
+}
+
+// ============================================================================
+// Stage 12: `machines: ParallelMachines` (`List<TerminalMachine>`)
+// ============================================================================
+
+machine decode_machines_loop(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    out_machines: @mutable [MachineEntryRow],
+    machine_index: u64,
+    machine_count: u64,
+    has_previous: bool,
+    previous_machine_id: u64
+) -> u8
+    requires machine_index <= machine_count && machine_count <= out_machines.length
+    terminates by machine_count - machine_index
+{
+    match machine_index == machine_count {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let start_offset: u64 = reader.offset;
+            out_machines[machine_index] = zero_machine_entry_row();
+            let body_status: u8 = |machine_body|::decode_machine_body_prefix_reader(reader, bytes, @mutable out_machines[machine_index].body);
+            match body_status != |codec|::CODEC_OK {
+                true -> {
+                    out_machines[machine_index] = zero_machine_entry_row();
+                    body_status
+                },
+                false -> {
+                    let contract_status: u8 = |callable_contract|::decode_machine_contract(reader, bytes, @mutable out_machines[machine_index].contract);
+                    let end_offset: u64 = reader.offset;
+                    let current_machine_id: u64 = out_machines[machine_index].body.machine_id;
+                    transition {
+                        contract_status != |codec|::CODEC_OK -> {
+                            out_machines[machine_index] = zero_machine_entry_row();
+                            contract_status
+                        },
+                        has_previous && current_machine_id <= previous_machine_id -> {
+                            out_machines[machine_index] = zero_machine_entry_row();
+                            |codec|::CODEC_ERR_NON_CANONICAL_ORDER
+                        },
+                        _ -> {
+                            out_machines[machine_index].start = start_offset;
+                            out_machines[machine_index].end = end_offset;
+                            decode_machines_loop(reader, bytes, out_machines, machine_index + 1u64, machine_count, true, current_machine_id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Decodes `module_wire::Module::machines` (`List<TerminalMachine>`), chaining
+// fields 1-12 (`decode_machine_body_prefix_reader`) with field 13
+// (`decode_machine_contract`) and enforcing strictly increasing `machine_id`.
+// Rolls back to zero count and `offset` on any refusal.
+public machine decode_machines_catalog(
+    bytes: @[u8],
+    offset: u64,
+    out_machines: @mutable [MachineEntryRow]
+) -> MachinesCatalogResult {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
+    let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
+    transition {
+        count_result.status != |codec|::CODEC_OK -> MachinesCatalogResult {
+                status: count_result.status,
+                machine_count: 0u64,
+                next: offset
+            },
+        count_result.value > out_machines.length -> MachinesCatalogResult {
+                status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+                machine_count: 0u64,
+                next: offset
+            },
+        _ -> {
+            let status: u8 = decode_machines_loop(@mutable reader, bytes, out_machines, 0u64, count_result.value, false, 0u64);
+            match status == |codec|::CODEC_OK {
+                true -> MachinesCatalogResult {
+                        status: |codec|::CODEC_OK,
+                        machine_count: count_result.value,
+                        next: reader.offset
+                    },
+                false -> MachinesCatalogResult { status: status, machine_count: 0u64, next: offset }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Full-module catalog decoder (stages 2 through 15)
+// ============================================================================
+
+machine decode_module_tail_stages(
+    bytes: @[u8],
+    origin_offset: u64,
+    section_offset: u64,
+    tables: @mutable ModuleCatalogTables,
+    counts: @mutable ModuleSectionCounts
+) -> ModuleCatalogResult {
+    // Stage 11: declaration_contracts (line 233)
+    let decl_contracts_result: |callable_contract|::DeclarationContractsResult = |callable_contract|::decode_declaration_contracts(
+        bytes,
+        section_offset,
+        @mutable tables.declaration_contracts[..]
+    );
+    match decl_contracts_result.status != |codec|::CODEC_OK {
+        true -> failed_module_catalog(decl_contracts_result.status, SECTION_DECLARATION_CONTRACTS, section_offset, origin_offset),
+        false -> {
+            counts.declaration_contract_count = decl_contracts_result.contract_count;
+            let machines_offset: u64 = decl_contracts_result.next;
+            // Stage 12: machines (line 234)
+            let machines_result: MachinesCatalogResult = decode_machines_catalog(bytes, machines_offset, @mutable tables.machines[..]);
+            match machines_result.status != |codec|::CODEC_OK {
+                true -> failed_module_catalog(machines_result.status, SECTION_MACHINES, machines_offset, origin_offset),
+                false -> {
+                    counts.machine_count = machines_result.machine_count;
+                    let layouts_offset: u64 = machines_result.next;
+                    // Stage 13: target_layout_applications + native_layouts (lines 235-236)
+                    let layouts_result: |layouts|::LayoutCatalogsResult = |layouts|::decode_layout_catalogs(
+                        bytes,
+                        layouts_offset,
+                        @mutable tables.target_layout_applications[..],
+                        @mutable tables.native_layouts[..]
+                    );
+                    match layouts_result.status != |codec|::CODEC_OK {
+                        true -> failed_module_catalog(layouts_result.status, SECTION_LAYOUTS, layouts_offset, origin_offset),
+                        false -> {
+                            counts.target_layout_application_count = layouts_result.target_application_count;
+                            counts.native_layout_record_count = layouts_result.native_record_count;
+                            let tail_offset: u64 = layouts_result.next;
+                            // Stage 14: tail applications (lines 237-243)
+                            let tail_result: |tail_apps|::TailApplicationCatalogsResult = |tail_apps|::decode_tail_application_catalogs(
+                                bytes,
+                                tail_offset,
+                                @mutable tables.param_types_scratch[..]
+                            );
+                            match tail_result.status != |codec|::CODEC_OK {
+                                true -> failed_module_catalog(tail_result.status, SECTION_TAIL_APPLICATIONS, tail_offset, origin_offset),
+                                false -> {
+                                    counts.boundary_demand_count = tail_result.boundary_demand_count;
+                                    counts.callback_application_count = tail_result.callback_application_count;
+                                    counts.installed_interrupt_count = tail_result.installed_interrupt_count;
+                                    counts.boundary_candidate_count = tail_result.boundary_candidate_count;
+                                    counts.task_activation_demand_count = tail_result.task_activation_demand_count;
+                                    counts.package_schema_count = tail_result.package_schema_count;
+                                    counts.package_opening_count = tail_result.package_opening_count;
+                                    counts.package_site_count = tail_result.package_site_count;
+                                    counts.assembly_linear_disposal_count = tail_result.assembly_linear_disposal_count;
+                                    // Stage 15: exact EOF check
+                                    match tail_result.next != bytes.length {
+                                        true -> failed_module_catalog(|codec|::CODEC_ERR_TRAILING_BYTES, SECTION_EOF, tail_result.next, origin_offset),
+                                        false ->
+                                            ModuleCatalogResult {
+                                                status: |codec|::CODEC_OK,
+                                                failed_section: SECTION_NONE,
+                                                failed_offset: 0u64,
+                                                next: tail_result.next,
+                                                counts: $counts
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decode_module_middle_stages(
+    bytes: @[u8],
+    origin_offset: u64,
+    section_offset: u64,
+    tables: @mutable ModuleCatalogTables,
+    counts: @mutable ModuleSectionCounts
+) -> ModuleCatalogResult {
+    // Stage 7: access_and_calling (lines 200-207)
+    let access_result: |access_calling|::AccessAndCallingCatalogsResult = |access_calling|::decode_access_and_calling_catalogs(
+        bytes,
+        section_offset,
+        @mutable tables.access_view_plans[..],
+        @mutable tables.access_lifecycle_plans[..],
+        @mutable tables.access_view_inputs[..],
+        @mutable tables.reborrow_restored_call_uses[..],
+        @mutable tables.boundary_machines[..],
+        @mutable tables.calling_signatures[..],
+        @mutable tables.calling_abi_signatures[..],
+        @mutable tables.calling_policy_requests[..]
+    );
+    match access_result.status != |codec|::CODEC_OK {
+        true -> failed_module_catalog(access_result.status, SECTION_ACCESS_AND_CALLING, section_offset, origin_offset),
+        false -> {
+            counts.access_view_plan_count = access_result.access_view_plan_count;
+            counts.access_lifecycle_plan_count = access_result.access_lifecycle_plan_count;
+            counts.access_view_input_count = access_result.access_view_input_count;
+            counts.reborrow_restored_call_use_count = access_result.reborrow_restored_call_use_count;
+            counts.boundary_machine_count = access_result.boundary_machine_count;
+            counts.calling_signature_count = access_result.calling_signature_count;
+            counts.calling_abi_signature_count = access_result.calling_abi_signature_count;
+            counts.calling_policy_request_count = access_result.calling_policy_request_count;
+            let provider_offset: u64 = access_result.next;
+            // Stage 8: provider_and_schema (lines 208-216)
+            let provider_result: |provider_schema|::ProviderAndSchemaCatalogResult = |provider_schema|::decode_provider_and_schema_catalogs(
+                bytes,
+                provider_offset,
+                @mutable tables.service_schemas[..],
+                @mutable tables.service_schema_identities[..],
+                @mutable tables.program_entry_contracts[..],
+                @mutable tables.provider_selections[..],
+                @mutable tables.provider_exports[..],
+                @mutable tables.opaque_representations[..],
+                @mutable tables.unoptimized_behavior[..],
+                @mutable tables.external_providers[..],
+                @mutable tables.provider_candidates[..],
+                @mutable tables.provider_instance_requirements[..]
+            );
+            match provider_result.status != |codec|::CODEC_OK {
+                true -> failed_module_catalog(provider_result.status, SECTION_PROVIDER_AND_SCHEMA, provider_offset, origin_offset),
+                false -> {
+                    counts.service_schema_count = provider_result.counts.service_schema_count;
+                    counts.program_entry_contract_count = provider_result.counts.program_entry_contract_count;
+                    counts.provider_selection_count = provider_result.counts.provider_selection_count;
+                    counts.provider_export_count = provider_result.counts.provider_export_count;
+                    counts.opaque_representation_count = provider_result.counts.opaque_representation_count;
+                    counts.unoptimized_behavior_count = provider_result.counts.unoptimized_behavior_count;
+                    counts.external_provider_count = provider_result.counts.external_provider_count;
+                    counts.provider_candidate_count = provider_result.counts.provider_candidate_count;
+                    counts.provider_instance_requirements_count = provider_result.counts.provider_instance_requirements_count;
+                    let callables_offset: u64 = provider_result.next;
+                    // Stage 9: callables (line 217)
+                    let callables_result: |callable_contract|::CallableCatalogResult = |callable_contract|::decode_callable_catalog(
+                        bytes,
+                        callables_offset,
+                        @mutable tables.callable_contracts[..],
+                        @mutable tables.callable_descriptors[..],
+                        @mutable tables.machine_envelopes[..],
+                        @mutable tables.boundary_envelopes[..],
+                        @mutable tables.declaration_envelopes[..]
+                    );
+                    match callables_result.status != |codec|::CODEC_OK {
+                        true -> failed_module_catalog(callables_result.status, SECTION_CALLABLES, callables_offset, origin_offset),
+                        false -> {
+                            counts.callable_contract_count = callables_result.contract_count;
+                            counts.callable_descriptor_count = callables_result.descriptor_count;
+                            counts.machine_envelope_count = callables_result.machine_envelope_count;
+                            counts.boundary_envelope_count = callables_result.boundary_envelope_count;
+                            counts.declaration_envelope_count = callables_result.declaration_envelope_count;
+                            let proof_offset: u64 = callables_result.next;
+                            // Stage 10: proof_and_crash (lines 218-232)
+                            let proof_result: |proof_crash|::ProofAndCrashCatalogsResult = |proof_crash|::decode_proof_and_crash_catalogs(
+                                bytes,
+                                proof_offset,
+                                @mutable tables.path_scratch[..]
+                            );
+                            match proof_result.status != |codec|::CODEC_OK {
+                                true -> failed_module_catalog(proof_result.status, SECTION_PROOF_AND_CRASH, proof_offset, origin_offset),
+                                false -> {
+                                    counts.float_meaning_projection_count = proof_result.float_meaning_projection_count;
+                                    counts.float_meaning_equality_count = proof_result.float_meaning_equality_count;
+                                    counts.proposition_declaration_count = proof_result.proposition_declaration_count;
+                                    counts.scalar_predicate_count = proof_result.scalar_predicate_count;
+                                    counts.proposition_application_count = proof_result.proposition_application_count;
+                                    counts.evidence_term_count = proof_result.evidence_term_count;
+                                    counts.evidence_contract_lane_count = proof_result.evidence_contract_lane_count;
+                                    counts.proof_output_call_count = proof_result.proof_output_call_count;
+                                    counts.proof_recursive_component_catalog_count = proof_result.proof_recursive_component_count;
+                                    counts.closed_conformance_count = proof_result.closed_conformance_count;
+                                    counts.suspension_call_plan_declared_count = proof_result.suspension_call_plan_declared_count;
+                                    counts.suspension_call_site_count = proof_result.suspension_call_site_count;
+                                    counts.suspension_call_plan_count = proof_result.suspension_call_plan_count;
+                                    counts.scalar_block_invariant_count = proof_result.scalar_block_invariant_count;
+                                    counts.operation_crash_contract_count = proof_result.operation_crash_contract_count;
+                                    decode_module_tail_stages(bytes, origin_offset, proof_result.next_offset, tables, counts)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Decodes all 14 post-prefix catalog sections (stages 2-15) starting at
+// `first_table_offset` (immediately after `identities`) through exact EOF.
+// On any refusal, returns zero counts, `next == first_table_offset`, and
+// `failed_section` in `2..=15` pinpointing the failing stage.
+public machine decode_module_catalog(
+    bytes: @[u8],
+    first_table_offset: u64,
+    identity_count: u64,
+    tables: @mutable ModuleCatalogTables
+) -> ModuleCatalogResult {
+    mutable counts: ModuleSectionCounts = zero_module_section_counts();
+    match first_table_offset > bytes.length {
+        true -> failed_module_catalog(|codec|::CODEC_ERR_UNEXPECTED_END, SECTION_PRELUDE_AND_PROOF_SCOPE, first_table_offset, first_table_offset),
+        false -> {
+            // Stage 2: prelude_and_proof_scope (lines 184-193)
+            let prelude_result: |prelude|::PreludeAndProofScopeResult = |prelude|::decode_prelude_and_proof_scope(
+                bytes,
+                first_table_offset,
+                identity_count,
+                @mutable tables.path_scratch[..],
+                @mutable tables.param_types_scratch[..]
+            );
+            match prelude_result.status != |codec|::CODEC_OK {
+                true -> failed_module_catalog(prelude_result.status, SECTION_PRELUDE_AND_PROOF_SCOPE, first_table_offset, first_table_offset),
+                false -> {
+                    counts.theorem_parameter_count = prelude_result.theorem_parameter_count;
+                    counts.theorem_application_count = prelude_result.theorem_application_count;
+                    counts.theorem_citation_count = prelude_result.theorem_citation_count;
+                    counts.indexed_theorem_count = prelude_result.indexed_theorem_count;
+                    counts.mathematical_carrier_count = prelude_result.mathematical_carrier_count;
+                    counts.identity_formation_count = prelude_result.identity_formation_count;
+                    counts.scalar_domain_count = prelude_result.scalar_domain_count;
+                    counts.scalar_return_count = prelude_result.scalar_return_count;
+                    counts.scalar_qualification_set_count = prelude_result.scalar_qualification_set_count;
+                    counts.scalar_field_qualification_count = prelude_result.scalar_field_qualification_count;
+                    counts.scalar_primitive_qualification_count = prelude_result.scalar_primitive_qualification_count;
+                    counts.scalar_coercion_count = prelude_result.scalar_coercion_count;
+                    counts.scalar_float_entry_range_count = prelude_result.scalar_float_entry_range_count;
+                    counts.scalar_integer_entry_range_count = prelude_result.scalar_integer_entry_range_count;
+                    counts.quotient_representation_count = prelude_result.quotient_representation_count;
+                    counts.quotient_operation_count = prelude_result.quotient_operation_count;
+                    counts.quotient_adaptation_count = prelude_result.quotient_adaptation_count;
+                    counts.folded_constant_has_target = prelude_result.folded_constant_has_target;
+                    counts.folded_constant_dependency_count = prelude_result.folded_constant_dependency_count;
+                    counts.scalar_application_count = prelude_result.scalar_application_count;
+                    counts.scalar_range_condition_count = prelude_result.scalar_range_condition_count;
+                    counts.scalar_predicate_condition_count = prelude_result.scalar_predicate_condition_count;
+                    counts.scalar_completion_condition_count = prelude_result.scalar_completion_condition_count;
+                    counts.proof_declaration_count = prelude_result.proof_declaration_count;
+                    counts.proof_callable_header_count = prelude_result.proof_callable_header_count;
+                    counts.proof_callable_association_count = prelude_result.proof_callable_association_count;
+                    counts.proof_plan_machine_count = prelude_result.proof_plan_machine_count;
+                    counts.proof_call_summary_count = prelude_result.proof_call_summary_count;
+                    counts.proof_pending_evaluation_condition_count = prelude_result.proof_pending_evaluation_condition_count;
+                    counts.proof_recursive_component_count = prelude_result.proof_recursive_component_count;
+                    let structural_offset: u64 = prelude_result.next;
+                    // Stage 3: structural_types (line 194)
+                    let structural_result: |structural|::CatalogResult = |structural|::decode_structural_catalog(
+                        bytes,
+                        structural_offset,
+                        @mutable tables.structural_types[..],
+                        @mutable tables.path_scratch[..]
+                    );
+                    match structural_result.status != |codec|::CODEC_OK {
+                        true -> failed_module_catalog(structural_result.status, SECTION_STRUCTURAL_TYPES, structural_offset, first_table_offset),
+                        false -> {
+                            counts.structural_type_count = structural_result.type_count;
+                            let referents_offset: u64 = structural_result.next;
+                            // Stage 4: structural_referents (line 195)
+                            let referents_result: |service_reach|::StructuralReferentCatalogResult = |service_reach|::decode_structural_referents(
+                                bytes,
+                                referents_offset,
+                                @mutable tables.structural_referents[..]
+                            );
+                            match referents_result.status != |codec|::CODEC_OK {
+                                true -> failed_module_catalog(referents_result.status, SECTION_STRUCTURAL_REFERENTS, referents_offset, first_table_offset),
+                                false -> {
+                                    counts.structural_referent_count = referents_result.referent_count;
+                                    let domains_offset: u64 = referents_result.next;
+                                    // Stage 5: structural_domains (line 196)
+                                    let domains_result: |domains|::DomainCatalogResult = |domains|::decode_structural_domain_catalog(
+                                        bytes,
+                                        domains_offset,
+                                        @mutable tables.structural_domains[..],
+                                        @mutable tables.path_scratch[..]
+                                    );
+                                    match domains_result.status != |codec|::CODEC_OK {
+                                        true -> failed_module_catalog(domains_result.status, SECTION_STRUCTURAL_DOMAINS, domains_offset, first_table_offset),
+                                        false -> {
+                                            counts.structural_domain_count = domains_result.domain_count;
+                                            let service_reach_offset: u64 = domains_result.next;
+                                            // Stage 6: post_domain_service_reach (lines 197-199)
+                                            let reach_result: |service_reach|::PostDomainServiceReachResult = |service_reach|::decode_post_domain_service_reach(
+                                                bytes,
+                                                service_reach_offset,
+                                                @mutable tables.qualification_changes[..],
+                                                @mutable tables.qualification_establishments[..],
+                                                @mutable tables.services[..],
+                                                @mutable tables.service_parents[..],
+                                                @mutable tables.concrete_reach[..],
+                                                @mutable tables.reach_dependencies[..],
+                                                @mutable tables.reach_upper_bounds[..]
+                                            );
+                                            match reach_result.status != |codec|::CODEC_OK {
+                                                true ->
+                                                    failed_module_catalog(
+                                                        reach_result.status,
+                                                        SECTION_POST_DOMAIN_SERVICE_REACH,
+                                                        service_reach_offset,
+                                                        first_table_offset
+                                                    ),
+                                                false -> {
+                                                    counts.qualification_change_count = reach_result.qualification_change_count;
+                                                    counts.qualification_establishment_count = reach_result.establishment_count;
+                                                    counts.service_count = reach_result.service_count;
+                                                    counts.service_parent_count = reach_result.service_parent_count;
+                                                    counts.concrete_reach_count = reach_result.concrete_reach_count;
+                                                    counts.reach_dependency_count = reach_result.reach_dependency_count;
+                                                    counts.reach_upper_bound_count = reach_result.reach_upper_bound_count;
+                                                    decode_module_middle_stages(bytes, first_table_offset, reach_result.next, tables, @mutable counts)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Decodes a complete `PSITERM\0` semantic payload from byte 0 through exact
+// EOF, chaining `decode_semantic_prefix` (stage 1) with `decode_module_catalog`
+// (stages 2-15). Rolls back to zero counts and offset 0 on any refusal.
+public machine decode_semantic_module(
+    bytes: @[u8],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
+    tables: @mutable ModuleCatalogTables
+) -> SemanticModuleResult {
+    let account_open: |loading|::LoadAccountOpenResult = |loading|::load_account_open(|loading|::psi_load_limits_default(), bytes.length);
+    match account_open.status != |loading|::LOAD_OK {
+        true -> failed_semantic_module(|codec|::CODEC_ERR_INPUT_TOO_LARGE, SECTION_SEMANTIC_PREFIX, 0u64),
+        false -> {
+            mutable work: |loading|::LoadAccount = account_open.account;
+            let prefix_result: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(bytes, identity_slots, @mutable work);
+            match prefix_result {
+                |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } -> {
+                    let catalog_result: ModuleCatalogResult = decode_module_catalog(bytes, next, identity_count, tables);
+                    match catalog_result.status != |codec|::CODEC_OK {
+                        true -> failed_semantic_module(catalog_result.status, catalog_result.failed_section, catalog_result.failed_offset),
+                        false ->
+                            SemanticModuleResult {
+                                status: |codec|::CODEC_OK,
+                                failed_section: SECTION_NONE,
+                                failed_offset: 0u64,
+                                entry: entry,
+                                identity_count: identity_count,
+                                identity_start: identity_start,
+                                first_table_offset: next,
+                                next: catalog_result.next,
+                                counts: catalog_result.counts
+                            }
+                    }
+                },
+                |prefix|::PrefixResult::InvalidHeader -> failed_semantic_module(|codec|::CODEC_ERR_INVALID_MAGIC, SECTION_SEMANTIC_PREFIX, 0u64),
+                |prefix|::PrefixResult::InvalidEntry -> failed_semantic_module(|codec|::CODEC_ERR_INVALID_TAG, SECTION_SEMANTIC_PREFIX, 0u64),
+                |prefix|::PrefixResult::InvalidIdentities -> failed_semantic_module(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL, SECTION_SEMANTIC_PREFIX, 0u64),
+                |prefix|::PrefixResult::Truncated -> failed_semantic_module(|codec|::CODEC_ERR_UNEXPECTED_END, SECTION_SEMANTIC_PREFIX, 0u64),
+                |prefix|::PrefixResult::ResourceLimit -> failed_semantic_module(|codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED, SECTION_SEMANTIC_PREFIX, 0u64)
+            }
+        }
+    }
+}

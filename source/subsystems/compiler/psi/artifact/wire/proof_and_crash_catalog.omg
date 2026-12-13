@@ -11,7 +11,7 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/structural_fields.omg as fields;
-use {psi_declaration_encoding}/structural_requirements.omg as propositions;
+use callable_and_contract_catalog.omg as callable_contract;
 use {psi_declaration_encoding}/invocations.omg;
 
 const U64_MAX_VALUE: u64 = 18446744073709551615u64;
@@ -1673,12 +1673,12 @@ machine decode_scalar_predicate_body(
     type_parameters: ReadTypeParametersResult
 ) -> u8 {
     match type_parameters.parameter_count == 0u64 {
-        true -> |propositions|::decode_proposition(reader, bytes, scratch),
+        true -> |callable_contract|::decode_proposition_stream(reader, bytes),
         false -> {
             let is_type_parameter: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
             transition {
                 is_type_parameter.status != |codec|::CODEC_OK -> is_type_parameter.status,
-                !is_type_parameter.value -> |propositions|::decode_proposition(reader, bytes, scratch),
+                !is_type_parameter.value -> |callable_contract|::decode_proposition_stream(reader, bytes),
                 _ -> {
                     let slot_result: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
                     transition {
@@ -4021,7 +4021,7 @@ machine decode_scalar_block_invariants_loop(
                 invariant_index > 0u64 && !pair_u64_strictly_greater(machine_id.value, header_id.value, previous_machine, previous_header) ->
                     |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER, value: 0u64 },
                 _ -> {
-                    let predicate_status: u8 = |propositions|::decode_proposition(reader, bytes, scratch);
+                    let predicate_status: u8 = |callable_contract|::decode_proposition_stream(reader, bytes);
                     match predicate_status != |codec|::CODEC_OK {
                         true -> |wire|::ReadU64Result { status: predicate_status, value: 0u64 },
                         false -> {
@@ -4307,7 +4307,7 @@ machine decode_crash_route_guards_loop(
                 },
                 guard_tag.value == TAG_CRASH_GUARD_PREDICATE -> {
                     let predicate_start: u64 = reader.offset;
-                    let proposition_status: u8 = |propositions|::decode_proposition(reader, bytes, scratch);
+                    let proposition_status: u8 = |callable_contract|::decode_proposition_stream(reader, bytes);
                     let predicate_end: u64 = reader.offset;
                     let duplicate_predicate: bool = has_previous_predicate && wire_slices_equal(
                         bytes,
