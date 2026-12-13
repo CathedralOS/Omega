@@ -734,6 +734,28 @@ machine read(value: @mutable Cell) -> u8 { value.x }
                 assert run_alpha_native(result.stdout) == (42, b"")
 
 
+def verify_constant_limits(native: Path, rebuilt: Path) -> None:
+    """Resolve the final constant across units and refuse the next declaration."""
+    # Exercise the high bit of the 18-bit start and lengths above one byte.
+    # The last two names agree through the entire shared prefix.
+    prefix = "C" + "x" * 256
+    declarations = "".join(f"const C{i}: u8 = 7;\n" for i in range(222)).encode()
+    declarations = declarations.ljust(1 << 17)
+    last = f"const {prefix}A: u64 = 256;\nconst {prefix}B: u8 = 42;\n".encode()
+    main = f"machine main() -> u8 {{ {prefix}B }}\n".encode()
+    for extra, expected in ((b"", 0), (b"const EXTRA: u8 = 0;\n", 252)):
+        packet = encode_packet([("app", 0)], [], [
+            (0, "first.omg", declarations), (0, "last.omg", last + extra), (0, "main.omg", main)
+        ], 0, "main")
+        for compiler in (native, rebuilt):
+            result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=120)
+            assert not result.stderr and result.returncode == expected, (compiler, expected, result.returncode)
+            if expected:
+                assert not result.stdout
+            else:
+                assert run_alpha_native(result.stdout) == (42, b"")
+
+
 def verify_source_limits(native: Path, rebuilt: Path, build: bytes) -> None:
     """Reach both source limits together, then exceed each independently."""
     unit_limit = 192 * 1024
@@ -866,6 +888,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         assert nat_code == 42 and nat_out == b""
 
         verify_machine_limits(binary, g2_exe)
+        verify_constant_limits(binary, g2_exe)
         verify_shared_offsets(binary, g2_exe)
         verify_source_limits(binary, g2_exe, (constr_dir / "build.omg").read_bytes())
 

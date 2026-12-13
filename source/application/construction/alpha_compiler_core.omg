@@ -6,7 +6,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 public const PKT_CAP: u64 = 262144;
 public const MAX_UNIT_BYTES: u64 = 196608;
 public const OUT_CAP: u64 = 393216;
-public const MAX_CONSTS: u64 = 160;
+public const MAX_CONSTS: u64 = 224;
 public const MAX_DATAS: u64 = 16;
 public const MAX_FIELDS: u64 = 128;
 public const MAX_MACHINES: u64 = 512;
@@ -172,10 +172,11 @@ public data CompilerState {
     tok_start: u64;
     tok_len: u64;
     tok_val: u64;
-    c_start: [u64; 160];
-    c_len: [u64; 160];
-    c_val: [u64; 160];
-    c_kind: [u8; 160];
+    // Pack the identifier start and length into one word. Both are
+    // below PKT_CAP, so their combined value uses at most 36 bits.
+    c_span: [u64; 224];
+    c_val: [u64; 224];
+    c_kind: [u8; 224];
     c_count: u64;
     d_start: [u64; 16];
     d_len: [u64; 16];
@@ -1368,7 +1369,7 @@ public machine add_const(
     kind: u8
 ) {
     let idx: u64 = st.c_count;
-    transition idx < MAX_CONSTS {
+    transition idx < MAX_CONSTS && s < PKT_CAP && l < PKT_CAP {
         true -> add_const_ok(st, idx, s, l, v, kind),
         _ -> set_err(st, ERR_CAPACITY)
     }
@@ -1382,10 +1383,9 @@ machine add_const_ok(
     v: u64,
     kind: u8
 )
-    requires idx < MAX_CONSTS
+    requires idx < MAX_CONSTS, s < PKT_CAP, l < PKT_CAP
 {
-    st.c_start[idx] = s;
-    st.c_len[idx] = l;
+    st.c_span[idx] = s * PKT_CAP + l;
     st.c_val[idx] = v;
     st.c_kind[idx] = kind;
     st.c_count = idx + 1;
@@ -1423,7 +1423,8 @@ machine find_const_step(
     requires i < MAX_CONSTS
     terminates by 2 * (MAX_CONSTS - i)
 {
-    transition span_eq(st, st.c_start[i], st.c_len[i], s, l) {
+    let span: u64 = st.c_span[i];
+    transition span % PKT_CAP == l && span_eq_loop(st, span / PKT_CAP, s, 0, l) {
         true -> i,
         _ -> find_const_loop(st, s, l, i + 1)
     }
