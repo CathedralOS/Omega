@@ -103,6 +103,7 @@ pub(crate) fn publish_access_plans(
                     .iter()
                     .map(|declared| (declared.source, declared.carrier, true, None)),
             );
+        let mut structural_domain_index: Option<AccessPlanDomainIndex> = None;
         for (instance, carrier, byte_domain, scope) in domains {
             let definition = source.domain_theory_in_scope(diagnostic, instance, scope)?;
             let Some(policy) = &definition.access_policy else {
@@ -135,15 +136,43 @@ pub(crate) fn publish_access_plans(
             } else {
                 identity
             };
-            let mut matches = module
-                .types
-                .structural_domains
-                .iter_mut()
-                .filter(|row| row.identity == identity && row.carrier == carrier);
-            let domain = matches
-                .next()
-                .ok_or_else(|| foreign("access rules lost their exact declared domain"))?;
-            if matches.next().is_some() || domain.access_policy.is_some() {
+            let domain_index =
+                if module.types.structural_domains.len() > QUALIFICATION_INLINE_THRESHOLD {
+                    let index = structural_domain_index.get_or_insert_with(|| {
+                        AccessPlanDomainIndex::build(&module.types.structural_domains)
+                    });
+                    match index.lookup(&module.types.structural_domains, identity, carrier) {
+                        AccessPlanDomainLookup::Unique(row_index) => row_index,
+                        AccessPlanDomainLookup::Missing => {
+                            return Err(foreign("access rules lost their exact declared domain"));
+                        }
+                        AccessPlanDomainLookup::Duplicate => {
+                            return Err(foreign(
+                                "access rules have more than one canonical domain owner",
+                            ));
+                        }
+                    }
+                } else {
+                    let mut matches = module
+                        .types
+                        .structural_domains
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, row)| row.identity == identity && row.carrier == carrier);
+                    let (row_index, _) = matches
+                        .next()
+                        .ok_or_else(|| foreign("access rules lost their exact declared domain"))?;
+                    if matches.next().is_some() {
+                        return Err(foreign(
+                            "access rules have more than one canonical domain owner",
+                        ));
+                    }
+                    row_index
+                };
+            if module.types.structural_domains[domain_index]
+                .access_policy
+                .is_some()
+            {
                 return Err(foreign(
                     "access rules have more than one canonical domain owner",
                 ));
@@ -181,7 +210,7 @@ pub(crate) fn publish_access_plans(
                 &regions,
                 &foreign,
             )?;
-            domain.access_policy = Some(bound);
+            module.types.structural_domains[domain_index].access_policy = Some(bound);
         }
         Ok(())
     })();
@@ -263,6 +292,201 @@ fn insert_open_slot(slots: &mut [Option<usize>], hash: usize, entry_index: usize
             return;
         }
         slot_position = (slot_position + 1) & mask;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AccessPlanDomainLookup {
+    Missing,
+    Unique(usize),
+    Duplicate,
+}
+
+struct AccessPlanDomainIndex {
+    slots: Box<[Option<usize>]>,
+}
+
+impl AccessPlanDomainIndex {
+    fn build(rows: &[StructuralDomainDeclaration]) -> Self {
+        let mut slots = vec![None; open_slot_capacity(rows.len())].into_boxed_slice();
+        for (row_index, row) in rows.iter().enumerate() {
+            let hash = qualification_hash(&(row.identity, row.carrier));
+            insert_open_slot(&mut slots, hash, row_index);
+        }
+        Self { slots }
+    }
+
+    fn lookup(
+        &self,
+        rows: &[StructuralDomainDeclaration],
+        identity: terminal_psi::TerminalIdentityIndex,
+        carrier: StructuralTypeId,
+    ) -> AccessPlanDomainLookup {
+        let mask = self.slots.len() - 1;
+        let mut slot_position = qualification_hash(&(identity, carrier)) & mask;
+        let mut found: Option<usize> = None;
+        while let Some(row_index) = self.slots[slot_position] {
+            let row = &rows[row_index];
+            if row.identity == identity && row.carrier == carrier {
+                if found.is_some() {
+                    return AccessPlanDomainLookup::Duplicate;
+                }
+                found = Some(row_index);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+        match found {
+            Some(row_index) => AccessPlanDomainLookup::Unique(row_index),
+            None => AccessPlanDomainLookup::Missing,
+        }
+    }
+}
+
+/// Lazy O(1) lookup index for mirroring scalar domains onto qualified
+/// `PrimitiveScalar` storage records without rescanning `result.structural`,
+/// `result.domains`, or `result.issuers`.
+struct PrimitiveMirrorIndex {
+    carrier_semantic_pairs: Vec<(StructuralTypeId, DomainSemanticId)>,
+    pair_slots: Option<Box<[Option<usize>]>>,
+    instance_by_scalar_domain: Vec<Option<DomainInstance>>,
+    issuer_offsets: Vec<usize>,
+    issuer_rows: Vec<(MachineId, u32)>,
+}
+
+impl PrimitiveMirrorIndex {
+    fn build(
+        structural: &[StructuralDomainDeclaration],
+        domains: &[(DomainInstance, ScalarDomainId)],
+        issuers: &[(MachineId, ScalarDomainId, u32)],
+        scalar_domain_count: usize,
+    ) -> Self {
+        let mut carrier_semantic_pairs = Vec::with_capacity(structural.len());
+        for row in structural {
+            carrier_semantic_pairs.push((row.carrier, row.semantic_domain));
+        }
+        let pair_slots = if carrier_semantic_pairs.len() > QUALIFICATION_INLINE_THRESHOLD {
+            let mut slots =
+                vec![None; open_slot_capacity(carrier_semantic_pairs.len())].into_boxed_slice();
+            for (entry_index, pair) in carrier_semantic_pairs.iter().enumerate() {
+                insert_open_slot(&mut slots, qualification_hash(pair), entry_index);
+            }
+            Some(slots)
+        } else {
+            None
+        };
+
+        let table_len = scalar_domain_count.saturating_add(1);
+        let mut instance_by_scalar_domain = vec![None; table_len];
+        for &(instance, scalar_id) in domains {
+            let slot = scalar_id.get() as usize;
+            if slot < instance_by_scalar_domain.len() && instance_by_scalar_domain[slot].is_none() {
+                instance_by_scalar_domain[slot] = Some(instance);
+            }
+        }
+
+        let mut issuer_counts = vec![0usize; table_len];
+        for &(_, scalar_id, _) in issuers {
+            let slot = scalar_id.get() as usize;
+            if slot < issuer_counts.len() {
+                issuer_counts[slot] += 1;
+            }
+        }
+        let mut issuer_offsets = Vec::with_capacity(table_len + 1);
+        let mut running = 0usize;
+        issuer_offsets.push(0);
+        for count in issuer_counts {
+            running += count;
+            issuer_offsets.push(running);
+        }
+        let mut write_cursors = issuer_offsets[..table_len].to_vec();
+        let mut issuer_rows = vec![
+            (
+                MachineId::new(1).expect("nonzero sentinel machine id"),
+                0u32
+            );
+            running
+        ];
+        for &(body, scalar_id, ordinal) in issuers {
+            let slot = scalar_id.get() as usize;
+            if slot < write_cursors.len() {
+                let write_index = write_cursors[slot];
+                issuer_rows[write_index] = (body, ordinal);
+                write_cursors[slot] = write_index + 1;
+            }
+        }
+
+        Self {
+            carrier_semantic_pairs,
+            pair_slots,
+            instance_by_scalar_domain,
+            issuer_offsets,
+            issuer_rows,
+        }
+    }
+
+    fn contains_carrier_semantic(
+        &self,
+        carrier: StructuralTypeId,
+        semantic_domain: DomainSemanticId,
+    ) -> bool {
+        let key = (carrier, semantic_domain);
+        if let Some(slots) = &self.pair_slots {
+            let mask = slots.len() - 1;
+            let mut slot_position = qualification_hash(&key) & mask;
+            while let Some(entry_index) = slots[slot_position] {
+                if self.carrier_semantic_pairs[entry_index] == key {
+                    return true;
+                }
+                slot_position = (slot_position + 1) & mask;
+            }
+            false
+        } else {
+            self.carrier_semantic_pairs.contains(&key)
+        }
+    }
+
+    fn insert_carrier_semantic(
+        &mut self,
+        carrier: StructuralTypeId,
+        semantic_domain: DomainSemanticId,
+    ) {
+        let key = (carrier, semantic_domain);
+        let entry_index = self.carrier_semantic_pairs.len();
+        self.carrier_semantic_pairs.push(key);
+        if let Some(slots) = &mut self.pair_slots {
+            if self.carrier_semantic_pairs.len() * 2 >= slots.len() {
+                let mut rebuilt = vec![None; open_slot_capacity(self.carrier_semantic_pairs.len())]
+                    .into_boxed_slice();
+                for (row_index, pair) in self.carrier_semantic_pairs.iter().enumerate() {
+                    insert_open_slot(&mut rebuilt, qualification_hash(pair), row_index);
+                }
+                *slots = rebuilt;
+            } else {
+                insert_open_slot(slots, qualification_hash(&key), entry_index);
+            }
+        } else if self.carrier_semantic_pairs.len() > QUALIFICATION_INLINE_THRESHOLD {
+            let mut slots = vec![None; open_slot_capacity(self.carrier_semantic_pairs.len())]
+                .into_boxed_slice();
+            for (row_index, pair) in self.carrier_semantic_pairs.iter().enumerate() {
+                insert_open_slot(&mut slots, qualification_hash(pair), row_index);
+            }
+            self.pair_slots = Some(slots);
+        }
+    }
+
+    fn instance_for_scalar_domain(&self, scalar_id: ScalarDomainId) -> Option<DomainInstance> {
+        self.instance_by_scalar_domain
+            .get(scalar_id.get() as usize)
+            .copied()
+            .flatten()
+    }
+
+    fn issuers_for_scalar_domain(&self, scalar_id: ScalarDomainId) -> &[(MachineId, u32)] {
+        let slot = scalar_id.get() as usize;
+        if slot + 1 >= self.issuer_offsets.len() {
+            return &[];
+        }
+        &self.issuer_rows[self.issuer_offsets[slot]..self.issuer_offsets[slot + 1]]
     }
 }
 
@@ -1087,6 +1311,8 @@ impl Qualifications {
         // so `EstablishPrimitiveLocal` and storage checks see the same predicates,
         // routes, and access policy.
         let mut needed = Vec::new();
+        let mut needed_seen: arena::IdSet<ScalarDomainId> = arena::IdSet::new();
+        let mut mirror_index: Option<PrimitiveMirrorIndex> = None;
         for (carrier, record) in source.records.iter() {
             let crate::StorageShape::PrimitiveScalar {
                 scalar_type,
@@ -1098,7 +1324,18 @@ impl Qualifications {
             if qualification.domains.is_empty() {
                 continue;
             }
+            let mirror_index = mirror_index.get_or_insert_with(|| {
+                PrimitiveMirrorIndex::build(
+                    &result.structural,
+                    &result.domains,
+                    &result.issuers,
+                    result.catalog.domains.len(),
+                )
+            });
             let carrier_identity = result.identities.intern(&record.identity);
+            for &previous_id in &needed {
+                needed_seen.remove(previous_id);
+            }
             needed.clear();
             for symbol in qualification.domains.members() {
                 let Some(scalar_id) = result.scalar_domain_id(symbol) else {
@@ -1115,7 +1352,7 @@ impl Qualifications {
                         foreign("primitive scalar storage lost its required domain closure")
                     })?;
                 for node in closure {
-                    if !needed.contains(&node.id) {
+                    if needed_seen.insert(node.id) {
                         needed.push(node.id);
                     }
                 }
@@ -1132,9 +1369,7 @@ impl Qualifications {
                         "primitive scalar storage has a different scalar carrier",
                     ));
                 }
-                if result.structural.iter().any(|row| {
-                    row.carrier == carrier && row.semantic_domain == scalar_row.semantic_domain
-                }) {
+                if mirror_index.contains_carrier_semantic(carrier, scalar_row.semantic_domain) {
                     continue;
                 }
                 let id = StructuralDomainId::new(result.structural.len() as u64 + 1)
@@ -1187,19 +1422,12 @@ impl Qualifications {
                     byte_predicate: None,
                     establishment_routes: scalar_row.establishment_routes.clone(),
                 });
-                if let Some(instance) = result
-                    .domains
-                    .iter()
-                    .find(|(_, declared)| *declared == scalar_id)
-                    .map(|(instance, _)| *instance)
-                {
+                mirror_index.insert_carrier_semantic(carrier, scalar_row.semantic_domain);
+                if let Some(instance) = mirror_index.instance_for_scalar_domain(scalar_id) {
                     result.push_structural_domain(instance, carrier, id);
                 }
-                for issuer_index in 0..result.issuers.len() {
-                    let (body, declared, ordinal) = result.issuers[issuer_index];
-                    if declared == scalar_id {
-                        result.push_structural_issuer(body, id, ordinal);
-                    }
+                for &(body, ordinal) in mirror_index.issuers_for_scalar_domain(scalar_id) {
+                    result.push_structural_issuer(body, id, ordinal);
                 }
             }
         }
@@ -2180,5 +2408,87 @@ mod tests {
             );
         }
         assert_eq!(qualifications.catalog.sets.len(), 24);
+    }
+
+    #[test]
+    fn primitive_mirror_and_access_plan_indices_handle_spill_and_duplicates() {
+        let mut structural = Vec::new();
+        let mut domains = Vec::new();
+        let mut issuers = Vec::new();
+        let mut identities = TerminalIdentityTableBuilder::for_invocation();
+        let carrier = StructuralTypeId::new(1).unwrap();
+        let other_carrier = StructuralTypeId::new(2).unwrap();
+
+        for ordinal in 1..=20u64 {
+            let instance = DomainInstance {
+                declaration: symbols::SymbolHandle::from_parts(ordinal as u32, 1),
+                identity: semantic_vocabulary::SemanticDomainId(ordinal as u32),
+            };
+            let scalar_id = ScalarDomainId::new(ordinal).unwrap();
+            let struct_id = StructuralDomainId::new(ordinal).unwrap();
+            let semantic_domain = DomainSemanticId::new(ordinal).unwrap();
+            let identity = identities.intern(&format!("dom_{ordinal}"));
+            let subject_identity = identities.intern(&format!("subj_{ordinal}"));
+            domains.push((instance, scalar_id));
+            issuers.push((MachineId::new(ordinal).unwrap(), scalar_id, ordinal as u32));
+            issuers.push((
+                MachineId::new(ordinal + 100).unwrap(),
+                scalar_id,
+                (ordinal + 100) as u32,
+            ));
+            structural.push(StructuralDomainDeclaration {
+                subject_identity,
+                access_policy: None,
+                required_memberships: None,
+                complete_predicate_theory: true,
+                predicate: None,
+                id: struct_id,
+                semantic_domain,
+                identity,
+                carrier,
+                content_projection: None,
+                byte_predicate: None,
+                establishment_routes: None,
+            });
+        }
+        // Duplicate (identity, carrier) for row 0 to verify duplicate detection.
+        let dup_row = structural[0].clone();
+        structural.push(dup_row);
+
+        let access_index = AccessPlanDomainIndex::build(&structural);
+        assert_eq!(
+            access_index.lookup(&structural, structural[0].identity, carrier),
+            AccessPlanDomainLookup::Duplicate
+        );
+        assert_eq!(
+            access_index.lookup(&structural, structural[5].identity, carrier),
+            AccessPlanDomainLookup::Unique(5)
+        );
+        assert_eq!(
+            access_index.lookup(&structural, structural[5].identity, other_carrier),
+            AccessPlanDomainLookup::Missing
+        );
+
+        let mut mirror = PrimitiveMirrorIndex::build(&structural, &domains, &issuers, 20);
+        assert!(mirror.pair_slots.is_some());
+        assert!(mirror.contains_carrier_semantic(carrier, DomainSemanticId::new(7).unwrap()));
+        assert!(
+            !mirror.contains_carrier_semantic(other_carrier, DomainSemanticId::new(7).unwrap())
+        );
+        mirror.insert_carrier_semantic(other_carrier, DomainSemanticId::new(7).unwrap());
+        assert!(mirror.contains_carrier_semantic(other_carrier, DomainSemanticId::new(7).unwrap()));
+
+        let scalar_7 = ScalarDomainId::new(7).unwrap();
+        assert_eq!(
+            mirror.instance_for_scalar_domain(scalar_7),
+            Some(domains[6].0)
+        );
+        assert_eq!(
+            mirror.issuers_for_scalar_domain(scalar_7),
+            &[
+                (MachineId::new(7).unwrap(), 7u32),
+                (MachineId::new(107).unwrap(), 107u32),
+            ]
+        );
     }
 }
