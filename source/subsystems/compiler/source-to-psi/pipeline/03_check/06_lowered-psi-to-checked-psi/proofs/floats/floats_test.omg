@@ -2,6 +2,7 @@
 
 use ieee_float_order.omg as io;
 use float_meaning.omg as fm;
+use float_integer.omg as fi;
 
 public trait Stage06FloatsTests {
     machine run()
@@ -590,4 +591,91 @@ public machine test_ieee_order_csr_build_and_bfs()
         @mutable reached[..]
     );
     expect(!r_nan.proved);
+}
+
+public machine test_float_integer_earliest_table_and_plan()
+    satisfies Stage06FloatsTests::run
+    crashes? Trap
+{
+    // Subject rows with out-of-order keys and duplicate subject 10 (facts 5 and 1 -> earliest 1 wins).
+    mutable subject_rows: [|fi|::FloatIntKeyRow; 4] = [
+        |fi|::FloatIntKeyRow { key: 30u64, fact_index: 9u64 },
+        |fi|::FloatIntKeyRow { key: 10u64, fact_index: 5u64 },
+        |fi|::FloatIntKeyRow { key: 20u64, fact_index: 4u64 },
+        |fi|::FloatIntKeyRow { key: 10u64, fact_index: 1u64 }
+    ];
+    let subject_count: u64 = |fi|::compact_earliest_key_rows(@mutable subject_rows[..], 4u64);
+    expect(subject_count == 3u64);
+    expect(|fi|::find_earliest_fact_by_key(@subject_rows[..], subject_count, 10u64) == 1u64);
+    expect(|fi|::find_earliest_fact_by_key(@subject_rows[..], subject_count, 20u64) == 4u64);
+    expect(|fi|::find_earliest_fact_by_key(@subject_rows[..], subject_count, 30u64) == 9u64);
+    expect(|fi|::find_earliest_fact_by_key(@subject_rows[..], subject_count, 99u64) == |fi|::NO_FACT_INDEX);
+
+    // Precondition rows with duplicate goal key 500 (facts 7 and 2 -> earliest 2 wins).
+    mutable pre_rows: [|fi|::FloatIntKeyRow; 2] = [
+        |fi|::FloatIntKeyRow { key: 500u64, fact_index: 7u64 },
+        |fi|::FloatIntKeyRow { key: 500u64, fact_index: 2u64 }
+    ];
+    let pre_count: u64 = |fi|::compact_earliest_key_rows(@mutable pre_rows[..], 2u64);
+    expect(pre_count == 1u64);
+
+    // Direct precondition match takes priority over subject substitution.
+    let plan_direct: |fi|::FloatIntCandidatePlan = |fi|::plan_float_integer_conversion(
+        |fi|::FloatIntGoal {
+            kind: |fi|::GOAL_COMPARISON,
+            goal_key: 500u64,
+            left_subject: 10u64,
+            right_subject: 20u64
+        },
+        @pre_rows[..],
+        pre_count,
+        @subject_rows[..],
+        subject_count
+    );
+    expect(plan_direct.kind == |fi|::PLAN_DIRECT_PRECONDITION && plan_direct.primary_fact == 2u64);
+
+    // Exact goal picks single subject candidate.
+    let plan_exact: |fi|::FloatIntCandidatePlan = |fi|::plan_float_integer_conversion(
+        |fi|::FloatIntGoal {
+            kind: |fi|::GOAL_EXACT,
+            goal_key: 999u64,
+            left_subject: 10u64,
+            right_subject: 0u64
+        },
+        @pre_rows[..],
+        pre_count,
+        @subject_rows[..],
+        subject_count
+    );
+    expect(plan_exact.kind == |fi|::PLAN_SUBSTITUTE_ONE && plan_exact.primary_fact == 1u64);
+
+    // Comparison goal with both subjects present returns both candidates in order.
+    let plan_both: |fi|::FloatIntCandidatePlan = |fi|::plan_float_integer_conversion(
+        |fi|::FloatIntGoal {
+            kind: |fi|::GOAL_COMPARISON,
+            goal_key: 999u64,
+            left_subject: 10u64,
+            right_subject: 30u64
+        },
+        @pre_rows[..],
+        pre_count,
+        @subject_rows[..],
+        subject_count
+    );
+    expect(plan_both.kind == |fi|::PLAN_SUBSTITUTE_TWO && plan_both.primary_fact == 1u64 && plan_both.secondary_fact == 9u64);
+
+    // Comparison goal with only right subject present falls back to PLAN_SUBSTITUTE_ONE.
+    let plan_right_only: |fi|::FloatIntCandidatePlan = |fi|::plan_float_integer_conversion(
+        |fi|::FloatIntGoal {
+            kind: |fi|::GOAL_COMPARISON,
+            goal_key: 999u64,
+            left_subject: 99u64,
+            right_subject: 20u64
+        },
+        @pre_rows[..],
+        pre_count,
+        @subject_rows[..],
+        subject_count
+    );
+    expect(plan_right_only.kind == |fi|::PLAN_SUBSTITUTE_ONE && plan_right_only.primary_fact == 4u64);
 }

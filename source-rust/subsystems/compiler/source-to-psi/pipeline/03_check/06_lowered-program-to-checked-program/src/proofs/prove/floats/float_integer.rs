@@ -13,27 +13,42 @@ pub(in crate::proofs::prove) struct Equalities {
 }
 impl Equalities {
     pub(in crate::proofs::prove) fn new(facts: &[Fact]) -> Self {
+        Self::from_propositions(
+            facts
+                .iter()
+                .enumerate()
+                .map(|(fact_index, fact)| (fact_index, fact.proposition())),
+        )
+    }
+
+    fn from_propositions<'p>(propositions: impl Iterator<Item = (usize, &'p Proposition)>) -> Self {
         let mut subjects: Vec<(ScalarTerm, usize)> = Vec::new();
         let mut preconditions: Vec<(Proposition, usize)> = Vec::new();
-        for (index, fact) in facts.iter().enumerate() {
-            if let Proposition::IeeeFloatIntegerExact { source, target } = fact.proposition()
+        for (fact_index, proposition) in propositions {
+            if let Proposition::IeeeFloatIntegerExact { source, target } = proposition
                 && let Ok(carrier) = semantic_vocabulary::fixed_integer_type(*target)
                 && let Ok(rows) =
                     semantic_vocabulary::float_integer_preconditions(source.clone(), carrier)
             {
                 for row in rows {
-                    if let Err(pos) =
-                        preconditions.binary_search_by(|(existing, _)| existing.cmp(&row))
-                    {
-                        preconditions.insert(pos, (row, index));
-                    }
+                    preconditions.push((row, fact_index));
                 }
             }
-            if let Some(subject) = float_integer_equality_subject(fact.proposition())
-                && let Err(pos) = subjects.binary_search_by(|(existing, _)| existing.cmp(subject))
-            {
-                subjects.insert(pos, (subject.clone(), index));
+            if let Some(subject) = float_integer_equality_subject(proposition) {
+                subjects.push((subject.clone(), fact_index));
             }
+        }
+        if subjects.len() > 1 {
+            subjects.sort_unstable_by(|left, right| {
+                left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1))
+            });
+            subjects.dedup_by(|right, left| left.0 == right.0);
+        }
+        if preconditions.len() > 1 {
+            preconditions.sort_unstable_by(|left, right| {
+                left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1))
+            });
+            preconditions.dedup_by(|right, left| left.0 == right.0);
         }
         Self {
             subjects,
@@ -59,7 +74,27 @@ impl Prover<'_> {
         &mut self,
         goal: &Proposition,
     ) -> Option<ProofNode> {
-        if let Some(index) = self.float_integer_equalities.precondition(goal) {
+        let (precondition_fact, candidates) = {
+            let equalities = self
+                .float_integer_equalities
+                .get_or_init(|| Equalities::new(&self.facts));
+            let precondition_fact = equalities.precondition(goal);
+            let candidates = if precondition_fact.is_some() {
+                [None, None]
+            } else {
+                match goal {
+                    Proposition::IeeeFloatIntegerExact { source, .. } => {
+                        [equalities.get(source), None]
+                    }
+                    Proposition::ScalarIeeeFloatComparison { left, right, .. } => {
+                        [equalities.get(left), equalities.get(right)]
+                    }
+                    _ => [None, None],
+                }
+            };
+            (precondition_fact, candidates)
+        };
+        if let Some(index) = precondition_fact {
             return Some(node(
                 goal.clone(),
                 ProofRule::FloatIntegerConversion {
@@ -68,16 +103,6 @@ impl Prover<'_> {
                 },
             ));
         }
-        let candidates = match goal {
-            Proposition::IeeeFloatIntegerExact { source, .. } => {
-                [self.float_integer_equalities.get(source), None]
-            }
-            Proposition::ScalarIeeeFloatComparison { left, right, .. } => [
-                self.float_integer_equalities.get(left),
-                self.float_integer_equalities.get(right),
-            ],
-            _ => return None,
-        };
         for index in candidates.into_iter().flatten() {
             let equality = self.facts[index].proposition().clone();
             let Ok(computed) = float_integer_conversion_substitution(self.context, goal, &equality)
@@ -98,5 +123,74 @@ impl Prover<'_> {
             ));
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use semantic_vocabulary::{
+        IeeeFloatComparisonKind, IeeeFloatFormat, IeeeFloatValue, IntegerSign, IntegerType,
+        Proposition, ScalarTerm, ScalarType, ValueId,
+    };
+
+    use super::Equalities;
+
+    fn float_var(raw: u64) -> ScalarTerm {
+        ScalarTerm::value(
+            ValueId::new(raw).expect("non-zero value id"),
+            ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+        )
+    }
+
+    fn float_lit(bits: u64) -> ScalarTerm {
+        ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(bits))
+    }
+
+    #[test]
+    fn float_integer_equalities_keep_earliest_fact_per_subject_and_precondition() {
+        let x = float_var(1);
+        let y = float_var(2);
+        let one = float_lit(1.0_f64.to_bits());
+        let two = float_lit(2.0_f64.to_bits());
+        let target = IntegerType::new(IntegerSign::Signed, 64).expect("i64");
+
+        let props = [
+            Proposition::Truth,
+            Proposition::ScalarIeeeFloatComparison {
+                kind: IeeeFloatComparisonKind::Equal,
+                format: IeeeFloatFormat::Binary64,
+                left: x.clone(),
+                right: one.clone(),
+            },
+            Proposition::IeeeFloatIntegerExact {
+                source: y.clone(),
+                target,
+            },
+            Proposition::ScalarIeeeFloatComparison {
+                kind: IeeeFloatComparisonKind::Equal,
+                format: IeeeFloatFormat::Binary64,
+                left: x.clone(),
+                right: two,
+            },
+            Proposition::IeeeFloatIntegerExact {
+                source: y.clone(),
+                target,
+            },
+        ];
+
+        let table = Equalities::from_propositions(props.iter().enumerate());
+        // Subject `x` appears at facts 1 and 3: earliest fact (1) must win.
+        assert_eq!(table.get(&x), Some(1));
+        assert_eq!(table.get(&y), None);
+
+        // Preconditions derived from `IeeeFloatIntegerExact(y, i64)` appear at facts 2 and 4:
+        // earliest fact (2) must win for every derived precondition row.
+        let carrier = semantic_vocabulary::fixed_integer_type(target).expect("fixed i64");
+        let expected_rows =
+            semantic_vocabulary::float_integer_preconditions(y, carrier).expect("preconditions");
+        assert!(!expected_rows.is_empty());
+        for row in &expected_rows {
+            assert_eq!(table.precondition(row), Some(2));
+        }
     }
 }
