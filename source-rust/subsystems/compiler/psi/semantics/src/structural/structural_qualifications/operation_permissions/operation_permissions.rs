@@ -3490,26 +3490,28 @@ mod flat_map_tests {
             AtomicAccessOperation::Store(MemoryOrdering::Publish)
         ));
 
-        let mut load_and_cas = AtomicPermissions::default();
-        load_and_cas.load = true;
-        load_and_cas.compare_exchange = true;
+        let load_and_compare_exchange = AtomicPermissions {
+            load: true,
+            compare_exchange: true,
+            ..Default::default()
+        };
         assert!(super::atomic_permissions_permit(
-            load_and_cas,
+            load_and_compare_exchange,
             AtomicAccessOperation::Load(MemoryOrdering::Receive)
         ));
         assert!(super::atomic_permissions_permit(
-            load_and_cas,
+            load_and_compare_exchange,
             AtomicAccessOperation::CompareExchange {
                 success: MemoryOrdering::ReceivePublish,
                 failure: MemoryOrdering::Receive,
             }
         ));
         assert!(!super::atomic_permissions_permit(
-            load_and_cas,
+            load_and_compare_exchange,
             AtomicAccessOperation::Store(MemoryOrdering::Publish)
         ));
         assert!(!super::atomic_permissions_permit(
-            load_and_cas,
+            load_and_compare_exchange,
             AtomicAccessOperation::FetchAdd(MemoryOrdering::NoOrdering)
         ));
     }
