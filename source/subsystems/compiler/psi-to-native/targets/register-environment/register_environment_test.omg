@@ -40,8 +40,7 @@ machine require_true(
     crashes? Trap
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -78,8 +77,7 @@ machine intern_name(
                 bufs.name_pool[start + byte_index] = src[byte_index];
                 copy_loop(bufs, start, src, len, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -118,8 +116,7 @@ machine make_digest(
                 dst[byte_index] = seed + (byte_index as u8);
                 fill(dst, seed, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -165,11 +162,15 @@ machine test_frame_abi_preservation_and_displacement_immediates(
     require_true(!|re|::admits_pointer_displacement(linux_arm64, 4u32, 8u32));
     require_true(!|re|::admits_pointer_displacement(wasm32, 0u32, 8u32));
 
-    // Packed vector displacements: x86-64 admits 4/8/16/32 (including 256-bit YMM); AArch64 admits 4/8/16 only.
+    // Packed vector displacements: x86-64 admits 4/8/16/32/64 (through 512-bit ZMM); AArch64 admits 4/8/16 only.
     require_true(|re|::admits_packed_vector_displacement(linux_x64, 0u32, 32u32));
     require_true(|re|::admits_packed_vector_displacement(linux_x64, 2147483647u32, 32u32));
     require_true(!|re|::admits_packed_vector_displacement(linux_x64, 2147483648u32, 32u32));
+    require_true(|re|::admits_packed_vector_displacement(linux_x64, 0u32, 64u32));
+    require_true(|re|::admits_packed_vector_displacement(linux_x64, 2147483647u32, 64u32));
+    require_true(!|re|::admits_packed_vector_displacement(linux_x64, 2147483648u32, 64u32));
     require_true(!|re|::admits_packed_vector_displacement(linux_arm64, 0u32, 32u32));
+    require_true(!|re|::admits_packed_vector_displacement(linux_arm64, 0u32, 64u32));
     require_true(|re|::admits_packed_vector_displacement(linux_arm64, 15u32, 16u32));
     require_true(|re|::admits_packed_vector_displacement(linux_arm64, 255u32, 16u32));
     require_true(!|re|::admits_packed_vector_displacement(linux_arm64, 257u32, 16u32));
@@ -177,12 +178,26 @@ machine test_frame_abi_preservation_and_displacement_immediates(
     require_true(!|re|::admits_packed_vector_displacement(linux_arm64, 65536u32, 16u32));
     require_true(!|re|::admits_packed_vector_displacement(linux_x64, 0u32, 2u32));
 
-    // Scalar unsigned immediates.
+    // Scalar unsigned immediates (including AArch64 shifted 12-bit ADD/SUB immediates).
     require_true(|re|::admits_scalar_unsigned_immediate(linux_x64, 2147483647u64));
     require_true(!|re|::admits_scalar_unsigned_immediate(linux_x64, 2147483648u64));
     require_true(|re|::admits_scalar_unsigned_immediate(linux_arm64, 4095u64));
-    require_true(!|re|::admits_scalar_unsigned_immediate(linux_arm64, 4096u64));
+    require_true(|re|::admits_scalar_unsigned_immediate(linux_arm64, 4096u64));
+    require_true(!|re|::admits_scalar_unsigned_immediate(linux_arm64, 4097u64));
+    require_true(|re|::admits_scalar_unsigned_immediate(linux_arm64, 16773120u64));
+    require_true(!|re|::admits_scalar_unsigned_immediate(linux_arm64, 16777216u64));
     require_true(!|re|::admits_scalar_unsigned_immediate(wasm32, 0u64));
+
+    // Signed scalar add offsets.
+    let min_i32: i32 = -2147483647i32 - 1i32;
+    require_true(|re|::admits_scalar_add_offset(linux_x64, min_i32));
+    require_true(|re|::admits_scalar_add_offset(linux_x64, 2147483647i32));
+    require_true(|re|::admits_scalar_add_offset(linux_arm64, -4095i32));
+    require_true(|re|::admits_scalar_add_offset(linux_arm64, -4096i32));
+    require_true(!|re|::admits_scalar_add_offset(linux_arm64, -4097i32));
+    require_true(|re|::admits_scalar_add_offset(linux_arm64, -16773120i32));
+    require_true(!|re|::admits_scalar_add_offset(linux_arm64, min_i32));
+    require_true(!|re|::admits_scalar_add_offset(wasm32, 0i32));
 }
 
 machine test_conservative_baseline_reservation_policy(
