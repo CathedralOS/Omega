@@ -8,7 +8,7 @@ copyable	exit	42
 capture	refuse	2	0	item, code }
 copy-owner	refuse	2	0	item: Item
 copy-nested	refuse	2	0	item: Box
-linear-field	refuse	2	0	item: Item
+linear-field	refuse	2	0	machine main
 linear-owner	refuse	2	0	data Choice
 implicit	refuse	2
 reference	refuse	2	0	item: @Item

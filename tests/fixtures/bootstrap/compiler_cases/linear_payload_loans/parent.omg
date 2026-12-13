@@ -1,0 +1,13 @@
+data Region [linear] { base: address; size: u64; }
+
+data ReadResult { case Loaded(buffer: Region, used: u64); case Refused; }
+
+machine accept(input: @ReadResult) -> u8 { 42 }
+
+machine forward(value: @ReadResult) -> u8 { accept(value) }
+
+data Holder [linear] { input: ReadResult; id: u8; }
+
+machine read(holder: @Holder) -> u8 { holder.id }
+
+machine main() -> u8 { 42 }

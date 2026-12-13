@@ -1,0 +1,10 @@
+data Region<P, T> [linear] { base: address; size: u64; }
+
+data Bytes = Region<u8, u8>;
+data ReadResult { case Loaded(buffer: Bytes, used: u64); case Refused; }
+
+machine accept(input: @ReadResult) -> u8 { 42 }
+
+machine forward(value: @ReadResult) -> u8 { accept(value) }
+
+machine main() -> u8 { 42 }
