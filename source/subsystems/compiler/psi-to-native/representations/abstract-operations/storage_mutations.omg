@@ -137,108 +137,60 @@ public machine next_storage_mutation(
     }
 }
 
-public machine carrier_segment_slice_has_referent(
-    segments: @[CarrierSegment],
-    segment_start: u64,
-    segment_count: u64
-) -> bool {
-    match segment_start <= segments.length && segment_count <= segments.length - segment_start {
-        true -> scan(segments, segment_start, segment_start + segment_count),
+// The common prefix has no dereference. If two fields or fixed indices
+// differ, only a referent in either remaining suffix can restore overlap.
+machine carrier_paths_may_overlap(
+    left: @[CarrierSegment],
+    right: @[CarrierSegment]
+) -> bool
+    terminates by left.length
+{
+    transition left.length > 0u64 && right.length > 0u64 {
+        true -> {
+            let left_segment: CarrierSegment = left[0u64];
+            let right_segment: CarrierSegment = right[0u64];
+            let comparable: bool = left_segment.kind == right_segment.kind && (left_segment.kind == SEGMENT_FIELD || left_segment.kind == SEGMENT_FIXED_INDEX);
+            let mixed_indices: bool = (left_segment.kind == SEGMENT_FIXED_INDEX && right_segment.kind == SEGMENT_RUNTIME_INDEX) || (left_segment.kind == SEGMENT_RUNTIME_INDEX
+                && right_segment.kind == SEGMENT_FIXED_INDEX);
+            transition {
+                comparable && left_segment.payload != right_segment.payload -> has_referent(@left[1u64..]) || has_referent(@right[1u64..]),
+                comparable || mixed_indices -> carrier_paths_may_overlap(@left[1u64..], @right[1u64..]),
+                _ -> true
+            }
+        },
         _ -> true
     }
 
-    machine scan(
-        segments: @[CarrierSegment],
-        segment_index: u64,
-        segment_end: u64
+    machine has_referent(
+        path: @[CarrierSegment]
     ) -> bool
-        requires segment_index <= segment_end && segment_end <= segments.length
-        terminates by segment_end - segment_index
+        terminates by path.length
     {
-        transition segment_index < segment_end {
+        transition path.length > 0u64 {
             true ->
-                match segments[segment_index].kind == SEGMENT_REFERENT {
+                match path[0u64].kind == SEGMENT_REFERENT {
                     true -> true,
-                    _ -> scan(segments, segment_index + 1u64, segment_end)
+                    _ -> has_referent(@path[1u64..])
                 },
             _ -> false
         }
     }
 }
 
-// Mirrors Rust `atomic.rs::carrier_paths_may_overlap`: two carrier segment
-// prefixes are provably disjoint only when a shared prefix position carries
-// distinct `Field` IDs or distinct `FixedIndex` values.
-public machine carrier_segment_slices_may_conflict(
-    segments: @[CarrierSegment],
-    left_start: u64,
-    left_count: u64,
-    right_start: u64,
-    right_count: u64
-) -> bool {
-    match left_start <= segments.length && left_count <= segments.length - left_start && right_start <= segments.length && right_count <= segments.length - right_start {
-        true -> compare_prefix(segments, left_start, left_start + left_count, right_start, right_start + right_count),
-        _ -> true
-    }
-
-    machine compare_prefix(
-        segments: @[CarrierSegment],
-        left_index: u64,
-        left_end: u64,
-        right_index: u64,
-        right_end: u64
-    ) -> bool
-        requires left_index <= left_end && left_end <= segments.length && right_index <= right_end && right_end <= segments.length
-        terminates by left_end - left_index
-    {
-        transition left_index < left_end && right_index < right_end {
-            true -> {
-                let left_seg: CarrierSegment = segments[left_index];
-                let right_seg: CarrierSegment = segments[right_index];
-                match left_seg.kind == SEGMENT_FIELD && right_seg.kind == SEGMENT_FIELD {
-                    true ->
-                        match left_seg.payload != right_seg.payload {
-                            true -> false,
-                            _ -> compare_prefix(segments, left_index + 1u64, left_end, right_index + 1u64, right_end)
-                        },
-                    _ ->
-                        match left_seg.kind == SEGMENT_FIXED_INDEX && right_seg.kind == SEGMENT_FIXED_INDEX {
-                            true ->
-                                match left_seg.payload != right_seg.payload {
-                                    true -> false,
-                                    _ -> compare_prefix(segments, left_index + 1u64, left_end, right_index + 1u64, right_end)
-                                },
-                            _ ->
-                                match (left_seg.kind == SEGMENT_FIXED_INDEX && right_seg.kind == SEGMENT_RUNTIME_INDEX) || (left_seg.kind == SEGMENT_RUNTIME_INDEX
-                                        && right_seg.kind == SEGMENT_FIXED_INDEX) {
-                                    true -> compare_prefix(segments, left_index + 1u64, left_end, right_index + 1u64, right_end),
-                                    _ -> true
-                                }
-                        }
-                }
-            },
-            _ -> true
-        }
-    }
-}
-
-// Mirrors the same-root carrier invalidation decision in `atomic.rs::invalidates_location`
-// for `StructuralScalarFieldStore` and `AtomicEvent` (given resolved mutation segments).
+// Mirrors the same-root decision in atomic.rs::invalidates_location after
+// field projection. An invalid span cannot establish disjoint storage.
 public machine same_root_mutation_invalidates_location(
-    op_kind: u8,
+    operation_kind: u8,
     segments: @[CarrierSegment],
-    mutation_segment_start: u64,
-    mutation_segment_count: u64,
-    location_segment_start: u64,
-    location_segment_count: u64
+    mutation_start: u64,
+    mutation_count: u64,
+    location_start: u64,
+    location_count: u64
 ) -> bool {
-    match op_kind == OP_STRUCTURAL_SCALAR_FIELD_STORE || op_kind == OP_ATOMIC_EVENT {
-        true ->
-            carrier_segment_slice_has_referent(segments, mutation_segment_start, mutation_segment_count) || carrier_segment_slice_has_referent(
-                segments,
-                location_segment_start,
-                location_segment_count
-            ) || carrier_segment_slices_may_conflict(segments, mutation_segment_start, mutation_segment_count, location_segment_start, location_segment_count),
-        _ -> true
+    transition {
+        operation_kind != OP_STRUCTURAL_SCALAR_FIELD_STORE && operation_kind != OP_ATOMIC_EVENT -> true,
+        mutation_start > segments.length || location_start > segments.length -> true,
+        mutation_count > segments.length - mutation_start || location_count > segments.length - location_start -> true,
+        _ -> carrier_paths_may_overlap(@segments[mutation_start..mutation_start + mutation_count], @segments[location_start..location_start + location_count])
     }
 }

@@ -1018,9 +1018,7 @@ fn invalidates_location(
                 } else {
                     mutation.path
                 };
-                path.contains(&PathSegment::Referent)
-                    || location.path.contains(&PathSegment::Referent)
-                    || carrier_paths_may_overlap(path, &location.path)
+                carrier_paths_may_overlap(path, &location.path)
             }
             _ => true,
         }
@@ -1028,19 +1026,22 @@ fn invalidates_location(
 }
 
 fn carrier_paths_may_overlap(left: &[PathSegment], right: &[PathSegment]) -> bool {
-    for (left, right) in left.iter().zip(right) {
-        match (left, right) {
-            (PathSegment::Field(left), PathSegment::Field(right)) if left != right => {
-                return false;
+    for (index, (left_segment, right_segment)) in left.iter().zip(right).enumerate() {
+        let distinct_siblings = match (left_segment, right_segment) {
+            (PathSegment::Field(left_field), PathSegment::Field(right_field)) => {
+                left_field != right_field
             }
-            (PathSegment::FixedIndex(left), PathSegment::FixedIndex(right)) if left != right => {
-                return false;
+            (PathSegment::FixedIndex(left_index), PathSegment::FixedIndex(right_index)) => {
+                left_index != right_index
             }
-            (PathSegment::Field(_), PathSegment::Field(_))
-            | (PathSegment::FixedIndex(_), PathSegment::FixedIndex(_))
-            | (PathSegment::FixedIndex(_), PathSegment::RuntimeIndex { .. })
-            | (PathSegment::RuntimeIndex { .. }, PathSegment::FixedIndex(_)) => {}
+            (PathSegment::FixedIndex(_), PathSegment::RuntimeIndex { .. })
+            | (PathSegment::RuntimeIndex { .. }, PathSegment::FixedIndex(_)) => false,
             _ => return true,
+        };
+        if distinct_siblings {
+            // Only the unexamined suffixes can still reach a common referent.
+            return left[index + 1..].contains(&PathSegment::Referent)
+                || right[index + 1..].contains(&PathSegment::Referent);
         }
     }
     true

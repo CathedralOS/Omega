@@ -906,7 +906,8 @@ public machine test_storage_mutations_inventory_and_carrier_conflicts(
     //   [4..6]: Field(1), FixedIndex(1)
     //   [6..8]: Field(1), RuntimeIndex(0)
     //   [8..10]: Field(1), Referent
-    let segments: [|sm|::CarrierSegment; 10] = [
+    //   [10..12]: RuntimeIndex(0), Field(2)
+    let segments: [|sm|::CarrierSegment; 12] = [
         |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIELD, payload: 1u64 },
         |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIXED_INDEX, payload: 0u64 },
         |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIELD, payload: 2u64 },
@@ -916,7 +917,9 @@ public machine test_storage_mutations_inventory_and_carrier_conflicts(
         |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIELD, payload: 1u64 },
         |sm|::CarrierSegment { kind: |sm|::SEGMENT_RUNTIME_INDEX, payload: 0u64 },
         |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIELD, payload: 1u64 },
-        |sm|::CarrierSegment { kind: |sm|::SEGMENT_REFERENT, payload: 0u64 }
+        |sm|::CarrierSegment { kind: |sm|::SEGMENT_REFERENT, payload: 0u64 },
+        |sm|::CarrierSegment { kind: |sm|::SEGMENT_RUNTIME_INDEX, payload: 0u64 },
+        |sm|::CarrierSegment { kind: |sm|::SEGMENT_FIELD, payload: 2u64 }
     ];
     // Distinct fields: disjoint for StructuralScalarFieldStore, conservative true for ByteSequenceWrite.
     require_ok(!|sm|::same_root_mutation_invalidates_location(|sm|::OP_STRUCTURAL_SCALAR_FIELD_STORE, @segments[..], 0u64, 2u64, 2u64, 2u64));
@@ -927,5 +930,18 @@ public machine test_storage_mutations_inventory_and_carrier_conflicts(
     require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_STRUCTURAL_SCALAR_FIELD_STORE, @segments[..], 0u64, 2u64, 6u64, 2u64));
     // Referent segment always conflicts even if sibling field differs.
     require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_STRUCTURAL_SCALAR_FIELD_STORE, @segments[..], 2u64, 2u64, 8u64, 2u64));
+    // A fixed/runtime pair allows a later field to separate the paths.
+    // Extending either path through a referent restores possible overlap.
+    require_ok(!|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 1u64, 2u64, 7u64, 2u64));
+    require_ok(!|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 7u64, 2u64, 1u64, 2u64));
+    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 1u64, 2u64, 7u64, 3u64));
+    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 7u64, 3u64, 1u64, 2u64));
+    // Two runtime indices, a proper prefix, or an empty path cannot prove separation.
+    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 10u64, 2u64, 7u64, 2u64));
+    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 1u64, 2u64, 1u64, 1u64));
+    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 1u64, 2u64, 12u64, 0u64));
+    // Invalid spans conservatively invalidate the location.
+    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 13u64, 0u64, 0u64, 2u64));
+    require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 0u64, 2u64, 11u64, 2u64));
     bufs.ws.visited_block[0u64] = false;
 }
