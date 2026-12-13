@@ -1103,10 +1103,20 @@ machine OmegaScalarCompiler::primitive_type(
     }
 }
 
+// The Alpha construction route has 64-bit words. An address fits a word
+// but remains distinct from every integer, policy and reference carrier.
+machine omega_address_carrier() -> i32 { return 66; }
+
 machine OmegaScalarCompiler::scalar_name(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
     transition self.span_equals(source, start, end, "bool") {
         1 -> return 1
-        _ -> return self.integer_carrier(source, start, end)
+        _ -> numeric()
+    }
+    machine numeric() {
+        transition (end - start == 7) && (self.span_equals(source, start, end, "address") == 1) {
+            1 -> return omega_address_carrier()
+            _ -> return self.integer_carrier(source, start, end)
+        }
     }
 }
 
@@ -1504,7 +1514,7 @@ machine OmegaScalarCompiler::scan_integer(@mutable self, source: @[u8], row: Ome
 }
 
 // Accumulate four base-65536 digits. Each multiplication fits Epsilon's i32.
-// The upper pair becomes Alpha's high word only for a full u64 destination.
+// A full word preserves the upper pair in Alpha's high word.
 machine OmegaScalarCompiler::scan_scalar_literal(
     @mutable self, source: @[u8], start: i32, end: i32, expected: i32
 ) {
@@ -1520,7 +1530,7 @@ machine OmegaScalarCompiler::scan_scalar_literal(
         transition high == 0 { true -> low_word(low) _ -> upper_word(high) }
     }
     machine low_word(low: i32) {
-        transition (expected == 32) || (expected == 64) || (expected == 65) ||
+        transition (expected == 32) || (expected == 64) || (expected == 65) || (expected == omega_address_carrier()) ||
             ((expected == 33) && (low >= 0)) ||
             ((expected == 17) && (low >= 0) && (low <= 32767)) ||
             ((expected == 9) && (low >= 0) && (low <= 127)) ||
@@ -1530,7 +1540,7 @@ machine OmegaScalarCompiler::scan_scalar_literal(
         }
     }
     machine upper_word(high: i32) {
-        transition (expected == 64) || ((expected == 65) && (high >= 0)) {
+        transition (expected == 64) || (expected == omega_address_carrier()) || ((expected == 65) && (high >= 0)) {
             true -> wide(high)
             _ -> out_of_range()
         }
@@ -2439,7 +2449,8 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine retain_const_value(const_idx: i32) {
-        transition ((self.const_types[const_idx] == 64) || (self.const_types[const_idx] == 65)) && (self.const_highs[const_idx] != 0) {
+        transition ((self.const_types[const_idx] == 64) || (self.const_types[const_idx] == 65) ||
+            (self.const_types[const_idx] == omega_address_carrier())) && (self.const_highs[const_idx] != 0) {
             true -> retain_wide_const(const_idx)
             _ -> retain_narrow_const(const_idx)
         }
@@ -2557,7 +2568,8 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine integer(row: OmegaExpressionSyntax) {
-        transition (omega_unsigned_width(expected) > 0) || (omega_signed_width(expected) > 0) {
+        transition (omega_unsigned_width(expected) > 0) || (omega_signed_width(expected) > 0) ||
+            (expected == omega_address_carrier()) {
             true -> integer_scan(row)
             _ -> rejected(row.payload0)
         }
@@ -3387,7 +3399,8 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine anonymous_left(row: OmegaBinaryExpressionSyntax, right: i32) {
-        transition (omega_unsigned_width(right) > 0) || (omega_signed_width(right) > 0) || (self.is_policy_word(right) == 1) {
+        transition (omega_unsigned_width(right) > 0) || (omega_signed_width(right) > 0) ||
+            (right == omega_address_carrier()) || (self.is_policy_word(right) == 1) {
             true -> operands_types(row, omega_integer_policy_carrier(right), right)
             _ -> rejected(row.operator_start)
         }
@@ -3399,7 +3412,8 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine anonymous_right(row: OmegaBinaryExpressionSyntax, left: i32) {
-        transition (omega_unsigned_width(left) > 0) || (omega_signed_width(left) > 0) || (self.is_policy_word(left) == 1) {
+        transition (omega_unsigned_width(left) > 0) || (omega_signed_width(left) > 0) ||
+            (left == omega_address_carrier()) || (self.is_policy_word(left) == 1) {
             true -> operands_types(row, left, omega_integer_policy_carrier(left))
             _ -> rejected(row.operator_start)
         }
@@ -3575,7 +3589,8 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine integer_cast(row: OmegaCastExpressionSyntax, target: i32) {
-        transition (omega_unsigned_width(target) > 0) || (omega_signed_width(target) > 0) {
+        transition (omega_unsigned_width(target) > 0) || (omega_signed_width(target) > 0) ||
+            (target == omega_address_carrier()) {
             true -> carrier_result(row, target)
             _ -> unsupported(row.start)
         }
@@ -3590,7 +3605,20 @@ machine OmegaScalarCompiler::check_value(
     machine carrier_operand(row: OmegaCastExpressionSyntax, target: i32, kind: i32) {
         transition (kind == 0) || (kind == target) {
             true -> cast_value(row.value, target)
+            _ -> address_cast(row, target, kind)
+        }
+    }
+    machine address_cast(row: OmegaCastExpressionSyntax, target: i32, kind: i32) {
+        transition (kind == omega_address_carrier()) || (target == omega_address_carrier()) {
+            true -> address_fit(row, target, kind)
             _ -> carrier_widen(row, target, kind)
+        }
+    }
+    machine address_fit(row: OmegaCastExpressionSyntax, target: i32, kind: i32) {
+        transition ((target == omega_address_carrier()) && (omega_unsigned_width(kind) > 0)) ||
+            ((kind == omega_address_carrier()) && (target == 64)) {
+            true -> cast_value(row.value, kind)
+            _ -> unsupported(row.start)
         }
     }
     machine carrier_widen(row: OmegaCastExpressionSyntax, target: i32, kind: i32) {
@@ -5382,18 +5410,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine loaded_data_name(index: i32, name: OmegaRelativeSpan) {
-        transition self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Data) == index {
+        transition (self.scalar_name(source, name.start, name.end) == 0) &&
+            (self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Data) == index) {
             true -> data_namespace(index, name)
             _ -> reject(10, 4, name.start)
         }
     }
     machine data_namespace(index: i32, name: OmegaRelativeSpan) {
         transition (self.resolve_machine(source, name.start, name.end) < 0) &&
-            (self.span_equals(source, name.start, name.end, "u8") == 0) &&
-            (self.span_equals(source, name.start, name.end, "u32") == 0) &&
-            (self.span_equals(source, name.start, name.end, "i32") == 0) &&
-            (self.span_equals(source, name.start, name.end, "u64") == 0) &&
-            (self.span_equals(source, name.start, name.end, "bool") == 0) &&
             (self.word_policy(source, name.start, name.end) == 0) {
             true -> finish_data_name(index)
             _ -> incomplete(4, name.start)
@@ -7791,7 +7815,8 @@ machine OmegaScalarCompiler::uninhabited_type(@mutable self, kind: i32) -> i32 {
 
 // These scalar representations establish their ordinary zero without evidence.
 machine omega_plain_zero_scalar(kind: i32) -> i32 {
-    return (kind == 1) || (omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0);
+    return (kind == 1) || (kind == omega_address_carrier()) ||
+        (omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0);
 }
 
 // A completed copy-record layout proves its fields admit their zero values.

@@ -1,0 +1,1 @@
+machine invalid(x:i64)->address { x as address } machine main()->u8 {42}

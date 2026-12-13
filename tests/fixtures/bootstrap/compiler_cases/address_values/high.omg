@@ -1,0 +1,2 @@
+machine number(v:u64)->address { v as address }
+machine main()->u8 { let a:address = number(18446744073709551615); transition (a as u64) == 18446744073709551615 { true -> 42, _ -> 7 } }

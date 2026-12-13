@@ -1,0 +1,3 @@
+data Span [copy] { base: address; length:u64; }
+machine load(x:Span)->u64 { x.base as u64 }
+machine main()->u8 { transition load(Span { base: 42, length: 0 }) == 42 { true -> 42, _ -> 1 } }

@@ -1,0 +1,2 @@
+data Span { base: address; length:u64; }
+machine main()->u8 { mutable x:Span; x.base = 42u8 as address; transition (x.base as u64) == 42 { true -> 42, _ -> 7 } }

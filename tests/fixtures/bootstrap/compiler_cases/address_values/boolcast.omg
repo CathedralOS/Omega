@@ -1,0 +1,1 @@
+machine main()->u8 { let a:address = true as address; 42 }

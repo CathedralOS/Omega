@@ -1,0 +1,1 @@
+machine main()->u8 { let x:address=18446744073709551615; let n:address=0; transition n < x {true -> 42,_->0} }

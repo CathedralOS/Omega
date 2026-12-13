@@ -1,0 +1,1 @@
+machine main()->u8 { let x:address=42;let y:address=x / 2;42 }

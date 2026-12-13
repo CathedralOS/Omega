@@ -1,0 +1,1 @@
+const A:address = 42u64; machine main()->u8 { transition A == 42 { true -> 42, _ -> 0 } }

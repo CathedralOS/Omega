@@ -1,0 +1,1 @@
+machine read(x:u64)->u8 { 42 } machine main()->u8 { let a:address = 42; read(a) }

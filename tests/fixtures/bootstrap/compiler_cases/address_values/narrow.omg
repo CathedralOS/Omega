@@ -1,0 +1,1 @@
+machine narrow(a:address)->u32 { a as u32 } machine main()->u8 { 42 }

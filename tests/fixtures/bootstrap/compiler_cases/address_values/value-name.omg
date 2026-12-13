@@ -1,0 +1,1 @@
+machine main()->u8 { let address:address = 42; transition address == 42 {true->42,_->7} }

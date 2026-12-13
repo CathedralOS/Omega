@@ -1,0 +1,2 @@
+machine read(a:@address)->u64 { $a as u64 }
+machine main()->u8 { let x:address = 42; transition read(@x) == 42 { true -> 42, _ -> 1 } }
