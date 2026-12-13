@@ -78,16 +78,14 @@ public machine check_strip_domain_inst(
             true -> {
                 cs.loan_val[lid0 as u64] = dst as u16;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         cs.val_key[dst] = |cown|::val_key_of(cs, a0);
         match cs.extent_res_val == a0 {
             true -> {
                 cs.extent_res_val = dst;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -207,16 +205,14 @@ public machine check_admit_domain_inst(
             true -> {
                 cs.loan_val[lid0 as u64] = dst as u16;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         cs.val_key[dst] = |cown|::val_key_of(cs, a0);
         match cs.extent_res_val == a0 {
             true -> {
                 cs.extent_res_val = dst;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -447,8 +443,7 @@ public machine check_deref_field_read_inst(
         };
         match ok && (sl_live || r_live) && pid < 128 && cs.work_scratch.dfr_seen_mask[pid] == ~0u64 {
             true -> |crel|::tighten_from_prior_index_reads(ir, idx, dst, pid, byte_off, raw_ty, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         |ccal|::apply_nested_field_bounds(prog, ir, idx, dst, pid, f_idx, byte_off, cs);
         ok
@@ -473,8 +468,7 @@ public machine check_deref_field_read_inst(
             true -> {
                 cs.work_scratch.dfr_seen_mask[pid] = cs.work_scratch.dfr_seen_mask[pid] | bit;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition seen {
             true -> |crel|::set_bounds_from_prior_field_reads(prog, ir, idx, |psi|::OP_DEREF_FIELD_READ, dst, pid, f_idx, byte_off, raw_ty, ty, cs),
@@ -638,8 +632,7 @@ public machine check_deref_field_read_inst(
                 && cs.val_hi_neg[pv] == hi.neg && cs.val_hi[pv] == hi.mag;
             match pv_ok && |cint|::sm_le(lo, hi) {
                 true -> |crel|::record_val_alias(dst, pv, cs),
-                _ -> {
-                }
+                _ -> {}
             };
             transition |cint|::sm_le(lo, hi) {
                 true -> |cint|::set_val_bounds(dst, lo, hi, cs),
@@ -725,8 +718,7 @@ public machine check_make_slice_inst(
             true -> {
                 cs.loan_high_field[lid as u64] = footprint.high_field;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match lid > 0 && has_p {
             true -> {
@@ -735,12 +727,10 @@ public machine check_make_slice_inst(
                     true -> {
                         cs.loan_child_cnt[plid] = cs.loan_child_cnt[plid] + 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition lid > 0 {
             true -> done_sl(dst, hdr_pid, lid, sl_len, cs),
@@ -1099,8 +1089,7 @@ public machine check_make_subslice_inst(
             true -> {
                 cs.loan_high_field[lid as u64] = footprint.high_field;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match lid > 0 && has_p {
             true -> {
@@ -1109,12 +1098,10 @@ public machine check_make_subslice_inst(
                     true -> {
                         cs.loan_child_cnt[plid] = cs.loan_child_cnt[plid] + 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let src_is_immut_slice: bool = |psi|::strip_domains(prog, ir.places[arr_pid].type_id) == |psi|::TY_SLICE && ir.places[arr_pid].mutable_flag == 0
             && (root == 0 || (root < 128 && ir.places[root].kind == |psi|::PLACE_PARAM && ir.places[root].mutable_flag == 0 && |psi|::strip_domains(
@@ -1123,8 +1110,7 @@ public machine check_make_subslice_inst(
         ) == |psi|::TY_SLICE));
         match src_is_immut_slice {
             true -> |cown|::record_sub_link(|cown|::val_key_of(cs, dst), |cown|::place_val_key(ir, cs, arr_pid), cs),
-            _ -> {
-            }
+            _ -> {}
         };
         let flen: u64 = compute_fixed_sub_len(ir, lo_v, hi_v, cs);
         let lo_is_z: bool = cs.val_known[lo_v] == 1 && cs.val_lo_neg[lo_v] == 0 && cs.val_hi_neg[lo_v] == 0 && cs.val_lo[lo_v] == 0 && cs.val_hi[lo_v] == 0;
@@ -1141,15 +1127,13 @@ public machine check_make_subslice_inst(
                         |crel|::record_rel_lt(dst, hi_v, cs);
                         match sl_lv > 0 && sl_lv < 1024 && (hi_v == sl_lv || |crel|::has_rel_le_direct(ir, cs, hi_v, sl_lv)) {
                             true -> |crel|::record_rel_lt(dst, sl_lv, cs),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
                     _ ->
                         match cs.val_known[lo_v] == 1 && cs.val_lo_neg[lo_v] == 0 {
                             true -> |crel|::record_rel_le(dst, hi_v, cs),
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                 };
             }
@@ -1176,8 +1160,7 @@ public machine check_make_subslice_inst(
                 cs.loan_byte_lo[lid as u64] = req_blo;
                 cs.loan_byte_hi[lid as u64] = req_bhi;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         cs.val_loan_id[dst] = lid;
         let sub_lo: u64 = match flen > 0 {
@@ -1242,8 +1225,7 @@ public machine check_slice_len_inst(
             true -> {
                 cs.slice_len_val[pid] = dst;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let sl: u64 = |cint|::place_slot(ir, pid);
         let pv: u64 = match sl < |psi|::MAX_PLACES {
@@ -1312,8 +1294,7 @@ public machine check_slice_len_inst(
         };
         match !|crel|::same_val_source(ir, cs, dst, prev) {
             true -> |crel|::record_val_alias(dst, prev, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         |cint|::set_val_bounds(dst, eff_lo, eff_hi, cs)
     }
@@ -1502,12 +1483,10 @@ public machine check_slice_write_inst(
                         let lr: u64 = cs.loan_root[lid] as u64;
                         match lr > 0 && lr < 128 && lr != pid {
                             true -> |cown|::invalidate_place_keys(ir, lr, cs),
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 true
             },
@@ -1685,8 +1664,7 @@ public machine check_deref_field_write_inst(
             true -> {
                 cs.place_rest_mask[root] = cs.place_rest_mask[root] & (~root_mask);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         |crel|::invalidate_rel_place_field(ir, pid, f_idx, cs);
         cs.place_agg_key[pid] = |cown|::fresh_val_key(cs);
@@ -1694,8 +1672,7 @@ public machine check_deref_field_write_inst(
             true -> {
                 cs.place_ver[pid] = cs.place_ver[pid] + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let base: u64 = |cint|::place_slot(ir, pid);
         let fc: u64 = ir.places[pid].field_count;
@@ -1715,27 +1692,23 @@ public machine check_deref_field_write_inst(
                     true -> {
                         cs.place_key[base] = |cown|::fresh_val_key(cs);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         };
         let tgt_m: u64 = |cown|::target_fields_mask(prog, ir, pid);
         match f_idx < 63 {
             true -> update_dfw_recast(prog, ir, pid, mask, tgt_m, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         match lid > 0 && lid < 32 {
             true -> inv_root(prog, ir, pid, lid, lid, f_idx, cs),
-            _ -> {
-            }
+            _ -> {}
         };
         match base > 0 && base < |psi|::MAX_PLACES && fc <= 16 && (ir.place_flags[pid] & |psi|::PLACE_COLLAPSE_SLOTS) == 0 && f_idx < fc && base + f_idx < |psi|::MAX_PLACES {
             true -> {
                 cs.place_key[base + f_idx] = |cown|::val_key_of(cs, vid);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let target: u64 = match lid > 0 && lid < 32 && (cs.loan_root[lid] as u64) > 0 {
             true -> cs.loan_root[lid] as u64,
@@ -1751,8 +1724,7 @@ public machine check_deref_field_write_inst(
             _ ->
                 match lid > 0 && lid < 32 && target > 0 && target <= ir.place_count && target < 128 && target != pid && cs.loan_root_is_recast[lid] == 0 {
                     true -> update_local_root_slot(ir, target, lid, vid, f_idx, is_agg, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         };
         true
@@ -1844,8 +1816,7 @@ public machine check_deref_field_write_inst(
                     true -> {
                         cs.loan_field_written[lid] = 2;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             _ -> {
@@ -1883,23 +1854,19 @@ public machine check_deref_field_write_inst(
                                     true -> {
                                         cs.place_key[base + f_idx] = |cown|::val_key_of(cs, vid);
                                     },
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
                     false ->
                         match f_idx < fc && base + f_idx < 128 {
                             true -> |cplc|::store_scalar_bounds(base + f_idx, vid, cs),
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                 },
-            _ -> {
-            }
+            _ -> {}
         };
         cs.has_param_data_write = 1;
         cs.param_field_written[target] = cs.param_field_written[target] | mask;
@@ -1939,15 +1906,13 @@ public machine check_deref_field_write_inst(
                         cs.place_recast_dirty[pid] = 1;
                     }
                 },
-            _ -> {
-            }
+            _ -> {}
         };
         match cs.place_recast_uninit[pid] == 0 && |cown|::root_has_data_inv(prog, ir, pid) {
             true -> {
                 cs.place_inv_open[pid] = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine inv_root(
@@ -1986,26 +1951,22 @@ public machine check_deref_field_write_inst(
                     let car: u64 = cs.loan_carrier[cur_lid] as u64;
                     match root > 0 && root != pid {
                         true -> |cown|::invalidate_root_field_facts_p(prog, ir, root, eff_f, cs),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     match cur_lid != orig_lid {
                         true -> {
                             cs.loan_field_written[cur_lid] = 3;
                             match car > 0 && car < 128 && car != pid && car != root {
                                 true -> |cown|::invalidate_root_field_facts_p(prog, ir, car, eff_f, cs),
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     let par: u64 = cs.loan_parent[cur_lid] as u64;
                     walk_chain(prog, ir, pid, orig_lid, par, eff_f, steps + 1, cs)
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -2043,8 +2004,7 @@ public machine check_make_case_inst(
             true -> {
                 match ins.arg1 == 1 && ins.arg0 > 0 && ins.arg0 < 128 {
                     true -> |cplc|::propagate_act_claim_store(ir, pid, ir.call_args[ins.arg0], cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 bind_case_loans(ir, pid, ins.arg0, ins.arg1, 0, cs);
                 write_mc(prog, ir, pid, slot, tag, cs)
@@ -2077,17 +2037,14 @@ public machine check_make_case_inst(
                             true -> {
                                 cs.loan_carrier[lid as u64] = pid as u16;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 bind_case_loans(ir, pid, first_a, fc, k + 1, cs)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine write_mc(
@@ -2456,16 +2413,14 @@ public machine check_case_payload_inst(
                 cs.struct_subterm_of[dst] = pid as u16;
                 cs.has_subterm = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let bty: u16 = |psi|::strip_domains(prog, ins.type_id);
         match |ccal|::descriptor_wrapper(prog, bty) {
             true -> {
                 cs.val_loan_id[dst] = cs.place_loan_id[pid];
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match |psi|::is_borrow_type(bty) {
             true -> {
@@ -2492,13 +2447,11 @@ public machine check_case_payload_inst(
                                 let nl: u8 = |cown|::alloc_loan(cs, lkind, 0, |cint|::U64_MAX, 0, dst, 0, orig);
                                 cs.val_loan_id[dst] = nl;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         set_cp_bounds(prog, ir, ins, idx, dst, pid, tag, f_idx, tag_ok, cs)
     }
@@ -2582,12 +2535,10 @@ public machine check_case_payload_inst(
                                             |crel|::record_rel_le(dst, src_v, cs);
                                             |crel|::record_rel_le(src_v, dst, cs);
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             ok
                         },
@@ -2759,8 +2710,7 @@ machine apply_two_cp(
                     |crel|::record_rel_le(dst, v1, cs);
                     |crel|::record_rel_le(v1, dst, cs);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             ok
         },
@@ -2987,8 +2937,7 @@ public machine check_assume_inst(
             true -> {
                 cs.rel_le_pin = nle as u8;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let nlt: u64 = match cs.rel_count <= 16 {
             true -> cs.rel_count,
@@ -2998,8 +2947,7 @@ public machine check_assume_inst(
             true -> {
                 cs.rel_lt_pin = nlt as u8;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -3045,8 +2993,7 @@ machine propagate_conjunct_facts(
                                 let arguments: |crel|::AddressEndpointArguments = |crel|::address_endpoint_arguments(prog, ir, ins, def);
                                 match arguments.base > 0 && arguments.length > 0 {
                                     true -> |crel|::record_sum_bound(arguments.base, arguments.length, |crel|::last_address(ir), 1, cs),
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                                 walk_conjunction(prog, ir, pending, top, steps + 1, cs)
                             },
@@ -3059,8 +3006,7 @@ machine propagate_conjunct_facts(
                     _ -> walk_conjunction(prog, ir, pending, top, steps + 1, cs)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine propagate_comparison(
@@ -3083,8 +3029,7 @@ machine propagate_conjunct_facts(
                 refine_operand(prog, ir, cmp.arg0, before, cs);
                 refine_operand(prog, ir, cmp.arg1, before, cs);
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine narrow_comparison(
@@ -3119,8 +3064,7 @@ machine propagate_conjunct_facts(
                 _ = |cint|::set_val_bounds(a, alo, |cint|::sm_min(ahi, cap.val), cs);
                 _ = |cint|::set_val_bounds(b, |cint|::sm_max(blo, floor.val), bhi, cs);
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine refine_operand(
@@ -3138,8 +3082,7 @@ machine propagate_conjunct_facts(
                 let hi: |cint|::SmInt = |cint|::sm_make(cs.val_hi_neg[value], cs.val_hi[value]);
                 walk(prog, ir, source, def, lo, hi, cs);
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine walk(
@@ -3169,12 +3112,10 @@ machine propagate_conjunct_facts(
                     source > 0 -> walk(prog, ir, source, def, new_lo, new_hi, cs),
                     ins.op == |psi|::OP_READ && pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].kind == |psi|::PLACE_PARAM && ir.places[pid].mutable_flag == 0 && cs.place_ver[pid] == 0 ->
                         |cown|::bind_read_place(ir, value, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -3223,8 +3164,7 @@ machine record_embedded_sum_bound(
     let cmp: u64 = |psi|::defining_inst(ir, cv, before);
     transition cmp > 0 && cmp < |psi|::MAX_INSTS && ir.insts[cmp].op == |psi|::OP_CMP_LE && (ir.inst_flags[cmp] & |psi|::INST_ERASED) != 0 && cs.sum_count < 8 {
         true -> compare_sum(ir, ir.insts[cmp], cmp, cs),
-        _ -> {
-        }
+        _ -> {}
     }
     machine compare_sum(
         ir: @|psi|::TerminalMachine,
@@ -3237,8 +3177,7 @@ machine record_embedded_sum_bound(
         transition sum > 0 && sum < |psi|::MAX_INSTS && rhs > 0 && rhs < |psi|::MAX_INSTS && ir.insts[sum].op == |psi|::OP_MATH_BINOP && ir.insts[sum].imm == |psi|::MATH_OP_ADD
                 && (ir.insts[sum].type_id == |psi|::TY_INT || ir.insts[sum].type_id == |psi|::TY_NAT) {
             true -> commit_bound(ir, ir.insts[sum], ir.insts[rhs], sum, before, cs),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine commit_bound(
@@ -3268,8 +3207,7 @@ machine record_embedded_sum_bound(
         };
         match a > 0 && b > 0 && upper.ok {
             true -> |crel|::record_sum_hi(a, b, upper.val.mag, cs),
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -3970,8 +3908,7 @@ public machine check_assert_inst(
                 cs.arr_est_mask[pid] = base_m & (~sm);
                 cs.place_unest[pid] = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -3999,8 +3936,7 @@ public machine check_assert_inst(
                 true -> {
                     cs.place_inv_open[pid] = 0;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             true
         }
@@ -4033,8 +3969,7 @@ public machine check_assert_inst(
                         cs.arr_est_mask[pid] = all_m;
                         cs.place_inv_open[pid] = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 true
             }
@@ -4067,8 +4002,7 @@ public machine check_assert_inst(
                         cs.place_inv_open[pid] = 0;
                         cs.place_recast_uninit[pid] = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 true
             }
@@ -4083,8 +4017,7 @@ public machine check_assert_inst(
                     true -> {
                         cs.place_unest[pid] = 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 true
             }
@@ -4117,8 +4050,7 @@ public machine check_assert_inst(
                 true -> {
                     cs.place_unest[pid] = 0;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             true
         }
@@ -4155,15 +4087,13 @@ public machine check_assert_inst(
                 // arithmetic alone did not find. Keep it on that SSA value.
                 match is_req && ins.imm == |psi|::ASSERT_REQ_FATAL && pid == 0 {
                     true -> retain_proved_bound(prog, ir, cv, idx, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match is_req && pid > 0 && pid < 128 && (ins.imm == |psi|::ASSERT_REQ_FATAL || ins.imm == |psi|::ASSERT_DATA_INV_CONDITIONAL) {
                     true -> {
                         cs.place_inv_open[pid] = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 true
             },
@@ -4173,8 +4103,7 @@ public machine check_assert_inst(
                     true -> {
                         cs.place_inv_open[pid] = 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 true
             },
@@ -4203,12 +4132,10 @@ public machine check_assert_inst(
                     true -> {
                         state.val_hi[left] = state.val_hi[right];
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine same_unsigned_carrier(
@@ -5394,9 +5321,26 @@ public machine check_assert_inst(
                             true -> {
                                 let store: |psi|::Inst = ir.insts[length - 1];
                                 let origin: |psi|::Inst = ir.insts[length - 2];
-                                match store.op == |psi|::OP_STORE && store.type_id == |psi|::TY_SLICE && store.dst == ir.insts[length].arg0 && store.arg0 == origin.dst
-                                        && origin.op == |psi|::OP_DEREF_FIELD_READ && origin.type_id == |psi|::TY_SLICE {
-                                    true -> length - 2,
+                                let complete: bool = store.op == |psi|::OP_STORE && store.type_id == |psi|::TY_SLICE && store.dst == ir.insts[length].arg0
+                                    && store.arg0 == origin.dst && origin.type_id == |psi|::TY_SLICE;
+                                transition {
+                                    complete && origin.op == |psi|::OP_DEREF_FIELD_READ -> (length - 2),
+                                    complete && origin.op == |psi|::OP_DEREF_READ && origin.arg1 == 0 && origin.imm == 0 && length >= 5 && origin.arg0 > 0 && origin.arg0 < |psi|::MAX_PLACES -> {
+                                        // A shared field projection binds a reference, then reads
+                                        // the slice descriptor through that exact reference.
+                                        let binding: |psi|::Inst = ir.insts[length - 3];
+                                        let projection: |psi|::Inst = ir.insts[length - 4];
+                                        let descriptor: |psi|::Place = ir.places[origin.arg0];
+                                        let shared: bool = projection.op == |psi|::OP_REBORROW && projection.type_id == |psi|::TY_BORROW && (projection.imm >> 32) == |psi|::ACCESS_SHARED
+                                            && projection.arg1 != |psi|::FIELD_WHOLE;
+                                        let bound: bool = binding.op == |psi|::OP_STORE && binding.type_id == |psi|::TY_BORROW && binding.arg0 == projection.dst
+                                            && binding.dst == origin.arg0;
+                                        match shared && bound && descriptor.kind == |psi|::PLACE_LOCAL && descriptor.type_id == |psi|::TY_BORROW
+                                                && descriptor.elem_type == |psi|::TY_SLICE {
+                                            true -> length - 4,
+                                            _ -> 0
+                                        }
+                                    },
                                     _ -> 0
                                 }
                             },
@@ -5414,7 +5358,22 @@ public machine check_assert_inst(
             ) -> bool {
                 let left: u64 = entry_length_source(ir, state, requested);
                 let right: u64 = entry_length_source(ir, state, assumed);
-                left > 0 && left < |psi|::MAX_INSTS && right > 0 && right < |psi|::MAX_INSTS && same_entry_field(ir, state, ir.insts[left], ir.insts[right])
+                transition left > 0 && left < |psi|::MAX_INSTS && right > 0 && right < |psi|::MAX_INSTS {
+                    true -> {
+                        let view: |psi|::Inst = ir.insts[left];
+                        let source: |psi|::Inst = ir.insts[right];
+                        transition view.op == |psi|::OP_REBORROW && source.op == |psi|::OP_DEREF_FIELD_READ {
+                            true ->
+                                (view.arg0 == source.arg0 && view.arg1 == source.arg1 && (view.imm & 4294967295) == source.imm && entry_field_current(
+                                    ir,
+                                    state,
+                                    source
+                                )),
+                            _ -> same_entry_field(ir, state, view, source)
+                        }
+                    },
+                    _ -> false
+                }
             }
 
             machine same_entry_field(
@@ -5423,10 +5382,25 @@ public machine check_assert_inst(
                 c: |psi|::Inst,
                 a: |psi|::Inst
             ) -> bool {
+                c.op == a.op && c.type_id == a.type_id && c.arg0 == a.arg0 && c.arg1 == a.arg1 && c.imm == a.imm && entry_field_current(ir, cs, a)
+            }
+            machine entry_field_current(
+                ir: @|psi|::TerminalMachine,
+                cs: @|cst|::CheckState,
+                a: |psi|::Inst
+            ) -> bool {
                 let root: u64 = a.arg0;
-                (a.op == |psi|::OP_FIELD_READ || (a.op == |psi|::OP_DEREF_FIELD_READ && root > 0 && root < |psi|::MAX_PLACES && ir.places[root].type_id == |psi|::TY_BORROW))
-                    && c.op == a.op && c.type_id == a.type_id && c.arg0 == root && c.arg1 == a.arg1 && c.imm == a.imm && root > 0 && root < |psi|::MAX_PLACES
-                    && ir.places[root].kind == |psi|::PLACE_PARAM && ir.places[root].mutable_flag == 0 && cs.place_ver[root] == 0
+                transition root > 0 && root < |psi|::MAX_PLACES && ir.places[root].kind == |psi|::PLACE_PARAM && cs.place_ver[root] == 0 {
+                    true -> {
+                        let carrier: u16 = ir.places[root].type_id;
+                        // A mutable reborrow is not itself a write. Direct stores
+                        // and mutating calls advance the root's write version.
+                        let mutable_read: bool = a.op == |psi|::OP_DEREF_FIELD_READ && carrier == |psi|::TY_BORROW_MUT && cs.place_state[root] == |cst|::PSTATE_INIT;
+                        mutable_read || (ir.places[root].mutable_flag == 0 && (a.op == |psi|::OP_FIELD_READ || (a.op == |psi|::OP_DEREF_FIELD_READ
+                            && carrier == |psi|::TY_BORROW)))
+                    },
+                    _ -> false
+                }
             }
             machine walk_eq(
                 ir: @|psi|::TerminalMachine,
@@ -5939,8 +5913,7 @@ machine record_term_edge(
             true -> {
                 cs.term_edge_status[i] = |arena|::EDGE_PRESERVE;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine append(
@@ -5951,8 +5924,7 @@ machine record_term_edge(
     ) {
         transition cnt < 16 && eid < 2048 {
             true -> write_e(cs, eid, step, cnt),
-            _ -> {
-            }
+            _ -> {}
         }
         machine write_e(
             cs: @mutable |cst|::CheckState,
@@ -6203,8 +6175,7 @@ public machine check_rank_capture_inst(
             true -> {
                 cs.place_val[slot] = source;
             },
-            false -> {
-            }
+            false -> {}
         };
         cs.entry_rank_val[k] = source;
         cs.entry_rank_floor[k] = fv;
@@ -6213,8 +6184,7 @@ public machine check_rank_capture_inst(
             true -> {
                 cs.entry_rank_arity = next_a;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -6768,12 +6738,10 @@ public machine propagate_val_erased(
         true -> {
             cs.place_subterm_of[dst] = cs.struct_subterm_of[ins.arg0];
         },
-        _ -> {
-        }
+        _ -> {}
     };
     transition cs.any_erased == 0 && cs.has_subterm == 0 && ins.type_id <= 18 && op != |psi|::OP_READ && op != |psi|::OP_FIELD_READ {
-        true -> {
-        },
+        true -> {},
         _ -> prop_full(prog, ir, ins, op, dst, cs)
     }
     machine prop_full(
@@ -6790,20 +6758,17 @@ public machine propagate_val_erased(
                     true -> {
                         cs.struct_subterm_of[dst] = cs.place_subterm_of[ins.arg0];
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match (ir.place_flags[ins.arg0] & |psi|::PLACE_ERASED) != 0 || (ins.type_id > 18 && |psi|::is_erased_type(prog, ins.type_id)) {
                     true -> {
                         cs.val_erased[dst] = 1;
                         cs.any_erased = 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match op == |psi|::OP_FIELD_READ && dst > 0 && dst < |psi|::MAX_VALS {
             true ->
@@ -6815,18 +6780,15 @@ public machine propagate_val_erased(
                         cs.val_erased[dst] = 1;
                         cs.any_erased = 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 },
-            _ -> {
-            }
+            _ -> {}
         };
         let is_val_op: bool = dst > 0 && dst < |psi|::MAX_VALS && op != |psi|::OP_STORE && op != |psi|::OP_FIELD_WRITE && op != |psi|::OP_INDEX_WRITE
             && op != |psi|::OP_MAKE_CASE && op != |psi|::OP_READ && op != |psi|::OP_FIELD_READ;
         match is_val_op {
             true -> prop_op(prog, ir, ins, dst, cs),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     // Propagate erased-value taint only from operands that are actually ValIds
@@ -6901,8 +6863,7 @@ public machine propagate_val_erased(
                 cs.val_erased[dst] = 1;
                 cs.any_erased = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -6938,8 +6899,7 @@ public machine check_embed_inst(
                 // checked origin of any exact cast, but remains erased.
                 match (ins.type_id == |psi|::TY_INT || ins.type_id == |psi|::TY_NAT) && is_interval_integer(ir.vals[src].type_id) {
                     true -> |crel|::record_val_alias(dst, src, cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 commit_emb(dst, src, cs)
             }
@@ -7639,16 +7599,14 @@ public machine check_proof_assume_inst(
     let cnt: u64 = cs.assumed_prop_count as u64;
     match ins.arg0 > 0 && ins.arg0 < 256 && cnt < 64 {
         true -> push_ap(cs, ins.arg0, cnt),
-        _ -> {
-        }
+        _ -> {}
     };
     match ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS {
         true -> {
             |cbr|::tighten_branch(ir, ins.arg1, true, cs);
             propagate_conjunct_facts(prog, ir, ins.arg1, idx, cs);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     true
     machine push_ap(
