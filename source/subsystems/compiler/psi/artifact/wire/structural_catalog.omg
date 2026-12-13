@@ -433,9 +433,10 @@ machine case_list(
     names: @mutable [|prefix|::IdentitySlot]
 ) -> u8 {
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1);
-    match count.status == |codec|::CODEC_OK {
-        false -> count.status,
-        true -> {
+    transition {
+        count.status != |codec|::CODEC_OK -> count.status,
+        count.value == 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> {
             row.case_count = count.value;
             let list_start: u64 = reader.offset;
             read_cases(reader, bytes, row, names, list_start, count.value, 0)
