@@ -178,3 +178,10 @@ took 107.36 and 103.73 s and produced identical Psi with 77,652 kernel
 verifications each. The remaining time in checking warrants profiling
 the individual obligations. Similar block counts in a recursive component
 do not prove its different entries have interchangeable assumptions.
+
+A fresh comparison with the updated tools on `c7735c93f25` and
+`f0216d19fae` found no repeatable Squalr publication speedup. Publication
+took 87.536 and 87.552 s despite checking falling from 42.41 to 40.06 s.
+The binary reports matched again. The two binaries came from the
+feature-enabled CLI integration tests. Keep these results separate from
+the earlier development build pair.
