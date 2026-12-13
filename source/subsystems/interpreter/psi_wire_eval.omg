@@ -1660,7 +1660,8 @@ machine encode_op_row(
     requires oidx < |pw_cod|::PSI_MAX_OPS
 {
     let tag: u8 = m.op_tag[oidx];
-    let rty: u16 = |layouts|::execution_type(prog, m.op_res_ty[oidx]);
+    let raw_rty: u16 = m.op_res_ty[oidx];
+    let rty: u16 = |layouts|::execution_type(prog, raw_rty);
     let dst: u64 = m.op_dst[oidx];
     let a0: u64 = m.op_arg0[oidx];
     let a1: u64 = m.op_arg1[oidx];
