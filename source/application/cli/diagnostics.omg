@@ -747,7 +747,7 @@ public machine checked_message(
     let named: bool = site && owner > 0 && owner <= prog.decl_count && owner < |arena|::MAX_DECLS && prog.decls[owner].kind == |arena|::DECL_MACHINE;
     transition {
         site && code == |cst|::CHK_INDEX_OOB -> index_message(ir, index, ir.insts[index], code, carrier),
-        named && ((carrier != |psi|::TY_NONE && (code == |cst|::CHK_ADD_OVERFLOW || code == |cst|::CHK_SUB_UNDERFLOW)) || (code == |cst|::CHK_DOMAIN_PREDICATE && ir.insts[index].op == |psi|::OP_DOMAIN_ASSERT)) -> {
+        named && carrier != |psi|::TY_NONE && (code == |cst|::CHK_ADD_OVERFLOW || code == |cst|::CHK_SUB_UNDERFLOW) -> {
             mutable message: CheckMessage = CheckMessage {
                 code: code,
                 carrier: carrier,
@@ -755,20 +755,18 @@ public machine checked_message(
                 caller_length: prog.decls[owner].name_len,
                 ..
             };
-            let producer: u64 = match code == |cst|::CHK_DOMAIN_PREDICATE {
-                true -> domain_cast(prog, ir, index, ir.insts[index], @mutable message),
-                _ -> index
+            bind_producer(ir, index, @mutable message);
+            message
+        },
+        named && code == |cst|::CHK_DOMAIN_PREDICATE && ir.insts[index].op == |psi|::OP_DOMAIN_ASSERT -> {
+            mutable message: CheckMessage = CheckMessage {
+                code: code,
+                caller_start: prog.decls[owner].name_start,
+                caller_length: prog.decls[owner].name_len,
+                ..
             };
-            match producer > 0 && producer < ir.inst_count && producer < |psi|::MAX_INSTS - 1 {
-                true -> {
-                    let result_id: u64 = ir.insts[producer].dst;
-                    match result_id > 0 && result_id <= ir.val_count && result_id < |psi|::MAX_VALS {
-                        true -> bind_result(ir, ir.insts[producer + 1], result_id, @mutable message),
-                        _ -> {}
-                    };
-                },
-                _ -> {}
-            };
+            let producer: u64 = domain_cast(prog, ir, index, ir.insts[index], @mutable message);
+            bind_producer(ir, producer, @mutable message);
             message
         },
         named && code == |cst|::CHK_USE_AFTER_MOVE -> {
@@ -903,6 +901,23 @@ public machine checked_message(
         }
     }
 
+    machine bind_producer(
+        ir: @|psi|::TerminalMachine,
+        producer: u64,
+        message: @mutable CheckMessage
+    ) {
+        match producer > 0 && producer < ir.inst_count && producer < |psi|::MAX_INSTS - 1 {
+            true -> {
+                let result_id: u64 = ir.insts[producer].dst;
+                match result_id > 0 && result_id <= ir.val_count && result_id < |psi|::MAX_VALS {
+                    true -> bind_result(ir, ir.insts[producer + 1], result_id, message),
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
+    }
+
     // A direct consumer identifies the binding without guessing from
     // nearby source tokens. Intermediate expressions retain the owner.
     machine bind_result(
@@ -1006,6 +1021,11 @@ machine append_check_message(
     let cast_site: bool = code == |cst|::CHK_DOMAIN_PREDICATE && caller && width > 0 && width <= 128 && base <= src.length && width <= src.length - base
         && printable(src, base, width) && size > 0 && size <= 128 && name <= src.length && size <= src.length - name && printable(src, name, size);
     let written: bool = match {
+        message.index_op == |psi|::OP_INDEX_READ || message.index_op == |psi|::OP_INDEX_WRITE ->
+            diag_push_slice(out, "cannot prove index") && (!message.constant_index || (diag_push_slice(out, " `") && diag_push_u64(out, message.index)
+                && diag_push_slice(out, "`"))) && diag_push_slice(out, " is within length ") && diag_push_u64(out, message.extent),
+        message.index_op == |psi|::OP_SLICE_READ || message.index_op == |psi|::OP_SLICE_WRITE -> diag_push_slice(out, "cannot prove index is within length"),
+        message.index_op == |psi|::OP_MAKE_SUBSLICE -> diag_push_slice(out, "need start <= end <= slice length"),
         cast_site ->
             diag_push_slice(out, "cannot prove the value of this cast is in the domain it adds") && append_owner(src, message, target, out) && diag_push_slice(
                 out,
@@ -1014,11 +1034,6 @@ machine append_check_message(
                 out,
                 "`"
             ),
-        message.index_op == |psi|::OP_INDEX_READ || message.index_op == |psi|::OP_INDEX_WRITE ->
-            diag_push_slice(out, "cannot prove index") && (!message.constant_index || (diag_push_slice(out, " `") && diag_push_u64(out, message.index)
-                && diag_push_slice(out, "`"))) && diag_push_slice(out, " is within length ") && diag_push_u64(out, message.extent),
-        message.index_op == |psi|::OP_SLICE_READ || message.index_op == |psi|::OP_SLICE_WRITE -> diag_push_slice(out, "cannot prove index is within length"),
-        message.index_op == |psi|::OP_MAKE_SUBSLICE -> diag_push_slice(out, "need start <= end <= slice length"),
         caller && code == |cst|::CHK_USE_AFTER_MOVE ->
             diag_push_slice(out, "unestablished storage: owned storage is used after its value was transferred or consumed in machine `") && diag_push_subslice(
                 out,
