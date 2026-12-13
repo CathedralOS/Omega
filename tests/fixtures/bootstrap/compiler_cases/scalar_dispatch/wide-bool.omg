@@ -1,0 +1,4 @@
+machine main() -> u8 {
+    let x: u32 = true;
+    42
+}

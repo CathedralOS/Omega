@@ -1,0 +1,5 @@
+machine main() -> u8 {
+    let x: u32 = word();
+    transition word() { 7 -> 42, _ -> 8 }
+}
+machine word() -> u32 { 7 }

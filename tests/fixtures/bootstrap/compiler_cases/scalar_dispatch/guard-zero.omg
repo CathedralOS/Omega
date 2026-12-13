@@ -1,0 +1,3 @@
+machine main() -> u8 {
+    transition { 0 -> 7, _ -> 42 }
+}

@@ -1,0 +1,5 @@
+machine main() -> u8 {
+    let x: u32 = byte();
+    42
+}
+machine byte() -> u8 { 1 }
