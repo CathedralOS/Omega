@@ -1,3 +1,4 @@
+use cli/project_inventory.omg as inv;
 use cli/build_report.omg;
 use cli/build_imports.omg;
 use cli/optimization_selection.omg as optsel;
@@ -624,7 +625,7 @@ public machine load_build_policies_leaf(
     pol.ok = true;
     let root_ok: bool = match !is_build_mode && !allow_sibling_build {
         true -> reject_missing_sys_if_used(pol),
-        _ -> blocks? init_and_walk(path, prog_src, prog, sidx, is_build_mode, active_target, ts, pol)
+        _ -> blocks? init_and_walk(@pool.inventory, path, prog_src, prog, sidx, is_build_mode, active_target, ts, pol)
     };
     match root_ok && pool.pkg_count > 1 {
         true -> blocks? load_dep_pkg_policies(pool, prog_src, prog, sidx, active_target, ts, pol, 1),
@@ -871,6 +872,7 @@ public machine load_build_policies_leaf(
     }
 
     machine init_and_walk(
+        inventory: @|inv|::Inventory,
         path: @[u8],
         prog_src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -890,7 +892,7 @@ public machine load_build_policies_leaf(
             _ -> make_sibling_build(path, @mutable cur_buf[..])
         };
         transition mut_len > 0 && mut_len <= 512 {
-            true -> blocks? follow_chain(@mutable cur_buf[..], mut_len, prog_src, prog, sidx, is_build_mode, active_target, ts, pol, 0),
+            true -> blocks? follow_chain(inventory, @mutable cur_buf[..], mut_len, prog_src, prog, sidx, is_build_mode, active_target, ts, pol, 0),
             _ -> reject_missing_sys_if_used(pol)
         }
     }
@@ -948,6 +950,7 @@ public machine load_build_policies_leaf(
     }
 
     machine follow_chain(
+        inventory: @|inv|::Inventory,
         cur_buf: @mutable [u8],
         cur_len: u64,
         prog_src: @[u8],
@@ -971,11 +974,12 @@ public machine load_build_policies_leaf(
                 pol.err_msg_kind = 1;
                 false
             },
-            _ -> blocks? step_one(cur_buf, cur_len, prog_src, prog, sidx, is_build_mode, active_target, ts, pol, depth)
+            _ -> blocks? step_one(inventory, cur_buf, cur_len, prog_src, prog, sidx, is_build_mode, active_target, ts, pol, depth)
         }
     }
 
     machine step_one(
+        inventory: @|inv|::Inventory,
         cur_buf: @mutable [u8],
         cur_len: u64,
         prog_src: @[u8],
@@ -996,6 +1000,7 @@ public machine load_build_policies_leaf(
         mutable next_len: u64 = 0;
         mutable missing_optional: bool = false;
         let ok: bool = blocks? read_and_parse_one_build_leaf(
+            inventory,
             @cur_buf[0..cur_len],
             prog_src,
             prog,
@@ -1014,7 +1019,7 @@ public machine load_build_policies_leaf(
             next_len > 0 && next_len <= 512 -> {
                 let cp_len: u64 = copy_path(@next_buf[0..next_len], cur_buf);
                 match cp_len > 0 && cp_len <= cur_buf.length {
-                    true -> blocks? follow_chain(cur_buf, cp_len, prog_src, prog, sidx, is_build_mode, active_target, ts, pol, depth + 1),
+                    true -> blocks? follow_chain(inventory, cur_buf, cp_len, prog_src, prog, sidx, is_build_mode, active_target, ts, pol, depth + 1),
                     _ -> true
                 }
             },
@@ -1023,6 +1028,7 @@ public machine load_build_policies_leaf(
     }
 
     machine read_and_parse_one_build_leaf(
+        inventory: @|inv|::Inventory,
         cur_path: @[u8],
         prog_src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -1042,7 +1048,7 @@ public machine load_build_policies_leaf(
         $next_len = 0;
         $missing_optional = false;
         transition |bytes|::no_nul(cur_path) {
-            true -> blocks? do_read(cur_path, prog_src, prog, sidx, required, active_target, ts, pol, next_buf, next_len, missing_optional),
+            true -> blocks? do_read(inventory, cur_path, prog_src, prog, sidx, required, active_target, ts, pol, next_buf, next_len, missing_optional),
             _ -> {
                 pol.ok = false;
                 pol.err_msg_kind = 2;
@@ -1052,6 +1058,7 @@ public machine load_build_policies_leaf(
     }
 
     machine do_read(
+        inventory: @|inv|::Inventory,
         cur_path: @[u8],
         prog_src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -1070,7 +1077,13 @@ public machine load_build_policies_leaf(
         terminates?
     {
         mutable b_buf: [u8; 65536];
-        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(cur_path as + |fshost|::Path, @mutable b_buf[..], |lr_hlp|::CLI_SRC_CAP);
+        let io_res: |fs|::IoResult = match inventory.active {
+            true -> {
+                mutable input: |inv|::Input = |inv|::lookup(inventory, cur_path);
+                blocks? |inv|::read(inventory, @mutable input, @mutable b_buf[..], |lr_hlp|::CLI_SRC_CAP)
+            },
+            _ -> blocks? |cli|::cli_host_read_file(cur_path as + |fshost|::Path, @mutable b_buf[..], |lr_hlp|::CLI_SRC_CAP)
+        };
         transition io_res {
             |fs|::IoResult::Ok { count } -> parse_buf(cur_path, @b_buf[..], count, prog_src, prog, sidx, active_target, ts, pol, next_buf, next_len),
             _ ->
@@ -3800,7 +3813,7 @@ public machine do_refill(
     sidx: @mutable |pops|::StreamDeclIndex,
     fidx: u64,
     pkg_id: u16,
-    file: |fs|::File,
+    file: @mutable |inv|::Input,
     tail_s: u64,
     rem: u64,
     prog: @mutable |pops|::ProgramArena,

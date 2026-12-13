@@ -26,6 +26,7 @@ wired with `cli.omg`, `omega_interpreter` (`psi_wire.omg`, `psi_memory.omg`,
 */
 
 use {omega_source}/lexer.omg as lex;
+use {source_acquisition_selection}/selection.omg;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
@@ -86,7 +87,15 @@ public data CliArgv {
     argc: u64;
 }
 
+// Every entry consumes two of the 32 argv slots. Its path refers to
+// CliArgv.buf until the loader captures the requested tree.
+public data BuildInputs [copy] {
+    entries: [|selection|::CaptureEntry; 16];
+    count: u64;
+}
+
 public data SpecCliPlan [copy] {
+    build_inputs: BuildInputs;
     exit_code: u8;
     cmd: u8;
     target: u8;
@@ -454,6 +463,7 @@ public machine reset_spec_cli_plan(
 ) {
     p.exit_code = EXIT_COMPLETE;
     p.cmd = SCMD_NONE;
+    p.build_inputs.count = 0;
     p.target = |tgt|::TGT_NONE;
     p.target_mask = 0;
     p.compare_tests = false;
@@ -538,6 +548,8 @@ machine try_compile_flag(
 {
     let f_tgt: [u8; 8] = "--target";
     let f_cmp: [u8; 15] = "--compare-tests";
+    let required_input: [u8; 13] = "--build-input";
+    let optional_input: [u8; 22] = "--optional-build-input";
     let tests_flag: [u8; 7] = "--tests";
     let group_flag: [u8; 7] = "--group";
     let tag_flag: [u8; 5] = "--tag";
@@ -579,6 +591,8 @@ machine try_compile_flag(
             p.run_tests = true;
             1
         },
+        arg_eq(av, i, @required_input[..]) -> parse_build_input(av, i + 1, |selection|::OBLIGATION_REQUIRED, @mutable p.build_inputs),
+        arg_eq(av, i, @optional_input[..]) -> parse_build_input(av, i + 1, |selection|::OBLIGATION_OPTIONAL, @mutable p.build_inputs),
         arg_eq(av, i, @group_flag[..]) -> parse_test_selector(av, i + 1u64, @mutable p.test_groups_mask),
         arg_eq(av, i, @tag_flag[..]) -> parse_test_selector(av, i + 1u64, @mutable p.test_tags_mask),
         arg_eq(av, i, @exclude_tag_flag[..]) -> parse_test_selector(av, i + 1u64, @mutable p.excluded_test_tags_mask),
@@ -788,6 +802,41 @@ machine try_compile_flag(
         p.build_dir_start = av.arg_start[ni];
         p.build_dir_len = av.arg_len[ni];
         2
+    }
+}
+
+machine parse_build_input(
+    arguments: @CliArgv,
+    index: u64,
+    obligation: u8,
+    inputs: @mutable BuildInputs
+) -> u8 {
+    transition index < arguments.argc && index < 32 && !arg_starts_with_dash(arguments, index) {
+        true -> {
+            let start: u64 = arguments.arg_start[index] as u64;
+            let length: u64 = arguments.arg_len[index] as u64;
+            let count: u64 = inputs.count;
+            transition start <= arguments.buf.length && length <= arguments.buf.length - start && count < inputs.entries.length {
+                true -> {
+                    let added: |selection|::RequestInsertResult = |selection|::register_capture_entry(
+                        @arguments.buf[..],
+                        @mutable inputs.entries[..],
+                        count,
+                        |selection|::PathSpan { start: start, len: length },
+                        obligation
+                    );
+                    transition added.status == |selection|::REQ_OK {
+                        true -> {
+                            inputs.count = added.new_len;
+                            2u8
+                        },
+                        _ -> 255u8
+                    }
+                },
+                _ -> 255u8
+            }
+        },
+        _ -> 255u8
     }
 }
 
@@ -1567,6 +1616,16 @@ machine validate_plan_constraints(
     av: @CliArgv,
     p: @mutable SpecCliPlan
 ) {
+    let count: u64 = p.build_inputs.count;
+    let bad_inventory: bool = count != 0 && ((p.cmd != SCMD_CHECK && p.cmd != SCMD_BUILD && p.cmd != SCMD_RUN) || arg_span_is_psi(
+        av,
+        p.input_start as u64,
+        p.input_len as u64
+    ) || p.batch_inputs_len != 0 || count > p.build_inputs.entries.length || |selection|::validate_no_nested_capture_entries(
+        @av.buf[..],
+        @p.build_inputs.entries[..],
+        count
+    ) != |selection|::REQ_OK);
     let bad_net: bool = (p.has_network_peer || p.network_max_datagram > 0) && ((p.grants & GRANT_NETWORK) == 0);
     let bad_prog: bool = (p.has_program_binding || p.program_read_count > 0 || p.program_write_count > 0 || p.program_timeout_ms > 0) && ((p.grants & GRANT_PROGRAM_LAUNCH) == 0);
     let bad_audit: bool = p.cmd == SCMD_PKG_AUDIT && p.pkg_kind != PKG_KIND_NONE && p.pkg_project_len > 0;
@@ -1602,7 +1661,7 @@ machine validate_plan_constraints(
         p.cmd == SCMD_PSI_INSPECT && p.inspect_artifact_len > 0 && (p.input_len > 0 || p.inspect_machine_len > 0 || p.target_mask != 0 || p.output_len > 0) -> {
             p.exit_code = EXIT_USAGE_ERROR;
         },
-        bad_net -> {
+        bad_inventory || bad_net -> {
             p.exit_code = EXIT_USAGE_ERROR;
         },
         bad_prog -> {

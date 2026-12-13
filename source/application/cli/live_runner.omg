@@ -393,10 +393,12 @@ machine dispatch_project(
         let loaded: bool = blocks? |loader|::load_project_from_disk(
             path,
             |loader|::ProjectLoad {
+                inputs: plan.build_inputs,
                 target: load_tgt,
                 capture_owner: plan.emit_psi || plan.cmd == |cli_spec|::SCMD_PSI_INSPECT,
                 include_test_uses: plan.run_tests || plan.compare_tests
             },
+            @av.buf[..],
             pool,
             ts,
             @mutable project.program,

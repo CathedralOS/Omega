@@ -1,3 +1,4 @@
+use cli/project_inventory.omg as inv;
 // Read source windows and prepare file batches for the streamed compiler.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
@@ -300,7 +301,7 @@ machine copy_retained_span(
 // the entire import prefix stable even when an item crosses a read boundary.
 public machine fill_source_window(
     pool: @mutable |pl_pool|::ProjectPool,
-    file: |fs|::File,
+    file: @mutable |inv|::Input,
     tail_start: u64,
     tail_length: u64,
     out_len: @mutable u64,
@@ -316,7 +317,7 @@ public machine fill_source_window(
 
     machine fill(
         pool: @mutable |pl_pool|::ProjectPool,
-        file: |fs|::File,
+        file: @mutable |inv|::Input,
         filled: u64,
         out_len: @mutable u64,
         out_eof: @mutable bool
@@ -336,7 +337,7 @@ public machine fill_source_window(
         }
         machine read_chunk(
             pool: @mutable |pl_pool|::ProjectPool,
-            file: |fs|::File,
+            file: @mutable |inv|::Input,
             filled: u64,
             out_len: @mutable u64,
             out_eof: @mutable bool
@@ -366,7 +367,7 @@ public machine fill_source_window(
         }
         machine read_into_window(
             pool: @mutable |pl_pool|::ProjectPool,
-            file: |fs|::File,
+            file: @mutable |inv|::Input,
             filled: u64,
             remaining: u64,
             requested: u64,
@@ -380,7 +381,7 @@ public machine fill_source_window(
             reaches |fsauth|::FilesystemContentRead
             terminates?
         {
-            let read_result: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable pool.buf[start..end], requested);
+            let read_result: |fs|::IoResult = blocks? |inv|::read(@pool.inventory, file, @mutable pool.buf[start..end], requested);
             transition read_result {
                 |fs|::IoResult::Ok { count } ->
                     match count == 0 {

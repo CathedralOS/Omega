@@ -10,7 +10,6 @@ use {omega_source}/lexer.omg as lex;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/collections/byte_observation.omg as obs;
 use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as paths;
 use {wire}/codec_bytes.omg as bytes;
 
 // Direct source reads stop at DIRECT_LIMIT. Streaming owns this space only
@@ -45,8 +44,7 @@ public machine retain_sibling(
                 buf[dst + i] = byte;
                 copy(buf, start, dst, len, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -268,7 +266,7 @@ machine probe(
         i > path.length -> Member::Invalid,
         i < path.length && path[i] != 47 -> blocks? probe(path, i + 1),
         i <= path.length -> {
-            let result: |fs|::MetadataResult = blocks? metadata(@path[..i]);
+            let result: |fs|::MetadataResult = blocks? |capture|::metadata(@path[..i]);
             transition result {
                 |fs|::MetadataResult::Ok { meta } ->
                     match {
@@ -284,28 +282,6 @@ machine probe(
             }
         },
         _ -> Member::Invalid
-    }
-}
-
-machine metadata(
-    path: @[u8]
-) -> |fs|::MetadataResult
-    blocks?
-    reaches |auth|::FilesystemMetadataQuery
-{
-    transition |obs|::no_nul(path) {
-        true -> blocks? inspect(path),
-        _ -> |fs|::MetadataResult::Error { kind: |fs|::ErrorKind::InvalidInput }
-    }
-
-    machine inspect(
-        path: @[u8]
-    ) -> |fs|::MetadataResult
-        requires |obs|::no_nul(path)
-        blocks?
-        reaches |auth|::FilesystemMetadataQuery
-    {
-        blocks? |fs|::Filesystem::symlink_metadata(path as + |paths|::Path)
     }
 }
 

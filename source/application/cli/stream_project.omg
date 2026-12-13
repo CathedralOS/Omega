@@ -1,3 +1,4 @@
+use cli/project_inventory.omg as inv;
 // Compile a loaded project in dependency order. Each batch resolves
 // declarations against the project index, lowers and checks its machines,
 // and optionally emits code into the same link view.
@@ -1175,7 +1176,7 @@ machine refill_window(
     fidx: u64,
     pkg_id: u16,
     fhash: u32,
-    file: |fs|::File,
+    file: @mutable |inv|::Input,
     tail_s: u64,
     win_len: u64,
     fid: u64,
@@ -1372,7 +1373,7 @@ machine scan_item(
     fidx: u64,
     pkg_id: u16,
     fhash: u32,
-    file: |fs|::File,
+    file: @mutable |inv|::Input,
     item_s: u64,
     win_len: u64,
     eof: bool,
@@ -1543,7 +1544,7 @@ machine walk_items(
     fidx: u64,
     pkg_id: u16,
     fhash: u32,
-    file: |fs|::File,
+    file: @mutable |inv|::Input,
     cur: u64,
     win_len: u64,
     eof: bool,
@@ -1746,7 +1747,7 @@ machine start_batch(
     fidx: u64,
     pkg_id: u16,
     fhash: u32,
-    file: |fs|::File,
+    file: @mutable |inv|::Input,
     win_len: u64,
     eof: bool,
     mode: u8,
@@ -1820,7 +1821,7 @@ machine stream_file(
     fidx: u64,
     pkg_id: u16,
     fhash: u32,
-    file: |fs|::File,
+    file: @mutable |inv|::Input,
     mode: u8,
     target: u8,
     disable_opt: bool,
@@ -1893,7 +1894,7 @@ machine do_open_file(
     fidx: u64,
     pkg_id: u16,
     fhash: u32,
-    file: |fs|::File,
+    file: @mutable |inv|::Input,
     mode: u8,
     target: u8,
     disable_opt: bool,
@@ -1944,11 +1945,11 @@ machine do_open_file(
         fp,
         ft
     );
-    let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+    let _cl: |fs|::UnitResult = blocks? |inv|::close_source($file);
     ok
 }
 machine open_file(
-    ores: |fs|::OpenResult,
+    input: |inv|::Input,
     pool: @mutable |pl_pool|::ProjectPool,
     sidx: @mutable |pops|::StreamDeclIndex,
     prov: @|ptab|::ProviderTable,
@@ -1981,8 +1982,9 @@ machine open_file(
 {
     let excl_active: bool = (flags & 1) != 0;
     let disable_opt: bool = (flags & 2) != 0;
-    transition ores {
-        |fs|::OpenResult::Ok { file } ->
+    mutable file: |inv|::Input = input;
+    transition |inv|::available(file) {
+        true ->
             blocks? do_open_file(
                 pool,
                 sidx,
@@ -1993,7 +1995,7 @@ machine open_file(
                 fidx,
                 pkg_id,
                 fhash,
-                file,
+                @mutable file,
                 mode,
                 target,
                 disable_opt,
@@ -2065,7 +2067,7 @@ machine run_one_file(
     );
     let ok: bool = match dlen > 0 && dlen <= 512 {
         true -> {
-            let ores: |fs|::OpenResult = blocks? |lr_hlp|::open_disk_file_pol(@dpath[0..dlen]);
+            let ores: |inv|::Input = blocks? |inv|::open_source(@pool.inventory, pkg_id == |arena|::PKG_ROOT, @dpath[0..dlen]);
             blocks? open_file(
                 ores,
                 pool,

@@ -1,3 +1,6 @@
+use {build_input_trees}/staged_output_tree.omg as tree;
+use cli/command_spec.omg as cli_spec;
+use cli/project_inventory.omg as inv;
 use cli/build_imports.omg;
 use cli/project_capture.omg as capture;
 use cli/project_selection.omg as selection;
@@ -300,7 +303,7 @@ machine read_staged_dep_file(
         mutable spath: [u8; 512];
         let slen: u64 = |pl_stm|::join_paths(@pool.buf[pds..pds + pdl], mapped, @mutable spath[..]);
         transition slen > 0 && slen <= |pl_pool|::PATH_BUF_CAP {
-            true -> blocks? |pl_pool|::pool_read_file_streaming(pool, @spath[0..slen], out_src_s, out_avail_l, out_total_l),
+            true -> blocks? |pl_pool|::pool_read_file_streaming(pool, false, @spath[0..slen], out_src_s, out_avail_l, out_total_l),
             _ -> false
         }
     }
@@ -414,7 +417,14 @@ machine load_and_index_queued_files(
         mutable src_s: u64 = 0;
         mutable avail_l: u64 = 0;
         mutable total_l: u64 = 0;
-        let ok_r: bool = blocks? |pl_pool|::pool_read_file_streaming(pool, dpath, @mutable src_s, @mutable avail_l, @mutable total_l);
+        let ok_r: bool = blocks? |pl_pool|::pool_read_file_streaming(
+            pool,
+            pkg_id == |arena|::PKG_ROOT,
+            dpath,
+            @mutable src_s,
+            @mutable avail_l,
+            @mutable total_l
+        );
         transition ok_r {
             true -> blocks? after_read_one(pool, cur, pkg_id, rel_s, rel_l, src_s, avail_l, total_l, ts, prog),
             _ -> blocks? try_staged(pool, cur, pkg_id, rel_s, rel_l, ts, prog)
@@ -438,7 +448,16 @@ machine load_and_index_queued_files(
         mutable src_s: u64 = 0;
         mutable avail_l: u64 = 0;
         mutable total_l: u64 = 0;
-        let ok_s: bool = blocks? read_staged_dep_file(pool, pkg_id, rel_s, rel_l, ts, @mutable src_s, @mutable avail_l, @mutable total_l);
+        let ok_s: bool = !(pool.inventory.active && pkg_id == |arena|::PKG_ROOT) && blocks? read_staged_dep_file(
+            pool,
+            pkg_id,
+            rel_s,
+            rel_l,
+            ts,
+            @mutable src_s,
+            @mutable avail_l,
+            @mutable total_l
+        );
         transition ok_s {
             true -> blocks? after_read_one(pool, cur, pkg_id, rel_s, rel_l, src_s, avail_l, total_l, ts, prog),
             _ -> {
@@ -1057,39 +1076,16 @@ machine do_stream_scan(
     terminates?
 {
     |pl_pool|::reset_file_imports(pool);
-    let ok: bool = match |bytes|::no_nul(dpath) {
-        true -> blocks? open_and_stream(pool, scan, dpath, ts, prog, sidx),
+    mutable input: |inv|::Input = blocks? |inv|::open_source(@pool.inventory, scan.package == |arena|::PKG_ROOT, dpath);
+    transition |inv|::available(input) {
+        true -> {
+            let ok: bool = blocks? stream_opened_file(pool, scan, @mutable input, ts, prog, sidx);
+            let _cl: |fs|::UnitResult = blocks? |inv|::close_source(input);
+            ok
+        },
         _ -> {
             pool.err_file_idx = scan.file_index;
-            |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INVALID_PATH)
-        }
-    };
-    ok
-
-    machine open_and_stream(
-        pool: @mutable |pl_pool|::ProjectPool,
-        scan: @mutable |pl_pool|::SourceScan,
-        dpath: @[u8],
-        ts: @mutable |lex|::TokenStream,
-        prog: @mutable |pops|::ProgramArena,
-        sidx: @mutable |pops|::StreamDeclIndex
-    ) -> bool
-        requires |bytes|::no_nul(dpath)
-        blocks?
-        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        let ores: |fs|::OpenResult = blocks? |fs|::Filesystem::open(dpath as + |fshost|::Path);
-        transition ores {
-            |fs|::OpenResult::Ok { file } -> {
-                let ok: bool = blocks? stream_opened_file(pool, scan, file, ts, prog, sidx);
-                let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
-                ok
-            },
-            _ -> {
-                pool.err_file_idx = scan.file_index;
-                |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_IO_READ)
-            }
+            |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_IO_READ)
         }
     }
 
@@ -1200,7 +1196,7 @@ machine do_stream_scan(
     machine stream_opened_file(
         pool: @mutable |pl_pool|::ProjectPool,
         scan: @mutable |pl_pool|::SourceScan,
-        file: |fs|::File,
+        file: @mutable |inv|::Input,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         sidx: @mutable |pops|::StreamDeclIndex
@@ -1225,7 +1221,7 @@ machine do_stream_scan(
     machine start_batch(
         pool: @mutable |pl_pool|::ProjectPool,
         scan: @mutable |pl_pool|::SourceScan,
-        file: |fs|::File,
+        file: @mutable |inv|::Input,
         win_len: u64,
         eof: bool,
         ts: @mutable |lex|::TokenStream,
@@ -1250,7 +1246,7 @@ machine do_stream_scan(
     machine item_loop(
         pool: @mutable |pl_pool|::ProjectPool,
         scan: @mutable |pl_pool|::SourceScan,
-        file: |fs|::File,
+        file: @mutable |inv|::Input,
         cur: u64,
         win_len: u64,
         eof: bool,
@@ -1317,7 +1313,7 @@ machine do_stream_scan(
     machine refill_after_flush(
         pool: @mutable |pl_pool|::ProjectPool,
         scan: @mutable |pl_pool|::SourceScan,
-        file: |fs|::File,
+        file: @mutable |inv|::Input,
         tail_s: u64,
         win_len: u64,
         fid: u64,
@@ -1344,7 +1340,7 @@ machine do_stream_scan(
     machine do_shift_and_refill(
         pool: @mutable |pl_pool|::ProjectPool,
         scan: @mutable |pl_pool|::SourceScan,
-        file: |fs|::File,
+        file: @mutable |inv|::Input,
         tail_s: u64,
         win_len: u64,
         ts: @mutable |lex|::TokenStream,
@@ -1367,7 +1363,7 @@ machine do_stream_scan(
     machine do_shift_exec(
         pool: @mutable |pl_pool|::ProjectPool,
         scan: @mutable |pl_pool|::SourceScan,
-        file: |fs|::File,
+        file: @mutable |inv|::Input,
         tail_s: u64,
         rem: u64,
         ts: @mutable |lex|::TokenStream,
@@ -1394,7 +1390,7 @@ machine do_stream_scan(
     machine scan_next_item(
         pool: @mutable |pl_pool|::ProjectPool,
         scan: @mutable |pl_pool|::SourceScan,
-        file: |fs|::File,
+        file: @mutable |inv|::Input,
         item_s: u64,
         win_len: u64,
         eof: bool,
@@ -1427,7 +1423,7 @@ machine do_stream_scan(
     machine run_one_item(
         pool: @mutable |pl_pool|::ProjectPool,
         scan: @mutable |pl_pool|::SourceScan,
-        file: |fs|::File,
+        file: @mutable |inv|::Input,
         item_s: u64,
         item_e: u64,
         win_len: u64,
@@ -1643,6 +1639,7 @@ public machine build_provider_table(
 }
 
 public data ProjectLoad [copy] {
+    inputs: |cli_spec|::BuildInputs;
     target: u8;
     capture_owner: bool;
     include_test_uses: bool;
@@ -1651,6 +1648,7 @@ public data ProjectLoad [copy] {
 public machine load_project_from_disk(
     root_path: @[u8],
     request: ProjectLoad,
+    arguments: @[u8],
     pool: @mutable |pl_pool|::ProjectPool,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
@@ -1676,6 +1674,8 @@ public machine load_project_from_disk(
     let dlen: u64 = |pl_pool|::path_dir_len(root_path);
     let loaded: bool = match {
         !located -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_LIBRARY_ROOT),
+        dlen <= root_path.length && !blocks? prepare_inputs(@root_path[..dlen], arguments, @request.inputs, @mutable pool.inventory) ->
+            |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_IO_READ),
         dlen <= root_path.length -> blocks? start_root(root_path, dlen, pool, ts, prog, sidx),
         _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INVALID_PATH)
     };
@@ -1687,6 +1687,33 @@ public machine load_project_from_disk(
         _ -> {}
     };
     loaded
+
+    machine prepare_inputs(
+        prefix: @[u8],
+        arguments: @[u8],
+        inputs: @|cli_spec|::BuildInputs,
+        inventory: @mutable |inv|::Inventory
+    ) -> bool
+        blocks?
+        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        terminates?
+    {
+        let count: u64 = inputs.count;
+        inventory.active = count != 0;
+        transition count != 0 {
+            true -> {
+                let n: u64 = |pl_pool|::pathbuf_append(@mutable inventory.prefix[..], 0, prefix);
+                inventory.prefix_len = n;
+                n <= 512 && count <= inputs.entries.length && blocks? |capture|::capture_requested(
+                    @inventory.prefix[..n],
+                    arguments,
+                    @inputs.entries[..count],
+                    @mutable inventory.snapshot
+                )
+            },
+            _ -> true
+        }
+    }
 
     machine capture_owners(
         pool: @mutable |pl_pool|::ProjectPool,
@@ -1774,9 +1801,19 @@ public machine load_project_from_disk(
         selected.end = pool.len;
         let base: u64 = pool.library_root_start;
         let root_length: u64 = pool.library_root_len;
-        transition base <= |pl_pool|::POOL_CAP && root_length <= |pl_pool|::POOL_CAP - base && blocks? retain_selected(pool, @mutable selected, 0)
-                && blocks? |selection|::complete(pool, @mutable selected) {
-            true -> blocks? |capture|::default_owner(@mutable selected, @pool.buf[..], @pool.buf[base..base + root_length]),
+        let count: u64 = pool.inventory.snapshot.files.count;
+        let used: u64 = pool.inventory.snapshot.files.end;
+        transition {
+            pool.inventory.active && base <= |pl_pool|::POOL_CAP && root_length <= |pl_pool|::POOL_CAP - base && count <= |capture|::MAX_FILES && used <= pool.inventory.snapshot.pool.length ->
+                blocks? |capture|::default_owner(
+                    @pool.inventory.snapshot.files.rows[..count],
+                    @pool.inventory.snapshot.pool[..used],
+                    @pool.buf[base..base + root_length]
+                ),
+            !pool.inventory.active && base <= |pl_pool|::POOL_CAP && root_length <= |pl_pool|::POOL_CAP - base && blocks? retain_selected(pool, @mutable selected, 0) && blocks? |selection|::complete(pool, @mutable selected) && selected.count <= |capture|::MAX_FILES -> {
+                |capture|::sort_entries(@pool.buf[..], @mutable selected.rows[..selected.count], 0);
+                blocks? |capture|::default_owner(@selected.rows[..selected.count], @pool.buf[..], @pool.buf[base..base + root_length])
+            },
             _ -> |owner|::OwnerDigestResult { status: |owner|::ANON_OWNER_NOT_SELECTED, .. }
         }
     }
@@ -2005,6 +2042,7 @@ public machine load_project_from_disk(
             pool.streaming_mode = false;
             let ok_r: bool = blen > 0 && blen <= |pl_pool|::PATH_BUF_CAP && blocks? |pl_pool|::pool_read_file_streaming(
                 pool,
+                true,
                 @bpath[0..blen],
                 @mutable bsrc_s,
                 @mutable bsrc_l,
@@ -2194,7 +2232,14 @@ public machine load_project_from_disk(
         pool.len = |pl_pool|::META_CAP + 8 * 8192;
         pool.streaming_mode = false;
         mutable total: u64 = 0;
-        let ok_r: bool = visit_ok && blocks? |pl_pool|::pool_read_file_streaming(pool, @bpath_copy[0..clen], @mutable bsrc_s, @mutable bsrc_l, @mutable total);
+        let ok_r: bool = visit_ok && blocks? |pl_pool|::pool_read_file_streaming(
+            pool,
+            true,
+            @bpath_copy[0..clen],
+            @mutable bsrc_s,
+            @mutable bsrc_l,
+            @mutable total
+        );
         pool.len = saved_len;
         pool.total_source_bytes = saved_total;
         pool.streaming_mode = saved_streaming;
@@ -2675,12 +2720,17 @@ public machine load_project_from_disk(
         q.lens[0] = 0;
         q.cnt = 1;
         q.used = 0;
-        match abs_len > 0 && abs_len <= |pl_pool|::PATH_BUF_CAP {
-            true -> blocks? bfs_dirs(@abs_buf[0..abs_len], 0, @mutable q, pool),
-            _ -> {}
+        let listed: bool = match {
+            pool.inventory.active -> enqueue_captured(pool, 0),
+            abs_len > 0 && abs_len <= |pl_pool|::PATH_BUF_CAP -> {
+                blocks? bfs_dirs(@abs_buf[0..abs_len], 0, @mutable q, pool);
+                true
+            },
+            _ -> false
         };
-        transition pool.file_count > 0 {
-            true -> {
+        transition {
+            !listed -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INVALID_PATH),
+            pool.file_count > 0 -> {
                 let ok: bool = blocks? load_and_index_queued_files(pool, ts, prog, sidx);
                 match ok {
                     true -> {
@@ -2698,29 +2748,23 @@ public machine load_project_from_disk(
             }
         }
 
-        machine name_ends_omg(
-            buf: @[u8],
-            len: u64
+        machine enqueue_captured(
+            pool: @mutable |pl_pool|::ProjectPool,
+            start: u64
         ) -> bool
-            requires len <= buf.length
             terminates?
         {
-            len > 4 && buf[len - 4] == 46 && buf[len - 3] == 111 && buf[len - 2] == 109 && buf[len - 1] == 103
-        }
-
-        machine is_skip_dir_name(
-            buf: @[u8],
-            len: u64
-        ) -> bool
-            requires len <= buf.length
-            terminates?
-        {
-            |sa_cor|::span_eq(buf, 0, len, ".") || |sa_cor|::span_eq(buf, 0, len, "..") || |sa_cor|::span_eq(buf, 0, len, ".git") || |sa_cor|::span_eq(
-                buf,
-                0,
-                len,
-                "target"
-            ) || |sa_cor|::span_eq(buf, 0, len, "build")
+            let index: u64 = |inv|::next_source(@pool.inventory, true, start);
+            transition index < |capture|::MAX_FILES {
+                true -> {
+                    let fid: u64 = enqueue_member(pool, index);
+                    transition fid > 0 && fid <= |pl_pool|::MAX_LOADED_FILES {
+                        true -> enqueue_captured(pool, index + 1),
+                        _ -> false
+                    }
+                },
+                _ -> true
+            }
         }
 
         machine bfs_dirs(
@@ -2867,9 +2911,8 @@ public machine load_project_from_disk(
         )
             terminates?
         {
-            let is_root_build: bool = is_root && |sa_cor|::span_eq(ename, 0, ename.length, "build.omg");
-            let is_omg: bool = is_file && !is_root_build && name_ends_omg(ename, ename.length);
-            let want_dir: bool = is_dir && !is_skip_dir_name(ename, ename.length);
+            let is_omg: bool = is_file && |inv|::source_name(ename, is_root);
+            let want_dir: bool = is_dir && !|inv|::skip_directory(ename);
             mutable rbuf: [u8; 512];
             let rlen: u64 = match is_omg || want_dir {
                 true ->
@@ -2941,6 +2984,27 @@ public machine load_project_from_disk(
         }
     }
 
+    machine enqueue_member(
+        pool: @mutable |pl_pool|::ProjectPool,
+        index: u64
+    ) -> u64
+        requires index < |capture|::MAX_FILES
+        terminates?
+    {
+        let row: |tree|::TreeEntryRef = pool.inventory.snapshot.files.rows[index];
+        let start: u64 = row.path_start;
+        let len: u64 = row.path_len;
+        mutable path: [u8; 512];
+        let n: u64 = match start <= pool.inventory.snapshot.pool.length && len <= pool.inventory.snapshot.pool.length - start {
+            true -> |pl_pool|::pathbuf_append(@mutable path[..], 0, @pool.inventory.snapshot.pool[start..start + len]),
+            _ -> 0
+        };
+        transition n > 0 && n <= 512 {
+            true -> |pl_stm|::enqueue_file_slice(pool, |arena|::PKG_ROOT, @path[..n]),
+            _ -> 0
+        }
+    }
+
     // An application without imports or explicit bindings may consist of a
     // single source beside build.omg. Do not infer an entry from a partial
     // listing, a nested package or the order returned by the directory.
@@ -2954,9 +3018,19 @@ public machine load_project_from_disk(
     {
         mutable path: [u8; 512];
         let size: u64 = |pl_stm|::join_paths(dir, "main.omg", @mutable path[..]);
-        let exists: bool = size > 0 && size <= 512 && blocks? |pl_pool|::probe_file_exists(@path[0..size]);
+        let exists: bool = size > 0 && size <= 512 && match pool.inventory.active {
+            true -> |inv|::available(|inv|::lookup(@pool.inventory, @path[..size])),
+            _ -> blocks? |pl_pool|::probe_file_exists(@path[..size])
+        };
         transition {
             exists -> |pl_stm|::enqueue_file_slice(pool, |arena|::PKG_ROOT, "main.omg"),
+            pool.inventory.active -> {
+                let index: u64 = |inv|::next_source(@pool.inventory, false, 0);
+                transition index < |capture|::MAX_FILES && |inv|::next_source(@pool.inventory, false, index + 1) == |capture|::MAX_FILES {
+                    true -> enqueue_member(pool, index),
+                    _ -> 0
+                }
+            },
             size > 0 && size <= 512 && |bytes|::no_nul(dir) -> blocks? discover(dir, pool),
             _ -> 0
         }
@@ -2999,12 +3073,7 @@ public machine load_project_from_disk(
                 |fs|::DirEntryResult::End -> found,
                 |fs|::DirEntryResult::Ok { entry } -> {
                     let n: u64 = entry.name_len;
-                    let candidate: bool = entry.is_file && n > 4 && n <= 765 && |sa_cor|::span_eq(@entry.name[..], n - 4, 4, ".omg") && !|sa_cor|::span_eq(
-                        @entry.name[..],
-                        0,
-                        n,
-                        "build.omg"
-                    );
+                    let candidate: bool = entry.is_file && n <= 765 && |inv|::source_name(@entry.name[..n], true);
                     transition {
                         steps >= 128 || n == 0 || n > 765 || (candidate && (found != 0 || n > source.length)) -> 0,
                         candidate && n <= 765 && steps < 128 -> {
