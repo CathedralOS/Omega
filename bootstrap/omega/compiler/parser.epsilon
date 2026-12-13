@@ -46,6 +46,7 @@ machine OmegaParser::ordinary_name_token(@mutable self) -> i32 {
 // and its package graph survive a reset between construction units.
 machine OmegaParser::reset_syntax(@mutable self) {
     self.build_type_pool_active = 0;
+    self.build_file_count = 0;
     self.unit_first_type_reference = 0;
     self.unit_first_path_member = 0;
     self.unit_first_machine_state = 0;
@@ -326,6 +327,17 @@ machine OmegaParser::parse_unit_set(@mutable self, source: @[u8], defer_free_bod
         _ -> invalid_source_set()
     }
     machine unit(index: i32) {
+        transition defer_free_bodies { 1 -> record_start(index) _ -> available(index) }
+    }
+    // Include skipped units as empty ranges. The closing row also marks
+    // the first import available to the separately appended Build file.
+    machine record_start(index: i32) {
+        self.build_file_starts[index].imports = self.use_count;
+        self.build_file_starts[index].machines = self.machine_count;
+        self.build_file_starts[index].traits = self.ordinary_trait_count;
+        transition true { true -> available(index) }
+    }
+    machine available(index: i32) {
         transition index < self.sources.unit_count {
             true -> unit_demanded(index)
             _ -> done()
@@ -366,7 +378,10 @@ machine OmegaParser::parse_unit_set(@mutable self, source: @[u8], defer_free_bod
         self.root_count = 0;
         transition true { true -> unit(index + 1) }
     }
-    machine done() { self.status = OmegaParserStatus::Complete; }
+    machine done() {
+        self.build_file_count = defer_free_bodies * self.sources.unit_count;
+        self.status = OmegaParserStatus::Complete;
+    }
     machine invalid_source_set() {
         self.status = OmegaParserStatus::Incomplete;
         self.incomplete_start = 0;

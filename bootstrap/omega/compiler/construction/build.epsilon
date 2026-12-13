@@ -1341,8 +1341,10 @@ machine OmegaScalarCompiler::test_group_declaration(@mutable self, source: @[u8]
     }
     machine lookup(owner: i32, unit: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan) {
         transition requirement {
-            1 -> return self.test_trait_requirement(source, owner, unit, name, member)
-            _ -> return self.test_adapter_machine(source, owner, unit, name)
+            1 -> return self.test_trait_requirement(source, owner, unit, name, member,
+                self.file_declaration_boundary(unit, OmegaDeclarationKind::OrdinaryTrait, 1))
+            _ -> return self.test_adapter_machine(source, owner, unit, name,
+                self.file_declaration_boundary(unit, OmegaDeclarationKind::Machine, 1))
         }
     }
 }
@@ -1360,10 +1362,10 @@ machine OmegaScalarCompiler::test_declaration_visible(@mutable self, owner: i32,
 }
 
 machine OmegaScalarCompiler::test_trait_requirement(@mutable self, source: @[u8], owner: i32, unit: i32,
-    name: OmegaRelativeSpan, member: OmegaRelativeSpan) -> i32 {
-    transition true { true -> traits(0, -1) }
+    name: OmegaRelativeSpan, member: OmegaRelativeSpan, limit: i32) -> i32 {
+    transition true { true -> traits(self.file_declaration_boundary(unit, OmegaDeclarationKind::OrdinaryTrait, 0), -1) }
     machine traits(index: i32, result: i32) {
-        transition index < self.parser.ordinary_trait_count {
+        transition index < limit {
             true -> candidate(index, result, self.parser.ordinary_traits[index])
             _ -> return result
         }
@@ -1407,10 +1409,11 @@ machine OmegaScalarCompiler::test_trait_requirement(@mutable self, source: @[u8]
     }
 }
 
-machine OmegaScalarCompiler::test_adapter_machine(@mutable self, source: @[u8], owner: i32, unit: i32, name: OmegaRelativeSpan) -> i32 {
-    transition true { true -> machines(0, -1) }
+machine OmegaScalarCompiler::test_adapter_machine(@mutable self, source: @[u8], owner: i32, unit: i32,
+    name: OmegaRelativeSpan, limit: i32) -> i32 {
+    transition true { true -> machines(self.file_declaration_boundary(unit, OmegaDeclarationKind::Machine, 0), -1) }
     machine machines(index: i32, result: i32) {
-        transition index < self.build.first_machine {
+        transition (index < limit) && (index < self.build.first_machine) {
             true -> candidate(index, result, self.parser.machine_items[index])
             _ -> return result
         }

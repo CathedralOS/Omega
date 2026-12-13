@@ -1603,6 +1603,13 @@ data OmegaDeferredImplementationMark {
     requirement_count: i32;
 }
 
+// The start of the next Product file closes each pooled Build lookup range.
+data OmegaBuildFileStart {
+    imports: i32;
+    machines: i32;
+    traits: i32;
+}
+
 data OmegaParser {
     nested_type_depth: i32;
     nested_type_frames: [OmegaNestedTypeFrame; 128];
@@ -1785,6 +1792,8 @@ data OmegaParser {
     type_domain_count: i32;
     type_reference_count: i32;
     build_type_pool_active: i32;
+    build_file_count: i32;
+    build_file_starts: [OmegaBuildFileStart; 1025];
     unit_first_type_reference: i32;
     unit_first_path_member: i32;
     unit_first_machine_state: i32;

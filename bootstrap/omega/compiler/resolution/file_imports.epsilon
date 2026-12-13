@@ -117,20 +117,32 @@ machine OmegaScalarCompiler::file_import_named(
     @mutable self, source: @[u8], owner: i32, alias: OmegaRelativeSpan
 ) -> i32 {
     transition (owner >= 0) && (owner < self.parser.sources.unit_count) {
-        true -> imports(0, self.parser.sources.units[owner].start, self.parser.sources.units[owner].end)
+        true -> range(self.parser.sources.units[owner].start, self.parser.sources.units[owner].end)
         _ -> return -1
     }
-    machine imports(index: i32, start: i32, end: i32) {
-        transition index < self.parser.use_count {
-            true -> binding(index, start, end, self.parser.uses[index])
+    machine range(start: i32, end: i32) {
+        transition owner < self.parser.build_file_count {
+            true -> imports(self.parser.build_file_starts[owner].imports, self.parser.build_file_starts[owner + 1].imports, start, end)
+            _ -> suffix(start, end)
+        }
+    }
+    machine suffix(start: i32, end: i32) {
+        transition (self.parser.build_file_count > 0) && (owner == self.parser.build_file_count) {
+            true -> imports(self.parser.build_file_starts[owner].imports, self.parser.use_count, start, end)
+            _ -> imports(0, self.parser.use_count, start, end)
+        }
+    }
+    machine imports(index: i32, limit: i32, start: i32, end: i32) {
+        transition (index < limit) && (index < self.parser.use_count) {
+            true -> binding(index, limit, start, end, self.parser.uses[index])
             _ -> return -1
         }
     }
-    machine binding(index: i32, start: i32, end: i32, row: OmegaUseSyntax) {
+    machine binding(index: i32, limit: i32, start: i32, end: i32, row: OmegaUseSyntax) {
         transition (start <= row.start) && (row.start < end) &&
             (self.parser.sources.equal_name(source, alias, self.parser.members[row.first_member]) == 1) {
             true -> return index
-            _ -> imports(index + 1, start, end)
+            _ -> imports(index + 1, limit, start, end)
         }
     }
 }
@@ -157,11 +169,36 @@ machine OmegaScalarCompiler::unit_declaration(
     return self.matching_declaration(source, owner, unit, start, end, kind, -1, -1);
 }
 
+// Qualified Build lookups can skip unrelated Product files. Bare test
+// operands (unit -1) still have to establish uniqueness across the package.
+machine OmegaScalarCompiler::file_declaration_boundary(@mutable self, unit: i32, kind: OmegaDeclarationKind, past: i32) -> i32 {
+    transition (unit >= 0) && (unit < self.parser.build_file_count) {
+        true -> pooled(unit + past)
+        _ -> full()
+    }
+    machine pooled(index: i32) {
+        transition kind {
+            OmegaDeclarationKind::Machine -> return self.parser.build_file_starts[index].machines
+            OmegaDeclarationKind::OrdinaryTrait -> return self.parser.build_file_starts[index].traits
+            _ -> full()
+        }
+    }
+    machine full() { transition past { 0 -> return 0 _ -> return self.declaration_count(kind) } }
+}
+
 // A checked prefix only contains unique signatures. Stop at the first earlier
 // name so duplicate-signature diagnostics retain their source order.
 machine OmegaScalarCompiler::matching_declaration(
     @mutable self, source: @[u8], owner: i32, unit: i32, start: i32, end: i32,
     kind: OmegaDeclarationKind, before: i32, carrier: i32
+) -> i32 {
+    return self.matching_in_file(source, owner, unit, start, end, kind, before, carrier,
+        self.file_declaration_boundary(unit, kind, 1));
+}
+
+machine OmegaScalarCompiler::matching_in_file(
+    @mutable self, source: @[u8], owner: i32, unit: i32, start: i32, end: i32,
+    kind: OmegaDeclarationKind, before: i32, carrier: i32, limit: i32
 ) -> i32 {
     transition (owner >= 0) && (owner < self.parser.sources.unit_count) &&
         (unit >= 0) && (unit < self.parser.sources.unit_count) &&
@@ -173,7 +210,7 @@ machine OmegaScalarCompiler::matching_declaration(
         let group: i32 = omega_indexed_declaration_group(kind);
         transition (self.names.active == 1) && (group >= 0) {
             true -> bucket(omega_declaration_bucket(source, unit, start, end, group))
-            _ -> declarations(0, -1)
+            _ -> declarations(self.file_declaration_boundary(unit, kind, 0), -1)
         }
     }
     machine bucket(id: i32) {
@@ -186,7 +223,7 @@ machine OmegaScalarCompiler::matching_declaration(
         }
     }
     machine declarations(index: i32, selected: i32) {
-        transition (index < self.declaration_count(kind)) && ((before < 0) || (index < before)) {
+        transition (index < limit) && ((before < 0) || (index < before)) {
             true -> named(index, selected, self.declaration_name(kind, index))
             _ -> return selected
         }

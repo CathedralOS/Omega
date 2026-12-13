@@ -338,6 +338,12 @@ call stack use the same indices, so a Build helper can follow a large Product.
 Owned machines retain their separate 4,096-row limit.
 [State storage controls](../../../tests/bootstrap/independent/build_state_rows.epsilon)
 
+The Build parser records each Product file's first import, free machine and
+ordinary trait row. The next file's start closes the range, so skipped files
+own empty ranges. The appended Build owns the remaining imports. Qualified
+lookups check visibility and ambiguity within the selected file. Bare test
+operands still search across files. Resetting the parser discards these ranges.
+
 Build lookup retains up to 8,192 constant declarations across files so
 the resolver can check names from earlier files. Constants and mathematical
 `let` declarations share these rows. Each still consumes one of the file's
