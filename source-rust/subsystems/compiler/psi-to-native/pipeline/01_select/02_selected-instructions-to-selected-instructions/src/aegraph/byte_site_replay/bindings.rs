@@ -1,6 +1,7 @@
 //! Check witnesses against the pre-pass register inventory and all uses,
 //! including other blocks, terminators and successor arguments. Retire each
 //! function's inventory when its last region arrives.
+pub(super) mod arguments;
 mod flow;
 use super::Span;
 use std::fmt::Write;
