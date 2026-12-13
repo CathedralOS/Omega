@@ -1,0 +1,3 @@
+const ANSWER: i32 = 2147483648;
+
+machine main() -> u8 { 42 }

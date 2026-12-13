@@ -165,6 +165,7 @@ public data CompilerState {
     c_start: [u64; 160];
     c_len: [u64; 160];
     c_val: [u64; 160];
+    c_kind: [u8; 160];
     c_count: u64;
     d_start: [u64; 16];
     d_len: [u64; 16];
@@ -368,7 +369,7 @@ public machine patch_u64(
 
 // Alpha's remainder can be negative. Adding the base to the remainder
 // keeps the intermediate below 2^33 before the final reduction.
-machine normalized_limb(
+public machine normalized_limb(
     value: u64
 ) -> u64 {
     (value % LIMB_BASE + LIMB_BASE) % LIMB_BASE
@@ -1280,11 +1281,12 @@ public machine add_const(
     st: @mutable CompilerState,
     s: u64,
     l: u64,
-    v: u64
+    v: u64,
+    kind: u8
 ) {
     let idx: u64 = st.c_count;
     transition idx < MAX_CONSTS {
-        true -> add_const_ok(st, idx, s, l, v),
+        true -> add_const_ok(st, idx, s, l, v, kind),
         _ -> set_err(st, ERR_CAPACITY)
     }
 }
@@ -1294,13 +1296,15 @@ machine add_const_ok(
     idx: u64,
     s: u64,
     l: u64,
-    v: u64
+    v: u64,
+    kind: u8
 )
     requires idx < MAX_CONSTS
 {
     st.c_start[idx] = s;
     st.c_len[idx] = l;
     st.c_val[idx] = v;
+    st.c_kind[idx] = kind;
     st.c_count = idx + 1;
 }
 

@@ -1,0 +1,3 @@
+const ANSWER: u64 = false;
+
+machine main() -> u8 { 42 }

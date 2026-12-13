@@ -824,7 +824,7 @@ machine emit_const_val(
 {
     let cv: u64 = st.c_val[ci];
     |acor|::emit_imm(st, 0, cv);
-    st.last_expr_kind = |acor|::integer_kind(cv);
+    st.last_expr_kind = st.c_kind[ci] as u64;
 }
 
 // Keep the record declaration only while the result is the reference
@@ -2700,16 +2700,65 @@ machine parse_const_decl(
     let l: u64 = st.tok_len;
     |acor|::expect(st, |acor|::TK_IDENT);
     |acor|::expect(st, |acor|::TK_COLON);
-    let encoded: u64 = |acor|::parse_type_and_size(st);
+    let boolean: bool = |acor|::tok_is4(st, 98, 111, 111, 108);
+    let signed: bool = |acor|::tok_is3(st, 105, 51, 50);
+    let narrow: bool = signed || |acor|::tok_is3(st, 117, 51, 50);
+    let kind: u64 = |acor|::parse_type_and_size(st) / 1000000;
     |acor|::expect(st, |acor|::TK_EQ);
-    let val: u64 = st.tok_val;
-    |acor|::expect(st, |acor|::TK_INT);
-    |acor|::expect(st, |acor|::TK_SEMI);
-    match encoded / 1000000 == |acor|::BYTE_SLOT && |acor|::outside_byte(|acor|::integer_kind(val)) {
-        true -> |acor|::set_err(st, |acor|::ERR_TYPING),
+    let negative: bool = st.tok_kind == |acor|::TK_MINUS;
+    match negative {
+        true -> |acor|::next_tok(st),
         _ -> {}
     };
-    |acor|::add_const(st, s, l, val);
+    let truth: bool = |acor|::tok_is4(st, 116, 114, 117, 101);
+    let logical: bool = truth || |acor|::tok_is5(st, 102, 97, 108, 115, 101);
+    let magnitude: u64 = st.tok_val;
+    let integer: bool = st.tok_kind == |acor|::TK_INT;
+    |acor|::next_tok(st);
+    |acor|::expect(st, |acor|::TK_SEMI);
+    transition {
+        kind != |acor|::BYTE_SLOT && kind != |acor|::NONBYTE_SLOT -> |acor|::set_err(st, |acor|::ERR_UNSUPPORTED),
+        !logical && !integer -> |acor|::set_err(st, |acor|::ERR_PARSING),
+        logical != boolean || (logical && negative) -> |acor|::set_err(st, |acor|::ERR_TYPING),
+        truth -> |acor|::add_const(st, s, l, 1, |acor|::EXPR_BOOL as u8),
+        logical -> |acor|::add_const(st, s, l, 0, |acor|::EXPR_BOOL as u8),
+        _ -> add_integer_const(st, s, l, kind, signed, narrow, negative, magnitude)
+    }
+}
+
+// Check the magnitude before encoding a negative i32. Alpha compares
+// signed words, so test membership in one limb before comparing limits.
+machine add_integer_const(
+    st: @mutable |acor|::CompilerState,
+    s: u64,
+    l: u64,
+    kind: u64,
+    signed: bool,
+    narrow: bool,
+    negative: bool,
+    magnitude: u64
+) {
+    let byte: bool = kind == |acor|::BYTE_SLOT;
+    let range: u64 = |acor|::integer_kind(magnitude);
+    transition {
+        negative && !signed && magnitude != 0 -> |acor|::set_err(st, |acor|::ERR_TYPING),
+        narrow && magnitude != |acor|::normalized_limb(magnitude) -> |acor|::set_err(st, |acor|::ERR_TYPING),
+        signed && (magnitude > 2147483648 || (!negative && magnitude == 2147483648)) -> |acor|::set_err(st, |acor|::ERR_TYPING),
+        byte && |acor|::outside_byte(range) -> |acor|::set_err(st, |acor|::ERR_TYPING),
+        negative && magnitude != 0 -> {
+            let zero: u64 = 0;
+            let value: u64 = ((zero as + |numeric_policy|::Wrapping) - magnitude) as - |numeric_policy|::Wrapping;
+            let tag: u8 = match range == |acor|::EXPR_LARGE_INTEGER {
+                true -> |acor|::EXPR_LARGE_INTEGER as u8,
+                _ -> |acor|::EXPR_NEGATIVE_BYTE as u8
+            };
+            |acor|::add_const(st, s, l, value, tag);
+        },
+        range == |acor|::EXPR_LARGE_INTEGER -> |acor|::add_const(st, s, l, magnitude, |acor|::EXPR_LARGE_INTEGER as u8),
+        !byte -> |acor|::add_const(st, s, l, magnitude, |acor|::EXPR_NONBYTE as u8),
+        magnitude == 0 -> |acor|::add_const(st, s, l, 0, 0),
+        _ -> |acor|::add_const(st, s, l, magnitude, |acor|::EXPR_POSITIVE_BYTE as u8)
+    }
 }
 
 machine parse_data_decl(
