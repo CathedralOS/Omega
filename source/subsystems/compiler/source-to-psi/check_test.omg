@@ -6407,6 +6407,12 @@ machine check_written_field_bounds(
     require_true(!compile_and_check_mono(lower, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
     let same: @[u8] = "data R [copy] { offset:u64; ok:bool; } machine f(i:u64,j:u64,n:u64,b:bool)->R requires i < n ensures result.offset < n { mutable x:R=match b {true -> R {offset:i,ok:true}, _ -> R {offset:i,ok:false} }; x.offset=n; x } machine main() {}";
     require_true(!compile_and_check_mono(same, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+    let nested_write: @[u8] = "data R [copy] { offset:u64; ok:bool; } data W [copy] { item:R; pad:bool; } machine f(i:u64,j:u64,n:u64,b:bool)->W requires i < n, j < n ensures result.item.offset < n { mutable x:W=match b {true -> W { item:R {offset:i,ok:true},pad:true }, _ -> W { item:R {offset:j,ok:false},pad:true } }; x.item=R {offset:n,ok:true}; x } machine main() {}";
+    require_true(!compile_and_check_mono(nested_write, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+    let copy_write: @[u8] = "data R [copy] { offset:u64; ok:bool; } machine f(i:u64,j:u64,n:u64,b:bool)->R requires i < n, j < n ensures result.offset < n { mutable x:R=match b {true -> R {offset:i,ok:true}, _ -> R {offset:j,ok:false} }; mutable y:R=x; y.offset=n; x=y; x } machine main() {}";
+    require_true(!compile_and_check_mono(copy_write, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
+    let alias_write: @[u8] = "data R [copy] { offset:u64; ok:bool; } machine f(i:u64,j:u64,n:u64,b:bool)->R requires i < n, j < n ensures result.offset < n { mutable x:R=match b {true -> R {offset:i,ok:true}, _ -> R {offset:j,ok:false} }; let y:@mutable R=@mutable x; y.offset=n; x } machine main() {}";
+    require_true(!compile_and_check_mono(alias_write, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND);
     let current: @[u8] = "data R [copy] { offset:u64; ok:bool; } machine f(i:u64,j:u64,n:u64,b:bool)->R requires i < n, j < n ensures result.offset == n { mutable x:R=match b {true -> R {offset:i,ok:true}, _ -> R {offset:j,ok:false} }; x.offset=n; x } machine main() {}";
     require_true(compile_and_check_mono(current, ts, prog, mono, ir, cs));
     let known: @[u8] = "data R [copy] { offset:u64; ok:bool; } machine f(i:u64,j:u64,n:u64,b:bool)->R requires i < n, j < n ensures result.offset == 21 { mutable x:R=match b {true -> R {offset:i,ok:true}, _ -> R {offset:j,ok:false} }; x.offset=21; x } machine main() {}";
