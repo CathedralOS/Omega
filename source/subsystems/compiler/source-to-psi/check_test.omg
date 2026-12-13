@@ -4308,8 +4308,14 @@ machine check_recursive_rank_forwarding(
     require_true(compile_and_check_mono(swapped, ts, prog, mono, ir, cs));
     let two: @[u8] = "machine main() { let answer: u8 = head(7, 0); machine head(limit: u64, i: u64) -> u8 requires i <= limit terminates by limit - i { transition i < limit { true -> step(limit, i), _ -> 42 } } machine step(limit: u64, i: u64) -> u8 requires i < limit { advance(limit, i) } machine advance(bound: u64, n: u64) -> u8 requires n < bound { head(bound, n + 1) } }";
     require_true(compile_and_check_mono(two, ts, prog, mono, ir, cs));
+    let reverse: @[u8] = "machine main() { let answer: u8 = head(7, 0); machine head(limit: u64, i: u64) -> u8 requires i <= limit terminates by limit - i { transition i < limit { true -> step(limit,i + 1), _ -> 42 } } machine step(end: u64, cursor: u64) -> u8 requires cursor <= end { head(end,cursor) } }";
+    require_true(compile_and_check_mono(reverse, ts, prog, mono, ir, cs));
+    let duplicate: @[u8] = "machine main() { let answer: u8 = head(7, 0); machine head(limit: u64, i: u64) -> u8 requires i <= limit terminates by limit - i { transition i < limit { true -> step(limit,i,i), _ -> 42 } } machine step(end: u64, cursor: u64, spare: u64) -> u8 requires cursor < end { head(end,cursor+1) } }";
+    require_true(compile_and_check_mono(duplicate, ts, prog, mono, ir, cs));
+    let top: @[u8] = "machine main() { let answer: u8 = head(7,0); } machine head(limit: u64, i: u64) -> u8 requires i <= limit terminates by limit - i { transition i < limit {true -> step(limit,i), _ -> 42} } machine step(end: u64, cursor: u64) -> u8 requires cursor < end {head(end,cursor+1)}";
+    require_true(compile_and_check_mono(top, ts, prog, mono, ir, cs));
     let stuck: @[u8] = "machine main() { let answer: u8 = head(7, 0); machine head(limit: u64, i: u64) -> u8 requires i <= limit terminates by limit - i { transition i < limit { true -> step(limit, i), _ -> 42 } } machine step(limit: u64, i: u64) -> u8 requires i < limit { head(limit, i) } }";
-    require_true(!compile_and_check_mono(stuck, ts, prog, mono, ir, cs));
+    require_true(!compile_and_check_mono(stuck, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE);
 }
 
 machine check_unsigned_distance_endpoints(

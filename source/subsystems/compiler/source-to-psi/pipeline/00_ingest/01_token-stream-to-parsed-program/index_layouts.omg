@@ -427,6 +427,8 @@ public machine scan_terminates_clause(
             _ -> rk_s
         };
         let c0: |ptab|::RankCompSpan = |ptab|::RankCompSpan {
+            first_atom: 0,
+            atom_count: 0,
             projection_decl: 0,
             start: rk_s,
             len: match e >= rk_s {
@@ -515,6 +517,8 @@ public machine scan_terminates_clause(
                 }
         };
         let nc0: |ptab|::RankCompSpan = |ptab|::RankCompSpan {
+            first_atom: 0,
+            atom_count: 0,
             projection_decl: 0,
             start: c0.start,
             len: c0.len,

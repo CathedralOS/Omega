@@ -4963,12 +4963,7 @@ public machine lower_rank_span_expr(
         requires s <= src.length, l <= src.length - s
         terminates?
     {
-        let member: u64 = match subst_did > 0 {
-            true -> subst_did,
-            _ -> ir.decl_id
-        };
-        let carried: bool = member < |arena|::MAX_DECLS && prog.term.rank_owner[member] != 0;
-        transition !carried && |lcor|::is_ident_span(src, s, l) {
+        transition |lcor|::is_ident_span(src, s, l) {
             true -> fast_ident(src, prog, s, l, subst_did, subst_ca, err_pos, ir),
             _ -> lower_rank_arithmetic(src, prog, s, l, |psi|::TY_NONE, subst_did, subst_ca, err_pos, ir)
         }
@@ -5059,85 +5054,6 @@ public machine lower_rank_span_expr(
     }
 }
 
-// Rebase the measured expression once, before ordinary expression lowering.
-// Each formal must be present exactly once on the path to this member.
-machine bind_rank_inputs(
-    src: @[u8],
-    prog: @|pops|::ProgramArena,
-    tokens: @mutable |lex|::SmallTokenStream,
-    base: u64,
-    member: u64,
-    owner: u64,
-    i: u64
-) -> bool
-    requires member < |arena|::MAX_DECLS, owner < |arena|::MAX_DECLS, base <= src.length
-    terminates?
-{
-    transition {
-        i > tokens.count -> true,
-        i >= tokens.tokens.length -> false,
-        _ -> {
-            let token: |lex|::Token = tokens.tokens[i];
-            transition token.start <= src.length - base {
-                true -> {
-                    let start: u64 = base + token.start;
-                    let ok: bool = match token.kind == |lex|::TOK_IDENT {
-                        true -> {
-                            let d: |ptab|::Decl = prog.decls[owner];
-                            let offset: u64 = |pops|::find_param_index(src, prog, d.first_param, d.param_count, start, token.len);
-                            let local: u64 = match offset > 0 && offset <= |arena|::MAX_PARAMS && d.first_param < |arena|::MAX_PARAMS {
-                                true -> unique_input(prog, prog.decls[member], d.first_param + offset - 1, 0, 0),
-                                _ -> 0
-                            };
-                            match local > 0 && local < |arena|::MAX_PARAMS {
-                                true -> {
-                                    tokens.tokens[i].start = prog.params[local].name_start;
-                                    tokens.tokens[i].len = prog.params[local].name_len;
-                                    true
-                                },
-                                _ -> false
-                            }
-                        },
-                        _ -> {
-                            tokens.tokens[i].start = start;
-                            true
-                        }
-                    };
-                    transition ok {
-                        true -> bind_rank_inputs(src, prog, tokens, base, member, owner, i + 1),
-                        _ -> false
-                    }
-                },
-                _ -> false
-            }
-        }
-    }
-
-    machine unique_input(
-        prog: @|pops|::ProgramArena,
-        target: |ptab|::Decl,
-        original: u64,
-        offset: u64,
-        found: u64
-    ) -> u64
-        terminates?
-    {
-        transition {
-            offset >= target.param_count -> found,
-            target.first_param >= |arena|::MAX_PARAMS || offset >= |arena|::MAX_PARAMS - target.first_param -> 0,
-            _ -> {
-                let slot: u64 = target.first_param + offset;
-                transition {
-                    slot >= |arena|::MAX_PARAMS -> 0,
-                    (prog.term.rank_input[slot] as u64) != original -> unique_input(prog, target, original, offset + 1, found),
-                    found != 0 -> 0,
-                    _ -> unique_input(prog, target, original, offset + 1, slot)
-                }
-            }
-        }
-    }
-}
-
 public machine lower_rank_arithmetic(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -5154,28 +5070,8 @@ public machine lower_rank_arithmetic(
 {
     mutable cts: |lex|::SmallTokenStream;
     let lex_ok: bool = |lex|::lex_slice_small(@src[s..s + l], @mutable cts);
-    let member: u64 = match subst_did > 0 {
-        true -> subst_did,
-        _ -> ir.decl_id
-    };
-    let owner: u64 = match member < |arena|::MAX_DECLS {
-        true -> prog.term.rank_owner[member] as u64,
-        _ -> 0
-    };
-    let base: u64 = match owner == 0 {
-        true -> s,
-        _ -> 0
-    };
-    let res: |lcor|::ExprResult = match lex_ok && (owner == 0 || (member < |arena|::MAX_DECLS && owner < |arena|::MAX_DECLS && bind_rank_inputs(
-            src,
-            prog,
-            @mutable cts,
-            s,
-            member,
-            owner,
-            1
-        ))) {
-        true -> lower_contract_arith(src, prog, @cts, 1, base, expected, subst_did, subst_ca, 0, ir),
+    let res: |lcor|::ExprResult = match lex_ok {
+        true -> lower_contract_arith(src, prog, @cts, 1, s, expected, subst_did, subst_ca, 0, ir),
         false -> |lcor|::err_expr_d(ir, 120, err_pos)
     };
     transition res.val_id > 0 && cts.count < |lex|::TOK_CAP && res.next_tok == cts.count + 1 {

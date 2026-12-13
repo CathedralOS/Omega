@@ -119,6 +119,66 @@ machine lower_rank_helper(
     }
 }
 
+// Private components are already expressed in this declaration's formal
+// slots. Use the ordinary contract arithmetic and actual-argument lowering.
+machine lower_private_component(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    comp: |ptab|::RankCompSpan,
+    subst_did: u64,
+    subst_ca: u64,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> u64
+    terminates?
+{
+    mutable expr: |lex|::SmallTokenStream;
+    expr.count = comp.atom_count as u64;
+    expr.ok = true;
+    transition expr.count < expr.tokens.length && fill(prog, comp.first_atom as u64, @mutable expr, 1) {
+        true -> {
+            let res: |lcor|::ExprResult = |lcon|::lower_contract_arith(src, prog, @expr, 1, 0, |psi|::TY_NONE, subst_did, subst_ca, 0, ir);
+            match res.val_id > 0 && expr.count < 128 && res.next_tok == expr.count + 1 {
+                true -> res.val_id,
+                _ -> |lcor|::err_expr_d(ir, 120, pos).val_id
+            }
+        },
+        _ -> |lcor|::err_expr_d(ir, 120, pos).val_id
+    }
+
+    machine fill(
+        prog: @|pops|::ProgramArena,
+        slot: u64,
+        expr: @mutable |lex|::SmallTokenStream,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            i > expr.count -> true,
+            i >= expr.tokens.length || slot >= prog.term.rank_atoms.length || slot >= (prog.term.rank_atom_count as u64) -> false,
+            _ -> {
+                let atom: |ptab|::RankAtom = prog.term.rank_atoms[slot];
+                let formal: u64 = atom.formal as u64;
+                transition {
+                    atom.kind == |lex|::TOK_IDENT && (formal == 0 || formal >= |arena|::MAX_PARAMS) -> false,
+                    _ -> {
+                        expr.tokens[i] = match formal > 0 && formal < |arena|::MAX_PARAMS {
+                            true -> |lex|::Token {
+                                    kind: atom.kind,
+                                    start: prog.params[formal].name_start,
+                                    len: prog.params[formal].name_len
+                                },
+                            _ -> |lex|::Token { kind: atom.kind, start: atom.start, len: atom.len }
+                        };
+                        fill(prog, slot + 1, expr, i + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine lower_one_rank_comp(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -132,6 +192,7 @@ machine lower_one_rank_comp(
     terminates?
 {
     transition {
+        comp.atom_count != 0 -> lower_private_component(src, prog, comp, subst_did, subst_ca, err_pos, ir),
         view == |arena|::RANK_VIEW_SCALAR -> do_scalar(src, prog, comp, subst_did, subst_ca, err_pos, ir),
         view == |arena|::RANK_VIEW_RECORD_FIELDS -> do_field(src, prog, comp, subst_did, subst_ca, err_pos, ir),
         view == |arena|::RANK_VIEW_INC_TO || view == |arena|::RANK_VIEW_BOUNDED_DIST -> do_diff(src, prog, comp, subst_did, subst_ca, err_pos, ir),
@@ -347,20 +408,6 @@ machine lower_one_rank_comp(
     }
 }
 
-machine effective_rank_owner(
-    prog: @|pops|::ProgramArena,
-    did: u64
-) -> u64
-    requires did < |arena|::MAX_DECLS
-    ensures result < |arena|::MAX_DECLS
-{
-    let owner: u64 = prog.term.rank_owner[did] as u64;
-    match owner > 0 && owner < |arena|::MAX_DECLS {
-        true -> owner,
-        _ -> did
-    }
-}
-
 public machine emit_entry_rank_capture(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -384,12 +431,10 @@ public machine emit_entry_rank_capture(
         requires decl_id < |arena|::MAX_DECLS
         terminates?
     {
-        let owner: u64 = effective_rank_owner(prog, decl_id);
-        let has_m: bool = (prog.term.has_terminates[owner] & |arena|::TERM_HAS_MEASURE) != 0;
-        let arity: u64 = prog.term.rank_arity[owner] as u64;
-        let first_rc: u64 = prog.term.rank_comp_first[owner] as u64;
-        let view: u8 = prog.term.rank_view[owner];
-        transition has_m && arity > 0 && arity <= 4 && first_rc > 0 && first_rc < |arena|::MAX_RANK_COMPS && first_rc + arity <= |arena|::MAX_RANK_COMPS {
+        let arity: u64 = prog.term.rank_arity[decl_id] as u64;
+        let first_rc: u64 = prog.term.rank_comp_first[decl_id] as u64;
+        let view: u8 = prog.term.rank_view[decl_id];
+        transition arity > 0 && arity <= 4 && first_rc > 0 && first_rc < |arena|::MAX_RANK_COMPS && first_rc + arity <= |arena|::MAX_RANK_COMPS {
             true -> run_cap(src, prog, first_rc, arity, view, err_pos, ir),
             _ -> true
         }
@@ -471,13 +516,12 @@ public machine emit_entry_rank_capture(
         };
         let bits: u64 = |psi|::int_bit_width(rty);
         let signed_view: bool = view == |arena|::RANK_VIEW_SCALAR && |psi|::is_signed_type(rty);
-        let private_measure: bool = ir.decl_id < |arena|::MAX_DECLS && prog.term.rank_owner[ir.decl_id] != 0;
         let floor: u64 = match {
-            !private_measure && r_val > 0 && comp.floor_len > 0 -> |lcon|::lower_rank_endpoint(src, prog, comp.floor_start, comp.floor_len, rty, err_pos, ir),
+            r_val > 0 && comp.floor_len > 0 -> |lcon|::lower_rank_endpoint(src, prog, comp.floor_start, comp.floor_len, rty, err_pos, ir),
             signed_view && bits > 0 && bits <= 64 -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, rty, 1, 0, 1u64 << (bits - 1), err_pos, ir),
             _ -> 0
         };
-        let upper: u64 = match !private_measure && r_val > 0 && comp.upper_len > 0 {
+        let upper: u64 = match r_val > 0 && comp.upper_len > 0 {
             true -> |lcon|::lower_rank_endpoint(src, prog, comp.upper_start, comp.upper_len, rty, err_pos, ir),
             false -> 0
         };
@@ -533,13 +577,11 @@ public machine emit_call_rank_check(
         requires cur_did < |arena|::MAX_DECLS, callee_id < |arena|::MAX_DECLS
         terminates?
     {
-        let cur_owner: u64 = effective_rank_owner(prog, cur_did);
-        let cal_owner: u64 = effective_rank_owner(prog, callee_id);
-        let same_scc: bool = (prog.term.has_terminates[cur_owner] & |arena|::TERM_PROMISED) != 0 && prog.term.in_cycle[cur_did] != 0 && prog.term.scc_id[cur_did] != 0
+        let same_scc: bool = (prog.term.has_terminates[cur_did] & |arena|::TERM_PROMISED) != 0 && prog.term.in_cycle[cur_did] != 0 && prog.term.scc_id[cur_did] != 0
             && prog.term.scc_id[callee_id] == prog.term.scc_id[cur_did];
-        let arity: u64 = prog.term.rank_arity[cal_owner] as u64;
-        let first_rc: u64 = prog.term.rank_comp_first[cal_owner] as u64;
-        let view: u8 = prog.term.rank_view[cal_owner];
+        let arity: u64 = prog.term.rank_arity[callee_id] as u64;
+        let first_rc: u64 = prog.term.rank_comp_first[callee_id] as u64;
+        let view: u8 = prog.term.rank_view[callee_id];
         let eid: u64 = match same_scc {
             true -> |arena|::lookup_call_edge(@prog.term, cur_did, callee_id),
             _ -> 0

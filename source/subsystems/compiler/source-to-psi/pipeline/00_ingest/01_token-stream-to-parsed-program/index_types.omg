@@ -1050,6 +1050,8 @@ public machine scan_rank_tuple(
                 let s: u64 = |icor|::tok_start(ts, cur);
                 let e: u64 = |icor|::tok_end(ts, end_i - 1);
                 let comp: |ptab|::RankCompSpan = |ptab|::RankCompSpan {
+                    first_atom: 0,
+                    atom_count: 0,
                     projection_decl: 0,
                     start: s,
                     len: match e >= s {
@@ -4905,6 +4907,8 @@ public machine resolve_named_ranks(
                 transition f.kind == |lex|::TOK_IDENT && f.start <= 18446744073709551615 - base && sep && |arena|::push_rank_comp(
                         prog,
                         |ptab|::RankCompSpan {
+                            first_atom: 0,
+                            atom_count: 0,
                             start: comp.start,
                             len: comp.len,
                             aux_start: base + f.start,

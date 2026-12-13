@@ -1072,6 +1072,7 @@ public machine reset_term(
     term.dirty = 0;
     term.has_named_rank = false;
     term.rank_comp_count = 0;
+    term.rank_atom_count = 0;
     term.edge_count = 0;
     term.scc_count = 0;
     term.topo_count = 0;
@@ -1115,7 +1116,6 @@ public machine reset_term(
         term.has_terminates[i] = 0;
         term.rank_start[i] = 0;
         term.rank_len[i] = 0;
-        term.rank_owner[i] = 0;
         term.rank_arity[i] = 0;
         term.rank_view[i] = 0;
         term.rank_comp_first[i] = 0;

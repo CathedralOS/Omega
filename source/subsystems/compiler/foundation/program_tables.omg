@@ -292,7 +292,16 @@ public const EDGE_STRICT: u8 = 1; // Proved b <_{lex} a on all reachable call si
 public const EDGE_PRESERVE: u8 = 2; // Proved b <=_{lex} a (at least one site not strict)
 public const EDGE_FAILED: u8 = 3;
 
+public data RankAtom [copy] {
+    kind: u16;
+    formal: u16; // Parameter table slot for identifiers, zero for literals and operators.
+    start: u64;
+    len: u64;
+}
+
 public data RankCompSpan [copy] {
+    first_atom: u16; // Private components are expressed in the member's own parameters.
+    atom_count: u16; // Zero selects the authored span below.
     projection_decl: u16; // Selected scalar measure or nominal owner of a record field.
     start: u64; // Byte offset of component expr in src
     len: u64; // Byte length of component expr
@@ -319,10 +328,8 @@ public data TermTable {
     rank_arity: [u8; 4096]; // 0 = none; 1..=4 = single or tuple arity
     rank_view: [u8; 4096]; // RANK_VIEW_*
     rank_comp_first: [u16; 4096]; // First index in rank_comps[] (1-based; 0 = none)
-    // Private recursion evidence. The owner's formal is indexed by the
-    // helper parameter slot, so changing parameter order preserves identity.
-    rank_owner: [u16; 4096];
-    rank_input: [u16; 16384];
+    rank_atoms: [RankAtom; 4096];
+    rank_atom_count: u16;
     scc_id: [u16; 4096]; // 1-based SCC ID (0 = unassigned)
     in_cycle: [u8; 4096]; // 1 if scc_size > 1 or self-edge d -> d
 
