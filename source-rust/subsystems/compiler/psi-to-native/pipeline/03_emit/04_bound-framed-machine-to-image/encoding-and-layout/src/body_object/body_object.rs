@@ -216,21 +216,166 @@ fn function_unwinds(
     functions: &[ObjectFunctionLocation],
 ) -> Result<Vec<crate::FunctionUnwindPlan>, Error> {
     let code = source.body().code();
-    let protocol = &code.protocol;
-    let application = &code.frame_application;
+    derive_function_unwinds(
+        &code.protocol.functions,
+        &code.protocol.steps,
+        &code.frame_application.functions,
+        functions,
+    )
+}
+
+enum ProtocolRowLookup {
+    StrictlySorted,
+    SmallLinear,
+    SortedIndex(Vec<(MachineId, usize)>),
+}
+
+impl ProtocolRowLookup {
+    fn build(
+        protocol_functions: &[machine_code::FunctionTargetFrameProtocolEncoding],
+        query_count: usize,
+    ) -> Self {
+        if protocol_functions
+            .windows(2)
+            .all(|pair| pair[0].machine < pair[1].machine)
+        {
+            return Self::StrictlySorted;
+        }
+        if query_count <= 1 || protocol_functions.len() <= 8 {
+            return Self::SmallLinear;
+        }
+        let mut sorted_rows: Vec<(MachineId, usize)> = protocol_functions
+            .iter()
+            .enumerate()
+            .map(|(row_index, row)| (row.machine, row_index))
+            .collect();
+        sorted_rows.sort_unstable_by_key(|&(machine, row_index)| (machine, row_index));
+        Self::SortedIndex(sorted_rows)
+    }
+
+    fn find_unique<'a>(
+        &self,
+        protocol_functions: &'a [machine_code::FunctionTargetFrameProtocolEncoding],
+        machine: MachineId,
+    ) -> Option<&'a machine_code::FunctionTargetFrameProtocolEncoding> {
+        match self {
+            Self::StrictlySorted => {
+                let probe_index = machine.get().saturating_sub(1) as usize;
+                if let Some(row) = protocol_functions.get(probe_index)
+                    && row.machine == machine
+                {
+                    return Some(row);
+                }
+                protocol_functions
+                    .binary_search_by_key(&machine, |row| row.machine)
+                    .ok()
+                    .map(|row_index| &protocol_functions[row_index])
+            }
+            Self::SmallLinear => {
+                let mut rows = protocol_functions
+                    .iter()
+                    .filter(|row| row.machine == machine);
+                match (rows.next(), rows.next()) {
+                    (Some(row), None) => Some(row),
+                    _ => None,
+                }
+            }
+            Self::SortedIndex(sorted_rows) => {
+                let start_index =
+                    sorted_rows.partition_point(|&(candidate, _)| candidate < machine);
+                let &(found_machine, row_index) = sorted_rows.get(start_index)?;
+                if found_machine != machine {
+                    return None;
+                }
+                if sorted_rows
+                    .get(start_index + 1)
+                    .is_some_and(|&(next_machine, _)| next_machine == machine)
+                {
+                    return None;
+                }
+                Some(&protocol_functions[row_index])
+            }
+        }
+    }
+}
+
+enum ApplicationRowLookup {
+    StrictlySorted,
+    SmallLinear,
+    SortedIndex(Vec<(MachineId, usize)>),
+}
+
+impl ApplicationRowLookup {
+    fn build(
+        application_functions: &[machine_code::FunctionAppliedFrameProtocol],
+        query_count: usize,
+    ) -> Self {
+        if application_functions
+            .windows(2)
+            .all(|pair| pair[0].machine < pair[1].machine)
+        {
+            return Self::StrictlySorted;
+        }
+        if query_count <= 1 || application_functions.len() <= 8 {
+            return Self::SmallLinear;
+        }
+        let mut sorted_rows: Vec<(MachineId, usize)> = application_functions
+            .iter()
+            .enumerate()
+            .map(|(row_index, row)| (row.machine, row_index))
+            .collect();
+        sorted_rows.sort_unstable_by_key(|&(machine, row_index)| (machine, row_index));
+        Self::SortedIndex(sorted_rows)
+    }
+
+    fn find_first<'a>(
+        &self,
+        application_functions: &'a [machine_code::FunctionAppliedFrameProtocol],
+        machine: MachineId,
+    ) -> Option<&'a machine_code::FunctionAppliedFrameProtocol> {
+        match self {
+            Self::StrictlySorted => {
+                let probe_index = machine.get().saturating_sub(1) as usize;
+                if let Some(row) = application_functions.get(probe_index)
+                    && row.machine == machine
+                {
+                    return Some(row);
+                }
+                application_functions
+                    .binary_search_by_key(&machine, |row| row.machine)
+                    .ok()
+                    .map(|row_index| &application_functions[row_index])
+            }
+            Self::SmallLinear => application_functions
+                .iter()
+                .find(|applied| applied.machine == machine),
+            Self::SortedIndex(sorted_rows) => {
+                let start_index =
+                    sorted_rows.partition_point(|&(candidate, _)| candidate < machine);
+                let &(found_machine, row_index) = sorted_rows.get(start_index)?;
+                (found_machine == machine).then_some(&application_functions[row_index])
+            }
+        }
+    }
+}
+
+fn derive_function_unwinds(
+    protocol_functions: &[machine_code::FunctionTargetFrameProtocolEncoding],
+    protocol_steps: &[calling_conventions::frame_unwind::FrameProtocolStep],
+    application_functions: &[machine_code::FunctionAppliedFrameProtocol],
+    functions: &[ObjectFunctionLocation],
+) -> Result<Vec<crate::FunctionUnwindPlan>, Error> {
+    let protocol_lookup = ProtocolRowLookup::build(protocol_functions, functions.len());
+    let mut application_lookup: Option<ApplicationRowLookup> = None;
     let mut unwinds = Vec::new();
     for function in functions {
-        let mut rows = protocol
-            .functions
-            .iter()
-            .filter(|row| row.machine == function.machine);
-        let (Some(row), None) = (rows.next(), rows.next()) else {
+        let Some(row) = protocol_lookup.find_unique(protocol_functions, function.machine) else {
             return Err(Error::Mismatch(
                 "placed function has no single frame protocol row",
             ));
         };
         let steps = |span: machine_code::FrameProtocolStepSpan| {
-            span.steps(&protocol.steps)
+            span.steps(protocol_steps)
                 .map(<[_]>::to_vec)
                 .ok_or(Error::Mismatch("frame protocol step span is out of range"))
         };
@@ -242,10 +387,11 @@ fn function_unwinds(
         if frame.is_frameless() {
             continue;
         }
-        let applied = application
-            .functions
-            .iter()
-            .find(|applied| applied.machine == function.machine)
+        let applied = application_lookup
+            .get_or_insert_with(|| {
+                ApplicationRowLookup::build(application_functions, functions.len())
+            })
+            .find_first(application_functions, function.machine)
             .ok_or(Error::Mismatch("framed function has no frame application"))?;
         let byte_count = u64::try_from(function.byte_count).map_err(|_| Error::Overflow)?;
         if applied.prologue_function_offset != 0
@@ -280,4 +426,144 @@ fn function_unwinds(
         });
     }
     Ok(unwinds)
+}
+
+#[cfg(test)]
+mod function_unwind_tests {
+    use super::*;
+    use calling_conventions::frame_unwind::{FrameProtocolEffect, FrameProtocolStep};
+    use machine_code::{
+        FrameProtocolByteSpan, FrameProtocolStepSpan, FunctionAppliedFrameEpilogue,
+        FunctionAppliedFrameProtocol, FunctionTargetFrameProtocolEncoding,
+    };
+    use selected_instructions::{SelectedBlockId, SelectedInstructionId};
+    use semantic_vocabulary::EdgeId;
+
+    fn make_protocol_row(machine_number: u64, framed: bool) -> FunctionTargetFrameProtocolEncoding {
+        let span = if framed {
+            FrameProtocolStepSpan {
+                offset: 0,
+                length: 1,
+            }
+        } else {
+            FrameProtocolStepSpan {
+                offset: 0,
+                length: 0,
+            }
+        };
+        FunctionTargetFrameProtocolEncoding {
+            machine: MachineId::new(machine_number).unwrap(),
+            prologue: FrameProtocolByteSpan {
+                offset: 0,
+                length: if framed { 4 } else { 0 },
+            },
+            epilogue: FrameProtocolByteSpan {
+                offset: 0,
+                length: if framed { 4 } else { 0 },
+            },
+            prologue_steps: span,
+            epilogue_steps: span,
+        }
+    }
+
+    fn make_application_row(
+        machine_number: u64,
+        epilogue_offset: u64,
+    ) -> FunctionAppliedFrameProtocol {
+        FunctionAppliedFrameProtocol {
+            machine: MachineId::new(machine_number).unwrap(),
+            prologue_function_offset: 0,
+            prologue_byte_count: 4,
+            epilogues: vec![FunctionAppliedFrameEpilogue {
+                block: SelectedBlockId(0),
+                return_instruction: SelectedInstructionId(0),
+                psi_return_edge: EdgeId::new(1).unwrap(),
+                function_offset: epilogue_offset,
+                byte_count: 4,
+            }],
+        }
+    }
+
+    fn make_function_locations(machine_numbers: &[u64]) -> Vec<ObjectFunctionLocation> {
+        let mut object =
+            ObjectPlan::with_capacity(target::NativeTarget::linux_x64(), 1, machine_numbers.len());
+        machine_numbers
+            .iter()
+            .enumerate()
+            .map(|(slot_index, &machine_number)| {
+                let symbol = object.layout.symbols.insert(SymbolPlan {
+                    name: format!("omega_terminal_machine_{machine_number}"),
+                    section: SymbolSection::Section(SectionKind::Text),
+                    offset: slot_index * 64,
+                    size: 32,
+                    kind: SymbolKind::Function,
+                });
+                ObjectFunctionLocation {
+                    machine: MachineId::new(machine_number).unwrap(),
+                    symbol,
+                    text_offset: slot_index * 64,
+                    byte_count: 32,
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn indexed_function_unwinds_handle_sorted_unsorted_duplicates_and_first_match() {
+        let steps = vec![FrameProtocolStep {
+            end_offset: 4,
+            effect: FrameProtocolEffect::AdjustStack { bytes: 16 },
+        }];
+        let machine_numbers: Vec<u64> = (1..=12).collect();
+        let functions = make_function_locations(&machine_numbers);
+
+        // 1. Strictly sorted dense fast path.
+        let sorted_protocol: Vec<_> = (1..=12)
+            .map(|number| make_protocol_row(number, number % 2 == 1))
+            .collect();
+        let sorted_application: Vec<_> = (1..=12)
+            .filter(|number| number % 2 == 1)
+            .map(|number| make_application_row(number, 16))
+            .collect();
+        let sorted_unwinds =
+            derive_function_unwinds(&sorted_protocol, &steps, &sorted_application, &functions)
+                .unwrap();
+        assert_eq!(sorted_unwinds.len(), 6);
+        assert!(
+            sorted_unwinds
+                .iter()
+                .all(|plan| plan.frame.epilogue_offsets == [16])
+        );
+
+        // 2. Unsorted (>8 rows) fallback with duplicate application row keeps first-match semantics.
+        let mut unsorted_protocol = sorted_protocol.clone();
+        unsorted_protocol.reverse();
+        let mut unsorted_application: Vec<_> = (1..=12)
+            .rev()
+            .map(|number| make_application_row(number, 20))
+            .collect();
+        // Append a second row for machine 3 with a distinct epilogue offset; first match (20) must win.
+        unsorted_application.push(make_application_row(3, 24));
+        let unsorted_unwinds = derive_function_unwinds(
+            &unsorted_protocol,
+            &steps,
+            &unsorted_application,
+            &functions,
+        )
+        .unwrap();
+        assert_eq!(unsorted_unwinds.len(), 6);
+        assert!(
+            unsorted_unwinds
+                .iter()
+                .all(|plan| plan.frame.epilogue_offsets == [20])
+        );
+
+        // 3. Duplicate protocol row for a queried function rejects.
+        let mut dup_protocol = unsorted_protocol;
+        dup_protocol.push(make_protocol_row(5, true));
+        assert!(
+            derive_function_unwinds(&dup_protocol, &steps, &unsorted_application, &functions)
+                .is_err()
+        );
+    }
 }
