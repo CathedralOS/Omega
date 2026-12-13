@@ -1,0 +1,3 @@
+machine main() -> u8 { number() }
+
+machine number() -> u8 { 42 }

@@ -1,0 +1,3 @@
+machine main() -> u8 { identity(42) }
+
+machine identity(n: u8) -> u8 { n }

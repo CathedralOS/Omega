@@ -37,6 +37,7 @@ public const EXPR_EXCLUSIVE: u64 = 2;
 public const EXPR_RECORD: u64 = 3;
 public const EXPR_EXCLUSIVE_RECORD: u64 = 4;
 public const EXPR_IMPLICIT_RECORD: u64 = 5;
+public const EXPR_CALL: u64 = 6;
 
 // Token kinds.
 public const TK_EOF: u64 = 0;
@@ -174,6 +175,7 @@ public data CompilerState {
     m_addr: [u64; 400];
     m_nparams: [u64; 400];
     m_defined: [u64; 400];
+    m_byte_result: [u8; 400];
     m_param_access: [u8; 19200];
     m_param_record: [u8; 19200];
     m_parent: [u64; 400];
@@ -218,6 +220,7 @@ public data CompilerState {
     has_local_struct: u64;
     pending_nested: u64;
     last_expr_kind: u64;
+    last_callee: u64;
     last_record: u64;
     last_origin: u64;
     last_explicit: u8;
@@ -1611,6 +1614,7 @@ machine add_machine_ok(
     // No declaration or call has established the arity yet. Zero is valid.
     st.m_nparams[idx] = MAX_VARS + 1;
     st.m_defined[idx] = 0;
+    st.m_byte_result[idx] = 0;
     st.m_parent[idx] = parent;
     st.m_count = idx + 1;
     idx
@@ -2704,5 +2708,6 @@ machine emit_checked_call(
             };
         }
     };
-    st.last_expr_kind = 0;
+    st.last_callee = fn_idx;
+    st.last_expr_kind = EXPR_CALL;
 }

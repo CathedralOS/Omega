@@ -1,0 +1,5 @@
+machine main() -> u8 {
+    transition true { true -> number(), _ -> 0 }
+
+    machine number() -> u8 { 42 }
+}

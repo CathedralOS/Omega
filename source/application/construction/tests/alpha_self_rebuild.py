@@ -266,10 +266,11 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
     )
 
 
-def verify_record_operands(binary: Path, gen2: Path) -> None:
+def verify_expression_types(binary: Path, gen2: Path) -> None:
     # The bootstrap stages share source inputs. The construction application
     # reports a type error directly and must never publish a partial tape.
-    cases = fixture_rows(ROOT / "tests/fixtures/bootstrap/compiler_cases/record_operands")
+    directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
+    cases = fixture_rows(directory / "record_operands") + fixture_rows(directory / "byte_call_results")
     for name, packet, outcome, expected in cases:
         for compiler in (binary, gen2):
             result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
@@ -369,7 +370,7 @@ def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
             nat_code, nat_out = run_alpha_native(comp.stdout, b"")
             assert nat_code == val and nat_out == b""
 
-        verify_record_operands(binary, gen2_exe)
+        verify_expression_types(binary, gen2_exe)
 
         bad_type_pkt = encode_packet(
             [("app", 0)], [], [(0, "main.omg", b"machine main() -> u8 { true }\n")], 0, "main"

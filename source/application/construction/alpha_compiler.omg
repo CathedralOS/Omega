@@ -2005,6 +2005,13 @@ machine finish_transition_arm(
 machine emit_machine_return(
     st: @mutable |acor|::CompilerState
 ) {
+    match st.cur_ret_u8 == 1 && st.last_expr_kind == |acor|::EXPR_CALL {
+        true -> {
+            let callee: u64 = st.last_callee;
+            constrain_result(st, callee, BYTE_RESULT);
+        },
+        _ -> {}
+    };
     match st.cur_ret_u8 == 1 && st.last_expr_kind == |acor|::EXPR_BOOL {
         true -> {
             |acor|::set_err(st, |acor|::ERR_TYPING);
@@ -2740,19 +2747,33 @@ machine parse_data_field_one(
     }
 }
 
-machine parse_machine_decl(
-    st: @mutable |acor|::CompilerState
+// A direct return from a u8 machine constrains its callee even when the
+// declaration follows the call. Zero means no result constraint yet.
+const BYTE_RESULT: u8 = 1;
+const OTHER_RESULT: u8 = 2;
+
+machine constrain_result(
+    st: @mutable |acor|::CompilerState,
+    index: u64,
+    result_kind: u8
 ) {
-    |acor|::next_tok(st);
-    let s: u64 = st.tok_start;
-    let l: u64 = st.tok_len;
-    |acor|::expect(st, |acor|::TK_IDENT);
-    let fn_idx: u64 = |acor|::intern_machine_in(st, |acor|::TOP_SCOPE, s, l);
-    st.v_count = 0;
-    st.frame_size = 0;
-    st.has_local_struct = 0;
-    st.cur_fn = fn_idx;
-    st.cur_scope = fn_idx;
+    transition index < |acor|::MAX_MACHINES {
+        true -> {
+            match st.m_byte_result[index] == 0 || st.m_byte_result[index] == result_kind {
+                true -> {
+                    st.m_byte_result[index] = result_kind;
+                },
+                _ -> |acor|::set_err(st, |acor|::ERR_TYPING)
+            };
+        },
+        _ -> |acor|::set_err(st, |acor|::ERR_CAPACITY)
+    }
+}
+
+machine parse_signature(
+    st: @mutable |acor|::CompilerState,
+    index: u64
+) -> u64 {
     st.cur_has_ret = 0;
     st.cur_ret_u8 = 0;
     |acor|::expect(st, |acor|::TK_LPAREN);
@@ -2772,6 +2793,27 @@ machine parse_machine_decl(
         },
         _ -> {}
     };
+    match st.cur_ret_u8 == 1 {
+        true -> constrain_result(st, index, BYTE_RESULT),
+        _ -> constrain_result(st, index, OTHER_RESULT)
+    };
+    nparams
+}
+
+machine parse_machine_decl(
+    st: @mutable |acor|::CompilerState
+) {
+    |acor|::next_tok(st);
+    let s: u64 = st.tok_start;
+    let l: u64 = st.tok_len;
+    |acor|::expect(st, |acor|::TK_IDENT);
+    let fn_idx: u64 = |acor|::intern_machine_in(st, |acor|::TOP_SCOPE, s, l);
+    st.v_count = 0;
+    st.frame_size = 0;
+    st.has_local_struct = 0;
+    st.cur_fn = fn_idx;
+    st.cur_scope = fn_idx;
+    let nparams: u64 = parse_signature(st, fn_idx);
     skip_machine_clauses(st, EXPR_FUEL);
     |acor|::expect(st, |acor|::TK_LBRACE);
     let saved_pos: u64 = st.pos;
@@ -2910,25 +2952,7 @@ machine parse_nested_machine_decl(
     st.has_local_struct = 0;
     st.cur_fn = fn_idx;
     st.cur_scope = parent_fn;
-    st.cur_has_ret = 0;
-    st.cur_ret_u8 = 0;
-    |acor|::expect(st, |acor|::TK_LPAREN);
-    let nparams: u64 = parse_params(st, 0, EXPR_FUEL);
-    |acor|::expect(st, |acor|::TK_RPAREN);
-    match st.tok_kind == |acor|::TK_ARROW {
-        true -> {
-            |acor|::next_tok(st);
-            st.cur_has_ret = 1;
-            match |acor|::tok_is2(st, 117, 56) {
-                true -> {
-                    st.cur_ret_u8 = 1;
-                },
-                _ -> {}
-            };
-            _ = |acor|::parse_type_and_size(st);
-        },
-        _ -> {}
-    };
+    let nparams: u64 = parse_signature(st, fn_idx);
     skip_machine_clauses(st, EXPR_FUEL);
     let maddr: u64 = st.out_len;
     set_machine_defined(st, fn_idx, maddr, nparams);
