@@ -458,3 +458,168 @@ public machine select_unique_candidate_for_target(
         }
     }
 }
+
+// Inline-16-to-open-addressed seen-target set
+// (mirrors `driver/compile_product/providers/provider_choices/provider_choices.rs::SeenTargetSet`).
+public const SEEN_TARGET_INLINE_LIMIT: u64 = 16u64;
+public const SEEN_TARGET_MAX_ENTRIES: u64 = 64u64;
+public const SEEN_TARGET_SLOT_COUNT: u64 = 128u64;
+
+public data SeenTargetSet [copy] {
+    entry_count: u64;
+    use_slots: bool;
+    entries: [u64; 64];
+    slots: [u16; 128];
+}
+
+public machine seen_target_set_empty(
+) -> SeenTargetSet
+    reaches none
+{
+    zero_value::<SeenTargetSet>()
+}
+
+machine seen_target_hash_slot(
+    target_id: u64
+) -> u64
+    ensures result < SEEN_TARGET_SLOT_COUNT
+    reaches none
+{
+    let low_half: u64 = target_id & 4294967295u64;
+    let high_half: u64 = (target_id >> 32u64) & 4294967295u64;
+    let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
+    let folded: u64 = mixed ^ (mixed >> 16u64);
+    folded & (SEEN_TARGET_SLOT_COUNT - 1u64)
+}
+
+machine seen_target_linear_contains(
+    set: @SeenTargetSet,
+    target_id: u64,
+    entry_index: u64
+) -> bool
+    requires entry_index <= SEEN_TARGET_MAX_ENTRIES
+    reaches none
+    terminates by SEEN_TARGET_MAX_ENTRIES - entry_index
+{
+    match entry_index < set.entry_count && entry_index < SEEN_TARGET_MAX_ENTRIES {
+        false -> false,
+        true ->
+            match set.entries[entry_index] == target_id {
+                true -> true,
+                false -> seen_target_linear_contains(set, target_id, entry_index + 1u64)
+            }
+    }
+}
+
+machine seen_target_probe_contains(
+    set: @SeenTargetSet,
+    target_id: u64,
+    slot_position: u64,
+    probe_step: u64
+) -> bool
+    requires slot_position < SEEN_TARGET_SLOT_COUNT
+    requires probe_step <= SEEN_TARGET_SLOT_COUNT
+    reaches none
+    terminates by SEEN_TARGET_SLOT_COUNT - probe_step
+{
+    match probe_step < SEEN_TARGET_SLOT_COUNT {
+        false -> false,
+        true -> {
+            let encoded: u64 = set.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> false,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < SEEN_TARGET_MAX_ENTRIES && set.entries[entry_index] == target_id {
+                        true -> true,
+                        false -> seen_target_probe_contains(set, target_id, (slot_position + 1u64) & (SEEN_TARGET_SLOT_COUNT - 1u64), probe_step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seen_target_place_slot(
+    set: @mutable SeenTargetSet,
+    entry_index: u64,
+    slot_position: u64,
+    probe_step: u64
+)
+    requires entry_index < SEEN_TARGET_MAX_ENTRIES
+    requires slot_position < SEEN_TARGET_SLOT_COUNT
+    requires probe_step <= SEEN_TARGET_SLOT_COUNT
+    reaches none
+    terminates by SEEN_TARGET_SLOT_COUNT - probe_step
+{
+    transition probe_step < SEEN_TARGET_SLOT_COUNT {
+        false -> {},
+        true -> {
+            let encoded: u64 = set.slots[slot_position] as u64;
+            transition encoded > 0u64 {
+                false -> {
+                    set.slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                true -> seen_target_place_slot(set, entry_index, (slot_position + 1u64) & (SEEN_TARGET_SLOT_COUNT - 1u64), probe_step + 1u64)
+            }
+        }
+    }
+}
+
+machine seen_target_rebuild_slots(
+    set: @mutable SeenTargetSet,
+    entry_index: u64
+)
+    requires entry_index <= SEEN_TARGET_MAX_ENTRIES
+    reaches none
+    terminates by SEEN_TARGET_MAX_ENTRIES - entry_index
+{
+    transition entry_index < set.entry_count && entry_index < SEEN_TARGET_MAX_ENTRIES {
+        false -> {},
+        true -> {
+            let slot_position: u64 = seen_target_hash_slot(set.entries[entry_index]);
+            seen_target_place_slot(set, entry_index, slot_position, 0u64);
+            seen_target_rebuild_slots(set, entry_index + 1u64)
+        }
+    }
+}
+
+public machine seen_target_set_insert(
+    set: @mutable SeenTargetSet,
+    target_id: u64
+) -> bool
+    reaches none
+{
+    let present: bool = match set.use_slots {
+        false -> seen_target_linear_contains(set, target_id, 0u64),
+        true -> seen_target_probe_contains(set, target_id, seen_target_hash_slot(target_id), 0u64)
+    };
+    match present {
+        true -> false,
+        false ->
+            match set.entry_count < SEEN_TARGET_MAX_ENTRIES {
+                false -> false,
+                true -> {
+                    let entry_index: u64 = set.entry_count;
+                    set.entries[entry_index] = target_id;
+                    set.entry_count = entry_index + 1u64;
+                    match set.use_slots {
+                        true -> {
+                            let slot_position: u64 = seen_target_hash_slot(target_id);
+                            seen_target_place_slot(set, entry_index, slot_position, 0u64);
+                        },
+                        false -> {
+                            match set.entry_count > SEEN_TARGET_INLINE_LIMIT {
+                                false -> {},
+                                true -> {
+                                    set.use_slots = true;
+                                    seen_target_rebuild_slots(set, 0u64);
+                                }
+                            };
+                        }
+                    };
+                    true
+                }
+            }
+    }
+}

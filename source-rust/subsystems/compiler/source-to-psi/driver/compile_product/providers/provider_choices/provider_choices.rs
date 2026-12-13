@@ -665,7 +665,7 @@ pub(crate) fn prepare_in_scope(
     let mut selections = Vec::new();
     let mut roots = Vec::new();
     let mut applications = Vec::new();
-    let mut seen_targets: Vec<&str> = Vec::new();
+    let mut seen_targets = SeenTargetSet::default();
     // A deployment runs only its requested targets. The source checker still
     // needs each provider application that the Build names for another target.
     let declared_targets = defaults
@@ -673,19 +673,8 @@ pub(crate) fn prepare_in_scope(
         .chain(&overrides)
         .filter_map(|row| row.target.as_deref());
     for target in targets.iter().copied().chain(declared_targets) {
-        if let Some(&last) = seen_targets.last() {
-            match last.cmp(target) {
-                std::cmp::Ordering::Less => seen_targets.push(target),
-                std::cmp::Ordering::Equal => continue,
-                std::cmp::Ordering::Greater => {
-                    match seen_targets[..seen_targets.len() - 1].binary_search(&target) {
-                        Ok(_) => continue,
-                        Err(index) => seen_targets.insert(index, target),
-                    }
-                }
-            }
-        } else {
-            seen_targets.push(target);
+        if !seen_targets.insert(target) {
+            continue;
         }
         let applies = |row: &&SourceDeclaration<'_>| {
             row.target
@@ -890,9 +879,77 @@ pub(crate) fn prepare_in_scope(
     })
 }
 
+const SEEN_TARGET_INLINE_LIMIT: usize = 16;
+
+fn target_name_hash(target_name: &str) -> u64 {
+    std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, target_name)
+}
+
+#[derive(Default)]
+struct SeenTargetSet<'a> {
+    entries: Vec<&'a str>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl<'a> SeenTargetSet<'a> {
+    fn contains(&self, target_name: &str) -> bool {
+        let Some(slots) = self.slots.as_deref() else {
+            return self.entries.contains(&target_name);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (target_name_hash(target_name) as usize) & slot_mask;
+        while let Some(entry_index) = slots[slot_position] {
+            if self.entries[entry_index] == target_name {
+                return true;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        false
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, target_name) in self.entries.iter().copied().enumerate() {
+            let mut slot_position = (target_name_hash(target_name) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn insert(&mut self, target_name: &'a str) -> bool {
+        if self.contains(target_name) {
+            return false;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push(target_name);
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if self.entries.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(32);
+                self.rebuild_slots(next_slot_count);
+            } else {
+                let slot_mask = slots.len() - 1;
+                let mut slot_position = (target_name_hash(target_name) as usize) & slot_mask;
+                while slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                slots[slot_position] = Some(entry_index);
+            }
+        } else if self.entries.len() > SEEN_TARGET_INLINE_LIMIT {
+            self.rebuild_slots(64);
+        }
+        true
+    }
+}
+
 #[cfg(test)]
 mod slot_matching_tests {
-    use super::{Slot, expand_slots, shares_source_receiver, slot_matches_declaration};
+    use super::{
+        SeenTargetSet, Slot, expand_slots, shares_source_receiver, slot_matches_declaration,
+    };
 
     #[test]
     fn matches_slot_agrees_with_slots_contains_for_applied_and_bare_declarations() {
@@ -932,5 +989,16 @@ mod slot_matching_tests {
             &["RecvA".to_owned()],
             &["RecvC".to_owned()],
         ));
+
+        let target_names: Vec<String> = (0..32).map(|step| format!("target-{step}")).collect();
+        let mut seen = SeenTargetSet::default();
+        for name in &target_names {
+            assert!(seen.insert(name.as_str()));
+            assert!(!seen.insert(name.as_str()));
+        }
+        assert!(seen.slots.is_some());
+        for name in target_names.iter().rev() {
+            assert!(!seen.insert(name.as_str()));
+        }
     }
 }

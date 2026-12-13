@@ -21,11 +21,94 @@ use symbols::SymbolHandle;
 
 type MemberOwnerKey = (u32, u32, usize, usize, usize);
 
+const MEMBER_OWNER_INLINE_LIMIT: usize = 16;
+
+fn member_owner_key_hash(owner_key: MemberOwnerKey) -> u64 {
+    std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, owner_key)
+}
+
+#[derive(Clone)]
+struct MemberOwnerTable<V> {
+    entries: Vec<(MemberOwnerKey, Vec<V>)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl<V> Default for MemberOwnerTable<V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: None,
+        }
+    }
+}
+
+impl<V> MemberOwnerTable<V> {
+    fn find_entry(&self, owner_key: MemberOwnerKey) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|(existing_key, _)| *existing_key == owner_key);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (member_owner_key_hash(owner_key) as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.entries[entry_index].0 == owner_key {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn rebuild_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, (owner_key, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (member_owner_key_hash(*owner_key) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn get_bucket(&self, owner_key: MemberOwnerKey) -> Option<&[V]> {
+        let entry_index = self.find_entry(owner_key)?;
+        Some(self.entries[entry_index].1.as_slice())
+    }
+
+    fn push_entry(&mut self, owner_key: MemberOwnerKey, value: V) {
+        if let Some(entry_index) = self.find_entry(owner_key) {
+            self.entries[entry_index].1.push(value);
+            return;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((owner_key, vec![value]));
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if self.entries.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(32);
+                self.rebuild_slots(next_slot_count);
+            } else {
+                let slot_mask = slots.len() - 1;
+                let mut slot_position = (member_owner_key_hash(owner_key) as usize) & slot_mask;
+                while slots[slot_position].is_some() {
+                    slot_position = (slot_position + 1) & slot_mask;
+                }
+                slots[slot_position] = Some(entry_index);
+            }
+        } else if self.entries.len() > MEMBER_OWNER_INLINE_LIMIT {
+            self.rebuild_slots(64);
+        }
+    }
+}
+
 /// Typed Product declarations available to a suspended Build query.
 #[derive(Clone)]
 pub struct ProductDeclarations {
     pub(in crate::driver) typed: std::sync::Arc<TypedTrees>,
-    member_owners: Vec<(MemberOwnerKey, Vec<PreparedMemberOwner>)>,
+    member_owners: MemberOwnerTable<PreparedMemberOwner>,
 }
 
 /// A repeated query at the same authored site reuses its exact prepared
@@ -393,25 +476,20 @@ impl ProductDeclarations {
                 "an applied Product member lost the source correspondence of an argument".into(),
             );
         }
-        let key = (
+        let owner_key = (
             author.arena_index(),
             author.generation(),
             occurrence.source_id.0,
             occurrence.span.start,
             occurrence.span.end,
         );
-        let slot =
-            match self.member_owners.binary_search_by_key(&key, |(k, _)| *k) {
-                Ok(index) => {
-                    if let Some(prepared) = self.member_owners[index].1.iter().find(|prepared| {
-                        prepared.graph == graph && prepared.environment == environment
-                    }) {
-                        return Ok(Some(prepared.owner));
-                    }
-                    Ok(index)
-                }
-                Err(index) => Err(index),
-            };
+        if let Some(bucket) = self.member_owners.get_bucket(owner_key)
+            && let Some(prepared) = bucket
+                .iter()
+                .find(|prepared| prepared.graph == graph && prepared.environment == environment)
+        {
+            return Ok(Some(prepared.owner));
+        }
         let owner = crate::source_state::product_operand::formation::prepare_member_owner(
             std::sync::Arc::make_mut(&mut self.typed),
             &graph,
@@ -424,10 +502,7 @@ impl ProductDeclarations {
             environment,
             owner,
         };
-        match slot {
-            Ok(index) => self.member_owners[index].1.push(prepared),
-            Err(index) => self.member_owners.insert(index, (key, vec![prepared])),
-        }
+        self.member_owners.push_entry(owner_key, prepared);
         Ok(Some(owner))
     }
 
@@ -503,5 +578,41 @@ impl ProductDeclarations {
             occurrence,
             path_text(path, "case")?,
         )
+    }
+}
+
+#[cfg(test)]
+mod member_owner_table_tests {
+    use super::*;
+
+    #[test]
+    fn member_owner_table_groups_buckets_across_rehash() {
+        let mut table: MemberOwnerTable<u64> = MemberOwnerTable::default();
+        for step in 0u32..36 {
+            let owner_key = (
+                step,
+                1,
+                step as usize,
+                (step * 4) as usize,
+                (step * 4 + 3) as usize,
+            );
+            table.push_entry(owner_key, u64::from(step) * 10);
+            table.push_entry(owner_key, u64::from(step) * 10 + 1);
+        }
+        assert!(table.slots.is_some());
+        for step in 0u32..36 {
+            let owner_key = (
+                step,
+                1,
+                step as usize,
+                (step * 4) as usize,
+                (step * 4 + 3) as usize,
+            );
+            assert_eq!(
+                table.get_bucket(owner_key),
+                Some(&[u64::from(step) * 10, u64::from(step) * 10 + 1][..])
+            );
+        }
+        assert_eq!(table.get_bucket((999, 1, 0, 0, 1)), None);
     }
 }

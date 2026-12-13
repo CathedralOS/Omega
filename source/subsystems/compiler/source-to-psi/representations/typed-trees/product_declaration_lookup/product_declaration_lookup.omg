@@ -268,3 +268,255 @@ public machine same_product_operand_source(
             }
     }
 }
+
+// Inline-16-to-open-addressed member-owner table
+// (mirrors `driver/compile_product/policy/declaration_lookup/declaration_lookup.rs::MemberOwnerTable`).
+public const MEMBER_OWNER_INLINE_LIMIT: u64 = 16u64;
+public const MEMBER_OWNER_MAX_ENTRIES: u64 = 64u64;
+public const MEMBER_OWNER_SLOT_COUNT: u64 = 128u64;
+
+public data MemberOwnerKey [copy] {
+    author_index: u32;
+    author_generation: u32;
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+}
+
+public data MemberOwnerBucket [copy] {
+    owner_key: MemberOwnerKey;
+    entry_count: u64;
+    first_owner_id: u64;
+    last_owner_id: u64;
+}
+
+public data MemberOwnerTable [copy] {
+    bucket_count: u64;
+    use_slots: bool;
+    buckets: [MemberOwnerBucket; 64];
+    slots: [u16; 128];
+}
+
+public data MemberOwnerLookup [copy] {
+    found: bool;
+    entry_count: u64;
+    first_owner_id: u64;
+    last_owner_id: u64;
+}
+
+public machine member_owner_table_empty(
+) -> MemberOwnerTable
+    reaches none
+{
+    zero_value::<MemberOwnerTable>()
+}
+
+machine member_owner_key_same(
+    left: MemberOwnerKey,
+    right: MemberOwnerKey
+) -> bool
+    reaches none
+{
+    left.author_index == right.author_index && left.author_generation == right.author_generation && left.source_id == right.source_id && left.span_start == right.span_start
+        && left.span_end == right.span_end
+}
+
+machine member_owner_hash_slot(
+    owner_key: MemberOwnerKey
+) -> u64
+    ensures result < MEMBER_OWNER_SLOT_COUNT
+    reaches none
+{
+    let a_mix: u64 = ((owner_key.author_index as u64) * 2654435761u64) ^ ((owner_key.author_generation as u64) * 2246822519u64);
+    let s_mix: u64 = ((owner_key.source_id & 4294967295u64) * 3266489917u64) ^ ((owner_key.span_start & 4294967295u64) * 2654435761u64);
+    let e_mix: u64 = (owner_key.span_end & 4294967295u64) * 2246822519u64;
+    let combined: u64 = a_mix ^ s_mix ^ e_mix;
+    let folded: u64 = combined ^ (combined >> 16u64);
+    folded & (MEMBER_OWNER_SLOT_COUNT - 1u64)
+}
+
+machine member_owner_linear_find(
+    table: @MemberOwnerTable,
+    owner_key: MemberOwnerKey,
+    bucket_index: u64
+) -> u64
+    requires bucket_index <= MEMBER_OWNER_MAX_ENTRIES
+    ensures result <= MEMBER_OWNER_MAX_ENTRIES
+    reaches none
+    terminates by MEMBER_OWNER_MAX_ENTRIES - bucket_index
+{
+    match bucket_index < table.bucket_count && bucket_index < MEMBER_OWNER_MAX_ENTRIES {
+        false -> MEMBER_OWNER_MAX_ENTRIES,
+        true ->
+            match member_owner_key_same(table.buckets[bucket_index].owner_key, owner_key) {
+                true -> bucket_index,
+                false -> member_owner_linear_find(table, owner_key, bucket_index + 1u64)
+            }
+    }
+}
+
+machine member_owner_probe_find(
+    table: @MemberOwnerTable,
+    owner_key: MemberOwnerKey,
+    slot_position: u64,
+    probe_step: u64
+) -> u64
+    requires slot_position < MEMBER_OWNER_SLOT_COUNT
+    requires probe_step <= MEMBER_OWNER_SLOT_COUNT
+    ensures result <= MEMBER_OWNER_MAX_ENTRIES
+    reaches none
+    terminates by MEMBER_OWNER_SLOT_COUNT - probe_step
+{
+    match probe_step < MEMBER_OWNER_SLOT_COUNT {
+        false -> MEMBER_OWNER_MAX_ENTRIES,
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> MEMBER_OWNER_MAX_ENTRIES,
+                true -> {
+                    let bucket_index: u64 = encoded - 1u64;
+                    match bucket_index < MEMBER_OWNER_MAX_ENTRIES && member_owner_key_same(table.buckets[bucket_index].owner_key, owner_key) {
+                        true -> bucket_index,
+                        false -> member_owner_probe_find(table, owner_key, (slot_position + 1u64) & (MEMBER_OWNER_SLOT_COUNT - 1u64), probe_step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine member_owner_find_bucket(
+    table: @MemberOwnerTable,
+    owner_key: MemberOwnerKey
+) -> u64
+    ensures result <= MEMBER_OWNER_MAX_ENTRIES
+    reaches none
+{
+    match table.use_slots {
+        false -> member_owner_linear_find(table, owner_key, 0u64),
+        true -> member_owner_probe_find(table, owner_key, member_owner_hash_slot(owner_key), 0u64)
+    }
+}
+
+machine member_owner_place_slot(
+    table: @mutable MemberOwnerTable,
+    bucket_index: u64,
+    slot_position: u64,
+    probe_step: u64
+)
+    requires bucket_index < MEMBER_OWNER_MAX_ENTRIES
+    requires slot_position < MEMBER_OWNER_SLOT_COUNT
+    requires probe_step <= MEMBER_OWNER_SLOT_COUNT
+    reaches none
+    terminates by MEMBER_OWNER_SLOT_COUNT - probe_step
+{
+    transition probe_step < MEMBER_OWNER_SLOT_COUNT {
+        false -> {},
+        true -> {
+            let encoded: u64 = table.slots[slot_position] as u64;
+            transition encoded > 0u64 {
+                false -> {
+                    table.slots[slot_position] = (bucket_index + 1u64) as u16;
+                },
+                true -> member_owner_place_slot(table, bucket_index, (slot_position + 1u64) & (MEMBER_OWNER_SLOT_COUNT - 1u64), probe_step + 1u64)
+            }
+        }
+    }
+}
+
+machine member_owner_rebuild_slots(
+    table: @mutable MemberOwnerTable,
+    bucket_index: u64
+)
+    requires bucket_index <= MEMBER_OWNER_MAX_ENTRIES
+    reaches none
+    terminates by MEMBER_OWNER_MAX_ENTRIES - bucket_index
+{
+    transition bucket_index < table.bucket_count && bucket_index < MEMBER_OWNER_MAX_ENTRIES {
+        false -> {},
+        true -> {
+            let slot_position: u64 = member_owner_hash_slot(table.buckets[bucket_index].owner_key);
+            member_owner_place_slot(table, bucket_index, slot_position, 0u64);
+            member_owner_rebuild_slots(table, bucket_index + 1u64)
+        }
+    }
+}
+
+public machine member_owner_table_get(
+    table: @MemberOwnerTable,
+    owner_key: MemberOwnerKey
+) -> MemberOwnerLookup
+    reaches none
+{
+    let bucket_index: u64 = member_owner_find_bucket(table, owner_key);
+    match bucket_index < MEMBER_OWNER_MAX_ENTRIES {
+        false -> MemberOwnerLookup {
+                found: false,
+                entry_count: 0u64,
+                first_owner_id: 0u64,
+                last_owner_id: 0u64
+            },
+        true -> {
+            let bucket: MemberOwnerBucket = table.buckets[bucket_index];
+            MemberOwnerLookup {
+                found: true,
+                entry_count: bucket.entry_count,
+                first_owner_id: bucket.first_owner_id,
+                last_owner_id: bucket.last_owner_id
+            }
+        }
+    }
+}
+
+public machine member_owner_table_push(
+    table: @mutable MemberOwnerTable,
+    owner_key: MemberOwnerKey,
+    owner_id: u64
+) -> bool
+    reaches none
+{
+    let existing: u64 = member_owner_find_bucket(table, owner_key);
+    match existing < MEMBER_OWNER_MAX_ENTRIES {
+        true -> {
+            let current_count: u64 = table.buckets[existing].entry_count;
+            match current_count < 4294967295u64 {
+                true -> {
+                    table.buckets[existing].entry_count = current_count + 1u64;
+                    table.buckets[existing].last_owner_id = owner_id;
+                    true
+                },
+                false -> false
+            }
+        },
+        false ->
+            match table.bucket_count < MEMBER_OWNER_MAX_ENTRIES {
+                false -> false,
+                true -> {
+                    let bucket_index: u64 = table.bucket_count;
+                    table.buckets[bucket_index] = MemberOwnerBucket {
+                        owner_key: owner_key,
+                        entry_count: 1u64,
+                        first_owner_id: owner_id,
+                        last_owner_id: owner_id
+                    };
+                    table.bucket_count = bucket_index + 1u64;
+                    match table.use_slots {
+                        true -> {
+                            let slot_position: u64 = member_owner_hash_slot(owner_key);
+                            member_owner_place_slot(table, bucket_index, slot_position, 0u64);
+                        },
+                        false -> {
+                            match table.bucket_count > MEMBER_OWNER_INLINE_LIMIT {
+                                false -> {},
+                                true -> {
+                                    table.use_slots = true;
+                                    member_owner_rebuild_slots(table, 0u64);
+                                }
+                            };
+                        }
+                    };
+                    true
+                }
+            }
+    }
+}

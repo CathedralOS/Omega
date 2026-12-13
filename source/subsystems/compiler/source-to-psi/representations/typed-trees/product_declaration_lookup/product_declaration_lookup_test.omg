@@ -14,8 +14,7 @@ machine require_true(
     reaches none
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -115,4 +114,74 @@ machine test_request_author_custody_and_operand_eq()
     };
     require_true(|pdl|::same_product_operand_source(direct_eq));
     require_true(!|pdl|::same_product_operand_source(mismatched_app));
+}
+
+machine fill_member_owners_loop(
+    table: @mutable |pdl|::MemberOwnerTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let owner_key: |pdl|::MemberOwnerKey = |pdl|::MemberOwnerKey {
+                author_index: step as u32,
+                author_generation: 1u32,
+                source_id: step,
+                span_start: step * 4u64,
+                span_end: step * 4u64 + 3u64
+            };
+            require_true(|pdl|::member_owner_table_push(table, owner_key, step * 10u64));
+            require_true(|pdl|::member_owner_table_push(table, owner_key, step * 10u64 + 1u64));
+            fill_member_owners_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_member_owners_loop(
+    table: @|pdl|::MemberOwnerTable,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let owner_key: |pdl|::MemberOwnerKey = |pdl|::MemberOwnerKey {
+                author_index: step as u32,
+                author_generation: 1u32,
+                source_id: step,
+                span_start: step * 4u64,
+                span_end: step * 4u64 + 3u64
+            };
+            let hit: |pdl|::MemberOwnerLookup = |pdl|::member_owner_table_get(table, owner_key);
+            require_true(hit.found && hit.entry_count == 2u64 && hit.first_owner_id == step * 10u64 && hit.last_owner_id == step * 10u64 + 1u64);
+            verify_member_owners_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+machine test_member_owner_table_buckets_across_rehash()
+    satisfies ProductDeclarationLookupTests::run
+    crashes? Trap
+{
+    mutable owners: |pdl|::MemberOwnerTable = |pdl|::member_owner_table_empty();
+    fill_member_owners_loop(@mutable owners, 0u64, 30u64);
+    require_true(owners.use_slots && owners.bucket_count == 30u64);
+    verify_member_owners_loop(@owners, 0u64, 30u64);
+    let absent_key: |pdl|::MemberOwnerKey = |pdl|::MemberOwnerKey {
+        author_index: 999u32,
+        author_generation: 1u32,
+        source_id: 0u64,
+        span_start: 0u64,
+        span_end: 1u64
+    };
+    require_true(!|pdl|::member_owner_table_get(@owners, absent_key).found);
 }
