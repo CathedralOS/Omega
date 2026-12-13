@@ -150,36 +150,100 @@ data UniqueLowered [copy] {
 
 // Mirrors `verify_published_objects.rs::verify_function_abis`: every emitted function
 // must have a unique lowered source in `targeted` with matching scalar, mixed, and parameter ABIs.
+// Uses O(1) direct-slot probe + O(log T) binary search when `targeted` is strictly increasing by machine ID.
 public machine verify_function_abis(
     emitted: @[EmittedFunctionAbi],
     targeted: @[LoweredFunctionAbi]
 ) -> u8 {
-    loop_emitted(emitted, targeted, 0u64)
+    let strictly_sorted: bool = match targeted.length <= 1u64 {
+        true -> true,
+        _ -> check_strictly_increasing(targeted, 1u64)
+    };
+    loop_emitted(emitted, targeted, strictly_sorted, 0u64)
+
+    machine check_strictly_increasing(
+        targeted: @[LoweredFunctionAbi],
+        function_index: u64
+    ) -> bool
+        requires function_index >= 1u64 && function_index <= targeted.length
+        terminates by targeted.length - function_index
+    {
+        transition function_index < targeted.length {
+            true ->
+                match targeted[function_index - 1u64].machine < targeted[function_index].machine {
+                    true -> check_strictly_increasing(targeted, function_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine find_sorted_lowered(
+        targeted: @[LoweredFunctionAbi],
+        machine_id: u32
+    ) -> UniqueLowered
+        ensures !result.unique || result.index < targeted.length
+    {
+        let direct_index: u64 = machine_id as u64;
+        transition direct_index < targeted.length && targeted[direct_index].machine == machine_id {
+            true -> UniqueLowered { unique: true, index: direct_index },
+            _ -> bsearch_lowered(targeted, machine_id, 0u64, targeted.length, targeted.length)
+        }
+
+        machine bsearch_lowered(
+            targeted: @[LoweredFunctionAbi],
+            machine_id: u32,
+            lo: u64,
+            hi: u64,
+            remaining: u64
+        ) -> UniqueLowered
+            requires lo <= hi && hi <= targeted.length
+            ensures !result.unique || result.index < targeted.length
+            terminates by remaining
+        {
+            transition lo < hi && remaining > 0u64 {
+                true -> {
+                    let mid: u64 = lo + ((hi - lo) / 2u64);
+                    let cur: u32 = targeted[mid].
+                    machine;
+                    match cur == machine_id {
+                        true -> UniqueLowered { unique: true, index: mid },
+                        _ ->
+                            match cur < machine_id {
+                                true -> bsearch_lowered(targeted, machine_id, mid + 1u64, hi, remaining - 1u64),
+                                _ -> bsearch_lowered(targeted, machine_id, lo, mid, remaining - 1u64)
+                            }
+                    }
+                },
+                _ -> UniqueLowered { unique: false, index: 0u64 }
+            }
+        }
+    }
 
     machine find_unique_lowered(
         targeted: @[LoweredFunctionAbi],
         machine_id: u32,
-        i: u64,
+        function_index: u64,
         seen: bool,
-        found_idx: u64
+        found_index: u64
     ) -> UniqueLowered
-        requires i <= targeted.length && (!seen || found_idx < targeted.length)
+        requires function_index <= targeted.length && (!seen || found_index < targeted.length)
         ensures !result.unique || result.index < targeted.length
-        terminates by targeted.length - i
+        terminates by targeted.length - function_index
     {
-        transition i < targeted.length {
+        transition function_index < targeted.length {
             true ->
-                match targeted[i].machine == machine_id {
+                match targeted[function_index].machine == machine_id {
                     true ->
                         match seen {
                             true -> UniqueLowered { unique: false, index: 0u64 },
-                            _ -> find_unique_lowered(targeted, machine_id, i + 1u64, true, i)
+                            _ -> find_unique_lowered(targeted, machine_id, function_index + 1u64, true, function_index)
                         },
-                    _ -> find_unique_lowered(targeted, machine_id, i + 1u64, seen, found_idx)
+                    _ -> find_unique_lowered(targeted, machine_id, function_index + 1u64, seen, found_index)
                 },
             _ ->
                 match seen {
-                    true -> UniqueLowered { unique: true, index: found_idx },
+                    true -> UniqueLowered { unique: true, index: found_index },
                     _ -> UniqueLowered { unique: false, index: 0u64 }
                 }
         }
@@ -188,15 +252,19 @@ public machine verify_function_abis(
     machine loop_emitted(
         emitted: @[EmittedFunctionAbi],
         targeted: @[LoweredFunctionAbi],
-        i: u64
+        strictly_sorted: bool,
+        function_index: u64
     ) -> u8
-        requires i <= emitted.length
-        terminates by emitted.length - i
+        requires function_index <= emitted.length
+        terminates by emitted.length - function_index
     {
-        transition i < emitted.length {
+        transition function_index < emitted.length {
             true -> {
-                let ef: EmittedFunctionAbi = emitted[i];
-                let lk: UniqueLowered = find_unique_lowered(targeted, ef.machine, 0u64, false, 0u64);
+                let ef: EmittedFunctionAbi = emitted[function_index];
+                let lk: UniqueLowered = match strictly_sorted {
+                    true -> find_sorted_lowered(targeted, ef.machine),
+                    _ -> find_unique_lowered(targeted, ef.machine, 0u64, false, 0u64)
+                };
                 match lk.unique {
                     false -> AUDIT_ERR_FUNCTION_NOT_UNIQUE,
                     _ -> {
@@ -207,7 +275,7 @@ public machine verify_function_abis(
                             && ef.scalar_params_hash == lf.scalar_params_hash));
                         match scalar_ok && mixed_ok && param_ok {
                             false -> AUDIT_ERR_FUNCTION_ABI_MISMATCH,
-                            _ -> loop_emitted(emitted, targeted, i + 1u64)
+                            _ -> loop_emitted(emitted, targeted, strictly_sorted, function_index + 1u64)
                         }
                     }
                 }
