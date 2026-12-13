@@ -950,6 +950,7 @@ impl NativeFactTransportBuilder {
         let mut carrier_entries = Vec::new();
         let mut carrier_subjects = Vec::new();
         let mut carrier_proofs = Vec::new();
+        let mut subject_index_remap: Vec<u32> = Vec::new();
 
         let mut batch_cursor = 0usize;
         while batch_cursor < self.pending_carriers.len() {
@@ -963,56 +964,73 @@ impl NativeFactTransportBuilder {
                 group_end += 1;
             }
 
-            let mut merged_subjects: Vec<FactSubjectIdentity> = Vec::new();
-            let mut merged_proofs: Vec<RetainedProofIdentity> = Vec::new();
+            let group_batches = &self.pending_carriers[batch_cursor..group_end];
+            let total_subjects: usize =
+                group_batches.iter().map(|batch| batch.subjects.len()).sum();
+            let total_proofs: usize = group_batches.iter().map(|batch| batch.proofs.len()).sum();
+            let mut merged_subjects: Vec<FactSubjectIdentity> = Vec::with_capacity(total_subjects);
+            let mut merged_proofs: Vec<RetainedProofIdentity> = Vec::with_capacity(total_proofs);
 
-            for batch in &self.pending_carriers[batch_cursor..group_end] {
-                let mut subject_index_remap: Vec<u32> = Vec::with_capacity(batch.subjects.len());
-                for &subject in &batch.subjects {
-                    let mapped_index = match merged_subjects
-                        .iter()
-                        .position(|existing| *existing == subject)
-                    {
-                        Some(existing_index) => existing_index as u32,
-                        None => {
-                            let next_index = u32::try_from(merged_subjects.len())
-                                .expect("carrier subject count exceeds u32 capacity");
-                            merged_subjects.push(subject);
-                            next_index
-                        }
-                    };
-                    subject_index_remap.push(mapped_index);
-                }
+            let single_batch_already_sorted = group_batches.len() == 1
+                && group_batches[0]
+                    .subjects
+                    .windows(2)
+                    .all(|pair| pair[0] < pair[1]);
+
+            if single_batch_already_sorted {
+                let batch = &group_batches[0];
+                merged_subjects.extend_from_slice(&batch.subjects);
+                let subject_count = merged_subjects.len();
                 for &(mut proof) in &batch.proofs {
-                    if proof.subject_index != UNASSIGNED_CARRIER_ID {
-                        proof.subject_index = subject_index_remap
-                            .get(proof.subject_index as usize)
-                            .copied()
-                            .unwrap_or(UNASSIGNED_CARRIER_ID - 1);
+                    if proof.subject_index != UNASSIGNED_CARRIER_ID
+                        && (proof.subject_index as usize) >= subject_count
+                    {
+                        proof.subject_index = UNASSIGNED_CARRIER_ID - 1;
                     }
-                    if !merged_proofs.contains(&proof) {
+                    merged_proofs.push(proof);
+                }
+            } else {
+                for batch in group_batches {
+                    merged_subjects.extend_from_slice(&batch.subjects);
+                }
+                if merged_subjects.len() > 1
+                    && !merged_subjects.windows(2).all(|pair| pair[0] < pair[1])
+                {
+                    merged_subjects.sort_unstable();
+                    merged_subjects.dedup();
+                }
+                let _ = u32::try_from(merged_subjects.len())
+                    .expect("carrier subject count exceeds u32 capacity");
+
+                for batch in group_batches {
+                    subject_index_remap.clear();
+                    subject_index_remap.reserve(batch.subjects.len());
+                    for subject in &batch.subjects {
+                        let sorted_index = merged_subjects
+                            .binary_search(subject)
+                            .expect("merged subjects must contain every batch subject");
+                        subject_index_remap.push(sorted_index as u32);
+                    }
+                    for &(mut proof) in &batch.proofs {
+                        if proof.subject_index != UNASSIGNED_CARRIER_ID {
+                            proof.subject_index = subject_index_remap
+                                .get(proof.subject_index as usize)
+                                .copied()
+                                .unwrap_or(UNASSIGNED_CARRIER_ID - 1);
+                        }
                         merged_proofs.push(proof);
                     }
                 }
             }
 
-            if merged_subjects.len() > 1 {
-                let mut sorted_subjects = merged_subjects.clone();
-                sorted_subjects.sort_unstable();
-                for proof in &mut merged_proofs {
-                    if proof.subject_index != UNASSIGNED_CARRIER_ID
-                        && let Some(&original_subject) =
-                            merged_subjects.get(proof.subject_index as usize)
-                        && let Ok(sorted_index) = sorted_subjects.binary_search(&original_subject)
-                    {
-                        proof.subject_index = sorted_index as u32;
-                    }
-                }
-                merged_subjects = sorted_subjects;
+            if merged_proofs.len() > 1
+                && !merged_proofs
+                    .windows(2)
+                    .all(|pair| pair[0].sort_key() < pair[1].sort_key())
+            {
+                merged_proofs.sort_unstable_by_key(RetainedProofIdentity::sort_key);
+                merged_proofs.dedup();
             }
-
-            merged_proofs.sort_unstable_by_key(RetainedProofIdentity::sort_key);
-            merged_proofs.dedup();
 
             let subject_offset = u32::try_from(carrier_subjects.len())
                 .expect("carrier subject arena exceeds u32 capacity");
@@ -1265,6 +1283,73 @@ fn non_matching_leaf_subject(avoid: FactSubjectIdentity) -> FactSubjectIdentity 
     } else {
         FactSubjectIdentity::TerminatorSite(1)
     }
+}
+
+fn sorted_subjects_is_subset(
+    required: &[FactSubjectIdentity],
+    available: &[FactSubjectIdentity],
+) -> bool {
+    if required.len() > available.len() {
+        return false;
+    }
+    let mut available_index = 0usize;
+    for required_subject in required {
+        while available_index < available.len() && &available[available_index] < required_subject {
+            available_index += 1;
+        }
+        if available_index == available.len() || &available[available_index] != required_subject {
+            return false;
+        }
+        available_index += 1;
+    }
+    true
+}
+
+fn find_downstream_carrier_proof(
+    upstream_origins: PhysicalCarrierOrigins<'_>,
+    upstream_proof: &RetainedProofIdentity,
+    downstream_origins: PhysicalCarrierOrigins<'_>,
+) -> Option<RetainedProofIdentity> {
+    let proofs = downstream_origins.proofs;
+    let exact_start = proofs.partition_point(|candidate| {
+        (
+            candidate.obligation,
+            candidate.accepted_fact,
+            candidate.operation,
+        ) < (
+            upstream_proof.obligation,
+            upstream_proof.accepted_fact,
+            upstream_proof.operation,
+        )
+    });
+    for candidate in &proofs[exact_start..] {
+        if candidate.obligation != upstream_proof.obligation
+            || candidate.accepted_fact != upstream_proof.accepted_fact
+            || candidate.operation != upstream_proof.operation
+        {
+            break;
+        }
+        if carrier_proof_matches_exact(
+            upstream_origins,
+            upstream_proof,
+            downstream_origins,
+            candidate,
+        ) {
+            return Some(*candidate);
+        }
+    }
+
+    let obligation_start =
+        proofs.partition_point(|candidate| candidate.obligation < upstream_proof.obligation);
+    for candidate in &proofs[obligation_start..] {
+        if candidate.obligation != upstream_proof.obligation {
+            break;
+        }
+        if candidate.operation == upstream_proof.operation {
+            return Some(*candidate);
+        }
+    }
+    None
 }
 
 fn carrier_proof_matches_exact(
@@ -1737,10 +1822,15 @@ fn account_native_transport_table(
         let downstream_fact = downstream_table.and_then(|table| {
             let candidates = table.sealed_site_facts(site_fact.machine);
             candidates
-                .iter()
-                .find(|candidate| *candidate == site_fact)
+                .binary_search(site_fact)
+                .ok()
+                .map(|found_index| &candidates[found_index])
                 .or_else(|| {
-                    candidates.iter().find(|candidate| {
+                    let start_index = candidates.partition_point(|candidate| {
+                        (candidate.owner, candidate.obligation)
+                            < (site_fact.owner, site_fact.obligation)
+                    });
+                    candidates.get(start_index).filter(|candidate| {
                         candidate.owner == site_fact.owner
                             && candidate.obligation == site_fact.obligation
                     })
@@ -1819,16 +1909,17 @@ fn account_native_transport_table(
                                 physical_carrier: carrier_id,
                             },
                         );
-                        let observed_subject = if candidate_origins.subjects.contains(&subject) {
-                            subject
-                        } else {
-                            candidate_origins
-                                .subjects
-                                .first()
-                                .copied()
-                                .filter(|&observed| observed != subject)
-                                .unwrap_or_else(|| non_matching_leaf_subject(subject))
-                        };
+                        let observed_subject =
+                            if candidate_origins.subjects.binary_search(&subject).is_ok() {
+                                subject
+                            } else {
+                                candidate_origins
+                                    .subjects
+                                    .first()
+                                    .copied()
+                                    .filter(|&observed| observed != subject)
+                                    .unwrap_or_else(|| non_matching_leaf_subject(subject))
+                            };
                         ledger.push_consumer_use(FactConsumerUse {
                             fact_id,
                             use_site: entry.machine.get(),
@@ -1853,6 +1944,10 @@ fn account_native_transport_table(
             }
             continue;
         }
+
+        let carrier_preserves_all_subjects = downstream_origins.is_some_and(|candidate_origins| {
+            sorted_subjects_is_subset(origins.subjects, candidate_origins.subjects)
+        });
 
         for proof in origins.proofs {
             *observed_family_mask |= FactFamily::OperationSafetyObligation.bit_mask();
@@ -1883,19 +1978,7 @@ fn account_native_transport_table(
                 });
             let upstream_evidence = SupportingEvidenceKind::SealedObligation(proof.accepted_fact);
             let downstream_proof = downstream_origins.and_then(|candidate_origins| {
-                candidate_origins
-                    .proofs
-                    .iter()
-                    .find(|candidate| {
-                        carrier_proof_matches_exact(origins, proof, candidate_origins, candidate)
-                    })
-                    .or_else(|| {
-                        candidate_origins.proofs.iter().find(|candidate| {
-                            candidate.obligation == proof.obligation
-                                && candidate.operation == proof.operation
-                        })
-                    })
-                    .copied()
+                find_downstream_carrier_proof(origins, proof, candidate_origins)
                     .map(|candidate| (candidate_origins, candidate))
             });
             match downstream_proof {
@@ -1911,10 +1994,6 @@ fn account_native_transport_table(
                             physical_carrier: carrier_id,
                         },
                     );
-                    let carrier_preserves_all_subjects = origins
-                        .subjects
-                        .iter()
-                        .all(|required| candidate_origins.subjects.contains(required));
                     let observed_subject = if let Some(bound_subject) = bound_upstream_subject {
                         let candidate_bound = if candidate.subject_index != UNASSIGNED_CARRIER_ID {
                             candidate_origins
@@ -3386,5 +3465,91 @@ mod tests {
                 .verify_transport_boundary(&self_index_order, boundary)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn multi_batch_carrier_merge_sorts_dedups_and_reconciles_proofs() {
+        let machine = MachineId::new(17).expect("machine");
+        let carrier = PhysicalCarrier::VirtualRegister(9);
+        let subj_a = FactSubjectIdentity::SsaValue(1);
+        let subj_b = FactSubjectIdentity::SsaValue(2);
+        let subj_c = FactSubjectIdentity::SsaValue(3);
+        let ob1 = ObligationId::new(11).expect("obligation");
+        let ob2 = ObligationId::new(22).expect("obligation");
+        let op1 = Some(OperationId::new(31).expect("operation"));
+        let op2 = Some(OperationId::new(32).expect("operation"));
+
+        let mut builder = NativeFactTransportBuilder::default();
+        builder.push_carrier_origin(
+            machine,
+            carrier,
+            &[subj_c, subj_a],
+            &[
+                RetainedProofIdentity {
+                    obligation: ob2,
+                    accepted_fact: sample_digest(2),
+                    operation: op2,
+                    subject_index: 0,
+                    disposition: BoundaryDisposition::RetainedAsProvenance {
+                        physical_carrier: carrier.encoded_carrier_id(),
+                    },
+                },
+                RetainedProofIdentity {
+                    obligation: ob1,
+                    accepted_fact: sample_digest(1),
+                    operation: op1,
+                    subject_index: 1,
+                    disposition: BoundaryDisposition::RetainedAsProvenance {
+                        physical_carrier: carrier.encoded_carrier_id(),
+                    },
+                },
+            ],
+        );
+        builder.push_carrier_origin(
+            machine,
+            carrier,
+            &[subj_b, subj_a],
+            &[
+                RetainedProofIdentity {
+                    obligation: ob1,
+                    accepted_fact: sample_digest(1),
+                    operation: op1,
+                    subject_index: 1,
+                    disposition: BoundaryDisposition::RetainedAsProvenance {
+                        physical_carrier: carrier.encoded_carrier_id(),
+                    },
+                },
+                RetainedProofIdentity {
+                    obligation: ob1,
+                    accepted_fact: sample_digest(3),
+                    operation: op2,
+                    subject_index: 0,
+                    disposition: BoundaryDisposition::RetainedAsProvenance {
+                        physical_carrier: carrier.encoded_carrier_id(),
+                    },
+                },
+            ],
+        );
+        let table = builder.build().expect("merged carrier table");
+        table
+            .verify_canonical_identities()
+            .expect("merged carrier table must verify canonically");
+        let origins = table
+            .carrier_origins(machine, carrier)
+            .expect("carrier origins");
+        assert_eq!(origins.subjects, &[subj_a, subj_b, subj_c]);
+        assert_eq!(origins.proofs.len(), 3);
+        assert_eq!(origins.proofs[0].subject_index, 0);
+        assert_eq!(origins.proofs[1].subject_index, 1);
+        assert_eq!(origins.proofs[2].subject_index, 2);
+
+        assert!(sorted_subjects_is_subset(
+            &[subj_a, subj_c],
+            &[subj_a, subj_b, subj_c]
+        ));
+        assert!(!sorted_subjects_is_subset(
+            &[subj_a, subj_c],
+            &[subj_a, subj_b]
+        ));
     }
 }
