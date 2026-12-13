@@ -55,7 +55,14 @@ pub(super) fn problem(fields: &[&str]) -> (Problem, Vec<usize>) {
     }
     let problem = Problem {
         views,
-        domains: fields[3].split_whitespace().map(numbers).collect(),
+        // Legacy captures used a blank token for an empty domain. Preserve
+        // the exact positions, including leading and trailing empty tokens.
+        // New captures use "-" even for a single empty domain.
+        domains: if fields[3].is_empty() {
+            Vec::new()
+        } else {
+            fields[3].split(' ').map(numbers).collect()
+        },
         interference: pairs(fields[4]),
         early: pairs(fields[5]),
         copies: pairs(fields[6]),
@@ -320,6 +327,23 @@ fn audit(directory: &Path) {
 }
 
 #[test]
+fn preserve_empty_domain_ids_in_recovery_captures() {
+    for candidates in ["- 0 - 1 -", " 0  1 "] {
+        let row = format!("15,10,0:0:0: 1:1:1:,{candidates},1.4,0.3,2.4,");
+        let (instance, _) = problem(&row.split(',').collect::<Vec<_>>());
+        assert_eq!(instance.domains, [vec![], vec![0], vec![], vec![1], vec![]]);
+        assert_eq!(instance.interference, [(1, 4)]);
+        assert_eq!(instance.early, [(0, 3)]);
+        assert_eq!(instance.copies, [(2, 4)]);
+    }
+    for (candidates, count) in [("", 0), ("-", 1)] {
+        let row = format!("1,0,,{candidates},,,,");
+        let (instance, _) = problem(&row.split(',').collect::<Vec<_>>());
+        assert_eq!(instance.domains.len(), count);
+    }
+}
+
+#[test]
 fn replay_allocation_capture() {
     // Identifying the ends of an induced path closes a chordless square.
     let raw = "1,0,0 1 2 3 4,0 0.1 0.1 0.1 0.1,0.1 1.2 2.3 3.4,,0.4.7,,0.2";
@@ -395,7 +419,13 @@ fn captured_cost_gaps_have_legal_minimizers() {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/allocation_research/positive/structure/gaps.csv"
     ));
-    for row in fixtures.lines().skip(1) {
+    // The production exchange test has a stronger contract on the original
+    // fixtures. These new witnesses establish gaps still open in the study.
+    let interactions = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/allocation_research/positive/structure/interaction_gaps.csv"
+    ));
+    for row in fixtures.lines().skip(1).chain(interactions.lines().skip(1)) {
         let fields = row.split(',').collect::<Vec<_>>();
         let (instance, production) = problem(&fields[2..10]);
         let expected = (fields[10].parse().unwrap(), fields[11].parse().unwrap());

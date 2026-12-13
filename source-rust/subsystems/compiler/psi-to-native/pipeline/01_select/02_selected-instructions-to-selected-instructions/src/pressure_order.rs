@@ -10,6 +10,8 @@ use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 
 #[path = "pressure_order/certificate.rs"]
 mod certificate;
+#[path = "pressure_order/interactions.rs"]
+mod interactions;
 #[path = "pressure_order/tests.rs"]
 mod tests;
 
@@ -178,6 +180,7 @@ fn reduction(row: &SelectedInstruction) -> bool {
             | Kind::BitwiseAndI64
             | Kind::WrappingAddI64
             | Kind::WrappingMultiplyI64
+            | Kind::WrappingSubtractI64
     )
 }
 
@@ -262,12 +265,13 @@ fn plan(
         return None;
     }
     let mut leaves = Vec::with_capacity(chain.len() + 1);
+    let subtraction = rows[start].kind == Kind::WrappingSubtractI64;
     let mut previous = None;
     for row in chain {
         let left = row.operands[0].virtual_register;
         let right = row.operands[1].virtual_register;
         if let Some(partial) = previous {
-            if partial != left && partial != right {
+            if partial != left && (subtraction || partial != right) {
                 return None;
             }
             leaves.push(if partial == left { right } else { left });
@@ -302,7 +306,9 @@ fn plan(
         inputs.push((position, leaf));
     }
     if mode.reassociate {
-        inputs.sort_by_key(|&(position, _)| position);
+        // ((a - b) - c) mod 2^64 = a - (b + c) mod 2^64. Only the
+        // subtrahends commute. Preserve the initial positive term.
+        inputs[usize::from(subtraction)..].sort_by_key(|&(position, _)| position);
     }
     let regrouped = inputs
         .iter()

@@ -45,6 +45,7 @@ fn check(
                 | Kind::BitwiseOrI64
                 | Kind::WrappingAddI64
                 | Kind::WrappingMultiplyI64
+                | Kind::WrappingSubtractI64
         )
     })?;
     let kind = rows[start].kind;
@@ -93,6 +94,13 @@ fn check(
         }
         next += 1;
         if reassociated {
+            // In a subtraction chain every left input, including the first
+            // positive term and all partials, must retain its identity.
+            if kind == Kind::WrappingSubtractI64
+                && row.operands[0].virtual_register != actual.operand(0)?.virtual_register
+            {
+                return None;
+            }
             for operand in &mut row.operands[..2] {
                 operand.virtual_register = actual.operand(operand.operand)?.virtual_register;
             }
@@ -115,7 +123,7 @@ fn check(
     (expected == *candidate).then_some(())
 }
 
-// A linear fold of a single commutative associative word operation is determined
+// With the positive term of subtraction fixed, the admitted fold is determined
 // by its leaves. Keep multiplicities, and distinguish call sites even for the same callee.
 fn signature(function: &SelectedFunction, kind: Kind) -> Option<Vec<u32>> {
     let word = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).ok()?);
@@ -180,7 +188,9 @@ fn signature(function: &SelectedFunction, kind: Kind) -> Option<Vec<u32>> {
                 }
             }
             let inputs = [left.virtual_register, right.virtual_register];
-            if previous.is_some_and(|last| !inputs.contains(&last)) {
+            if previous.is_some_and(|last| {
+                !inputs.contains(&last) || (kind == Kind::WrappingSubtractI64 && last != inputs[0])
+            }) {
                 return None;
             }
             for input in inputs.into_iter().filter(|input| Some(*input) != previous) {
