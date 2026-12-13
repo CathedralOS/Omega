@@ -23,9 +23,7 @@ pub(crate) use single_function::{
     SingleFunctionRecovered, recover_single_function, recover_single_function_no_candidate_views,
 };
 #[cfg(not(test))]
-use single_function::{
-    SingleFunctionRecovered, recover_single_function, recover_single_function_no_candidate_views,
-};
+use single_function::{SingleFunctionRecovered, recover_single_function_no_candidate_views};
 
 use super::{
     RuntimeSpillAllocation, RuntimeSpillAllocationError, RuntimeSpillFacts,

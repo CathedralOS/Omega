@@ -1004,6 +1004,7 @@ impl FunctionRoster {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct SpillCandidateRank {
+    extra_occurrences: u32,
     indirect: bool,
     zero_relief: bool,
     next_use: Option<(u32, u64)>,
@@ -1042,6 +1043,9 @@ impl Ord for SpillCandidateRank {
                 let rhs = u128::from(other.loop_uses) * u128::from(self_span);
                 lhs.cmp(&rhs)
             })
+            // Outside loops all use densities can be zero. Repeated
+            // occurrences then predict extra reloads at equal relief.
+            .then_with(|| self.extra_occurrences.cmp(&other.extra_occurrences))
             .then_with(|| self.not_member.cmp(&other.not_member))
             .then_with(|| other.direct_relief.cmp(&self.direct_relief))
             .then_with(|| other.live_points.cmp(&self.live_points))
@@ -1093,12 +1097,21 @@ pub(super) fn select_roster_candidate(
             super::next_use::range_for(domain.ranges, failed)?,
         )
     });
+    #[cfg(feature = "allocation-research")]
+    let price_reloads = std::env::var_os("OMEGA_RESEARCH_IGNORE_RELOADS").is_none();
+    #[cfg(not(feature = "allocation-research"))]
+    let price_reloads = true;
     let mut ordinary = None;
     let mut best: Option<(SpillCandidateRank, VirtualRegisterId)> = None;
     domain.visit_overlapping_registers_with_direct_relief(|reg, direct_relief| {
         if roster.active_position(reg).is_some() {
             let is_member = domain.members.binary_search(&reg).is_ok();
             let key = SpillCandidateRank {
+                extra_occurrences: if price_reloads {
+                    domain.occurrence_count_of(reg).saturating_sub(2)
+                } else {
+                    0
+                },
                 indirect: direct_relief == 0,
                 zero_relief: domain.is_zero_relief(reg),
                 next_use: site

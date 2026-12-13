@@ -253,6 +253,7 @@ impl FunctionHomeReuse {
         legality_functions: &[Arc<FunctionAllocationLegality>],
         range_functions: &[Arc<FunctionLiveRanges>],
         physical: &ValidatedPhysicalRegisterModel,
+        callees: Option<(&ipra::IpraContext, &ipra::IpraClobberTable)>,
     ) -> Result<(), RegisterHomeError> {
         if legality_functions.len() != range_functions.len() {
             return Err(RegisterHomeError::RootMismatch);
@@ -282,6 +283,26 @@ impl FunctionHomeReuse {
                 continue;
             }
             let selected = selected_plan.functions.get(index);
+            // Retry on the rewritten live ranges. Only use completed callees
+            // from the immutable batch snapshot, never a parallel job's output.
+            if let (Some((context, summaries)), Some(body)) = (callees, selected)
+                && let std::borrow::Cow::Owned(refined) = ipra::refine_caller_legality(
+                    body, legality, ranges, physical, context, summaries,
+                )
+            {
+                self.compute_with_refined(
+                    register_environment,
+                    index,
+                    legality,
+                    Some(&refined),
+                    ranges,
+                    selected,
+                    physical,
+                    0,
+                    &[],
+                )?;
+                continue;
+            }
             self.compute(
                 register_environment,
                 index,

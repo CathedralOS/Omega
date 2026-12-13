@@ -167,6 +167,7 @@ pub(crate) struct SingleFunctionRecovered {
     pub(super) recorded: Vec<PostAllocationSelectedTransformation>,
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn recover_single_function(
     func_idx: usize,
@@ -177,6 +178,36 @@ pub(crate) fn recover_single_function(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     availability: &ValidatedAllocatorAvailability,
     budget: OptimizationWorkBudget,
+) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
+    recover_with_callees(
+        func_idx,
+        initial_program,
+        initial_facts,
+        initial_failure,
+        pending_pressure,
+        environment,
+        availability,
+        budget,
+        None,
+    )
+}
+
+type Callees<'batch> = Option<(
+    &'batch crate::allocation::home_assignment::compute::ipra::IpraContext,
+    &'batch crate::allocation::home_assignment::compute::ipra::IpraClobberTable,
+)>;
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn recover_with_callees(
+    func_idx: usize,
+    initial_program: selected_instructions::SelectedProgram,
+    initial_facts: UnsealedRecoveryFacts,
+    initial_failure: crate::allocation::RegisterHomeError,
+    pending_pressure: Vec<crate::allocation::RegisterHomeError>,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    availability: &ValidatedAllocatorAvailability,
+    budget: OptimizationWorkBudget,
+    callees: Callees<'_>,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
     let try_shared = |scope| {
         let mut spilled = false;
@@ -190,6 +221,7 @@ pub(crate) fn recover_single_function(
             availability,
             budget,
             scope,
+            callees,
             true,
             &mut spilled,
         );
@@ -222,6 +254,7 @@ pub(crate) fn recover_single_function(
                 availability,
                 budget,
                 RewriteScope::InterferingDomains,
+                callees,
                 false,
                 &mut retry_spilled,
             )
@@ -320,6 +353,7 @@ fn recover_single_function_pass(
     availability: &ValidatedAllocatorAvailability,
     budget: OptimizationWorkBudget,
     scope: RewriteScope,
+    callees: Callees<'_>,
     allow_shared: bool,
     performed_spill: &mut bool,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
@@ -690,6 +724,7 @@ fn recover_single_function_pass(
                         unsealed.legality_functions(),
                         unsealed.range_functions(),
                         environment.physical(),
+                        callees,
                     ) {
                         Ok(()) => {
                             return finish(current, unsealed, &mut home_reuse, recorded);
@@ -801,6 +836,7 @@ fn recover_single_function_pass(
                                 probe.legality_functions(),
                                 probe.range_functions(),
                                 environment.physical(),
+                                callees,
                             ) {
                                 Ok(()) => {
                                     let rewrite = RuntimeSpillStepRewrite::Spill(crossing);
@@ -1116,6 +1152,7 @@ fn recover_single_function_pass(
                 unsealed.legality_functions(),
                 unsealed.range_functions(),
                 environment.physical(),
+                callees,
             );
             (unsealed, probe_result)
         };

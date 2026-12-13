@@ -348,6 +348,12 @@ fn recover_over_unsealed(
                 initial_facts.single_function(std::sync::Arc::clone(&prog.plan), func_idx);
             (func_idx, prog, single_facts, err, pending)
         };
+        let callees = ipra_ctx
+            .as_ref()
+            .map(|context| (context, home_reuse.ipra()));
+        #[cfg(feature = "allocation-research")]
+        let callees =
+            callees.filter(|_| std::env::var_os("OMEGA_RESEARCH_ISOLATED_RECOVERY").is_none());
         let mut recovered: Vec<(
             usize,
             Result<SingleFunctionRecovered, RuntimeSpillAllocationError>,
@@ -364,7 +370,7 @@ fn recover_over_unsealed(
                 .map(|(func_idx, prog, facts, err, pending)| {
                     (
                         func_idx,
-                        recover_single_function(
+                        single_function::recover_with_callees(
                             func_idx,
                             prog,
                             facts,
@@ -373,6 +379,7 @@ fn recover_over_unsealed(
                             environment,
                             availability,
                             budget,
+                            callees,
                         ),
                     )
                 })
@@ -385,7 +392,7 @@ fn recover_over_unsealed(
                 .map(|(func_idx, prog, facts, err, pending)| {
                     (
                         func_idx,
-                        recover_single_function(
+                        single_function::recover_with_callees(
                             func_idx,
                             prog,
                             facts,
@@ -394,6 +401,7 @@ fn recover_over_unsealed(
                             environment,
                             availability,
                             budget,
+                            callees,
                         ),
                     )
                 })
@@ -469,6 +477,7 @@ fn recover_over_unsealed(
         initial_facts.legality_functions(),
         initial_facts.range_functions(),
         environment.physical(),
+        None,
     ) {
         Ok(()) => {
             return publish_recovery(source, rewrite, initial_facts, &mut home_reuse, &recorded);
@@ -632,6 +641,7 @@ fn recover_over_unsealed(
                         unsealed.legality_functions(),
                         unsealed.range_functions(),
                         environment.physical(),
+                        None,
                     ) {
                         Ok(()) => {
                             return publish_recovery(
@@ -722,6 +732,7 @@ fn recover_over_unsealed(
                                     probe.legality_functions(),
                                     probe.range_functions(),
                                     environment.physical(),
+                                    None,
                                 ) {
                                     Ok(()) => {
                                         let rewrite = RuntimeSpillStepRewrite::Spill(crossing);
@@ -823,6 +834,7 @@ fn recover_over_unsealed(
                 unsealed.legality_functions(),
                 unsealed.range_functions(),
                 environment.physical(),
+                None,
             );
             (unsealed, probe_result)
         };
