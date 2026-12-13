@@ -44,8 +44,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -544,4 +543,161 @@ public machine test_inline_class_nodes_push_spill_and_compact(
     let spilled: |eg|::InlineClassNodes = |eg|::inline_class_push(n4, 50u64);
     bufs.parent[0u64] = spilled.node_count;
     require_true(spilled.spilled && spilled.node_count == 5u64);
+}
+
+public machine test_fnv1a_fast_hash_bit_exact(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphEgraphTests::run
+    crashes? Trap
+{
+    let h_const42: u64 = |en|::enode_fast_hash(|en|::enode_const(42u64));
+    let h_const_max: u64 = |en|::enode_fast_hash(|en|::enode_const(18446744073709551615u64));
+    let h_add: u64 = |en|::enode_fast_hash(|en|::enode_binary(|en|::ENODE_ADD, 7u64, 13u64));
+    let h_madd: u64 = |en|::enode_fast_hash(|en|::enode_ternary(|en|::ENODE_MADD, 1u64, 2u64, 3u64));
+    bufs.parent[0u64] = h_const42;
+    require_true(h_const42 == 17935863216110916901u64);
+    require_true(h_const_max == 7654912582471283774u64);
+    require_true(h_add == 13460500898849678146u64);
+    require_true(h_madd == 14524288661287401777u64);
+}
+
+public machine test_add_equivalent_fast_path_and_cycle_guard(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphEgraphTests::run
+    crashes? Trap
+{
+    _ = |eg|::hashcons_clear(@mutable bufs.hc_slots[..]);
+    _ = zero_u64_loop(@mutable bufs.reach_marks[..], 0u64);
+    let m0: |eg|::AeGraphMeta = |eg|::meta_empty();
+
+    let rx: |eg|::AddResult = |eg|::aegraph_add(
+        m0,
+        @mutable bufs.nodes[..],
+        @mutable bufs.node_class[..],
+        @mutable bufs.node_next[..],
+        @mutable bufs.parent[..],
+        @mutable bufs.class_head[..],
+        @mutable bufs.class_tail[..],
+        @mutable bufs.const_has[..],
+        @mutable bufs.const_val[..],
+        @mutable bufs.is_vec_zero[..],
+        @mutable bufs.ranges[..],
+        @mutable bufs.hc_slots[..],
+        |en|::enode_external(1u64)
+    );
+    let r0: |eg|::AddResult = |eg|::aegraph_add(
+        rx.meta,
+        @mutable bufs.nodes[..],
+        @mutable bufs.node_class[..],
+        @mutable bufs.node_next[..],
+        @mutable bufs.parent[..],
+        @mutable bufs.class_head[..],
+        @mutable bufs.class_tail[..],
+        @mutable bufs.const_has[..],
+        @mutable bufs.const_val[..],
+        @mutable bufs.is_vec_zero[..],
+        @mutable bufs.ranges[..],
+        @mutable bufs.hc_slots[..],
+        |en|::enode_const(0u64)
+    );
+    let rsum: |eg|::AddResult = |eg|::aegraph_add(
+        r0.meta,
+        @mutable bufs.nodes[..],
+        @mutable bufs.node_class[..],
+        @mutable bufs.node_next[..],
+        @mutable bufs.parent[..],
+        @mutable bufs.class_head[..],
+        @mutable bufs.class_tail[..],
+        @mutable bufs.const_has[..],
+        @mutable bufs.const_val[..],
+        @mutable bufs.is_vec_zero[..],
+        @mutable bufs.ranges[..],
+        @mutable bufs.hc_slots[..],
+        |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, r0.class_id)
+    );
+    let rother: |eg|::AddResult = |eg|::aegraph_add(
+        rsum.meta,
+        @mutable bufs.nodes[..],
+        @mutable bufs.node_class[..],
+        @mutable bufs.node_next[..],
+        @mutable bufs.parent[..],
+        @mutable bufs.class_head[..],
+        @mutable bufs.class_tail[..],
+        @mutable bufs.const_has[..],
+        @mutable bufs.const_val[..],
+        @mutable bufs.is_vec_zero[..],
+        @mutable bufs.ranges[..],
+        @mutable bufs.hc_slots[..],
+        |en|::enode_external(2u64)
+    );
+
+    // Re-adding an already-present commutative canonical node to its own class
+    // must return false in O(1) without advancing reach_epoch.
+    let epoch_before: u64 = rother.meta.reach_epoch;
+    let dup: |eg|::MutBoolResult = |eg|::aegraph_add_equivalent(
+        rother.meta,
+        @mutable bufs.nodes[..],
+        @mutable bufs.node_class[..],
+        @mutable bufs.node_next[..],
+        @mutable bufs.parent[..],
+        @mutable bufs.class_head[..],
+        @mutable bufs.class_tail[..],
+        @mutable bufs.const_has[..],
+        @mutable bufs.const_val[..],
+        @mutable bufs.is_vec_zero[..],
+        @mutable bufs.ranges[..],
+        @mutable bufs.hc_slots[..],
+        @mutable bufs.reach_marks[..],
+        @mutable bufs.reach_stack[..],
+        rsum.class_id,
+        |en|::enode_binary(|en|::ENODE_ADD, r0.class_id, rx.class_id)
+    );
+    require_true(!dup.changed && dup.meta.reach_epoch == epoch_before);
+
+    // Existing node in another class whose child reaches target must still be
+    // rejected without merging the two classes.
+    let cyc_existing: |eg|::MutBoolResult = |eg|::aegraph_add_equivalent(
+        dup.meta,
+        @mutable bufs.nodes[..],
+        @mutable bufs.node_class[..],
+        @mutable bufs.node_next[..],
+        @mutable bufs.parent[..],
+        @mutable bufs.class_head[..],
+        @mutable bufs.class_tail[..],
+        @mutable bufs.const_has[..],
+        @mutable bufs.const_val[..],
+        @mutable bufs.is_vec_zero[..],
+        @mutable bufs.ranges[..],
+        @mutable bufs.hc_slots[..],
+        @mutable bufs.reach_marks[..],
+        @mutable bufs.reach_stack[..],
+        rx.class_id,
+        |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, r0.class_id)
+    );
+    require_true(!cyc_existing.changed);
+    require_true(|eg|::uf_find_const(@bufs.parent[..], rx.class_id) != |eg|::uf_find_const(@bufs.parent[..], rsum.class_id));
+
+    // Existing node from an acyclic sibling class into an unrelated class must union.
+    let merge_ok: |eg|::MutBoolResult = |eg|::aegraph_add_equivalent(
+        cyc_existing.meta,
+        @mutable bufs.nodes[..],
+        @mutable bufs.node_class[..],
+        @mutable bufs.node_next[..],
+        @mutable bufs.parent[..],
+        @mutable bufs.class_head[..],
+        @mutable bufs.class_tail[..],
+        @mutable bufs.const_has[..],
+        @mutable bufs.const_val[..],
+        @mutable bufs.is_vec_zero[..],
+        @mutable bufs.ranges[..],
+        @mutable bufs.hc_slots[..],
+        @mutable bufs.reach_marks[..],
+        @mutable bufs.reach_stack[..],
+        rother.class_id,
+        |en|::enode_binary(|en|::ENODE_ADD, rx.class_id, r0.class_id)
+    );
+    require_true(merge_ok.changed);
+    require_true(|eg|::uf_find_const(@bufs.parent[..], rother.class_id) == |eg|::uf_find_const(@bufs.parent[..], rsum.class_id));
 }

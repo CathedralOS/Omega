@@ -69,11 +69,11 @@ public const FNV_OFFSET_BASIS: u64 = 14695981039346656037u64;
 public const FNV_PRIME: u64 = 1099511628211u64;
 
 public data ENode [copy] {
-    kind: u8;
     a: u64;
     b: u64;
     c: u64;
     imm: u64;
+    kind: u8;
     aux: u8;
     aux2: u8;
 }
@@ -283,40 +283,7 @@ machine fnv_mix(
     h: u64,
     v: u64
 ) -> u64 {
-    let x: u64 = h ^ v;
-    // Wrapping 64-bit multiply by FNV_PRIME (0x0000_0100_0000_01b3 = 2^40 + 0x1b3):
-    // Split into shift-and-add mod 2^64 via bitmasks so the prover needs no overflow proof.
-    let lo_mask: u64 = 16777215u64;
-    let hi_shift: u64 = (x & lo_mask) * 1099511627776u64;
-    // x * 435 = x * (256 + 128 + 32 + 16 + 2 + 1) mod 2^64.
-    let p256: u64 = (x & 72057594037927935u64) * 256u64;
-    let p128: u64 = (x & 144115188075855871u64) * 128u64;
-    let p32: u64 = (x & 576460752303423487u64) * 32u64;
-    let p16: u64 = (x & 1152921504606846975u64) * 16u64;
-    let p2: u64 = (x & 9223372036854775807u64) * 2u64;
-    wrap_add_u64(wrap_add_u64(wrap_add_u64(hi_shift, p256), wrap_add_u64(p128, p32)), wrap_add_u64(wrap_add_u64(p16, p2), x))
-}
-
-public machine wrap_add_u64(
-    a: u64,
-    b: u64
-) -> u64 {
-    let max_u64: u64 = 18446744073709551615u64;
-    let rem: u64 = max_u64 - a;
-    transition (b <= rem) {
-        true -> {
-            a + b
-        },
-        false -> {
-            let diff: u64 = b - rem;
-            transition (diff > 0u64) {
-                true -> {
-                    diff - 1u64
-                },
-                false -> 0u64
-            }
-        }
-    }
+    (h ^ v) *% FNV_PRIME
 }
 
 machine fnv_mix_if(

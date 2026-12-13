@@ -1205,22 +1205,35 @@ public machine aegraph_add_equivalent(
 ) -> MutBoolResult {
     let target: u64 = uf_find(parent, target_class);
     let canon: |en|::ENode = enode_canonicalize_const(parent, raw_node);
-    let cyc: ReachResult = children_reach_target(parent, nodes, class_head, node_next, canon, target, meta.reach_epoch, reach_marks, reach_stack);
-    let meta1: AeGraphMeta = AeGraphMeta {
-        node_count: meta.node_count,
-        class_count: meta.class_count,
-        hc_count: meta.hc_count,
-        reach_epoch: cyc.epoch
-    };
-    transition (cyc.reached) {
-        true -> MutBoolResult { changed: false, meta: meta1 },
-        false -> {
-            let hash: u64 = |en|::enode_fast_hash(canon);
-            let existing: u64 = hashcons_lookup_with_hash(hc_slots, nodes, meta1.node_count, canon, hash);
-            transition (existing != |en|::EMPTY_SLOT && existing < node_class.length) {
-                true -> {
-                    let existing_class: u64 = uf_find(parent, node_class[existing]);
-                    transition (existing_class == target) {
+    // O(1) fast path: during saturation most rewrites rediscover an e-node
+    // already present in `target`, so skip the O(V+E) acyclicity DFS.
+    let hash: u64 = |en|::enode_fast_hash(canon);
+    let existing: u64 = hashcons_lookup_with_hash(hc_slots, nodes, meta.node_count, canon, hash);
+    let has_existing: bool = existing != |en|::EMPTY_SLOT && existing < node_class.length;
+    transition (has_existing) {
+        true -> {
+            let existing_class: u64 = uf_find(parent, node_class[existing]);
+            transition (existing_class == target) {
+                true -> MutBoolResult { changed: false, meta: meta },
+                false -> {
+                    let cyc: ReachResult = children_reach_target(
+                        parent,
+                        nodes,
+                        class_head,
+                        node_next,
+                        canon,
+                        target,
+                        meta.reach_epoch,
+                        reach_marks,
+                        reach_stack
+                    );
+                    let meta1: AeGraphMeta = AeGraphMeta {
+                        node_count: meta.node_count,
+                        class_count: meta.class_count,
+                        hc_count: meta.hc_count,
+                        reach_epoch: cyc.epoch
+                    };
+                    transition (cyc.reached) {
                         true -> MutBoolResult { changed: false, meta: meta1 },
                         false ->
                             aegraph_union_acyclic(
@@ -1241,7 +1254,19 @@ public machine aegraph_add_equivalent(
                                 existing_class
                             )
                     }
-                },
+                }
+            }
+        },
+        false -> {
+            let cyc: ReachResult = children_reach_target(parent, nodes, class_head, node_next, canon, target, meta.reach_epoch, reach_marks, reach_stack);
+            let meta1: AeGraphMeta = AeGraphMeta {
+                node_count: meta.node_count,
+                class_count: meta.class_count,
+                hc_count: meta.hc_count,
+                reach_epoch: cyc.epoch
+            };
+            transition (cyc.reached) {
+                true -> MutBoolResult { changed: false, meta: meta1 },
                 false -> {
                     let nid: u64 = meta1.node_count;
                     let fits: bool = nid < nodes.length && nid < node_class.length && nid < node_next.length && target < const_has.length && target < const_val.length

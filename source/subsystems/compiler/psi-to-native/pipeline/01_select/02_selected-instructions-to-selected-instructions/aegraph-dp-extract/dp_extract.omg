@@ -3,12 +3,12 @@
 use cost_model.omg as cm;
 
 public data ENodeRecord [copy] {
-    op_tag: u8;
     const_val: u64;
-    arity: u8;
     c0: u32;
     c1: u32;
     c2: u32;
+    op_tag: u8;
+    arity: u8;
 }
 
 public data EClassSpan [copy] {
@@ -17,14 +17,14 @@ public data EClassSpan [copy] {
 }
 
 public data ClassCost [copy] {
-    ready: bool;
     cycle_cost: u32;
     throughput_q4: u32;
+    total_cost: u32;
+    best_node: u32;
     regs_needed: u16;
     gpr_regs_needed: u16;
     vec_regs_needed: u16;
-    total_cost: u32;
-    best_node: u32;
+    ready: bool;
     tie_rank: u8;
 }
 
@@ -621,10 +621,10 @@ public data ForestClass [copy] {
 }
 
 public data ForestScore [copy] {
-    ok: bool;
     cycles: u64;
     throughput: u64;
     spill: u32;
+    ok: bool;
 }
 
 machine mark_edges(
@@ -660,8 +660,7 @@ machine mark_edges(
                             };
                             marks[child] = ForestClass { reachable: true, last_parent: parent };
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     mark_edges(node, parent, marks, shared, edge + 1u8)
                 }

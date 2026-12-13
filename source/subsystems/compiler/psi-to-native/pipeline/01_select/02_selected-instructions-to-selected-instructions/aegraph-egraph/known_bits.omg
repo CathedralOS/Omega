@@ -120,8 +120,8 @@ machine arithmetic_shift(
 }
 
 public data Rewrite [copy] {
-    union_operand: bool;
     operand: u64;
+    union_operand: bool;
     offer_or: bool;
 }
 
@@ -238,8 +238,7 @@ machine clear(
             facts[i] = unknown();
             clear(facts, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -272,24 +271,21 @@ machine analyze_class(
                             let bits: KnownBits = scan_nodes(parent, facts, nodes, next, n, nodes.length, seed);
                             facts[c] = bits;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             analyze_class(parent, topo, head, nodes, next, ranges, facts, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
 public data ClassRewrite [copy] {
     identity: Rewrite;
-    offer_constant: bool;
     constant_value: u64;
+    offer_constant: bool;
 }
 
 // Collect candidates against the facts snapshot. The caller applies them with
