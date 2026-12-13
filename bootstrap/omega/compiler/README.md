@@ -2145,12 +2145,19 @@ accumulated totals and reset the syntax arenas before the next root, while
 single-unit `parse_view` preserves its existing pooled `ResourceFailure`
 diagnostics.
 
+Construction can retain 32,768 expressions and 32,768 path members in one
+Product file. Only that file uses the extra rows. General expression IDs
+index the checked value, place, slice, index and scratch tables. Calls,
+casts, indexes and other individual forms keep their own 16,384-row bounds.
+The [hosted CLI measurement](../../../wiki/development/bootstrap/macos-arm64.md#hosted-product-file-sizes)
+explains why the two general tables need more room.
+
 `OmegaScalarCompiler::prepare_construction` now retains memberless
 `boundary trait` services and `reaches`, `blocks?`, `blocks false`, and
 `terminates?` clauses in per-file tables (`construction.active == 1`), storing
 resolved service identities per machine and nested machine across per-file
 syntax resets. Each authored ceiling is checked against direct boundary operations
-and reach propagated along incoming calls and transfers. When a single unit exceeds the pooled 16,384-slot arena,
+and reach propagated along incoming calls and transfers. When a single unit exceeds a per-file limit,
 `prepare_construction` streams it to surface lexical or syntax errors and
 reports `Incomplete` at the first unsupported construct instead of falling back
 into a false pooled `PathMembers` overflow. The parser also accepts `blocks?`

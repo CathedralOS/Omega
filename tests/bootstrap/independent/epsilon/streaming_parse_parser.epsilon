@@ -327,7 +327,51 @@ machine Main::check_reference(@mutable self, source: @[u8], index: i32, expected
     }
 }
 
+// Exercise the high per-file rows without a large checked-in source.
+machine Main::check_file_rows(@mutable self) {
+    self.parser.parse_view("");
+    self.parser.body_row_limit = 32768;
+    self.parser.expression_count = 32767;
+    self.parser.member_count = 32767;
+    self.parser.append_unit("machine f()->u8{1}", 0);
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> last()
+        _ -> self.console.exit_process(49)
+    }
+    machine last() {
+        assert self.parser.expression_count == 32768;
+        assert self.parser.member_count == 32768;
+        self.check_integer("machine f()->u8{1}", self.parser.expressions[32767], "1");
+        self.parser.member_count = 0;
+        self.parser.append_unit("machine g()->u8{2}", 0);
+        transition self.parser.status {
+            OmegaParserStatus::ResourceFailure -> full()
+            _ -> self.console.exit_process(50)
+        }
+    }
+    machine full() {
+        assert self.parser.resource_limit == 32768;
+        assert self.parser.resource_requested == 32769;
+        self.parser.parse_view("");
+        assert self.parser.body_row_limit == 16384;
+        self.parser.body_row_limit = 32768;
+        self.parser.expression_count = 20000;
+        self.parser.indexed_expression_count = 16384;
+        self.parser.append_unit("machine f()->u8{x[0]}", 0);
+        transition self.parser.status {
+            OmegaParserStatus::ResourceFailure -> child()
+            _ -> self.console.exit_process(51)
+        }
+    }
+    machine child() {
+        assert self.parser.resource_limit == 16384;
+        assert self.parser.resource_requested == 16385;
+    }
+}
+
 machine Main::main(@mutable self) {
+    // Demand scans imports before resetting the first file.
+    assert self.parser.path_rows_fit(1) == 1;
     self.check_real_product_units();
     self.check_streaming_ceilings();
     self.check_arm_calls();
@@ -336,5 +380,6 @@ machine Main::main(@mutable self) {
     self.check_subject_after_guard();
     self.check_immediate_operands();
     self.check_reference_operands();
+    self.check_file_rows();
     self.console.write_byte(80);
 }

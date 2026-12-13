@@ -139,6 +139,52 @@ Compile them in separate steps using the [deployment input profile](../../../tes
 | Planner Gamma before input profile | 104,507,293 | `0497b66feb2ec0946387704d2f313fc517881d90a1a96aecd5f5d087b038f714` |
 | Unsigned planner Mach-O | 105,676,800 | `f602f955192da01ed507b3303f04011d0c867cb750905c19f4b944579a941b07` |
 
+### Hosted Product file sizes
+
+Eight files in the macOS CLI plan individually exceeded 16,384 expressions.
+The largest, `lower_indexing.omg`, also exceeded 16,384 path members.
+Streaming could parse them all, but it discarded the syntax needed to
+check their bodies. The per-file constructor now reserves up to 32,768
+rows for each of those two tables.
+
+The measurement used revision `88f05e3356e8576616d4dc38de92390c699e798f`
+for the compiler and deployment. Repeat the plan procedure above with
+that revision. The packet held 961 Product files, 39 Build files, 38
+packages and 79 edges. Its 32,643,667 bytes had SHA-256
+`ba7be7e049d949d50f5848cb3a4aa50e071d95f9144f3b4d754dd930c619a120`.
+
+For the diagnostic run, immediately after the final optimization count
+assertion in `verify_plan`, call `admit_product_service_files` on the
+remaining input, then `compile_process_entry` with that input and the
+resolved entry unit. Inspect the outcome and the first `demand_tail`
+entries of `construction.demand_queue`. For each selected unit use its
+source span from `product.json` relative to the packet's source arena.
+Run `parse_set_streaming` separately on each span and sum the expression
+and member counts.
+
+The plan retained all ten optimization selections and resolved
+`entry_start` in unit 40. Service admission succeeded. The diagnostic
+run took 2,964.53 seconds and selected 416 distinct Product files. Their
+individual parses totaled 1,172,072 expressions. The old constructor
+counted 1,019,527 before discarding the eight oversized files. Their
+152,545 expressions account for the entire difference.
+
+| Product file | Expressions | Path members |
+| --- | ---: | ---: |
+| `index_layouts.omg` | 16,484 | 11,072 |
+| `lower_calls.omg` | 18,190 | 12,884 |
+| `lower_casts_borrow.omg` | 18,619 | 13,239 |
+| `lower_indexing.omg` | 24,709 | 17,244 |
+| `lower_leaf_path.omg` | 16,514 | 11,467 |
+| `lower_stmts.omg` | 17,329 | 12,316 |
+| `check_domains_proofs.omg` | 21,845 | 15,675 |
+| `check_places.omg` | 18,855 | 12,757 |
+
+The frozen compiler reported `Incomplete` at source offset 3,807, the
+static callback parameter of `with_emit_arenas` in unit 0. This was the
+first unsupported declaration on that revision. No hosted executable
+was published. The construction result below uses a smaller application.
+
 ## 368-unit construction fixed point
 
 The Epsilon bootstrap compiler at `6d8767d89a5bc41483e8785d1e16ba953c207605`
