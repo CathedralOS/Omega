@@ -150,8 +150,7 @@ machine clear_closed_flags_loop(
     terminates by closed_slot_count - closed_slot_index
 {
     transition closed_slot_index < closed_slot_count {
-        false -> {
-        },
+        false -> {},
         true -> {
             let flag_slot: u64 = closed_slots[closed_slot_index];
             match flag_slot < symbol_flags.length {
@@ -162,8 +161,7 @@ machine clear_closed_flags_loop(
                         bits: entry.bits & CLEAR_CLOSED_REQUIREMENT_MASK
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             clear_closed_flags_loop(symbol_flags, closed_slots, closed_slot_count, closed_slot_index + 1u64)
         }
@@ -583,8 +581,7 @@ machine clear_buckets_loop(
     terminates by bucket_count - bucket_index
 {
     transition bucket_index < bucket_count {
-        false -> {
-        },
+        false -> {},
         true -> {
             buckets[bucket_index] = EMPTY_BUCKET;
             clear_buckets_loop(buckets, bucket_count, bucket_index + 1u64)
@@ -827,48 +824,97 @@ machine is_strictly_sorted_range_loop(
     }
 }
 
-machine insert_case_branch_position_loop(
+machine sift_down_case_branches(
     case_branches: @mutable [SymbolIdentity],
-    current_index: u64,
-    inserted_symbol: SymbolIdentity
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires current_index < case_branches.length
-    terminates by current_index
+    requires heap_len <= case_branches.length, root_index < heap_len
+    terminates by steps_remaining
 {
-    transition current_index > 0u64 {
-        false -> {
-            case_branches[0u64] = inserted_symbol;
-        },
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            let previous_symbol: SymbolIdentity = case_branches[current_index - 1u64];
-            match symbol_order_less(inserted_symbol, previous_symbol) {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < case_branches.length {
                 true -> {
-                    case_branches[current_index] = previous_symbol;
-                    insert_case_branch_position_loop(case_branches, current_index - 1u64, inserted_symbol)
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < case_branches.length && symbol_order_less(
+                            case_branches[left_child],
+                            case_branches[right_child]
+                        ) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < case_branches.length && symbol_order_less(
+                            case_branches[root_index],
+                            case_branches[largest_child]
+                        ) {
+                        true -> {
+                            let tmp: SymbolIdentity = case_branches[root_index];
+                            case_branches[root_index] = case_branches[largest_child];
+                            case_branches[largest_child] = tmp;
+                            sift_down_case_branches(case_branches, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
                 },
-                false -> {
-                    case_branches[current_index] = inserted_symbol;
-                }
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine sort_case_branches_loop(
+machine build_case_branches_heap(
     case_branches: @mutable [SymbolIdentity],
     branch_count: u64,
-    unsorted_index: u64
+    remaining: u64
 )
-    requires unsorted_index <= branch_count, branch_count <= case_branches.length
-    terminates by branch_count - unsorted_index
+    requires branch_count <= case_branches.length, remaining <= branch_count
+    terminates by remaining
 {
-    transition unsorted_index < branch_count {
-        false -> {
-        },
+    transition remaining > 0u64 {
         true -> {
-            let inserted_symbol: SymbolIdentity = case_branches[unsorted_index];
-            insert_case_branch_position_loop(case_branches, unsorted_index, inserted_symbol);
-            sort_case_branches_loop(case_branches, branch_count, unsorted_index + 1u64)
+            let node_index: u64 = remaining - 1u64;
+            sift_down_case_branches(case_branches, branch_count, node_index, branch_count);
+            build_case_branches_heap(case_branches, branch_count, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_case_branches_heap(
+    case_branches: @mutable [SymbolIdentity],
+    heap_len: u64
+)
+    requires heap_len <= case_branches.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_symbol: SymbolIdentity = case_branches[0u64];
+            case_branches[0u64] = case_branches[last_index];
+            case_branches[last_index] = top_symbol;
+            sift_down_case_branches(case_branches, last_index, 0u64, last_index);
+            extract_case_branches_heap(case_branches, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_case_branches_heapsort(
+    case_branches: @mutable [SymbolIdentity],
+    branch_count: u64
+)
+    requires branch_count <= case_branches.length
+{
+    match branch_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_case_branches_heap(case_branches, branch_count, branch_count / 2u64);
+            extract_case_branches_heap(case_branches, branch_count)
         }
     }
 }
@@ -924,7 +970,7 @@ public machine canonicalize_appended_case_branches(
             match is_strictly_sorted_range_loop(case_branches, check_start, last_index) {
                 true -> total_count,
                 false -> {
-                    sort_case_branches_loop(case_branches, total_count, 1u64);
+                    sort_case_branches_heapsort(case_branches, total_count);
                     dedup_sorted_case_branches_loop(case_branches, total_count, 0u64, 0u64)
                 }
             }

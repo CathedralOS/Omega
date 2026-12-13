@@ -117,47 +117,91 @@ machine is_providers_strictly_sorted_loop(
     }
 }
 
-machine insert_provider_into_sorted_prefix_loop(
+machine sift_down_providers(
     rows: @mutable [ProviderRow],
-    slot_index: u64,
-    inserted_row: ProviderRow
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
 )
-    requires slot_index < rows.length
-    terminates by slot_index
+    requires heap_len <= rows.length, root_index < heap_len
+    terminates by steps_remaining
 {
-    transition slot_index > 0u64 {
-        false -> {
-            rows[0u64] = inserted_row;
-        },
+    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
-            let previous_row: ProviderRow = rows[slot_index - 1u64];
-            match provider_row_less(inserted_row, previous_row) {
-                false -> {
-                    rows[slot_index] = inserted_row;
-                },
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < rows.length {
                 true -> {
-                    rows[slot_index] = previous_row;
-                    insert_provider_into_sorted_prefix_loop(rows, slot_index - 1u64, inserted_row)
-                }
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match right_child < heap_len && right_child < rows.length && provider_row_less(rows[left_child], rows[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    match largest_child < heap_len && largest_child < rows.length && provider_row_less(rows[root_index], rows[largest_child]) {
+                        true -> {
+                            let tmp: ProviderRow = rows[root_index];
+                            rows[root_index] = rows[largest_child];
+                            rows[largest_child] = tmp;
+                            sift_down_providers(rows, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
-machine sort_providers_loop(
+machine build_providers_heap(
     rows: @mutable [ProviderRow],
-    sort_index: u64,
+    row_count: u64,
+    remaining: u64
+)
+    requires row_count <= rows.length, remaining <= row_count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_providers(rows, row_count, node_index, row_count);
+            build_providers_heap(rows, row_count, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_providers_heap(
+    rows: @mutable [ProviderRow],
+    heap_len: u64
+)
+    requires heap_len <= rows.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_row: ProviderRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_providers(rows, last_index, 0u64, last_index);
+            extract_providers_heap(rows, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine sort_providers_heapsort(
+    rows: @mutable [ProviderRow],
     row_count: u64
 )
-    requires sort_index <= row_count, row_count <= rows.length
-    terminates by row_count - sort_index
+    requires row_count <= rows.length
 {
-    transition sort_index < row_count {
-        false -> {},
-        true -> {
-            let current_row: ProviderRow = rows[sort_index];
-            insert_provider_into_sorted_prefix_loop(rows, sort_index, current_row);
-            sort_providers_loop(rows, sort_index + 1u64, row_count)
+    match row_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_providers_heap(rows, row_count, row_count / 2u64);
+            extract_providers_heap(rows, row_count)
         }
     }
 }
@@ -211,7 +255,7 @@ public machine prepare_provider_rows(
                     match already_sorted {
                         true -> raw_count,
                         false -> {
-                            sort_providers_loop(rows, 1u64, raw_count);
+                            sort_providers_heapsort(rows, raw_count);
                             dedup_sorted_providers_loop(rows, 1u64, raw_count, 1u64)
                         }
                     }
