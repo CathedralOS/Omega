@@ -134,16 +134,7 @@ pub(crate) fn share(
     // 2. Merge remaining single-root equivalence classes (`WholeValue` invariant
     //    classes and dominated `AnchorSlot` classes for both `WholeValue` and `Address`).
     let mut shared: Vec<(LocalStorageSlotId, LocalStorageSlotId)> = Vec::new();
-    let mut invariant_canon: Vec<(
-        (
-            InvariantSource,
-            u32,
-            u16,
-            StructuralTypeId,
-            StructuralAccess,
-        ),
-        usize,
-    )> = Vec::new();
+    let mut invariant_canon = InvariantCanonicalTable::default();
 
     for (slot_idx, slot) in analysis.slots.iter().enumerate() {
         if promoted_slots[slot_idx] {
@@ -160,13 +151,7 @@ pub(crate) fn share(
                     slot.structural_type,
                     slot.access,
                 );
-                let canon_idx = match invariant_canon.binary_search_by_key(&key, |&(k, _)| k) {
-                    Ok(pos) => invariant_canon[pos].1,
-                    Err(pos) => {
-                        invariant_canon.insert(pos, (key, slot_idx));
-                        slot_idx
-                    }
-                };
+                let canon_idx = invariant_canon.get_or_insert(key, slot_idx);
                 if canon_idx != slot_idx
                     && analysis.slots[canon_idx].kind_discriminant() == slot.kind_discriminant()
                 {
@@ -243,7 +228,199 @@ pub(crate) fn drop_copies(function: &mut SelectedFunction, dissolved: Dissolved)
     selected_instructions::compaction::renumber_function(function);
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+const SHARED_PARAM_INLINE_LIMIT: usize = 16;
+
+struct SplitMixHasher(u64);
+
+impl std::hash::Hasher for SplitMixHasher {
+    fn finish(&self) -> u64 {
+        let mut mixed = self.0;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        mixed ^ (mixed >> 31)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = self.0.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(byte);
+        }
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.0 = self.0.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(value);
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = self.0.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ value;
+    }
+}
+
+#[inline]
+fn hash_key<K: std::hash::Hash>(key: &K) -> u64 {
+    let mut hasher = SplitMixHasher(0x243f_6a88_85a3_08d3);
+    key.hash(&mut hasher);
+    std::hash::Hasher::finish(&hasher)
+}
+
+type InvariantCanonicalKey = (
+    InvariantSource,
+    u32,
+    u16,
+    StructuralTypeId,
+    StructuralAccess,
+);
+
+#[derive(Default)]
+struct InvariantCanonicalTable {
+    entries: Vec<(u64, InvariantCanonicalKey, usize)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl InvariantCanonicalTable {
+    fn find_index_with_hash(&self, key_hash: u64, key: InvariantCanonicalKey) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|&(entry_hash, existing_key, _)| {
+                    entry_hash == key_hash && existing_key == key
+                });
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            let (entry_hash, existing_key, _) = self.entries[entry_index];
+            if entry_hash == key_hash && existing_key == key {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn get_or_insert(&mut self, key: InvariantCanonicalKey, slot_idx: usize) -> usize {
+        let key_hash = hash_key(&key);
+        if let Some(entry_index) = self.find_index_with_hash(key_hash, key) {
+            return self.entries[entry_index].2;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((key_hash, key, slot_idx));
+        if self.slots.is_some() {
+            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+                self.rehash();
+            } else {
+                self.place_slot(entry_index);
+            }
+        } else if self.entries.len() > SHARED_PARAM_INLINE_LIMIT {
+            self.rehash();
+        }
+        slot_idx
+    }
+
+    fn rehash(&mut self) {
+        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, &(entry_hash, _, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (entry_hash as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn place_slot(&mut self, entry_index: usize) {
+        let key_hash = self.entries[entry_index].0;
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (key_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+}
+
+#[derive(Default)]
+struct LocalSlotAddressTable {
+    entries: Vec<(LocalStorageSlotId, VirtualRegisterId)>,
+    slots: Option<Box<[Option<usize>]>>,
+}
+
+impl LocalSlotAddressTable {
+    fn find_index(&self, slot: LocalStorageSlotId) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|&(existing_slot, _)| existing_slot == slot);
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (hash_key(&slot) as usize) & slot_mask;
+        loop {
+            let entry_index = slots[slot_position]?;
+            if self.entries[entry_index].0 == slot {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+    }
+
+    fn get(&self, slot: LocalStorageSlotId) -> Option<VirtualRegisterId> {
+        let entry_index = self.find_index(slot)?;
+        Some(self.entries[entry_index].1)
+    }
+
+    fn insert_if_absent(&mut self, slot: LocalStorageSlotId, register: VirtualRegisterId) {
+        if self.find_index(slot).is_some() {
+            return;
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((slot, register));
+        if self.slots.is_some() {
+            if self.entries.len() * 2 > self.slots.as_ref().map_or(0, |slots| slots.len()) {
+                self.rehash();
+            } else {
+                self.place_slot(entry_index);
+            }
+        } else if self.entries.len() > SHARED_PARAM_INLINE_LIMIT {
+            self.rehash();
+        }
+    }
+
+    fn rehash(&mut self) {
+        let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
+        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let slot_mask = slot_count - 1;
+        for (entry_index, &(entry_slot, _)) in self.entries.iter().enumerate() {
+            let mut slot_position = (hash_key(&entry_slot) as usize) & slot_mask;
+            while slots[slot_position].is_some() {
+                slot_position = (slot_position + 1) & slot_mask;
+            }
+            slots[slot_position] = Some(entry_index);
+        }
+        self.slots = Some(slots);
+    }
+
+    fn place_slot(&mut self, entry_index: usize) {
+        let slot_hash = hash_key(&self.entries[entry_index].0);
+        let Some(slots) = self.slots.as_deref_mut() else {
+            return;
+        };
+        let slot_mask = slots.len() - 1;
+        let mut slot_position = (slot_hash as usize) & slot_mask;
+        while slots[slot_position].is_some() {
+            slot_position = (slot_position + 1) & slot_mask;
+        }
+        slots[slot_position] = Some(entry_index);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum InvariantSource {
     Register(VirtualRegisterId),
     LocalSlotAddress {
@@ -1028,7 +1205,7 @@ fn apply_address_promotions(
 
     // Index existing `FrameAddress(Local(slot), 0)` instructions in `entry_block`
     // so `LocalSlotAddress` can reuse them without emitting a second `leaq`.
-    let mut entry_local_addr_reg: Vec<(LocalStorageSlotId, VirtualRegisterId)> = Vec::new();
+    let mut entry_local_addr_reg = LocalSlotAddressTable::default();
     for inst in &function.blocks[analysis.entry_idx].instructions {
         if let SelectedInstructionKind::FrameAddress {
             slot: FrameStorageSlotId::Local(slot),
@@ -1037,11 +1214,9 @@ fn apply_address_promotions(
             && inst.operands.len() == 1
             && inst.operands[0].access == RegisterOperandAccess::Def
         {
-            entry_local_addr_reg.push((slot, inst.operands[0].virtual_register));
+            entry_local_addr_reg.insert_if_absent(slot, inst.operands[0].virtual_register);
         }
     }
-    entry_local_addr_reg.sort_by_key(|(slot, _)| *slot);
-    entry_local_addr_reg.dedup_by_key(|(slot, _)| *slot);
 
     let contracts = std::sync::Arc::make_mut(&mut function.contracts);
 
@@ -1097,9 +1272,8 @@ fn apply_address_promotions(
                 place,
                 byte_count,
             } => {
-                if let Ok(pos) = entry_local_addr_reg.binary_search_by_key(&local_slot, |(s, _)| *s)
-                {
-                    entry_local_addr_reg[pos].1
+                if let Some(existing_register) = entry_local_addr_reg.get(local_slot) {
+                    existing_register
                 } else {
                     let Some(frame_addr_key) = constraints.keys.frame_address else {
                         continue;
@@ -1156,17 +1330,7 @@ fn apply_address_promotions(
                         byte_count: byte_count.max(1),
                         role: SelectedMemoryAccessRole::AddressLocal { slot: local_slot },
                     });
-                    if entry_local_addr_reg
-                        .last()
-                        .is_none_or(|(last_slot, _)| *last_slot < local_slot)
-                    {
-                        entry_local_addr_reg.push((local_slot, r_live));
-                    } else {
-                        let insert_index = entry_local_addr_reg
-                            .binary_search_by_key(&local_slot, |(s, _)| *s)
-                            .unwrap_err();
-                        entry_local_addr_reg.insert(insert_index, (local_slot, r_live));
-                    }
+                    entry_local_addr_reg.insert_if_absent(local_slot, r_live);
                     r_live
                 }
             }
@@ -3303,5 +3467,28 @@ mod tests {
         assert!(!dom.dominates(0, 6));
         assert!(!dom.dominates(6, 6));
         assert!(!dom.dominates(6, 0));
+    }
+
+    #[test]
+    fn local_slot_address_table_rehashes_and_preserves_first_entry() {
+        let mut table = LocalSlotAddressTable::default();
+        for step in (1u32..=36).rev() {
+            let slot = LocalStorageSlotId::InvocationResult {
+                edge: semantic_vocabulary::EdgeId::new(u64::from(step * 5)).unwrap(),
+            };
+            table.insert_if_absent(slot, VirtualRegisterId(step));
+            table.insert_if_absent(slot, VirtualRegisterId(step + 500));
+        }
+        assert!(table.slots.is_some());
+        for step in 1u32..=36 {
+            let slot = LocalStorageSlotId::InvocationResult {
+                edge: semantic_vocabulary::EdgeId::new(u64::from(step * 5)).unwrap(),
+            };
+            assert_eq!(table.get(slot), Some(VirtualRegisterId(step)));
+        }
+        let missing = LocalStorageSlotId::InvocationResult {
+            edge: semantic_vocabulary::EdgeId::new(9999).unwrap(),
+        };
+        assert_eq!(table.get(missing), None);
     }
 }

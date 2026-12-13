@@ -363,3 +363,54 @@ public machine test_backedge_validation_and_transform_plan()
     require_true(|av|::slot_in_sorted_outside_slots(@outside_slots[..], 3u64, 8u64));
     require_true(!|av|::slot_in_sorted_outside_slots(@outside_slots[..], 3u64, 9u64));
 }
+
+machine fill_small_open_map_loop(
+    table: @mutable |av|::SmallOpenMap,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let key: u64 = (48u64 - step) * 13u64;
+            require_true(|av|::small_open_map_insert(table, key, step));
+            require_true(|av|::small_open_map_insert(table, key, step + 100u64));
+            fill_small_open_map_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+machine verify_small_open_map_loop(
+    table: @|av|::SmallOpenMap,
+    step: u64,
+    limit: u64
+)
+    requires step <= limit && limit <= 48u64
+    crashes? Trap
+    terminates by limit - step
+{
+    transition step == limit {
+        true -> {},
+        false -> {
+            let key: u64 = (48u64 - step) * 13u64;
+            let hit: |av|::SmallMapLookup = |av|::small_open_map_get(table, key);
+            require_true(hit.found && hit.value == step + 100u64);
+            verify_small_open_map_loop(table, step + 1u64, limit)
+        }
+    }
+}
+
+public machine test_small_open_map_rehash_and_overwrite()
+    satisfies AutoVectorizeTests::run
+    crashes? Trap
+{
+    mutable entries: |av|::SmallOpenMap = |av|::small_open_map_empty();
+    fill_small_open_map_loop(@mutable entries, 0u64, 30u64);
+    require_true(entries.use_slots && entries.entry_count == 30u64);
+    verify_small_open_map_loop(@entries, 0u64, 30u64);
+    require_true(!|av|::small_open_map_get(@entries, 9999u64).found);
+}
