@@ -317,47 +317,80 @@ public machine common_candidates_for_register(
 // Component member normalization & domain builder (`build_domain`)
 // =========================================================================
 
-machine insert_member_step(
+machine sift_down_members(
     members: @mutable [VirtualRegLegalityDesc],
-    pos: u64,
-    key: VirtualRegLegalityDesc
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
 )
-    requires pos < members.length
-    terminates by pos
+    requires heap_count <= members.length && root_index < heap_count
+    terminates by steps_remaining
 {
-    transition pos > 0u64 {
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
         true -> {
-            let prev: VirtualRegLegalityDesc = members[pos - 1u64];
-            match prev.virtual_register > key.virtual_register {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < members.length {
+                false -> {},
                 true -> {
-                    members[pos] = prev;
-                    insert_member_step(members, pos - 1u64, key)
-                },
-                _ -> {
-                    members[pos] = key;
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < members.length {
+                        true ->
+                            match members[left_child].virtual_register < members[right_child].virtual_register {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match members[root_index].virtual_register < members[best_child].virtual_register {
+                        false -> {},
+                        true -> {
+                            let saved_root: VirtualRegLegalityDesc = members[root_index];
+                            members[root_index] = members[best_child];
+                            members[best_child] = saved_root;
+                            sift_down_members(members, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
-        },
-        _ -> {
-            members[0u64] = key;
         }
     }
 }
 
-machine sort_members_loop(
+machine build_members_heap(
     members: @mutable [VirtualRegLegalityDesc],
-    idx: u64
+    remaining_roots: u64,
+    member_count: u64
 )
-    requires idx <= members.length
-    terminates by members.length - idx
+    requires member_count <= members.length && remaining_roots <= member_count
+    terminates by remaining_roots
 {
-    transition idx < members.length {
-        true -> {
-            let key: VirtualRegLegalityDesc = members[idx];
-            insert_member_step(members, idx, key);
-            sort_members_loop(members, idx + 1u64)
-        },
-        _ -> {
+    match remaining_roots == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_members(members, root_index, member_count, 64u64);
+            build_members_heap(members, root_index, member_count)
+        }
+    }
+}
+
+machine drain_members_heap(
+    members: @mutable [VirtualRegLegalityDesc],
+    heap_count: u64
+)
+    requires heap_count <= members.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_member: VirtualRegLegalityDesc = members[0u64];
+            members[0u64] = members[last_index];
+            members[last_index] = top_member;
+            sift_down_members(members, 0u64, last_index, 64u64);
+            drain_members_heap(members, last_index)
         }
     }
 }
@@ -365,11 +398,12 @@ machine sort_members_loop(
 public machine normalize_component_members(
     members: @mutable [VirtualRegLegalityDesc]
 ) {
-    transition members.length > 1u64 {
-        true -> {
-            sort_members_loop(members, 1u64);
-        },
-        _ -> {
+    let member_count: u64 = members.length;
+    match member_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_members_heap(members, member_count / 2u64, member_count);
+            drain_members_heap(members, member_count)
         }
     }
 }
