@@ -1,0 +1,1353 @@
+// Positive and negative unit tests for Stage 06 storage views backing resolution,
+// view payload projection rules, and view write validation/invalidation.
+
+use view_cells.omg;
+use alignment_and_arrivals.omg;
+use backing_and_writes.omg;
+
+public trait BackingAndWritesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_segment(
+    segment_kind: u64,
+    payload: u64
+) -> |backing_and_writes|::BackingSegment {
+    |backing_and_writes|::BackingSegment { segment_kind: segment_kind, payload: payload }
+}
+
+machine make_exact_region(
+    root_place: u64,
+    segment_offset: u64,
+    segment_count: u64
+) -> |backing_and_writes|::CapturedStorageRegion {
+    |backing_and_writes|::CapturedStorageRegion {
+        root_place: root_place,
+        segment_offset: segment_offset,
+        segment_count: segment_count,
+        place_is_exact: true,
+        native_storage: false,
+        origin_kind: |backing_and_writes|::CALL_ORIGIN_NONE,
+        origin_source_place: 0u64,
+        origin_machine_id: 0u64,
+        origin_operation_id: 0u64,
+        origin_identity: 0u64,
+        origin_indirect: false,
+        origin_native_enclosing_storage: false,
+        origin_within_region_enclosing: false,
+        origin_resident_extent_view: false,
+        origin_address_segment_offset: 0u64,
+        origin_address_segment_count: 0u64,
+        has_origin_window: false,
+        origin_window_start_value: 0u64,
+        origin_window_end_value: 0u64,
+        origin_window_repeated: false,
+        has_origin_captured_position: false,
+        origin_captured_block_id: 0u64,
+        origin_captured_ordinal: 0u64,
+        window_projection: |backing_and_writes|::empty_window_projection(),
+        index_can_change_on_reentry: false
+    }
+}
+
+machine make_backing_slice(
+    logical_root_place: u64,
+    logical_segment_offset: u64,
+    logical_segment_count: u64,
+    region_offset: u64,
+    region_count: u64
+) -> |backing_and_writes|::StorageBacking {
+    |backing_and_writes|::StorageBacking {
+        logical_root_place: logical_root_place,
+        logical_segment_offset: logical_segment_offset,
+        logical_segment_count: logical_segment_count,
+        region_offset: region_offset,
+        region_count: region_count,
+        has_native_operand: false,
+        native_operand_value: 0u64,
+        has_subject: false,
+        subject_owner_block: 0u64,
+        subject_root_place: 0u64,
+        subject_segment_offset: 0u64,
+        subject_segment_count: 0u64
+    }
+}
+
+machine make_blank_payload_origin(
+    origin_kind: u64
+) -> |backing_and_writes|::PayloadOriginNode {
+    |backing_and_writes|::PayloadOriginNode {
+        origin_kind: origin_kind,
+        has_enclosing_storage: false,
+        enclosing_place_id: 0u64,
+        backing_shape_is_typed: false,
+        backing_is_view_descriptor: false,
+        backing_is_bounded_owned_bytes: false,
+        resolved_region_start: 0u64,
+        resolved_region_count: 0u64,
+        incoming_view_valid: false,
+        incoming_view_place_id: 0u64,
+        provider_is_access_view: false,
+        provider_debt_start: 0u64,
+        provider_debt_count: 0u64,
+        access_formation_same_machine: false,
+        access_formation_local_non_resident: false,
+        access_formation_has_source_backing: false
+    }
+}
+
+machine resolved_backings_contains_step(
+    resolved: @[|backing_and_writes|::ResolvedPayloadBacking],
+    written_count: u64,
+    expected_kind: u64,
+    expected_place_id: u64,
+    step_index: u64
+) -> bool
+    requires written_count <= resolved.length && step_index <= written_count
+    terminates by written_count - step_index
+{
+    match step_index < written_count {
+        false -> false,
+        true -> {
+            let entry: |backing_and_writes|::ResolvedPayloadBacking = resolved[step_index];
+            match entry.backing_kind == expected_kind && entry.place_id == expected_place_id {
+                true -> true,
+                false -> resolved_backings_contains_step(resolved, written_count, expected_kind, expected_place_id, step_index + 1u64)
+            }
+        }
+    }
+}
+
+machine exposed_writes_contains_step(
+    writes: @[|backing_and_writes|::ExposedAliasWrite],
+    written_count: u64,
+    expected_slot: u64,
+    expected_lineage_id: u64,
+    step_index: u64
+) -> bool
+    requires written_count <= writes.length && step_index <= written_count
+    terminates by written_count - step_index
+{
+    match step_index < written_count {
+        false -> false,
+        true -> {
+            let entry: |backing_and_writes|::ExposedAliasWrite = writes[step_index];
+            match entry.target_slot == expected_slot && entry.lineage_id == expected_lineage_id {
+                true -> true,
+                false -> exposed_writes_contains_step(writes, written_count, expected_slot, expected_lineage_id, step_index + 1u64)
+            }
+        }
+    }
+}
+
+// 1. Mirrors `backing.rs::a_window_overlaps_its_owner_without_becoming_the_whole_place`,
+//    enclosing allocation truncation, competing indices, and competing windows.
+public machine test_window_containment_enclosing_allocation_and_competing_selectors()
+    satisfies BackingAndWritesTests::run
+    crashes? Trap
+{
+    // Pool layout:
+    // [0..2]: Field(1), Field(2)
+    // [2..4]: Field(1), FixedIndex(0)
+    // [4..7]: Field(1), RuntimeIndex(10), Field(9)
+    // [7..10]: Field(1), RuntimeIndex(11), Field(9)
+    // [10..13]: Field(1), Referent, Field(5)
+    let segment_pool: [|backing_and_writes|::BackingSegment; 13] = [
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 1u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 2u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 1u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIXED_INDEX, 0u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 1u64),
+        make_segment(|backing_and_writes|::SEGMENT_RUNTIME_INDEX, 10u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 9u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 1u64),
+        make_segment(|backing_and_writes|::SEGMENT_RUNTIME_INDEX, 11u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 9u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 1u64),
+        make_segment(|backing_and_writes|::SEGMENT_REFERENT, 0u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 5u64)
+    ];
+
+    // Window region (non-exact) on root 1 vs direct whole place on root 1.
+    let whole_region: |backing_and_writes|::CapturedStorageRegion = make_exact_region(1u64, 0u64, 0u64);
+    let window_region: |backing_and_writes|::CapturedStorageRegion = |backing_and_writes|::CapturedStorageRegion {
+        root_place: 1u64,
+        segment_offset: 0u64,
+        segment_count: 0u64,
+        place_is_exact: false,
+        native_storage: false,
+        origin_kind: |backing_and_writes|::CALL_ORIGIN_ARGUMENT,
+        origin_source_place: 1u64,
+        origin_machine_id: 0u64,
+        origin_operation_id: 0u64,
+        origin_identity: 77u64,
+        origin_indirect: false,
+        origin_native_enclosing_storage: false,
+        origin_within_region_enclosing: false,
+        origin_resident_extent_view: false,
+        origin_address_segment_offset: 0u64,
+        origin_address_segment_count: 1u64,
+        has_origin_window: true,
+        origin_window_start_value: 100u64,
+        origin_window_end_value: 101u64,
+        origin_window_repeated: false,
+        has_origin_captured_position: true,
+        origin_captured_block_id: 1u64,
+        origin_captured_ordinal: 0u64,
+        window_projection: |backing_and_writes|::empty_window_projection(),
+        index_can_change_on_reentry: true
+    };
+    let regions: [|backing_and_writes|::CapturedStorageRegion; 2] = [whole_region, window_region];
+
+    let whole_built: |backing_and_writes|::BackingConstructionResult = |backing_and_writes|::captured_storage_backing_summary(
+        @regions[..],
+        0u64,
+        1u64,
+        1u64,
+        0u64,
+        0u64,
+        false,
+        0u64
+    );
+    let window_built: |backing_and_writes|::BackingConstructionResult = |backing_and_writes|::captured_storage_backing_summary(
+        @regions[..],
+        1u64,
+        1u64,
+        4u64,
+        0u64,
+        0u64,
+        false,
+        0u64
+    );
+    assert_true(whole_built.status == |backing_and_writes|::PAYLOAD_STATUS_OK && whole_built.backing.logical_root_place == 1u64);
+    assert_true(window_built.status == |backing_and_writes|::PAYLOAD_STATUS_OK && window_built.backing.logical_root_place == 4u64);
+
+    // Empty region list is rejected.
+    let empty_built: |backing_and_writes|::BackingConstructionResult = |backing_and_writes|::captured_storage_backing_summary(
+        @regions[..],
+        0u64,
+        0u64,
+        4u64,
+        0u64,
+        0u64,
+        false,
+        0u64
+    );
+    assert_true(empty_built.status == |backing_and_writes|::PAYLOAD_STATUS_FOREIGN);
+
+    assert_true(!|backing_and_writes|::same_single_region(@segment_pool[..], @regions[..], window_built.backing, whole_built.backing));
+    assert_true(!|backing_and_writes|::backing_definitely_contains(@segment_pool[..], @regions[..], window_built.backing, whole_built.backing));
+    assert_true(!|backing_and_writes|::backing_definitely_contains(@segment_pool[..], @regions[..], whole_built.backing, window_built.backing));
+    assert_true(|backing_and_writes|::backing_contains_reborrow(@segment_pool[..], @regions[..], whole_built.backing, window_built.backing));
+    let no_crossed: [bool; 1] = [false];
+    assert_true(!|backing_and_writes|::relative_suffix_range(@segment_pool[..], @regions[..], window_built.backing, whole_built.backing, @no_crossed[..]).found);
+
+    // Enclosing allocation truncates after nearest Referent, or to 0 when none.
+    assert_true(|backing_and_writes|::enclosing_allocation_prefix_count(@segment_pool[..], 10u64, 3u64) == 2u64);
+    assert_true(|backing_and_writes|::enclosing_allocation_prefix_count(@segment_pool[..], 0u64, 2u64) == 0u64);
+    let referent_region: |backing_and_writes|::CapturedStorageRegion = make_exact_region(1u64, 10u64, 3u64);
+    let enclosed_region: |backing_and_writes|::CapturedStorageRegion = |backing_and_writes|::enclosing_allocation_region(@segment_pool[..], referent_region);
+    assert_true(!enclosed_region.place_is_exact && enclosed_region.segment_count == 2u64);
+
+    // Competing indices: Field(1).RuntimeIndex(10).Field(9) vs Field(1).RuntimeIndex(11).Field(9).
+    let left_indexed: |backing_and_writes|::CapturedStorageRegion = make_exact_region(1u64, 4u64, 3u64);
+    let right_indexed: |backing_and_writes|::CapturedStorageRegion = make_exact_region(1u64, 7u64, 3u64);
+    let indices_match: |backing_and_writes|::CompetingIndicesMatch = |backing_and_writes|::competing_indices_between(
+        @segment_pool[..],
+        left_indexed,
+        right_indexed,
+        false,
+        false
+    );
+    assert_true(indices_match.found && indices_match.difference_position == 1u64 && indices_match.left_selector_kind == |backing_and_writes|::INDEX_SELECTOR_RUNTIME
+        && indices_match.left_selector_payload == 10u64 && indices_match.right_selector_kind == |backing_and_writes|::INDEX_SELECTOR_RUNTIME && indices_match.right_selector_payload == 11u64);
+    // Negative: native operand present rejects competing_indices.
+    assert_true(!|backing_and_writes|::competing_indices_between(@segment_pool[..], left_indexed, right_indexed, true, false).found);
+
+    // Narrow window records collection_formation on exact matching base, then competing_windows succeeds.
+    let base_array_region: |backing_and_writes|::CapturedStorageRegion = make_exact_region(1u64, 0u64, 1u64);
+    let left_narrowed: |backing_and_writes|::CapturedStorageRegion = |backing_and_writes|::narrow_region_window(
+        @segment_pool[..],
+        base_array_region,
+        200u64,
+        201u64,
+        2u64,
+        3u64,
+        true,
+        1u64,
+        0u64,
+        1u64,
+        2u64,
+        1u64
+    );
+    let right_narrowed: |backing_and_writes|::CapturedStorageRegion = |backing_and_writes|::narrow_region_window(
+        @segment_pool[..],
+        base_array_region,
+        202u64,
+        203u64,
+        2u64,
+        4u64,
+        true,
+        1u64,
+        0u64,
+        1u64,
+        2u64,
+        1u64
+    );
+    assert_true(left_narrowed.window_projection.has_collection_formation && left_narrowed.window_projection.formation_operation_ordinal == 1u64);
+    let windows_match: |backing_and_writes|::CompetingWindowsMatch = |backing_and_writes|::competing_windows_between(
+        @segment_pool[..],
+        left_narrowed,
+        right_narrowed,
+        false,
+        false
+    );
+    assert_true(windows_match.found && windows_match.left_start_value == 200u64 && windows_match.left_end_value == 201u64 && windows_match.right_start_value == 202u64
+        && windows_match.right_end_value == 203u64 && windows_match.left_captured_ordinal == 3u64 && windows_match.right_captured_ordinal == 4u64);
+    // Negative: window_region has index_can_change_on_reentry = true, so competing_windows must reject it.
+    assert_true(!|backing_and_writes|::competing_windows_between(@segment_pool[..], window_region, right_narrowed, false, false).found);
+}
+
+// 2. Mirrors `backing.rs::selected_view_requires_the_direct_lenders_stable_index` and
+//    `whole_storage_and_indexed_reborrow_relations_preserve_soundness_boundaries`.
+public machine test_reborrow_projections_whole_storage_and_complete_fixed_array_coverage()
+    satisfies BackingAndWritesTests::run
+    crashes? Trap
+{
+    // Pool layout:
+    // [0..1]: Field(3)
+    // [1..3]: Field(3), RuntimeIndex(1)
+    // [3..6]: Field(3), FixedIndex(0), Field(9)
+    // [6..9]: Field(3), FixedIndex(1), Field(9)
+    // [9..11]: Field(4), FixedIndex(0)
+    // [11..13]: Field(3), RuntimeIndex(2)
+    // [13..15]: Field(3), FixedIndex(0)
+    // [15..17]: Field(3), FixedIndex(1)
+    // [17..19]: Field(3), FixedIndex(2)
+    // [19..20]: Field(4)
+    let segment_pool: [|backing_and_writes|::BackingSegment; 20] = [
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 3u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 3u64),
+        make_segment(|backing_and_writes|::SEGMENT_RUNTIME_INDEX, 1u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 3u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIXED_INDEX, 0u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 9u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 3u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIXED_INDEX, 1u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 9u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 4u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIXED_INDEX, 0u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 3u64),
+        make_segment(|backing_and_writes|::SEGMENT_RUNTIME_INDEX, 2u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 3u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIXED_INDEX, 0u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 3u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIXED_INDEX, 1u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 3u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIXED_INDEX, 2u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 4u64)
+    ];
+
+    // Captured view on root 1 with retained RuntimeIndex(1) vs wrong selector RuntimeIndex(2) vs reentry=true.
+    let valid_captured_view: |backing_and_writes|::CapturedStorageRegion = |backing_and_writes|::CapturedStorageRegion {
+        root_place: 1u64,
+        segment_offset: 1u64,
+        segment_count: 2u64,
+        place_is_exact: true,
+        native_storage: false,
+        origin_kind: |backing_and_writes|::CALL_ORIGIN_ARGUMENT,
+        origin_source_place: 1u64,
+        origin_machine_id: 0u64,
+        origin_operation_id: 0u64,
+        origin_identity: 10u64,
+        origin_indirect: false,
+        origin_native_enclosing_storage: false,
+        origin_within_region_enclosing: false,
+        origin_resident_extent_view: false,
+        origin_address_segment_offset: 1u64,
+        origin_address_segment_count: 2u64,
+        has_origin_window: false,
+        origin_window_start_value: 0u64,
+        origin_window_end_value: 0u64,
+        origin_window_repeated: false,
+        has_origin_captured_position: false,
+        origin_captured_block_id: 0u64,
+        origin_captured_ordinal: 0u64,
+        window_projection: |backing_and_writes|::empty_window_projection(),
+        index_can_change_on_reentry: false
+    };
+    let wrong_selector_view: |backing_and_writes|::CapturedStorageRegion = |backing_and_writes|::CapturedStorageRegion {
+        root_place: 1u64,
+        segment_offset: 1u64,
+        segment_count: 2u64,
+        place_is_exact: true,
+        native_storage: false,
+        origin_kind: |backing_and_writes|::CALL_ORIGIN_ARGUMENT,
+        origin_source_place: 1u64,
+        origin_machine_id: 0u64,
+        origin_operation_id: 0u64,
+        origin_identity: 11u64,
+        origin_indirect: false,
+        origin_native_enclosing_storage: false,
+        origin_within_region_enclosing: false,
+        origin_resident_extent_view: false,
+        origin_address_segment_offset: 11u64,
+        origin_address_segment_count: 2u64,
+        has_origin_window: false,
+        origin_window_start_value: 0u64,
+        origin_window_end_value: 0u64,
+        origin_window_repeated: false,
+        has_origin_captured_position: false,
+        origin_captured_block_id: 0u64,
+        origin_captured_ordinal: 0u64,
+        window_projection: |backing_and_writes|::empty_window_projection(),
+        index_can_change_on_reentry: false
+    };
+    let reentry_view: |backing_and_writes|::CapturedStorageRegion = |backing_and_writes|::CapturedStorageRegion {
+        root_place: 1u64,
+        segment_offset: 1u64,
+        segment_count: 2u64,
+        place_is_exact: true,
+        native_storage: false,
+        origin_kind: |backing_and_writes|::CALL_ORIGIN_ARGUMENT,
+        origin_source_place: 1u64,
+        origin_machine_id: 0u64,
+        origin_operation_id: 0u64,
+        origin_identity: 12u64,
+        origin_indirect: false,
+        origin_native_enclosing_storage: false,
+        origin_within_region_enclosing: false,
+        origin_resident_extent_view: false,
+        origin_address_segment_offset: 1u64,
+        origin_address_segment_count: 2u64,
+        has_origin_window: false,
+        origin_window_start_value: 0u64,
+        origin_window_end_value: 0u64,
+        origin_window_repeated: false,
+        has_origin_captured_position: false,
+        origin_captured_block_id: 0u64,
+        origin_captured_ordinal: 0u64,
+        window_projection: |backing_and_writes|::empty_window_projection(),
+        index_can_change_on_reentry: true
+    };
+
+    // Regions table:
+    // 0: array root 1 Field(3)
+    // 1: runtime_elem root 1 Field(3).RuntimeIndex(1)
+    // 2: other_root root 2 Field(3).RuntimeIndex(1)
+    // 3..5: expanded [root 1 Field(3)[0].Field(9), root 1 Field(3)[1].Field(9)]
+    // 5: wrong_field root 1 Field(4)[0]
+    // 6..8: joined [root 1 Field(3)[0].Field(9), root 2 Field(3)[1].Field(9)]
+    // 8: different_selector root 1 Field(3).RuntimeIndex(2)
+    // 9..12: complete fixed array elements [root 1 Field(3)[0], [1], [2]]
+    // 12: wrong_array root 1 Field(4)
+    // 13: valid_captured_view
+    // 14: wrong_selector_view
+    // 15: reentry_view
+    let regions: [|backing_and_writes|::CapturedStorageRegion; 16] = [
+        make_exact_region(1u64, 0u64, 1u64),
+        make_exact_region(1u64, 1u64, 2u64),
+        make_exact_region(2u64, 1u64, 2u64),
+        make_exact_region(1u64, 3u64, 3u64),
+        make_exact_region(1u64, 6u64, 3u64),
+        make_exact_region(1u64, 9u64, 2u64),
+        make_exact_region(1u64, 3u64, 3u64),
+        make_exact_region(2u64, 6u64, 3u64),
+        make_exact_region(1u64, 11u64, 2u64),
+        make_exact_region(1u64, 13u64, 2u64),
+        make_exact_region(1u64, 15u64, 2u64),
+        make_exact_region(1u64, 17u64, 2u64),
+        make_exact_region(1u64, 19u64, 1u64),
+        valid_captured_view,
+        wrong_selector_view,
+        reentry_view
+    ];
+
+    let array_backing: |backing_and_writes|::StorageBacking = make_backing_slice(1u64, 0u64, 1u64, 0u64, 1u64);
+    let runtime_element_backing: |backing_and_writes|::StorageBacking = make_backing_slice(1u64, 1u64, 2u64, 1u64, 1u64);
+    let other_root_backing: |backing_and_writes|::StorageBacking = make_backing_slice(2u64, 1u64, 2u64, 2u64, 1u64);
+    let expanded_backing: |backing_and_writes|::StorageBacking = make_backing_slice(1u64, 3u64, 3u64, 3u64, 2u64);
+    let wrong_field_backing: |backing_and_writes|::StorageBacking = make_backing_slice(1u64, 9u64, 2u64, 5u64, 1u64);
+    let joined_backing: |backing_and_writes|::StorageBacking = make_backing_slice(1u64, 3u64, 3u64, 6u64, 2u64);
+    let different_selector_backing: |backing_and_writes|::StorageBacking = make_backing_slice(1u64, 11u64, 2u64, 8u64, 1u64);
+    let complete_elements_backing: |backing_and_writes|::StorageBacking = make_backing_slice(1u64, 13u64, 2u64, 9u64, 3u64);
+    let partial_elements_backing: |backing_and_writes|::StorageBacking = make_backing_slice(1u64, 13u64, 2u64, 9u64, 2u64);
+    let wrong_array_backing: |backing_and_writes|::StorageBacking = make_backing_slice(1u64, 19u64, 1u64, 12u64, 1u64);
+    let valid_captured_backing: |backing_and_writes|::StorageBacking = make_backing_slice(1u64, 1u64, 2u64, 13u64, 1u64);
+    let wrong_selector_captured_backing: |backing_and_writes|::StorageBacking = make_backing_slice(1u64, 1u64, 2u64, 14u64, 1u64);
+    let reentry_captured_backing: |backing_and_writes|::StorageBacking = make_backing_slice(1u64, 1u64, 2u64, 15u64, 1u64);
+
+    // Selected view requires direct lender's stable index and retained selectors.
+    let single_lender: [|backing_and_writes|::StorageBacking; 1] = [runtime_element_backing];
+    assert_true(|backing_and_writes|::backing_projections_from_owners(@segment_pool[..], @regions[..], valid_captured_backing, @single_lender[..]));
+    assert_true(!|backing_and_writes|::backing_definitely_contains(@segment_pool[..], @regions[..], runtime_element_backing, valid_captured_backing));
+    assert_true(!|backing_and_writes|::backing_projections_from_owners(@segment_pool[..], @regions[..], wrong_selector_captured_backing, @single_lender[..]));
+    assert_true(!|backing_and_writes|::backing_projections_from_owners(@segment_pool[..], @regions[..], reentry_captured_backing, @single_lender[..]));
+
+    // Whole-storage coverage accepts dynamic elements beneath exact index-free prefix.
+    assert_true(|backing_and_writes|::backing_covers_whole_storage(@segment_pool[..], @regions[..], array_backing, runtime_element_backing));
+    assert_true(!|backing_and_writes|::backing_covers_whole_storage(@segment_pool[..], @regions[..], runtime_element_backing, array_backing));
+    assert_true(!|backing_and_writes|::backing_covers_whole_storage(@segment_pool[..], @regions[..], array_backing, other_root_backing));
+
+    // Expanded indexed reborrow & bidirectional join correspondence.
+    assert_true(|backing_and_writes|::backing_contains_reborrow(@segment_pool[..], @regions[..], runtime_element_backing, expanded_backing));
+    assert_true(!|backing_and_writes|::backing_contains_reborrow(@segment_pool[..], @regions[..], runtime_element_backing, wrong_field_backing));
+    assert_true(|backing_and_writes|::backing_projections_from_owners(@segment_pool[..], @regions[..], expanded_backing, @single_lender[..]));
+    let two_lenders: [|backing_and_writes|::StorageBacking; 2] = [runtime_element_backing, other_root_backing];
+    assert_true(!|backing_and_writes|::backing_projections_from_owners(@segment_pool[..], @regions[..], expanded_backing, @two_lenders[..]));
+    assert_true(|backing_and_writes|::backing_projections_from_owners(@segment_pool[..], @regions[..], joined_backing, @two_lenders[..]));
+    assert_true(!|backing_and_writes|::backing_projections_from_owners(@segment_pool[..], @regions[..], joined_backing, @single_lender[..]));
+    assert_true(!|backing_and_writes|::backing_projections_from_owners(@segment_pool[..], @regions[..], different_selector_backing, @single_lender[..]));
+
+    // Complete fixed array reborrow requires every element 0..N covered as exact regions.
+    let array_lengths: [u64; 1] = [3u64];
+    assert_true(|backing_and_writes|::covers_complete_fixed_array_reborrow(
+        @segment_pool[..],
+        @regions[..],
+        complete_elements_backing,
+        array_backing,
+        @array_lengths[..]
+    ));
+    assert_true(!|backing_and_writes|::covers_complete_fixed_array_reborrow(
+        @segment_pool[..],
+        @regions[..],
+        partial_elements_backing,
+        array_backing,
+        @array_lengths[..]
+    ));
+    assert_true(!|backing_and_writes|::covers_complete_fixed_array_reborrow(
+        @segment_pool[..],
+        @regions[..],
+        complete_elements_backing,
+        wrong_array_backing,
+        @array_lengths[..]
+    ));
+    assert_true(|backing_and_writes|::backing_has_runtime_index(@segment_pool[..], @regions[..], runtime_element_backing));
+    assert_true(!|backing_and_writes|::backing_has_runtime_index(@segment_pool[..], @regions[..], array_backing));
+    assert_true(|backing_and_writes|::backing_all_direct_captured_arguments(@regions[..], valid_captured_backing));
+    assert_true(!|backing_and_writes|::backing_all_direct_captured_arguments(@regions[..], array_backing));
+}
+
+// 3. Storage-level backing routing, subject ownership, carrier-above-referent,
+//    and transfer/suffix/window-element rules from `backing.rs`.
+public machine test_storage_backing_routes_subjects_and_transfer_guards()
+    satisfies BackingAndWritesTests::run
+    crashes? Trap
+{
+    // Pool layout:
+    // [0..2]: Field(1), Field(2)
+    // [2..4]: Field(1), Referent
+    // [4..6]: RepresentationView(0), Field(1)
+    let segment_pool: [|backing_and_writes|::BackingSegment; 6] = [
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 1u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 2u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 1u64),
+        make_segment(|backing_and_writes|::SEGMENT_REFERENT, 0u64),
+        make_segment(|backing_and_writes|::SEGMENT_REPRESENTATION_VIEW, 0u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 1u64)
+    ];
+
+    // Carrier strictly above referent: [Field(1)] above [Field(1), Referent] succeeds;
+    // representation view carrier fails.
+    assert_true(|backing_and_writes|::only_carrier_above_referent_pair(@segment_pool[..], 0u64, 1u64, 2u64, 2u64));
+    assert_true(!|backing_and_writes|::only_carrier_above_referent_pair(@segment_pool[..], 4u64, 1u64, 2u64, 2u64));
+
+    // Subject containment respects crossed entries and yields exact relative suffix.
+    let parent_subject: |backing_and_writes|::StorageBacking = |backing_and_writes|::StorageBacking {
+        logical_root_place: 1u64,
+        logical_segment_offset: 0u64,
+        logical_segment_count: 1u64,
+        region_offset: 0u64,
+        region_count: 0u64,
+        has_native_operand: false,
+        native_operand_value: 0u64,
+        has_subject: true,
+        subject_owner_block: 1u64,
+        subject_root_place: 1u64,
+        subject_segment_offset: 0u64,
+        subject_segment_count: 1u64
+    };
+    let child_subject: |backing_and_writes|::StorageBacking = |backing_and_writes|::StorageBacking {
+        logical_root_place: 1u64,
+        logical_segment_offset: 0u64,
+        logical_segment_count: 2u64,
+        region_offset: 0u64,
+        region_count: 0u64,
+        has_native_operand: false,
+        native_operand_value: 0u64,
+        has_subject: true,
+        subject_owner_block: 1u64,
+        subject_root_place: 1u64,
+        subject_segment_offset: 0u64,
+        subject_segment_count: 2u64
+    };
+    let uncrossed_blocks: [bool; 3] = [false, false, false];
+    let crossed_blocks: [bool; 3] = [false, true, false];
+    let empty_regions: [|backing_and_writes|::CapturedStorageRegion; 1] = [make_exact_region(1u64, 0u64, 1u64)];
+
+    assert_true(|backing_and_writes|::inline_borrowed_input_owner(@segment_pool[..], parent_subject, 1u64, 0u64, 1u64) == 1u64);
+    assert_true(|backing_and_writes|::current_subject_strictly_contains(@segment_pool[..], parent_subject, child_subject, @uncrossed_blocks[..]));
+    assert_true(!|backing_and_writes|::current_subject_contains(@segment_pool[..], parent_subject, child_subject, @crossed_blocks[..]));
+    let suffix: |backing_and_writes|::RelativeSuffixResult = |backing_and_writes|::relative_suffix_range(
+        @segment_pool[..],
+        @empty_regions[..],
+        parent_subject,
+        child_subject,
+        @uncrossed_blocks[..]
+    );
+    assert_true(suffix.found && suffix.suffix_offset == 1u64 && suffix.suffix_count == 1u64);
+
+    // optional_backing routing: direct fast path vs call_write fallback vs leading referent owner.
+    let direct_route: |backing_and_writes|::OptionalBackingRouteResult = |backing_and_writes|::resolve_optional_backing_route(|backing_and_writes|::OptionalBackingRouteInput {
+        is_borrowed_arrival: false,
+        has_referent_segment: false,
+        suffix_has_referent_segment: false,
+        selected_elements_expandable: false,
+        observed_family_status: 0u64,
+        observed_has_native_or_access_origin: false,
+        has_local_native_slice: false,
+        has_native_referent_fallback: false,
+        is_call_write: false,
+        has_local_call_write_origins: false,
+        has_provider_write_footprint: false,
+        is_block_parameter_root: false,
+        block_parameter_owner: 0u64,
+        leading_referent_only: false,
+        has_later_non_vacated_root_write_in_block: false,
+        query_block_id: 2u64
+    });
+    assert_true(direct_route.route_kind == |backing_and_writes|::BACKING_ROUTE_DIRECT && !direct_route.has_subject_owner);
+
+    let call_write_route: |backing_and_writes|::OptionalBackingRouteResult = |backing_and_writes|::resolve_optional_backing_route(|backing_and_writes|::OptionalBackingRouteInput {
+        is_borrowed_arrival: false,
+        has_referent_segment: true,
+        suffix_has_referent_segment: false,
+        selected_elements_expandable: false,
+        observed_family_status: 2u64,
+        observed_has_native_or_access_origin: false,
+        has_local_native_slice: false,
+        has_native_referent_fallback: false,
+        is_call_write: true,
+        has_local_call_write_origins: false,
+        has_provider_write_footprint: true,
+        is_block_parameter_root: false,
+        block_parameter_owner: 0u64,
+        leading_referent_only: true,
+        has_later_non_vacated_root_write_in_block: false,
+        query_block_id: 5u64
+    });
+    assert_true(call_write_route.route_kind == |backing_and_writes|::BACKING_ROUTE_CALL_WRITE_FALLBACK && call_write_route.has_subject_owner && call_write_route.subject_owner_block == 5u64);
+
+    // Negative: unexpandable referent beneath runtime selector is unsupported.
+    let unsupported_route: |backing_and_writes|::OptionalBackingRouteResult = |backing_and_writes|::resolve_optional_backing_route(|backing_and_writes|::OptionalBackingRouteInput {
+        is_borrowed_arrival: false,
+        has_referent_segment: true,
+        suffix_has_referent_segment: true,
+        selected_elements_expandable: false,
+        observed_family_status: 0u64,
+        observed_has_native_or_access_origin: false,
+        has_local_native_slice: false,
+        has_native_referent_fallback: false,
+        is_call_write: false,
+        has_local_call_write_origins: false,
+        has_provider_write_footprint: false,
+        is_block_parameter_root: false,
+        block_parameter_owner: 0u64,
+        leading_referent_only: false,
+        has_later_non_vacated_root_write_in_block: false,
+        query_block_id: 2u64
+    });
+    assert_true(unsupported_route.route_kind == |backing_and_writes|::BACKING_ROUTE_ERR_UNSUPPORTED);
+
+    // captured_backing classification and fixed array expansion cap.
+    let enclosing_classified: |backing_and_writes|::CapturedRegionBuildResult = |backing_and_writes|::classify_captured_backing_region(|backing_and_writes|::CapturedRegionBuildInput {
+        origin_is_argument: true,
+        retained_path_valid: false,
+        retained_path_error_fatal: false,
+        has_fixed_array_cell: false,
+        has_enclosing_storage: true,
+        has_stripped_reference_origin_path: false,
+        any_index_capture_in_cycle_non_parameter: true
+    });
+    assert_true(enclosing_classified.classification == |backing_and_writes|::CAPTURED_REGION_NON_EXACT_ENCLOSING && !enclosing_classified.place_is_exact
+        && enclosing_classified.index_can_change_on_reentry);
+    assert_true(|backing_and_writes|::fixed_array_expansion_within_cap(10u64, 20u64, 34u64));
+    assert_true(!|backing_and_writes|::fixed_array_expansion_within_cap(10u64, 20u64, 35u64));
+    assert_true(!|backing_and_writes|::fixed_array_expansion_within_cap(0u64, 0u64, 0u64));
+
+    // array_window_and_element positive & cycle-dominance negative.
+    let window_at_formation: |backing_and_writes|::ArrayWindowAndElementResult = |backing_and_writes|::resolve_array_window_and_element(|backing_and_writes|::ArrayWindowAndElementInput {
+        written_region_count: 1u64,
+        watched_region_count: 1u64,
+        written_has_native_operand: false,
+        watched_has_native_operand: false,
+        written_native_storage: false,
+        watched_native_storage: false,
+        watched_place_is_exact: true,
+        written_index_can_change_on_reentry: false,
+        watched_index_can_change_on_reentry: false,
+        written_referent_count: 1u64,
+        watched_tail_is_index_selector: true,
+        watched_prefix_is_static_inline: true,
+        uses_collection_formation_window: true,
+        same_root_and_prefix: true,
+        has_bounds_and_capture: true,
+        formation_point_equals_query_point: true,
+        captured_block_in_cycle: true,
+        captured_point_dominates_comparison: true
+    });
+    assert_true(window_at_formation.matched && window_at_formation.compare_at_capture_point);
+
+    let cycle_undominated: |backing_and_writes|::ArrayWindowAndElementResult = |backing_and_writes|::resolve_array_window_and_element(|backing_and_writes|::ArrayWindowAndElementInput {
+        written_region_count: 1u64,
+        watched_region_count: 1u64,
+        written_has_native_operand: false,
+        watched_has_native_operand: false,
+        written_native_storage: false,
+        watched_native_storage: false,
+        watched_place_is_exact: true,
+        written_index_can_change_on_reentry: false,
+        watched_index_can_change_on_reentry: false,
+        written_referent_count: 1u64,
+        watched_tail_is_index_selector: true,
+        watched_prefix_is_static_inline: true,
+        uses_collection_formation_window: true,
+        same_root_and_prefix: true,
+        has_bounds_and_capture: true,
+        formation_point_equals_query_point: false,
+        captured_block_in_cycle: true,
+        captured_point_dominates_comparison: false
+    });
+    assert_true(!cycle_undominated.matched);
+
+    // stored_scalar_suffix rejects capture-to-direct comparisons when an owner is in a cycle.
+    assert_true(|backing_and_writes|::stored_scalar_suffix_admitted(|backing_and_writes|::StoredScalarSuffixInput {
+        stored_is_value: true,
+        parent_region_count: 1u64,
+        child_region_count: 1u64,
+        parent_place_is_exact: true,
+        child_place_is_exact: true,
+        same_root: true,
+        child_starts_with_parent: true,
+        parent_has_runtime_index: true,
+        origins_compatible: true,
+        compares_capture_to_direct: true,
+        has_trace_used_point: true,
+        all_owners_dominate_store_and_use: true,
+        all_owners_uncrossed: true,
+        any_owner_in_cycle: false
+    }));
+    assert_true(!|backing_and_writes|::stored_scalar_suffix_admitted(|backing_and_writes|::StoredScalarSuffixInput {
+        stored_is_value: true,
+        parent_region_count: 1u64,
+        child_region_count: 1u64,
+        parent_place_is_exact: true,
+        child_place_is_exact: true,
+        same_root: true,
+        child_starts_with_parent: true,
+        parent_has_runtime_index: true,
+        origins_compatible: true,
+        compares_capture_to_direct: true,
+        has_trace_used_point: true,
+        all_owners_dominate_store_and_use: true,
+        all_owners_uncrossed: true,
+        any_owner_in_cycle: true
+    }));
+}
+
+// 4. Positive and negative tests for `view_payloads.rs` incoming view backing,
+//    payload backing kind classification, and worklist debt expansion.
+public machine test_view_payload_backing_resolution_and_refusals()
+    satisfies BackingAndWritesTests::run
+    crashes? Trap
+{
+    // incoming_view_backing: exact, generalized, parameter-reference fallback, and foreign failure.
+    assert_true(|backing_and_writes|::classify_incoming_view_backing(|backing_and_writes|::IncomingViewBackingInput {
+        query_succeeded: true,
+        query_has_exact_location: true,
+        descriptor_path_valid: true,
+        generalized_shape_valid: false,
+        origin_kind: |backing_and_writes|::PAYLOAD_ORIGIN_INCOMING_SLOT,
+        root_is_parameter: true,
+        fallback_tip_is_reference: false
+    }) == |backing_and_writes|::INCOMING_VIEW_RESULT_EXACT);
+    assert_true(|backing_and_writes|::classify_incoming_view_backing(|backing_and_writes|::IncomingViewBackingInput {
+        query_succeeded: true,
+        query_has_exact_location: false,
+        descriptor_path_valid: false,
+        generalized_shape_valid: true,
+        origin_kind: |backing_and_writes|::PAYLOAD_ORIGIN_INCOMING_CONTENTS,
+        root_is_parameter: true,
+        fallback_tip_is_reference: false
+    }) == |backing_and_writes|::INCOMING_VIEW_RESULT_GENERALIZED_ELEMENT);
+    assert_true(|backing_and_writes|::classify_incoming_view_backing(|backing_and_writes|::IncomingViewBackingInput {
+        query_succeeded: false,
+        query_has_exact_location: true,
+        descriptor_path_valid: true,
+        generalized_shape_valid: false,
+        origin_kind: |backing_and_writes|::PAYLOAD_ORIGIN_INCOMING_SLOT,
+        root_is_parameter: true,
+        fallback_tip_is_reference: true
+    }) == |backing_and_writes|::INCOMING_VIEW_RESULT_PARAMETER_REFERENCE_FALLBACK);
+    assert_true(|backing_and_writes|::classify_incoming_view_backing(|backing_and_writes|::IncomingViewBackingInput {
+        query_succeeded: false,
+        query_has_exact_location: true,
+        descriptor_path_valid: true,
+        generalized_shape_valid: false,
+        origin_kind: |backing_and_writes|::PAYLOAD_ORIGIN_OWNER_BACKING,
+        root_is_parameter: true,
+        fallback_tip_is_reference: true
+    }) == |backing_and_writes|::INCOMING_VIEW_RESULT_FOREIGN);
+
+    // BoundedOwned bytes and access views classify as IncomingView; plain inline arrays classify as Inline.
+    assert_true(|backing_and_writes|::classify_payload_backing_kind(false, true, false, false) == |backing_and_writes|::PAYLOAD_BACKING_INLINE);
+    assert_true(|backing_and_writes|::classify_payload_backing_kind(false, true, false, true) == |backing_and_writes|::PAYLOAD_BACKING_INCOMING_VIEW);
+    assert_true(|backing_and_writes|::classify_payload_backing_kind(true, true, false, false) == |backing_and_writes|::PAYLOAD_BACKING_INCOMING_VIEW);
+
+    // Worklist graph:
+    // Node 0: Provider (is_access_view = true) -> debts [1, 2]
+    // Node 1: Argument (enclosing place 100, plain inline -> forced IncomingView by access_view!)
+    // Node 2: Literal (no-op)
+    // Node 3: Argument (enclosing place 200, plain inline -> stays Inline)
+    // Node 4: AccessFormation (local non-resident -> region_descriptors[0] = place 300 inline)
+    // Node 5: AccessFormation (resident -> falls back to descriptor place 999 IncomingView)
+    // Node 6: Invocation -> must return PAYLOAD_STATUS_VIOLATION_INVOCATION_LOCAL!
+    let provider_node: |backing_and_writes|::PayloadOriginNode = |backing_and_writes|::PayloadOriginNode {
+        origin_kind: |backing_and_writes|::PAYLOAD_ORIGIN_PROVIDER,
+        has_enclosing_storage: false,
+        enclosing_place_id: 0u64,
+        backing_shape_is_typed: false,
+        backing_is_view_descriptor: false,
+        backing_is_bounded_owned_bytes: false,
+        resolved_region_start: 0u64,
+        resolved_region_count: 0u64,
+        incoming_view_valid: false,
+        incoming_view_place_id: 0u64,
+        provider_is_access_view: true,
+        provider_debt_start: 0u64,
+        provider_debt_count: 2u64,
+        access_formation_same_machine: false,
+        access_formation_local_non_resident: false,
+        access_formation_has_source_backing: false
+    };
+    let argument_for_provider: |backing_and_writes|::PayloadOriginNode = |backing_and_writes|::PayloadOriginNode {
+        origin_kind: |backing_and_writes|::PAYLOAD_ORIGIN_BACKING_ARGUMENT,
+        has_enclosing_storage: true,
+        enclosing_place_id: 100u64,
+        backing_shape_is_typed: true,
+        backing_is_view_descriptor: false,
+        backing_is_bounded_owned_bytes: false,
+        resolved_region_start: 0u64,
+        resolved_region_count: 0u64,
+        incoming_view_valid: false,
+        incoming_view_place_id: 0u64,
+        provider_is_access_view: false,
+        provider_debt_start: 0u64,
+        provider_debt_count: 0u64,
+        access_formation_same_machine: false,
+        access_formation_local_non_resident: false,
+        access_formation_has_source_backing: false
+    };
+    let literal_node: |backing_and_writes|::PayloadOriginNode = make_blank_payload_origin(|backing_and_writes|::PAYLOAD_ORIGIN_BACKING_LITERAL);
+    let direct_argument_node: |backing_and_writes|::PayloadOriginNode = |backing_and_writes|::PayloadOriginNode {
+        origin_kind: |backing_and_writes|::PAYLOAD_ORIGIN_BACKING_ARGUMENT,
+        has_enclosing_storage: true,
+        enclosing_place_id: 200u64,
+        backing_shape_is_typed: true,
+        backing_is_view_descriptor: false,
+        backing_is_bounded_owned_bytes: false,
+        resolved_region_start: 0u64,
+        resolved_region_count: 0u64,
+        incoming_view_valid: false,
+        incoming_view_place_id: 0u64,
+        provider_is_access_view: false,
+        provider_debt_start: 0u64,
+        provider_debt_count: 0u64,
+        access_formation_same_machine: false,
+        access_formation_local_non_resident: false,
+        access_formation_has_source_backing: false
+    };
+    let local_access_node: |backing_and_writes|::PayloadOriginNode = |backing_and_writes|::PayloadOriginNode {
+        origin_kind: |backing_and_writes|::PAYLOAD_ORIGIN_BACKING_ACCESS_FORMATION,
+        has_enclosing_storage: false,
+        enclosing_place_id: 0u64,
+        backing_shape_is_typed: false,
+        backing_is_view_descriptor: false,
+        backing_is_bounded_owned_bytes: false,
+        resolved_region_start: 0u64,
+        resolved_region_count: 1u64,
+        incoming_view_valid: false,
+        incoming_view_place_id: 0u64,
+        provider_is_access_view: false,
+        provider_debt_start: 0u64,
+        provider_debt_count: 0u64,
+        access_formation_same_machine: true,
+        access_formation_local_non_resident: true,
+        access_formation_has_source_backing: true
+    };
+    let resident_access_node: |backing_and_writes|::PayloadOriginNode = |backing_and_writes|::PayloadOriginNode {
+        origin_kind: |backing_and_writes|::PAYLOAD_ORIGIN_BACKING_ACCESS_FORMATION,
+        has_enclosing_storage: false,
+        enclosing_place_id: 0u64,
+        backing_shape_is_typed: false,
+        backing_is_view_descriptor: false,
+        backing_is_bounded_owned_bytes: false,
+        resolved_region_start: 0u64,
+        resolved_region_count: 0u64,
+        incoming_view_valid: false,
+        incoming_view_place_id: 0u64,
+        provider_is_access_view: false,
+        provider_debt_start: 0u64,
+        provider_debt_count: 0u64,
+        access_formation_same_machine: true,
+        access_formation_local_non_resident: false,
+        access_formation_has_source_backing: false
+    };
+    let invocation_node: |backing_and_writes|::PayloadOriginNode = make_blank_payload_origin(|backing_and_writes|::PAYLOAD_ORIGIN_BACKING_INVOCATION);
+
+    let origin_nodes: [|backing_and_writes|::PayloadOriginNode; 7] = [
+        provider_node,
+        argument_for_provider,
+        literal_node,
+        direct_argument_node,
+        local_access_node,
+        resident_access_node,
+        invocation_node
+    ];
+    let region_descriptors: [|backing_and_writes|::PayloadRegionDescriptor; 1] = [|backing_and_writes|::PayloadRegionDescriptor { place_id: 300u64, shape_is_typed: true, is_view_descriptor: false, is_bounded_owned_bytes: false }];
+    let debt_indices: [u64; 2] = [1u64, 2u64];
+    let positive_seeds: [u64; 5] = [0u64, 3u64, 3u64, 4u64, 5u64];
+    mutable worklist: [|backing_and_writes|::PayloadWorkItem; 16];
+    mutable output_backings: [|backing_and_writes|::ResolvedPayloadBacking; 8];
+
+    let resolved: |backing_and_writes|::PayloadBackingResolutionResult = |backing_and_writes|::resolve_payload_backings(
+        true,
+        999u64,
+        @positive_seeds[..],
+        @origin_nodes[..],
+        @region_descriptors[..],
+        @debt_indices[..],
+        @mutable worklist[..],
+        @mutable output_backings[..],
+        32u64
+    );
+    assert_true(resolved.status == |backing_and_writes|::PAYLOAD_STATUS_OK && resolved.backing_count == 4u64);
+    assert_true(resolved_backings_contains_step(@output_backings[..], resolved.backing_count, |backing_and_writes|::PAYLOAD_BACKING_INCOMING_VIEW, 100u64, 0u64));
+    assert_true(resolved_backings_contains_step(@output_backings[..], resolved.backing_count, |backing_and_writes|::PAYLOAD_BACKING_INLINE, 200u64, 0u64));
+    assert_true(resolved_backings_contains_step(@output_backings[..], resolved.backing_count, |backing_and_writes|::PAYLOAD_BACKING_INLINE, 300u64, 0u64));
+    assert_true(resolved_backings_contains_step(@output_backings[..], resolved.backing_count, |backing_and_writes|::PAYLOAD_BACKING_INCOMING_VIEW, 999u64, 0u64));
+
+    // Negative: Invocation-local backing origin must be rejected as violation.
+    let invocation_seeds: [u64; 1] = [6u64];
+    let violation_result: |backing_and_writes|::PayloadBackingResolutionResult = |backing_and_writes|::resolve_payload_backings(
+        true,
+        999u64,
+        @invocation_seeds[..],
+        @origin_nodes[..],
+        @region_descriptors[..],
+        @debt_indices[..],
+        @mutable worklist[..],
+        @mutable output_backings[..],
+        16u64
+    );
+    assert_true(violation_result.status == |backing_and_writes|::PAYLOAD_STATUS_VIOLATION_INVOCATION_LOCAL);
+
+    // Negative: Missing exact descriptor locations returns Unsupported.
+    let unsupported_result: |backing_and_writes|::PayloadBackingResolutionResult = |backing_and_writes|::resolve_payload_backings(
+        false,
+        999u64,
+        @invocation_seeds[..],
+        @origin_nodes[..],
+        @region_descriptors[..],
+        @debt_indices[..],
+        @mutable worklist[..],
+        @mutable output_backings[..],
+        16u64
+    );
+    assert_true(unsupported_result.status == |backing_and_writes|::PAYLOAD_STATUS_UNSUPPORTED);
+
+    // Negative: Empty symbolic origins refuses as Unestablished.
+    let empty_seeds: [u64; 0] = [];
+    let unestablished_result: |backing_and_writes|::PayloadBackingResolutionResult = |backing_and_writes|::resolve_payload_backings(
+        true,
+        999u64,
+        @empty_seeds[..],
+        @origin_nodes[..],
+        @region_descriptors[..],
+        @debt_indices[..],
+        @mutable worklist[..],
+        @mutable output_backings[..],
+        16u64
+    );
+    assert_true(unestablished_result.status == |backing_and_writes|::PAYLOAD_STATUS_REFUSAL_UNESTABLISHED);
+
+    // Also cover access formation identity, native address bound coverage, borrowed transfer depth,
+    // selected payload cell family, and fixed array cell admission.
+    let address_segments: [|backing_and_writes|::BackingSegment; 2] = [
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 1u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 2u64)
+    ];
+    let access_formation_region: |backing_and_writes|::CapturedStorageRegion = |backing_and_writes|::CapturedStorageRegion {
+        root_place: 1u64,
+        segment_offset: 0u64,
+        segment_count: 1u64,
+        place_is_exact: false,
+        native_storage: true,
+        origin_kind: |backing_and_writes|::CALL_ORIGIN_ACCESS_FORMATION,
+        origin_source_place: 0u64,
+        origin_machine_id: 7u64,
+        origin_operation_id: 42u64,
+        origin_identity: 1u64,
+        origin_indirect: false,
+        origin_native_enclosing_storage: false,
+        origin_within_region_enclosing: false,
+        origin_resident_extent_view: false,
+        origin_address_segment_offset: 0u64,
+        origin_address_segment_count: 1u64,
+        has_origin_window: false,
+        origin_window_start_value: 0u64,
+        origin_window_end_value: 0u64,
+        origin_window_repeated: false,
+        has_origin_captured_position: false,
+        origin_captured_block_id: 0u64,
+        origin_captured_ordinal: 0u64,
+        window_projection: |backing_and_writes|::empty_window_projection(),
+        index_can_change_on_reentry: true
+    };
+    let native_bound_region: |backing_and_writes|::CapturedStorageRegion = |backing_and_writes|::CapturedStorageRegion {
+        root_place: 3u64,
+        segment_offset: 0u64,
+        segment_count: 2u64,
+        place_is_exact: false,
+        native_storage: false,
+        origin_kind: |backing_and_writes|::CALL_ORIGIN_ARGUMENT,
+        origin_source_place: 3u64,
+        origin_machine_id: 0u64,
+        origin_operation_id: 0u64,
+        origin_identity: 2u64,
+        origin_indirect: false,
+        origin_native_enclosing_storage: true,
+        origin_within_region_enclosing: false,
+        origin_resident_extent_view: false,
+        origin_address_segment_offset: 0u64,
+        origin_address_segment_count: 2u64,
+        has_origin_window: false,
+        origin_window_start_value: 0u64,
+        origin_window_end_value: 0u64,
+        origin_window_repeated: false,
+        has_origin_captured_position: false,
+        origin_captured_block_id: 0u64,
+        origin_captured_ordinal: 0u64,
+        window_projection: |backing_and_writes|::empty_window_projection(),
+        index_can_change_on_reentry: false
+    };
+    let extra_regions: [|backing_and_writes|::CapturedStorageRegion; 2] = [access_formation_region, native_bound_region];
+    let access_backing: |backing_and_writes|::StorageBacking = make_backing_slice(1u64, 0u64, 1u64, 0u64, 1u64);
+    let native_backing: |backing_and_writes|::StorageBacking = |backing_and_writes|::StorageBacking {
+        logical_root_place: 3u64,
+        logical_segment_offset: 0u64,
+        logical_segment_count: 2u64,
+        region_offset: 1u64,
+        region_count: 1u64,
+        has_native_operand: true,
+        native_operand_value: 88u64,
+        has_subject: false,
+        subject_owner_block: 0u64,
+        subject_root_place: 0u64,
+        subject_segment_offset: 0u64,
+        subject_segment_count: 0u64
+    };
+    assert_true(|backing_and_writes|::is_access_formation_of(@extra_regions[..], access_backing, 7u64, 42u64));
+    assert_true(!|backing_and_writes|::is_access_formation_of(@extra_regions[..], access_backing, 7u64, 43u64));
+    assert_true(|backing_and_writes|::covers_native_address_bound(
+        @address_segments[..],
+        @extra_regions[..],
+        native_backing,
+        |backing_and_writes|::CALL_ORIGIN_ARGUMENT,
+        3u64,
+        true,
+        0u64,
+        2u64
+    ));
+    assert_true(!|backing_and_writes|::covers_native_address_bound(
+        @address_segments[..],
+        @extra_regions[..],
+        native_backing,
+        |backing_and_writes|::CALL_ORIGIN_ARGUMENT,
+        3u64,
+        false,
+        0u64,
+        2u64
+    ));
+
+    assert_true(|backing_and_writes|::resolve_borrowed_transfer_depth(|backing_and_writes|::BorrowedTransferDepthInput {
+        has_subject: true,
+        subject_owner_block: 2u64,
+        query_block_id: 2u64,
+        subject_matches_original: true,
+        original_matches_backing_place: false,
+        region_count: 1u64,
+        region_place_is_exact: true,
+        original_root_is_readable_borrow: true,
+        origin_is_direct_unwindowed_root_argument: true,
+        copied_and_destination_same_typed_shape: true,
+        prefix_is_static_inline: true,
+        logical_and_physical_owner_same_typed_shape: true,
+        leaf_shape_is_scalar_over_fixed_arrays: true,
+        all_runtime_selectors_defined_at_current_block: true,
+        original_segment_count: 3u64
+    }) == 3u64);
+    assert_true(|backing_and_writes|::resolve_borrowed_transfer_depth(|backing_and_writes|::BorrowedTransferDepthInput {
+        has_subject: true,
+        subject_owner_block: 1u64,
+        query_block_id: 2u64,
+        subject_matches_original: true,
+        original_matches_backing_place: false,
+        region_count: 1u64,
+        region_place_is_exact: true,
+        original_root_is_readable_borrow: true,
+        origin_is_direct_unwindowed_root_argument: true,
+        copied_and_destination_same_typed_shape: true,
+        prefix_is_static_inline: true,
+        logical_and_physical_owner_same_typed_shape: true,
+        leaf_shape_is_scalar_over_fixed_arrays: true,
+        all_runtime_selectors_defined_at_current_block: true,
+        original_segment_count: 3u64
+    }) == 0u64);
+    assert_true(|backing_and_writes|::selected_payload_cell_family_matches(|backing_and_writes|::SelectedPayloadCellFamilyInput {
+        parent_region_count: 1u64,
+        child_region_count: 1u64,
+        parent_place_is_exact: true,
+        child_place_is_exact: true,
+        child_ends_with_case_and_field: true,
+        selected_case_matches: true,
+        same_root: true,
+        same_cell_prefix_length: true,
+        origins_compatible_static_direct: true,
+        segments_match_with_at_least_one_index: true,
+        parent_and_child_same_sum_type: true,
+        sum_case_contains_scalar_field: true
+    }));
+    assert_true(|backing_and_writes|::fixed_array_cell_admitted(false, true, true, true, true, 3u64, 4u64));
+    assert_true(!|backing_and_writes|::fixed_array_cell_admitted(false, true, true, true, true, 4u64, 4u64));
+}
+
+// 5. Positive and negative tests for `view_writes.rs` write routing, shared-reference
+//    filtering, carried writable referents, and escaping-backing graph propagation.
+public machine test_view_writes_validation_shared_ref_filtering_and_escaping_propagation()
+    satisfies BackingAndWritesTests::run
+    crashes? Trap
+{
+    // Narrow ByteSequenceWrite with captured cell routes directly; wide OperationSafety write falls back to payload invalidation.
+    assert_true(|backing_and_writes|::classify_view_write_operation(|backing_and_writes|::ViewWriteOperationInput {
+        is_indexed_view_access: true,
+        has_stored_value: true,
+        operation_kind: |view_cells|::OP_BYTE_SEQ_WRITE,
+        obligation_is_operation_safety: false,
+        has_captured_access_cell: true,
+        is_call_operation: false
+    }) == |backing_and_writes|::WRITE_ROUTE_CAPTURED_CELL_DIRECT);
+    assert_true(|backing_and_writes|::classify_view_write_operation(|backing_and_writes|::ViewWriteOperationInput {
+        is_indexed_view_access: true,
+        has_stored_value: true,
+        operation_kind: |view_cells|::OP_BYTE_SEQ_WRITE,
+        obligation_is_operation_safety: true,
+        has_captured_access_cell: true,
+        is_call_operation: false
+    }) == |backing_and_writes|::WRITE_ROUTE_PAYLOAD_INVALIDATION);
+
+    // Call argument filter: WriteOnly never mutates held view descriptors; Shared requires may_upgrade.
+    assert_true(!|backing_and_writes|::call_argument_may_mutate_view_payload(|view_cells|::ACCESS_SHARED_BORROW, false));
+    assert_true(|backing_and_writes|::call_argument_may_mutate_view_payload(|view_cells|::ACCESS_SHARED_BORROW, true));
+    assert_true(!|backing_and_writes|::call_argument_may_mutate_view_payload(|view_cells|::ACCESS_WRITE_ONLY_BORROW, true));
+    assert_true(|backing_and_writes|::call_argument_may_mutate_view_payload(|view_cells|::ACCESS_MUTABLE_BORROW, false));
+
+    // Call write-region filtering, payload inventory routes, stored write kinds, and escaping input guards.
+    assert_true(|backing_and_writes|::descriptor_affected_by_call_write_regions(true, 1u64, false, true, true));
+    assert_true(!|backing_and_writes|::descriptor_affected_by_call_write_regions(true, 0u64, true, true, true));
+    assert_true(|backing_and_writes|::unknown_carrier_affected_by_call_write_regions(true, 1u64, true));
+    assert_true(!|backing_and_writes|::unknown_carrier_affected_by_call_write_regions(true, 1u64, false));
+    assert_true(|backing_and_writes|::classify_payload_inventory_route(|alignment_and_arrivals|::SHAPE_VIEW, true, false, false) == |backing_and_writes|::INVENTORY_ROUTE_DIRECT_VIEW);
+    assert_true(|backing_and_writes|::classify_payload_inventory_route(|alignment_and_arrivals|::SHAPE_TYPED, false, false, false) == |backing_and_writes|::INVENTORY_ROUTE_ERR_FOREIGN);
+    assert_true(|backing_and_writes|::classify_payload_inventory_route(|alignment_and_arrivals|::SHAPE_TYPED, true, false, false) == |backing_and_writes|::INVENTORY_ROUTE_ERR_UNSUPPORTED);
+    assert_true(|backing_and_writes|::stored_write_kind_for_payload_backing(|backing_and_writes|::PAYLOAD_BACKING_INLINE) == |backing_and_writes|::STORED_WRITE_ESTABLISHED);
+    assert_true(|backing_and_writes|::stored_write_kind_for_payload_backing(|backing_and_writes|::PAYLOAD_BACKING_INCOMING_VIEW) == |backing_and_writes|::STORED_WRITE_VIEW_PAYLOAD);
+    assert_true(|backing_and_writes|::call_argument_exposes_inline_storage(false, true, |view_cells|::ACCESS_MUTABLE_BORROW, true, false));
+    assert_true(!|backing_and_writes|::call_argument_exposes_inline_storage(true, true, |view_cells|::ACCESS_MUTABLE_BORROW, true, false));
+    assert_true(|backing_and_writes|::escaping_input_carrier_eligible(false, true, true));
+    assert_true(!|backing_and_writes|::escaping_input_carrier_eligible(true, true, false));
+    assert_true(!|backing_and_writes|::escaping_input_carrier_eligible(false, false, true));
+    assert_true(|backing_and_writes|::element_view_carries_writable_referents(|backing_and_writes|::ElementViewReferentInput {
+        shape_kind: |alignment_and_arrivals|::SHAPE_TYPED,
+        is_element_view_with_access: true,
+        view_access: |view_cells|::ACCESS_MUTABLE_BORROW,
+        may_upgrade: false,
+        carried_referents_known: false,
+        carried_referents_empty: true
+    }));
+    assert_true(!|backing_and_writes|::element_view_carries_writable_referents(|backing_and_writes|::ElementViewReferentInput {
+        shape_kind: |alignment_and_arrivals|::SHAPE_TYPED,
+        is_element_view_with_access: true,
+        view_access: |view_cells|::ACCESS_SHARED_BORROW,
+        may_upgrade: false,
+        carried_referents_known: true,
+        carried_referents_empty: false
+    }));
+
+    // beneath_shared_reference & descriptor_slot_is_writable_view.
+    let path_segments: [|backing_and_writes|::BackingSegment; 3] = [
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 1u64),
+        make_segment(|backing_and_writes|::SEGMENT_REFERENT, 0u64),
+        make_segment(|backing_and_writes|::SEGMENT_FIELD, 2u64)
+    ];
+    let shared_at_referent: [bool; 3] = [false, true, false];
+    let mutable_at_referent: [bool; 3] = [false, false, false];
+    assert_true(|backing_and_writes|::path_crosses_shared_reference(@path_segments[..], @shared_at_referent[..]));
+    assert_true(!|backing_and_writes|::path_crosses_shared_reference(@path_segments[..], @mutable_at_referent[..]));
+    assert_true(|backing_and_writes|::descriptor_slot_is_writable_view(
+        |backing_and_writes|::VIEW_CARRIER_ELEMENT_VIEW,
+        true,
+        |view_cells|::ACCESS_MUTABLE_BORROW,
+        false
+    ));
+    assert_true(!|backing_and_writes|::descriptor_slot_is_writable_view(
+        |backing_and_writes|::VIEW_CARRIER_BORROWED_BYTE_VIEW,
+        true,
+        |view_cells|::ACCESS_SHARED_BORROW,
+        false
+    ));
+
+    // Carried referent dispatch & escaping pointer origin refusal.
+    let inline_dispatch: |backing_and_writes|::CarriedReferentDispatchResult = |backing_and_writes|::evaluate_carried_referent_dispatch(|backing_and_writes|::CarriedReferentDispatchInput {
+        carries_referents: true,
+        payload_backing_kind: |backing_and_writes|::PAYLOAD_BACKING_INLINE,
+        backing_shape_is_typed: true,
+        has_carried_writable_referents: true,
+        has_descriptor_location: true,
+        any_exact_referent_path_missing: false,
+        any_inner_view_path_missing: false
+    });
+    assert_true(inline_dispatch.emit_exact_referents && inline_dispatch.enqueue_inner_element_views && !inline_dispatch.emit_fallback_aliases);
+    let incoming_dispatch: |backing_and_writes|::CarriedReferentDispatchResult = |backing_and_writes|::evaluate_carried_referent_dispatch(|backing_and_writes|::CarriedReferentDispatchInput {
+        carries_referents: true,
+        payload_backing_kind: |backing_and_writes|::PAYLOAD_BACKING_INCOMING_VIEW,
+        backing_shape_is_typed: true,
+        has_carried_writable_referents: true,
+        has_descriptor_location: true,
+        any_exact_referent_path_missing: false,
+        any_inner_view_path_missing: false
+    });
+    assert_true(!inline_dispatch.emit_fallback_aliases && incoming_dispatch.emit_fallback_aliases);
+    assert_true(|backing_and_writes|::validate_escaping_pointer_origins(true, true, 0u64) == |backing_and_writes|::PAYLOAD_STATUS_REFUSAL_UNESTABLISHED);
+    assert_true(|backing_and_writes|::validate_escaping_pointer_origins(false, false, 0u64) == |backing_and_writes|::PAYLOAD_STATUS_OK);
+
+    // Escaping payload backings graph (4 flow positions):
+    // 0 -> 1 -> 2 (target slot 0), and 1 -> 3 (dead branch, not relevant).
+    // Predecessors: 0:[], 1:[0], 2:[1], 3:[1].
+    let predecessor_offsets: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 3u64];
+    let predecessor_sources: [u64; 3] = [0u64, 1u64, 1u64];
+    let target_flow_indices: [u64; 1] = [2u64];
+    let no_missing_predecessors: [u64; 0] = [];
+    mutable relevant: [bool; 4];
+    mutable stack: [u64; 8];
+
+    let _remaining: u64 = |backing_and_writes|::mark_relevant_flow_positions(
+        4u64,
+        @predecessor_offsets[..],
+        @predecessor_sources[..],
+        @target_flow_indices[..],
+        @no_missing_predecessors[..],
+        @mutable relevant[..],
+        @mutable stack[..]
+    );
+    assert_true(relevant[0u64] && relevant[1u64] && relevant[2u64] && !relevant[3u64]);
+
+    // Forward stamp propagation from exposure at node 0 reaches target slot 0 at node 2.
+    let successor_offsets: [u64; 5] = [0u64, 1u64, 3u64, 3u64, 3u64];
+    let successor_edges: [|backing_and_writes|::EscapingFlowEdge; 3] = [
+        |backing_and_writes|::EscapingFlowEdge {
+            target_flow_index: 1u64,
+            missing_target_is_pending_target: false
+        },
+        |backing_and_writes|::EscapingFlowEdge {
+            target_flow_index: 2u64,
+            missing_target_is_pending_target: false
+        },
+        |backing_and_writes|::EscapingFlowEdge {
+            target_flow_index: 3u64,
+            missing_target_is_pending_target: false
+        }
+    ];
+    let target_slots: [u64; 4] = [
+        |backing_and_writes|::ABSENT_INDEX,
+        |backing_and_writes|::ABSENT_INDEX,
+        0u64,
+        |backing_and_writes|::ABSENT_INDEX
+    ];
+    let seed_positions: [u64; 1] = [0u64];
+    mutable visited_stamp: [u64; 4];
+    mutable exposed_writes: [|backing_and_writes|::ExposedAliasWrite; 4];
+
+    let propagated: |backing_and_writes|::EscapingPropagationResult = |backing_and_writes|::propagate_exposed_backing_to_targets(
+        4u64,
+        @successor_offsets[..],
+        @successor_edges[..],
+        @relevant[..],
+        @target_slots[..],
+        @seed_positions[..],
+        555u64,
+        1u64,
+        @mutable visited_stamp[..],
+        @mutable stack[..],
+        @mutable exposed_writes[..],
+        0u64
+    );
+    assert_true(propagated.status == |backing_and_writes|::PAYLOAD_STATUS_OK && propagated.emitted_count == 1u64);
+    assert_true(exposed_writes_contains_step(@exposed_writes[..], propagated.emitted_count, 0u64, 555u64, 0u64));
+
+    // Negative: missing target edge marked `missing_target_is_pending_target = true` fails with PAYLOAD_STATUS_FOREIGN.
+    let broken_edges: [|backing_and_writes|::EscapingFlowEdge; 3] = [
+        |backing_and_writes|::EscapingFlowEdge {
+            target_flow_index: 1u64,
+            missing_target_is_pending_target: false
+        },
+        |backing_and_writes|::EscapingFlowEdge {
+            target_flow_index: 99u64,
+            missing_target_is_pending_target: true
+        },
+        |backing_and_writes|::EscapingFlowEdge {
+            target_flow_index: 3u64,
+            missing_target_is_pending_target: false
+        }
+    ];
+    let broken_result: |backing_and_writes|::EscapingPropagationResult = |backing_and_writes|::propagate_exposed_backing_to_targets(
+        4u64,
+        @successor_offsets[..],
+        @broken_edges[..],
+        @relevant[..],
+        @target_slots[..],
+        @seed_positions[..],
+        555u64,
+        2u64,
+        @mutable visited_stamp[..],
+        @mutable stack[..],
+        @mutable exposed_writes[..],
+        propagated.emitted_count
+    );
+    assert_true(broken_result.status == |backing_and_writes|::PAYLOAD_STATUS_FOREIGN);
+}
