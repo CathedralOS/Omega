@@ -1,0 +1,16 @@
+data Cell { value: u8; }
+
+machine pair(first: @mutable Cell, other: u8) -> u8 {
+    first.value = 7;
+    other
+}
+
+machine run(cell: @mutable Cell) -> u8 {
+    pair(cell, cell.value)
+}
+
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.value = 42;
+    run(@mutable cell)
+}

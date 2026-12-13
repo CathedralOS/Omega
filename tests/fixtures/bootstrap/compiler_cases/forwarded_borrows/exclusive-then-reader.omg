@@ -1,0 +1,11 @@
+data Cell { value: u8; }
+
+machine compare(left: @Cell, right: @Cell) -> u8 {
+    left.value
+}
+
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.value = 42;
+    compare(@mutable cell, cell)
+}

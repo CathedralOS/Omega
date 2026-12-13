@@ -1,0 +1,14 @@
+data Cell { value: u8; }
+
+machine double(first: @mutable Cell, second: @mutable Cell) -> u8 {
+    first.value = 7;
+    second.value
+}
+
+machine main() -> u8 {
+    mutable cell: Cell;
+    cell.value = 42;
+    mutable other: Cell;
+    other.value = 42;
+    double(@mutable cell, @mutable other)
+}
