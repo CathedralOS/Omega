@@ -962,9 +962,11 @@ machine native_target_rules(
     let layout: u8 = |optsel|::unsupported_arm64_rule(selected, load, macos);
     let last: u8 = |optsel|::unsupported_arm64_rule(selected, load | thread, windows);
     let rolled_back: u8 = |optsel|::unsupported_arm64_rule(selected, load | thread | elide, linux);
+    let enabled: bool = |optsel|::elide_fallthrough_jumps(selected, thread);
+    let elision: bool = enabled && !|optsel|::elide_fallthrough_jumps(selected, elide) && !|optsel|::elide_fallthrough_jumps(thread, 0);
     let x86_ok: bool = |optsel|::unsupported_arm64_rule(selected, 0, x86) == |catalog|::OPT_NONE;
     let portable_ok: bool = |optsel|::unsupported_arm64_rule(portable, 0, linux) == |catalog|::OPT_NONE;
-    x86_ok && portable_ok && rolled_back == |catalog|::OPT_NONE && mixed == |catalog|::OPT_X86_SCALED_INDEXED_LOAD && layout == |catalog|::OPT_X86_THREAD_DIRECT_BRANCHES
+    elision && x86_ok && portable_ok && rolled_back == |catalog|::OPT_NONE && mixed == |catalog|::OPT_X86_SCALED_INDEXED_LOAD && layout == |catalog|::OPT_X86_THREAD_DIRECT_BRANCHES
         && last == |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS
 }
 

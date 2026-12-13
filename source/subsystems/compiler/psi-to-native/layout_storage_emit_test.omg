@@ -1990,6 +1990,56 @@ machine wasm_replay_entry(
     require_true(!table.ok && table.err_code == |tp|::NATIVE_ERR_UNCHECKED && table.func_count == 0);
 }
 
+machine x86_fallthrough_selection(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
+    prog.decls[1].kind = |arena|::DECL_MACHINE;
+    ir.decl_id = 1;
+    ir.ret_type = |psi|::TY_U64;
+    ir.ok = true;
+    cs.ok = true;
+    cs.err_kind = |cst|::CHK_OK;
+    cs.err_pos = 0;
+    // Block 1 branches to 3 or 2. Block 2 jumps to 3.
+    let cond: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_BOOL, def_inst: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_BOOL, dst: cond, imm: 0,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_UNIT, arg0: cond, arg1: 3, imm: 2,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, arg0: 3,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 3, inst_count: 1, term_inst: 3 }, 0);
+    let result: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U64, def_inst: 4, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: result, imm: 42,.. }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, arg0: result,.. }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 4, inst_count: 2, term_inst: 5 }, 0);
+    mutable plan: |ra|::RegAllocPlan;
+    |obuf|::reset_output(out);
+    require_true(|native|::emit_body_with_plan(|tp|::TARGET_LINUX_X86_64, prog, ir, cs, @mutable plan, out));
+    let middle: u64 = out.block_offsets[2];
+    // Both E9 rel32 jumps land at the immediately following instruction.
+    require_true(middle >= 11 && middle <= 65530 && out.block_offsets[3] == middle + 5 && out.bytes[middle - 5] == 233 && out.bytes[middle] == 233);
+    require_true(middle >= 11 && middle <= 65530 && |lp|::read_u32_le(@out.bytes[..], middle - 9) == 10 && |lp|::read_u32_le(@out.bytes[..], middle - 4) == 0
+        && |lp|::read_u32_le(@out.bytes[..], middle + 1) == 0);
+    prog.x86_elide_fallthrough = true;
+    |arena|::reset_program_keep_deps(prog);
+    require_true(prog.x86_elide_fallthrough);
+    prog.decls[1].kind = |arena|::DECL_MACHINE;
+    |obuf|::reset_output(out);
+    require_true(|native|::emit_body_with_plan(|tp|::TARGET_LINUX_X86_64, prog, ir, cs, @mutable plan, out));
+    require_true(middle >= 5 && out.block_offsets[2] == middle - 5 && out.block_offsets[3] == out.block_offsets[2]);
+    require_true(middle >= 11 && middle <= 65530 && |lp|::read_u32_le(@out.bytes[..], middle - 9) == 0);
+    |arena|::reset_program(prog);
+    require_true(!prog.x86_elide_fallthrough);
+}
+
 machine high_block_targets(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,

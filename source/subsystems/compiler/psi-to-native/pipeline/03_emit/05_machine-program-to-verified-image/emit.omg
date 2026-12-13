@@ -2179,7 +2179,7 @@ machine emit_branch_plan(
     {
         transition |ra|::is_fused_cmp(plan, cond_v) {
             true -> do_fused(prog, ir, plan, out, vb, cur_blk, cond_v, t_blk, f_blk),
-            _ -> do_plain(ir, plan, out, vb, cur_blk, cond_v, t_blk, f_blk)
+            _ -> do_plain(ir, plan, out, vb, cur_blk, cond_v, t_blk, f_blk, prog.x86_elide_fallthrough)
         }
     }
     machine do_fused(
@@ -2227,9 +2227,10 @@ machine emit_branch_plan(
         let lhs_bool: bool = eq_neq && lhs > 0 && lhs < |psi|::MAX_VALS && ir.vals[lhs].type_id == |psi|::TY_BOOL;
         let rhs_is_one: bool = lhs_bool && |ra|::is_const_imm(plan, rhs) && |ra|::val_const_bits(ir, plan, rhs) == 1;
         transition {
-            ci.op == |psi|::OP_LOG_NOT && ci.arg0 > 0 && ci.arg0 < |psi|::MAX_VALS -> do_plain(ir, plan, out, vb, cur_blk, ci.arg0, f_blk, t_blk),
-            rhs_is_one && ci.op == 9 && lhs < |psi|::MAX_VALS -> do_plain(ir, plan, out, vb, cur_blk, lhs, t_blk, f_blk),
-            rhs_is_one && ci.op == 10 && lhs < |psi|::MAX_VALS -> do_plain(ir, plan, out, vb, cur_blk, lhs, f_blk, t_blk),
+            ci.op == |psi|::OP_LOG_NOT && ci.arg0 > 0 && ci.arg0 < |psi|::MAX_VALS ->
+                do_plain(ir, plan, out, vb, cur_blk, ci.arg0, f_blk, t_blk, prog.x86_elide_fallthrough),
+            rhs_is_one && ci.op == 9 && lhs < |psi|::MAX_VALS -> do_plain(ir, plan, out, vb, cur_blk, lhs, t_blk, f_blk, prog.x86_elide_fallthrough),
+            rhs_is_one && ci.op == 10 && lhs < |psi|::MAX_VALS -> do_plain(ir, plan, out, vb, cur_blk, lhs, f_blk, t_blk, prog.x86_elide_fallthrough),
             _ -> emit_fc_cmp(prog, ir, plan, out, vb, cur_blk, ci, lhs, rhs, swap, eq_neq, t_blk, f_blk)
         }
     }
@@ -2267,7 +2268,7 @@ machine emit_branch_plan(
             true -> |xops|::x64_swap_jcc(jcc),
             _ -> jcc
         };
-        x64_emit_cmp_pair(ir, plan, out, vb, lhs, rhs, eq_neq) && emit_jcc_targets(out, cur_blk, eff_jcc, t_blk, f_blk)
+        x64_emit_cmp_pair(ir, plan, out, vb, lhs, rhs, eq_neq) && emit_jcc_targets(out, cur_blk, eff_jcc, t_blk, f_blk, prog.x86_elide_fallthrough)
     }
     machine do_plain(
         ir: @|psi|::TerminalMachine,
@@ -2277,7 +2278,8 @@ machine emit_branch_plan(
         cur_blk: u64,
         cond_v: u64,
         t_blk: u64,
-        f_blk: u64
+        f_blk: u64,
+        elide: bool
     ) -> bool
         requires vb <= 16777216, cond_v < |psi|::MAX_VALS
     {
@@ -2291,18 +2293,19 @@ machine emit_branch_plan(
             _ -> |xpln|::x64_load_val_gpr(ir, plan, out, vb, cond_v, 0)
         };
         ok_l && |xops|::push_u8(out, |xops|::x64_rex_w(r, r)) && |xops|::push_u8(out, 133) && |xops|::push_u8(out, |xops|::x64_modrm_rr(r, r)) // test r, r
-            && emit_jcc_targets(out, cur_blk, 133, t_blk, f_blk) // jne t_blk
+            && emit_jcc_targets(out, cur_blk, 133, t_blk, f_blk, elide) // jne t_blk
     }
     machine emit_jcc_targets(
         out: @mutable |obuf|::OutputBuffer,
         cur_blk: u64,
         jcc: u8,
         t_blk: u64,
-        f_blk: u64
+        f_blk: u64,
+        elide: bool
     ) -> bool {
         transition {
-            cur_blk < |psi|::MAX_BLOCKS - 1 && f_blk == cur_blk + 1 -> emit_jcc_one(out, jcc, t_blk),
-            cur_blk < |psi|::MAX_BLOCKS - 1 && t_blk == cur_blk + 1 -> emit_jcc_one(out, jcc ^ 1, f_blk),
+            elide && cur_blk < |psi|::MAX_BLOCKS - 1 && f_blk == cur_blk + 1 -> emit_jcc_one(out, jcc, t_blk),
+            elide && cur_blk < |psi|::MAX_BLOCKS - 1 && t_blk == cur_blk + 1 -> emit_jcc_one(out, jcc ^ 1, f_blk),
             _ -> (emit_jcc_one(out, jcc, t_blk) && |xops|::emit_jump(out, f_blk))
         }
     }
@@ -2366,7 +2369,11 @@ machine emit_jump_plan(
     cs_base_off: u64
 ) -> bool {
     transition cur_blk < |psi|::MAX_BLOCKS - 1 && target_blk == cur_blk + 1 {
-        true -> true, // 0-byte fallthrough!
+        true ->
+            match prog.x86_elide_fallthrough {
+                true -> true,
+                _ -> |xops|::emit_jump(out, target_blk)
+            },
         _ -> try_leaf_ret(prog, ir, plan, out, vb, target_blk, abi, sret_save_off, cs_base_off)
     }
     machine try_leaf_ret(
