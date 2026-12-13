@@ -2,8 +2,10 @@
 // disjointness, Wasm page growth, and in-place borrowed storage geometry.
 
 use allocation_ledger.omg as al;
+use allocation_admission.omg as aa;
 use borrowed_geometry.omg as bg;
 use borrowed_storage_and_vm.omg as bsv;
+use clock_admission.omg as ca;
 
 public trait StorageAllocationTests {
     machine run()
@@ -254,4 +256,445 @@ public machine test_borrowed_storage_coalescing_coverage_and_vm_policy()
     require_true(!|al|::is_host_address(@hosts[..], 4u64, 2500u64));
     require_true(|al|::host_range_overlaps(@hosts[..], 4u64, 1500u64, 2500u64));
     require_true(!|al|::host_range_overlaps(@hosts[..], 4u64, 2001u64, 3000u64));
+}
+
+public machine test_allocation_admission_calloc_free_and_memset()
+    satisfies StorageAllocationTests::run
+    crashes? Trap
+{
+    let sym_calloc: [u8; 6] = "calloc";
+    let sym_free: [u8; 4] = "free";
+    let sym_memset: [u8; 6] = "memset";
+    let sym_other: [u8; 6] = "malloc";
+    require_true(|aa|::select_allocation_operation(@sym_calloc[..], true) == |aa|::ALLOC_OP_ALLOCATE);
+    require_true(|aa|::select_allocation_operation(@sym_free[..], true) == |aa|::ALLOC_OP_RELEASE);
+    require_true(|aa|::select_allocation_operation(@sym_memset[..], true) == |aa|::ALLOC_OP_INITIALIZE);
+    require_true(|aa|::select_allocation_operation(@sym_other[..], true) == |aa|::ALLOC_OP_NONE);
+    require_true(|aa|::select_allocation_operation(@sym_calloc[..], false) == |aa|::ALLOC_OP_NONE);
+
+    // 1. Bare scalar calloc -> ADDR_LOC_BARE_SCALAR
+    let bare_calloc: |aa|::AllocationValidationInput = |aa|::AllocationValidationInput {
+        operation: |aa|::ALLOC_OP_ALLOCATE,
+        scalar_param_count: 2u64,
+        scalar_param_0: |aa|::ALLOC_CARRIER_U64,
+        scalar_param_1: |aa|::ALLOC_CARRIER_U64,
+        structural_param_count: 0u64,
+        structural_param_access: |aa|::ALLOC_ACCESS_OWNED,
+        param_order_count: 2u64,
+        param_order_0: |aa|::ALLOC_PARAM_SCALAR,
+        param_order_1: |aa|::ALLOC_PARAM_SCALAR,
+        param_order_2: 0u8,
+        result_kind: |aa|::ALLOC_RESULT_SCALAR,
+        result_scalar_carrier: |aa|::ALLOC_CARRIER_ADDRESS_64,
+        result_structural_type_id: 0u64,
+        result_is_mutable_reference: false,
+        scalar_payload_path_valid: false,
+        has_calling_application: false,
+        app_param_count: 0u64,
+        app_has_result: false,
+        address_word_valid_envelope: false,
+        address_word_byte_size: 0u64,
+        address_word_alignment: 0u64,
+        address_word_classified_ok: false,
+        fill_word_valid_envelope: false,
+        fill_word_byte_size: 0u64,
+        fill_word_alignment: 0u64,
+        fill_word_contains_record: false,
+        size_word_valid_envelope: false,
+        size_word_byte_size: 0u64,
+        size_word_alignment: 0u64,
+        size_word_contains_record: false,
+        result_shape_exists: false,
+        result_shape_class: |aa|::VALUE_CLASS_OTHER,
+        result_shape_byte_size: 0u64,
+        result_shape_alignment: 0u64,
+        exact_foreign_call_admitted: true,
+        app_plan_matches_binding: true,
+        app_commitment_nonzero: true,
+        app_has_opaque_applications: false
+    };
+    let r_bare_calloc: |aa|::AllocationValidationResult = |aa|::validate_allocation_admission(bare_calloc);
+    require_true(r_bare_calloc.status == |aa|::ALLOC_ADMIT_OK && r_bare_calloc.address_location == |aa|::ADDR_LOC_BARE_SCALAR);
+
+    // 2. Owned record calloc -> ADDR_LOC_RECORD_RESULT with record_type_id
+    let record_calloc: |aa|::AllocationValidationInput = |aa|::AllocationValidationInput {
+        operation: |aa|::ALLOC_OP_ALLOCATE,
+        scalar_param_count: 2u64,
+        scalar_param_0: |aa|::ALLOC_CARRIER_U64,
+        scalar_param_1: |aa|::ALLOC_CARRIER_U64,
+        structural_param_count: 0u64,
+        structural_param_access: |aa|::ALLOC_ACCESS_OWNED,
+        param_order_count: 2u64,
+        param_order_0: |aa|::ALLOC_PARAM_SCALAR,
+        param_order_1: |aa|::ALLOC_PARAM_SCALAR,
+        param_order_2: 0u8,
+        result_kind: |aa|::ALLOC_RESULT_STRUCTURAL,
+        result_scalar_carrier: |aa|::ALLOC_CARRIER_OTHER,
+        result_structural_type_id: 77u64,
+        result_is_mutable_reference: false,
+        scalar_payload_path_valid: true,
+        has_calling_application: true,
+        app_param_count: 2u64,
+        app_has_result: true,
+        address_word_valid_envelope: true,
+        address_word_byte_size: 8u64,
+        address_word_alignment: 8u64,
+        address_word_classified_ok: true,
+        fill_word_valid_envelope: false,
+        fill_word_byte_size: 0u64,
+        fill_word_alignment: 0u64,
+        fill_word_contains_record: false,
+        size_word_valid_envelope: false,
+        size_word_byte_size: 0u64,
+        size_word_alignment: 0u64,
+        size_word_contains_record: false,
+        result_shape_exists: false,
+        result_shape_class: |aa|::VALUE_CLASS_OTHER,
+        result_shape_byte_size: 0u64,
+        result_shape_alignment: 0u64,
+        exact_foreign_call_admitted: true,
+        app_plan_matches_binding: true,
+        app_commitment_nonzero: true,
+        app_has_opaque_applications: false
+    };
+    let r_rec_calloc: |aa|::AllocationValidationResult = |aa|::validate_allocation_admission(record_calloc);
+    require_true(r_rec_calloc.status == |aa|::ALLOC_ADMIT_OK && r_rec_calloc.address_location == |aa|::ADDR_LOC_RECORD_RESULT && r_rec_calloc.record_type_id == 77u64);
+
+    // 3. Owned free accepted; borrowed free refused with ownership error
+    let owned_free: |aa|::AllocationValidationInput = |aa|::AllocationValidationInput {
+        operation: |aa|::ALLOC_OP_RELEASE,
+        scalar_param_count: 0u64,
+        scalar_param_0: 0u8,
+        scalar_param_1: 0u8,
+        structural_param_count: 1u64,
+        structural_param_access: |aa|::ALLOC_ACCESS_OWNED,
+        param_order_count: 1u64,
+        param_order_0: |aa|::ALLOC_PARAM_STRUCTURAL,
+        param_order_1: 0u8,
+        param_order_2: 0u8,
+        result_kind: |aa|::ALLOC_RESULT_UNIT,
+        result_scalar_carrier: 0u8,
+        result_structural_type_id: 0u64,
+        result_is_mutable_reference: false,
+        scalar_payload_path_valid: true,
+        has_calling_application: true,
+        app_param_count: 1u64,
+        app_has_result: false,
+        address_word_valid_envelope: true,
+        address_word_byte_size: 8u64,
+        address_word_alignment: 8u64,
+        address_word_classified_ok: true,
+        fill_word_valid_envelope: false,
+        fill_word_byte_size: 0u64,
+        fill_word_alignment: 0u64,
+        fill_word_contains_record: false,
+        size_word_valid_envelope: false,
+        size_word_byte_size: 0u64,
+        size_word_alignment: 0u64,
+        size_word_contains_record: false,
+        result_shape_exists: false,
+        result_shape_class: |aa|::VALUE_CLASS_OTHER,
+        result_shape_byte_size: 0u64,
+        result_shape_alignment: 0u64,
+        exact_foreign_call_admitted: true,
+        app_plan_matches_binding: true,
+        app_commitment_nonzero: true,
+        app_has_opaque_applications: false
+    };
+    let r_owned_free: |aa|::AllocationValidationResult = |aa|::validate_allocation_admission(owned_free);
+    require_true(r_owned_free.status == |aa|::ALLOC_ADMIT_OK && r_owned_free.address_location == |aa|::ADDR_LOC_OWNED_ARGUMENT);
+
+    let borrowed_free: |aa|::AllocationValidationInput = |aa|::AllocationValidationInput {
+        operation: |aa|::ALLOC_OP_RELEASE,
+        scalar_param_count: 0u64,
+        scalar_param_0: 0u8,
+        scalar_param_1: 0u8,
+        structural_param_count: 1u64,
+        structural_param_access: |aa|::ALLOC_ACCESS_MUTABLE_BORROW,
+        param_order_count: 1u64,
+        param_order_0: |aa|::ALLOC_PARAM_STRUCTURAL,
+        param_order_1: 0u8,
+        param_order_2: 0u8,
+        result_kind: |aa|::ALLOC_RESULT_UNIT,
+        result_scalar_carrier: 0u8,
+        result_structural_type_id: 0u64,
+        result_is_mutable_reference: false,
+        scalar_payload_path_valid: true,
+        has_calling_application: true,
+        app_param_count: 1u64,
+        app_has_result: false,
+        address_word_valid_envelope: true,
+        address_word_byte_size: 8u64,
+        address_word_alignment: 8u64,
+        address_word_classified_ok: true,
+        fill_word_valid_envelope: false,
+        fill_word_byte_size: 0u64,
+        fill_word_alignment: 0u64,
+        fill_word_contains_record: false,
+        size_word_valid_envelope: false,
+        size_word_byte_size: 0u64,
+        size_word_alignment: 0u64,
+        size_word_contains_record: false,
+        result_shape_exists: false,
+        result_shape_class: |aa|::VALUE_CLASS_OTHER,
+        result_shape_byte_size: 0u64,
+        result_shape_alignment: 0u64,
+        exact_foreign_call_admitted: true,
+        app_plan_matches_binding: true,
+        app_commitment_nonzero: true,
+        app_has_opaque_applications: false
+    };
+    require_true(|aa|::validate_allocation_admission(borrowed_free).status == |aa|::ALLOC_ADMIT_ERR_OWNERSHIP);
+
+    // 4. memset accepted with owned record + i32 + u64 -> MutableBorrow Reference 8/8; zero commitment rejected
+    let valid_memset: |aa|::AllocationValidationInput = |aa|::AllocationValidationInput {
+        operation: |aa|::ALLOC_OP_INITIALIZE,
+        scalar_param_count: 2u64,
+        scalar_param_0: |aa|::ALLOC_CARRIER_I32,
+        scalar_param_1: |aa|::ALLOC_CARRIER_U64,
+        structural_param_count: 1u64,
+        structural_param_access: |aa|::ALLOC_ACCESS_OWNED,
+        param_order_count: 3u64,
+        param_order_0: |aa|::ALLOC_PARAM_STRUCTURAL,
+        param_order_1: |aa|::ALLOC_PARAM_SCALAR,
+        param_order_2: |aa|::ALLOC_PARAM_SCALAR,
+        result_kind: |aa|::ALLOC_RESULT_STRUCTURAL,
+        result_scalar_carrier: 0u8,
+        result_structural_type_id: 0u64,
+        result_is_mutable_reference: true,
+        scalar_payload_path_valid: true,
+        has_calling_application: true,
+        app_param_count: 3u64,
+        app_has_result: true,
+        address_word_valid_envelope: true,
+        address_word_byte_size: 8u64,
+        address_word_alignment: 8u64,
+        address_word_classified_ok: true,
+        fill_word_valid_envelope: true,
+        fill_word_byte_size: 4u64,
+        fill_word_alignment: 4u64,
+        fill_word_contains_record: false,
+        size_word_valid_envelope: true,
+        size_word_byte_size: 8u64,
+        size_word_alignment: 8u64,
+        size_word_contains_record: false,
+        result_shape_exists: true,
+        result_shape_class: |aa|::VALUE_CLASS_REFERENCE,
+        result_shape_byte_size: 8u64,
+        result_shape_alignment: 8u64,
+        exact_foreign_call_admitted: true,
+        app_plan_matches_binding: true,
+        app_commitment_nonzero: true,
+        app_has_opaque_applications: false
+    };
+    let r_memset: |aa|::AllocationValidationResult = |aa|::validate_allocation_admission(valid_memset);
+    require_true(r_memset.status == |aa|::ALLOC_ADMIT_OK && r_memset.address_location == |aa|::ADDR_LOC_OWNED_ARGUMENT);
+
+    let zero_commit_memset: |aa|::AllocationValidationInput = |aa|::AllocationValidationInput {
+        operation: |aa|::ALLOC_OP_INITIALIZE,
+        scalar_param_count: 2u64,
+        scalar_param_0: |aa|::ALLOC_CARRIER_I32,
+        scalar_param_1: |aa|::ALLOC_CARRIER_U64,
+        structural_param_count: 1u64,
+        structural_param_access: |aa|::ALLOC_ACCESS_OWNED,
+        param_order_count: 3u64,
+        param_order_0: |aa|::ALLOC_PARAM_STRUCTURAL,
+        param_order_1: |aa|::ALLOC_PARAM_SCALAR,
+        param_order_2: |aa|::ALLOC_PARAM_SCALAR,
+        result_kind: |aa|::ALLOC_RESULT_STRUCTURAL,
+        result_scalar_carrier: 0u8,
+        result_structural_type_id: 0u64,
+        result_is_mutable_reference: true,
+        scalar_payload_path_valid: true,
+        has_calling_application: true,
+        app_param_count: 3u64,
+        app_has_result: true,
+        address_word_valid_envelope: true,
+        address_word_byte_size: 8u64,
+        address_word_alignment: 8u64,
+        address_word_classified_ok: true,
+        fill_word_valid_envelope: true,
+        fill_word_byte_size: 4u64,
+        fill_word_alignment: 4u64,
+        fill_word_contains_record: false,
+        size_word_valid_envelope: true,
+        size_word_byte_size: 8u64,
+        size_word_alignment: 8u64,
+        size_word_contains_record: false,
+        result_shape_exists: true,
+        result_shape_class: |aa|::VALUE_CLASS_REFERENCE,
+        result_shape_byte_size: 8u64,
+        result_shape_alignment: 8u64,
+        exact_foreign_call_admitted: true,
+        app_plan_matches_binding: true,
+        app_commitment_nonzero: false,
+        app_has_opaque_applications: false
+    };
+    require_true(|aa|::validate_allocation_admission(zero_commit_memset).status == |aa|::ALLOC_ADMIT_ERR_UNBOUND_COMMITMENT);
+}
+
+public machine test_clock_admission_platform_selection_and_validation()
+    satisfies StorageAllocationTests::run
+    crashes? Trap
+{
+    // 1. Linux syscalls
+    let linux_x64_gettime: |ca|::ClockSelectionResult = |ca|::select_clock_syscall(|ca|::TARGET_LINUX_X64, 228u64);
+    let linux_arm64_gettime: |ca|::ClockSelectionResult = |ca|::select_clock_syscall(|ca|::TARGET_LINUX_ARM64, 113u64);
+    let linux_x64_poll: |ca|::ClockSelectionResult = |ca|::select_clock_syscall(|ca|::TARGET_LINUX_X64, 7u64);
+    let linux_arm64_sleep: |ca|::ClockSelectionResult = |ca|::select_clock_syscall(|ca|::TARGET_LINUX_ARM64, 101u64);
+    require_true(linux_x64_gettime.matched && linux_x64_gettime.namespace == |ca|::CLOCK_NS_LINUX && linux_x64_gettime.implementation == |ca|::CLOCK_IMPL_READ_TIMESPEC);
+    require_true(linux_arm64_gettime.matched && linux_arm64_gettime.implementation == |ca|::CLOCK_IMPL_READ_TIMESPEC);
+    require_true(linux_x64_poll.matched && linux_x64_poll.implementation == |ca|::CLOCK_IMPL_POLL);
+    require_true(linux_arm64_sleep.matched && linux_arm64_sleep.implementation == |ca|::CLOCK_IMPL_NANOSLEEP);
+    require_true(!|ca|::select_clock_syscall(|ca|::TARGET_LINUX_ARM64, 7u64).matched);
+
+    // 2. Darwin libSystem.B.dylib symbols
+    let dylib: [u8; 26] = "/usr/lib/libSystem.B.dylib";
+    let sym_nsec: [u8; 22] = "_clock_gettime_nsec_np";
+    let sym_nanosleep: [u8; 10] = "_nanosleep";
+    let darwin_read: |ca|::ClockSelectionResult = |ca|::select_clock_darwin_dylib(|ca|::TARGET_MACOS_ARM64, @dylib[..], @sym_nsec[..]);
+    let darwin_sleep: |ca|::ClockSelectionResult = |ca|::select_clock_darwin_dylib(|ca|::TARGET_MACOS_X64, @dylib[..], @sym_nanosleep[..]);
+    require_true(darwin_read.matched && darwin_read.namespace == |ca|::CLOCK_NS_DARWIN && darwin_read.implementation == |ca|::CLOCK_IMPL_READ);
+    require_true(darwin_sleep.matched && darwin_sleep.implementation == |ca|::CLOCK_IMPL_NANOSLEEP);
+    require_true(!|ca|::select_clock_darwin_dylib(|ca|::TARGET_LINUX_X64, @dylib[..], @sym_nsec[..]).matched);
+
+    // 3. Windows kernel32.dll PE exports
+    let kernel32: [u8; 12] = "kernel32.dll";
+    let sym_qpc: [u8; 23] = "QueryPerformanceCounter";
+    let sym_ft: [u8; 30] = "GetSystemTimePreciseAsFileTime";
+    let sym_sleep: [u8; 5] = "Sleep";
+    let win_qpc: |ca|::ClockSelectionResult = |ca|::select_clock_windows_pe(|ca|::TARGET_WINDOWS_X64, @kernel32[..], @sym_qpc[..]);
+    let win_ft: |ca|::ClockSelectionResult = |ca|::select_clock_windows_pe(|ca|::TARGET_WINDOWS_ARM64, @kernel32[..], @sym_ft[..]);
+    let win_sleep: |ca|::ClockSelectionResult = |ca|::select_clock_windows_pe(|ca|::TARGET_WINDOWS_X64, @kernel32[..], @sym_sleep[..]);
+    require_true(win_qpc.matched && win_qpc.namespace == |ca|::CLOCK_NS_WINDOWS && win_qpc.implementation == |ca|::CLOCK_IMPL_WIN_COUNTER);
+    require_true(win_ft.matched && win_ft.implementation == |ca|::CLOCK_IMPL_WIN_FILETIME);
+    require_true(win_sleep.matched && win_sleep.implementation == |ca|::CLOCK_IMPL_WIN_SLEEP);
+
+    // 4. Validate Linux ReadTimespec (i64 status valid on Linux, rejected on Darwin; timespec must be MutableBorrow >=16B/8B)
+    let linux_ts_ok: |ca|::ClockValidationInput = |ca|::ClockValidationInput {
+        namespace: |ca|::CLOCK_NS_LINUX,
+        implementation: |ca|::CLOCK_IMPL_READ_TIMESPEC,
+        scalar_param_count: 1u64,
+        scalar_param_0: |ca|::CLOCK_CARRIER_I32,
+        scalar_param_1: 0u8,
+        scalar_param_2: 0u8,
+        structural_param_count: 1u64,
+        structural_access: |ca|::CLOCK_ACCESS_MUTABLE_BORROW,
+        structural_is_unrestricted: true,
+        structural_has_qualifications: false,
+        windows_word_carrier: 0u8,
+        param_order_count: 2u64,
+        param_order_0: |ca|::CLOCK_PARAM_SCALAR,
+        param_order_1: |ca|::CLOCK_PARAM_STRUCTURAL,
+        param_order_2: 0u8,
+        result_kind: |ca|::CLOCK_RESULT_I64,
+        timespec_layout_found: true,
+        timespec_byte_size: 16u64,
+        timespec_alignment: 8u64,
+        closed_types_available: true,
+        exact_foreign_call_admitted: true
+    };
+    require_true(|ca|::validate_clock_admission(linux_ts_ok) == |ca|::CLOCK_ADMIT_OK);
+
+    let darwin_i64_bad: |ca|::ClockValidationInput = |ca|::ClockValidationInput {
+        namespace: |ca|::CLOCK_NS_DARWIN,
+        implementation: |ca|::CLOCK_IMPL_READ_TIMESPEC,
+        scalar_param_count: 1u64,
+        scalar_param_0: |ca|::CLOCK_CARRIER_I32,
+        scalar_param_1: 0u8,
+        scalar_param_2: 0u8,
+        structural_param_count: 1u64,
+        structural_access: |ca|::CLOCK_ACCESS_MUTABLE_BORROW,
+        structural_is_unrestricted: true,
+        structural_has_qualifications: false,
+        windows_word_carrier: 0u8,
+        param_order_count: 2u64,
+        param_order_0: |ca|::CLOCK_PARAM_SCALAR,
+        param_order_1: |ca|::CLOCK_PARAM_STRUCTURAL,
+        param_order_2: 0u8,
+        result_kind: |ca|::CLOCK_RESULT_I64,
+        timespec_layout_found: true,
+        timespec_byte_size: 16u64,
+        timespec_alignment: 8u64,
+        closed_types_available: true,
+        exact_foreign_call_admitted: true
+    };
+    require_true(|ca|::validate_clock_admission(darwin_i64_bad) == |ca|::CLOCK_ADMIT_ERR_SHAPE_OR_ORDER);
+
+    // Nanosleep accepts SharedBorrow timespec, rejects < 16 bytes
+    let nanosleep_ok: |ca|::ClockValidationInput = |ca|::ClockValidationInput {
+        namespace: |ca|::CLOCK_NS_DARWIN,
+        implementation: |ca|::CLOCK_IMPL_NANOSLEEP,
+        scalar_param_count: 1u64,
+        scalar_param_0: |ca|::CLOCK_CARRIER_U64,
+        scalar_param_1: 0u8,
+        scalar_param_2: 0u8,
+        structural_param_count: 1u64,
+        structural_access: |ca|::CLOCK_ACCESS_SHARED_BORROW,
+        structural_is_unrestricted: true,
+        structural_has_qualifications: false,
+        windows_word_carrier: 0u8,
+        param_order_count: 2u64,
+        param_order_0: |ca|::CLOCK_PARAM_STRUCTURAL,
+        param_order_1: |ca|::CLOCK_PARAM_SCALAR,
+        param_order_2: 0u8,
+        result_kind: |ca|::CLOCK_RESULT_I32,
+        timespec_layout_found: true,
+        timespec_byte_size: 24u64,
+        timespec_alignment: 8u64,
+        closed_types_available: true,
+        exact_foreign_call_admitted: true
+    };
+    require_true(|ca|::validate_clock_admission(nanosleep_ok) == |ca|::CLOCK_ADMIT_OK);
+
+    let nanosleep_small: |ca|::ClockValidationInput = |ca|::ClockValidationInput {
+        namespace: |ca|::CLOCK_NS_DARWIN,
+        implementation: |ca|::CLOCK_IMPL_NANOSLEEP,
+        scalar_param_count: 1u64,
+        scalar_param_0: |ca|::CLOCK_CARRIER_U64,
+        scalar_param_1: 0u8,
+        scalar_param_2: 0u8,
+        structural_param_count: 1u64,
+        structural_access: |ca|::CLOCK_ACCESS_SHARED_BORROW,
+        structural_is_unrestricted: true,
+        structural_has_qualifications: false,
+        windows_word_carrier: 0u8,
+        param_order_count: 2u64,
+        param_order_0: |ca|::CLOCK_PARAM_STRUCTURAL,
+        param_order_1: |ca|::CLOCK_PARAM_SCALAR,
+        param_order_2: 0u8,
+        result_kind: |ca|::CLOCK_RESULT_I32,
+        timespec_layout_found: true,
+        timespec_byte_size: 8u64,
+        timespec_alignment: 8u64,
+        closed_types_available: true,
+        exact_foreign_call_admitted: true
+    };
+    require_true(|ca|::validate_clock_admission(nanosleep_small) == |ca|::CLOCK_ADMIT_ERR_TIMESPEC_LOAN);
+
+    // Windows FileTime requires u64 MutableBorrow loan + Unit result
+    let win_filetime_ok: |ca|::ClockValidationInput = |ca|::ClockValidationInput {
+        namespace: |ca|::CLOCK_NS_WINDOWS,
+        implementation: |ca|::CLOCK_IMPL_WIN_FILETIME,
+        scalar_param_count: 0u64,
+        scalar_param_0: 0u8,
+        scalar_param_1: 0u8,
+        scalar_param_2: 0u8,
+        structural_param_count: 1u64,
+        structural_access: |ca|::CLOCK_ACCESS_MUTABLE_BORROW,
+        structural_is_unrestricted: true,
+        structural_has_qualifications: false,
+        windows_word_carrier: |ca|::CLOCK_CARRIER_U64,
+        param_order_count: 1u64,
+        param_order_0: |ca|::CLOCK_PARAM_STRUCTURAL,
+        param_order_1: 0u8,
+        param_order_2: 0u8,
+        result_kind: |ca|::CLOCK_RESULT_UNIT,
+        timespec_layout_found: false,
+        timespec_byte_size: 0u64,
+        timespec_alignment: 0u64,
+        closed_types_available: true,
+        exact_foreign_call_admitted: true
+    };
+    require_true(|ca|::validate_clock_admission(win_filetime_ok) == |ca|::CLOCK_ADMIT_OK);
 }

@@ -2,6 +2,8 @@ use declarations_and_instance.omg as dai;
 use call_observations_and_adapters.omg as coa;
 use storage_observation.omg as sobs;
 use program_execution.omg as pexec;
+use instance_errors.omg as ierr;
+use program_facade.omg as pfac;
 
 public trait InterpreterEmbeddingInstanceAndProgramTests {
     machine run()
@@ -15,8 +17,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -619,4 +620,251 @@ public machine test_program_execution_supplies_preparation_and_readiness()
     require_true(merged_values[1u64].declaration_id == 4u64 && merged_values[1u64].payload_revision == 204u64);
     require_true(merged_values[2u64].declaration_id == 6u64 && merged_values[2u64].payload_revision == 30u64);
     require_true(merged_values[3u64].declaration_id == 8u64 && merged_values[3u64].payload_revision == 208u64);
+}
+
+public machine test_instance_errors_and_sponsor_exhaustion_chain()
+    satisfies InterpreterEmbeddingInstanceAndProgramTests::run
+    crashes? Trap
+{
+    let dup_rej: |ierr|::BindingRejectionRecord = |ierr|::binding_rejection_for_boundary(|ierr|::BIND_REJ_DUPLICATE_BINDING, 7u64);
+    let closed_rej: |ierr|::BindingRejectionRecord = |ierr|::binding_rejection_instance_closed();
+    require_true(|ierr|::binding_rejection_is_valid(dup_rej) && dup_rej.boundary_id == 7u64);
+    require_true(|ierr|::binding_rejection_is_valid(closed_rej) && !closed_rej.has_boundary);
+    require_true(|ierr|::instance_close_check(0u64) == |ierr|::CLOSE_ERR_OK);
+    require_true(|ierr|::instance_close_check(2u64) == |ierr|::CLOSE_ERR_BUSY);
+
+    let discarded_err: |ierr|::InstanceErrorSummary = |ierr|::InstanceErrorSummary {
+        kind: |ierr|::INST_ERR_DISCARDED,
+        missing_count: 0u64,
+        cause_code: 0u32
+    };
+    let exec_err: |ierr|::InstanceErrorSummary = |ierr|::InstanceErrorSummary {
+        kind: |ierr|::INST_ERR_EXECUTION,
+        missing_count: 0u64,
+        cause_code: 1u32
+    };
+    require_true(!|ierr|::instance_error_allows_resume(discarded_err));
+    require_true(|ierr|::instance_error_allows_resume(exec_err));
+
+    // Walk ExecutionSite -> StructuralReplacement -> EffectRejected(exhaustion=55)
+    let chain: [|ierr|::ExecutionErrorChainNode; 4] = [
+        |ierr|::ExecutionErrorChainNode {
+            node_kind: |ierr|::CHAIN_EXECUTION_SITE,
+            has_exhaustion: false,
+            exhaustion_code: 0u32,
+            has_next: true,
+            next_index: 1u64
+        },
+        |ierr|::ExecutionErrorChainNode {
+            node_kind: |ierr|::CHAIN_STRUCTURAL_REPLACEMENT,
+            has_exhaustion: false,
+            exhaustion_code: 0u32,
+            has_next: true,
+            next_index: 2u64
+        },
+        |ierr|::ExecutionErrorChainNode {
+            node_kind: |ierr|::CHAIN_EFFECT_REJECTED,
+            has_exhaustion: true,
+            exhaustion_code: 55u32,
+            has_next: false,
+            next_index: 0u64
+        },
+        |ierr|::ExecutionErrorChainNode {
+            node_kind: |ierr|::CHAIN_OTHER,
+            has_exhaustion: false,
+            exhaustion_code: 0u32,
+            has_next: false,
+            next_index: 0u64
+        }
+    ];
+    let hit: |ierr|::SponsorExhaustionResult = |ierr|::instance_error_sponsor_exhaustion(|ierr|::INST_ERR_EXECUTION, @chain[..], 0u64);
+    require_true(hit.found && hit.exhaustion_code == 55u32 && hit.depth_traversed == 3u64);
+
+    let non_exec: |ierr|::SponsorExhaustionResult = |ierr|::instance_error_sponsor_exhaustion(|ierr|::INST_ERR_CLOSED, @chain[..], 0u64);
+    require_true(!non_exec.found);
+
+    let leaf_miss: |ierr|::SponsorExhaustionResult = |ierr|::instance_error_sponsor_exhaustion(|ierr|::INST_ERR_EXECUTION, @chain[..], 3u64);
+    require_true(!leaf_miss.found);
+
+    // Cyclic chain terminates safely with found == false
+    let cyclic: [|ierr|::ExecutionErrorChainNode; 2] = [
+        |ierr|::ExecutionErrorChainNode {
+            node_kind: |ierr|::CHAIN_EXECUTION_SITE,
+            has_exhaustion: false,
+            exhaustion_code: 0u32,
+            has_next: true,
+            next_index: 1u64
+        },
+        |ierr|::ExecutionErrorChainNode {
+            node_kind: |ierr|::CHAIN_EXECUTION_SITE,
+            has_exhaustion: false,
+            exhaustion_code: 0u32,
+            has_next: true,
+            next_index: 0u64
+        }
+    ];
+    let cyc_res: |ierr|::SponsorExhaustionResult = |ierr|::instance_error_sponsor_exhaustion(|ierr|::INST_ERR_EXECUTION, @cyclic[..], 0u64);
+    require_true(!cyc_res.found && cyc_res.depth_traversed == 2u64);
+}
+
+public machine test_program_facade_lookups_entry_layouts_and_preconditions()
+    satisfies InterpreterEmbeddingInstanceAndProgramTests::run
+    crashes? Trap
+{
+    // 1. Prepared primitive store lookup (first, middle binary search, last, misses)
+    let stores: [|pfac|::PreparedPrimitiveStoreEntry; 4] = [
+        |pfac|::PreparedPrimitiveStoreEntry {
+            machine_id: 1u64,
+            operation_id: 2u64,
+            destination_place: 10u64,
+            path_fingerprint: 1u64,
+            has_plan: true,
+            plan_index: 0u64
+        },
+        |pfac|::PreparedPrimitiveStoreEntry {
+            machine_id: 1u64,
+            operation_id: 9u64,
+            destination_place: 11u64,
+            path_fingerprint: 2u64,
+            has_plan: true,
+            plan_index: 1u64
+        },
+        |pfac|::PreparedPrimitiveStoreEntry {
+            machine_id: 3u64,
+            operation_id: 4u64,
+            destination_place: 12u64,
+            path_fingerprint: 3u64,
+            has_plan: true,
+            plan_index: 2u64
+        },
+        |pfac|::PreparedPrimitiveStoreEntry {
+            machine_id: 7u64,
+            operation_id: 1u64,
+            destination_place: 13u64,
+            path_fingerprint: 4u64,
+            has_plan: false,
+            plan_index: 0u64
+        }
+    ];
+    let s_first: |pfac|::PreparedStoreLookupResult = |pfac|::lookup_prepared_primitive_store(@stores[..], 4u64, 1u64, 2u64);
+    let s_mid: |pfac|::PreparedStoreLookupResult = |pfac|::lookup_prepared_primitive_store(@stores[..], 4u64, 3u64, 4u64);
+    let s_last: |pfac|::PreparedStoreLookupResult = |pfac|::lookup_prepared_primitive_store(@stores[..], 4u64, 7u64, 1u64);
+    require_true(s_first.found && s_first.entry_index == 0u64);
+    require_true(s_mid.found && s_mid.entry_index == 2u64);
+    require_true(s_last.found && s_last.entry_index == 3u64);
+    require_true(!|pfac|::lookup_prepared_primitive_store(@stores[..], 4u64, 0u64, 1u64).found);
+    require_true(!|pfac|::lookup_prepared_primitive_store(@stores[..], 4u64, 2u64, 5u64).found);
+    require_true(!|pfac|::lookup_prepared_primitive_store(@stores[..], 4u64, 9u64, 0u64).found);
+
+    // 2. Provider candidate lookup (dense and sparse) + host import classification
+    let dense_providers: [|pfac|::ProviderCandidateEntry; 4] = [
+        |pfac|::ProviderCandidateEntry { boundary_id: 10u64 },
+        |pfac|::ProviderCandidateEntry { boundary_id: 11u64 },
+        |pfac|::ProviderCandidateEntry { boundary_id: 12u64 },
+        |pfac|::ProviderCandidateEntry { boundary_id: 13u64 }
+    ];
+    require_true(|pfac|::program_has_provider(@dense_providers[..], 4u64, 10u64));
+    require_true(|pfac|::program_has_provider(@dense_providers[..], 4u64, 12u64));
+    require_true(|pfac|::program_has_provider(@dense_providers[..], 4u64, 13u64));
+    require_true(!|pfac|::program_has_provider(@dense_providers[..], 4u64, 9u64));
+    require_true(!|pfac|::program_has_provider(@dense_providers[..], 4u64, 14u64));
+
+    let host_boundary: |pfac|::BoundaryCallableInfo = |pfac|::BoundaryCallableInfo {
+        boundary_id: 20u64,
+        role_is_callable: true,
+        has_callable_declaration: true,
+        execution_kind: |pfac|::CALLABLE_EXEC_PROVIDER
+    };
+    let interp_boundary: |pfac|::BoundaryCallableInfo = |pfac|::BoundaryCallableInfo {
+        boundary_id: 21u64,
+        role_is_callable: true,
+        has_callable_declaration: true,
+        execution_kind: |pfac|::CALLABLE_EXEC_INTERPRETER
+    };
+    let provided_boundary: |pfac|::BoundaryCallableInfo = |pfac|::BoundaryCallableInfo {
+        boundary_id: 12u64,
+        role_is_callable: true,
+        has_callable_declaration: true,
+        execution_kind: |pfac|::CALLABLE_EXEC_PROVIDER
+    };
+    require_true(!|pfac|::interpreter_owns_boundary_execution(host_boundary));
+    require_true(|pfac|::interpreter_owns_boundary_execution(interp_boundary));
+    require_true(|pfac|::program_is_host_import(@dense_providers[..], 4u64, host_boundary));
+    require_true(!|pfac|::program_is_host_import(@dense_providers[..], 4u64, interp_boundary));
+    require_true(!|pfac|::program_is_host_import(@dense_providers[..], 4u64, provided_boundary));
+
+    // 3. Entry resolution and layout selection validation
+    let good_entry: |pfac|::EntryResolutionInput = |pfac|::EntryResolutionInput {
+        has_installation: true,
+        installation_identity_matches: true,
+        has_folded_constant_target: true,
+        folded_constant_target_id: 1u64,
+        installation_folded_target_matches: true,
+        has_target_machines: true,
+        target_machines_target_id: 1u64,
+        has_installation_entry: true,
+        installation_entry_machine: 5u64,
+        has_module_entry: true,
+        module_entry_machine: 3u64,
+        target_context_resolved: true,
+        target_context_missing_machine: false,
+        resolved_machine_id: 5u64,
+        resolved_machine_exists: true
+    };
+    let entry_ok: |pfac|::EntryResolutionResult = |pfac|::resolve_program_entry(good_entry);
+    require_true(entry_ok.status == |pfac|::PROGRAM_ENTRY_OK && entry_ok.machine_id == 5u64);
+
+    let bad_folded_target: |pfac|::EntryResolutionInput = |pfac|::EntryResolutionInput {
+        has_installation: true,
+        installation_identity_matches: true,
+        has_folded_constant_target: true,
+        folded_constant_target_id: 1u64,
+        installation_folded_target_matches: true,
+        has_target_machines: true,
+        target_machines_target_id: 2u64,
+        has_installation_entry: true,
+        installation_entry_machine: 5u64,
+        has_module_entry: true,
+        module_entry_machine: 3u64,
+        target_context_resolved: true,
+        target_context_missing_machine: false,
+        resolved_machine_id: 5u64,
+        resolved_machine_exists: true
+    };
+    require_true(|pfac|::resolve_program_entry(bad_folded_target).status == |pfac|::PROGRAM_ENTRY_ERR_FOLDED_CONSTANT_TARGET_MISMATCH);
+
+    let missing_app_layout: |pfac|::LayoutSelectionValidationInput = |pfac|::LayoutSelectionValidationInput {
+        has_target_layouts: false,
+        layouts_semantic_matches: false,
+        has_target_machines: false,
+        machines_semantic_matches: false,
+        machines_target_matches_layouts: false,
+        has_target_layout_application: true,
+        first_missing_application_id: 77u64,
+        has_targeted_access_lifecycle_plan: false
+    };
+    let layout_miss: |pfac|::LayoutSelectionValidationResult = |pfac|::validate_program_layout_selection(missing_app_layout);
+    require_true(layout_miss.status == |pfac|::LAYOUT_SELECT_ERR_MISSING_APPLICATION && layout_miss.missing_application_id == 77u64);
+
+    let lifecycle_no_geom: |pfac|::LayoutSelectionValidationInput = |pfac|::LayoutSelectionValidationInput {
+        has_target_layouts: false,
+        layouts_semantic_matches: false,
+        has_target_machines: false,
+        machines_semantic_matches: false,
+        machines_target_matches_layouts: false,
+        has_target_layout_application: false,
+        first_missing_application_id: 0u64,
+        has_targeted_access_lifecycle_plan: true
+    };
+    require_true(|pfac|::validate_program_layout_selection(lifecycle_no_geom).status == |pfac|::LAYOUT_SELECT_ERR_LIFECYCLE_REQUIRES_GEOMETRY);
+
+    // 4. Entry precondition evaluation with established propositions
+    let clauses: [|pfac|::EntryClause; 2] = [
+        |pfac|::EntryClause { clause_id: 100u64, closed_verdict: |pfac|::PRECOND_TRUE },
+        |pfac|::EntryClause { clause_id: 200u64, closed_verdict: |pfac|::PRECOND_UNDECIDED }
+    ];
+    let established: [u64; 1] = [200u64];
+    require_true(|pfac|::evaluate_entry_precondition(@clauses[..], @established[0u64..0u64], false) == |pfac|::PRECOND_UNDECIDED);
+    require_true(|pfac|::evaluate_entry_precondition(@clauses[..], @established[..], false) == |pfac|::PRECOND_TRUE);
+    require_true(|pfac|::evaluate_entry_precondition(@clauses[..], @established[..], true) == |pfac|::PRECOND_UNDECIDED);
 }

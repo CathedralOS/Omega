@@ -1,0 +1,393 @@
+// 1:1 Omega port of
+// `source-rust/subsystems/interpreter/host/src/execution/host_imports/clock/admission.rs`
+// (alongside its Windows PE symbol selection and timespec loan admission checks).
+// Selects exact Linux syscall, Darwin libSystem, and Windows kernel32 clock
+// implementations and validates their declared signatures, parameter orders,
+// borrowed timespec/word layouts, and ABI admission.
+
+public const TARGET_OTHER: u8 = 0u8;
+public const TARGET_LINUX_X64: u8 = 1u8;
+public const TARGET_LINUX_ARM64: u8 = 2u8;
+public const TARGET_MACOS_ARM64: u8 = 3u8;
+public const TARGET_MACOS_X64: u8 = 4u8;
+public const TARGET_WINDOWS_X64: u8 = 5u8;
+public const TARGET_WINDOWS_ARM64: u8 = 6u8;
+
+public const CLOCK_NS_NONE: u8 = 0u8;
+public const CLOCK_NS_LINUX: u8 = 1u8;
+public const CLOCK_NS_DARWIN: u8 = 2u8;
+public const CLOCK_NS_WINDOWS: u8 = 3u8;
+
+public const CLOCK_IMPL_NONE: u8 = 0u8;
+public const CLOCK_IMPL_READ: u8 = 1u8;
+public const CLOCK_IMPL_READ_TIMESPEC: u8 = 2u8;
+public const CLOCK_IMPL_POLL: u8 = 3u8;
+public const CLOCK_IMPL_NANOSLEEP: u8 = 4u8;
+public const CLOCK_IMPL_WIN_COUNTER: u8 = 5u8;
+public const CLOCK_IMPL_WIN_FREQUENCY: u8 = 6u8;
+public const CLOCK_IMPL_WIN_FILETIME: u8 = 7u8;
+public const CLOCK_IMPL_WIN_SLEEP: u8 = 8u8;
+
+public const CLOCK_CARRIER_OTHER: u8 = 0u8;
+public const CLOCK_CARRIER_I32: u8 = 1u8;
+public const CLOCK_CARRIER_U32: u8 = 2u8;
+public const CLOCK_CARRIER_I64: u8 = 3u8;
+public const CLOCK_CARRIER_U64: u8 = 4u8;
+public const CLOCK_CARRIER_ADDRESS_32: u8 = 5u8;
+
+public const CLOCK_RESULT_UNIT: u8 = 0u8;
+public const CLOCK_RESULT_I32: u8 = 1u8;
+public const CLOCK_RESULT_I64: u8 = 2u8;
+public const CLOCK_RESULT_U64: u8 = 3u8;
+public const CLOCK_RESULT_OTHER: u8 = 4u8;
+
+public const CLOCK_PARAM_SCALAR: u8 = 1u8;
+public const CLOCK_PARAM_STRUCTURAL: u8 = 2u8;
+
+public const CLOCK_ACCESS_OWNED: u8 = 0u8;
+public const CLOCK_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const CLOCK_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const CLOCK_ADMIT_OK: u8 = 0u8;
+public const CLOCK_ADMIT_ERR_SHAPE_OR_ORDER: u8 = 1u8;
+public const CLOCK_ADMIT_ERR_TIMESPEC_LOAN: u8 = 2u8;
+public const CLOCK_ADMIT_ERR_CLOSED_TYPES: u8 = 3u8;
+public const CLOCK_ADMIT_ERR_EXACT_FOREIGN_CALL: u8 = 4u8;
+
+public data ClockSelectionResult [copy] {
+    matched: bool;
+    namespace: u8;
+    implementation: u8;
+}
+
+public data ClockValidationInput [copy] {
+    namespace: u8;
+    implementation: u8;
+    scalar_param_count: u64;
+    scalar_param_0: u8;
+    scalar_param_1: u8;
+    scalar_param_2: u8;
+    structural_param_count: u64;
+    structural_access: u8;
+    structural_is_unrestricted: bool;
+    structural_has_qualifications: bool;
+    windows_word_carrier: u8;
+    param_order_count: u64;
+    param_order_0: u8;
+    param_order_1: u8;
+    param_order_2: u8;
+    result_kind: u8;
+    timespec_layout_found: bool;
+    timespec_byte_size: u64;
+    timespec_alignment: u64;
+    closed_types_available: bool;
+    exact_foreign_call_admitted: bool;
+}
+
+machine bytes_equal(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool {
+    match left_bytes.length == right_bytes.length {
+        false -> false,
+        true -> compare_loop(left_bytes, right_bytes, 0u64)
+    }
+
+    machine compare_loop(
+        first_slice: @[u8],
+        second_slice: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires first_slice.length == second_slice.length && byte_index <= first_slice.length
+        terminates by first_slice.length - byte_index
+    {
+        transition byte_index < first_slice.length {
+            true ->
+                match first_slice[byte_index] == second_slice[byte_index] {
+                    true -> compare_loop(first_slice, second_slice, byte_index + 1u64),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+}
+
+// Mirrors Linux syscall selection in `clock/admission.rs`.
+public machine select_clock_syscall(
+    target_profile: u8,
+    syscall_number: u64
+) -> ClockSelectionResult {
+    let is_read_timespec: bool = (target_profile == TARGET_LINUX_X64 && syscall_number == 228u64) || (target_profile == TARGET_LINUX_ARM64 && syscall_number == 113u64);
+    let is_poll: bool = target_profile == TARGET_LINUX_X64 && syscall_number == 7u64;
+    let is_nanosleep: bool = (target_profile == TARGET_LINUX_X64 && syscall_number == 35u64) || (target_profile == TARGET_LINUX_ARM64 && syscall_number == 101u64);
+    match is_read_timespec {
+        true -> ClockSelectionResult {
+                matched: true,
+                namespace: CLOCK_NS_LINUX,
+                implementation: CLOCK_IMPL_READ_TIMESPEC
+            },
+        false ->
+            match is_poll {
+                true -> ClockSelectionResult {
+                        matched: true,
+                        namespace: CLOCK_NS_LINUX,
+                        implementation: CLOCK_IMPL_POLL
+                    },
+                false ->
+                    match is_nanosleep {
+                        true -> ClockSelectionResult {
+                                matched: true,
+                                namespace: CLOCK_NS_LINUX,
+                                implementation: CLOCK_IMPL_NANOSLEEP
+                            },
+                        false -> ClockSelectionResult {
+                                matched: false,
+                                namespace: CLOCK_NS_NONE,
+                                implementation: CLOCK_IMPL_NONE
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors Darwin Mach-O dylib symbol selection in `clock/admission.rs`.
+public machine select_clock_darwin_dylib(
+    target_profile: u8,
+    install_name: @[u8],
+    symbol: @[u8]
+) -> ClockSelectionResult {
+    let darwin_target: bool = target_profile == TARGET_MACOS_ARM64 || target_profile == TARGET_MACOS_X64;
+    let expected_dylib: [u8; 26] = "/usr/lib/libSystem.B.dylib";
+    match !darwin_target || !bytes_equal(install_name, @expected_dylib[..]) {
+        true -> ClockSelectionResult {
+                matched: false,
+                namespace: CLOCK_NS_NONE,
+                implementation: CLOCK_IMPL_NONE
+            },
+        false -> {
+            let sym_read: [u8; 22] = "_clock_gettime_nsec_np";
+            let sym_timespec: [u8; 14] = "_clock_gettime";
+            let sym_poll: [u8; 5] = "_poll";
+            let sym_nanosleep: [u8; 10] = "_nanosleep";
+            match bytes_equal(symbol, @sym_read[..]) {
+                true -> ClockSelectionResult {
+                        matched: true,
+                        namespace: CLOCK_NS_DARWIN,
+                        implementation: CLOCK_IMPL_READ
+                    },
+                false ->
+                    match bytes_equal(symbol, @sym_timespec[..]) {
+                        true -> ClockSelectionResult {
+                                matched: true,
+                                namespace: CLOCK_NS_DARWIN,
+                                implementation: CLOCK_IMPL_READ_TIMESPEC
+                            },
+                        false ->
+                            match bytes_equal(symbol, @sym_poll[..]) {
+                                true -> ClockSelectionResult {
+                                        matched: true,
+                                        namespace: CLOCK_NS_DARWIN,
+                                        implementation: CLOCK_IMPL_POLL
+                                    },
+                                false ->
+                                    match bytes_equal(symbol, @sym_nanosleep[..]) {
+                                        true -> ClockSelectionResult {
+                                                matched: true,
+                                                namespace: CLOCK_NS_DARWIN,
+                                                implementation: CLOCK_IMPL_NANOSLEEP
+                                            },
+                                        false -> ClockSelectionResult {
+                                                matched: false,
+                                                namespace: CLOCK_NS_NONE,
+                                                implementation: CLOCK_IMPL_NONE
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors Windows PE kernel32 export selection in `clock/windows.rs`.
+public machine select_clock_windows_pe(
+    target_profile: u8,
+    library_name: @[u8],
+    export_name: @[u8]
+) -> ClockSelectionResult {
+    let windows_target: bool = target_profile == TARGET_WINDOWS_X64 || target_profile == TARGET_WINDOWS_ARM64;
+    let expected_dll: [u8; 12] = "kernel32.dll";
+    match !windows_target || !bytes_equal(library_name, @expected_dll[..]) {
+        true -> ClockSelectionResult {
+                matched: false,
+                namespace: CLOCK_NS_NONE,
+                implementation: CLOCK_IMPL_NONE
+            },
+        false -> {
+            let sym_counter: [u8; 23] = "QueryPerformanceCounter";
+            let sym_frequency: [u8; 25] = "QueryPerformanceFrequency";
+            let sym_filetime: [u8; 30] = "GetSystemTimePreciseAsFileTime";
+            let sym_sleep: [u8; 5] = "Sleep";
+            match bytes_equal(export_name, @sym_counter[..]) {
+                true -> ClockSelectionResult {
+                        matched: true,
+                        namespace: CLOCK_NS_WINDOWS,
+                        implementation: CLOCK_IMPL_WIN_COUNTER
+                    },
+                false ->
+                    match bytes_equal(export_name, @sym_frequency[..]) {
+                        true -> ClockSelectionResult {
+                                matched: true,
+                                namespace: CLOCK_NS_WINDOWS,
+                                implementation: CLOCK_IMPL_WIN_FREQUENCY
+                            },
+                        false ->
+                            match bytes_equal(export_name, @sym_filetime[..]) {
+                                true -> ClockSelectionResult {
+                                        matched: true,
+                                        namespace: CLOCK_NS_WINDOWS,
+                                        implementation: CLOCK_IMPL_WIN_FILETIME
+                                    },
+                                false ->
+                                    match bytes_equal(export_name, @sym_sleep[..]) {
+                                        true -> ClockSelectionResult {
+                                                matched: true,
+                                                namespace: CLOCK_NS_WINDOWS,
+                                                implementation: CLOCK_IMPL_WIN_SLEEP
+                                            },
+                                        false -> ClockSelectionResult {
+                                                matched: false,
+                                                namespace: CLOCK_NS_NONE,
+                                                implementation: CLOCK_IMPL_NONE
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `timespec::admit`: checks 16-byte / 8-byte aligned loan backing and
+// access permissions (`MutableBorrow` for ReadTimespec; shared or mutable for Nanosleep).
+public machine admit_clock_timespec_loan(
+    structural_param_count: u64,
+    layout_found: bool,
+    implementation: u8,
+    access: u8,
+    is_unrestricted: bool,
+    has_qualifications: bool,
+    byte_size: u64,
+    alignment: u64
+) -> u8 {
+    let access_valid: bool = match implementation == CLOCK_IMPL_READ_TIMESPEC {
+        true -> access == CLOCK_ACCESS_MUTABLE_BORROW,
+        false ->
+            match implementation == CLOCK_IMPL_NANOSLEEP {
+                true -> access == CLOCK_ACCESS_SHARED_BORROW || access == CLOCK_ACCESS_MUTABLE_BORROW,
+                false -> false
+            }
+    };
+    match structural_param_count == 1u64 && layout_found && access_valid && is_unrestricted && !has_qualifications && byte_size >= 16u64 && alignment >= 8u64 {
+        true -> CLOCK_ADMIT_OK,
+        false -> CLOCK_ADMIT_ERR_TIMESPEC_LOAN
+    }
+}
+
+machine windows_word_loan_valid(
+    input: ClockValidationInput
+) -> bool {
+    let expected_carrier: u8 = match input.implementation == CLOCK_IMPL_WIN_FILETIME {
+        true -> CLOCK_CARRIER_U64,
+        false -> CLOCK_CARRIER_I64
+    };
+    input.structural_param_count == 1u64 && input.windows_word_carrier == expected_carrier && input.structural_access == CLOCK_ACCESS_MUTABLE_BORROW
+        && input.structural_is_unrestricted && !input.structural_has_qualifications
+}
+
+// Mirrors `clock/admission.rs::validate`.
+public machine validate_clock_admission(
+    input: ClockValidationInput
+) -> u8 {
+    let selector_valid: bool = input.scalar_param_count == 1u64 && (input.scalar_param_0 == CLOCK_CARRIER_I32 || input.scalar_param_0 == CLOCK_CARRIER_U32);
+    let status_valid: bool = input.result_kind == CLOCK_RESULT_UNIT || input.result_kind == CLOCK_RESULT_I32 || (input.namespace == CLOCK_NS_LINUX
+        && input.result_kind == CLOCK_RESULT_I64);
+    let is_win_word: bool = input.implementation == CLOCK_IMPL_WIN_COUNTER || input.implementation == CLOCK_IMPL_WIN_FREQUENCY || input.implementation == CLOCK_IMPL_WIN_FILETIME;
+
+    let shape_and_order_valid: bool = match is_win_word {
+        true -> {
+            let result_ok: bool = match input.implementation == CLOCK_IMPL_WIN_FILETIME {
+                true -> input.result_kind == CLOCK_RESULT_UNIT,
+                false -> input.result_kind == CLOCK_RESULT_I32
+            };
+            input.scalar_param_count == 0u64 && windows_word_loan_valid(input) && result_ok && input.param_order_count == 1u64 && input.param_order_0 == CLOCK_PARAM_STRUCTURAL
+        },
+        false ->
+            match input.implementation == CLOCK_IMPL_WIN_SLEEP {
+                true ->
+                    input.scalar_param_count == 1u64 && input.scalar_param_0 == CLOCK_CARRIER_U32 && input.structural_param_count == 0u64 && input.result_kind == CLOCK_RESULT_UNIT
+                        && input.param_order_count == 1u64 && input.param_order_0 == CLOCK_PARAM_SCALAR,
+                false ->
+                    match input.implementation == CLOCK_IMPL_READ {
+                        true ->
+                            selector_valid && input.result_kind == CLOCK_RESULT_U64 && input.structural_param_count == 0u64 && input.param_order_count == 1u64
+                                && input.param_order_0 == CLOCK_PARAM_SCALAR,
+                        false ->
+                            match input.implementation == CLOCK_IMPL_READ_TIMESPEC {
+                                true ->
+                                    selector_valid && status_valid && input.param_order_count == 2u64 && input.param_order_0 == CLOCK_PARAM_SCALAR
+                                        && input.param_order_1 == CLOCK_PARAM_STRUCTURAL,
+                                false ->
+                                    match input.implementation == CLOCK_IMPL_NANOSLEEP {
+                                        true ->
+                                            input.scalar_param_count == 1u64 && input.scalar_param_0 == CLOCK_CARRIER_U64 && status_valid && input.param_order_count == 2u64
+                                                && input.param_order_0 == CLOCK_PARAM_STRUCTURAL && input.param_order_1 == CLOCK_PARAM_SCALAR,
+                                        false ->
+                                            match input.implementation == CLOCK_IMPL_POLL {
+                                                true ->
+                                                    input.scalar_param_count == 3u64 && input.scalar_param_0 == CLOCK_CARRIER_U64 && (input.scalar_param_1 == CLOCK_CARRIER_U32
+                                                        || input.scalar_param_1 == CLOCK_CARRIER_U64) && input.scalar_param_2 == CLOCK_CARRIER_I32
+                                                        && status_valid && input.structural_param_count == 0u64 && input.param_order_count == 3u64
+                                                        && input.param_order_0 == CLOCK_PARAM_SCALAR && input.param_order_1 == CLOCK_PARAM_SCALAR
+                                                        && input.param_order_2 == CLOCK_PARAM_SCALAR,
+                                                false -> false
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+
+    match !shape_and_order_valid {
+        true -> CLOCK_ADMIT_ERR_SHAPE_OR_ORDER,
+        false -> {
+            let needs_timespec: bool = input.implementation == CLOCK_IMPL_READ_TIMESPEC || input.implementation == CLOCK_IMPL_NANOSLEEP;
+            let timespec_status: u8 = match needs_timespec {
+                true ->
+                    admit_clock_timespec_loan(
+                        input.structural_param_count,
+                        input.timespec_layout_found,
+                        input.implementation,
+                        input.structural_access,
+                        input.structural_is_unrestricted,
+                        input.structural_has_qualifications,
+                        input.timespec_byte_size,
+                        input.timespec_alignment
+                    ),
+                false -> CLOCK_ADMIT_OK
+            };
+            match timespec_status != CLOCK_ADMIT_OK {
+                true -> timespec_status,
+                false ->
+                    match !input.closed_types_available {
+                        true -> CLOCK_ADMIT_ERR_CLOSED_TYPES,
+                        false ->
+                            match input.exact_foreign_call_admitted {
+                                true -> CLOCK_ADMIT_OK,
+                                false -> CLOCK_ADMIT_ERR_EXACT_FOREIGN_CALL
+                            }
+                    }
+            }
+        }
+    }
+}

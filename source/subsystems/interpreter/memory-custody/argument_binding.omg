@@ -1,0 +1,842 @@
+// 1:1 Omega port of
+// `source-rust/subsystems/interpreter/memory/custody/argument_binding.rs`.
+// Validates scalar, boundary, structural, retained-lender, and primitive-scalar
+// argument bindings without heap allocation.
+
+use affine_frontier.omg as af;
+
+public const BIND_OK: u8 = 0u8;
+public const BIND_ERR_ARGUMENT_COUNT: u8 = 1u8;
+public const BIND_ERR_ARGUMENT_TYPE: u8 = 2u8;
+public const BIND_ERR_ARGUMENT_INTEGER_OUTSIDE_TYPE: u8 = 3u8;
+public const BIND_ERR_MALFORMED: u8 = 4u8;
+public const BIND_ERR_STRUCTURAL_ARGUMENT_COUNT: u8 = 5u8;
+public const BIND_ERR_STRUCTURAL_ARGUMENT_TYPE: u8 = 6u8;
+public const BIND_ERR_STRUCTURAL_QUALIFICATIONS_NON_CANONICAL: u8 = 7u8;
+public const BIND_ERR_STRUCTURAL_QUALIFICATION_MISSING: u8 = 8u8;
+public const BIND_ERR_STRUCTURAL_ARGUMENT_ALIASING: u8 = 9u8;
+public const BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_COUNT: u8 = 10u8;
+public const BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_INVALID: u8 = 11u8;
+public const BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_TYPE: u8 = 12u8;
+public const BIND_ERR_DUPLICATE_PLACE: u8 = 13u8;
+
+public data ScalarParameterDecl [copy] {
+    value_id: u64;
+    scalar_type: u32;
+}
+
+public data ScalarArgumentInput [copy] {
+    scalar_type: u32;
+    is_integer: bool;
+    integer_admitted: bool;
+    raw_value: u64;
+}
+
+public data ScalarBindResult [copy] {
+    status: u8;
+    bound_count: u64;
+    expected_count: u64;
+    actual_count: u64;
+    offending_value_id: u64;
+    expected_type: u32;
+    actual_type: u32;
+}
+
+public data StructuralParameterSpec [copy] {
+    place_id: u64;
+    structural_type: u64;
+    access: u8;
+    multiplicity: u8;
+    qual_count: u64;
+    qual_0: u64;
+    qual_1: u64;
+    proj_qual_count: u64;
+    proj_qual_0: u64;
+    proj_qual_1: u64;
+}
+
+public data StructuralArgumentValue [copy] {
+    opaque_identity: u64;
+    structural_type: u64;
+    path: |af|::PathKey;
+    qual_count: u64;
+    qual_0: u64;
+    qual_1: u64;
+    proj_qual_count: u64;
+    proj_qual_0: u64;
+    proj_qual_1: u64;
+}
+
+public data StructuralArgumentSource [copy] {
+    place_id: u64;
+    access: u8;
+    path: |af|::PathKey;
+    inline_storage_valid: bool;
+}
+
+public data StructuralArgumentProvenance [copy] {
+    has_parameter: bool;
+    parameter_access: u8;
+    parameter_multiplicity: u8;
+    has_reference_projection: bool;
+    reference_identity: u64;
+    reference_path: |af|::PathKey;
+    suffix_has_non_view_segment: bool;
+    suffix_stays_inline: bool;
+}
+
+public data StructuralBindResult [copy] {
+    status: u8;
+    bound_count: u64;
+    expected_count: u64;
+    actual_count: u64;
+    offending_place_id: u64;
+    offending_identity: u64;
+    expected_type: u64;
+    actual_type: u64;
+}
+
+public data PrimitiveParameterEntry [copy] {
+    argument_index: u32;
+    place_id: u64;
+    expected_scalar_type: u32;
+    zero_initialized: bool;
+    has_existing_storage: bool;
+}
+
+public data PrimitiveValueArgument [copy] {
+    argument_index: u32;
+    scalar_type: u32;
+    belongs_to_type: bool;
+}
+
+public data PrimitiveBindResult [copy] {
+    status: u8;
+    bound_count: u64;
+    expected_count: u64;
+    actual_count: u64;
+    offending_argument_index: u32;
+    expected_type: u32;
+    actual_type: u32;
+}
+
+public machine empty_provenance(
+) -> StructuralArgumentProvenance {
+    StructuralArgumentProvenance {
+        has_parameter: false,
+        parameter_access: |af|::ACCESS_OWNED,
+        parameter_multiplicity: |af|::MULT_UNRESTRICTED,
+        has_reference_projection: false,
+        reference_identity: 0u64,
+        reference_path: |af|::empty_path(),
+        suffix_has_non_view_segment: false,
+        suffix_stays_inline: false
+    }
+}
+
+public machine access_covers(
+    lender_access: u8,
+    child_access: u8
+) -> bool {
+    match lender_access == |af|::ACCESS_OWNED || lender_access == |af|::ACCESS_MUTABLE_BORROW {
+        true -> child_access == |af|::ACCESS_SHARED_BORROW || child_access == |af|::ACCESS_MUTABLE_BORROW,
+        false -> lender_access == |af|::ACCESS_SHARED_BORROW && child_access == |af|::ACCESS_SHARED_BORROW
+    }
+}
+
+public machine is_exclusive_access(
+    access: u8
+) -> bool {
+    access == |af|::ACCESS_OWNED || access == |af|::ACCESS_MUTABLE_BORROW
+}
+
+public machine structural_paths_may_overlap(
+    first_path: |af|::PathKey,
+    second_path: |af|::PathKey
+) -> bool {
+    |af|::path_starts_with(first_path, second_path) || |af|::path_starts_with(second_path, first_path)
+}
+
+machine qualifications_canonical(
+    entry_count: u64,
+    first_entry: u64,
+    second_entry: u64
+) -> bool {
+    match entry_count <= 1u64 {
+        true -> true,
+        false -> entry_count == 2u64 && first_entry < second_entry
+    }
+}
+
+machine qualification_set_contains(
+    entry_count: u64,
+    first_entry: u64,
+    second_entry: u64,
+    wanted_entry: u64
+) -> bool {
+    match entry_count == 0u64 {
+        true -> false,
+        false ->
+            match entry_count == 1u64 {
+                true -> first_entry == wanted_entry,
+                false -> first_entry == wanted_entry || second_entry == wanted_entry
+            }
+    }
+}
+
+machine required_qualifications_satisfied(
+    required_count: u64,
+    required_0: u64,
+    required_1: u64,
+    actual_count: u64,
+    actual_0: u64,
+    actual_1: u64
+) -> bool {
+    match required_count == 0u64 {
+        true -> true,
+        false ->
+            match required_count == 1u64 {
+                true -> qualification_set_contains(actual_count, actual_0, actual_1, required_0),
+                false ->
+                    qualification_set_contains(actual_count, actual_0, actual_1, required_0) && qualification_set_contains(
+                        actual_count,
+                        actual_0,
+                        actual_1,
+                        required_1
+                    )
+            }
+    }
+}
+
+public machine bind_scalar_arguments(
+    parameters: @[ScalarParameterDecl],
+    arguments: @[ScalarArgumentInput],
+    out_bound_ids: @mutable [u64]
+) -> ScalarBindResult {
+    match arguments.length != parameters.length {
+        true ->
+            ScalarBindResult {
+                status: BIND_ERR_ARGUMENT_COUNT,
+                bound_count: 0u64,
+                expected_count: parameters.length,
+                actual_count: arguments.length,
+                offending_value_id: 0u64,
+                expected_type: 0u32,
+                actual_type: 0u32
+            },
+        false ->
+            match parameters.length > out_bound_ids.length {
+                true ->
+                    ScalarBindResult {
+                        status: BIND_ERR_MALFORMED,
+                        bound_count: 0u64,
+                        expected_count: parameters.length,
+                        actual_count: arguments.length,
+                        offending_value_id: 0u64,
+                        expected_type: 0u32,
+                        actual_type: 0u32
+                    },
+                false -> bind_loop(parameters, arguments, out_bound_ids, 0u64)
+            }
+    }
+
+    machine bind_loop(
+        param_table: @[ScalarParameterDecl],
+        arg_table: @[ScalarArgumentInput],
+        bound_ids: @mutable [u64],
+        argument_index: u64
+    ) -> ScalarBindResult
+        requires param_table.length == arg_table.length
+        requires param_table.length <= bound_ids.length
+        requires argument_index <= param_table.length
+        terminates by param_table.length - argument_index
+    {
+        transition argument_index < param_table.length {
+            true -> {
+                let parameter: ScalarParameterDecl = param_table[argument_index];
+                let argument: ScalarArgumentInput = arg_table[argument_index];
+                match parameter.scalar_type != argument.scalar_type {
+                    true ->
+                        ScalarBindResult {
+                            status: BIND_ERR_ARGUMENT_TYPE,
+                            bound_count: argument_index,
+                            expected_count: param_table.length,
+                            actual_count: arg_table.length,
+                            offending_value_id: parameter.value_id,
+                            expected_type: parameter.scalar_type,
+                            actual_type: argument.scalar_type
+                        },
+                    false ->
+                        match argument.is_integer && !argument.integer_admitted {
+                            true ->
+                                ScalarBindResult {
+                                    status: BIND_ERR_ARGUMENT_INTEGER_OUTSIDE_TYPE,
+                                    bound_count: argument_index,
+                                    expected_count: param_table.length,
+                                    actual_count: arg_table.length,
+                                    offending_value_id: parameter.value_id,
+                                    expected_type: parameter.scalar_type,
+                                    actual_type: argument.scalar_type
+                                },
+                            false -> {
+                                bound_ids[argument_index] = parameter.value_id;
+                                bind_loop(param_table, arg_table, bound_ids, argument_index + 1u64)
+                            }
+                        }
+                }
+            },
+            false ->
+                ScalarBindResult {
+                    status: BIND_OK,
+                    bound_count: param_table.length,
+                    expected_count: param_table.length,
+                    actual_count: arg_table.length,
+                    offending_value_id: 0u64,
+                    expected_type: 0u32,
+                    actual_type: 0u32
+                }
+        }
+    }
+}
+
+public machine bind_boundary_scalar_arguments(
+    parameter_types: @[u32],
+    arguments: @[ScalarArgumentInput]
+) -> u8 {
+    match arguments.length != parameter_types.length {
+        true -> BIND_ERR_MALFORMED,
+        false -> check_loop(parameter_types, arguments, 0u64)
+    }
+
+    machine check_loop(
+        expected_types: @[u32],
+        arg_table: @[ScalarArgumentInput],
+        argument_index: u64
+    ) -> u8
+        requires expected_types.length == arg_table.length && argument_index <= expected_types.length
+        terminates by expected_types.length - argument_index
+    {
+        transition argument_index < expected_types.length {
+            true ->
+                match expected_types[argument_index] != arg_table[argument_index].scalar_type {
+                    true -> BIND_ERR_MALFORMED,
+                    false -> check_loop(expected_types, arg_table, argument_index + 1u64)
+                },
+            false -> BIND_OK
+        }
+    }
+}
+
+machine retains_directed_lender(
+    lender_param: StructuralParameterSpec,
+    child_param: StructuralParameterSpec,
+    lender_arg: StructuralArgumentValue,
+    child_arg: StructuralArgumentValue,
+    lender_source: StructuralArgumentSource,
+    child_source: StructuralArgumentSource,
+    lender_prov: StructuralArgumentProvenance,
+    child_prov: StructuralArgumentProvenance,
+    has_type_catalog: bool
+) -> bool {
+    match child_param.access == |af|::ACCESS_OWNED {
+        true -> false,
+        false -> {
+            let retained_mutable: bool = lender_param.access == |af|::ACCESS_MUTABLE_BORROW;
+            let mutable_lender_ok: bool = lender_param.access == |af|::ACCESS_MUTABLE_BORROW && lender_param.multiplicity == |af|::MULT_UNRESTRICTED
+                && lender_source.access == |af|::ACCESS_MUTABLE_BORROW && has_type_catalog && lender_prov.has_parameter && lender_prov.parameter_access == |af|::ACCESS_MUTABLE_BORROW
+                && lender_prov.parameter_multiplicity == |af|::MULT_UNRESTRICTED && |af|::path_starts_with(child_arg.path, lender_arg.path) && child_arg.path.len > lender_arg.path.len
+                && child_prov.suffix_has_non_view_segment && child_prov.suffix_stays_inline && lender_source.inline_storage_valid;
+            let owned_lender_ok: bool = lender_param.access == |af|::ACCESS_OWNED && lender_param.multiplicity == |af|::MULT_AFFINE && lender_source.access == |af|::ACCESS_OWNED;
+            let shared_from_mutable: bool = lender_param.access == |af|::ACCESS_SHARED_BORROW && lender_source.access == |af|::ACCESS_SHARED_BORROW
+                && lender_prov.has_parameter && lender_prov.parameter_access == |af|::ACCESS_MUTABLE_BORROW && lender_prov.parameter_multiplicity == |af|::MULT_UNRESTRICTED;
+            let shared_from_owned: bool = lender_param.access == |af|::ACCESS_SHARED_BORROW && lender_source.access == |af|::ACCESS_SHARED_BORROW
+                && lender_prov.has_parameter && lender_prov.parameter_access == |af|::ACCESS_OWNED && lender_prov.parameter_multiplicity == |af|::MULT_AFFINE;
+            let lender_mode_valid: bool = mutable_lender_ok || owned_lender_ok || shared_from_mutable || shared_from_owned;
+            match lender_mode_valid {
+                false -> false,
+                true -> {
+                    let effective_lender_access: u8 = match mutable_lender_ok || shared_from_mutable {
+                        true -> |af|::ACCESS_MUTABLE_BORROW,
+                        false -> |af|::ACCESS_OWNED
+                    };
+                    let shape_matches: bool = (retained_mutable || lender_source.path.len == 0u64) && |af|::path_starts_with(child_arg.path, lender_arg.path)
+                        && child_source.access == child_param.access && access_covers(effective_lender_access, child_param.access);
+                    match shape_matches {
+                        false -> false,
+                        true -> {
+                            let resolved_reference: bool = child_prov.has_reference_projection && child_prov.reference_identity == child_arg.opaque_identity
+                                && |af|::path_eq(child_prov.reference_path, child_arg.path);
+                            let lender_forwarded: bool = lender_prov.has_parameter && lender_prov.parameter_access == effective_lender_access
+                                && (lender_prov.parameter_access != |af|::ACCESS_OWNED || lender_prov.parameter_multiplicity == |af|::MULT_AFFINE);
+                            let child_forwarded: bool = child_prov.has_parameter && child_prov.parameter_access != |af|::ACCESS_OWNED && child_prov.parameter_multiplicity == |af|::MULT_UNRESTRICTED
+                                && access_covers(child_prov.parameter_access, child_source.access);
+                            let forwarded_parameter: bool = lender_forwarded && child_forwarded;
+                            lender_source.place_id == child_source.place_id || resolved_reference || forwarded_parameter
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine retains_source_lender_pair(
+    parameters: @[StructuralParameterSpec],
+    arguments: @[StructuralArgumentValue],
+    sources: @[StructuralArgumentSource],
+    provenance: @[StructuralArgumentProvenance],
+    has_type_catalog: bool,
+    first_index: u64,
+    second_index: u64
+) -> bool {
+    match first_index < parameters.length && second_index < parameters.length && first_index < arguments.length && second_index < arguments.length
+            && first_index < sources.length && second_index < sources.length && first_index < provenance.length && second_index < provenance.length {
+        false -> false,
+        true ->
+            retains_directed_lender(
+                parameters[first_index],
+                parameters[second_index],
+                arguments[first_index],
+                arguments[second_index],
+                sources[first_index],
+                sources[second_index],
+                provenance[first_index],
+                provenance[second_index],
+                has_type_catalog
+            ) || retains_directed_lender(
+                parameters[second_index],
+                parameters[first_index],
+                arguments[second_index],
+                arguments[first_index],
+                sources[second_index],
+                sources[first_index],
+                provenance[second_index],
+                provenance[first_index],
+                has_type_catalog
+            )
+    }
+}
+
+machine place_already_bound(
+    bound_places: @[u64],
+    bound_count: u64,
+    target_place_id: u64
+) -> bool
+    requires bound_count <= bound_places.length
+{
+    scan_loop(bound_places, bound_count, target_place_id, 0u64)
+
+    machine scan_loop(
+        places: @[u64],
+        limit: u64,
+        wanted_place: u64,
+        slot_index: u64
+    ) -> bool
+        requires limit <= places.length && slot_index <= limit
+        terminates by limit - slot_index
+    {
+        transition slot_index < limit {
+            true ->
+                match places[slot_index] == wanted_place {
+                    true -> true,
+                    false -> scan_loop(places, limit, wanted_place, slot_index + 1u64)
+                },
+            false -> false
+        }
+    }
+}
+
+public machine bind_structural_arguments(
+    parameters: @[StructuralParameterSpec],
+    arguments: @[StructuralArgumentValue],
+    sources: @[StructuralArgumentSource],
+    provenance: @[StructuralArgumentProvenance],
+    use_retained_sources: bool,
+    out_bound_places: @mutable [u64]
+) -> StructuralBindResult {
+    match arguments.length != parameters.length {
+        true ->
+            StructuralBindResult {
+                status: BIND_ERR_STRUCTURAL_ARGUMENT_COUNT,
+                bound_count: 0u64,
+                expected_count: parameters.length,
+                actual_count: arguments.length,
+                offending_place_id: 0u64,
+                offending_identity: 0u64,
+                expected_type: 0u64,
+                actual_type: 0u64
+            },
+        false -> {
+            let sources_invalid: bool = use_retained_sources && (sources.length != parameters.length || provenance.length != parameters.length);
+            match sources_invalid || parameters.length > out_bound_places.length {
+                true ->
+                    StructuralBindResult {
+                        status: BIND_ERR_MALFORMED,
+                        bound_count: 0u64,
+                        expected_count: parameters.length,
+                        actual_count: arguments.length,
+                        offending_place_id: 0u64,
+                        offending_identity: 0u64,
+                        expected_type: 0u64,
+                        actual_type: 0u64
+                    },
+                false -> bind_structural_loop(parameters, arguments, sources, provenance, use_retained_sources, out_bound_places, 0u64)
+            }
+        }
+    }
+
+    machine has_disallowed_aliasing(
+        param_table: @[StructuralParameterSpec],
+        arg_table: @[StructuralArgumentValue],
+        source_table: @[StructuralArgumentSource],
+        prov_table: @[StructuralArgumentProvenance],
+        check_retained: bool,
+        argument_index: u64,
+        previous_index: u64
+    ) -> bool
+        requires param_table.length == arg_table.length
+        requires argument_index < param_table.length
+        requires previous_index <= argument_index
+        terminates by argument_index - previous_index
+    {
+        transition previous_index < argument_index {
+            true -> {
+                let previous_param: StructuralParameterSpec = param_table[previous_index];
+                let previous_arg: StructuralArgumentValue = arg_table[previous_index];
+                let current_param: StructuralParameterSpec = param_table[argument_index];
+                let current_arg: StructuralArgumentValue = arg_table[argument_index];
+                let same_identity: bool = previous_arg.opaque_identity == current_arg.opaque_identity;
+                let exclusive_pair: bool = is_exclusive_access(previous_param.access) || is_exclusive_access(current_param.access);
+                let overlapping_paths: bool = structural_paths_may_overlap(previous_arg.path, current_arg.path);
+                let custody_active: bool = previous_param.multiplicity != |af|::MULT_UNRESTRICTED || current_param.multiplicity != |af|::MULT_UNRESTRICTED;
+                let conflict_without_retention: bool = same_identity && overlapping_paths && (custody_active || exclusive_pair);
+                let excused_by_lender: bool = match conflict_without_retention && check_retained {
+                    true -> retains_source_lender_pair(param_table, arg_table, source_table, prov_table, true, previous_index, argument_index),
+                    false -> false
+                };
+                match conflict_without_retention && !excused_by_lender {
+                    true -> true,
+                    false -> has_disallowed_aliasing(param_table, arg_table, source_table, prov_table, check_retained, argument_index, previous_index + 1u64)
+                }
+            },
+            false -> false
+        }
+    }
+
+    machine bind_structural_loop(
+        param_table: @[StructuralParameterSpec],
+        arg_table: @[StructuralArgumentValue],
+        source_table: @[StructuralArgumentSource],
+        prov_table: @[StructuralArgumentProvenance],
+        check_retained: bool,
+        bound_places: @mutable [u64],
+        argument_index: u64
+    ) -> StructuralBindResult
+        requires param_table.length == arg_table.length
+        requires param_table.length <= bound_places.length
+        requires argument_index <= param_table.length
+        terminates by param_table.length - argument_index
+    {
+        transition argument_index < param_table.length {
+            true -> {
+                let parameter: StructuralParameterSpec = param_table[argument_index];
+                let argument: StructuralArgumentValue = arg_table[argument_index];
+                let canonical_ok: bool = qualifications_canonical(argument.qual_count, argument.qual_0, argument.qual_1) && qualifications_canonical(
+                    argument.proj_qual_count,
+                    argument.proj_qual_0,
+                    argument.proj_qual_1
+                );
+                match !canonical_ok {
+                    true ->
+                        StructuralBindResult {
+                            status: BIND_ERR_STRUCTURAL_QUALIFICATIONS_NON_CANONICAL,
+                            bound_count: argument_index,
+                            expected_count: param_table.length,
+                            actual_count: arg_table.length,
+                            offending_place_id: parameter.place_id,
+                            offending_identity: argument.opaque_identity,
+                            expected_type: parameter.structural_type,
+                            actual_type: argument.structural_type
+                        },
+                    false ->
+                        match parameter.structural_type != argument.structural_type {
+                            true ->
+                                StructuralBindResult {
+                                    status: BIND_ERR_STRUCTURAL_ARGUMENT_TYPE,
+                                    bound_count: argument_index,
+                                    expected_count: param_table.length,
+                                    actual_count: arg_table.length,
+                                    offending_place_id: parameter.place_id,
+                                    offending_identity: argument.opaque_identity,
+                                    expected_type: parameter.structural_type,
+                                    actual_type: argument.structural_type
+                                },
+                            false -> {
+                                let quals_ok: bool = required_qualifications_satisfied(
+                                    parameter.qual_count,
+                                    parameter.qual_0,
+                                    parameter.qual_1,
+                                    argument.qual_count,
+                                    argument.qual_0,
+                                    argument.qual_1
+                                ) && required_qualifications_satisfied(
+                                    parameter.proj_qual_count,
+                                    parameter.proj_qual_0,
+                                    parameter.proj_qual_1,
+                                    argument.proj_qual_count,
+                                    argument.proj_qual_0,
+                                    argument.proj_qual_1
+                                );
+                                match !quals_ok {
+                                    true ->
+                                        StructuralBindResult {
+                                            status: BIND_ERR_STRUCTURAL_QUALIFICATION_MISSING,
+                                            bound_count: argument_index,
+                                            expected_count: param_table.length,
+                                            actual_count: arg_table.length,
+                                            offending_place_id: parameter.place_id,
+                                            offending_identity: argument.opaque_identity,
+                                            expected_type: parameter.structural_type,
+                                            actual_type: argument.structural_type
+                                        },
+                                    false ->
+                                        match has_disallowed_aliasing(param_table, arg_table, source_table, prov_table, check_retained, argument_index, 0u64) {
+                                            true ->
+                                                StructuralBindResult {
+                                                    status: BIND_ERR_STRUCTURAL_ARGUMENT_ALIASING,
+                                                    bound_count: argument_index,
+                                                    expected_count: param_table.length,
+                                                    actual_count: arg_table.length,
+                                                    offending_place_id: parameter.place_id,
+                                                    offending_identity: argument.opaque_identity,
+                                                    expected_type: parameter.structural_type,
+                                                    actual_type: argument.structural_type
+                                                },
+                                            false ->
+                                                match place_already_bound(@bound_places[..], argument_index, parameter.place_id) {
+                                                    true ->
+                                                        StructuralBindResult {
+                                                            status: BIND_ERR_DUPLICATE_PLACE,
+                                                            bound_count: argument_index,
+                                                            expected_count: param_table.length,
+                                                            actual_count: arg_table.length,
+                                                            offending_place_id: parameter.place_id,
+                                                            offending_identity: argument.opaque_identity,
+                                                            expected_type: parameter.structural_type,
+                                                            actual_type: argument.structural_type
+                                                        },
+                                                    false -> {
+                                                        bound_places[argument_index] = parameter.place_id;
+                                                        bind_structural_loop(
+                                                            param_table,
+                                                            arg_table,
+                                                            source_table,
+                                                            prov_table,
+                                                            check_retained,
+                                                            bound_places,
+                                                            argument_index + 1u64
+                                                        )
+                                                    }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                }
+            },
+            false ->
+                StructuralBindResult {
+                    status: BIND_OK,
+                    bound_count: param_table.length,
+                    expected_count: param_table.length,
+                    actual_count: arg_table.length,
+                    offending_place_id: 0u64,
+                    offending_identity: 0u64,
+                    expected_type: 0u64,
+                    actual_type: 0u64
+                }
+        }
+    }
+}
+
+public machine bind_structural_primitive_values(
+    primitive_params: @[PrimitiveParameterEntry],
+    arguments: @[PrimitiveValueArgument]
+) -> PrimitiveBindResult {
+    let expected_argument_count: u64 = count_supplied_primitive_params(primitive_params, 0u64, 0u64);
+    match expected_argument_count != arguments.length {
+        true ->
+            PrimitiveBindResult {
+                status: BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_COUNT,
+                bound_count: 0u64,
+                expected_count: expected_argument_count,
+                actual_count: arguments.length,
+                offending_argument_index: 0u32,
+                expected_type: 0u32,
+                actual_type: 0u32
+            },
+        false ->
+            match verify_zero_init_storage(primitive_params, 0u64) {
+                false ->
+                    PrimitiveBindResult {
+                        status: BIND_ERR_MALFORMED,
+                        bound_count: 0u64,
+                        expected_count: expected_argument_count,
+                        actual_count: arguments.length,
+                        offending_argument_index: 0u32,
+                        expected_type: 0u32,
+                        actual_type: 0u32
+                    },
+                true -> validate_primitive_args(primitive_params, arguments, expected_argument_count, 0u64)
+            }
+    }
+
+    machine count_supplied_primitive_params(
+        params: @[PrimitiveParameterEntry],
+        entry_index: u64,
+        counted: u64
+    ) -> u64
+        requires entry_index <= params.length && counted <= entry_index
+        terminates by params.length - entry_index
+    {
+        transition entry_index < params.length {
+            true -> {
+                let next_counted: u64 = match params[entry_index].zero_initialized {
+                    true -> counted,
+                    false -> counted + 1u64
+                };
+                count_supplied_primitive_params(params, entry_index + 1u64, next_counted)
+            },
+            false -> counted
+        }
+    }
+
+    machine verify_zero_init_storage(
+        params: @[PrimitiveParameterEntry],
+        entry_index: u64
+    ) -> bool
+        requires entry_index <= params.length
+        terminates by params.length - entry_index
+    {
+        transition entry_index < params.length {
+            true -> {
+                let entry: PrimitiveParameterEntry = params[entry_index];
+                match entry.zero_initialized && !entry.has_existing_storage {
+                    true -> false,
+                    false -> verify_zero_init_storage(params, entry_index + 1u64)
+                }
+            },
+            false -> true
+        }
+    }
+
+    machine find_primitive_param(
+        params: @[PrimitiveParameterEntry],
+        target_arg_index: u32,
+        entry_index: u64
+    ) -> u64
+        requires entry_index <= params.length
+        terminates by params.length - entry_index
+    {
+        transition entry_index < params.length {
+            true ->
+                match params[entry_index].argument_index == target_arg_index {
+                    true -> entry_index,
+                    false -> find_primitive_param(params, target_arg_index, entry_index + 1u64)
+                },
+            false -> params.length
+        }
+    }
+
+    machine arg_index_seen_earlier(
+        arg_table: @[PrimitiveValueArgument],
+        current_index: u64,
+        target_arg_index: u32,
+        scan_index: u64
+    ) -> bool
+        requires current_index <= arg_table.length && scan_index <= current_index
+        terminates by current_index - scan_index
+    {
+        transition scan_index < current_index {
+            true ->
+                match arg_table[scan_index].argument_index == target_arg_index {
+                    true -> true,
+                    false -> arg_index_seen_earlier(arg_table, current_index, target_arg_index, scan_index + 1u64)
+                },
+            false -> false
+        }
+    }
+
+    machine validate_primitive_args(
+        params: @[PrimitiveParameterEntry],
+        arg_table: @[PrimitiveValueArgument],
+        expected_count: u64,
+        arg_slot: u64
+    ) -> PrimitiveBindResult
+        requires arg_slot <= arg_table.length
+        terminates by arg_table.length - arg_slot
+    {
+        transition arg_slot < arg_table.length {
+            true -> {
+                let argument: PrimitiveValueArgument = arg_table[arg_slot];
+                let param_slot: u64 = find_primitive_param(params, argument.argument_index, 0u64);
+                match param_slot < params.length {
+                    false ->
+                        PrimitiveBindResult {
+                            status: BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_INVALID,
+                            bound_count: arg_slot,
+                            expected_count: expected_count,
+                            actual_count: arg_table.length,
+                            offending_argument_index: argument.argument_index,
+                            expected_type: 0u32,
+                            actual_type: argument.scalar_type
+                        },
+                    true -> {
+                        let parameter: PrimitiveParameterEntry = params[param_slot];
+                        match parameter.zero_initialized || parameter.has_existing_storage || arg_index_seen_earlier(
+                                arg_table,
+                                arg_slot,
+                                argument.argument_index,
+                                0u64
+                            ) {
+                            true ->
+                                PrimitiveBindResult {
+                                    status: BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_INVALID,
+                                    bound_count: arg_slot,
+                                    expected_count: expected_count,
+                                    actual_count: arg_table.length,
+                                    offending_argument_index: argument.argument_index,
+                                    expected_type: parameter.expected_scalar_type,
+                                    actual_type: argument.scalar_type
+                                },
+                            false ->
+                                match argument.scalar_type != parameter.expected_scalar_type || !argument.belongs_to_type {
+                                    true ->
+                                        PrimitiveBindResult {
+                                            status: BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_TYPE,
+                                            bound_count: arg_slot,
+                                            expected_count: expected_count,
+                                            actual_count: arg_table.length,
+                                            offending_argument_index: argument.argument_index,
+                                            expected_type: parameter.expected_scalar_type,
+                                            actual_type: argument.scalar_type
+                                        },
+                                    false -> validate_primitive_args(params, arg_table, expected_count, arg_slot + 1u64)
+                                }
+                        }
+                    }
+                }
+            },
+            false ->
+                PrimitiveBindResult {
+                    status: BIND_OK,
+                    bound_count: arg_table.length,
+                    expected_count: expected_count,
+                    actual_count: arg_table.length,
+                    offending_argument_index: 0u32,
+                    expected_type: 0u32,
+                    actual_type: 0u32
+                }
+        }
+    }
+}

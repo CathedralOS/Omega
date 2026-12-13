@@ -2,6 +2,7 @@ use memory_ordering_and_layouts.omg as mol;
 use result_custody_and_entry_results.omg as rcer;
 use adapters_and_observations.omg as aao;
 use aggregate_plans.omg as ap;
+use boundary_value_errors.omg as bve;
 
 public trait InterpreterEmbeddingBoundaryValuesTests {
     machine run()
@@ -15,8 +16,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -511,4 +511,61 @@ public machine test_aggregate_plan_summaries_and_indexed_lookup()
     let missing_fields: [|ap|::RecordFieldDescriptor; 1] = [|ap|::RecordFieldDescriptor { field_kind: |ap|::AGGREGATE_FIELD_STRUCTURAL, child_structural_type_id: 99u64, is_erased: false }];
     let missing_summary: |ap|::AggregateSummaryResult = |ap|::summarize_record_aggregate_single_pass(@missing_fields[..], 1u64, @dense_nodes[..], 3u64);
     require_true(!missing_summary.is_valid);
+}
+
+public machine test_boundary_value_errors_catalog_and_wrapping()
+    satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    crashes? Trap
+{
+    require_true(!|bve|::interpret_error_is_valid_kind(|bve|::ERR_NONE));
+    require_true(|bve|::interpret_error_is_valid_kind(|bve|::ERR_UNSUPPLIED_ERASED_ENTRY_INPUTS));
+    require_true(|bve|::interpret_error_is_valid_kind(|bve|::ERR_STORAGE_ALLOCATION_FAILED));
+    require_true(!|bve|::interpret_error_is_valid_kind(88u16));
+
+    // Malformed carries caller check line
+    let malformed_err: |bve|::InterpretErrorRecord = |bve|::interpret_error_malformed(277u32);
+    require_true(malformed_err.kind == |bve|::ERR_VERIFIED_OPERATION_MALFORMED && malformed_err.check_line == 277u32);
+
+    // Undetermined NaN bits and host address mixed helpers
+    let nan_err: |bve|::InterpretErrorRecord = |bve|::interpret_error_undetermined_nan_bits();
+    require_true(nan_err.kind == |bve|::ERR_UNSUPPORTED_SEMANTIC_VARIANT && nan_err.stage_code == |bve|::VARIANT_REASON_UNDETERMINED_NAN_BITS);
+    let mixed_err: |bve|::InterpretErrorRecord = |bve|::interpret_error_host_address_mixed();
+    require_true(mixed_err.kind == |bve|::ERR_HOST_ADDRESS_MIXED);
+
+    // Proof defect vs host refusal vs context wrappers
+    let obligation_err: |bve|::InterpretErrorRecord = |bve|::interpret_error_scalar_obligation_violated(42u64);
+    require_true(|bve|::interpret_error_is_proof_defect(obligation_err) && obligation_err.primary_id == 42u64);
+    let work_err: |bve|::InterpretErrorRecord = |bve|::interpret_error_from_work_meter(7u32);
+    require_true(work_err.kind == |bve|::ERR_WORK && work_err.primary_id == 7u64);
+
+    // `in_argument_preparation` preserves `EffectRejected` directly without re-wrapping
+    let host_refusal: |bve|::InterpretErrorRecord = |bve|::interpret_error_effect_rejected(99u64, 13u32);
+    require_true(|bve|::interpret_error_is_host_refusal(host_refusal));
+    let kept_refusal: |bve|::InterpretErrorRecord = |bve|::interpret_error_in_argument_preparation(host_refusal, 5u16);
+    require_true(kept_refusal.kind == |bve|::ERR_EFFECT_REJECTED && kept_refusal.primary_id == 99u64);
+
+    // `in_argument_preparation` wraps other errors and preserves root wrapped_kind on re-wrap
+    let wrapped_arg: |bve|::InterpretErrorRecord = |bve|::interpret_error_in_argument_preparation(malformed_err, 3u16);
+    require_true(wrapped_arg.kind == |bve|::ERR_STRUCTURAL_ARGUMENT_PREPARATION && wrapped_arg.stage_code == 3u16 && wrapped_arg.wrapped_kind == |bve|::ERR_VERIFIED_OPERATION_MALFORMED);
+    let rewrapped_arg: |bve|::InterpretErrorRecord = |bve|::interpret_error_in_argument_preparation(wrapped_arg, 4u16);
+    require_true(rewrapped_arg.kind == |bve|::ERR_STRUCTURAL_ARGUMENT_PREPARATION && rewrapped_arg.stage_code == 4u16 && rewrapped_arg.wrapped_kind == |bve|::ERR_VERIFIED_OPERATION_MALFORMED);
+
+    // `in_reference_formation`, `ExecutionSite`, and `StructuralReplacement` wrappers
+    let ref_err: |bve|::InterpretErrorRecord = |bve|::interpret_error_in_reference_formation(mixed_err, 9u16);
+    require_true(ref_err.kind == |bve|::ERR_REFERENCE_FORMATION && ref_err.stage_code == 9u16 && ref_err.wrapped_kind == |bve|::ERR_HOST_ADDRESS_MIXED);
+    let site_err: |bve|::InterpretErrorRecord = |bve|::interpret_error_at_execution_site(1u64, 2u64, true, 3u64, true, 12u32, host_refusal);
+    require_true(|bve|::interpret_error_is_context_wrapper(site_err) && site_err.primary_id == 1u64 && site_err.secondary_id == 2u64 && site_err.tertiary_id == 3u64
+        && site_err.operation_tag == 12u32 && site_err.wrapped_kind == |bve|::ERR_EFFECT_REJECTED);
+    let repl_err: |bve|::InterpretErrorRecord = |bve|::interpret_error_in_structural_replacement(8u64, 2u16, obligation_err);
+    require_true(|bve|::interpret_error_is_context_wrapper(repl_err) && repl_err.primary_id == 8u64 && repl_err.wrapped_kind == |bve|::ERR_SCALAR_OBLIGATION_VIOLATED);
+
+    // TerminalArtifactInterpretError layers
+    let art_sync: |bve|::ArtifactErrorRecord = |bve|::artifact_error_from_synchronization(11u32);
+    let art_dec: |bve|::ArtifactErrorRecord = |bve|::artifact_error_from_artifact_decode(22u32);
+    let art_sem: |bve|::ArtifactErrorRecord = |bve|::artifact_error_from_semantic_decode(33u32);
+    let art_exec: |bve|::ArtifactErrorRecord = |bve|::artifact_error_from_execution(site_err);
+    require_true(art_sync.layer == |bve|::ARTIFACT_ERR_SYNCHRONIZATION && art_sync.cause_code == 11u32);
+    require_true(art_dec.layer == |bve|::ARTIFACT_ERR_ARTIFACT_DECODE && art_dec.cause_code == 22u32);
+    require_true(art_sem.layer == |bve|::ARTIFACT_ERR_SEMANTIC_DECODE && art_sem.cause_code == 33u32);
+    require_true(art_exec.layer == |bve|::ARTIFACT_ERR_EXECUTION && art_exec.execution_error.kind == |bve|::ERR_EXECUTION_SITE);
 }
