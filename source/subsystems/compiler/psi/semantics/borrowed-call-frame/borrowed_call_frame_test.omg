@@ -81,6 +81,42 @@ public machine test_numeric_storage_and_opened_callbacks()
     assert_true(!bad_open.ok);
 }
 
+public machine test_opened_callback_write_count()
+    satisfies BorrowedCallFrameTests::run
+    crashes? Trap
+{
+    let envelope: |bcf|::CallableEnvelopeSpec = |bcf|::CallableEnvelopeSpec { .. };
+    let shared: |bcf|::OpenedCallbackArgSpec = |bcf|::OpenedCallbackArgSpec {
+        access: |bcf|::ACCESS_SHARED_BORROW,
+        concrete_is_numeric: true,
+        concrete_shared_mut: |bcf|::SHARED_MUT_NONE,
+        ..
+    };
+    let writable: |bcf|::OpenedCallbackArgSpec = |bcf|::OpenedCallbackArgSpec {
+        access: |bcf|::ACCESS_MUTABLE_BORROW,
+        concrete_is_numeric: true,
+        home_path_static: true,
+        ..
+    };
+    mutable inputs: [|bcf|::OpenedCallbackArgSpec; 3] = [shared, writable, writable];
+    let read_only: |bcf|::FrameWriteSummary = |bcf|::evaluate_local_opened_callback(true, envelope, 0u64, 0u64, 1u64, @inputs[..1u64]);
+    assert_true(read_only.ok && read_only.region_count == 0u64);
+    let mixed: |bcf|::FrameWriteSummary = |bcf|::evaluate_local_opened_callback(true, envelope, 0u64, 0u64, 3u64, @inputs[..]);
+    assert_true(mixed.ok && mixed.region_count == 2u64);
+    let missing: |bcf|::FrameWriteSummary = |bcf|::evaluate_local_opened_callback(true, envelope, 0u64, 0u64, 2u64, @inputs[..]);
+    assert_true(!missing.ok && missing.region_count == 0u64);
+    inputs[2u64].access = |bcf|::ACCESS_OWNED;
+    let owned: |bcf|::FrameWriteSummary = |bcf|::evaluate_local_opened_callback(true, envelope, 0u64, 0u64, 3u64, @inputs[..]);
+    assert_true(!owned.ok && owned.region_count == 0u64);
+    inputs[2u64].access = |bcf|::ACCESS_WRITE_ONLY_BORROW;
+    let write_only: |bcf|::FrameWriteSummary = |bcf|::evaluate_local_opened_callback(true, envelope, 0u64, 0u64, 3u64, @inputs[..]);
+    assert_true(!write_only.ok && write_only.region_count == 0u64);
+    inputs[2u64] = writable;
+    inputs[2u64].home_path_static = false;
+    let dynamic: |bcf|::FrameWriteSummary = |bcf|::evaluate_local_opened_callback(true, envelope, 0u64, 0u64, 3u64, @inputs[..]);
+    assert_true(!dynamic.ok && dynamic.region_count == 0u64)
+}
+
 public machine test_frame_rejects_partial_writes()
     satisfies BorrowedCallFrameTests::run
     crashes? Trap
