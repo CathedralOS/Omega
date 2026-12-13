@@ -6,7 +6,7 @@ use crate::engine::execution::TerminalExecution;
 use crate::storage::byte_sequences::storage::ByteSequenceStorage;
 use crate::storage::record::storage::ConstructorStorage;
 use crate::storage::structural_storage::contents::{
-    self, StorageLeafKind, TerminalStorageContents,
+    self, StorageLeaf, StorageLeafKind, TerminalBoundaryStorageValue, TerminalStorageContents,
 };
 use semantic_vocabulary::CanonicalStructuralPathSegment;
 use std::sync::Arc;
@@ -81,6 +81,37 @@ fn partition_point_sorted<T>(entries: &[T], mut predicate: impl FnMut(&T) -> boo
         return 1;
     }
     1 + entries[1..last_index].partition_point(predicate)
+}
+
+fn visible_completion_leaves(leaves: &[StorageLeaf]) -> impl Iterator<Item = &StorageLeaf> {
+    leaves.iter().filter(|leaf| {
+        matches!(
+            leaf.kind,
+            StorageLeafKind::Scalar { .. } | StorageLeafKind::Case { .. }
+        )
+    })
+}
+
+// Count every returned value before staging, even after the first case change.
+fn completion_changes_case(
+    leaves: &[StorageLeaf],
+    mut original: &[TerminalBoundaryStorageValue],
+    value_count: usize,
+) -> Result<bool, TerminalInterpretError> {
+    let mut visible_count = 0;
+    let mut changed = false;
+    for leaf in visible_completion_leaves(leaves) {
+        visible_count += 1;
+        if !changed && let StorageLeafKind::Case { case, .. } = leaf.kind {
+            changed =
+                advance_sorted_by_path(&mut original, &leaf.path, |value| value.path.as_slice())
+                    .is_none_or(|value| value.contents != TerminalStorageContents::Case(case));
+        }
+    }
+    if visible_count != value_count {
+        return Err(malformed());
+    }
+    Ok(changed)
 }
 
 pub(crate) fn stage(
@@ -169,30 +200,9 @@ pub(crate) fn stage(
         Some(&buffer.values),
     )?
     .leaves;
-    let mut visible = Vec::with_capacity(leaves.len());
-    for leaf in &leaves {
-        if matches!(
-            leaf.kind,
-            StorageLeafKind::Scalar { .. } | StorageLeafKind::Case { .. }
-        ) {
-            visible.push(leaf);
-        }
-    }
-    if visible.len() != buffer.values.len() {
-        return Err(malformed());
-    }
-    let mut remaining_original_values = binding.original.as_slice();
-    let changed_case = visible.iter().any(|leaf| {
-        let StorageLeafKind::Case { case, .. } = leaf.kind else {
-            return false;
-        };
-        advance_sorted_by_path(&mut remaining_original_values, &leaf.path, |value| {
-            value.path.as_slice()
-        })
-        .is_none_or(|value| value.contents != TerminalStorageContents::Case(case))
-    });
+    let changed_case = completion_changes_case(&leaves, &binding.original, buffer.values.len())?;
     if changed_case && !binding.normal_qualifications.is_empty() {
-        let changed = visible
+        let changed = leaves
             .iter()
             .filter_map(|leaf| match &leaf.kind {
                 StorageLeafKind::Case {
@@ -209,7 +219,7 @@ pub(crate) fn stage(
     }
     let mut staged = ConstructorStorage::new(execution.account.as_ref());
     let mut remaining_scalars = binding.scalars.as_slice();
-    for (leaf, value) in visible.into_iter().zip(&buffer.values) {
+    for (leaf, value) in visible_completion_leaves(&leaves).zip(&buffer.values) {
         leaf.validate_value(value).map_err(|reason| {
             TerminalInterpretError::StructuralArgumentPreparation {
                 stage: "validate completed storage contents",
@@ -421,4 +431,64 @@ pub(crate) fn commit(
         references.publish(execution)?;
     }
     Ok(())
+}
+
+#[test]
+fn completion_leaves_keep_value_order_and_count_after_a_case_change() {
+    use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
+    use CanonicalStructuralPathSegment::FixedIndex;
+    use semantic_vocabulary::{ScalarType, StructuralCaseId, StructuralTypeId};
+
+    let home = || StructuralRuntimePlace {
+        opaque_identity: 7,
+        path: Vec::new(),
+    };
+    let ty = StructuralTypeId::new(1).unwrap();
+    let case = StructuralCaseId::new(1).unwrap();
+    let leaves = [
+        StorageLeaf {
+            path: vec![FixedIndex(0)],
+            kind: StorageLeafKind::Case {
+                destination: home(),
+                structural_type: ty,
+                case,
+            },
+        },
+        StorageLeaf {
+            path: vec![FixedIndex(1)],
+            kind: StorageLeafKind::Opaque {
+                destination: home(),
+                declaration: ty,
+            },
+        },
+        StorageLeaf {
+            path: vec![FixedIndex(2)],
+            kind: StorageLeafKind::Scalar {
+                destination: PrimitiveStorageEndpoint::Scalar(home()),
+                scalar: ScalarType::Boolean,
+                restriction: None,
+                stored_scalar: ScalarType::Boolean,
+            },
+        },
+    ];
+    let mut original = [TerminalBoundaryStorageValue {
+        path: vec![FixedIndex(0)],
+        contents: TerminalStorageContents::Case(case),
+    }];
+    assert!(
+        visible_completion_leaves(&leaves)
+            .map(|leaf| leaf.path[0])
+            .eq([FixedIndex(0), FixedIndex(2)])
+    );
+    assert_eq!(completion_changes_case(&leaves, &original, 2), Ok(false));
+    assert_eq!(completion_changes_case(&leaves, &[], 2), Ok(true));
+    original[0].contents = TerminalStorageContents::Case(StructuralCaseId::new(2).unwrap());
+    assert_eq!(completion_changes_case(&leaves, &original, 2), Ok(true));
+    for count in [1, 3] {
+        assert!(matches!(
+            completion_changes_case(&leaves, &original, count),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+    }
+    assert_eq!(completion_changes_case(&leaves[1..2], &[], 0), Ok(false));
 }

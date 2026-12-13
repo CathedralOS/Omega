@@ -25,6 +25,8 @@ public const COMPLETION_STATUS_NEW_BYTE_FIELD: u8 = 8u8;
 public const STORAGE_LEAF_KIND_OTHER: u8 = 0u8;
 public const STORAGE_LEAF_KIND_OPAQUE: u8 = 1u8;
 public const STORAGE_LEAF_KIND_BYTE_FIELD: u8 = 2u8;
+public const STORAGE_LEAF_KIND_SCALAR: u8 = 3u8;
+public const STORAGE_LEAF_KIND_CASE: u8 = 4u8;
 
 public const REF_RESULT_OK: u8 = 0u8;
 public const REF_RESULT_ACCESS_MISMATCH: u8 = 1u8;
@@ -491,6 +493,65 @@ machine advance_sorted_leaf_cursor(
                 true -> advance_sorted_leaf_cursor(sorted_leaves, leaf_count, cursor_index + 1u64, target_path_key),
                 false -> cursor_index
             }
+    }
+}
+
+public data CompletionLeafScan [copy] {
+    count_matches: bool;
+    changed_case: bool;
+}
+
+// Only scalar and case leaves consume values. A case summary carries its
+// selected case ID in declaration_id. Both input spans are in path order.
+public machine scan_completion_leaves(
+    original: @[SortedStorageLeafSummary],
+    leaves: @[SortedStorageLeafSummary],
+    value_count: u64
+) -> CompletionLeafScan {
+    scan_completion_leaves_loop(original, leaves, value_count, 0u64, 0u64, 0u64, false)
+}
+
+machine scan_completion_leaves_loop(
+    original: @[SortedStorageLeafSummary],
+    leaves: @[SortedStorageLeafSummary],
+    value_count: u64,
+    index: u64,
+    visible_count: u64,
+    cursor: u64,
+    changed: bool
+) -> CompletionLeafScan
+    requires index <= leaves.length
+    requires visible_count <= index
+    requires cursor <= original.length
+    terminates by leaves.length - index
+{
+    match index < leaves.length {
+        false -> CompletionLeafScan {
+                count_matches: visible_count == value_count,
+                changed_case: visible_count == value_count && changed
+            },
+        true -> {
+            let leaf: SortedStorageLeafSummary = leaves[index];
+            let is_case: bool = leaf.leaf_kind == STORAGE_LEAF_KIND_CASE;
+            let next_count: u64 = match is_case || leaf.leaf_kind == STORAGE_LEAF_KIND_SCALAR {
+                true -> visible_count + 1u64,
+                false -> visible_count
+            };
+            match is_case && !changed {
+                false -> scan_completion_leaves_loop(original, leaves, value_count, index + 1u64, next_count, cursor, changed),
+                true -> {
+                    let hit: u64 = advance_sorted_leaf_cursor(original, original.length, cursor, leaf.path_key);
+                    match hit < original.length {
+                        false -> scan_completion_leaves_loop(original, leaves, value_count, index + 1u64, next_count, hit, true),
+                        true -> {
+                            let prior: SortedStorageLeafSummary = original[hit];
+                            let different: bool = prior.path_key != leaf.path_key || prior.leaf_kind != STORAGE_LEAF_KIND_CASE || prior.declaration_id != leaf.declaration_id;
+                            scan_completion_leaves_loop(original, leaves, value_count, index + 1u64, next_count, hit + 1u64, different)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
