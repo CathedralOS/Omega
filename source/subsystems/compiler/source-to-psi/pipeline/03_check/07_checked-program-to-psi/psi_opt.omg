@@ -3492,7 +3492,7 @@ public machine optimize_checked_ir(
         st.preopt_slot = |arena|::push_preopt_summary(prog, did16, cs.derived_crashes, cs.derived_reaches, 0, eff_mask, 1);
         // Empty selection or full rollback: literal identity (zero IR mutations):
         transition eff_mask == 0 {
-            true -> finish_identity(disable_mask != 0, st),
+            true -> finish_identity(eff_mask != req_mask, st),
             _ -> run_passes(ir, cs, req_mask, eff_mask, st)
         }
     }
