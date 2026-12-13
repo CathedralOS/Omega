@@ -289,22 +289,32 @@ machine OmegaParser::parse_set_streaming(@mutable self, source: @[u8]) {
     }
 }
 
-// Unit parsing appends into the same arenas only after independent lexical
-// preflight. All retained spans stay absolute; lookup recovers their exact
-// source owner from the admitted disjoint ranges.
+// Demand discovery and the following parse share one immutable source view.
+// Keep this evidence on the call stack. Direct parses, retries and individual
+// slices always perform their own lexical preflight.
+data OmegaUnitPreflight {
+    case Required;
+    case DemandedUnitsAccepted;
+}
+
 machine OmegaParser::parse_set(@mutable self, source: @[u8]) {
-    self.parse_unit_set(source, 0);
+    self.parse_unit_set(source, 0, OmegaUnitPreflight::Required);
 }
 
 // A Build resolves Product designators against declarations. Inline provider
 // bodies still establish their forwarding contracts. Ordinary Product bodies
 // own no Build choices and are read in full when the compiler checks the Product.
 machine OmegaParser::parse_build_designators(@mutable self, source: @[u8]) {
-    self.parse_unit_set(source, 1);
+    self.parse_demanded_designators(source, OmegaUnitPreflight::Required);
+}
+
+machine OmegaParser::parse_demanded_designators(@mutable self, source: @[u8], preflight: OmegaUnitPreflight) {
+    self.parse_unit_set(source, 1, preflight);
     self.defer_free_bodies = 0;
 }
 
-machine OmegaParser::parse_unit_set(@mutable self, source: @[u8], defer_free_bodies: i32) {
+machine OmegaParser::parse_unit_set(@mutable self, source: @[u8], defer_free_bodies: i32,
+    preflight: OmegaUnitPreflight) {
     self.defer_free_bodies = defer_free_bodies;
     self.streaming = 0;
     self.reset_syntax();
@@ -334,8 +344,8 @@ machine OmegaParser::parse_unit_set(@mutable self, source: @[u8], defer_free_bod
         }
     }
     machine declarations(index: i32) {
-        self.append_unit(source[0..self.sources.units[index].end],
-            self.sources.units[index].start);
+        self.append_demanded_unit(source[0..self.sources.units[index].end],
+            self.sources.units[index].start, preflight);
         transition self.status {
             OmegaParserStatus::Complete -> unit(index + 1)
             _ -> return
@@ -472,6 +482,11 @@ machine OmegaParser::path_rows_fit(@mutable self, needed: i32) -> i32 {
 }
 
 machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) {
+    self.append_demanded_unit(source, unit_start, OmegaUnitPreflight::Required);
+}
+
+machine OmegaParser::append_demanded_unit(@mutable self, source: @[u8], unit_start: i32,
+    preflight: OmegaUnitPreflight) {
     self.unit_first_type_reference = self.build_type_pool_active * self.type_reference_count;
     self.unit_first_path_member = self.build_type_pool_active * self.member_count;
     self.cursor = unit_start;
@@ -689,12 +704,22 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.resource = OmegaParserResource::None;
     self.resource_limit = 0;
     self.resource_requested = 0;
-    let lexer: OmegaLexScan = self.scan;
-    lexer.validate_lexical(source[unit_start..source.len]);
-    self.scan = lexer;
-    transition self.scan.accepted {
-        1 -> grammar()
-        _ -> lexical_failure()
+    transition preflight {
+        OmegaUnitPreflight::DemandedUnitsAccepted -> accepted()
+        _ -> validate()
+    }
+    machine accepted() {
+        self.scan.reset(source.len - unit_start);
+        transition true { true -> grammar() }
+    }
+    machine validate() {
+        let lexer: OmegaLexScan = self.scan;
+        lexer.validate_lexical(source[unit_start..source.len]);
+        self.scan = lexer;
+        transition self.scan.accepted {
+            1 -> grammar()
+            _ -> lexical_failure()
+        }
     }
     machine grammar() { self.read_unit_grammar(source, OmegaGrammarGoal::SourceUnit); }
     machine lexical_failure() {

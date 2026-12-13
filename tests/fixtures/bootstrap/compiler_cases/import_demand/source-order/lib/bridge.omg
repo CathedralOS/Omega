@@ -1,0 +1,1 @@
+public machine answer(value: u8) -> u8 { value } /* first

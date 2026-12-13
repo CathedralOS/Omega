@@ -45,15 +45,19 @@ machine OmegaScalarCompiler::enqueue_demanded_span(@mutable self, span: OmegaRel
 // Scan top-level `use` statements in one already-demanded unit and enqueue
 // every resolved target unit. Lexical or import syntax errors stop scanning
 // here and are reported when the full parser reads this demanded unit.
-machine OmegaScalarCompiler::scan_unit_demands(@mutable self, source: @[u8], unit: i32, limit: i32) {
+machine OmegaScalarCompiler::scan_unit_demands(@mutable self, source: @[u8], unit: i32, limit: i32) -> i32 {
     let start: i32 = self.parser.sources.units[unit].start;
     let end: i32 = self.parser.sources.units[unit].end;
     let lexer: OmegaLexScan = self.parser.scan;
     let extent: i32 = lexer.validated_import_extent(source[start..end]);
     self.parser.scan = lexer;
     transition self.parser.scan.accepted {
-        1 -> self.scan_unit_imports(source, unit, limit, start, start + extent, end)
-        _ -> return
+        1 -> imports(start, start + extent, end)
+        _ -> return 0
+    }
+    machine imports(start: i32, search_end: i32, end: i32) {
+        self.scan_unit_imports(source, unit, limit, start, search_end, end);
+        return 1;
     }
 }
 
@@ -126,34 +130,40 @@ machine OmegaScalarCompiler::scan_unit_imports(@mutable self, source: @[u8], uni
     }
 }
 
-machine OmegaScalarCompiler::expand_demanded_units(@mutable self, source: @[u8], limit: i32) {
-    transition true { true -> step() }
-    machine step() {
+// A unit is marked demanded exactly when queued. Visit the entire queue
+// even after a failed preflight, so discovery order cannot decide which
+// error is reported. Any failure restores ordinary source-order validation.
+machine OmegaScalarCompiler::expand_demanded_units(@mutable self, source: @[u8], limit: i32) -> OmegaUnitPreflight {
+    transition true { true -> step(OmegaUnitPreflight::DemandedUnitsAccepted) }
+    machine step(preflight: OmegaUnitPreflight) {
         transition self.construction.demand_head < self.construction.demand_tail {
-            true -> visit(self.construction.demand_queue[self.construction.demand_head])
-            _ -> return
+            true -> visit(self.construction.demand_queue[self.construction.demand_head], preflight)
+            _ -> return preflight
         }
     }
-    machine visit(unit: i32) {
+    machine visit(unit: i32, preflight: OmegaUnitPreflight) {
         self.construction.demand_head = self.construction.demand_head + 1;
-        self.scan_unit_demands(source, unit, limit);
-        transition true { true -> step() }
+        transition self.scan_unit_demands(source, unit, limit) {
+            1 -> step(preflight)
+            _ -> step(OmegaUnitPreflight::Required)
+        }
     }
 }
 
 // A Build activation demands only its own Build unit and the Product units
 // reached through its explicit `use` edges.
-machine OmegaScalarCompiler::discover_build_demand(@mutable self, source: @[u8], config: i32) {
+machine OmegaScalarCompiler::discover_build_demand(@mutable self, source: @[u8], config: i32) -> OmegaUnitPreflight {
     self.reset_demand();
     self.enqueue_demanded_unit(config, config + 1);
-    self.expand_demanded_units(source, config);
+    let preflight: OmegaUnitPreflight = self.expand_demanded_units(source, config);
     self.parser.reset_syntax();
+    return preflight;
 }
 
 // Product checking demands every unit of the subject package (including unused
 // declarations), Build-selected provider/entry/ceiling owners, and their
 // transitive `use` closure. Unreferenced files in dependency packages stay out.
-machine OmegaScalarCompiler::discover_product_demand(@mutable self, source: @[u8]) {
+machine OmegaScalarCompiler::discover_product_demand(@mutable self, source: @[u8]) -> OmegaUnitPreflight {
     let count: i32 = self.parser.sources.unit_count;
     let subject: i32 = self.parser.sources.units[self.entry_unit].package;
     self.reset_demand();
@@ -209,7 +219,8 @@ machine OmegaScalarCompiler::discover_product_demand(@mutable self, source: @[u8
         transition true { true -> formations(index + 1, count) }
     }
     machine finish(count: i32) {
-        self.expand_demanded_units(source, count);
+        let preflight: OmegaUnitPreflight = self.expand_demanded_units(source, count);
         self.parser.reset_syntax();
+        return preflight;
     }
 }

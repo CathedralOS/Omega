@@ -651,26 +651,26 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     }
     machine products() {
         self.build.product_subject_package = self.parser.sources.units[entry_unit].package;
-        self.discover_build_demand(source, config);
+        let preflight: OmegaUnitPreflight = self.discover_build_demand(source, config);
         self.parser.sources.unit_count = config;
-        self.parser.parse_build_designators(source);
+        self.parser.parse_demanded_designators(source, preflight);
         self.parser.sources.unit_count = config + 1;
         transition self.parser.status {
-            OmegaParserStatus::Complete -> scope(self.parser.machine_count, self.parser.use_count, self.parser.root_count)
+            OmegaParserStatus::Complete -> scope(self.parser.machine_count, self.parser.use_count, self.parser.root_count, preflight)
             _ -> product_failure()
         }
     }
     machine product_failure() { self.build.product_parse_failed = 1; return 0; }
-    machine scope(machines: i32, imports: i32, roots: i32) {
+    machine scope(machines: i32, imports: i32, roots: i32, preflight: OmegaUnitPreflight) {
         self.parser.unit_index = config;
         self.parser.retain_unit_namespace(source, config, self.parser.sources.units[config].path);
         transition self.parser.status {
-            OmegaParserStatus::Complete -> parse(machines, imports, roots, self.parser.sources.units[config])
+            OmegaParserStatus::Complete -> parse(machines, imports, roots, self.parser.sources.units[config], preflight)
             _ -> return 0
         }
     }
-    machine parse(machines: i32, imports: i32, roots: i32, row: OmegaSourceUnit) {
-        self.parser.append_unit(source[0..row.end], row.start);
+    machine parse(machines: i32, imports: i32, roots: i32, row: OmegaSourceUnit, preflight: OmegaUnitPreflight) {
+        self.parser.append_demanded_unit(source[0..row.end], row.start, preflight);
         transition self.parser.status {
             OmegaParserStatus::Complete -> configuration(machines, imports, roots)
             _ -> return 0

@@ -5,3 +5,6 @@ malformed-suffix	refuse	1	0	/* not closed
 missing-alias	refuse	1	0	;
 demanded-error	refuse	1	2	/* not closed
 unused-import	refuse	1	1	/* not closed
+source-order	refuse	1	1	/* first
+earlier-syntax	refuse	1	1	()
+late-clean	refuse	1	2	/* second

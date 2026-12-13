@@ -1,0 +1,1 @@
+public machine value() -> u8 { 42 } /* second

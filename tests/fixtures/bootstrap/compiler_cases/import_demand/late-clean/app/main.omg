@@ -1,0 +1,4 @@
+use {lib}/leaf.omg as seed;
+use {lib}/bridge.omg as via;
+
+machine main() -> u8 { |via|::answer(|seed|::value()) }
