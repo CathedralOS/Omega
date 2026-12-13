@@ -62,72 +62,192 @@ public data PrivateEntriesScratch {
     op_entries: [u64; 64];
 }
 
-machine shift_u64_right(
-    arr: @mutable [u64],
-    pos: u64,
-    target: u64
-)
-    requires pos < arr.length && target <= pos
-    terminates by pos - target
+machine contains_sorted_u64_loop(
+    arr: @[u64],
+    len: u64,
+    target: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> bool
+    requires len <= arr.length && lo <= hi && hi <= len
+    terminates by rem
 {
-    transition pos > target {
+    match rem > 0u64 && lo < hi {
+        false -> false,
         true -> {
-            arr[pos] = arr[pos - 1u64];
-            shift_u64_right(arr, pos - 1u64, target)
-        },
-        _ -> {
-        }
-    }
-}
-
-machine insert_sorted_unique_u64(
-    arr: @mutable [u64],
-    count: @mutable u64,
-    val: u64,
-    i: u64
-) -> u8
-    requires i <= arr.length
-    terminates by arr.length - i
-{
-    let n: u64 = $count;
-    transition n > arr.length || i > n {
-        true -> PE_ERR_CAPACITY,
-        _ -> {
-            transition i < n {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid < arr.length {
+                false -> false,
                 true -> {
-                    let cur: u64 = arr[i];
-                    transition cur == val {
-                        true -> PE_OK,
-                        _ -> {
-                            transition val < cur {
-                                true -> {
-                                    transition n >= arr.length {
-                                        true -> PE_ERR_CAPACITY,
-                                        _ -> {
-                                            shift_u64_right(arr, n, i);
-                                            arr[i] = val;
-                                            $count = n + 1u64;
-                                            PE_OK
-                                        }
-                                    }
-                                },
-                                _ -> insert_sorted_unique_u64(arr, count, val, i + 1u64)
+                    let cur: u64 = arr[mid];
+                    match cur == target {
+                        true -> true,
+                        false ->
+                            match cur < target {
+                                true -> contains_sorted_u64_loop(arr, len, target, mid + 1u64, hi, rem - 1u64),
+                                false -> contains_sorted_u64_loop(arr, len, target, lo, mid, rem - 1u64)
                             }
-                        }
-                    }
-                },
-                _ -> {
-                    transition n >= arr.length {
-                        true -> PE_ERR_CAPACITY,
-                        _ -> {
-                            arr[n] = val;
-                            $count = n + 1u64;
-                            PE_OK
-                        }
                     }
                 }
             }
         }
+    }
+}
+
+machine u64_sift_down(
+    arr: @mutable [u64],
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= arr.length
+    requires root_index < heap_len && root_index < arr.length
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            match left_child < heap_len && left_child < arr.length {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_len && right_child < arr.length {
+                        true ->
+                            match arr[left_child] < arr[right_child] {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match arr[root_index] < arr[best_child] {
+                        true -> {
+                            let saved: u64 = arr[root_index];
+                            arr[root_index] = arr[best_child];
+                            arr[best_child] = saved;
+                            u64_sift_down(arr, heap_len, best_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine u64_build_heap(
+    arr: @mutable [u64],
+    len: u64,
+    cursor: u64
+)
+    requires len <= arr.length && cursor <= len
+    terminates by cursor
+{
+    match cursor > 0u64 {
+        false -> {},
+        true -> {
+            let parent_index: u64 = cursor - 1u64;
+            u64_sift_down(arr, len, parent_index, len);
+            u64_build_heap(arr, len, parent_index)
+        }
+    }
+}
+
+machine u64_drain_heap(
+    arr: @mutable [u64],
+    remaining: u64
+)
+    requires remaining <= arr.length
+    terminates by remaining
+{
+    match remaining > 1u64 {
+        false -> {},
+        true -> {
+            let last_index: u64 = remaining - 1u64;
+            let top_val: u64 = arr[0u64];
+            arr[0u64] = arr[last_index];
+            arr[last_index] = top_val;
+            u64_sift_down(arr, last_index, 0u64, last_index);
+            u64_drain_heap(arr, last_index)
+        }
+    }
+}
+
+machine u64_compact_sorted(
+    arr: @mutable [u64],
+    len: u64,
+    read_index: u64,
+    write_len: u64
+) -> u64
+    requires len <= arr.length && write_len >= 1u64 && write_len <= read_index && read_index <= len
+    ensures result <= len
+    terminates by len - read_index
+{
+    transition read_index < len {
+        false -> write_len,
+        true -> {
+            let current_val: u64 = arr[read_index];
+            match arr[write_len - 1u64] == current_val {
+                true -> u64_compact_sorted(arr, len, read_index + 1u64, write_len),
+                false -> {
+                    arr[write_len] = current_val;
+                    u64_compact_sorted(arr, len, read_index + 1u64, write_len + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_dedup_u64(
+    arr: @mutable [u64],
+    len: u64
+) -> u64
+    requires len <= arr.length
+    ensures result <= len
+{
+    match len <= 1u64 {
+        true -> len,
+        false -> {
+            u64_build_heap(arr, len, len / 2u64);
+            u64_drain_heap(arr, len);
+            u64_compact_sorted(arr, len, 1u64, 1u64)
+        }
+    }
+}
+
+machine append_u64_compacting(
+    arr: @mutable [u64],
+    count: @mutable u64,
+    val: u64
+) -> u8 {
+    let n: u64 = $count;
+    transition n > arr.length {
+        true -> PE_ERR_CAPACITY,
+        _ ->
+            match n < arr.length {
+                true -> {
+                    arr[n] = val;
+                    $count = n + 1u64;
+                    PE_OK
+                },
+                false -> {
+                    let compacted: u64 = sort_dedup_u64(arr, n);
+                    $count = compacted;
+                    match compacted < arr.length {
+                        true -> {
+                            arr[compacted] = val;
+                            $count = compacted + 1u64;
+                            PE_OK
+                        },
+                        false ->
+                            match contains_sorted_u64_loop(arr, compacted, val, 0u64, compacted, compacted) {
+                                true -> PE_OK,
+                                false -> PE_ERR_CAPACITY
+                            }
+                    }
+                }
+            }
     }
 }
 
@@ -142,7 +262,7 @@ machine collect_unique_ids_loop(
 {
     transition i < requested.length {
         true -> {
-            let st: u8 = insert_sorted_unique_u64(out_ids, out_count, requested[i], 0u64);
+            let st: u8 = append_u64_compacting(out_ids, out_count, requested[i]);
             transition st != PE_OK {
                 true -> st,
                 _ -> collect_unique_ids_loop(requested, i + 1u64, out_ids, out_count)
@@ -208,10 +328,17 @@ public machine select_root_machines(
     transition st != PE_OK {
         true -> st,
         _ -> {
-            let n: u64 = $out_count;
-            transition n > out_ids.length || n > out_indices.length {
+            let raw_count: u64 = $out_count;
+            transition raw_count > out_ids.length {
                 true -> PE_ERR_CAPACITY,
-                _ -> resolve_selected_machines_loop(machines, out_ids, n, 0u64, out_indices)
+                _ -> {
+                    let n: u64 = sort_dedup_u64(out_ids, raw_count);
+                    $out_count = n;
+                    transition n > out_ids.length || n > out_indices.length {
+                        true -> PE_ERR_CAPACITY,
+                        _ -> resolve_selected_machines_loop(machines, out_ids, n, 0u64, out_indices)
+                    }
+                }
             }
         }
     }
@@ -291,7 +418,7 @@ machine append_u64_slice_loop(
 {
     transition i < len {
         true -> {
-            let st: u8 = insert_sorted_unique_u64(out_arr, out_count, src[start + i], 0u64);
+            let st: u8 = append_u64_compacting(out_arr, out_count, src[start + i]);
             transition st != PE_OK {
                 true -> st,
                 _ -> append_u64_slice_loop(src, start, len, i + 1u64, out_arr, out_count)
@@ -317,7 +444,7 @@ machine collect_matching_callbacks_loop(
             let cb: AdmittedCallbackEntrySpec = callbacks[i];
             transition cb.registrar_machine_id == machine_id && cb.terminal_operation_id == op_id {
                 true -> {
-                    let st: u8 = insert_sorted_unique_u64(out_entries, out_count, cb.entry_machine_id, 0u64);
+                    let st: u8 = append_u64_compacting(out_entries, out_count, cb.entry_machine_id);
                     transition st != PE_OK {
                         true -> st,
                         _ -> collect_matching_callbacks_loop(callbacks, machine_id, op_id, i + 1u64, out_entries, out_count)
@@ -346,7 +473,7 @@ machine collect_matching_interrupt_entries_loop(
             let e: AdmittedInterruptEntrySpec = entries[i];
             transition e.machine_id == machine_id && e.operation_id == op_id {
                 true -> {
-                    let st: u8 = insert_sorted_unique_u64(out_entries, out_count, e.entry_machine_id, 0u64);
+                    let st: u8 = append_u64_compacting(out_entries, out_count, e.entry_machine_id);
                     transition st != PE_OK {
                         true -> st,
                         _ -> collect_matching_interrupt_entries_loop(entries, machine_id, op_id, i + 1u64, out_entries, out_count)
@@ -408,8 +535,7 @@ machine shift_roots_right(
             arr[pos] = arr[pos - 1u64];
             shift_roots_right(arr, pos - 1u64, target)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -546,10 +672,11 @@ machine collect_machine_op_roots_loop(
                                                     transition ec > op_entries_buf.length {
                                                         true -> PE_ERR_CAPACITY,
                                                         _ -> {
+                                                            let sorted_ec: u64 = sort_dedup_u64(op_entries_buf, ec);
                                                             let f_start: u64 = $out_flat_count;
                                                             let cp_st: u8 = copy_entries_to_flat_loop(
                                                                 op_entries_buf,
-                                                                ec,
+                                                                sorted_ec,
                                                                 0u64,
                                                                 out_flat_entries,
                                                                 out_flat_count
@@ -561,7 +688,7 @@ machine collect_machine_op_roots_loop(
                                                                         caller_machine_id: machine_id,
                                                                         operation_id: op.operation_id,
                                                                         entries_start: f_start,
-                                                                        entries_len: ec
+                                                                        entries_len: sorted_ec
                                                                     };
                                                                     let ins_st: u8 = insert_sorted_root_reject_dup(out_roots, out_root_count, root_item, 0u64);
                                                                     transition ins_st != PE_OK {
@@ -612,7 +739,7 @@ machine maybe_insert_worker(
     ec: @mutable u64
 ) -> u8 {
     transition widx < workers.length {
-        true -> insert_sorted_unique_u64(op_entries_buf, ec, workers[widx].entry_machine_id, 0u64),
+        true -> append_u64_compacting(op_entries_buf, ec, workers[widx].entry_machine_id),
         _ -> PE_OK
     }
 }
