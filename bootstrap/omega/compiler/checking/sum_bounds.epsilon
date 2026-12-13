@@ -1044,6 +1044,17 @@ machine OmegaScalarCompiler::prove_sum_split_conservation(
         transition self.value_kinds[b] {
             OmegaCheckedValueKind::ExactSubtraction -> check_sub_stable(add_expr, sub_expr, a, b,
                 self.parser.binary_expressions[self.value_payloads[b]], retry)
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_sub_word(add_expr, sub_expr, a, b,
+                self.parser.binary_expressions[self.parser.expressions[b].payload0], retry)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_sub_word(add_expr, sub_expr, a, b,
+                self.parser.binary_expressions[self.parser.expressions[b].payload0], retry)
+            _ -> fallback(retry)
+        }
+    }
+    machine check_sub_word(add_expr: i32, sub_expr: i32, a: i32, b: i32,
+        b_row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition b_row.operator {
+            OmegaBinaryOperatorKind::Subtract -> check_sub_stable(add_expr, sub_expr, a, b, b_row, retry)
             _ -> fallback(retry)
         }
     }
@@ -1099,6 +1110,17 @@ machine OmegaScalarCompiler::prove_sum_split_conservation(
         transition self.value_kinds[b2] {
             OmegaCheckedValueKind::ExactSubtraction -> peel_two_sub_stable(a_row, b_row, b2,
                 self.parser.binary_expressions[self.value_payloads[b2]], retry)
+            OmegaCheckedValueKind::ExactWordArithmetic -> peel_two_sub_word(a_row, b_row, b2,
+                self.parser.binary_expressions[self.parser.expressions[b2].payload0], retry)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> peel_two_sub_word(a_row, b_row, b2,
+                self.parser.binary_expressions[self.parser.expressions[b2].payload0], retry)
+            _ -> fallback(retry)
+        }
+    }
+    machine peel_two_sub_word(a_row: OmegaBinaryExpressionSyntax, b_row: OmegaBinaryExpressionSyntax,
+        b2: i32, b2_row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition b2_row.operator {
+            OmegaBinaryOperatorKind::Subtract -> peel_two_sub_stable(a_row, b_row, b2, b2_row, retry)
             _ -> fallback(retry)
         }
     }

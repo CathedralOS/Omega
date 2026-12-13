@@ -12488,6 +12488,234 @@ machine main() -> u8 { let a: [u64; 2] = [1u64, 2u64]; let b: [u64; 2] = [1u64, 
     )
 
 
+def copy_sum_slices_weighted_rank_guard_aliases_and_sum_ceiling_cases():
+    from compiler_cases import application_packet
+
+    pos_sum_src = rb"""
+data Role [copy] {
+    case Alpha;
+    case Beta;
+    case Gamma;
+}
+data Payload [copy] {
+    case Empty;
+    case Num(v: u32);
+}
+machine read_role(s: @[Role], idx: u64) -> u8 {
+    match idx < s.length {
+        true -> match s[idx] {
+            Role::Alpha -> 1u8,
+            Role::Beta -> 2u8,
+            Role::Gamma -> 3u8
+        },
+        false -> 0u8
+    }
+}
+machine write_role(s: @mutable [Role], idx: u64, r: Role) {
+    match idx < s.length {
+        true -> { s[idx] = r; },
+        false -> {}
+    }
+}
+machine sum_payloads(s: @[Payload], idx: u64, acc: u32) -> u32
+    requires idx <= s.length && acc <= 1000u32
+    terminates by s.length - idx
+{
+    match idx < s.length {
+        false -> acc,
+        true -> {
+            let p: Payload = s[idx];
+            let add: u32 = match p {
+                Payload::Empty -> 1u32,
+                Payload::Num { v as val } -> match val <= 50u32 { true -> val, false -> 0u32 }
+            };
+            match acc <= 950u32 && add <= 50u32 {
+                true -> sum_payloads(s, idx + 1u64, acc + add),
+                false -> acc
+            }
+        }
+    }
+}
+machine main() -> u8 {
+    mutable roles: [Role; 3];
+    write_role(@mutable roles[..], 1u64, Role::Beta);
+    write_role(@mutable roles[..], 2u64, Role::Gamma);
+    let r0: u8 = read_role(@roles[..], 0u64);
+    let r1: u8 = read_role(@roles[..], 1u64);
+    let r2: u8 = read_role(@roles[..], 2u64);
+    mutable ps: [Payload; 3];
+    ps[1u64] = Payload::Num { v: 20u32 };
+    ps[2u64] = Payload::Num { v: 15u32 };
+    let total: u32 = sum_payloads(@ps[..], 0u64, 0u32);
+    match r0 == 1u8 && r1 == 2u8 && r2 == 3u8 && total == 36u32 {
+        true -> 42u8,
+        false -> 7u8
+    }
+}
+"""
+    pos_guards_src = rb"""
+machine step_sum(d: u32, r: u32) -> u32
+    requires d <= 128u32 && r <= 128u32 && d + r <= 128u32
+    terminates by r
+{
+    match r == 0u32 {
+        true -> d,
+        false -> step_sum(d + 1u32, r - 1u32)
+    }
+}
+machine scan_neq(stack: @[u32], cursor: u64, len: u64, target: u32) -> bool
+    requires len <= stack.length && cursor <= len
+    terminates by len - cursor
+{
+    transition cursor == len {
+        true -> false,
+        false -> {
+            transition stack[cursor] == target {
+                true -> true,
+                false -> scan_neq(stack, cursor + 1u64, len, target)
+            }
+        }
+    }
+}
+machine second_byte(bytes: @[u8]) -> u8 {
+    transition bytes.length == 0u64 {
+        true -> 0u8,
+        false -> {
+            transition bytes.length == 1u64 {
+                true -> bytes[0u64],
+                false -> bytes[1u64]
+            }
+        }
+    }
+}
+machine write_first_alias(work: @mutable [u32], v: u32) -> u32 {
+    let cap: u64 = work.length;
+    transition cap == 0u64 {
+        true -> 0u32,
+        false -> {
+            work[0u64] = v;
+            work[0u64]
+        }
+    }
+}
+machine drain_weighted(work: @mutable [u32], depth: u64, rem: u64, acc: u64) -> u64
+    requires work.length <= 1048576u64
+    requires depth <= work.length
+    requires rem <= 16u64
+    requires acc <= 1000u64
+    terminates by 1048577u64 * rem + depth
+{
+    transition depth == 0u64 {
+        true -> acc,
+        false -> {
+            let pop: u64 = depth - 1u64;
+            let v: u32 = work[pop];
+            transition rem > 0u64 && v == 9u32 && depth <= work.length && acc < 1000u64 {
+                true -> {
+                    work[pop] = 1u32;
+                    drain_weighted(work, depth, rem - 1u64, acc + 1u64)
+                },
+                false -> {
+                    transition acc < 1000u64 {
+                        true -> drain_weighted(work, pop, rem, acc + 1u64),
+                        false -> acc
+                    }
+                }
+            }
+        }
+    }
+}
+machine main() -> u8 {
+    let s1: u32 = step_sum(10u32, 5u32);
+    mutable st: [u32; 4];
+    st[0u64] = 9u32;
+    st[1u64] = 77u32;
+    let found: bool = scan_neq(@st[..], 0u64, 2u64, 77u32);
+    let b: u8 = second_byte("XY");
+    mutable w: [u32; 2];
+    let w0: u32 = write_first_alias(@mutable w[..], 9u32);
+    let dr: u64 = drain_weighted(@mutable w[..], 1u64, 2u64, 0u64);
+    match s1 == 15u32 && found && b == 89u8 && w0 == 9u32 && dr == 2u64 {
+        true -> 42u8,
+        false -> 9u8
+    }
+}
+"""
+
+    def neg_case(name, src, status, needle):
+        pkt = application_packet(src.decode())
+        return (name, pkt, (status, 7 + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "affine-sum-slice-refused",
+            rb"data A { case X; case Y; }" + b"\n"
+            + rb"machine f(s: @[A], i: u64) -> A { match i < s.length { true -> s[i], false -> A::X } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"s[i]",
+        ),
+        neg_case(
+            "mutable-slice-length-alias-refused",
+            rb"machine f(s: @mutable [u32]) -> u32 { mutable n: u64 = s.length; n = 1u64; transition n == 0u64 { true -> 0u32, false -> { s[0u64] = 1u32; s[0u64] } } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"s[0u64] = 1u32",
+        ),
+        neg_case(
+            "missing-neq-chain-index-refused",
+            rb"machine f(s: @[u32], c: u64, len: u64, x: u64) -> u32 requires len <= s.length && c <= len { transition x == len { true -> 0u32, false -> s[c] } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"s[c]",
+        ),
+        neg_case(
+            "missing-second-exclusion-slice-refused",
+            rb"machine f(s: @[u8]) -> u8 { transition s.length == 0u64 { true -> 0u8, false -> s[1u64] } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"s[1u64]",
+        ),
+        neg_case(
+            "sum-ceiling-without-peer-positive-refused",
+            rb"machine g(x: u32) -> u32 requires x <= 128u32 { x }" + b"\n"
+            + rb"machine f(d: u32, r: u32) -> u32 requires d <= 128u32 && r <= 128u32 && d + r <= 128u32 { g(d + 1u32) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"g(d + 1u32)",
+        ),
+        neg_case(
+            "weighted-rank-large-b-exceeds-weight-refused",
+            rb"machine f(w: @mutable [u32], d: u64, r: u64) -> u64 requires w.length <= 1048577u64 && d <= w.length && r <= 16u64 terminates by 1048577u64 * r + d { transition d == 0u64 { true -> 0u64, false -> f(w, d - 1u64, r) } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            1,
+            b"machine f(",
+        ),
+        neg_case(
+            "weighted-rank-large-u16-overflow-refused",
+            rb"machine f(a: u16, b: u16) -> u16 requires a <= 10u16 && b <= 10u16 terminates by 1048577u16 * a + b { transition b == 0u16 { true -> 0u16, false -> f(a, b - 1u16) } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"terminates by",
+        ),
+        neg_case(
+            "weighted-rank-u16-exact-max-overflow-refused",
+            rb"machine f(a: u16, b: u16) -> u16 requires a <= 10u16 && b <= 10u16 terminates by 65535u16 * a + b { transition b == 0u16 { true -> 0u16, false -> f(a, b - 1u16) } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            1,
+            b"machine f(",
+        ),
+    ]
+
+    return (
+        [
+            ("copy-sum-slices-and-arrays", application_packet(pos_sum_src.decode()), 42),
+            ("weighted-rank-guard-aliases-neq-chain-and-sum-ceiling", application_packet(pos_guards_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -12731,6 +12959,9 @@ if __name__ == "__main__":
     sc_pr80_pos, sc_pr80_neg = slice_ceiling_order_upper_nested_result_field_and_clamped_match_cases()
     programs.extend(sc_pr80_pos)
     refusals.extend(sc_pr80_neg)
+    cs_pr81_pos, cs_pr81_neg = copy_sum_slices_weighted_rank_guard_aliases_and_sum_ceiling_cases()
+    programs.extend(cs_pr81_pos)
+    refusals.extend(cs_pr81_neg)
     run_cases(__doc__, programs, refusals)
 
 

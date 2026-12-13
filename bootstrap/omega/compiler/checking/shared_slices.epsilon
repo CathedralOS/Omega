@@ -769,6 +769,8 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
             OmegaBinaryOperatorKind::LessEqual -> strict_if(row.right, row.left, 1 - ptruth)
             OmegaBinaryOperatorKind::Greater -> strict_if(row.right, row.left, ptruth)
             OmegaBinaryOperatorKind::GreaterEqual -> strict_if(row.left, row.right, 1 - ptruth)
+            OmegaBinaryOperatorKind::NotEqual -> neq_if(row.left, row.right, ptruth)
+            OmegaBinaryOperatorKind::Equal -> neq_if(row.left, row.right, 1 - ptruth)
             _ -> return 0
         }
     }
@@ -785,6 +787,72 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
             (omega_unsigned_width(self.cell_types[49152 + lo]) > 0) &&
             (self.cell_types[49152 + lo] == self.cell_types[49152 + hi]) {
             true -> lo_place(lo, hi)
+            _ -> return 0
+        }
+    }
+    machine neq_if(lo: i32, hi: i32, active: i32) {
+        transition (active == 1) &&
+            ((stable_only == 0) || ((self.pure_value(pred) == 1) && (self.stable_predicate(state_index, pred) == 1))) &&
+            (omega_unsigned_width(self.cell_types[49152 + lo]) > 0) &&
+            (self.cell_types[49152 + lo] == self.cell_types[49152 + hi]) {
+            true -> neq_lo_place(lo, hi)
+            _ -> return 0
+        }
+    }
+    machine neq_lo_place(lo: i32, hi: i32) {
+        transition self.value_kinds[lo] {
+            OmegaCheckedValueKind::Place -> neq_hi_place(lo, hi)
+            _ -> return 0
+        }
+    }
+    machine neq_hi_place(lo: i32, hi: i32) {
+        transition self.value_kinds[hi] {
+            OmegaCheckedValueKind::Place -> neq_try_ab(self.place_roots[lo], self.place_offsets[lo], self.place_fields[lo],
+                self.place_roots[hi], self.place_offsets[hi], self.place_fields[hi])
+            _ -> return 0
+        }
+    }
+    machine neq_try_ab(a: i32, a_off: i32, a_fld: i32, b: i32, b_off: i32, b_fld: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        let end: i32 = first + self.state_parameter_count(state_index);
+        transition (a_fld < 0) && (b_fld < 0) &&
+            (a >= first) && (a < end) && (b >= first) && (b < end) &&
+            ((a_off == 0) || (a_off == 8)) && ((b_off == 0) || (b_off == 8)) &&
+            (self.preserve_entry_place(state_index, before, a, a_off) == 1) &&
+            (self.preserve_entry_place(state_index, before, b, b_off) == 1) &&
+            (self.entry_order_path(state_index, a, a_off, b, b_off, -1, 0) == 1) &&
+            (((left == a) && (left_offset == a_off)) ||
+             (self.entry_order_path(state_index, left, left_offset, a, a_off, -1, 0) == 1)) {
+            true -> neq_upper_ab(a, a_off, b, b_off)
+            _ -> neq_try_ba(a, a_off, a_fld, b, b_off, b_fld)
+        }
+    }
+    machine neq_upper_ab(a: i32, a_off: i32, b: i32, b_off: i32) {
+        transition right >= 0 {
+            true -> neq_upper_ab_right(a, a_off, b, b_off)
+            _ -> neq_upper_ab_headroom(a, a_off, b, b_off)
+        }
+    }
+    machine neq_upper_ab_right(a: i32, a_off: i32, b: i32, b_off: i32) {
+        transition ((b == right) && (b_off == offset)) ||
+            (self.entry_order_path(state_index, b, b_off, right, offset, -1, 0) == 1) {
+            true -> return 1
+            _ -> neq_try_ba(a, a_off, -1, b, b_off, -1)
+        }
+    }
+    machine neq_upper_ab_headroom(a: i32, a_off: i32, b: i32, b_off: i32) {
+        let lw: i32 = omega_unsigned_width(omega_integer_policy_carrier(self.parameter_types[left]));
+        let rw: i32 = omega_unsigned_width(omega_integer_policy_carrier(self.parameter_types[b]));
+        transition ((b_off == 8) && (lw == 64)) ||
+            ((b_off == 0) && (lw > 0) && (rw > 0) && (lw >= rw)) {
+            true -> return 1
+            _ -> neq_try_ba(a, a_off, -1, b, b_off, -1)
+        }
+    }
+    machine neq_try_ba(a: i32, a_off: i32, a_fld: i32, b: i32, b_off: i32, b_fld: i32) {
+        transition (a_fld < 0) && (b_fld < 0) &&
+            (self.entry_order_path(state_index, b, b_off, a, a_off, -1, 0) == 1) {
+            true -> check_cells(b, b_off, b_fld, a, a_off, a_fld)
             _ -> return 0
         }
     }

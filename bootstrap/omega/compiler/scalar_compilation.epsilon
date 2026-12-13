@@ -8859,9 +8859,9 @@ machine OmegaScalarCompiler::index_result_type(
     }
 }
 
-// Use the existing checked record layout and multiplicity for both read and
-// whole-element assignment. A sum, reference or other array element remains
-// outside the fixed-array index families this compiler realizes.
+// Use the existing checked nominal layout and multiplicity for both read and
+// whole-element assignment. Both [copy] records and [copy] sums already prove
+// copyable payloads and zero-valid default storage during layout.
 machine OmegaScalarCompiler::copy_index_element(@mutable self, source: @[u8], kind: i32) -> i32 {
     transition (kind > 0) && (kind < 100000) && (kind != 2) && (self.type_copy(source, kind) == 1) {
         true -> return kind
@@ -8869,13 +8869,12 @@ machine OmegaScalarCompiler::copy_index_element(@mutable self, source: @[u8], ki
     }
     machine record() {
         transition (kind >= 100000) && (kind < 104096) {
-            true -> shape(kind - 100000)
+            true -> shape()
             _ -> return -1
         }
     }
-    machine shape(declaration: i32) {
-        transition (self.parser.data_items[declaration].case_count == 0) &&
-            (self.type_size(source, kind) > 0) && (self.type_copy(source, kind) == 1) {
+    machine shape() {
+        transition (self.type_size(source, kind) > 0) && (self.type_copy(source, kind) == 1) {
             true -> return kind
             _ -> return -1
         }
@@ -10227,6 +10226,27 @@ machine OmegaScalarCompiler::prove_place_bound(
         transition self.statement_arm_goal(state_index, before, root, offset, field, kind,
             OmegaGuardGoal::Interval(root, offset, minimum, maximum)) {
             1 -> return 1
+            _ -> exclude_unsigned_start()
+        }
+    }
+    machine exclude_unsigned_start() {
+        transition (omega_unsigned_width(kind) > 0) && (maximum < 0) && (minimum >= 1) && (minimum <= 16) {
+            true -> exclude_unsigned_prefix(0)
+            _ -> preserved()
+        }
+    }
+    machine exclude_unsigned_prefix(k: i32) {
+        transition k < minimum {
+            true -> exclude_unsigned_step(k)
+            _ -> return 1
+        }
+    }
+    machine exclude_unsigned_step(k: i32) {
+        transition (self.place_excludes_literal(state_index, before, root, offset, field, kind, k, guard, truth) == 1) ||
+            (self.guard_bound(root, offset, k + 1, -1, guard, truth) == 1) ||
+            (self.statement_arm_goal(state_index, before, root, offset, field, kind,
+                OmegaGuardGoal::Interval(root, offset, k + 1, -1)) == 1) {
+            true -> exclude_unsigned_prefix(k + 1)
             _ -> preserved()
         }
     }
@@ -10325,6 +10345,53 @@ machine OmegaScalarCompiler::prove_place_bound(
             OmegaEntryBoundKind::InclusiveOrder -> inclusive_upper_operand(index, bound)
             OmegaEntryBoundKind::ScaledOrder{scale} -> scaled_ceiling(index, bound, scale)
             OmegaEntryBoundKind::OffsetOrder{shift} -> offset_ceiling(index, bound, shift)
+            OmegaEntryBoundKind::SumCeiling -> sum_ceiling_upper(index, bound)
+            _ -> contract(index + 1)
+        }
+    }
+    machine sum_ceiling_upper(index: i32, bound: OmegaEntryBound) {
+        transition (minimum <= 0) && (maximum >= 0) && (omega_unsigned_width(kind) > 0) &&
+            (bound.ceiling_high == 0) && (bound.maximum >= 0) {
+            true -> sum_ceiling_side(index, bound)
+            _ -> contract(index + 1)
+        }
+    }
+    machine sum_ceiling_side(index: i32, bound: OmegaEntryBound) {
+        transition (bound.root == root) && (bound.offset == offset) && (bound.field == field) {
+            true -> sum_ceiling_peer(index, bound.maximum, bound.right, bound.right_offset, bound.right_field)
+            _ -> sum_ceiling_right(index, bound)
+        }
+    }
+    machine sum_ceiling_right(index: i32, bound: OmegaEntryBound) {
+        transition (bound.right == root) && (bound.right_offset == offset) && (bound.right_field == field) {
+            true -> sum_ceiling_peer(index, bound.maximum, bound.root, bound.offset, bound.field)
+            _ -> contract(index + 1)
+        }
+    }
+    machine sum_ceiling_peer(index: i32, total_max: i32, proot: i32, poff: i32, pfld: i32) {
+        transition total_max <= maximum {
+            true -> sum_ceiling_peer_kind(index, proot, poff, pfld, 0)
+            _ -> sum_ceiling_peer_kind(index, proot, poff, pfld, total_max - maximum)
+        }
+    }
+    machine sum_ceiling_peer_kind(index: i32, proot: i32, poff: i32, pfld: i32, need_min: i32) {
+        transition pfld >= 0 {
+            true -> sum_ceiling_check(index, proot, poff, pfld, self.field_types[pfld], need_min)
+            _ -> sum_ceiling_peer_nonfield(index, proot, poff, need_min)
+        }
+    }
+    machine sum_ceiling_peer_nonfield(index: i32, proot: i32, poff: i32, need_min: i32) {
+        transition poff == 8 {
+            true -> sum_ceiling_check(index, proot, 8, -1, 64, need_min)
+            _ -> sum_ceiling_check(index, proot, poff, -1, self.parameter_types[proot], need_min)
+        }
+    }
+    machine sum_ceiling_check(index: i32, proot: i32, poff: i32, pfld: i32, pkind: i32, need_min: i32) {
+        transition (omega_unsigned_width(pkind) > 0) &&
+            ((need_min == 0) ||
+             ((self.preserve_entry_place(state_index, before, proot, poff) == 1) &&
+              (self.prove_place_bound(source, state_index, before, proot, poff, pfld, pkind, need_min, -1, guard, truth) == 1))) {
+            true -> return 1
             _ -> contract(index + 1)
         }
     }

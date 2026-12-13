@@ -120,21 +120,21 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         acc_offset: i32, lit_kind: i32, retry: i32) {
         transition mrow.operator {
             OmegaBinaryOperatorKind::Multiply -> weighted_mul_left(mrow, mul_expr, b_expr, acc_offset, lit_kind, retry,
-                self.scan_rank_small_int(source, state, mrow.left, lit_kind))
+                self.scan_rank_bounded_int(source, state, mrow.left, lit_kind, 1073741823))
             _ -> weighted_retry(mul_expr, b_expr, acc_offset, lit_kind, retry)
         }
     }
     machine weighted_mul_left(mrow: OmegaBinaryExpressionSyntax, mul_expr: i32, b_expr: i32,
         acc_offset: i32, lit_kind: i32, retry: i32, val: i32) {
-        transition (val >= 2) && (val <= 65535) {
+        transition (val >= 2) && (val <= 1073741823) {
             true -> weighted_params(mrow.right, b_expr, val, acc_offset, self.literal_high, mul_expr, b_expr, lit_kind, retry)
             _ -> weighted_mul_right(mrow, mul_expr, b_expr, acc_offset, lit_kind, retry,
-                self.scan_rank_small_int(source, state, mrow.right, lit_kind))
+                self.scan_rank_bounded_int(source, state, mrow.right, lit_kind, 1073741823))
         }
     }
     machine weighted_mul_right(mrow: OmegaBinaryExpressionSyntax, mul_expr: i32, b_expr: i32,
         acc_offset: i32, lit_kind: i32, retry: i32, val: i32) {
-        transition (val >= 2) && (val <= 65535) {
+        transition (val >= 2) && (val <= 1073741823) {
             true -> weighted_params(mrow.left, b_expr, val, acc_offset, self.literal_high, mul_expr, b_expr, lit_kind, retry)
             _ -> weighted_retry(mul_expr, b_expr, acc_offset, lit_kind, retry)
         }
@@ -560,11 +560,17 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
     machine unsupported() { self.record_incomplete(4, self.parser.machine_clauses[clause].start); return 0; }
 }
 
-// Decode a small non-negative integer literal or const in a terminates-by
-// expression. Returns 0..=65535 on match (and stores the updated required
-// unsigned carrier in self.literal_high), or -1 if not a small constant.
+// Decode a non-negative integer literal or const in a terminates-by
+// expression up to `max_val`. Returns 0..=max_val on match (and stores the
+// updated required unsigned carrier in self.literal_high), or -1 otherwise.
 machine OmegaScalarCompiler::scan_rank_small_int(
     @mutable self, source: @[u8], state: i32, expr: i32, req_kind: i32
+) -> i32 {
+    return self.scan_rank_bounded_int(source, state, expr, req_kind, 65535);
+}
+
+machine OmegaScalarCompiler::scan_rank_bounded_int(
+    @mutable self, source: @[u8], state: i32, expr: i32, req_kind: i32, max_val: i32
 ) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expr];
     transition row.kind {
@@ -581,7 +587,7 @@ machine OmegaScalarCompiler::scan_rank_small_int(
     machine untyped(row: OmegaExpressionSyntax) {
         self.scan_scalar_literal(source, row.payload0, row.payload1, 64);
         transition (self.literal_status == 1) && (self.literal_high == 0) &&
-            (self.literal_value >= 0) && (self.literal_value <= 65535) {
+            (self.literal_value >= 0) && (self.literal_value <= max_val) {
             true -> accept(self.literal_value, req_kind)
             _ -> return -1
         }
@@ -595,7 +601,7 @@ machine OmegaScalarCompiler::scan_rank_small_int(
     machine typed_scan(row: OmegaExpressionSyntax, carrier: i32) {
         self.scan_scalar_literal(source, row.payload0, row.payload2, carrier);
         transition (self.literal_status == 1) && (self.literal_high == 0) &&
-            (self.literal_value >= 0) && (self.literal_value <= 65535) {
+            (self.literal_value >= 0) && (self.literal_value <= max_val) {
             true -> accept(self.literal_value, carrier)
             _ -> return -1
         }
@@ -623,7 +629,7 @@ machine OmegaScalarCompiler::scan_rank_small_int(
     machine check_const(const_idx: i32, ctype: i32) {
         transition (omega_unsigned_width(ctype) > 0) && ((req_kind == 0) || (req_kind == ctype)) &&
             (self.const_highs[const_idx] == 0) && (self.const_lows[const_idx] >= 0) &&
-            (self.const_lows[const_idx] <= 65535) {
+            (self.const_lows[const_idx] <= max_val) {
             true -> accept(self.const_lows[const_idx], ctype)
             _ -> return -1
         }
@@ -791,8 +797,14 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
     }
     machine check_weighted_pair(slot: i32, b_slot: i32, weight: i32, offset: i32) {
         let pkind: i32 = self.parameter_types[slot];
-        let max_a: i32 = self.max_linear_rank_base(omega_unsigned_width(pkind), weight, (weight - 1) + offset);
-        transition (weight >= 2) && (max_a >= 0) &&
+        transition (weight >= 2) && (weight <= 1073741823) && (offset >= 0) && (offset <= 65535) {
+            true -> check_weighted_pair_bounds(slot, b_slot, weight, offset, pkind,
+                self.max_linear_rank_base(omega_unsigned_width(pkind), weight, (weight - 1) + offset))
+            _ -> reject()
+        }
+    }
+    machine check_weighted_pair_bounds(slot: i32, b_slot: i32, weight: i32, offset: i32, pkind: i32, max_a: i32) {
+        transition (max_a >= 0) &&
             (self.prove_place_bound(source, state, 0, b_slot, 0, -1, pkind, 0, weight - 1, -1, 0) == 1) &&
             (self.prove_place_bound(source, state, 0, slot, 0, -1, pkind, 0, max_a, -1, 0) == 1) {
             true -> return 1

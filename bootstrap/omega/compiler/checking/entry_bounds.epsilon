@@ -1451,6 +1451,13 @@ machine OmegaScalarCompiler::entry_order_ceiling(
         transition bound.kind {
             OmegaEntryBoundKind::Interval -> endpoint(index, bound)
             OmegaEntryBoundKind::LiteralSet{lit_first, lit_count} -> endpoint(index, bound)
+            OmegaEntryBoundKind::UnsignedCeiling -> unsigned_endpoint(index, bound)
+            _ -> next(index + 1)
+        }
+    }
+    machine unsigned_endpoint(index: i32, bound: OmegaEntryBound) {
+        transition (bound.ceiling_high == 0) && (bound.maximum >= 0) {
+            true -> endpoint(index, bound)
             _ -> next(index + 1)
         }
     }
