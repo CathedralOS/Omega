@@ -5031,22 +5031,20 @@ public machine resolve_field_path(
             ts,
             cur + 2
         ) == |lex|::TOK_RBRACKET;
+        let path: |lcor|::FieldPathResult = |lcor|::FieldPathResult {
+            ok: !blocked && cur > start_i && cur_ty != |psi|::TY_NONE,
+            next_tok: cur,
+            leaf_slot: leaf_acc,
+            byte_off: off_acc,
+            type_id: cur_ty,
+            owner_did: last_did,
+            member_slot: last_mslot,
+            array_type_entry: array_type_entry
+        };
         transition {
             is_dot -> step(src, prog, ts, start_i, cur, carrier_type, |lcor|::resolve_ls_or_data_did(prog, carrier_type), leaf_acc, off_acc, in_arr, base),
-            // Leave the selector visible until the collection's qualification
-            // has been checked, even for an index known at compile time.
-            is_arr_k -> step_arr(src, prog, ts, start_i, cur, leaf_acc, off_acc, last_did, last_mslot, array_type_entry, base),
-            _ ->
-                |lcor|::FieldPathResult {
-                    ok: !blocked && cur > start_i && cur_ty != |psi|::TY_NONE,
-                    next_tok: cur,
-                    leaf_slot: leaf_acc,
-                    byte_off: off_acc,
-                    type_id: cur_ty,
-                    owner_did: last_did,
-                    member_slot: last_mslot,
-                    array_type_entry: array_type_entry
-                }
+            is_arr_k -> step_arr(src, prog, ts, start_i, path, base),
+            _ -> path
         }
     }
     machine step(
@@ -5156,96 +5154,67 @@ public machine resolve_field_path(
         prog: @|pops|::ProgramArena,
         ts: @|lex|::TokenStream,
         start_i: u64,
-        cur: u64,
-        leaf_acc: u64,
-        off_acc: u64,
-        last_did: u64,
-        mslot: u64,
-        array_type_entry: u64,
+        path: |lcor|::FieldPathResult,
         base: u64
     ) -> |lcor|::FieldPathResult
-        requires cur < 4092, array_type_entry < |arena|::MAX_TYPES
         terminates?
     {
-        let idx_p: |lex|::ParsedInt = |lex|::parse_int_span(src, |lcor|::tok_abs_start(ts, cur + 1, base), |lcor|::tok_len(ts, cur + 1));
-        let index_type: u16 = |lcor|::suffix_to_type(idx_p.suf_kind);
-        let index_width: u64 = |psi|::int_bit_width(index_type);
-        let index_fits_type: bool = match {
-            idx_p.suf_kind == |lex|::INT_SUF_NONE -> true,
-            index_width == 64 && |psi|::is_signed_type(index_type) -> idx_p.val <= 9223372036854775807,
-            index_width == 64 -> true,
-            index_width > 0 && index_width < 64 && |psi|::is_signed_type(index_type) -> idx_p.val < (1u64 << (index_width - 1)),
-            index_width > 0 && index_width < 64 -> idx_p.val < (1u64 << index_width),
-            _ -> false
-        };
-        transition idx_p.ok && index_fits_type {
-            true -> do_arr(src, prog, ts, start_i, cur, leaf_acc, off_acc, last_did, mslot, array_type_entry, idx_p.val, base),
-            _ -> |lcor|::FieldPathResult {
-                    ok: false,
-                    next_tok: 0,
-                    leaf_slot: 0,
-                    byte_off: 0,
-                    type_id: |psi|::TY_NONE,
-                    owner_did: 0,
-                    member_slot: 0,
-                    ..
+        let cur: u64 = path.next_tok;
+        let tid: u64 = path.array_type_entry;
+        transition cur < 4092 && tid > 0 && tid < |arena|::MAX_TYPES {
+            true -> {
+                let idx_p: |lex|::ParsedInt = |lex|::parse_int_span(src, |lcor|::tok_abs_start(ts, cur + 1, base), |lcor|::tok_len(ts, cur + 1));
+                let index_type: u16 = |lcor|::suffix_to_type(idx_p.suf_kind);
+                let index_width: u64 = |psi|::int_bit_width(index_type);
+                let index_fits_type: bool = match {
+                    idx_p.suf_kind == |lex|::INT_SUF_NONE -> true,
+                    index_width == 64 && |psi|::is_signed_type(index_type) -> idx_p.val <= 9223372036854775807,
+                    index_width == 64 -> true,
+                    index_width > 0 && index_width < 64 && |psi|::is_signed_type(index_type) -> idx_p.val < (1u64 << (index_width - 1)),
+                    index_width > 0 && index_width < 64 -> idx_p.val < (1u64 << index_width),
+                    _ -> false
+                };
+                let kval: u64 = idx_p.val;
+                let leaf_acc: u64 = path.leaf_slot;
+                let off_acc: u64 = path.byte_off;
+                let last_did: u64 = path.owner_did;
+                let mslot: u64 = path.member_slot;
+                let te: |ptab|::TypeEntry = prog.types[tid];
+                let stride: u64 = match te.array_len > 0 {
+                    true -> te.byte_size / te.array_len,
+                    _ -> 0
+                };
+                let et_idx: u64 = te.elem_ty as u64;
+                let resolved_ety: u16 = match {
+                    et_idx > 0 && et_idx < |arena|::MAX_TYPES -> |lcor|::resolve_type_entry_to_psi(prog, et_idx),
+                    et_idx >= |arena|::MAX_TYPES -> te.elem_ty,
+                    _ -> |psi|::TY_NONE
+                };
+                let next_mslot: u64 = match resolved_ety == |psi|::TY_ARRAY {
+                    true -> 0,
+                    _ -> mslot
+                };
+                let next_array_entry: u64 = match resolved_ety == |psi|::TY_ARRAY && et_idx > 0 && et_idx < |arena|::MAX_TYPES {
+                    true -> et_idx,
+                    _ -> 0
+                };
+                transition {
+                    !idx_p.ok || !index_fits_type -> |lcor|::FieldPathResult { .. },
+                    // A static offset can only represent an existing element. Keep
+                    // the selector on the array so ordinary indexed access checks
+                    // the bound before any offset is used.
+                    te.kind == |arena|::TYK_ARRAY && kval >= te.array_len -> path,
+                    te.kind == |arena|::TYK_ARRAY && resolved_ety != |psi|::TY_NONE && kval < te.array_len && kval <= 16777215 && stride <= 65536 && (kval <= 65536 || stride <= 256) && off_acc <= 10000000 -> {
+                        let index: u24 = kval as u24;
+                        let element_stride: u17 = stride as u17;
+                        let preceding_offset: u24 = off_acc as u24;
+                        let element_offset: u64 = (preceding_offset as u64) + (index as u64) * (element_stride as u64);
+                        walk(src, prog, ts, start_i, cur + 3, resolved_ety, leaf_acc, element_offset, last_did, next_mslot, next_array_entry, true, base)
+                    },
+                    _ -> |lcor|::FieldPathResult { .. }
                 }
-        }
-    }
-    machine do_arr(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        ts: @|lex|::TokenStream,
-        start_i: u64,
-        cur: u64,
-        leaf_acc: u64,
-        off_acc: u64,
-        last_did: u64,
-        mslot: u64,
-        tid: u64,
-        kval: u64,
-        base: u64
-    ) -> |lcor|::FieldPathResult
-        requires cur < 4092, tid < |arena|::MAX_TYPES
-        terminates?
-    {
-        let te: |ptab|::TypeEntry = prog.types[tid];
-        let stride: u64 = match te.array_len > 0 {
-            true -> te.byte_size / te.array_len,
-            _ -> 0
-        };
-        let et_idx: u64 = te.elem_ty as u64;
-        let resolved_ety: u16 = match {
-            et_idx > 0 && et_idx < |arena|::MAX_TYPES -> |lcor|::resolve_type_entry_to_psi(prog, et_idx),
-            et_idx >= |arena|::MAX_TYPES -> te.elem_ty,
-            _ -> |psi|::TY_NONE
-        };
-        let next_mslot: u64 = match resolved_ety == |psi|::TY_ARRAY {
-            true -> 0,
-            _ -> mslot
-        };
-        let next_array_entry: u64 = match resolved_ety == |psi|::TY_ARRAY && et_idx > 0 && et_idx < |arena|::MAX_TYPES {
-            true -> et_idx,
-            _ -> 0
-        };
-        transition {
-            te.kind == |arena|::TYK_ARRAY && resolved_ety != |psi|::TY_NONE && kval < te.array_len && kval <= 16777215 && stride <= 65536 && (kval <= 65536 || stride <= 256) && off_acc <= 10000000 -> {
-                let index: u24 = kval as u24;
-                let element_stride: u17 = stride as u17;
-                let preceding_offset: u24 = off_acc as u24;
-                let element_offset: u64 = (preceding_offset as u64) + (index as u64) * (element_stride as u64);
-                walk(src, prog, ts, start_i, cur + 3, resolved_ety, leaf_acc, element_offset, last_did, next_mslot, next_array_entry, true, base)
             },
-            _ -> |lcor|::FieldPathResult {
-                    ok: false,
-                    next_tok: 0,
-                    leaf_slot: 0,
-                    byte_off: 0,
-                    type_id: |psi|::TY_NONE,
-                    owner_did: 0,
-                    member_slot: 0,
-                    ..
-                }
+            _ -> |lcor|::FieldPathResult { .. }
         }
     }
 }
