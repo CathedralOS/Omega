@@ -753,18 +753,17 @@ machine g9_m5a_twins_b1(
     mutable ep: u64 = 0;
 
     // B1: Primitive-lowered Console::write/write_line -> StandardOutput, ErrorConsole::write -> StandardError, Console::read_line -> StandardInput
-    let p_io: @[u8] = "io_api.omgmain.omgpublic boundary trait StandardOutput {} public boundary trait StandardError {} public boundary trait StandardInput {} public boundary trait Console { machine write(t: @[u8]) reaches StandardOutput; machine write_line(t: @[u8]) reaches StandardOutput; machine read_line(buf: u64) -> u64 reaches StandardInput; } public boundary trait ErrorConsole { machine write(t: @[u8]) reaches StandardError; }use io_api.omg as io; machine main() reaches |io|::StandardOutput { |io|::Console::write(\"hi\"); |io|::Console::write_line(\"!\"); }";
+    let p_io: @[u8] = "io_api.omgmain.omgpublic boundary trait StandardOutput {} public boundary trait StandardError {} public boundary trait StandardInput {} public boundary trait Console { machine write(t: @[u8]) reaches StandardOutput; machine write_line(t: @[u8]) reaches StandardOutput; } public boundary trait ErrorConsole { machine write(t: @[u8]) reaches StandardError; }use io_api.omg as io; machine main() reaches |io|::StandardOutput { |io|::Console::write(\"hi\"); |io|::Console::write_line(\"!\"); }";
     let b_excl_out: @[u8] = "use io_api.omg as io; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|io|::StandardOutput>(builder); }";
     let b_excl_err: @[u8] = "use io_api.omg as io; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|io|::StandardError>(builder); }";
-    let b_excl_in: @[u8] = "use io_api.omg as io; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|io|::StandardInput>(builder); }";
     |arena|::reset_program(prog);
-    let sc_io1: bool = |index|::scan_file_in_pkg(p_io, |arena|::PKG_ROOT, 0, 0, 10, 18, 396, ts, prog) && |index|::scan_file_in_pkg(
+    let sc_io1: bool = |index|::scan_file_in_pkg(p_io, |arena|::PKG_ROOT, 0, 0, 10, 18, 338, ts, prog) && |index|::scan_file_in_pkg(
         p_io,
         |arena|::PKG_ROOT,
         0,
         10,
         8,
-        414,
+        356,
         129,
         ts,
         prog
@@ -811,15 +810,15 @@ machine g9_m5a_twins_b1(
         0,
         mask
     ) == 0;
-    let p_err_call: @[u8] = "io_api.omgmain.omgpublic boundary trait StandardOutput {} public boundary trait StandardError {} public boundary trait StandardInput {} public boundary trait Console { machine write(t: @[u8]) reaches StandardOutput; machine write_line(t: @[u8]) reaches StandardOutput; machine read_line(buf: u64) -> u64 reaches StandardInput; } public boundary trait ErrorConsole { machine write(t: @[u8]) reaches StandardError; }use io_api.omg as io; machine main() reaches |io|::StandardError { |io|::ErrorConsole::write(\"err\"); }";
+    let p_err_call: @[u8] = "io_api.omgmain.omgpublic boundary trait StandardOutput {} public boundary trait StandardError {} public boundary trait StandardInput {} public boundary trait Console { machine write(t: @[u8]) reaches StandardOutput; machine write_line(t: @[u8]) reaches StandardOutput; } public boundary trait ErrorConsole { machine write(t: @[u8]) reaches StandardError; }use io_api.omg as io; machine main() reaches |io|::StandardError { |io|::ErrorConsole::write(\"err\"); }";
     |arena|::reset_program(prog);
-    let sc_io2: bool = |index|::scan_file_in_pkg(p_err_call, |arena|::PKG_ROOT, 0, 0, 10, 18, 396, ts, prog) && |index|::scan_file_in_pkg(
+    let sc_io2: bool = |index|::scan_file_in_pkg(p_err_call, |arena|::PKG_ROOT, 0, 0, 10, 18, 338, ts, prog) && |index|::scan_file_in_pkg(
         p_err_call,
         |arena|::PKG_ROOT,
         0,
         10,
         8,
-        414,
+        356,
         102,
         ts,
         prog
@@ -845,40 +844,51 @@ machine g9_m5a_twins_b1(
         0,
         mask
     ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
-    let p_in_call: @[u8] = "io_api.omgmain.omgpublic boundary trait StandardOutput {} public boundary trait StandardError {} public boundary trait StandardInput {} public boundary trait Console { machine write(t: @[u8]) reaches StandardOutput; machine write_line(t: @[u8]) reaches StandardOutput; machine read_line(buf: u64) -> u64 reaches StandardInput; } public boundary trait ErrorConsole { machine write(t: @[u8]) reaches StandardError; }use io_api.omg as io; machine main() reaches |io|::StandardInput terminates? { let x: u64 = |io|::Console::read_line(0); }";
+    // Resolve the system console and its result in their owning file. A local
+    // trait named Console no longer selects a primitive input operation.
+    let p_in_call: @[u8] = "systemlanguage/core/authority/process_authority.omgconsole.omgmain.omgpublic boundary trait StandardInput {}use {omega}/language/core/authority/process_authority.omg as process; public data LineReadResult { case Invalid; case LineComplete(count: u64); case EndOfInput(count: u64); case Full(count: u64); case Error(count: u64); } public boundary trait Console { machine read_line(out_line: @mutable [u8]) -> LineReadResult reaches |process|::StandardInput blocks?; }use {omega}/language/core/authority/process_authority.omg as process; use {system}/console.omg; machine main() reaches |process|::StandardInput blocks? terminates? { mutable bytes: [u8; 8]; let line: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable bytes[..]); }";
+    let b_excl_in: @[u8] = "use {omega}/language/core/authority/process_authority.omg as process; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|process|::StandardInput>(builder); }";
     |arena|::reset_program(prog);
-    let sc_io3: bool = |index|::scan_file_in_pkg(p_in_call, |arena|::PKG_ROOT, 0, 0, 10, 18, 396, ts, prog) && |index|::scan_file_in_pkg(
+    let sc_io3: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 6, 0) && |index|::scan_file_in_pkg(
+        p_in_call,
+        |arena|::PKG_OMEGA,
+        0,
+        6,
+        45,
+        70,
+        38,
+        ts,
+        prog
+    ) && |index|::scan_file_in_pkg(p_in_call, 1, 0, 51, 11, 108, 358, ts, prog) && |index|::scan_file_in_pkg(
         p_in_call,
         |arena|::PKG_ROOT,
         0,
-        10,
+        62,
         8,
-        414,
-        122,
+        466,
+        288,
         ts,
         prog
     );
     mask = 0;
-    let b1_stdin_rej: bool = sc_io3 && |cli|::parse_build_file(b_excl_in, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog(
+    mutable standard: u64 = 0;
+    mutable targets: |sa_cor|::ExclTargetList;
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    let b1_stdin_rej: bool = sc_io3 && |cli|::parse_build_file(b_excl_in, ts, cfg, prov) && |cli|::resolve_build_policies_with_prog_ex(
         b_excl_in,
         cfg,
         p_in_call,
         prog,
+        @declarations,
         |cli|::TGT_WINDOWS_X86_64,
         prov,
         @mutable mask,
+        @mutable standard,
+        @mutable targets,
         @mutable ep
-    ) == 0 && |cli|::cli_check_loaded_prog_prov_excl(p_in_call, ts, prog, prov, ef, ir, cs) && |cli|::verify_excluded_services_closure_with_facts(
-        p_in_call,
-        prog,
-        prov,
-        ef,
-        true,
-        0,
-        0,
-        0,
-        mask
-    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    ) == 0 && (standard & (1u64 << (|cli|::STD_BIT_STDIN as u64))) != 0 && |cli|::cli_check_loaded_prog_prov_excl(p_in_call, ts, prog, prov, ef, ir, cs)
+        && |cli|::verify_excluded_services_closure_with_facts_ex(p_in_call, prog, prov, ef, true, 0, 0, 0, mask, standard) == |arena|::CHK_BEHAVIOR_EXCLUDED;
 
     b1_out_rej && b1_err_ok && b1_stderr_rej && b1_stdin_rej
 }
