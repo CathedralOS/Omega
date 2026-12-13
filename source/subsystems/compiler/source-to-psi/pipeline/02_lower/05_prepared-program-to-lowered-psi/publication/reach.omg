@@ -169,8 +169,7 @@ machine shift_right_u64_loop(
     terminates by pos - insert_at
 {
     match pos > insert_at {
-        false -> {
-        },
+        false -> {},
         true -> {
             let prev: u64 = buf[pos - 1u64];
             buf[pos] = prev;
@@ -290,8 +289,7 @@ machine clear_closure_slots(
     terminates by count
 {
     transition count > 0u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             slots[count - 1u64] = ClosureSlot { previous: 0u64, remaining: 0u64, visit: UNSEEN };
             clear_closure_slots(slots, count - 1u64)
@@ -558,8 +556,7 @@ machine copy_prefix(
     terminates by count
 {
     transition count > 0u64 {
-        false -> {
-        },
+        false -> {},
         true -> {
             let index: u64 = count - 1u64;
             dest[index] = source[index];
@@ -941,5 +938,388 @@ public machine propagate_service_reach(
                 }
             }
         }
+    }
+}
+
+// 1:1 mirror of Stage 05 `publication/reach.rs::ServiceMap` open-indexed lookup:
+// inline linear scan up to 16 entries, spilling to power-of-two open-addressed
+// slot tables for O(1) lookup with first-entry-wins semantics.
+
+public const SERVICE_LOOKUP_INLINE_LIMIT: u64 = 16u64;
+public const SERVICE_LOOKUP_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+public data ServiceLookupIndex [copy] {
+    applied_count: u64;
+    binding_count: u64;
+    using_open_applied: bool;
+    using_open_bindings: bool;
+}
+
+machine mix_service_u64(
+    raw_value: u64
+) -> u64 {
+    let step_one: u64 = raw_value ^ (raw_value >> 30u64);
+    let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
+    step_two ^ (step_two >> 31u64)
+}
+
+machine applied_service_key_hash(
+    machine_id: u64,
+    source_reach: u64
+) -> u64 {
+    mix_service_u64(machine_id ^ ((source_reach & 4294967295u64) << 17u64) ^ (source_reach >> 11u64))
+}
+
+machine clear_service_slots_step(
+    slot_index: u64,
+    slot_count: u64,
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count <= slots.length
+    requires slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index == slot_count {
+        true -> slot_count,
+        false -> {
+            slots[slot_index] = SERVICE_LOOKUP_EMPTY_SLOT;
+            clear_service_slots_step(slot_index + 1u64, slot_count, slots)
+        }
+    }
+}
+
+machine place_binding_slot_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    binding_index: u64,
+    bindings: @[ServiceBinding],
+    slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires binding_index < bindings.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false -> {
+            let stored_index: u64 = slots[slot_index];
+            match stored_index == SERVICE_LOOKUP_EMPTY_SLOT {
+                true -> {
+                    slots[slot_index] = binding_index;
+                    true
+                },
+                false ->
+                    match stored_index < bindings.length {
+                        true ->
+                            match bindings[stored_index].source_reach == bindings[binding_index].source_reach {
+                                true -> true,
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    place_binding_slot_step(probe_step + 1u64, next_slot, slot_count, binding_index, bindings, slots)
+                                }
+                            },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            place_binding_slot_step(probe_step + 1u64, next_slot, slot_count, binding_index, bindings, slots)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine build_binding_slots_step(
+    binding_index: u64,
+    binding_count: u64,
+    slot_count: u64,
+    bindings: @[ServiceBinding],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires binding_count <= bindings.length
+    requires binding_index <= binding_count
+    terminates by binding_count - binding_index
+{
+    transition binding_index == binding_count {
+        true -> binding_count,
+        false -> {
+            let start_slot: u64 = mix_service_u64(bindings[binding_index].source_reach) % slot_count;
+            _ = place_binding_slot_step(0u64, start_slot, slot_count, binding_index, bindings, slots);
+            build_binding_slots_step(binding_index + 1u64, binding_count, slot_count, bindings, slots)
+        }
+    }
+}
+
+machine place_applied_slot_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    applied_index: u64,
+    applied: @[AppliedServiceBinding],
+    slots: @mutable [u64]
+) -> bool
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires applied_index < applied.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> false,
+        false -> {
+            let stored_index: u64 = slots[slot_index];
+            match stored_index == SERVICE_LOOKUP_EMPTY_SLOT {
+                true -> {
+                    slots[slot_index] = applied_index;
+                    true
+                },
+                false ->
+                    match stored_index < applied.length {
+                        true ->
+                            match applied[stored_index].machine == applied[applied_index].machine && applied[stored_index].source_reach == applied[applied_index].source_reach {
+                                true -> true,
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    place_applied_slot_step(probe_step + 1u64, next_slot, slot_count, applied_index, applied, slots)
+                                }
+                            },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            place_applied_slot_step(probe_step + 1u64, next_slot, slot_count, applied_index, applied, slots)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine build_applied_slots_step(
+    applied_index: u64,
+    applied_count: u64,
+    slot_count: u64,
+    applied: @[AppliedServiceBinding],
+    slots: @mutable [u64]
+) -> u64
+    requires slot_count > 0u64
+    requires slot_count <= slots.length
+    requires applied_count <= applied.length
+    requires applied_index <= applied_count
+    terminates by applied_count - applied_index
+{
+    transition applied_index == applied_count {
+        true -> applied_count,
+        false -> {
+            let row: AppliedServiceBinding = applied[applied_index];
+            let start_slot: u64 = applied_service_key_hash(row.machine, row.source_reach) % slot_count;
+            _ = place_applied_slot_step(0u64, start_slot, slot_count, applied_index, applied, slots);
+            build_applied_slots_step(applied_index + 1u64, applied_count, slot_count, applied, slots)
+        }
+    }
+}
+
+public machine build_service_lookup_index(
+    applied: @[AppliedServiceBinding],
+    applied_count: u64,
+    bindings: @[ServiceBinding],
+    binding_count: u64,
+    applied_slots: @mutable [u64],
+    binding_slots: @mutable [u64]
+) -> ServiceLookupIndex
+    requires applied_count <= applied.length
+    requires binding_count <= bindings.length
+    requires applied_slots.length > 0u64
+    requires binding_slots.length > 0u64
+{
+    let applied_slot_count: u64 = applied_slots.length;
+    let binding_slot_count: u64 = binding_slots.length;
+    let use_open_applied: bool = applied_count > SERVICE_LOOKUP_INLINE_LIMIT;
+    let use_open_bindings: bool = binding_count > SERVICE_LOOKUP_INLINE_LIMIT;
+    match use_open_applied {
+        true -> {
+            _ = clear_service_slots_step(0u64, applied_slot_count, applied_slots);
+            _ = build_applied_slots_step(0u64, applied_count, applied_slot_count, applied, applied_slots);
+        },
+        false -> {}
+    };
+    match use_open_bindings {
+        true -> {
+            _ = clear_service_slots_step(0u64, binding_slot_count, binding_slots);
+            _ = build_binding_slots_step(0u64, binding_count, binding_slot_count, bindings, binding_slots);
+        },
+        false -> {}
+    };
+    ServiceLookupIndex {
+        applied_count: applied_count,
+        binding_count: binding_count,
+        using_open_applied: use_open_applied,
+        using_open_bindings: use_open_bindings
+    }
+}
+
+machine find_applied_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    applied_limit: u64,
+    applied: @[AppliedServiceBinding],
+    applied_slots: @[u64],
+    context: u64,
+    source_reach: u64
+) -> ServiceLookupOut
+    requires slot_count > 0u64
+    requires slot_count <= applied_slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires applied_limit <= applied.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> ServiceLookupOut { found: false, service_id: 0u64 },
+        false -> {
+            let stored_index: u64 = applied_slots[slot_index];
+            match stored_index == SERVICE_LOOKUP_EMPTY_SLOT {
+                true -> ServiceLookupOut { found: false, service_id: 0u64 },
+                false ->
+                    match stored_index < applied_limit && stored_index < applied.length {
+                        true -> {
+                            let row: AppliedServiceBinding = applied[stored_index];
+                            match row.machine == context && row.source_reach == source_reach {
+                                true -> ServiceLookupOut { found: true, service_id: row.service_id },
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    find_applied_open_step(
+                                        probe_step + 1u64,
+                                        next_slot,
+                                        slot_count,
+                                        applied_limit,
+                                        applied,
+                                        applied_slots,
+                                        context,
+                                        source_reach
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            find_applied_open_step(probe_step + 1u64, next_slot, slot_count, applied_limit, applied, applied_slots, context, source_reach)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine find_binding_open_step(
+    probe_step: u64,
+    slot_index: u64,
+    slot_count: u64,
+    binding_limit: u64,
+    bindings: @[ServiceBinding],
+    binding_slots: @[u64],
+    source_reach: u64
+) -> ServiceLookupOut
+    requires slot_count > 0u64
+    requires slot_count <= binding_slots.length
+    requires slot_index < slot_count
+    requires probe_step <= slot_count
+    requires binding_limit <= bindings.length
+    terminates by slot_count - probe_step
+{
+    transition probe_step == slot_count {
+        true -> ServiceLookupOut { found: false, service_id: 0u64 },
+        false -> {
+            let stored_index: u64 = binding_slots[slot_index];
+            match stored_index == SERVICE_LOOKUP_EMPTY_SLOT {
+                true -> ServiceLookupOut { found: false, service_id: 0u64 },
+                false ->
+                    match stored_index < binding_limit && stored_index < bindings.length {
+                        true -> {
+                            let row: ServiceBinding = bindings[stored_index];
+                            match row.source_reach == source_reach {
+                                true -> ServiceLookupOut { found: true, service_id: row.service_id },
+                                false -> {
+                                    let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                        true -> 0u64,
+                                        false -> slot_index + 1u64
+                                    };
+                                    find_binding_open_step(probe_step + 1u64, next_slot, slot_count, binding_limit, bindings, binding_slots, source_reach)
+                                }
+                            }
+                        },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slot_count {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            find_binding_open_step(probe_step + 1u64, next_slot, slot_count, binding_limit, bindings, binding_slots, source_reach)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_service_indexed(
+    index: ServiceLookupIndex,
+    applied: @[AppliedServiceBinding],
+    applied_slots: @[u64],
+    bindings: @[ServiceBinding],
+    binding_slots: @[u64],
+    context: u64,
+    source_reach: u64
+) -> ServiceLookupOut
+    requires applied_slots.length > 0u64
+    requires binding_slots.length > 0u64
+{
+    let applied_limit: u64 = match index.applied_count <= applied.length {
+        true -> index.applied_count,
+        false -> applied.length
+    };
+    let binding_limit: u64 = match index.binding_count <= bindings.length {
+        true -> index.binding_count,
+        false -> bindings.length
+    };
+    let applied_hit: ServiceLookupOut = match index.using_open_applied {
+        false -> find_applied_binding_loop(applied, applied_limit, context, source_reach, 0u64),
+        true -> {
+            let start_slot: u64 = applied_service_key_hash(context, source_reach) % applied_slots.length;
+            find_applied_open_step(0u64, start_slot, applied_slots.length, applied_limit, applied, applied_slots, context, source_reach)
+        }
+    };
+    match applied_hit.found {
+        true -> applied_hit,
+        false ->
+            match index.using_open_bindings {
+                false -> find_general_binding_loop(bindings, binding_limit, source_reach, 0u64),
+                true -> {
+                    let start_slot: u64 = mix_service_u64(source_reach) % binding_slots.length;
+                    find_binding_open_step(0u64, start_slot, binding_slots.length, binding_limit, bindings, binding_slots, source_reach)
+                }
+            }
     }
 }

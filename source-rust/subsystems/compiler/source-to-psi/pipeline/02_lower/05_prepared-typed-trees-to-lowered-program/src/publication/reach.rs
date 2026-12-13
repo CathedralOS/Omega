@@ -9,6 +9,7 @@ use crate::source_state::TypedTrees;
 use arena::IdTable;
 use semantic_vocabulary::ServiceReachId;
 use semantic_vocabulary::{MachineId, ServiceId};
+use std::hash::BuildHasher;
 use terminal_check_tables::{Checked, contracts::StaticCallableEnvelope};
 use terminal_psi::{
     ServiceDeclaration, TerminalCallableEnvelope, TerminalCallableTermination, TerminalModule,
@@ -42,11 +43,117 @@ struct ServiceSource {
 pub(crate) struct ServiceMap {
     declarations: Vec<ServiceSource>,
     bindings: Vec<(ServiceReachId, ServiceId)>,
+    binding_slots: Vec<Option<usize>>,
     /// Source services a generic machine read at a call's type arguments
     /// resolves at those arguments, keyed by that machine.
     applied: Vec<(MachineId, ServiceReachId, ServiceId)>,
+    applied_slots: Vec<Option<usize>>,
 }
 impl ServiceMap {
+    const INLINE_LOOKUP_LIMIT: usize = 16;
+
+    fn hash_binding_key(source: ServiceReachId) -> usize {
+        arena::BuildIndexHasher.hash_one(source) as usize
+    }
+
+    fn hash_applied_key(context: MachineId, source: ServiceReachId) -> usize {
+        arena::BuildIndexHasher.hash_one((context, source)) as usize
+    }
+
+    fn build_binding_slots(bindings: &[(ServiceReachId, ServiceId)]) -> Vec<Option<usize>> {
+        if bindings.len() <= Self::INLINE_LOOKUP_LIMIT {
+            return Vec::new();
+        }
+        let slot_capacity = ((bindings.len() * 10) / 7 + 1).next_power_of_two().max(32);
+        let mut slots: Vec<Option<usize>> = vec![None; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        for (binding_index, &(source, _)) in bindings.iter().enumerate() {
+            let mut slot_index = Self::hash_binding_key(source) & slot_mask;
+            loop {
+                match slots[slot_index] {
+                    Some(existing_index) => {
+                        if bindings[existing_index].0 == source {
+                            break;
+                        }
+                        slot_index = (slot_index + 1) & slot_mask;
+                    }
+                    None => {
+                        slots[slot_index] = Some(binding_index);
+                        break;
+                    }
+                }
+            }
+        }
+        slots
+    }
+
+    fn build_applied_slots(
+        applied: &[(MachineId, ServiceReachId, ServiceId)],
+    ) -> Vec<Option<usize>> {
+        if applied.len() <= Self::INLINE_LOOKUP_LIMIT {
+            return Vec::new();
+        }
+        let slot_capacity = ((applied.len() * 10) / 7 + 1).next_power_of_two().max(32);
+        let mut slots: Vec<Option<usize>> = vec![None; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        for (applied_index, &(machine, source, _)) in applied.iter().enumerate() {
+            let mut slot_index = Self::hash_applied_key(machine, source) & slot_mask;
+            loop {
+                match slots[slot_index] {
+                    Some(existing_index) => {
+                        let (existing_machine, existing_source, _) = applied[existing_index];
+                        if existing_machine == machine && existing_source == source {
+                            break;
+                        }
+                        slot_index = (slot_index + 1) & slot_mask;
+                    }
+                    None => {
+                        slots[slot_index] = Some(applied_index);
+                        break;
+                    }
+                }
+            }
+        }
+        slots
+    }
+
+    fn lookup_applied(&self, context: MachineId, source: ServiceReachId) -> Option<ServiceId> {
+        if self.applied_slots.is_empty() {
+            return self.applied.iter().find_map(|(machine, known, id)| {
+                (*machine == context && *known == source).then_some(*id)
+            });
+        }
+        let slot_mask = self.applied_slots.len() - 1;
+        let mut slot_index = Self::hash_applied_key(context, source) & slot_mask;
+        loop {
+            let applied_index = self.applied_slots[slot_index]?;
+            let (machine, known, id) = self.applied[applied_index];
+            if machine == context && known == source {
+                return Some(id);
+            }
+            slot_index = (slot_index + 1) & slot_mask;
+        }
+    }
+
+    fn lookup_binding(&self, source: ServiceReachId) -> Option<ServiceId> {
+        if self.binding_slots.is_empty() {
+            return self
+                .bindings
+                .iter()
+                .find_map(|(known, id)| (*known == source).then_some(*id));
+        }
+        let slot_mask = self.binding_slots.len() - 1;
+        let mut slot_index = Self::hash_binding_key(source) & slot_mask;
+        loop {
+            let binding_index = self.binding_slots[slot_index]?;
+            let (known, id) = self.bindings[binding_index];
+            if known == source {
+                return Some(id);
+            }
+            slot_index = (slot_index + 1) & slot_mask;
+        }
+    }
+
     pub(crate) fn prepare(
         typed: &TypedTrees,
         context: MachineId,
@@ -136,23 +243,19 @@ impl ServiceMap {
                 ));
             }
         }
+        let binding_slots = Self::build_binding_slots(&bindings);
+        let applied_slots = Self::build_applied_slots(&applied);
         Ok(Self {
             declarations,
             bindings,
+            binding_slots,
             applied,
+            applied_slots,
         })
     }
     pub(crate) fn service(&self, context: MachineId, source: ServiceReachId) -> Checked<ServiceId> {
-        self.applied
-            .iter()
-            .find_map(|(machine, known, id)| {
-                (*machine == context && *known == source).then_some(*id)
-            })
-            .or_else(|| {
-                self.bindings
-                    .iter()
-                    .find_map(|(known, id)| (*known == source).then_some(*id))
-            })
+        self.lookup_applied(context, source)
+            .or_else(|| self.lookup_binding(source))
             .ok_or_else(|| identity(context, "service is outside the retained canonical closure"))
     }
     pub(crate) fn identity(&self, service: ServiceId) -> Option<&str> {
@@ -261,6 +364,89 @@ impl ServiceMap {
 
 pub use terminal_check_tables::contracts::ServiceReach;
 
+#[derive(Default)]
+struct CompletedServiceSet {
+    items: Vec<ServiceReachId>,
+    slots: Vec<Option<usize>>,
+}
+
+impl CompletedServiceSet {
+    const INLINE_LIMIT: usize = 16;
+
+    fn hash_service(service: ServiceReachId) -> usize {
+        arena::BuildIndexHasher.hash_one(service) as usize
+    }
+
+    fn rebuild_slots(&mut self, slot_capacity: usize) {
+        let mut next_slots = vec![None; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        for (item_index, &service) in self.items.iter().enumerate() {
+            let mut slot_index = Self::hash_service(service) & slot_mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & slot_mask;
+            }
+            next_slots[slot_index] = Some(item_index);
+        }
+        self.slots = next_slots;
+    }
+
+    fn contains(&self, service: ServiceReachId) -> bool {
+        if self.slots.is_empty() {
+            return self.items.contains(&service);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = Self::hash_service(service) & slot_mask;
+        while let Some(item_index) = self.slots[slot_index] {
+            if self.items[item_index] == service {
+                return true;
+            }
+            slot_index = (slot_index + 1) & slot_mask;
+        }
+        false
+    }
+
+    fn insert(&mut self, service: ServiceReachId) {
+        if self.slots.is_empty() {
+            if self.items.contains(&service) {
+                return;
+            }
+            self.items.push(service);
+            if self.items.len() > Self::INLINE_LIMIT {
+                self.rebuild_slots(64);
+            }
+            return;
+        }
+        if (self.items.len() + 1) * 10 >= self.slots.len() * 7 {
+            self.rebuild_slots(self.slots.len() * 2);
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut slot_index = Self::hash_service(service) & slot_mask;
+        loop {
+            match self.slots[slot_index] {
+                Some(item_index) => {
+                    if self.items[item_index] == service {
+                        return;
+                    }
+                    slot_index = (slot_index + 1) & slot_mask;
+                }
+                None => {
+                    let item_index = self.items.len();
+                    self.items.push(service);
+                    self.slots[slot_index] = Some(item_index);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn into_sorted(mut self) -> Vec<ServiceReachId> {
+        if self.items.len() > 1 && !self.items.is_sorted() {
+            self.items.sort_unstable();
+        }
+        self.items
+    }
+}
+
 pub(crate) fn source_closure(
     typed: &TypedTrees,
     context: MachineId,
@@ -274,30 +460,29 @@ pub(crate) fn source_closure(
     // Borrow the remaining siblings in each row. The stack grows only with
     // inheritance depth, even when many roots or parents point to one service.
     let mut path: Vec<Frame<'_>> = Vec::new();
-    let mut completed = Vec::new();
+    let mut completed = CompletedServiceSet::default();
     let mut remaining = roots;
     loop {
         let Some((&source, siblings)) = remaining.split_last() else {
             let Some(frame) = path.pop() else {
-                return Ok(completed);
+                return Ok(completed.into_sorted());
             };
-            let position = completed.partition_point(|&id| id < frame.service);
-            completed.insert(position, frame.service);
+            completed.insert(frame.service);
             remaining = frame.siblings;
             continue;
         };
 
         remaining = siblings;
         let service = typed.service_reaches.canonical_id(source);
-        let Err(position) = completed.binary_search(&service) else {
+        if completed.contains(service) {
             continue;
-        };
+        }
         let definition = typed
             .service_reaches
             .definition(service)
             .ok_or_else(|| identity(context, "service reach names an unknown declaration"))?;
         if definition.parents.is_empty() {
-            completed.insert(position, service);
+            completed.insert(service);
             continue;
         }
         if path.iter().any(|frame| frame.service == service) {
@@ -936,5 +1121,65 @@ mod tests {
         // Unsorted superset merges and deduplicates cleanly.
         union(&mut target, &[7, 2, 4, 7]);
         assert_eq!(target, vec![2, 4, 5, 7]);
+    }
+
+    #[test]
+    fn service_map_open_index_preserves_applied_override_and_first_wins() {
+        let mut typed = TypedTrees::default();
+        let reaches: Vec<ServiceReachId> = (1u32..=40u32)
+            .map(|reach_index| {
+                typed.service_reaches.intern(
+                    symbols::SymbolHandle::from_parts(reach_index, 1),
+                    &format!("Reach{reach_index}"),
+                )
+            })
+            .collect();
+        let mut bindings: Vec<(ServiceReachId, ServiceId)> = reaches
+            .iter()
+            .enumerate()
+            .map(|(offset, &reach)| (reach, ServiceId::new(offset as u64 + 1).unwrap()))
+            .collect();
+        // Duplicate binding must preserve first-wins semantics.
+        bindings.push((reaches[5], ServiceId::new(999).unwrap()));
+
+        let context_one = MachineId::new(1).unwrap();
+        let context_two = MachineId::new(2).unwrap();
+        let mut applied: Vec<(MachineId, ServiceReachId, ServiceId)> = reaches
+            .iter()
+            .enumerate()
+            .map(|(offset, &reach)| {
+                (
+                    context_two,
+                    reach,
+                    ServiceId::new(offset as u64 + 101).unwrap(),
+                )
+            })
+            .collect();
+        // Duplicate applied override must also preserve first-wins semantics.
+        applied.push((context_two, reaches[5], ServiceId::new(888).unwrap()));
+
+        let binding_slots = ServiceMap::build_binding_slots(&bindings);
+        let applied_slots = ServiceMap::build_applied_slots(&applied);
+        assert!(!binding_slots.is_empty());
+        assert!(!applied_slots.is_empty());
+        let map = ServiceMap {
+            declarations: Vec::new(),
+            bindings,
+            binding_slots,
+            applied,
+            applied_slots,
+        };
+
+        for (offset, &reach) in reaches.iter().enumerate() {
+            assert_eq!(
+                map.service(context_one, reach).unwrap(),
+                ServiceId::new(offset as u64 + 1).unwrap()
+            );
+            assert_eq!(
+                map.service(context_two, reach).unwrap(),
+                ServiceId::new(offset as u64 + 101).unwrap()
+            );
+        }
+        assert!(map.service(context_one, ServiceReachId::NULL).is_err());
     }
 }

@@ -1327,3 +1327,326 @@ public machine test_claim_bearing_types_reverse_parent_bfs()
     fail_if(!needs[0u64] || !needs[1u64] || !needs[2u64] || !needs[3u64] || !needs[4u64] || !needs[5u64]);
     fail_if(needs[6u64] || needs[7u64]);
 }
+
+machine fill_service_bindings_step(
+    row_index: u64,
+    row_count: u64,
+    applied: @mutable [|rch|::AppliedServiceBinding],
+    bindings: @mutable [|rch|::ServiceBinding]
+) -> u64
+    requires row_count <= applied.length
+    requires row_count <= bindings.length
+    requires row_index <= row_count
+    requires row_count <= 40u64
+    terminates by row_count - row_index
+{
+    transition row_index == row_count {
+        true -> row_count,
+        false -> {
+            let reach_id: u64 = row_index + 10u64;
+            applied[row_index] = |rch|::AppliedServiceBinding {
+                machine: 2u64,
+                source_reach: reach_id,
+                service_id: row_index + 101u64
+            };
+            bindings[row_index] = |rch|::ServiceBinding { source_reach: reach_id, service_id: row_index + 1u64 };
+            fill_service_bindings_step(row_index + 1u64, row_count, applied, bindings)
+        }
+    }
+}
+
+public machine test_service_map_open_index_inline_and_spill()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    let empty_applied: |rch|::AppliedServiceBinding = |rch|::AppliedServiceBinding { machine: 0u64, source_reach: 0u64, service_id: 0u64 };
+    let empty_binding: |rch|::ServiceBinding = |rch|::ServiceBinding { source_reach: 0u64, service_id: 0u64 };
+    mutable applied: [|rch|::AppliedServiceBinding; 32] = [
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied,
+        empty_applied
+    ];
+    mutable bindings: [|rch|::ServiceBinding; 32] = [
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding,
+        empty_binding
+    ];
+    let e: u64 = |rch|::SERVICE_LOOKUP_EMPTY_SLOT;
+    mutable applied_slots: [u64; 64] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+    mutable binding_slots: [u64; 64] = [
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e,
+        e
+    ];
+
+    _ = fill_service_bindings_step(0u64, 24u64, @mutable applied[..], @mutable bindings[..]);
+    // Duplicate entries at slot 24 must preserve first-wins semantics.
+    applied[24u64] = |rch|::AppliedServiceBinding { machine: 2u64, source_reach: 15u64, service_id: 888u64 };
+    bindings[24u64] = |rch|::ServiceBinding { source_reach: 15u64, service_id: 999u64 };
+
+    // Inline fast path (<= 16 entries).
+    let inline_index: |rch|::ServiceLookupIndex = |rch|::build_service_lookup_index(
+        @applied[..],
+        8u64,
+        @bindings[..],
+        8u64,
+        @mutable applied_slots[..],
+        @mutable binding_slots[..]
+    );
+    fail_if(inline_index.using_open_applied || inline_index.using_open_bindings);
+    let inline_override: |rch|::ServiceLookupOut = |rch|::lookup_service_indexed(
+        inline_index,
+        @applied[..],
+        @applied_slots[..],
+        @bindings[..],
+        @binding_slots[..],
+        2u64,
+        15u64
+    );
+    let inline_general: |rch|::ServiceLookupOut = |rch|::lookup_service_indexed(
+        inline_index,
+        @applied[..],
+        @applied_slots[..],
+        @bindings[..],
+        @binding_slots[..],
+        1u64,
+        15u64
+    );
+    fail_if(!inline_override.found || inline_override.service_id != 106u64);
+    fail_if(!inline_general.found || inline_general.service_id != 6u64);
+
+    // Open-addressed index (> 16 entries) with duplicate first-wins check.
+    let open_index: |rch|::ServiceLookupIndex = |rch|::build_service_lookup_index(
+        @applied[..],
+        25u64,
+        @bindings[..],
+        25u64,
+        @mutable applied_slots[..],
+        @mutable binding_slots[..]
+    );
+    fail_if(!open_index.using_open_applied || !open_index.using_open_bindings);
+    let open_override: |rch|::ServiceLookupOut = |rch|::lookup_service_indexed(
+        open_index,
+        @applied[..],
+        @applied_slots[..],
+        @bindings[..],
+        @binding_slots[..],
+        2u64,
+        15u64
+    );
+    let open_general: |rch|::ServiceLookupOut = |rch|::lookup_service_indexed(
+        open_index,
+        @applied[..],
+        @applied_slots[..],
+        @bindings[..],
+        @binding_slots[..],
+        1u64,
+        15u64
+    );
+    let open_last: |rch|::ServiceLookupOut = |rch|::lookup_service_indexed(
+        open_index,
+        @applied[..],
+        @applied_slots[..],
+        @bindings[..],
+        @binding_slots[..],
+        2u64,
+        33u64
+    );
+    let open_miss: |rch|::ServiceLookupOut = |rch|::lookup_service_indexed(
+        open_index,
+        @applied[..],
+        @applied_slots[..],
+        @bindings[..],
+        @binding_slots[..],
+        1u64,
+        999u64
+    );
+    fail_if(!open_override.found || open_override.service_id != 106u64);
+    fail_if(!open_general.found || open_general.service_id != 6u64);
+    fail_if(!open_last.found || open_last.service_id != 124u64);
+    fail_if(open_miss.found);
+}
