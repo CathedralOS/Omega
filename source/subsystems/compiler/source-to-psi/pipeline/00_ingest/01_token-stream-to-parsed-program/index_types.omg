@@ -1360,27 +1360,6 @@ public machine scan_const(
         scalar_tokens(src, ts, start_i, start_i, semi_i, semi_i, flags, n_s, n_l, t_s, t_l, f32_type || f64_type, f64_type, boolean, prog)
     }
 
-    // Numeric suffixes already name the type in the source buffer. Reuse the
-    // lexer's landing and the annotation matcher, including nonstandard widths.
-    machine integer_suffix_length(
-        source: @[u8],
-        literal: |lex|::Token,
-        suffix: u8
-    ) -> u64 {
-        transition suffix != |lex|::INT_SUF_NONE && literal.start <= source.length && literal.len <= source.length - literal.start {
-            true -> {
-                let end: u64 = literal.start + literal.len;
-                match {
-                    literal.len > 1 && |icor|::const_suffix_ok(source, end - 1, 1, suffix) -> 1,
-                    literal.len > 2 && |icor|::const_suffix_ok(source, end - 2, 2, suffix) -> 2,
-                    literal.len > 3 && |icor|::const_suffix_ok(source, end - 3, 3, suffix) -> 3,
-                    _ -> 0
-                }
-            },
-            _ -> 0
-        }
-    }
-
     machine scalar_tokens(
         src: @[u8],
         ts: @|lex|::TokenStream,
@@ -1410,33 +1389,33 @@ public machine scan_const(
         let next: u64 = first + 1;
         let k: u16 = |icor|::tok_kind(ts, last);
         let signed: bool = last > first && last - first == 1 && |icor|::tok_kind(ts, first) == |lex|::TOK_MINUS;
+        let literal: |integers|::Literal = match !floating && !boolean && (k == |lex|::TOK_INT || k == |lex|::TOK_IDENT) {
+            true -> |integers|::read_literal(src, ts, first, end),
+            _ -> |integers|::Literal { .. }
+        };
         transition {
             next < last && last <= semi_i && |icor|::tok_kind(ts, first) == |lex|::TOK_LPAREN && k == |lex|::TOK_RPAREN && (last - next) < (end - first) ->
                 scalar_tokens(src, ts, original, next, last, semi_i, flags, n_s, n_l, t_s, t_l, floating, f64_type, boolean, prog),
-            !floating && !boolean && (first == last || signed) && k == |lex|::TOK_INT -> {
-                let literal: |lex|::Token = ts.tokens[last];
-                let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, literal.start, literal.len);
-                let suffix_length: u64 = match t_l == 0 {
-                    true -> integer_suffix_length(src, literal, parsed.suf_kind),
-                    _ -> 0
+            literal.recognized -> {
+                let value: u64 = match literal.negative {
+                    true -> 0u64 -% literal.magnitude,
+                    _ -> literal.magnitude
                 };
-                let end_byte: u64 = |icor|::tok_end(ts, last);
-                let negative: bool = signed && parsed.val != 0;
-                let value: u64 = match negative {
-                    true -> 0u64 -% parsed.val,
-                    _ -> parsed.val
-                };
-                let declaration_flags: u8 = match negative {
+                let declaration_flags: u8 = match literal.negative {
                     true -> flags | |ptab|::FLAG_CONST_NEGATIVE,
                     _ -> flags
                 };
+                let annotation_ok: bool = match {
+                    t_l == 0 -> false,
+                    literal.suffix != |lex|::INT_SUF_NONE -> |icor|::const_suffix_ok(src, t_s, t_l, literal.suffix),
+                    _ -> literal.type_length == 0 || |icor|::spans_eq(src, t_s, t_l, literal.type_start, literal.type_length)
+                };
                 transition {
-                    !parsed.ok -> |icor|::fail_zero(prog, literal.start),
-                    t_l > 0 && |icor|::const_suffix_ok(src, t_s, t_l, parsed.suf_kind) ->
-                        push_c(semi_i + 1, declaration_flags, n_s, n_l, t_s, t_l, 0, 0, value, prog),
-                    suffix_length > 0 && suffix_length <= end_byte ->
-                        push_c(semi_i + 1, declaration_flags, n_s, n_l, end_byte - suffix_length, suffix_length, 0, 0, value, prog),
-                    _ -> |icor|::fail_zero(prog, literal.start)
+                    !literal.ok -> |icor|::fail_zero(prog, |icor|::tok_start(ts, first)),
+                    annotation_ok -> push_c(semi_i + 1, declaration_flags, n_s, n_l, t_s, t_l, 0, 0, value, prog),
+                    t_l == 0 && literal.type_length > 0 ->
+                        push_c(semi_i + 1, declaration_flags, n_s, n_l, literal.type_start, literal.type_length, 0, 0, value, prog),
+                    _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, first))
                 }
             },
             (boolean || t_l == 0) && first == last && k == |lex|::TOK_TRUE -> push_c(semi_i + 1, flags, n_s, n_l, t_s, t_l, 0, 0, 1, prog),
