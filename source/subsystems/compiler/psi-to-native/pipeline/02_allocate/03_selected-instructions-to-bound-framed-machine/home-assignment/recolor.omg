@@ -55,6 +55,8 @@ public data ExchangeWorkspace {
     change_len: u64;
     view_counts: [u16; 64];
     group_members: [u64; 64];
+    membership_epoch: [u64; 64];
+    current_epoch: u64;
 }
 
 data BlockerScanResult [copy] {
@@ -909,24 +911,35 @@ machine trial_undo_loop(
     }
 }
 
-machine trial_changed_since_loop(
-    change_domain: @[u64],
-    start: u64,
-    end_len: u64,
-    target: u64,
-    pos: u64
-) -> bool
-    requires change_domain.length == RECOLOR_MAX_CHANGES && start <= end_len && end_len <= RECOLOR_MAX_CHANGES
-    requires pos >= start && pos <= end_len
-    terminates by end_len - pos
+machine zero_membership_epoch_loop(
+    epochs: @mutable [u64],
+    idx: u64
+)
+    requires epochs.length == 64u64 && idx <= 64u64
+    terminates by 64u64 - idx
 {
-    transition pos < end_len {
-        true ->
-            match change_domain[pos] == target {
-                true -> true,
-                _ -> trial_changed_since_loop(change_domain, start, end_len, target, pos + 1u64)
-            },
-        _ -> false
+    transition idx < 64u64 {
+        true -> {
+            epochs[idx] = 0u64;
+            zero_membership_epoch_loop(epochs, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine trial_advance_epoch(
+    ws: @mutable ExchangeWorkspace
+) -> u64 {
+    match ws.current_epoch >= 18446744073709551614u64 {
+        true -> {
+            zero_membership_epoch_loop(@mutable ws.membership_epoch[..], 0u64);
+            ws.current_epoch = 1u64;
+            1u64
+        },
+        _ -> {
+            ws.current_epoch = ws.current_epoch + 1u64;
+            ws.current_epoch
+        }
     }
 }
 
@@ -1059,7 +1072,7 @@ machine trial_exchange_conflicts_loop(
     alias_masks: @[u64],
     cstart: u64,
     clen: u64,
-    start: u64,
+    exchange_epoch: u64,
     moved_view: u16,
     moved_old: u16,
     gain_matches: @mutable i64,
@@ -1068,7 +1081,7 @@ machine trial_exchange_conflicts_loop(
     ws: @mutable ExchangeWorkspace,
     offset: u64
 ) -> bool
-    requires domain_count <= 64u64 && domain_count <= domains.length && start <= RECOLOR_MAX_CHANGES && offset <= clen
+    requires domain_count <= 64u64 && domain_count <= domains.length && offset <= clen
     terminates by clen - offset
 {
     transition offset < clen {
@@ -1087,10 +1100,7 @@ machine trial_exchange_conflicts_loop(
                                 true ->
                                     match views_collide(alias_masks, moved_view, ws.colors[peer]) {
                                         true -> {
-                                            let already: bool = match ws.change_len <= RECOLOR_MAX_CHANGES && start <= ws.change_len {
-                                                true -> trial_changed_since_loop(@ws.change_domain[..], start, ws.change_len, peer, start),
-                                                _ -> true
-                                            };
+                                            let already: bool = ws.membership_epoch[peer] == exchange_epoch;
                                             match ws.colors[peer] != moved_view || !trial_accepts(domains[peer], moved_old) || already {
                                                 true -> false,
                                                 _ ->
@@ -1106,7 +1116,8 @@ machine trial_exchange_conflicts_loop(
                                                             ws
                                                         ) {
                                                         false -> false,
-                                                        true ->
+                                                        true -> {
+                                                            ws.membership_epoch[peer] = exchange_epoch;
                                                             trial_exchange_conflicts_loop(
                                                                 domain_count,
                                                                 domains,
@@ -1115,7 +1126,7 @@ machine trial_exchange_conflicts_loop(
                                                                 alias_masks,
                                                                 cstart,
                                                                 clen,
-                                                                start,
+                                                                exchange_epoch,
                                                                 moved_view,
                                                                 moved_old,
                                                                 gain_matches,
@@ -1124,6 +1135,7 @@ machine trial_exchange_conflicts_loop(
                                                                 ws,
                                                                 offset + 1u64
                                                             )
+                                                        }
                                                     }
                                             }
                                         },
@@ -1136,7 +1148,7 @@ machine trial_exchange_conflicts_loop(
                                                 alias_masks,
                                                 cstart,
                                                 clen,
-                                                start,
+                                                exchange_epoch,
                                                 moved_view,
                                                 moved_old,
                                                 gain_matches,
@@ -1161,7 +1173,7 @@ machine trial_exchange_partners_loop(
     affinities: @[WeightedAffinity],
     astart: u64,
     alen: u64,
-    start: u64,
+    exchange_epoch: u64,
     moved_view: u16,
     moved_old: u16,
     gain_matches: @mutable i64,
@@ -1170,7 +1182,7 @@ machine trial_exchange_partners_loop(
     ws: @mutable ExchangeWorkspace,
     offset: u64
 ) -> bool
-    requires domain_count <= 64u64 && domain_count <= domains.length && start <= RECOLOR_MAX_CHANGES && offset <= alen
+    requires domain_count <= 64u64 && domain_count <= domains.length && offset <= alen
     terminates by alen - offset
 {
     transition offset < alen {
@@ -1185,19 +1197,13 @@ machine trial_exchange_partners_loop(
                         true -> {
                             let row: WeightedAffinity = affinities[pos];
                             let peer: u64 = row.partner_domain as u64;
-                            let should_follow: bool = match row.has_partner_domain && peer < domain_count && peer < domains.length {
-                                true -> {
-                                    let already: bool = match ws.change_len <= RECOLOR_MAX_CHANGES && start <= ws.change_len {
-                                        true -> trial_changed_since_loop(@ws.change_domain[..], start, ws.change_len, peer, start),
-                                        _ -> true
-                                    };
-                                    ws.colors[peer] == moved_old && trial_accepts(domains[peer], moved_view) && !already
-                                },
+                            let should_follow: bool = match row.has_partner_domain && peer < domain_count && peer < 64u64 && peer < domains.length {
+                                true -> ws.colors[peer] == moved_old && trial_accepts(domains[peer], moved_view) && ws.membership_epoch[peer] != exchange_epoch,
                                 _ -> false
                             };
                             match should_follow {
                                 true ->
-                                    match peer < domain_count && trial_move_to(
+                                    match peer < domain_count && peer < 64u64 && trial_move_to(
                                             domain_count,
                                             domains,
                                             affinities,
@@ -1209,14 +1215,15 @@ machine trial_exchange_partners_loop(
                                             ws
                                         ) {
                                         false -> false,
-                                        true ->
+                                        true -> {
+                                            ws.membership_epoch[peer] = exchange_epoch;
                                             trial_exchange_partners_loop(
                                                 domain_count,
                                                 domains,
                                                 affinities,
                                                 astart,
                                                 alen,
-                                                start,
+                                                exchange_epoch,
                                                 moved_view,
                                                 moved_old,
                                                 gain_matches,
@@ -1225,6 +1232,7 @@ machine trial_exchange_partners_loop(
                                                 ws,
                                                 offset + 1u64
                                             )
+                                        }
                                     },
                                 _ ->
                                     trial_exchange_partners_loop(
@@ -1233,7 +1241,7 @@ machine trial_exchange_partners_loop(
                                         affinities,
                                         astart,
                                         alen,
-                                        start,
+                                        exchange_epoch,
                                         moved_view,
                                         moved_old,
                                         gain_matches,
@@ -1257,7 +1265,7 @@ machine trial_exchange_bfs_loop(
     conflict_neighbors: @[u32],
     affinities: @[WeightedAffinity],
     alias_masks: @[u64],
-    start: u64,
+    exchange_epoch: u64,
     cursor: u64,
     gain_matches: @mutable i64,
     gain_weighted: @mutable i64,
@@ -1265,7 +1273,7 @@ machine trial_exchange_bfs_loop(
     ws: @mutable ExchangeWorkspace,
     steps_left: u64
 ) -> bool
-    requires domain_count <= 64u64 && domain_count <= domains.length && start <= RECOLOR_MAX_CHANGES
+    requires domain_count <= 64u64 && domain_count <= domains.length
     terminates by steps_left
 {
     transition steps_left > 0u64 && cursor < ws.change_len && cursor < RECOLOR_MAX_CHANGES {
@@ -1285,7 +1293,7 @@ machine trial_exchange_bfs_loop(
                             alias_masks,
                             dom.conflicts_start as u64,
                             dom.conflicts_len as u64,
-                            start,
+                            exchange_epoch,
                             new_v,
                             old_v,
                             gain_matches,
@@ -1302,7 +1310,7 @@ machine trial_exchange_bfs_loop(
                                     affinities,
                                     dom.affinities_start as u64,
                                     dom.affinities_len as u64,
-                                    start,
+                                    exchange_epoch,
                                     new_v,
                                     old_v,
                                     gain_matches,
@@ -1319,7 +1327,7 @@ machine trial_exchange_bfs_loop(
                                         conflict_neighbors,
                                         affinities,
                                         alias_masks,
-                                        start,
+                                        exchange_epoch,
                                         cursor + 1u64,
                                         gain_matches,
                                         gain_weighted,
@@ -1356,18 +1364,20 @@ machine trial_exchange_core(
     match start > RECOLOR_MAX_CHANGES {
         true -> 0u8,
         _ -> {
+            let exchange_epoch: u64 = trial_advance_epoch(ws);
             mutable gain_m: i64 = 0i64;
             mutable gain_w: i64 = 0i64;
             match !trial_move_to(domain_count, domains, affinities, seed, wanted, @mutable gain_m, @mutable gain_w, remaining, ws) {
                 true -> 0u8,
-                _ ->
+                _ -> {
+                    ws.membership_epoch[seed] = exchange_epoch;
                     match !trial_exchange_bfs_loop(
                             domain_count,
                             domains,
                             conflict_neighbors,
                             affinities,
                             alias_masks,
-                            start,
+                            exchange_epoch,
                             start,
                             @mutable gain_m,
                             @mutable gain_w,
@@ -1386,6 +1396,7 @@ machine trial_exchange_core(
                                     }
                             }
                     }
+                }
             }
         }
     }
@@ -1913,6 +1924,8 @@ public machine exchange_improve(
         false -> {},
         true -> {
             ws.change_len = 0u64;
+            ws.current_epoch = 0u64;
+            zero_membership_epoch_loop(@mutable ws.membership_epoch[..], 0u64);
             match !trial_load_colors_loop(domain_count, domains, homes, @mutable ws.colors[..], 0u64) {
                 true -> {},
                 _ -> {
@@ -2170,25 +2183,6 @@ machine trial_occupied_mask_loop(
     }
 }
 
-machine group_contains_member_loop(
-    members: @[u64],
-    count: u64,
-    target: u64,
-    idx: u64
-) -> bool
-    requires count <= members.length && idx <= count
-    terminates by count - idx
-{
-    transition idx < count {
-        true ->
-            match members[idx] == target {
-                true -> true,
-                _ -> group_contains_member_loop(members, count, target, idx + 1u64)
-            },
-        _ -> false
-    }
-}
-
 machine trial_group_scan_blockers_loop(
     domain_count: u64,
     conflict_neighbors: @[u32],
@@ -2196,15 +2190,15 @@ machine trial_group_scan_blockers_loop(
     clen: u64,
     alias_masks: @[u64],
     colors: @[u16],
-    members: @[u64],
-    member_count: u64,
+    membership_epoch: @[u64],
+    group_epoch: u64,
     target: u16,
     has_displaced: @mutable bool,
     displaced_dom: @mutable u64,
     remaining: @mutable u64,
     offset: u64
 ) -> u8
-    requires domain_count <= 64u64 && colors.length == 64u64 && member_count <= members.length && offset <= clen
+    requires domain_count <= 64u64 && colors.length == 64u64 && membership_epoch.length == 64u64 && offset <= clen
     terminates by clen - offset
 {
     // 0 = ok, 1 = rejected, 2 = budget exhausted
@@ -2221,7 +2215,7 @@ machine trial_group_scan_blockers_loop(
                             let peer: u64 = conflict_neighbors[pos] as u64;
                             match peer < domain_count && peer < 64u64 && views_collide(alias_masks, target, colors[peer]) {
                                 true ->
-                                    match group_contains_member_loop(members, member_count, peer, 0u64) || ($has_displaced && $displaced_dom != peer) {
+                                    match membership_epoch[peer] == group_epoch || ($has_displaced && $displaced_dom != peer) {
                                         true -> 1u8,
                                         _ -> {
                                             $has_displaced = true;
@@ -2233,8 +2227,8 @@ machine trial_group_scan_blockers_loop(
                                                 clen,
                                                 alias_masks,
                                                 colors,
-                                                members,
-                                                member_count,
+                                                membership_epoch,
+                                                group_epoch,
                                                 target,
                                                 has_displaced,
                                                 displaced_dom,
@@ -2251,8 +2245,8 @@ machine trial_group_scan_blockers_loop(
                                         clen,
                                         alias_masks,
                                         colors,
-                                        members,
-                                        member_count,
+                                        membership_epoch,
+                                        group_epoch,
                                         target,
                                         has_displaced,
                                         displaced_dom,
@@ -2275,7 +2269,7 @@ machine trial_group_join(
     conflict_neighbors: @[u32],
     affinities: @[WeightedAffinity],
     alias_masks: @[u64],
-    member_count: u64,
+    group_epoch: u64,
     index: u64,
     target: u16,
     has_displaced: @mutable bool,
@@ -2285,7 +2279,7 @@ machine trial_group_join(
     remaining: @mutable u64,
     ws: @mutable ExchangeWorkspace
 ) -> u8
-    requires domain_count <= 64u64 && domain_count <= domains.length && index < domain_count && member_count <= 64u64
+    requires domain_count <= 64u64 && domain_count <= domains.length && index < domain_count
 {
     let dom: RecolorDomain = domains[index];
     match !trial_accepts(dom, target) || ($has_displaced && $displaced_dom == index) {
@@ -2303,8 +2297,8 @@ machine trial_group_join(
                         dom.conflicts_len as u64,
                         alias_masks,
                         @ws.colors[..],
-                        @ws.group_members[..],
-                        member_count,
+                        @ws.membership_epoch[..],
+                        group_epoch,
                         target,
                         @mutable next_has_disp,
                         @mutable next_disp_dom,
@@ -2335,6 +2329,7 @@ machine trial_group_expand_edges_loop(
     alias_masks: @[u64],
     astart: u64,
     alen: u64,
+    group_epoch: u64,
     target: u16,
     member_count: @mutable u64,
     has_displaced: @mutable bool,
@@ -2360,14 +2355,8 @@ machine trial_group_expand_edges_loop(
                         true -> {
                             let row: WeightedAffinity = affinities[pos];
                             let peer: u64 = row.partner_domain as u64;
-                            let cur_count: u64 = $member_count;
-                            let should_try: bool = row.has_partner_domain && peer < domain_count && cur_count < 64u64 && !group_contains_member_loop(
-                                @ws.group_members[..],
-                                cur_count,
-                                peer,
-                                0u64
-                            );
-                            let aborted: bool = match should_try && peer < domain_count && cur_count < 64u64 {
+                            let should_try: bool = row.has_partner_domain && peer < domain_count && peer < 64u64 && ws.membership_epoch[peer] != group_epoch;
+                            let aborted: bool = match should_try && peer < domain_count && peer < 64u64 {
                                 true -> {
                                     let jst: u8 = trial_group_join(
                                         domain_count,
@@ -2375,7 +2364,7 @@ machine trial_group_expand_edges_loop(
                                         conflict_neighbors,
                                         affinities,
                                         alias_masks,
-                                        cur_count,
+                                        group_epoch,
                                         peer,
                                         target,
                                         has_displaced,
@@ -2391,6 +2380,7 @@ machine trial_group_expand_edges_loop(
                                             match jst == 0u8 && $member_count < 64u64 {
                                                 true -> {
                                                     ws.group_members[$member_count] = peer;
+                                                    ws.membership_epoch[peer] = group_epoch;
                                                     $member_count = $member_count + 1u64;
                                                 },
                                                 _ -> {}
@@ -2412,6 +2402,7 @@ machine trial_group_expand_edges_loop(
                                         alias_masks,
                                         astart,
                                         alen,
+                                        group_epoch,
                                         target,
                                         member_count,
                                         has_displaced,
@@ -2437,6 +2428,7 @@ machine trial_group_bfs_loop(
     conflict_neighbors: @[u32],
     affinities: @[WeightedAffinity],
     alias_masks: @[u64],
+    group_epoch: u64,
     target: u16,
     cursor: u64,
     member_count: @mutable u64,
@@ -2466,6 +2458,7 @@ machine trial_group_bfs_loop(
                             alias_masks,
                             dom.affinities_start as u64,
                             dom.affinities_len as u64,
+                            group_epoch,
                             target,
                             member_count,
                             has_displaced,
@@ -2484,6 +2477,7 @@ machine trial_group_bfs_loop(
                                 conflict_neighbors,
                                 affinities,
                                 alias_masks,
+                                group_epoch,
                                 target,
                                 cursor + 1u64,
                                 member_count,
@@ -2513,7 +2507,7 @@ machine trial_group_neutral_rotation_loop(
     cstart: u64,
     clen: u64,
     blocker: u64,
-    member_count: u64,
+    group_epoch: u64,
     old_view: u16,
     base_gain_m: i64,
     base_gain_w: i64,
@@ -2521,7 +2515,7 @@ machine trial_group_neutral_rotation_loop(
     ws: @mutable ExchangeWorkspace,
     offset: u64
 ) -> u8
-    requires domain_count <= 64u64 && domain_count <= domains.length && member_count <= 64u64 && offset <= clen
+    requires domain_count <= 64u64 && domain_count <= domains.length && offset <= clen
     terminates by clen - offset
 {
     transition offset < clen {
@@ -2536,9 +2530,7 @@ machine trial_group_neutral_rotation_loop(
                         true -> {
                             let peer: u64 = conflict_neighbors[pos] as u64;
                             let eligible: bool = match peer < domain_count && peer < 64u64 && peer < domains.length && peer != blocker {
-                                true ->
-                                    !group_contains_member_loop(@ws.group_members[..], member_count, peer, 0u64) && trial_accepts(domains[peer], old_view)
-                                        && ws.colors[peer] != old_view,
+                                true -> ws.membership_epoch[peer] != group_epoch && trial_accepts(domains[peer], old_view) && ws.colors[peer] != old_view,
                                 _ -> false
                             };
                             let step_st: u8 = match eligible && peer < domain_count && peer < domains.length {
@@ -2627,7 +2619,7 @@ machine trial_group_neutral_rotation_loop(
                                         cstart,
                                         clen,
                                         blocker,
-                                        member_count,
+                                        group_epoch,
                                         old_view,
                                         base_gain_m,
                                         base_gain_w,
@@ -2664,8 +2656,11 @@ machine trial_group_try(
     mutable gain_w: i64 = 0i64;
     mutable has_displaced: bool = false;
     mutable displaced_dom: u64 = 0u64;
+    let group_epoch: u64 = trial_advance_epoch(ws);
     ws.group_members[0u64] = ep0;
     ws.group_members[1u64] = ep1;
+    ws.membership_epoch[ep0] = group_epoch;
+    ws.membership_epoch[ep1] = group_epoch;
     mutable member_count: u64 = 2u64;
     let j0: u8 = trial_group_join(
         domain_count,
@@ -2673,7 +2668,7 @@ machine trial_group_try(
         conflict_neighbors,
         affinities,
         alias_masks,
-        2u64,
+        group_epoch,
         ep0,
         target,
         @mutable has_displaced,
@@ -2696,7 +2691,7 @@ machine trial_group_try(
                 conflict_neighbors,
                 affinities,
                 alias_masks,
-                2u64,
+                group_epoch,
                 ep1,
                 target,
                 @mutable has_displaced,
@@ -2719,6 +2714,7 @@ machine trial_group_try(
                             conflict_neighbors,
                             affinities,
                             alias_masks,
+                            group_epoch,
                             target,
                             0u64,
                             @mutable member_count,
@@ -2739,7 +2735,7 @@ machine trial_group_try(
                                         _ -> 0u8
                                     },
                                 true ->
-                                    match displaced_dom < domain_count && displaced_dom < domains.length && member_count <= 64u64 {
+                                    match displaced_dom < domain_count && displaced_dom < domains.length {
                                         false -> 0u8,
                                         true -> {
                                             let repl: u16 = retire_try_candidates_loop(
@@ -2791,7 +2787,7 @@ machine trial_group_try(
                                                                                         sdom.conflicts_start as u64,
                                                                                         sdom.conflicts_len as u64,
                                                                                         displaced_dom,
-                                                                                        member_count,
+                                                                                        group_epoch,
                                                                                         seed_old,
                                                                                         gain_m,
                                                                                         gain_w,
@@ -3381,6 +3377,8 @@ public machine exchange_refine_groups(
         false -> {},
         true -> {
             ws.change_len = 0u64;
+            ws.current_epoch = 0u64;
+            zero_membership_epoch_loop(@mutable ws.membership_epoch[..], 0u64);
             match !trial_load_colors_loop(domain_count, domains, homes, @mutable ws.colors[..], 0u64) {
                 true -> {},
                 _ -> {
