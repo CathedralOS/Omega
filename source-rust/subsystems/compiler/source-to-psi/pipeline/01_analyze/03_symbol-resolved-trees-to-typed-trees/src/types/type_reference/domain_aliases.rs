@@ -256,27 +256,120 @@ pub(crate) fn expand_domain_reference(
         &mut Vec::new(),
         &mut members,
     )?;
-    if members.len() > 1 {
-        let mut seen = Vec::with_capacity(members.len());
-        members.retain(|member| {
-            if !member.symbol.is_valid() {
-                return true;
-            }
-            let key = (
-                (member.symbol.arena_index(), member.symbol.generation()),
-                member.application.as_ref().map(|(identity, _)| *identity),
-                member
-                    .carrier
-                    .map(|carrier| (carrier.arena_index(), carrier.generation())),
-            );
-            match seen.binary_search(&key) {
-                Ok(_) => false,
-                Err(pos) => {
-                    seen.insert(pos, key);
-                    true
-                }
-            }
-        });
-    }
+    deduplicate_expanded_members(&mut members);
     Ok(members)
+}
+
+type DomainMemberDedupKey = (
+    (u32, u32),
+    Option<semantic_vocabulary::SemanticDomainId>,
+    Option<(u32, u32)>,
+);
+
+/// Deduplicates expanded domain references in O(M log M) while preserving
+/// first-occurrence order and retaining invalid-symbol entries unchanged.
+fn deduplicate_expanded_members(members: &mut Vec<ExpandedDomainReference>) {
+    if members.len() <= 1 {
+        return;
+    }
+    let mut indexed_keys: Vec<(DomainMemberDedupKey, usize)> = Vec::with_capacity(members.len());
+    for (member_index, member) in members.iter().enumerate() {
+        if !member.symbol.is_valid() {
+            continue;
+        }
+        let key = (
+            (member.symbol.arena_index(), member.symbol.generation()),
+            member.application.as_ref().map(|(identity, _)| *identity),
+            member
+                .carrier
+                .map(|carrier| (carrier.arena_index(), carrier.generation())),
+        );
+        indexed_keys.push((key, member_index));
+    }
+    if indexed_keys.len() <= 1 {
+        return;
+    }
+    if !indexed_keys.is_sorted() {
+        indexed_keys.sort_unstable();
+    }
+    let mut keep = vec![true; members.len()];
+    let mut has_duplicate = false;
+    for pair in indexed_keys.windows(2) {
+        if pair[0].0 == pair[1].0 {
+            keep[pair[1].1] = false;
+            has_duplicate = true;
+        }
+    }
+    if !has_duplicate {
+        return;
+    }
+    let mut member_cursor = 0usize;
+    members.retain(|_| {
+        let retained = keep[member_cursor];
+        member_cursor += 1;
+        retained
+    });
+}
+
+#[cfg(test)]
+mod domain_alias_dedup_tests {
+    use super::{ExpandedDomainReference, deduplicate_expanded_members};
+    use arena::Handle;
+    use semantic_vocabulary::SemanticDomainId;
+
+    fn make_member(
+        symbol_raw: u32,
+        application_raw: Option<u32>,
+        carrier_raw: Option<u32>,
+    ) -> ExpandedDomainReference {
+        let symbol = if symbol_raw == 0 {
+            symbols::SymbolHandle::default()
+        } else {
+            Handle::from_parts(symbol_raw, 1)
+        };
+        let carrier = carrier_raw.map(|raw| Handle::from_parts(raw, 1));
+        let application = application_raw.map(|raw| (SemanticDomainId(raw), Vec::new()));
+        ExpandedDomainReference {
+            symbol,
+            path: Vec::new(),
+            carrier,
+            application,
+        }
+    }
+
+    #[test]
+    fn deduplicate_expanded_members_preserves_first_occurrence_and_invalid_entries() {
+        let mut members = vec![
+            make_member(3, Some(10), Some(1)),
+            make_member(0, None, None),
+            make_member(1, None, Some(2)),
+            make_member(3, Some(10), Some(1)), // duplicate of index 0
+            make_member(3, Some(11), Some(1)), // distinct application
+            make_member(0, None, None),        // invalid symbol always retained
+            make_member(1, None, Some(2)),     // duplicate of index 2
+            make_member(1, None, Some(3)),     // distinct carrier
+        ];
+        deduplicate_expanded_members(&mut members);
+        let summary: Vec<_> = members
+            .iter()
+            .map(|m| {
+                (
+                    m.symbol.is_valid().then(|| m.symbol.arena_index()),
+                    m.application.as_ref().map(|(id, _)| id.0),
+                    m.carrier.map(|c| c.arena_index()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (Some(3), Some(10), Some(1)),
+                (None, None, None),
+                (Some(1), None, Some(2)),
+                (Some(3), Some(11), Some(1)),
+                (None, None, None),
+                (Some(1), None, Some(3)),
+            ]
+        );
+    }
 }
