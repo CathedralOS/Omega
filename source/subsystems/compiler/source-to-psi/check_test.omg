@@ -9155,6 +9155,37 @@ machine check_layout_storage_initial_zero(
     require_true(!|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_UNESTABLISHED);
 }
 
+machine check_colliding_array_reborrows(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // The four packs put both arrays in flattened slot 255. Separate
+    // byte ranges still permit two simultaneous mutable views.
+    let adjacent: @[u8] = "data Leaf { a:u8;b:u8;c:u8;d:u8;e:u8;f:u8;g:u8;h:u8; } data Pack { a:Leaf;b:Leaf;c:Leaf;d:Leaf;e:Leaf;f:Leaf;g:Leaf;h:Leaf; } data Group { a:[u8;8]; b:[u64;8]; } data R { p:Pack; q:Pack; r:Pack; s:Pack; g:Group; } machine use_arrays(x:@mutable [u8],y:@mutable [u64]) { } machine run(r:@mutable R) { use_arrays(@mutable r.g.a[..],@mutable r.g.b[..]); }";
+    require_true(compile_and_check_mono(adjacent, ts, prog, mono, ir, cs));
+    let reverse: @[u8] = "data Leaf { a:u8;b:u8;c:u8;d:u8;e:u8;f:u8;g:u8;h:u8; } data Pack { a:Leaf;b:Leaf;c:Leaf;d:Leaf;e:Leaf;f:Leaf;g:Leaf;h:Leaf; } data Group { a:[u8;8]; b:[u64;8]; } data R { p:Pack; q:Pack; r:Pack; s:Pack; g:Group; } machine use_arrays(x:@mutable [u64],y:@mutable [u8]) { } machine run(r:@mutable R) { use_arrays(@mutable r.g.b[..],@mutable r.g.a[..]); }";
+    require_true(compile_and_check_mono(reverse, ts, prog, mono, ir, cs));
+    let read_other: @[u8] = "data Leaf { a:u8;b:u8;c:u8;d:u8;e:u8;f:u8;g:u8;h:u8; } data Pack { a:Leaf;b:Leaf;c:Leaf;d:Leaf;e:Leaf;f:Leaf;g:Leaf;h:Leaf; } data Group { a:[u8;8]; b:[u64;8]; } data R { p:Pack; q:Pack; r:Pack; s:Pack; g:Group; } machine use_arrays(x:@[u8],y:@mutable [u64]) { } machine run(r:@mutable R) { use_arrays(@ r.g.a[..],@mutable r.g.b[..]); }";
+    require_true(compile_and_check_mono(read_other, ts, prog, mono, ir, cs));
+    let both_shared: @[u8] = "data Leaf { a:u8;b:u8;c:u8;d:u8;e:u8;f:u8;g:u8;h:u8; } data Pack { a:Leaf;b:Leaf;c:Leaf;d:Leaf;e:Leaf;f:Leaf;g:Leaf;h:Leaf; } data Group { a:[u8;8]; b:[u64;8]; } data R { p:Pack; q:Pack; r:Pack; s:Pack; g:Group; } machine use_arrays(x:@[u8],y:@[u8]) { } machine run(r:@mutable R) { use_arrays(@ r.g.a[..],@ r.g.a[..]); }";
+    require_true(compile_and_check_mono(both_shared, ts, prog, mono, ir, cs));
+    let alias_mut: @[u8] = "data Leaf { a:u8;b:u8;c:u8;d:u8;e:u8;f:u8;g:u8;h:u8; } data Pack { a:Leaf;b:Leaf;c:Leaf;d:Leaf;e:Leaf;f:Leaf;g:Leaf;h:Leaf; } data Group { a:[u8;8]; b:[u64;8]; } data R { p:Pack; q:Pack; r:Pack; s:Pack; g:Group; } machine use_arrays(x:@mutable [u8],y:@mutable [u8]) { } machine run(r:@mutable R) { use_arrays(@mutable r.g.a[..],@mutable r.g.a[..]); }";
+    require_true(!compile_and_check_mono(alias_mut, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    let write_read: @[u8] = "data Leaf { a:u8;b:u8;c:u8;d:u8;e:u8;f:u8;g:u8;h:u8; } data Pack { a:Leaf;b:Leaf;c:Leaf;d:Leaf;e:Leaf;f:Leaf;g:Leaf;h:Leaf; } data Group { a:[u8;8]; b:[u64;8]; } data R { p:Pack; q:Pack; r:Pack; s:Pack; g:Group; } machine use_arrays(x:@mutable [u8],y:@[u8]) { } machine run(r:@mutable R) { use_arrays(@mutable r.g.a[..],@ r.g.a[..]); }";
+    require_true(!compile_and_check_mono(write_read, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    let read_write: @[u8] = "data Leaf { a:u8;b:u8;c:u8;d:u8;e:u8;f:u8;g:u8;h:u8; } data Pack { a:Leaf;b:Leaf;c:Leaf;d:Leaf;e:Leaf;f:Leaf;g:Leaf;h:Leaf; } data Group { a:[u8;8]; b:[u64;8]; } data R { p:Pack; q:Pack; r:Pack; s:Pack; g:Group; } machine use_arrays(x:@[u8],y:@mutable [u8]) { } machine run(r:@mutable R) { use_arrays(@ r.g.a[..],@mutable r.g.a[..]); }";
+    require_true(!compile_and_check_mono(read_write, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    let whole_root: @[u8] = "data Leaf { a:u8;b:u8;c:u8;d:u8;e:u8;f:u8;g:u8;h:u8; } data Pack { a:Leaf;b:Leaf;c:Leaf;d:Leaf;e:Leaf;f:Leaf;g:Leaf;h:Leaf; } data Group { a:[u8;8]; b:[u64;8]; } data R { p:Pack; q:Pack; r:Pack; s:Pack; g:Group; } machine whole(x:@mutable R,y:@mutable [u8]) {} machine run(r:@mutable R) { whole(r,@mutable r.g.a[..]); }";
+    require_true(!compile_and_check_mono(whole_root, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+}
+
 machine check_indexed_reborrow_siblings(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
