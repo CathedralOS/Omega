@@ -26,13 +26,13 @@ machine OmegaScalarCompiler::signature_result(@mutable self, source: @[u8], row:
     }
 }
 
-// A concrete ordinary implementation contributes a callable body, but its
-// member is visible only through the implementation. The parser already owns
-// the states, parameters and statements. Share those rows with the ordinary
-// machine checker. Implementation slots are program-wide. Trait ordinals
-// stay local to the syntax holding the member. Both maps reserve zero.
-machine OmegaScalarCompiler::collect_ordinary_members(@mutable self, source: @[u8],
-    machines: i32, implementations: i32, first: i32, free_start: i32) {
+// Share the parsed states, parameters and statements with the ordinary
+// machine checker. Each body has a program-wide slot. Trait and operation
+// ordinals stay local to the syntax holding the member. Only an ordinary
+// implementation exports a directly callable slot.
+machine OmegaScalarCompiler::collect_inline_members(@mutable self, source: @[u8],
+    machines: i32, implementations: i32, first: i32, free_start: i32, services: i32) {
+    self.construction.collected_blocks = 0;
     transition (self.parser.machine_count <= 4096 - machines) &&
         (self.parser.implementation_count <= 4096 - implementations) {
         true -> free(free_start)
@@ -56,9 +56,27 @@ machine OmegaScalarCompiler::collect_ordinary_members(@mutable self, source: @[u
     }
     machine block(index: i32, row: OmegaImplementationSyntax) {
         self.construction.member_slots[implementations + index] = 0;
-        transition (row.static_parameter_count == 0) && (row.member_count == 1) &&
+        transition (row.static_parameter_count == 0) && (row.member_count > 0) &&
             (self.is_subject_unit(self.parser.sources.unit_at(row.start)) == 1) {
-            true -> binding(index, row, self.local_ordinary_requirement(source, row))
+            true -> owner_kind(index, row, self.local_ordinary_requirement(source, row))
+            _ -> candidate(index + 1)
+        }
+    }
+    machine owner_kind(index: i32, row: OmegaImplementationSyntax, owner: i32) {
+        transition owner >= 0 {
+            true -> ordinary(index, row, owner)
+            _ -> provider(index, self.collect_service_members(source, row, machines, services))
+        }
+    }
+    machine ordinary(index: i32, row: OmegaImplementationSyntax, owner: i32) {
+        transition row.member_count == 1 {
+            true -> binding(index, row, owner)
+            _ -> candidate(index + 1)
+        }
+    }
+    machine provider(index: i32, complete: i32) {
+        transition complete {
+            1 -> collected(index, -1)
             _ -> candidate(index + 1)
         }
     }
@@ -69,9 +87,7 @@ machine OmegaScalarCompiler::collect_ordinary_members(@mutable self, source: @[u
         }
     }
     machine body(index: i32, owner: i32, item: OmegaMachineSyntax) {
-        transition (owner >= 0) && (item.path_member_count == 1) && (item.has_target == 0) && (item.is_boundary == 0) &&
-            (item.is_bodyless == 0) && (item.deferred_body.end == 0) && (item.state_count > 0) &&
-            (self.first_inline_binder(item) < 0) && (machines + self.parser.machine_count < 4096) {
+        transition (self.concrete_inline_body(item) == 1) && (machines + self.parser.machine_count < 4096) {
             true -> retain(index, owner, item, self.parser.machine_count)
             _ -> candidate(index + 1)
         }
@@ -81,9 +97,98 @@ machine OmegaScalarCompiler::collect_ordinary_members(@mutable self, source: @[u
         self.parser.machine_items[slot].is_public = self.parser.implementations[index].is_public;
         self.parser.machine_count = slot + 1;
         self.construction.member_traits[machines + slot] = owner + 1;
-        self.construction.member_slots[implementations + index] = machines + slot + 1;
+        transition true { true -> collected(index, machines + slot + 1) }
+    }
+    machine collected(index: i32, direct: i32) {
+        self.construction.member_slots[implementations + index] = direct;
+        self.construction.collected_blocks = self.construction.collected_blocks + 1;
         transition true { true -> candidate(index + 1) }
     }
+}
+
+// Collect a complete block in requirement order, independent of the
+// provider's spelling order. Only commit the count once all bodies match.
+// The abstract declaration checker rules out repeated requirement names.
+machine OmegaScalarCompiler::collect_service_members(@mutable self, source: @[u8],
+    row: OmegaImplementationSyntax, machines: i32, services: i32) -> i32 {
+    let unit: i32 = self.parser.sources.unit_at(row.start);
+    transition (self.parser.sources.packages[self.parser.sources.units[unit].package].role == 0) &&
+        (row.member_count <= 4096 - machines - self.parser.machine_count) {
+        true -> target(unit, self.parser.type_references[row.trait_type])
+        _ -> return 0
+    }
+    machine target(unit: i32, ty: OmegaTypeReferenceSyntax) {
+        transition ty.kind {
+            OmegaTypeReferenceKind::Named -> find(unit, services, ty.payload0, ty.payload1)
+            _ -> return 0
+        }
+    }
+    machine find(unit: i32, index: i32, start: i32, end: i32) {
+        transition index < self.parser.boundary_trait_count {
+            true -> compare(unit, index, start, end, self.parser.boundary_traits[index])
+            _ -> return 0
+        }
+    }
+    machine compare(unit: i32, index: i32, start: i32, end: i32, service: OmegaBoundaryTraitSyntax) {
+        transition (self.parser.sources.unit_at(service.name.start) == unit) &&
+            (self.span_equals(source, start, end, source[service.name.start..service.name.end]) == 1) {
+            true -> header(service)
+            _ -> find(unit, index + 1, start, end)
+        }
+    }
+    machine header(service: OmegaBoundaryTraitSyntax) {
+        transition (service.static_parameter_count == 0) && (service.parent_count == 0) &&
+            (service.requirement_count == row.member_count) {
+            true -> operation(service.first_requirement, 0)
+            _ -> return 0
+        }
+    }
+    machine operation(first: i32, offset: i32) {
+        transition offset < row.member_count {
+            true -> search(first, offset, 0, self.parser.callable_signatures[first + offset].name)
+            _ -> commit()
+        }
+    }
+    machine search(first: i32, offset: i32, candidate: i32, required: OmegaRelativeSpan) {
+        transition candidate < row.member_count {
+            true -> binding(first, offset, candidate, required, self.parser.implementation_bindings[row.first_member + candidate])
+            _ -> return 0
+        }
+    }
+    machine binding(first: i32, offset: i32, candidate: i32, required: OmegaRelativeSpan, member: OmegaImplementationBinding) {
+        transition self.parser.sources.equal_name(source, required, self.parser.members[member.slot]) {
+            1 -> matched(first, offset, member)
+            _ -> search(first, offset, candidate + 1, required)
+        }
+    }
+    machine matched(first: i32, offset: i32, member: OmegaImplementationBinding) {
+        transition member.realization {
+            OmegaMemberRealization::Inline{body} -> retain(first, offset, self.parser.machine_count + offset, self.parser.owned_machines[body])
+            _ -> return 0
+        }
+    }
+    machine retain(first: i32, offset: i32, slot: i32, item: OmegaMachineSyntax) {
+        transition self.concrete_inline_body(item) {
+            1 -> store(first, offset, slot, item)
+            _ -> return 0
+        }
+    }
+    machine store(first: i32, offset: i32, slot: i32, item: OmegaMachineSyntax) {
+        self.parser.machine_items[slot] = item;
+        self.parser.machine_items[slot].is_public = row.is_public;
+        self.construction.member_traits[machines + slot] = -1 - first - offset;
+        transition true { true -> operation(first, offset + 1) }
+    }
+    machine commit() {
+        self.parser.machine_count = self.parser.machine_count + row.member_count;
+        return 1;
+    }
+}
+
+machine OmegaScalarCompiler::concrete_inline_body(@mutable self, item: OmegaMachineSyntax) -> i32 {
+    return (item.path_member_count == 1) && (item.has_target == 0) && (item.is_boundary == 0) &&
+        (item.is_bodyless == 0) && (item.deferred_body.end == 0) && (item.state_count > 0) &&
+        (self.first_inline_binder(item) < 0);
 }
 
 machine OmegaScalarCompiler::local_ordinary_requirement(@mutable self, source: @[u8], row: OmegaImplementationSyntax) -> i32 {
@@ -110,15 +215,21 @@ machine OmegaScalarCompiler::local_ordinary_requirement(@mutable self, source: @
 machine OmegaScalarCompiler::inline_member(@mutable self, index: i32) -> i32 {
     transition (self.build.checking_scope == 0) && (index >= 0) && (index < 4096) &&
         ((self.construction.active == 1) || (self.construction.pooled_inline_count > 0)) {
-        true -> return self.construction.member_traits[index] > 0
+        true -> return self.construction.member_traits[index] != 0
         _ -> return 0
     }
 }
 
 machine OmegaScalarCompiler::check_inline_member(@mutable self, source: @[u8], index: i32, item: OmegaMachineSyntax) -> i32 {
     transition self.inline_member(index) {
-        1 -> contract(self.parser.ordinary_traits[self.construction.member_traits[index] - 1])
+        1 -> owner_kind(self.construction.member_traits[index])
         _ -> return 1
+    }
+    machine owner_kind(tag: i32) {
+        transition tag > 0 {
+            true -> contract(self.parser.ordinary_traits[tag - 1])
+            _ -> return self.check_service_member(source, item, self.parser.callable_signatures[-1 - tag])
+        }
     }
     machine contract(owner: OmegaTraitSyntax) {
         transition self.check_ordinary_trait(source, owner) {
@@ -134,6 +245,52 @@ machine OmegaScalarCompiler::check_inline_member(@mutable self, source: @[u8], i
         }
     }
     machine reject(at: i32) { self.record_reject(-1, 4, at); return 0; }
+}
+
+// Only the closed, nonblocking scalar and borrow profile is executable.
+// Record the operation's ceiling separately from the body's own authored
+// or inferred reach. Both use the same resolved service identities.
+machine OmegaScalarCompiler::check_service_member(@mutable self, source: @[u8],
+    item: OmegaMachineSyntax, required: OmegaCallableSignatureSyntax) -> i32 {
+    transition (required.static_parameter_count == 0) && (required.callback_count == 0) &&
+        (required.predicate_count == 0) && (self.signature_result(source, required) > 0) &&
+        (self.required_signature_parameters(source, required.first_parameter, required.parameter_count, 0) == 1) {
+        true -> clause(0, 0)
+        _ -> unsupported(required.name.start)
+    }
+    machine clause(offset: i32, effects: i32) {
+        transition offset < required.clause_count {
+            true -> check(offset, effects, self.parser.machine_clauses[required.first_clause + offset])
+            _ -> finish(item.first_state, effects)
+        }
+    }
+    machine check(offset: i32, effects: i32, row: OmegaMachineClauseSyntax) {
+        transition row.kind {
+            OmegaMachineClauseKind::EventualTermination -> clause(offset + 1, effects | 2)
+            OmegaMachineClauseKind::Reaches -> reach(offset, effects)
+            _ -> unsupported(row.start)
+        }
+    }
+    machine reach(offset: i32, effects: i32) {
+        transition self.check_reach_clause(source, item.first_state, 0, required.first_clause + offset) {
+            1 -> clause(offset + 1, effects)
+            _ -> return 0
+        }
+    }
+    machine finish(state: i32, effects: i32) {
+        transition self.reach_clauses[state] >= 0 {
+            true -> retain(state, effects)
+            _ -> unsupported(required.name.start)
+        }
+    }
+    machine retain(state: i32, effects: i32) {
+        self.provider_reach_first[state] = self.reach_clauses[state];
+        self.provider_reach_end[state] = self.reach_member_count;
+        self.reach_clauses[state] = -1;
+        self.reach_counts[state] = 0;
+        return self.check_signature_implementation(source, item, -3, required, effects, self.signature_result(source, required));
+    }
+    machine unsupported(site: i32) { self.record_incomplete(4, site); return 0; }
 }
 
 machine OmegaScalarCompiler::check_ordinary_trait(@mutable self, source: @[u8], item: OmegaTraitSyntax) -> i32 {
@@ -287,6 +444,7 @@ machine OmegaScalarCompiler::check_ordinary_satisfaction(@mutable self, source: 
 // A direct satisfier supplies its clause index. A static callback (-1)
 // can carry its own satisfaction. An inline member (-2) is bound by its
 // enclosing implementation and cannot introduce a second edge here.
+// Boundary members (-3) also check their reach during service propagation.
 machine OmegaScalarCompiler::check_signature_implementation(@mutable self, source: @[u8],
     item: OmegaMachineSyntax, index: i32, required: OmegaCallableSignatureSyntax, ceiling: i32, required_result: i32) -> i32 {
     transition true { true -> shape(self.parser.machine_states[self.local_state_row(item.first_state)], required, ceiling) }
@@ -332,9 +490,16 @@ machine OmegaScalarCompiler::check_signature_implementation(@mutable self, sourc
     machine annotation(at: i32, effects: i32, seen: i32, row: OmegaMachineClauseSyntax) {
         transition row.kind {
             OmegaMachineClauseKind::Satisfies -> same(at, effects, seen)
+            OmegaMachineClauseKind::Reaches -> reach(at, effects, seen, row.start)
             OmegaMachineClauseKind::MayCrash -> crash(at, effects, seen, row)
             OmegaMachineClauseKind::EventualTermination -> allowed(at, effects, seen, 2)
             _ -> unsupported(row.start)
+        }
+    }
+    machine reach(at: i32, effects: i32, seen: i32, start: i32) {
+        transition index == -3 {
+            true -> annotations(at + 1, effects, seen)
+            _ -> unsupported(start)
         }
     }
     machine same(at: i32, effects: i32, seen: i32) {

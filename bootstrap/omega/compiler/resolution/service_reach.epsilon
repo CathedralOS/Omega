@@ -90,9 +90,13 @@ machine OmegaScalarCompiler::check_reach_clause(
 machine OmegaScalarCompiler::authored_reach(@mutable self, state_index: i32) -> i32 {
     let first: i32 = self.reach_clauses[state_index];
     transition first >= 0 {
-        true -> member(first, first + self.reach_counts[state_index])
+        true -> return self.reach_includes(first, first + self.reach_counts[state_index])
         _ -> return -1
     }
+}
+
+machine OmegaScalarCompiler::reach_includes(@mutable self, first: i32, end: i32) -> i32 {
+    transition true { true -> member(first, end) }
     machine member(cursor: i32, limit: i32) {
         transition cursor < limit {
             true -> compare(cursor, limit)
@@ -127,10 +131,31 @@ machine OmegaScalarCompiler::check_service_calls(@mutable self, source: @[u8]) -
     }
     machine seed(index: i32, state: i32, count: i32) {
         transition state < self.program_state_count() {
-            true -> bound(index, state, count, self.authored_reach(state))
+            true -> contract(index, state, count, self.authored_reach(state))
             _ -> visit(index, 0, count)
         }
     }
+    // The operation ceiling limits both explicitly published reach and
+    // later contributions from the body, including nested helper calls.
+    machine contract(index: i32, state: i32, count: i32, authored: i32) {
+        transition self.provider_reach_first[state] >= 0 {
+            true -> provider(index, state, count, authored)
+            _ -> bound(index, state, count, authored)
+        }
+    }
+    machine provider(index: i32, state: i32, count: i32, authored: i32) {
+        transition self.reach_includes(self.provider_reach_first[state], self.provider_reach_end[state]) {
+            1 -> bound(index, state, count, authored)
+            _ -> excluded(index, state, count, authored)
+        }
+    }
+    machine excluded(index: i32, state: i32, count: i32, authored: i32) {
+        transition authored == 1 {
+            true -> excess(self.declaration_name(OmegaDeclarationKind::Machine, self.state_owners[state]))
+            _ -> bound(index, state, count, 0)
+        }
+    }
+    machine excess(member: OmegaRelativeSpan) { self.record_reject(-1, 4, member.start); return 0; }
     machine bound(index: i32, state: i32, count: i32, authored: i32) {
         self.published_reach[state] = authored;
         transition authored == 1 { true -> seed_work(index, state, count) _ -> direct(index, state, count) }

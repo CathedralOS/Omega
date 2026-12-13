@@ -428,6 +428,8 @@ data OmegaScalarCompiler {
     invocation_seen: [i32; 16384];
     // An omitted ceiling is -1; an authored ceiling records its first reach_members slot.
     reach_clauses: [i32; 16384];
+    provider_reach_first: [i32; 16384];
+    provider_reach_end: [i32; 16384];
     service_parents: OmegaServiceParents;
     dependency_reach: ConstructionDependencyReach;
     reach_counts: [i32; 16384];
@@ -5372,6 +5374,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.state_owners[index] = -1;
         self.dynamic_frames = self.dynamic_frames | self.state_may_diverge(index);
         self.reach_clauses[index] = -1;
+        self.provider_reach_first[index] = -1;
         self.reach_counts[index] = 0;
         self.terminal_calls[index] = -1;
         self.stdin_calls[index] = -1;
@@ -6575,7 +6578,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine check_state_bound(index: i32) {
-        transition ((self.state_effects[index] & 1) != 0) && (self.state_block_bound(index) == 0) {
+        transition ((self.state_effects[index] & 1) != 0) &&
+            ((self.state_block_bound(index) == 0) || (self.provider_reach_first[index] >= 0)) {
             true -> reject(-1, 4, self.state_name_start(index))
             _ -> check_state_crash_ceiling(index)
         }

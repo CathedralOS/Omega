@@ -304,16 +304,14 @@ machine OmegaScalarCompiler::resolve_named_call(@mutable self, source: @[u8],
         }
     }
     machine block(index: i32) {
-        transition index >= 0 {
+        // Checking a boundary provider never grants direct call authority.
+        transition (index >= 0) && (self.construction.member_slots[index] > 0) {
             true -> slot(self.construction.member_slots[index] - 1)
             _ -> return -1
         }
     }
     machine slot(index: i32) {
-        transition index >= 0 {
-            true -> member(index, self.declaration_name(OmegaDeclarationKind::Machine, index))
-            _ -> return -1
-        }
+        transition true { true -> member(index, self.declaration_name(OmegaDeclarationKind::Machine, index)) }
     }
     machine member(index: i32, name: OmegaRelativeSpan) {
         transition self.parser.sources.equal_name(source, name, target) {

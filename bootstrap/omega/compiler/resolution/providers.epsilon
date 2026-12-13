@@ -182,11 +182,11 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
         transition (self.build.checking_scope == 1) ||
             (self.is_subject_unit(self.parser.sources.unit_at(row.start)) == 0) {
             true -> implementation(index + 1)
-            _ -> ordinary(index, row)
+            _ -> collected(index, row)
         }
     }
-    machine ordinary(index: i32, row: OmegaImplementationSyntax) {
-        transition (self.construction.member_slots[index] > 0) &&
+    machine collected(index: i32, row: OmegaImplementationSyntax) {
+        transition (self.construction.member_slots[index] != 0) &&
             (self.unique_supplier_name(source, row.name) == 1) &&
             (self.supplier_name_count(source, row.name, OmegaDeclarationKind::Alias) == 0) {
             true -> implementation(index + 1)

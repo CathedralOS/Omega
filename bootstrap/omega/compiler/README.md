@@ -1572,6 +1572,17 @@ write and malformed variants of those same declarations.
 [Stream declaration checks](../../../tests/bootstrap/independent/abstract_requirements.py)
 · [Service parameters](../../../tests/fixtures/bootstrap/compiler_cases/service_parameters/cases.tsv)
 
+In an ordinary subject package, a concrete implementation of a boundary
+declared in the same file may define every operation inline. The constructor
+matches operations by name in requirement order and checks every body, even
+when no caller uses it. Each operation must appear exactly once. This subset
+supports monomorphic shared and mutable borrows, plain scalar inputs, Unit
+and scalar results, declared service reach and an explicit `terminates?`
+opt-out within the requirement. The bodies must be nonblocking and carry
+no predicates. Both declared and inferred reach must fit the requirement.
+These checks supply no Build selection or direct call through the provider.
+[Boundary implementations](../../../tests/fixtures/bootstrap/compiler_cases/boundary_members/cases.tsv)
+
 A boundary may declare one terminal operation taking an ordinary `i32` and
 returning a fieldless record whose sole default predicate is the literal
 `false`. The checker resolves its result under the boundary's source unit.
