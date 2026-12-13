@@ -18,6 +18,9 @@ public data StructuralRow [copy] {
     field_count: u64;
     case_count: u64;
     clause_count: u64;
+    // Type, field and case names and their optional source declarations
+    // all index the same prefix table. A single maximum bounds them all.
+    highest_name_index: u32;
     // Only a reference can justify an identity-only referent. An
     // element view uses a different access encoding and cannot do so.
     reference_target: u64;
@@ -107,6 +110,7 @@ machine read_row(
             row.field_count = 0;
             row.case_count = 0;
             row.clause_count = 0;
+            row.highest_name_index = greater_index(row.header.identity, row.header.declaration_identity);
             row.reference_target = 0;
             row.reference_access = 0;
             row.byte_size = 0;
@@ -330,6 +334,16 @@ machine storage_list(
     }
 }
 
+machine greater_index(
+    left: u32,
+    right: u32
+) -> u32 {
+    match left > right {
+        true -> left,
+        false -> right
+    }
+}
+
 machine field_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -341,7 +355,7 @@ machine field_list(
         count.value > 18446744073709551615u64 - row.field_count -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
         _ -> {
             row.field_count = row.field_count + count.value;
-            read_fields(reader, bytes, count.value, 0)
+            read_fields(reader, bytes, row, count.value, 0)
         }
     }
 }
@@ -349,6 +363,7 @@ machine field_list(
 machine read_fields(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    row: @mutable StructuralRow,
     remaining: u64,
     previous_field: u64
 ) -> u8
@@ -362,9 +377,12 @@ machine read_fields(
             transition {
                 status != |codec|::CODEC_OK -> status,
                 field.header.field_id <= previous_field -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                field.header.identity == 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> {
+                    let name: u32 = greater_index(field.header.identity, field.header.declaration_identity);
+                    row.highest_name_index = greater_index(row.highest_name_index, name);
                     reader.offset = field.end;
-                    read_fields(reader, bytes, remaining - 1, field.header.field_id)
+                    read_fields(reader, bytes, row, remaining - 1, field.header.field_id)
                 }
             }
         }
@@ -406,7 +424,10 @@ machine read_cases(
                 case_id.status != |codec|::CODEC_OK -> case_id.status,
                 identity.status != |codec|::CODEC_OK -> identity.status,
                 case_id.value <= previous_case -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                identity.value == 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> {
+                    let name: u32 = greater_index(identity.value, declaration.value);
+                    row.highest_name_index = greater_index(row.highest_name_index, name);
                     let status: u8 = field_list(reader, bytes, row);
                     match status == |codec|::CODEC_OK {
                         false -> status,

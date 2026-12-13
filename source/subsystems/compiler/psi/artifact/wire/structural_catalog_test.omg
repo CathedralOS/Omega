@@ -174,6 +174,20 @@ public machine test_nested_case_fields_and_requirements()
     let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch[..]);
     require_true(read.status == |codec|::CODEC_OK && read.next == 116 && read.type_count == 1);
     require_true(rows[0].case_count == 1 && rows[0].field_count == 2 && rows[0].payload_end == 107 && rows[0].clause_count == 1);
+    require_true(rows[0].highest_name_index == 4);
+    bytes[93] = 1; // nested source declaration index 259
+    let nested: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch[..]);
+    require_true(nested.status == |codec|::CODEC_OK && rows[0].highest_name_index == 259);
+    bytes[93] = 0;
+    bytes[44] = 0; // direct field name
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[44] = 2;
+    bytes[72] = 0; // case name
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[72] = 4;
+    bytes[88] = 0; // case payload field name
+    check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[88] = 2;
     bytes[107] = 0;
     check_status(@bytes[..], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[99] = 0;
@@ -374,6 +388,7 @@ public machine test_authored_record_storage_precedes_requirements()
     require_true(read.status == |codec|::CODEC_OK && read.next == 130 && read.type_count == 1);
     require_true(rows[0].byte_size == 16 && rows[0].byte_alignment == 8 && rows[0].field_count == 2);
     require_true(rows[0].storage_start == 99 && rows[0].payload_end == 121 && rows[0].clause_count == 1);
+    require_true(rows[0].highest_name_index == 5);
     bytes[28] = 14;
     check_status(@bytes[..], |codec|::CODEC_OK);
     bytes[28] = 15;
@@ -399,4 +414,5 @@ public machine test_authored_record_storage_precedes_requirements()
     let packed: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(@bytes[..32], 0, @mutable rows[..], @mutable scratch[..]);
     require_true(packed.status == |codec|::CODEC_OK && packed.next == 32);
     require_true(rows[0].storage_start == 0 && rows[0].byte_size == 0 && rows[0].byte_alignment == 0);
+    require_true(rows[0].highest_name_index == 2);
 }
