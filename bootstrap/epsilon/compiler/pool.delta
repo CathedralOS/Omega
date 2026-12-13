@@ -78,7 +78,7 @@
                     "(EpsilonNameSpan " "(EpsilonNamedType " "(EpsilonI32Type " "(EpsilonU8Type "
                     "(EpsilonIntegerSpan " "(EpsilonArrayType " "(EpsilonViewType "
                     "NoEpsilonRuntimePath" "(MoreEpsilonRuntimePath (EpsilonRuntimeField "
-                    "(EpsilonRuntimePlaceAt " "(at_field " "(let ep_leaf_type EpsilonType ")
+                    "(EpsilonRuntimePlaceAt " "(at_field " "(let e_t EpsilonType ")
                     (let mach EpsilonPoolMach (EpsilonPoolMachAt
                       "(e_i EpsilonRuntimeStore) (e_o Bytes)"
                       "(e_r EpsilonRuntimePlace) (e_f Int)"
@@ -89,14 +89,14 @@
                       "(let e_s EpsilonRuntimeStore "
                       "(match (epsilon_runtime_allocate "
                       ")\n((EpsilonRuntimeAllocated "
-                      "ep_leaf_type")
+                      "e_t")
                       (let ops EpsilonPoolOps (EpsilonPoolOpsAt
                         "is_case" "matches_case"
-                        "(EpsilonCompiledSumMatched ep_valid_payloads)" "EpsilonCompiledSumMissed"
+                        "(EpsilonCompiledSumMatched e_p)" "EpsilonCompiledSumMissed"
                         "epsilon_runtime_release_since" "read_place"
                         "from_pure" "epsilon_evaluator_index_value"
                         "EpsilonRuntimeViewValue" "EpsilonEvaluatorValue"
-                        "EpsilonRuntimeSumValue" "field_value field_place field_store field_output")
+                        "EpsilonRuntimeSumValue" "f_v f_p f_s f_o")
                         (EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)))))))))))))
 
 (def epsilon_pool_neg_decimal ((ascii EpsilonBytesTree) (digits2 EpsilonBytesTree) (value Int)) Bytes

@@ -47,7 +47,7 @@
                         ((EpsilonDeltaHomeCapture name)
                           (match parameter
                             ((EpsilonParameterSyntax start end parameterName typeValue)
-                              (let nextStore Bytes (epsilon_pool_generated pool "bound_store" start)
+                              (let nextStore Bytes (bytes_concat "bs_" (epsilon_emit_coordinate start))
                                 (bytes_concat alloc_call
                                   (bytes_concat (epsilon_pool_param_name pool source name)
                                     (bytes_concat sp (bytes_concat store

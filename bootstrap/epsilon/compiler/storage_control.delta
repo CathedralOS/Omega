@@ -150,12 +150,12 @@
                       (epsilon_pool_case pool "NoEpsilonRuntimePayloads"
                         (epsilon_pool_call pool let_tok (epsilon_pool_spaced pool finalStore
                           (epsilon_pool_spaced pool store_type (epsilon_pool_spaced pool store continuation)))))
-                      (epsilon_pool_case pool "(MoreEpsilonRuntimePayloads ep_extra ep_extra_rest)"
+                      (epsilon_pool_case pool "(MoreEpsilonRuntimePayloads q_e q_r)"
                         (epsilon_emit_stored_internal pool patStart)))))
                 ((MoreEpsilonNames name rest)
-                  (let valName Bytes (epsilon_pool_generated pool "payload_val" (epsilon_name_start name))
-                    (let restPayloads Bytes (epsilon_pool_generated pool "payload_rest" (epsilon_name_start name))
-                      (let nextStore Bytes (epsilon_pool_generated pool "binder_store" (epsilon_name_start name))
+                  (let valName Bytes (bytes_concat "pv_" (epsilon_emit_coordinate (epsilon_name_start name)))
+                    (let restPayloads Bytes (bytes_concat "pr_" (epsilon_emit_coordinate (epsilon_name_start name)))
+                      (let nextStore Bytes (bytes_concat "ps_" (epsilon_emit_coordinate (epsilon_name_start name)))
                         (let binderHome Bytes (epsilon_delta_binder_home_name pool source patStart name)
                           (epsilon_pool_match pool payloads
                             (bytes_concat
@@ -183,7 +183,7 @@
         ((EpsilonResolvedSumCaseSyntax caseStart caseEnd caseName caseParams)
           (match pattern
             ((EpsilonCasePattern patStart patEnd patOwner patName binder)
-              (let finalStore Bytes (epsilon_pool_generated pool "arm_store" armStart)
+              (let finalStore Bytes (bytes_concat "as_" (epsilon_emit_coordinate armStart))
                 (match (epsilon_delta_stored_continuation context continuation
                   finalStore (epsilon_pool_gen_output pool coordinate))
                   ((EpsilonDeltaCompiled selected)
@@ -191,7 +191,7 @@
                       ((EpsilonDeltaPoolAt ascii digits2 atoms pnames gen steps steps2 bind places mach ops)
                         (match ops
                           ((EpsilonPoolOpsAt case_is sum_matches sum_matched sum_missed release_since read_call from_pure index_val view_val eval_val sum_val field_4)
-                            (let armPayloads Bytes (epsilon_pool_generated pool "arm_payloads" armStart)
+                            (let armPayloads Bytes (bytes_concat "ap_" (epsilon_emit_coordinate armStart))
                               (let names EpsilonNameList (match binder
                                 (NoEpsilonBinder NoEpsilonNames)
                                 ((SomeEpsilonBinder bStart bEnd binderNames) binderNames))
