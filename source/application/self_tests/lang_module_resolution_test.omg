@@ -1323,7 +1323,7 @@ machine stream_subslice_calls(
         let src: @[u8] = @pool.buf[0..|pl_pool|::STREAM_BASE + caller.length];
         |pl_deps|::materialize_stream_stubs_for_file_ex(pool, src, prog, sidx, ts, |arena|::PKG_ROOT, 1, true);
         |fix|::require_true(prog.ok && prog.decl_count == 2 && prog.decls[2].first_param == 3);
-        |fix|::require_true(|pl_pool|::buf_span_eq_lit(src, prog.params[3].type_start, prog.params[3].type_len, "@[u8]"));
+        |fix|::require_true(prog.params[3].type_id == |psi|::TY_SLICE && prog.params[3].elem_type == |psi|::TY_U8 && prog.params[3].type_len == 0);
         |mono|::reset_mono(mono);
         let sub: |mcor|::TypeSubst = |mono|::empty_subst();
         |lower|::lower_machine_mono(src, prog, mono, 1, @sub, 0, ts, ir) && |chk|::check_machine(prog, ir, cs)
