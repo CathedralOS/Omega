@@ -2056,6 +2056,10 @@ public machine os_publish_loaded_psi(
         true -> "--emit-psi",
         _ -> "psi inspect"
     };
+    let destination: |cli|::PsiDestination = match pool.is_package && selected_did == 0 {
+        true -> |cli|::PsiDestination::PackageArtifact,
+        _ -> |cli|::PsiDestination::Artifact
+    };
     let src: @[u8] = @pool.buf[0..pool.len];
     mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
@@ -2071,7 +2075,7 @@ public machine os_publish_loaded_psi(
     let ok0: bool = match pool.publication {
         |pl_pool|::PublicationStatus::Ready ->
             |cli|::cli_publish_loaded_psi(
-                |cli|::PsiDestination::Artifact,
+                destination,
                 src,
                 entry_fid,
                 entry_name_s,

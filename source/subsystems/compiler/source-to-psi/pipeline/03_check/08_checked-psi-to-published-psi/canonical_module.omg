@@ -764,6 +764,26 @@ public machine canonical_stage03_append_checked(
         }
     }
 
+    // Source lowering retains a unit value for call acknowledgements and
+    // contracts. It must belong to this call and have no scalar consumers.
+    machine unit_destination(
+        ir: @|psi|::TerminalMachine,
+        inputs: @BlockInputs,
+        at: u64,
+        dst: u64
+    ) -> bool {
+        transition {
+            dst == 0 -> true,
+            dst > ir.val_count || dst >= |psi|::MAX_VALS -> false,
+            _ -> {
+                let value: |psi|::Val = ir.vals[dst];
+                let slot: u64 = 128 + dst;
+                let word: u64 = slot >>% 6;
+                value.kind == |psi|::VAL_OP_RESULT && value.type_id == |psi|::TY_UNIT && value.def_inst == at && word < 18 && (inputs.words[word] & (1u64 <<% slot)) == 0
+            }
+        }
+    }
+
     machine demand(
         ir: @|psi|::TerminalMachine,
         inputs: @mutable BlockInputs,
@@ -782,9 +802,9 @@ public machine canonical_stage03_append_checked(
                 let ok: bool = match {
                     ins.op == |psi|::OP_NOP || (ir.inst_flags[at] & |psi|::INST_ERASED) != 0 -> true,
                     ins.op == |psi|::OP_STORE -> ins.dst > 0 && ins.dst < |psi|::MAX_PLACES && set_input(inputs, ins.dst, false) && need_value(inputs, ins.arg0),
-                    ins.op == |psi|::OP_CALL && ins.type_id == |psi|::TY_UNIT && ins.dst == 0 -> {
+                    ins.op == |psi|::OP_CALL && ins.type_id == |psi|::TY_UNIT -> {
                         kinds[at] = |scalar|::UNIT_CALL;
-                        demand_arguments(ir, inputs, ins.arg1, ins.imm)
+                        unit_destination(ir, inputs, at, ins.dst) && demand_arguments(ir, inputs, ins.arg1, ins.imm)
                     },
                     ins.dst == 0 || ins.dst >= |psi|::MAX_VALS -> false,
                     !set_input(inputs, 128 + ins.dst, false) -> false,
@@ -1153,8 +1173,12 @@ public machine canonical_stage03_append_checked(
             true -> fill_call(module, ir, @frame.values, ins, @mutable row),
             _ -> fill_leaf(ir, @frame.values, ins, @mutable row)
         };
+        let destination: u64 = match kind == |scalar|::UNIT_CALL {
+            true -> 0,
+            _ -> ins.dst
+        };
         transition {
-            !supported || !append_op(module, frame, ins.dst, row) -> false,
+            !supported || !append_op(module, frame, destination, row) -> false,
             // The optimizer also forms OP_CMP_NEQ from !(a == b). Public Psi
             // represents both spellings as a typed equality and BooleanNot.
             ins.op != |psi|::OP_CMP_NEQ -> true,

@@ -2936,6 +2936,39 @@ machine publish_forward_call(
     };
     |fix|::require_true(named_ok && publication.canonical.entry_decl_id == 2 && module.machine_count == 0);
 
+    // Publishing the package keeps both checked bodies but does not
+    // select main or reuse the entry from the preceding inspection.
+    |fix|::require_true(scan(@source[..], tokens, program, owner) && |cli|::cli_publish_loaded_psi(
+        |cli|::PsiDestination::PackageArtifact,
+        @source[..],
+        0,
+        0,
+        0,
+        0,
+        tokens,
+        program,
+        @providers,
+        @mutable facts,
+        body,
+        state,
+        @mutable module,
+        @mutable publication
+    ));
+    let package_len: u64 = publication.bytes.len;
+    let package_ok: bool = match publication.bytes.ok && package_len <= |pw_cod|::PSI_MAX_BYTES {
+        true ->
+            match |inspect|::read(@publication.bytes.bytes[0..package_len], |closed|::default_load_limits(), @mutable parameters[..], @mutable operations[..]) {
+                |inspect|::Inspection::Program { summary } ->
+                    match summary.entry {
+                        |prefix|::CallableEntry::None -> summary.count == 2 && operations[1].callee == summary.machines[1].id,
+                        _ -> false
+                    },
+                _ -> false
+            },
+        _ -> false
+    };
+    |fix|::require_true(package_ok && publication.canonical.entry_decl_id == 0 && module.machine_count == 0);
+
     |fix|::require_true(scan(@source[..], tokens, program, owner) && |cli|::cli_publish_loaded_psi(
         |cli|::PsiDestination::Execution,
         @source[..],
