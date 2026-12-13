@@ -240,6 +240,60 @@ fn bind_access_plan(
     )
 }
 
+const QUALIFICATION_INLINE_THRESHOLD: usize = 16;
+
+fn qualification_hash<K: std::hash::Hash + ?Sized>(key: &K) -> usize {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(key) as usize
+}
+
+fn open_slot_capacity(entry_count: usize) -> usize {
+    let required = entry_count
+        .saturating_mul(2)
+        .max(QUALIFICATION_INLINE_THRESHOLD * 2);
+    required.next_power_of_two()
+}
+
+fn insert_open_slot(slots: &mut [Option<usize>], hash: usize, entry_index: usize) {
+    let mask = slots.len() - 1;
+    let mut slot_position = hash & mask;
+    loop {
+        if slots[slot_position].is_none() {
+            slots[slot_position] = Some(entry_index);
+            return;
+        }
+        slot_position = (slot_position + 1) & mask;
+    }
+}
+
+fn ensure_open_slots(
+    slots: &mut Vec<Option<usize>>,
+    entry_count: usize,
+    hash_entry: impl Fn(usize) -> usize,
+) {
+    if entry_count <= QUALIFICATION_INLINE_THRESHOLD {
+        return;
+    }
+    if slots.is_empty() {
+        let capacity = open_slot_capacity(entry_count);
+        *slots = vec![None; capacity];
+        for entry_index in 0..entry_count {
+            insert_open_slot(slots, hash_entry(entry_index), entry_index);
+        }
+        return;
+    }
+    if entry_count.saturating_mul(4) >= slots.len().saturating_mul(3) {
+        let capacity = (slots.len().saturating_mul(2)).max(open_slot_capacity(entry_count));
+        *slots = vec![None; capacity];
+        for entry_index in 0..entry_count {
+            insert_open_slot(slots, hash_entry(entry_index), entry_index);
+        }
+        return;
+    }
+    let last_entry_index = entry_count - 1;
+    insert_open_slot(slots, hash_entry(last_entry_index), last_entry_index);
+}
+
 #[derive(Default)]
 pub(crate) struct Qualifications {
     pub catalog: ScalarQualificationCatalog,
@@ -247,13 +301,18 @@ pub(crate) struct Qualifications {
     pub domain_sources: arena::IdTable<DomainSemanticId, DomainSource>,
     last_semantic_domain: u64,
     domains: Vec<(DomainInstance, ScalarDomainId)>,
+    domain_slots: Vec<Option<usize>>,
     policies: Vec<(ScalarType, Policy, ScalarDomainId)>,
     issuers: Vec<(MachineId, ScalarDomainId, u32)>,
+    issuer_slots: Vec<Option<usize>>,
     /// Structural domain catalog in ID order.
     pub structural: Vec<StructuralDomainDeclaration>,
     /// Used record domains keyed by source instance and structural type.
     structural_domains: Vec<(DomainInstance, StructuralTypeId, StructuralDomainId)>,
+    structural_domain_slots: Vec<Option<usize>>,
     structural_issuers: Vec<(MachineId, StructuralDomainId, u32)>,
+    structural_issuer_slots: Vec<Option<usize>>,
+    scalar_set_slots: Vec<Option<usize>>,
     /// Explicit structural casts in machine and edge order.
     pub structural_changes: Vec<StructuralQualificationChange>,
 }
@@ -492,11 +551,142 @@ impl Qualifications {
             .map(|index| &self.catalog.sets[index])
     }
 
+    fn push_scalar_domain(&mut self, instance: DomainInstance, id: ScalarDomainId) {
+        self.domains.push((instance, id));
+        let domains = &self.domains;
+        ensure_open_slots(&mut self.domain_slots, domains.len(), |entry_index| {
+            qualification_hash(&domains[entry_index].0)
+        });
+    }
+
+    fn push_structural_domain(
+        &mut self,
+        instance: DomainInstance,
+        carrier: StructuralTypeId,
+        id: StructuralDomainId,
+    ) {
+        self.structural_domains.push((instance, carrier, id));
+        let structural_domains = &self.structural_domains;
+        ensure_open_slots(
+            &mut self.structural_domain_slots,
+            structural_domains.len(),
+            |entry_index| {
+                let (declared, actual, _) = structural_domains[entry_index];
+                qualification_hash(&(declared, actual))
+            },
+        );
+    }
+
+    fn push_scalar_issuer(&mut self, machine: MachineId, domain: ScalarDomainId, route: u32) {
+        self.issuers.push((machine, domain, route));
+        let issuers = &self.issuers;
+        ensure_open_slots(&mut self.issuer_slots, issuers.len(), |entry_index| {
+            let (issuer_machine, declared, _) = issuers[entry_index];
+            qualification_hash(&(issuer_machine, declared))
+        });
+    }
+
+    fn push_structural_issuer(
+        &mut self,
+        machine: MachineId,
+        domain: StructuralDomainId,
+        route: u32,
+    ) {
+        self.structural_issuers.push((machine, domain, route));
+        let structural_issuers = &self.structural_issuers;
+        ensure_open_slots(
+            &mut self.structural_issuer_slots,
+            structural_issuers.len(),
+            |entry_index| {
+                let (issuer_machine, declared, _) = structural_issuers[entry_index];
+                qualification_hash(&(issuer_machine, declared))
+            },
+        );
+    }
+
+    fn find_scalar_issuer_route(&self, machine: MachineId, domain: ScalarDomainId) -> Option<u32> {
+        if self.issuer_slots.is_empty() {
+            return self
+                .issuers
+                .iter()
+                .find(|(issuer, declared, _)| *issuer == machine && *declared == domain)
+                .map(|(_, _, route)| *route);
+        }
+        let mask = self.issuer_slots.len() - 1;
+        let mut slot_position = qualification_hash(&(machine, domain)) & mask;
+        loop {
+            let entry_index = self.issuer_slots[slot_position]?;
+            let (issuer, declared, route) = self.issuers[entry_index];
+            if issuer == machine && declared == domain {
+                return Some(route);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn find_structural_issuer_route(
+        &self,
+        machine: MachineId,
+        domain: StructuralDomainId,
+    ) -> Option<u32> {
+        if self.structural_issuer_slots.is_empty() {
+            return self
+                .structural_issuers
+                .iter()
+                .find(|(issuer, declared, _)| *issuer == machine && *declared == domain)
+                .map(|(_, _, route)| *route);
+        }
+        let mask = self.structural_issuer_slots.len() - 1;
+        let mut slot_position = qualification_hash(&(machine, domain)) & mask;
+        loop {
+            let entry_index = self.structural_issuer_slots[slot_position]?;
+            let (issuer, declared, route) = self.structural_issuers[entry_index];
+            if issuer == machine && declared == domain {
+                return Some(route);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn find_scalar_set_id(&self, resolved: &[ScalarDomainId]) -> Option<ScalarQualificationSetId> {
+        if self.scalar_set_slots.is_empty() {
+            return self
+                .catalog
+                .sets
+                .iter()
+                .find(|set| set.domains.as_slice() == resolved)
+                .map(|set| set.id);
+        }
+        let mask = self.scalar_set_slots.len() - 1;
+        let mut slot_position = qualification_hash(resolved) & mask;
+        loop {
+            let entry_index = self.scalar_set_slots[slot_position]?;
+            let set = &self.catalog.sets[entry_index];
+            if set.domains.as_slice() == resolved {
+                return Some(set.id);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
     pub(crate) fn scalar_domain_id(&self, instance: DomainInstance) -> Option<ScalarDomainId> {
-        self.domains
-            .iter()
-            .find(|(declared, _)| *declared == instance)
-            .map(|(_, id)| *id)
+        if self.domain_slots.is_empty() {
+            return self
+                .domains
+                .iter()
+                .find(|(declared, _)| *declared == instance)
+                .map(|(_, id)| *id);
+        }
+        let mask = self.domain_slots.len() - 1;
+        let mut slot_position = qualification_hash(&instance) & mask;
+        loop {
+            let entry_index = self.domain_slots[slot_position]?;
+            let (declared, id) = self.domains[entry_index];
+            if declared == instance {
+                return Some(id);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
     }
 
     /// Returns the module domain ID for `instance` on `carrier`.
@@ -505,10 +695,23 @@ impl Qualifications {
         instance: DomainInstance,
         carrier: StructuralTypeId,
     ) -> Option<StructuralDomainId> {
-        self.structural_domains
-            .iter()
-            .find(|(declared, actual, _)| *declared == instance && *actual == carrier)
-            .map(|(_, _, id)| *id)
+        if self.structural_domain_slots.is_empty() {
+            return self
+                .structural_domains
+                .iter()
+                .find(|(declared, actual, _)| *declared == instance && *actual == carrier)
+                .map(|(_, _, id)| *id);
+        }
+        let mask = self.structural_domain_slots.len() - 1;
+        let mut slot_position = qualification_hash(&(instance, carrier)) & mask;
+        loop {
+            let entry_index = self.structural_domain_slots[slot_position]?;
+            let (declared, actual, id) = self.structural_domains[entry_index];
+            if declared == instance && actual == carrier {
+                return Some(id);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
     }
 
     fn semantic_domain_on(
@@ -517,15 +720,33 @@ impl Qualifications {
         instance: DomainInstance,
     ) -> Option<DomainSemanticId> {
         match carrier {
-            ValueType::Scalar(carrier, _) => self
-                .domains
-                .iter()
-                .filter(|(source, _)| *source == instance)
-                .find_map(|(_, id)| {
-                    self.scalar_domain_row(*id)
-                        .filter(|row| row.carrier == carrier)
-                })
-                .map(|row| row.semantic_domain),
+            ValueType::Scalar(carrier, _) => {
+                if self.domain_slots.is_empty() {
+                    return self
+                        .domains
+                        .iter()
+                        .filter(|(source, _)| *source == instance)
+                        .find_map(|(_, id)| {
+                            self.scalar_domain_row(*id)
+                                .filter(|row| row.carrier == carrier)
+                        })
+                        .map(|row| row.semantic_domain);
+                }
+                let mask = self.domain_slots.len() - 1;
+                let mut slot_position = qualification_hash(&instance) & mask;
+                loop {
+                    let entry_index = self.domain_slots[slot_position]?;
+                    let (declared, id) = self.domains[entry_index];
+                    if declared == instance
+                        && let Some(row) = self
+                            .scalar_domain_row(id)
+                            .filter(|row| row.carrier == carrier)
+                    {
+                        return Some(row.semantic_domain);
+                    }
+                    slot_position = (slot_position + 1) & mask;
+                }
+            }
             ValueType::Record(carrier, ..) => {
                 let id = self.structural_domain_id(instance, carrier)?;
                 self.structural_domain_row(id)
@@ -594,6 +815,15 @@ impl Qualifications {
             structural_domains: structural.source_bindings,
             ..Self::default()
         };
+        let initial_structural_domains = &result.structural_domains;
+        ensure_open_slots(
+            &mut result.structural_domain_slots,
+            initial_structural_domains.len(),
+            |entry_index| {
+                let (declared, actual, _) = initial_structural_domains[entry_index];
+                qualification_hash(&(declared, actual))
+            },
+        );
         let Some(source) = source else {
             return Ok(result);
         };
@@ -757,9 +987,9 @@ impl Qualifications {
             )? {
                 None => (None, Vec::new()),
                 Some(EstablishmentRoutes { routes, issuers }) => {
-                    result
-                        .issuers
-                        .extend(issuers.iter().map(|&(body, ordinal)| (body, id, ordinal)));
+                    for &(body, ordinal) in &issuers {
+                        result.push_scalar_issuer(body, id, ordinal);
+                    }
                     (Some(routes), issuers)
                 }
             };
@@ -825,18 +1055,16 @@ impl Qualifications {
                 establishment_routes: establishment_routes.clone(),
                 access_policy: access_policy.clone(),
             });
-            result.domains.push((symbol, id));
+            result.push_scalar_domain(symbol, id);
             for &(primitive_scalar, primitive_carrier) in plain_primitives {
                 if primitive_scalar != carrier {
                     continue;
                 }
                 let struct_id = StructuralDomainId::new(result.structural.len() as u64 + 1)
                     .ok_or_else(|| foreign("primitive domain identity overflow"))?;
-                result.structural_issuers.extend(
-                    scalar_issuers
-                        .iter()
-                        .map(|&(body, ordinal)| (body, struct_id, ordinal)),
-                );
+                for &(body, ordinal) in &scalar_issuers {
+                    result.push_structural_issuer(body, struct_id, ordinal);
+                }
                 result.structural.push(StructuralDomainDeclaration {
                     subject_identity: subject_identity
                         .expect("primitive carrier subject identity was interned"),
@@ -852,9 +1080,7 @@ impl Qualifications {
                     byte_predicate: None,
                     establishment_routes: establishment_routes.clone(),
                 });
-                result
-                    .structural_domains
-                    .push((symbol, primitive_carrier, struct_id));
+                result.push_structural_domain(symbol, primitive_carrier, struct_id);
             }
         }
         // Mirror scalar domains onto qualified `PrimitiveScalar` storage types
@@ -967,15 +1193,14 @@ impl Qualifications {
                     .find(|(_, declared)| *declared == scalar_id)
                     .map(|(instance, _)| *instance)
                 {
-                    result.structural_domains.push((instance, carrier, id));
+                    result.push_structural_domain(instance, carrier, id);
                 }
-                result.structural_issuers.extend(
-                    result
-                        .issuers
-                        .iter()
-                        .filter(|(_, declared, _)| *declared == scalar_id)
-                        .map(|(body, _, ordinal)| (*body, id, *ordinal)),
-                );
+                for issuer_index in 0..result.issuers.len() {
+                    let (body, declared, ordinal) = result.issuers[issuer_index];
+                    if declared == scalar_id {
+                        result.push_structural_issuer(body, id, ordinal);
+                    }
+                }
             }
         }
         result.domain_sources =
@@ -1068,12 +1293,7 @@ impl Qualifications {
                         )
                     })?;
                     let origin = if domain.establishment_routes.is_some() {
-                        match self
-                            .issuers
-                            .iter()
-                            .find(|(issuer, declared, _)| *issuer == machine.id && *declared == *id)
-                            .map(|(_, _, route)| *route)
-                        {
+                        match self.find_scalar_issuer_route(machine.id, *id) {
                             Some(route) => ScalarReturnOrigin::Established { route },
                             None => ScalarReturnOrigin::Forwarded,
                         }
@@ -1210,11 +1430,9 @@ impl Qualifications {
             )? {
                 None => None,
                 Some(EstablishmentRoutes { routes, issuers }) => {
-                    self.structural_issuers.extend(
-                        issuers
-                            .into_iter()
-                            .map(|(body, ordinal)| (body, id, ordinal)),
-                    );
+                    for (body, ordinal) in issuers {
+                        self.push_structural_issuer(body, id, ordinal);
+                    }
                     Some(routes)
                 }
             }
@@ -1261,7 +1479,7 @@ impl Qualifications {
             byte_predicate: None,
             establishment_routes,
         });
-        self.structural_domains.push((symbol, carrier, id));
+        self.push_structural_domain(symbol, carrier, id);
         Ok(())
     }
 
@@ -1318,12 +1536,7 @@ impl Qualifications {
             if !can_issue {
                 continue;
             }
-            let Some(route) = self
-                .structural_issuers
-                .iter()
-                .find(|(issuer, domain, _)| *issuer == machine && *domain == *id)
-                .map(|(_, _, route)| *route)
-            else {
+            let Some(route) = self.find_structural_issuer_route(machine, *id) else {
                 // Non-issuers claim no route; the checker must prove the domain
                 // already holds on the cast source.
                 continue;
@@ -1360,14 +1573,9 @@ impl Qualifications {
         let mut domains = [sentinel; DomainSet::CAPACITY];
         let mut len = 0usize;
         for symbol in qualification.domains.members() {
-            let id = self
-                .domains
-                .iter()
-                .find(|(declared, _)| *declared == symbol)
-                .map(|(_, id)| *id)
-                .ok_or_else(|| {
-                    foreign("scalar qualification has no retained domain declaration")
-                })?;
+            let id = self.scalar_domain_id(symbol).ok_or_else(|| {
+                foreign("scalar qualification has no retained domain declaration")
+            })?;
             if self
                 .scalar_domain_row(id)
                 .is_none_or(|domain| domain.carrier != carrier)
@@ -1430,14 +1638,9 @@ impl Qualifications {
         let mut domains = [sentinel; DomainSet::CAPACITY + 1];
         let mut len = 0usize;
         for symbol in qualification.domains.members() {
-            let id = self
-                .domains
-                .iter()
-                .find(|(declared, _)| *declared == symbol)
-                .map(|(_, id)| *id)
-                .ok_or_else(|| {
-                    foreign("scalar qualification has no retained domain declaration")
-                })?;
+            let id = self.scalar_domain_id(symbol).ok_or_else(|| {
+                foreign("scalar qualification has no retained domain declaration")
+            })?;
             if self
                 .scalar_domain_row(id)
                 .is_none_or(|domain| domain.carrier != carrier)
@@ -1488,18 +1691,17 @@ impl Qualifications {
         if resolved.len() > 1 && !resolved.is_sorted() {
             resolved.sort_unstable();
         }
-        if let Some(set) = self
-            .catalog
-            .sets
-            .iter()
-            .find(|set| set.domains.as_slice() == resolved)
-        {
-            return Ok(set.id);
+        if let Some(id) = self.find_scalar_set_id(resolved) {
+            return Ok(id);
         }
         let id = ScalarQualificationSetId::new(self.catalog.sets.len() as u64 + 1);
         self.catalog.sets.push(ScalarQualificationSet {
             id,
             domains: resolved.to_vec(),
+        });
+        let sets = &self.catalog.sets;
+        ensure_open_slots(&mut self.scalar_set_slots, sets.len(), |entry_index| {
+            qualification_hash(sets[entry_index].domains.as_slice())
         });
         Ok(id)
     }
@@ -1846,5 +2048,137 @@ mod tests {
             id_ab_wrap
         );
         assert_eq!(qualifications.members(machine, id_ab).unwrap(), &[d1, d2]);
+    }
+
+    #[test]
+    fn open_addressed_qualification_tables_handle_inline_and_spill_past_threshold() {
+        let mut qualifications = Qualifications::default();
+        let int_carrier = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap(),
+        );
+        let ident = qualifications.identities.intern("dom");
+        let carrier = StructuralTypeId::new(7).unwrap();
+        let mut instances = Vec::new();
+        for ordinal in 1u64..=24u64 {
+            let instance = DomainInstance {
+                declaration: symbols::SymbolHandle::from_parts(ordinal as u32, 1),
+                identity: semantic_vocabulary::SemanticDomainId(ordinal as u32),
+            };
+            instances.push(instance);
+            let scalar_id = ScalarDomainId::new(ordinal).unwrap();
+            let semantic_domain = DomainSemanticId::new(ordinal).unwrap();
+            qualifications
+                .catalog
+                .domains
+                .push(ScalarDomainDeclaration {
+                    id: scalar_id,
+                    semantic_domain,
+                    identity: ident,
+                    carrier: int_carrier,
+                    predicate: None,
+                    required_memberships: Some(Vec::new()),
+                    establishment_routes: Some(Vec::new()),
+                    access_policy: None,
+                });
+            qualifications.push_scalar_domain(instance, scalar_id);
+
+            let struct_id = StructuralDomainId::new(ordinal).unwrap();
+            qualifications.structural.push(StructuralDomainDeclaration {
+                id: struct_id,
+                semantic_domain,
+                identity: ident,
+                subject_identity: ident,
+                carrier,
+                predicate: None,
+                complete_predicate_theory: false,
+                required_memberships: Some(Vec::new()),
+                content_projection: None,
+                byte_predicate: None,
+                establishment_routes: Some(Vec::new()),
+                access_policy: None,
+            });
+            qualifications.push_structural_domain(instance, carrier, struct_id);
+
+            let machine = MachineId::new(ordinal).unwrap();
+            qualifications.push_scalar_issuer(machine, scalar_id, (ordinal as u32) + 10);
+            qualifications.push_structural_issuer(machine, struct_id, (ordinal as u32) + 20);
+        }
+
+        // All four lookup tables spilled past the inline-16 threshold.
+        assert!(!qualifications.domain_slots.is_empty());
+        assert!(!qualifications.structural_domain_slots.is_empty());
+        assert!(!qualifications.issuer_slots.is_empty());
+        assert!(!qualifications.structural_issuer_slots.is_empty());
+
+        for (index, &instance) in instances.iter().enumerate() {
+            let ordinal = (index + 1) as u64;
+            let scalar_id = ScalarDomainId::new(ordinal).unwrap();
+            let struct_id = StructuralDomainId::new(ordinal).unwrap();
+            let machine = MachineId::new(ordinal).unwrap();
+            assert_eq!(qualifications.scalar_domain_id(instance), Some(scalar_id));
+            assert_eq!(
+                qualifications.structural_domain_id(instance, carrier),
+                Some(struct_id)
+            );
+            assert_eq!(
+                qualifications.semantic_domain_on(
+                    ValueType::Scalar(int_carrier, Qualification::NONE),
+                    instance,
+                ),
+                Some(DomainSemanticId::new(ordinal).unwrap())
+            );
+            assert_eq!(
+                qualifications.find_scalar_issuer_route(machine, scalar_id),
+                Some((ordinal as u32) + 10)
+            );
+            assert_eq!(
+                qualifications.find_structural_issuer_route(machine, struct_id),
+                Some((ordinal as u32) + 20)
+            );
+        }
+
+        let missing_instance = DomainInstance {
+            declaration: symbols::SymbolHandle::from_parts(999, 1),
+            identity: semantic_vocabulary::SemanticDomainId(999),
+        };
+        assert_eq!(qualifications.scalar_domain_id(missing_instance), None);
+        assert_eq!(
+            qualifications.structural_domain_id(missing_instance, carrier),
+            None
+        );
+        assert_eq!(
+            qualifications.find_scalar_issuer_route(
+                MachineId::new(99).unwrap(),
+                ScalarDomainId::new(1).unwrap()
+            ),
+            None
+        );
+
+        // Intern 24 distinct scalar qualification sets to spill `scalar_set_slots`,
+        // then verify every set reuses its exact ID without adding duplicates.
+        let machine = MachineId::new(1).unwrap();
+        let mut minted_sets = Vec::new();
+        for &instance in &instances {
+            let qualification = Qualification {
+                policy: None,
+                domains: DomainSet::EMPTY.with(instance).unwrap(),
+            };
+            let set_id = qualifications
+                .scalar(machine, int_carrier, qualification)
+                .unwrap();
+            minted_sets.push((qualification, set_id));
+        }
+        assert!(!qualifications.scalar_set_slots.is_empty());
+        assert_eq!(qualifications.catalog.sets.len(), 24);
+        for &(qualification, expected_set_id) in &minted_sets {
+            assert_eq!(
+                qualifications
+                    .scalar(machine, int_carrier, qualification)
+                    .unwrap(),
+                expected_set_id
+            );
+        }
+        assert_eq!(qualifications.catalog.sets.len(), 24);
     }
 }
