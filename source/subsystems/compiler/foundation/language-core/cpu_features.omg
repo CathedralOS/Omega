@@ -1,0 +1,1568 @@
+// 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/cpu_features/{cpu_features.rs,x86.rs,aarch64.rs,simd.rs}`.
+// CPU feature identities, bitsets, ISA implication closures, target policies, and SIMD primitive feature requirements.
+
+use language-core/packed_integer_intrinsics.omg as packed_intrinsics;
+
+// --- Architecture and policy codes ------------------------------------------
+
+public const CPU_ARCH_X86_64: u8 = 0u8;
+public const CPU_ARCH_AARCH64: u8 = 1u8;
+
+public const CPU_POLICY_RUNTIME: u8 = 0u8;
+public const CPU_POLICY_GUARANTEED: u8 = 1u8;
+public const CPU_POLICY_DISABLED: u8 = 2u8;
+
+// --- X86TargetFeature (exact `X86TargetFeature::ALL` order, 0..=18) ---------
+
+public const X86_FEATURE_COUNT: u64 = 19u64;
+
+public const X86_FEATURE_SSE2: u8 = 0u8;
+public const X86_FEATURE_SSE3: u8 = 1u8;
+public const X86_FEATURE_SSSE3: u8 = 2u8;
+public const X86_FEATURE_SSE4_1: u8 = 3u8;
+public const X86_FEATURE_SSE4_2: u8 = 4u8;
+public const X86_FEATURE_AVX: u8 = 5u8;
+public const X86_FEATURE_AVX2: u8 = 6u8;
+public const X86_FEATURE_FMA3: u8 = 7u8;
+public const X86_FEATURE_PCLMULQDQ: u8 = 8u8;
+public const X86_FEATURE_AVX512F: u8 = 9u8;
+public const X86_FEATURE_AVX512BW: u8 = 10u8;
+public const X86_FEATURE_AVX512DQ: u8 = 11u8;
+public const X86_FEATURE_AVX512VL: u8 = 12u8;
+public const X86_FEATURE_F16C: u8 = 13u8;
+public const X86_FEATURE_AVX_VNNI: u8 = 14u8;
+public const X86_FEATURE_AES_NI: u8 = 15u8;
+public const X86_FEATURE_SHA_NI: u8 = 16u8;
+public const X86_FEATURE_CMPXCHG16B: u8 = 17u8;
+public const X86_FEATURE_AVX512_VNNI: u8 = 18u8;
+
+// --- Aarch64TargetFeature (exact `Aarch64TargetFeature::ALL` order, 0..=4) --
+
+public const AARCH64_FEATURE_COUNT: u64 = 5u64;
+
+public const AARCH64_FEATURE_NEON: u8 = 0u8;
+public const AARCH64_FEATURE_DOT_PROD: u8 = 1u8;
+public const AARCH64_FEATURE_PMULL: u8 = 2u8;
+public const AARCH64_FEATURE_SHA3: u8 = 3u8;
+public const AARCH64_FEATURE_SVE: u8 = 4u8;
+
+// --- Records ----------------------------------------------------------------
+
+public data CpuFeatureCodeResult [copy] {
+    found: bool;
+    feature: u8;
+}
+
+public data X86FeatureSet [copy] {
+    bits: u32;
+}
+
+public data Aarch64FeatureSet [copy] {
+    bits: u32;
+}
+
+public data CpuFeature [copy] {
+    architecture: u8;
+    feature: u8;
+}
+
+public data CpuFeatureTags [copy] {
+    architecture_tag: u8;
+    feature_tag: u8;
+}
+
+public data CpuFeatureResult [copy] {
+    found: bool;
+    value: CpuFeature;
+}
+
+public data CpuFeatureSet [copy] {
+    architecture: u8;
+    bits: u32;
+}
+
+public data CpuFeatureSupportResult [copy] {
+    resolved: bool;
+    supported: bool;
+}
+
+public data CpuFeaturePolicyResult [copy] {
+    found: bool;
+    policy: u8;
+}
+
+public data TargetCpuFeaturePolicies [copy] {
+    architecture: u8;
+    guaranteed_bits: u32;
+    disabled_bits: u32;
+}
+
+public data SimdTargetFeatureRequirement [copy] {
+    x86_64: X86FeatureSet;
+    aarch64: Aarch64FeatureSet;
+}
+
+// --- Internal helpers -------------------------------------------------------
+
+machine bytes_equal(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool
+    reaches none
+{
+    transition left_bytes.length != right_bytes.length {
+        true -> false,
+        _ -> compare_from(left_bytes, right_bytes, 0u64)
+    }
+
+    machine compare_from(
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires left_bytes.length == right_bytes.length, byte_index <= left_bytes.length
+        reaches none
+        terminates by left_bytes.length - byte_index
+    {
+        transition {
+            byte_index >= left_bytes.length -> true,
+            left_bytes[byte_index] != right_bytes[byte_index] -> false,
+            _ -> compare_from(left_bytes, right_bytes, byte_index + 1u64)
+        }
+    }
+}
+
+machine count_set_bits_u32(
+    value: u32
+) -> u64
+    reaches none
+{
+    step(value, 0u64, 0u64)
+
+    machine step(
+        remaining_bits: u32,
+        bit_index: u64,
+        total_count: u64
+    ) -> u64
+        requires bit_index <= 32u64, total_count <= bit_index
+        reaches none
+        terminates by 32u64 - bit_index
+    {
+        transition bit_index >= 32u64 {
+            true -> total_count,
+            _ -> {
+                let next_count: u64 = match (remaining_bits & 1u32) != 0u32 {
+                    true -> total_count + 1u64,
+                    _ -> total_count
+                };
+                step(remaining_bits >> 1u32, bit_index + 1u64, next_count)
+            }
+        }
+    }
+}
+
+// --- X86TargetFeature metadata and lookups ----------------------------------
+
+public machine x86_feature_source_case(
+    feature: u8
+) -> @[u8]
+    reaches none
+{
+    match feature {
+        0u8 -> "Sse2",
+        1u8 -> "Sse3",
+        2u8 -> "Ssse3",
+        3u8 -> "Sse4_1",
+        4u8 -> "Sse4_2",
+        5u8 -> "Avx",
+        6u8 -> "Avx2",
+        7u8 -> "Fma",
+        8u8 -> "Pclmulqdq",
+        9u8 -> "Avx512f",
+        10u8 -> "Avx512bw",
+        11u8 -> "Avx512dq",
+        12u8 -> "Avx512vl",
+        13u8 -> "F16c",
+        14u8 -> "AvxVnni",
+        15u8 -> "AesNi",
+        16u8 -> "ShaNi",
+        17u8 -> "CompareExchange16Bytes",
+        18u8 -> "Avx512Vnni",
+        _ -> ""
+    }
+}
+
+public machine x86_feature_name(
+    feature: u8
+) -> @[u8]
+    reaches none
+{
+    match feature {
+        0u8 -> "sse2",
+        1u8 -> "sse3",
+        2u8 -> "ssse3",
+        3u8 -> "sse4_1",
+        4u8 -> "sse4_2",
+        5u8 -> "avx",
+        6u8 -> "avx2",
+        7u8 -> "fma3",
+        8u8 -> "pclmulqdq",
+        9u8 -> "avx512f",
+        10u8 -> "avx512bw",
+        11u8 -> "avx512dq",
+        12u8 -> "avx512vl",
+        13u8 -> "f16c",
+        14u8 -> "avx_vnni",
+        15u8 -> "aes_ni",
+        16u8 -> "sha_ni",
+        17u8 -> "cmpxchg16b",
+        18u8 -> "avx512_vnni",
+        _ -> ""
+    }
+}
+
+// Preserves legacy scalar-FMA digest tags (`Avx = 1`, `Fma3 = 2`).
+public machine x86_feature_tag(
+    feature: u8
+) -> u8
+    reaches none
+{
+    match feature {
+        5u8 -> 1u8,
+        7u8 -> 2u8,
+        0u8 -> 3u8,
+        1u8 -> 4u8,
+        2u8 -> 5u8,
+        3u8 -> 6u8,
+        4u8 -> 7u8,
+        6u8 -> 8u8,
+        8u8 -> 9u8,
+        9u8 -> 10u8,
+        10u8 -> 11u8,
+        11u8 -> 12u8,
+        12u8 -> 13u8,
+        13u8 -> 14u8,
+        14u8 -> 15u8,
+        15u8 -> 16u8,
+        16u8 -> 17u8,
+        17u8 -> 18u8,
+        18u8 -> 19u8,
+        _ -> 0u8
+    }
+}
+
+public machine x86_feature_bit(
+    feature: u8
+) -> u32
+    reaches none
+{
+    let feature_tag: u8 = x86_feature_tag(feature);
+    transition feature_tag >= 1u8 && feature_tag <= 19u8 {
+        true -> (1u32 << ((feature_tag - 1u8) as u32)),
+        _ -> 0u32
+    }
+}
+
+public machine x86_feature_from_tag(
+    tag: u8
+) -> CpuFeatureCodeResult
+    reaches none
+{
+    match tag {
+        1u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX },
+        2u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_FMA3 },
+        3u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE2 },
+        4u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE3 },
+        5u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSSE3 },
+        6u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE4_1 },
+        7u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE4_2 },
+        8u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX2 },
+        9u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_PCLMULQDQ },
+        10u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512F },
+        11u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512BW },
+        12u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512DQ },
+        13u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512VL },
+        14u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_F16C },
+        15u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX_VNNI },
+        16u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AES_NI },
+        17u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SHA_NI },
+        18u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_CMPXCHG16B },
+        19u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512_VNNI },
+        _ -> CpuFeatureCodeResult { found: false, feature: 0u8 }
+    }
+}
+
+public machine x86_feature_from_source_case(
+    source_case_name: @[u8]
+) -> CpuFeatureCodeResult
+    reaches none
+{
+    transition {
+        bytes_equal(source_case_name, "Sse2") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE2 },
+        bytes_equal(source_case_name, "Sse3") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE3 },
+        bytes_equal(source_case_name, "Ssse3") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSSE3 },
+        bytes_equal(source_case_name, "Sse4_1") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE4_1 },
+        bytes_equal(source_case_name, "Sse4_2") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE4_2 },
+        bytes_equal(source_case_name, "Avx") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX },
+        bytes_equal(source_case_name, "Avx2") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX2 },
+        bytes_equal(source_case_name, "Fma") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_FMA3 },
+        bytes_equal(source_case_name, "Pclmulqdq") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_PCLMULQDQ },
+        bytes_equal(source_case_name, "Avx512f") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512F },
+        bytes_equal(source_case_name, "Avx512bw") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512BW },
+        bytes_equal(source_case_name, "Avx512dq") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512DQ },
+        bytes_equal(source_case_name, "Avx512vl") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512VL },
+        bytes_equal(source_case_name, "F16c") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_F16C },
+        bytes_equal(source_case_name, "AvxVnni") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX_VNNI },
+        bytes_equal(source_case_name, "AesNi") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AES_NI },
+        bytes_equal(source_case_name, "ShaNi") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SHA_NI },
+        bytes_equal(source_case_name, "CompareExchange16Bytes") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_CMPXCHG16B },
+        bytes_equal(source_case_name, "Avx512Vnni") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512_VNNI },
+        _ -> CpuFeatureCodeResult { found: false, feature: 0u8 }
+    }
+}
+
+public machine x86_feature_from_name(
+    feature_name: @[u8]
+) -> CpuFeatureCodeResult
+    reaches none
+{
+    transition {
+        bytes_equal(feature_name, "sse2") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE2 },
+        bytes_equal(feature_name, "sse3") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE3 },
+        bytes_equal(feature_name, "ssse3") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSSE3 },
+        bytes_equal(feature_name, "sse4_1") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE4_1 },
+        bytes_equal(feature_name, "sse4_2") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE4_2 },
+        bytes_equal(feature_name, "avx") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX },
+        bytes_equal(feature_name, "avx2") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX2 },
+        bytes_equal(feature_name, "fma3") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_FMA3 },
+        bytes_equal(feature_name, "pclmulqdq") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_PCLMULQDQ },
+        bytes_equal(feature_name, "avx512f") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512F },
+        bytes_equal(feature_name, "avx512bw") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512BW },
+        bytes_equal(feature_name, "avx512dq") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512DQ },
+        bytes_equal(feature_name, "avx512vl") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512VL },
+        bytes_equal(feature_name, "f16c") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_F16C },
+        bytes_equal(feature_name, "avx_vnni") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX_VNNI },
+        bytes_equal(feature_name, "aes_ni") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AES_NI },
+        bytes_equal(feature_name, "sha_ni") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SHA_NI },
+        bytes_equal(feature_name, "cmpxchg16b") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_CMPXCHG16B },
+        bytes_equal(feature_name, "avx512_vnni") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512_VNNI },
+        _ -> CpuFeatureCodeResult { found: false, feature: 0u8 }
+    }
+}
+
+// --- X86FeatureSet ----------------------------------------------------------
+
+public machine x86_feature_set_empty(
+) -> X86FeatureSet
+    reaches none
+{
+    X86FeatureSet { bits: 0u32 }
+}
+
+public machine x86_feature_set_baseline_x86_64(
+) -> X86FeatureSet
+    reaches none
+{
+    x86_feature_set_from_feature(X86_FEATURE_SSE2)
+}
+
+public machine x86_feature_set_from_feature(
+    feature: u8
+) -> X86FeatureSet
+    reaches none
+{
+    X86FeatureSet { bits: x86_feature_bit(feature) }
+}
+
+public machine x86_feature_set_from_slice(
+    features: @[u8]
+) -> X86FeatureSet
+    reaches none
+{
+    collect(features, 0u64, 0u32)
+
+    machine collect(
+        features: @[u8],
+        feature_index: u64,
+        accumulated_bits: u32
+    ) -> X86FeatureSet
+        requires feature_index <= features.length
+        reaches none
+        terminates by features.length - feature_index
+    {
+        transition feature_index >= features.length {
+            true -> X86FeatureSet { bits: accumulated_bits },
+            _ -> collect(features, feature_index + 1u64, accumulated_bits | x86_feature_bit(features[feature_index]))
+        }
+    }
+}
+
+public machine x86_feature_set_is_empty(
+    feature_set: X86FeatureSet
+) -> bool
+    reaches none
+{
+    feature_set.bits == 0u32
+}
+
+public machine x86_feature_set_with(
+    feature_set: X86FeatureSet,
+    feature: u8
+) -> X86FeatureSet
+    reaches none
+{
+    X86FeatureSet { bits: feature_set.bits | x86_feature_bit(feature) }
+}
+
+public machine x86_feature_set_without(
+    feature_set: X86FeatureSet,
+    feature: u8
+) -> X86FeatureSet
+    reaches none
+{
+    X86FeatureSet { bits: feature_set.bits & ~x86_feature_bit(feature) }
+}
+
+public machine x86_feature_set_union(
+    left_set: X86FeatureSet,
+    right_set: X86FeatureSet
+) -> X86FeatureSet
+    reaches none
+{
+    X86FeatureSet { bits: left_set.bits | right_set.bits }
+}
+
+public machine x86_feature_set_contains(
+    feature_set: X86FeatureSet,
+    feature: u8
+) -> bool
+    reaches none
+{
+    (feature_set.bits & x86_feature_bit(feature)) != 0u32
+}
+
+public machine x86_feature_set_count(
+    feature_set: X86FeatureSet
+) -> u64
+    reaches none
+{
+    count_set_bits_u32(feature_set.bits)
+}
+
+public machine x86_feature_set_with_implied(
+    feature_set: X86FeatureSet
+) -> X86FeatureSet
+    reaches none
+{
+    let avx512_extensions: u32 = x86_feature_bit(X86_FEATURE_AVX512BW) | x86_feature_bit(X86_FEATURE_AVX512DQ) | x86_feature_bit(X86_FEATURE_AVX512_VNNI) | x86_feature_bit(X86_FEATURE_AVX512VL);
+    let after_avx512f: u32 = match (feature_set.bits & avx512_extensions) != 0u32 {
+        true -> feature_set.bits | x86_feature_bit(X86_FEATURE_AVX512F),
+        _ -> feature_set.bits
+    };
+    let after_avx_vnni: u32 = match (after_avx512f & x86_feature_bit(X86_FEATURE_AVX_VNNI)) != 0u32 {
+        true -> after_avx512f | x86_feature_bit(X86_FEATURE_AVX2),
+        _ -> after_avx512f
+    };
+    let after_avx512_base: u32 = match (after_avx_vnni & x86_feature_bit(X86_FEATURE_AVX512F)) != 0u32 {
+        true -> after_avx_vnni | x86_feature_bit(X86_FEATURE_AVX2) | x86_feature_bit(X86_FEATURE_FMA3),
+        _ -> after_avx_vnni
+    };
+    let avx_dependents: u32 = x86_feature_bit(X86_FEATURE_AVX2) | x86_feature_bit(X86_FEATURE_FMA3) | x86_feature_bit(X86_FEATURE_F16C);
+    let after_avx: u32 = match (after_avx512_base & avx_dependents) != 0u32 {
+        true -> after_avx512_base | x86_feature_bit(X86_FEATURE_AVX),
+        _ -> after_avx512_base
+    };
+    let after_sse4_2: u32 = match (after_avx & x86_feature_bit(X86_FEATURE_AVX)) != 0u32 {
+        true -> after_avx | x86_feature_bit(X86_FEATURE_SSE4_2),
+        _ -> after_avx
+    };
+    let after_sse4_1: u32 = match (after_sse4_2 & x86_feature_bit(X86_FEATURE_SSE4_2)) != 0u32 {
+        true -> after_sse4_2 | x86_feature_bit(X86_FEATURE_SSE4_1),
+        _ -> after_sse4_2
+    };
+    let after_ssse3: u32 = match (after_sse4_1 & x86_feature_bit(X86_FEATURE_SSE4_1)) != 0u32 {
+        true -> after_sse4_1 | x86_feature_bit(X86_FEATURE_SSSE3),
+        _ -> after_sse4_1
+    };
+    let after_sse3: u32 = match (after_ssse3 & x86_feature_bit(X86_FEATURE_SSSE3)) != 0u32 {
+        true -> after_ssse3 | x86_feature_bit(X86_FEATURE_SSE3),
+        _ -> after_ssse3
+    };
+    let sse2_dependents: u32 = x86_feature_bit(X86_FEATURE_SSE3) | x86_feature_bit(X86_FEATURE_PCLMULQDQ);
+    let after_sse2: u32 = match (after_sse3 & sse2_dependents) != 0u32 {
+        true -> after_sse3 | x86_feature_bit(X86_FEATURE_SSE2),
+        _ -> after_sse3
+    };
+    X86FeatureSet { bits: after_sse2 }
+}
+
+public machine x86_feature_set_satisfies(
+    available_features: X86FeatureSet,
+    required_features: X86FeatureSet
+) -> bool
+    reaches none
+{
+    let available_bits: u32 = x86_feature_set_with_implied(available_features).bits;
+    let required_bits: u32 = x86_feature_set_with_implied(required_features).bits;
+    (required_bits & ~available_bits) == 0u32
+}
+
+public machine x86_feature_set_missing_for(
+    available_features: X86FeatureSet,
+    required_features: X86FeatureSet
+) -> X86FeatureSet
+    reaches none
+{
+    let available_bits: u32 = x86_feature_set_with_implied(available_features).bits;
+    let required_bits: u32 = x86_feature_set_with_implied(required_features).bits;
+    X86FeatureSet { bits: required_bits & ~available_bits }
+}
+
+// --- Aarch64TargetFeature metadata and lookups ------------------------------
+
+public machine aarch64_feature_source_case(
+    feature: u8
+) -> @[u8]
+    reaches none
+{
+    match feature {
+        0u8 -> "Neon",
+        1u8 -> "DotProd",
+        2u8 -> "Pmull",
+        3u8 -> "Sha3",
+        4u8 -> "Sve",
+        _ -> ""
+    }
+}
+
+public machine aarch64_feature_name(
+    feature: u8
+) -> @[u8]
+    reaches none
+{
+    match feature {
+        0u8 -> "neon",
+        1u8 -> "dotprod",
+        2u8 -> "pmull",
+        3u8 -> "sha3",
+        4u8 -> "sve",
+        _ -> ""
+    }
+}
+
+public machine aarch64_feature_tag(
+    feature: u8
+) -> u8
+    reaches none
+{
+    match feature {
+        0u8 -> 1u8,
+        1u8 -> 2u8,
+        2u8 -> 3u8,
+        3u8 -> 4u8,
+        4u8 -> 5u8,
+        _ -> 0u8
+    }
+}
+
+public machine aarch64_feature_bit(
+    feature: u8
+) -> u32
+    reaches none
+{
+    let feature_tag: u8 = aarch64_feature_tag(feature);
+    transition feature_tag >= 1u8 && feature_tag <= 5u8 {
+        true -> (1u32 << ((feature_tag - 1u8) as u32)),
+        _ -> 0u32
+    }
+}
+
+public machine aarch64_feature_from_tag(
+    tag: u8
+) -> CpuFeatureCodeResult
+    reaches none
+{
+    match tag {
+        1u8 -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_NEON },
+        2u8 -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_DOT_PROD },
+        3u8 -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_PMULL },
+        4u8 -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_SHA3 },
+        5u8 -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_SVE },
+        _ -> CpuFeatureCodeResult { found: false, feature: 0u8 }
+    }
+}
+
+public machine aarch64_feature_from_source_case(
+    source_case_name: @[u8]
+) -> CpuFeatureCodeResult
+    reaches none
+{
+    transition {
+        bytes_equal(source_case_name, "Neon") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_NEON },
+        bytes_equal(source_case_name, "DotProd") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_DOT_PROD },
+        bytes_equal(source_case_name, "Pmull") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_PMULL },
+        bytes_equal(source_case_name, "Sha3") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_SHA3 },
+        bytes_equal(source_case_name, "Sve") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_SVE },
+        _ -> CpuFeatureCodeResult { found: false, feature: 0u8 }
+    }
+}
+
+public machine aarch64_feature_from_name(
+    feature_name: @[u8]
+) -> CpuFeatureCodeResult
+    reaches none
+{
+    transition {
+        bytes_equal(feature_name, "neon") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_NEON },
+        bytes_equal(feature_name, "dotprod") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_DOT_PROD },
+        bytes_equal(feature_name, "pmull") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_PMULL },
+        bytes_equal(feature_name, "sha3") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_SHA3 },
+        bytes_equal(feature_name, "sve") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_SVE },
+        _ -> CpuFeatureCodeResult { found: false, feature: 0u8 }
+    }
+}
+
+// --- Aarch64FeatureSet ------------------------------------------------------
+
+public machine aarch64_feature_set_empty(
+) -> Aarch64FeatureSet
+    reaches none
+{
+    Aarch64FeatureSet { bits: 0u32 }
+}
+
+public machine aarch64_feature_set_baseline_aarch64(
+) -> Aarch64FeatureSet
+    reaches none
+{
+    aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
+}
+
+public machine aarch64_feature_set_baseline_macos_arm64(
+) -> Aarch64FeatureSet
+    reaches none
+{
+    Aarch64FeatureSet {
+        bits: aarch64_feature_bit(AARCH64_FEATURE_NEON) | aarch64_feature_bit(AARCH64_FEATURE_DOT_PROD) | aarch64_feature_bit(AARCH64_FEATURE_PMULL) | aarch64_feature_bit(AARCH64_FEATURE_SHA3)
+    }
+}
+
+public machine aarch64_feature_set_from_feature(
+    feature: u8
+) -> Aarch64FeatureSet
+    reaches none
+{
+    Aarch64FeatureSet { bits: aarch64_feature_bit(feature) }
+}
+
+public machine aarch64_feature_set_from_slice(
+    features: @[u8]
+) -> Aarch64FeatureSet
+    reaches none
+{
+    collect(features, 0u64, 0u32)
+
+    machine collect(
+        features: @[u8],
+        feature_index: u64,
+        accumulated_bits: u32
+    ) -> Aarch64FeatureSet
+        requires feature_index <= features.length
+        reaches none
+        terminates by features.length - feature_index
+    {
+        transition feature_index >= features.length {
+            true -> Aarch64FeatureSet { bits: accumulated_bits },
+            _ -> collect(features, feature_index + 1u64, accumulated_bits | aarch64_feature_bit(features[feature_index]))
+        }
+    }
+}
+
+public machine aarch64_feature_set_is_empty(
+    feature_set: Aarch64FeatureSet
+) -> bool
+    reaches none
+{
+    feature_set.bits == 0u32
+}
+
+public machine aarch64_feature_set_with(
+    feature_set: Aarch64FeatureSet,
+    feature: u8
+) -> Aarch64FeatureSet
+    reaches none
+{
+    Aarch64FeatureSet { bits: feature_set.bits | aarch64_feature_bit(feature) }
+}
+
+public machine aarch64_feature_set_without(
+    feature_set: Aarch64FeatureSet,
+    feature: u8
+) -> Aarch64FeatureSet
+    reaches none
+{
+    Aarch64FeatureSet { bits: feature_set.bits & ~aarch64_feature_bit(feature) }
+}
+
+public machine aarch64_feature_set_union(
+    left_set: Aarch64FeatureSet,
+    right_set: Aarch64FeatureSet
+) -> Aarch64FeatureSet
+    reaches none
+{
+    Aarch64FeatureSet { bits: left_set.bits | right_set.bits }
+}
+
+public machine aarch64_feature_set_contains(
+    feature_set: Aarch64FeatureSet,
+    feature: u8
+) -> bool
+    reaches none
+{
+    (feature_set.bits & aarch64_feature_bit(feature)) != 0u32
+}
+
+public machine aarch64_feature_set_count(
+    feature_set: Aarch64FeatureSet
+) -> u64
+    reaches none
+{
+    count_set_bits_u32(feature_set.bits)
+}
+
+public machine aarch64_feature_set_with_implied(
+    feature_set: Aarch64FeatureSet
+) -> Aarch64FeatureSet
+    reaches none
+{
+    transition feature_set.bits != 0u32 {
+        true -> Aarch64FeatureSet {
+                bits: feature_set.bits | aarch64_feature_bit(AARCH64_FEATURE_NEON)
+            },
+        _ -> feature_set
+    }
+}
+
+public machine aarch64_feature_set_satisfies(
+    available_features: Aarch64FeatureSet,
+    required_features: Aarch64FeatureSet
+) -> bool
+    reaches none
+{
+    let available_bits: u32 = aarch64_feature_set_with_implied(available_features).bits;
+    let required_bits: u32 = aarch64_feature_set_with_implied(required_features).bits;
+    (required_bits & ~available_bits) == 0u32
+}
+
+public machine aarch64_feature_set_missing_for(
+    available_features: Aarch64FeatureSet,
+    required_features: Aarch64FeatureSet
+) -> Aarch64FeatureSet
+    reaches none
+{
+    let available_bits: u32 = aarch64_feature_set_with_implied(available_features).bits;
+    let required_bits: u32 = aarch64_feature_set_with_implied(required_features).bits;
+    Aarch64FeatureSet { bits: required_bits & ~available_bits }
+}
+
+// --- CpuFeature, CpuFeatureSet, TargetCpuFeaturePolicies --------------------
+
+public machine cpu_feature_x86_64(
+    feature: u8
+) -> CpuFeature
+    reaches none
+{
+    CpuFeature { architecture: CPU_ARCH_X86_64, feature: feature }
+}
+
+public machine cpu_feature_aarch64(
+    feature: u8
+) -> CpuFeature
+    reaches none
+{
+    CpuFeature { architecture: CPU_ARCH_AARCH64, feature: feature }
+}
+
+public machine cpu_feature_architecture(
+    cpu_feature: CpuFeature
+) -> u8
+    reaches none
+{
+    cpu_feature.architecture
+}
+
+public machine cpu_feature_tags(
+    cpu_feature: CpuFeature
+) -> CpuFeatureTags
+    reaches none
+{
+    transition cpu_feature.architecture == CPU_ARCH_X86_64 {
+        true -> CpuFeatureTags {
+                architecture_tag: 0u8,
+                feature_tag: x86_feature_tag(cpu_feature.feature)
+            },
+        _ -> CpuFeatureTags {
+                architecture_tag: 1u8,
+                feature_tag: aarch64_feature_tag(cpu_feature.feature)
+            }
+    }
+}
+
+public machine cpu_feature_from_tags(
+    architecture_tag: u8,
+    feature_tag: u8
+) -> CpuFeatureResult
+    reaches none
+{
+    match architecture_tag {
+        0u8 -> {
+            let x86_lookup: CpuFeatureCodeResult = x86_feature_from_tag(feature_tag);
+            transition x86_lookup.found {
+                true -> CpuFeatureResult { found: true, value: cpu_feature_x86_64(x86_lookup.feature) },
+                _ -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
+            }
+        },
+        1u8 -> {
+            let arm_lookup: CpuFeatureCodeResult = aarch64_feature_from_tag(feature_tag);
+            transition arm_lookup.found {
+                true -> CpuFeatureResult { found: true, value: cpu_feature_aarch64(arm_lookup.feature) },
+                _ -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
+            }
+        },
+        _ -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
+    }
+}
+
+public machine cpu_feature_implied(
+    cpu_feature: CpuFeature
+) -> CpuFeatureSet
+    reaches none
+{
+    transition cpu_feature.architecture == CPU_ARCH_X86_64 {
+        true -> CpuFeatureSet {
+                architecture: CPU_ARCH_X86_64,
+                bits: x86_feature_set_with_implied(x86_feature_set_from_feature(cpu_feature.feature)).bits
+            },
+        _ ->
+            CpuFeatureSet {
+                architecture: CPU_ARCH_AARCH64,
+                bits: aarch64_feature_set_with_implied(aarch64_feature_set_from_feature(cpu_feature.feature)).bits
+            }
+    }
+}
+
+public machine cpu_feature_from_source_case(
+    architecture: u8,
+    source_case_name: @[u8]
+) -> CpuFeatureResult
+    reaches none
+{
+    transition {
+        architecture == CPU_ARCH_X86_64 -> {
+            let x86_lookup: CpuFeatureCodeResult = x86_feature_from_source_case(source_case_name);
+            transition x86_lookup.found {
+                true -> CpuFeatureResult { found: true, value: cpu_feature_x86_64(x86_lookup.feature) },
+                _ -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
+            }
+        },
+        architecture == CPU_ARCH_AARCH64 -> {
+            let arm_lookup: CpuFeatureCodeResult = aarch64_feature_from_source_case(source_case_name);
+            transition arm_lookup.found {
+                true -> CpuFeatureResult { found: true, value: cpu_feature_aarch64(arm_lookup.feature) },
+                _ -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
+            }
+        },
+        _ -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
+    }
+}
+
+public machine cpu_feature_from_name(
+    architecture: u8,
+    feature_name: @[u8]
+) -> CpuFeatureResult
+    reaches none
+{
+    transition {
+        architecture == CPU_ARCH_X86_64 -> {
+            let x86_lookup: CpuFeatureCodeResult = x86_feature_from_name(feature_name);
+            transition x86_lookup.found {
+                true -> CpuFeatureResult { found: true, value: cpu_feature_x86_64(x86_lookup.feature) },
+                _ -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
+            }
+        },
+        architecture == CPU_ARCH_AARCH64 -> {
+            let arm_lookup: CpuFeatureCodeResult = aarch64_feature_from_name(feature_name);
+            transition arm_lookup.found {
+                true -> CpuFeatureResult { found: true, value: cpu_feature_aarch64(arm_lookup.feature) },
+                _ -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
+            }
+        },
+        _ -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
+    }
+}
+
+public machine cpu_feature_name(
+    cpu_feature: CpuFeature
+) -> @[u8]
+    reaches none
+{
+    transition cpu_feature.architecture == CPU_ARCH_X86_64 {
+        true -> x86_feature_name(cpu_feature.feature),
+        _ -> aarch64_feature_name(cpu_feature.feature)
+    }
+}
+
+public machine cpu_feature_source_case(
+    cpu_feature: CpuFeature
+) -> @[u8]
+    reaches none
+{
+    transition cpu_feature.architecture == CPU_ARCH_X86_64 {
+        true -> x86_feature_source_case(cpu_feature.feature),
+        _ -> aarch64_feature_source_case(cpu_feature.feature)
+    }
+}
+
+public machine cpu_feature_set_x86_64(
+    feature_set: X86FeatureSet
+) -> CpuFeatureSet
+    reaches none
+{
+    CpuFeatureSet { architecture: CPU_ARCH_X86_64, bits: feature_set.bits }
+}
+
+public machine cpu_feature_set_aarch64(
+    feature_set: Aarch64FeatureSet
+) -> CpuFeatureSet
+    reaches none
+{
+    CpuFeatureSet { architecture: CPU_ARCH_AARCH64, bits: feature_set.bits }
+}
+
+public machine cpu_feature_set_architecture(
+    feature_set: CpuFeatureSet
+) -> u8
+    reaches none
+{
+    feature_set.architecture
+}
+
+public machine cpu_feature_set_supports(
+    feature_set: CpuFeatureSet,
+    cpu_feature: CpuFeature
+) -> CpuFeatureSupportResult
+    reaches none
+{
+    transition {
+        feature_set.architecture == CPU_ARCH_X86_64 && cpu_feature.architecture == CPU_ARCH_X86_64 -> {
+            let closed: X86FeatureSet = x86_feature_set_with_implied(X86FeatureSet { bits: feature_set.bits });
+            CpuFeatureSupportResult {
+                resolved: true,
+                supported: x86_feature_set_contains(closed, cpu_feature.feature)
+            }
+        },
+        feature_set.architecture == CPU_ARCH_AARCH64 && cpu_feature.architecture == CPU_ARCH_AARCH64 -> {
+            let closed: Aarch64FeatureSet = aarch64_feature_set_with_implied(Aarch64FeatureSet { bits: feature_set.bits });
+            CpuFeatureSupportResult {
+                resolved: true,
+                supported: aarch64_feature_set_contains(closed, cpu_feature.feature)
+            }
+        },
+        _ -> CpuFeatureSupportResult { resolved: false, supported: false }
+    }
+}
+
+public machine target_cpu_policies_x86_64(
+    guaranteed: X86FeatureSet,
+    disabled: X86FeatureSet
+) -> TargetCpuFeaturePolicies
+    reaches none
+{
+    TargetCpuFeaturePolicies {
+        architecture: CPU_ARCH_X86_64,
+        guaranteed_bits: guaranteed.bits,
+        disabled_bits: disabled.bits
+    }
+}
+
+public machine target_cpu_policies_aarch64(
+    guaranteed: Aarch64FeatureSet,
+    disabled: Aarch64FeatureSet
+) -> TargetCpuFeaturePolicies
+    reaches none
+{
+    TargetCpuFeaturePolicies {
+        architecture: CPU_ARCH_AARCH64,
+        guaranteed_bits: guaranteed.bits,
+        disabled_bits: disabled.bits
+    }
+}
+
+public machine target_cpu_policies_policy(
+    policies: TargetCpuFeaturePolicies,
+    cpu_feature: CpuFeature
+) -> CpuFeaturePolicyResult
+    reaches none
+{
+    transition {
+        policies.architecture == CPU_ARCH_X86_64 && cpu_feature.architecture == CPU_ARCH_X86_64 -> {
+            let guaranteed_set: X86FeatureSet = X86FeatureSet { bits: policies.guaranteed_bits };
+            let implied_bits: u32 = x86_feature_set_with_implied(x86_feature_set_from_feature(cpu_feature.feature)).bits;
+            let is_guaranteed: bool = x86_feature_set_contains(guaranteed_set, cpu_feature.feature);
+            let is_disabled: bool = (implied_bits & policies.disabled_bits) != 0u32;
+            transition {
+                is_guaranteed -> CpuFeaturePolicyResult { found: true, policy: CPU_POLICY_GUARANTEED },
+                is_disabled -> CpuFeaturePolicyResult { found: true, policy: CPU_POLICY_DISABLED },
+                _ -> CpuFeaturePolicyResult { found: true, policy: CPU_POLICY_RUNTIME }
+            }
+        },
+        policies.architecture == CPU_ARCH_AARCH64 && cpu_feature.architecture == CPU_ARCH_AARCH64 -> {
+            let guaranteed_set: Aarch64FeatureSet = Aarch64FeatureSet { bits: policies.guaranteed_bits };
+            let implied_bits: u32 = aarch64_feature_set_with_implied(aarch64_feature_set_from_feature(cpu_feature.feature)).bits;
+            let is_guaranteed: bool = aarch64_feature_set_contains(guaranteed_set, cpu_feature.feature);
+            let is_disabled: bool = (implied_bits & policies.disabled_bits) != 0u32;
+            transition {
+                is_guaranteed -> CpuFeaturePolicyResult { found: true, policy: CPU_POLICY_GUARANTEED },
+                is_disabled -> CpuFeaturePolicyResult { found: true, policy: CPU_POLICY_DISABLED },
+                _ -> CpuFeaturePolicyResult { found: true, policy: CPU_POLICY_RUNTIME }
+            }
+        },
+        _ -> CpuFeaturePolicyResult { found: false, policy: CPU_POLICY_RUNTIME }
+    }
+}
+
+public machine target_cpu_policies_supports(
+    policies: TargetCpuFeaturePolicies,
+    cpu_feature: CpuFeature,
+    has_runtime: bool,
+    runtime_features: CpuFeatureSet
+) -> CpuFeatureSupportResult
+    reaches none
+{
+    let policy_lookup: CpuFeaturePolicyResult = target_cpu_policies_policy(policies, cpu_feature);
+    transition !policy_lookup.found {
+        true -> CpuFeatureSupportResult { resolved: false, supported: false },
+        _ -> {
+            match policy_lookup.policy {
+                1u8 -> CpuFeatureSupportResult { resolved: true, supported: true },
+                2u8 -> CpuFeatureSupportResult { resolved: true, supported: false },
+                _ -> {
+                    transition has_runtime {
+                        true -> cpu_feature_set_supports(runtime_features, cpu_feature),
+                        _ -> CpuFeatureSupportResult { resolved: false, supported: false }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Exhaustive SIMD feature contract for all 312 packed primitives ---------
+
+machine simd_requirement_from_tier(
+    tier_code: u8
+) -> SimdTargetFeatureRequirement
+    reaches none
+{
+    match tier_code {
+        1u8 ->
+            SimdTargetFeatureRequirement {
+                x86_64: x86_feature_set_from_feature(X86_FEATURE_F16C),
+                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
+            },
+        2u8 ->
+            SimdTargetFeatureRequirement {
+                x86_64: x86_feature_set_from_feature(X86_FEATURE_AVX),
+                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
+            },
+        3u8 ->
+            SimdTargetFeatureRequirement {
+                x86_64: x86_feature_set_from_feature(X86_FEATURE_AVX2),
+                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
+            },
+        4u8 ->
+            SimdTargetFeatureRequirement {
+                x86_64: x86_feature_set_union(x86_feature_set_from_feature(X86_FEATURE_AVX2), x86_feature_set_from_feature(X86_FEATURE_FMA3)),
+                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
+            },
+        5u8 ->
+            SimdTargetFeatureRequirement {
+                x86_64: x86_feature_set_from_feature(X86_FEATURE_FMA3),
+                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
+            },
+        6u8 ->
+            SimdTargetFeatureRequirement {
+                x86_64: x86_feature_set_from_feature(X86_FEATURE_PCLMULQDQ),
+                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_PMULL)
+            },
+        7u8 ->
+            SimdTargetFeatureRequirement {
+                x86_64: x86_feature_set_from_feature(X86_FEATURE_SSE2),
+                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
+            },
+        8u8 ->
+            SimdTargetFeatureRequirement {
+                x86_64: x86_feature_set_from_feature(X86_FEATURE_SSE4_1),
+                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_DOT_PROD)
+            },
+        9u8 ->
+            SimdTargetFeatureRequirement {
+                x86_64: x86_feature_set_from_feature(X86_FEATURE_SSE4_1),
+                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
+            },
+        10u8 ->
+            SimdTargetFeatureRequirement {
+                x86_64: x86_feature_set_from_feature(X86_FEATURE_SSE4_2),
+                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
+            },
+        11u8 ->
+            SimdTargetFeatureRequirement {
+                x86_64: x86_feature_set_from_feature(X86_FEATURE_SSSE3),
+                aarch64: aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
+            },
+        _ -> SimdTargetFeatureRequirement {
+                x86_64: x86_feature_set_empty(),
+                aarch64: aarch64_feature_set_empty()
+            }
+    }
+}
+
+machine packed_primitive_tier_block_0(
+    primitive: u16
+) -> u8
+    reaches none
+{
+    match primitive {
+        0u16 -> 7u8,
+        1u16 -> 7u8,
+        2u16 -> 7u8,
+        3u16 -> 7u8,
+        4u16 -> 7u8,
+        5u16 -> 7u8,
+        6u16 -> 7u8,
+        7u16 -> 7u8,
+        8u16 -> 7u8,
+        9u16 -> 9u8,
+        10u16 -> 7u8,
+        11u16 -> 9u8,
+        12u16 -> 7u8,
+        13u16 -> 7u8,
+        14u16 -> 7u8,
+        15u16 -> 7u8,
+        16u16 -> 7u8,
+        17u16 -> 7u8,
+        18u16 -> 7u8,
+        19u16 -> 11u8,
+        20u16 -> 7u8,
+        21u16 -> 8u8,
+        22u16 -> 7u8,
+        23u16 -> 6u8,
+        24u16 -> 7u8,
+        25u16 -> 7u8,
+        26u16 -> 7u8,
+        27u16 -> 5u8,
+        28u16 -> 7u8,
+        29u16 -> 7u8,
+        30u16 -> 11u8,
+        31u16 -> 7u8,
+        _ -> 0u8
+    }
+}
+
+machine packed_primitive_tier_block_1(
+    primitive: u16
+) -> u8
+    reaches none
+{
+    match primitive {
+        32u16 -> 7u8,
+        33u16 -> 9u8,
+        34u16 -> 7u8,
+        35u16 -> 9u8,
+        36u16 -> 7u8,
+        37u16 -> 7u8,
+        38u16 -> 7u8,
+        39u16 -> 7u8,
+        40u16 -> 7u8,
+        41u16 -> 7u8,
+        42u16 -> 7u8,
+        43u16 -> 7u8,
+        44u16 -> 7u8,
+        45u16 -> 7u8,
+        46u16 -> 9u8,
+        47u16 -> 7u8,
+        48u16 -> 7u8,
+        49u16 -> 7u8,
+        50u16 -> 7u8,
+        51u16 -> 7u8,
+        52u16 -> 7u8,
+        53u16 -> 7u8,
+        54u16 -> 7u8,
+        55u16 -> 7u8,
+        56u16 -> 7u8,
+        57u16 -> 7u8,
+        58u16 -> 7u8,
+        59u16 -> 7u8,
+        60u16 -> 7u8,
+        61u16 -> 7u8,
+        62u16 -> 7u8,
+        63u16 -> 7u8,
+        _ -> 0u8
+    }
+}
+
+machine packed_primitive_tier_block_2(
+    primitive: u16
+) -> u8
+    reaches none
+{
+    match primitive {
+        64u16 -> 7u8,
+        65u16 -> 7u8,
+        66u16 -> 7u8,
+        67u16 -> 7u8,
+        68u16 -> 7u8,
+        69u16 -> 7u8,
+        70u16 -> 7u8,
+        71u16 -> 2u8,
+        72u16 -> 2u8,
+        73u16 -> 2u8,
+        74u16 -> 2u8,
+        75u16 -> 2u8,
+        76u16 -> 4u8,
+        77u16 -> 4u8,
+        78u16 -> 2u8,
+        79u16 -> 2u8,
+        80u16 -> 7u8,
+        81u16 -> 7u8,
+        82u16 -> 7u8,
+        83u16 -> 7u8,
+        84u16 -> 7u8,
+        85u16 -> 7u8,
+        86u16 -> 7u8,
+        87u16 -> 7u8,
+        88u16 -> 7u8,
+        89u16 -> 7u8,
+        90u16 -> 7u8,
+        91u16 -> 11u8,
+        92u16 -> 7u8,
+        93u16 -> 7u8,
+        94u16 -> 7u8,
+        95u16 -> 7u8,
+        _ -> 0u8
+    }
+}
+
+machine packed_primitive_tier_block_3(
+    primitive: u16
+) -> u8
+    reaches none
+{
+    match primitive {
+        96u16 -> 7u8,
+        97u16 -> 7u8,
+        98u16 -> 7u8,
+        99u16 -> 7u8,
+        100u16 -> 7u8,
+        101u16 -> 7u8,
+        102u16 -> 7u8,
+        103u16 -> 7u8,
+        104u16 -> 7u8,
+        105u16 -> 9u8,
+        106u16 -> 9u8,
+        107u16 -> 9u8,
+        108u16 -> 9u8,
+        109u16 -> 9u8,
+        110u16 -> 9u8,
+        111u16 -> 9u8,
+        112u16 -> 9u8,
+        113u16 -> 7u8,
+        114u16 -> 7u8,
+        115u16 -> 7u8,
+        116u16 -> 7u8,
+        117u16 -> 7u8,
+        118u16 -> 9u8,
+        119u16 -> 10u8,
+        120u16 -> 7u8,
+        121u16 -> 7u8,
+        122u16 -> 7u8,
+        123u16 -> 7u8,
+        124u16 -> 7u8,
+        125u16 -> 7u8,
+        126u16 -> 7u8,
+        127u16 -> 7u8,
+        _ -> 0u8
+    }
+}
+
+machine packed_primitive_tier_block_4(
+    primitive: u16
+) -> u8
+    reaches none
+{
+    match primitive {
+        128u16 -> 7u8,
+        129u16 -> 7u8,
+        130u16 -> 7u8,
+        131u16 -> 7u8,
+        132u16 -> 5u8,
+        133u16 -> 11u8,
+        134u16 -> 11u8,
+        135u16 -> 7u8,
+        136u16 -> 7u8,
+        137u16 -> 7u8,
+        138u16 -> 1u8,
+        139u16 -> 1u8,
+        140u16 -> 1u8,
+        141u16 -> 1u8,
+        142u16 -> 7u8,
+        143u16 -> 11u8,
+        144u16 -> 7u8,
+        145u16 -> 7u8,
+        146u16 -> 7u8,
+        147u16 -> 7u8,
+        148u16 -> 7u8,
+        149u16 -> 11u8,
+        150u16 -> 7u8,
+        151u16 -> 7u8,
+        152u16 -> 7u8,
+        153u16 -> 7u8,
+        154u16 -> 7u8,
+        155u16 -> 7u8,
+        156u16 -> 7u8,
+        157u16 -> 7u8,
+        158u16 -> 7u8,
+        159u16 -> 7u8,
+        _ -> 0u8
+    }
+}
+
+machine packed_primitive_tier_block_5(
+    primitive: u16
+) -> u8
+    reaches none
+{
+    match primitive {
+        160u16 -> 7u8,
+        161u16 -> 7u8,
+        162u16 -> 7u8,
+        163u16 -> 7u8,
+        164u16 -> 7u8,
+        165u16 -> 7u8,
+        166u16 -> 7u8,
+        167u16 -> 7u8,
+        168u16 -> 7u8,
+        169u16 -> 7u8,
+        170u16 -> 7u8,
+        171u16 -> 7u8,
+        172u16 -> 9u8,
+        173u16 -> 9u8,
+        174u16 -> 9u8,
+        175u16 -> 7u8,
+        176u16 -> 7u8,
+        177u16 -> 7u8,
+        178u16 -> 3u8,
+        179u16 -> 3u8,
+        180u16 -> 3u8,
+        181u16 -> 3u8,
+        182u16 -> 3u8,
+        183u16 -> 3u8,
+        184u16 -> 3u8,
+        185u16 -> 3u8,
+        186u16 -> 3u8,
+        187u16 -> 3u8,
+        188u16 -> 3u8,
+        189u16 -> 3u8,
+        190u16 -> 3u8,
+        191u16 -> 3u8,
+        _ -> 0u8
+    }
+}
+
+machine packed_primitive_tier_block_6(
+    primitive: u16
+) -> u8
+    reaches none
+{
+    match primitive {
+        192u16 -> 3u8,
+        193u16 -> 3u8,
+        194u16 -> 3u8,
+        195u16 -> 3u8,
+        196u16 -> 3u8,
+        197u16 -> 3u8,
+        198u16 -> 3u8,
+        199u16 -> 3u8,
+        200u16 -> 3u8,
+        201u16 -> 3u8,
+        202u16 -> 7u8,
+        203u16 -> 7u8,
+        204u16 -> 3u8,
+        205u16 -> 2u8,
+        206u16 -> 3u8,
+        207u16 -> 3u8,
+        208u16 -> 3u8,
+        209u16 -> 3u8,
+        210u16 -> 3u8,
+        211u16 -> 3u8,
+        212u16 -> 3u8,
+        213u16 -> 3u8,
+        214u16 -> 3u8,
+        215u16 -> 3u8,
+        216u16 -> 3u8,
+        217u16 -> 3u8,
+        218u16 -> 3u8,
+        219u16 -> 3u8,
+        220u16 -> 3u8,
+        221u16 -> 3u8,
+        222u16 -> 3u8,
+        223u16 -> 7u8,
+        _ -> 0u8
+    }
+}
+
+machine packed_primitive_tier_block_7(
+    primitive: u16
+) -> u8
+    reaches none
+{
+    match primitive {
+        224u16 -> 7u8,
+        225u16 -> 7u8,
+        226u16 -> 7u8,
+        227u16 -> 7u8,
+        228u16 -> 7u8,
+        229u16 -> 7u8,
+        230u16 -> 7u8,
+        231u16 -> 7u8,
+        232u16 -> 7u8,
+        233u16 -> 7u8,
+        234u16 -> 7u8,
+        235u16 -> 7u8,
+        236u16 -> 7u8,
+        237u16 -> 7u8,
+        238u16 -> 7u8,
+        239u16 -> 7u8,
+        240u16 -> 7u8,
+        241u16 -> 7u8,
+        242u16 -> 7u8,
+        243u16 -> 7u8,
+        244u16 -> 7u8,
+        245u16 -> 7u8,
+        246u16 -> 7u8,
+        247u16 -> 7u8,
+        248u16 -> 7u8,
+        249u16 -> 7u8,
+        250u16 -> 7u8,
+        251u16 -> 7u8,
+        252u16 -> 7u8,
+        253u16 -> 7u8,
+        254u16 -> 7u8,
+        255u16 -> 7u8,
+        _ -> 0u8
+    }
+}
+
+machine packed_primitive_tier_block_8(
+    primitive: u16
+) -> u8
+    reaches none
+{
+    match primitive {
+        256u16 -> 7u8,
+        257u16 -> 7u8,
+        258u16 -> 7u8,
+        259u16 -> 7u8,
+        260u16 -> 7u8,
+        261u16 -> 7u8,
+        262u16 -> 7u8,
+        263u16 -> 7u8,
+        264u16 -> 7u8,
+        265u16 -> 7u8,
+        266u16 -> 3u8,
+        267u16 -> 3u8,
+        268u16 -> 3u8,
+        269u16 -> 3u8,
+        270u16 -> 3u8,
+        271u16 -> 3u8,
+        272u16 -> 3u8,
+        273u16 -> 3u8,
+        274u16 -> 3u8,
+        275u16 -> 3u8,
+        276u16 -> 3u8,
+        277u16 -> 3u8,
+        278u16 -> 3u8,
+        279u16 -> 3u8,
+        280u16 -> 3u8,
+        281u16 -> 3u8,
+        282u16 -> 3u8,
+        283u16 -> 3u8,
+        284u16 -> 3u8,
+        285u16 -> 3u8,
+        286u16 -> 3u8,
+        287u16 -> 3u8,
+        _ -> 0u8
+    }
+}
+
+machine packed_primitive_tier_block_9(
+    primitive: u16
+) -> u8
+    reaches none
+{
+    match primitive {
+        288u16 -> 3u8,
+        289u16 -> 3u8,
+        290u16 -> 3u8,
+        291u16 -> 3u8,
+        292u16 -> 3u8,
+        293u16 -> 3u8,
+        294u16 -> 3u8,
+        295u16 -> 3u8,
+        296u16 -> 3u8,
+        297u16 -> 11u8,
+        298u16 -> 3u8,
+        299u16 -> 3u8,
+        300u16 -> 3u8,
+        301u16 -> 3u8,
+        302u16 -> 7u8,
+        303u16 -> 7u8,
+        304u16 -> 7u8,
+        305u16 -> 7u8,
+        306u16 -> 7u8,
+        307u16 -> 7u8,
+        308u16 -> 7u8,
+        309u16 -> 7u8,
+        310u16 -> 7u8,
+        311u16 -> 7u8,
+        _ -> 0u8
+    }
+}
+
+public machine packed_primitive_features(
+    primitive: u16
+) -> SimdTargetFeatureRequirement
+    reaches none
+{
+    let tier_code: u8 = match primitive >> 5u16 {
+        0u16 -> packed_primitive_tier_block_0(primitive),
+        1u16 -> packed_primitive_tier_block_1(primitive),
+        2u16 -> packed_primitive_tier_block_2(primitive),
+        3u16 -> packed_primitive_tier_block_3(primitive),
+        4u16 -> packed_primitive_tier_block_4(primitive),
+        5u16 -> packed_primitive_tier_block_5(primitive),
+        6u16 -> packed_primitive_tier_block_6(primitive),
+        7u16 -> packed_primitive_tier_block_7(primitive),
+        8u16 -> packed_primitive_tier_block_8(primitive),
+        9u16 -> packed_primitive_tier_block_9(primitive),
+        _ -> 0u8
+    };
+    simd_requirement_from_tier(tier_code)
+}
+
+public machine packed_primitive_count(
+) -> u64
+    reaches none
+{
+    |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT
+}

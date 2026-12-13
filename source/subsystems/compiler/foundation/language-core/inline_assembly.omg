@@ -1,0 +1,3155 @@
+// 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/inline_assembly/inline_assembly.rs`.
+// Complements `native_arch.omg`, `scratch_registers.omg`, `register_operations.omg`, and
+// `packed_integer_intrinsics.omg` with source-assembly instruction contracts, operand/clobber metadata,
+// register views, target applicability, semantic refusals, and X86FlagsEnvironment.
+
+use language-core/native_arch.omg;
+use language-core/scratch_registers.omg;
+use language-core/register_operations.omg;
+use language-core/packed_integer_intrinsics.omg as packed_intrinsics;
+
+// --- Target applicability (extends `scratch_registers.omg` X86_64=0, AARCH64=1) ---
+
+public const ASM_TARGET_ANY: u8 = 2u8;
+
+// --- Availability, authority, memory transfer, ordering, flags, operand access ---
+
+public const ASM_AVAIL_USER_CHECKED: u8 = 0u8;
+public const ASM_AVAIL_DERIVER_ONLY: u8 = 1u8;
+
+public const ASM_AUTHORITY_NONE: u8 = 0u8;
+public const ASM_AUTHORITY_MACHINE_OWNER: u8 = 1u8;
+public const ASM_AUTHORITY_MACHINE_AND_INTERRUPT_CONTROL: u8 = 2u8;
+public const ASM_AUTHORITY_PORT_IO: u8 = 3u8;
+public const ASM_AUTHORITY_IDT_CONTROL: u8 = 4u8;
+
+public const ASM_MEMORY_TRANSFER_LOAD: u8 = 0u8;
+public const ASM_MEMORY_TRANSFER_STORE: u8 = 1u8;
+
+public const ASM_SERIALIZATION_SERIALIZE: u8 = 0u8;
+public const ASM_SERIALIZATION_ISB: u8 = 1u8;
+public const ASM_SERIALIZATION_COUNT: u64 = 2u64;
+
+public const ASM_CACHE_WRITE_BACK_INVALIDATE: u8 = 0u8;
+public const ASM_CACHE_INVALIDATE: u8 = 1u8;
+public const ASM_CACHE_WRITE_BACK_NO_INVALIDATE: u8 = 2u8;
+public const ASM_CACHE_OPERATION_COUNT: u64 = 3u64;
+
+public const ASM_HINT_SPIN_PAUSE: u8 = 0u8;
+public const ASM_HINT_YIELD: u8 = 1u8;
+public const ASM_HINT_NOP: u8 = 2u8;
+public const ASM_HINT_WAIT_FOR_EVENT: u8 = 3u8;
+public const ASM_HINT_WAIT_FOR_INTERRUPT: u8 = 4u8;
+public const ASM_HINT_SEND_EVENT: u8 = 5u8;
+public const ASM_HINT_SEND_EVENT_LOCAL: u8 = 6u8;
+public const ASM_HINT_COUNT: u64 = 7u64;
+
+public const ASM_CTRL_REG_CR0: u8 = 0u8;
+public const ASM_CTRL_REG_CR2: u8 = 1u8;
+public const ASM_CTRL_REG_CR3: u8 = 2u8;
+public const ASM_CTRL_REG_CR4: u8 = 3u8;
+public const ASM_CTRL_REG_COUNT: u64 = 4u64;
+
+public const ASM_FENCE_COUNT: u64 = 6u64;
+public const ASM_INT_CTRL_COUNT: u64 = 2u64;
+
+public const ASM_MEM_ORDERING_NONE: u8 = 0u8;
+public const ASM_MEM_ORDERING_FENCE: u8 = 1u8;
+
+public const ASM_IF_EFFECT_NONE: u8 = 0u8;
+public const ASM_IF_EFFECT_DISABLE: u8 = 1u8;
+public const ASM_IF_EFFECT_ENABLE_AFTER_NEXT: u8 = 2u8;
+public const ASM_IF_EFFECT_RESTORE_FROM_OPERAND: u8 = 3u8;
+
+public const ASM_FLAGS_FLOW_NONE: u8 = 0u8;
+public const ASM_FLAGS_FLOW_ARITHMETIC_RESULT: u8 = 1u8;
+public const ASM_FLAGS_FLOW_ZERO_FLAG_BRANCH: u8 = 2u8;
+public const ASM_FLAGS_FLOW_SNAPSHOT_TO_OPERAND: u8 = 3u8;
+public const ASM_FLAGS_FLOW_RESTORE_FROM_OPERAND: u8 = 4u8;
+
+public const ASM_OPERAND_ACCESS_READ: u8 = 0u8;
+public const ASM_OPERAND_ACCESS_READ_PLACE: u8 = 1u8;
+public const ASM_OPERAND_ACCESS_WRITE: u8 = 2u8;
+
+public const ASM_REFUSAL_HIDDEN_CONTROL_EXIT: u8 = 0u8;
+public const ASM_REFUSAL_UNMODELED_MEMORY_ACCESS: u8 = 1u8;
+
+public const ASM_CATALOG_NONE: u8 = 0u8;
+public const ASM_CATALOG_CONTRACT: u8 = 1u8;
+public const ASM_CATALOG_REFUSED: u8 = 2u8;
+
+// --- AsmInstructionShape tags (0..=38) --------------------------------------
+
+public const ASM_SHAPE_CHECKED_RETURN: u8 = 0u8;
+public const ASM_SHAPE_JUMP_STATE: u8 = 1u8;
+public const ASM_SHAPE_SUBTRACT: u8 = 2u8;
+public const ASM_SHAPE_SUBTRACT_THREE_OPERAND: u8 = 3u8;
+public const ASM_SHAPE_ADD: u8 = 4u8;
+public const ASM_SHAPE_COMPARE: u8 = 5u8;
+public const ASM_SHAPE_TEST: u8 = 6u8;
+public const ASM_SHAPE_JUMP_ZERO_FLAG: u8 = 7u8;
+public const ASM_SHAPE_HALT: u8 = 8u8;
+public const ASM_SHAPE_SWAP_GS_BASE: u8 = 9u8;
+public const ASM_SHAPE_SOFTWARE_INTERRUPT: u8 = 10u8;
+public const ASM_SHAPE_PORT_OUT: u8 = 11u8;
+public const ASM_SHAPE_PORT_IN: u8 = 12u8;
+public const ASM_SHAPE_PORT_OUT16: u8 = 13u8;
+public const ASM_SHAPE_PORT_IN16: u8 = 14u8;
+public const ASM_SHAPE_PORT_OUT32: u8 = 15u8;
+public const ASM_SHAPE_PORT_IN32: u8 = 16u8;
+public const ASM_SHAPE_REGISTER_MOVE: u8 = 17u8;
+public const ASM_SHAPE_MEMORY_TRANSFER: u8 = 18u8;
+public const ASM_SHAPE_MEMORY_FENCE: u8 = 19u8;
+public const ASM_SHAPE_INTERRUPT_CONTROL: u8 = 20u8;
+public const ASM_SHAPE_FLAGS_SNAPSHOT: u8 = 21u8;
+public const ASM_SHAPE_FLAGS_RESTORE: u8 = 22u8;
+public const ASM_SHAPE_MSR_READ: u8 = 23u8;
+public const ASM_SHAPE_MSR_WRITE: u8 = 24u8;
+public const ASM_SHAPE_TIME_STAMP_COUNTER_READ: u8 = 25u8;
+public const ASM_SHAPE_CONTROL_REGISTER_READ: u8 = 26u8;
+public const ASM_SHAPE_CONTROL_REGISTER_WRITE: u8 = 27u8;
+public const ASM_SHAPE_SYSTEM_REGISTER_READ: u8 = 28u8;
+public const ASM_SHAPE_SYSTEM_REGISTER_WRITE: u8 = 29u8;
+public const ASM_SHAPE_INSTRUCTION_SERIALIZATION: u8 = 30u8;
+public const ASM_SHAPE_SCHEDULING_HINT: u8 = 31u8;
+public const ASM_SHAPE_CACHE_OPERATION: u8 = 32u8;
+public const ASM_SHAPE_DESCRIPTOR_TABLE_LOAD: u8 = 33u8;
+public const ASM_SHAPE_GLOBAL_DESCRIPTOR_TABLE: u8 = 34u8;
+public const ASM_SHAPE_FX_STATE: u8 = 35u8;
+public const ASM_SHAPE_PRIVILEGE_EXIT: u8 = 36u8;
+public const ASM_SHAPE_PACKED_INTEGER: u8 = 37u8;
+public const ASM_SHAPE_DERIVED_EXIT: u8 = 38u8;
+
+// --- Internal operand-table and clobber-table IDs ---------------------------
+
+const OPERANDS_NONE: u8 = 0u8;
+const OPERANDS_PORT_OUT: u8 = 1u8;
+const OPERANDS_PORT_OUT16: u8 = 2u8;
+const OPERANDS_PORT_OUT32: u8 = 3u8;
+const OPERANDS_SOFTWARE_INTERRUPT: u8 = 4u8;
+const OPERANDS_PORT_IN: u8 = 5u8;
+const OPERANDS_PORT_IN16: u8 = 6u8;
+const OPERANDS_PORT_IN32: u8 = 7u8;
+const OPERANDS_FLAGS_SNAPSHOT: u8 = 8u8;
+const OPERANDS_FLAGS_RESTORE: u8 = 9u8;
+const OPERANDS_MSR_READ: u8 = 10u8;
+const OPERANDS_MSR_WRITE: u8 = 11u8;
+const OPERANDS_RDTSC: u8 = 12u8;
+const OPERANDS_CONTROL_REG_READ: u8 = 13u8;
+const OPERANDS_CONTROL_REG_WRITE: u8 = 14u8;
+const OPERANDS_SYSTEM_REG_READ: u8 = 15u8;
+const OPERANDS_SYSTEM_REG_WRITE: u8 = 16u8;
+const OPERANDS_GDTR_STORE: u8 = 17u8;
+const OPERANDS_GDTR_LOAD: u8 = 18u8;
+const OPERANDS_IDT_DESCRIPTOR: u8 = 19u8;
+const OPERANDS_FXSAVE: u8 = 20u8;
+const OPERANDS_FXRSTOR: u8 = 21u8;
+const OPERANDS_IRETQ: u8 = 22u8;
+const OPERANDS_SYSRET: u8 = 23u8;
+
+const CLOBBERS_NONE: u8 = 0u8;
+const CLOBBERS_RFLAGS: u8 = 1u8;
+const CLOBBERS_NZCV: u8 = 2u8;
+const CLOBBERS_PORT_OUT: u8 = 3u8;
+const CLOBBERS_PORT_IN: u8 = 4u8;
+const CLOBBERS_FLAGS_OPERAND: u8 = 5u8;
+const CLOBBERS_MSR_READ: u8 = 6u8;
+const CLOBBERS_MSR_WRITE: u8 = 7u8;
+const CLOBBERS_RDTSC: u8 = 8u8;
+const CLOBBERS_CONTROL_REG_READ: u8 = 9u8;
+const CLOBBERS_CONTROL_REG_WRITE: u8 = 10u8;
+const CLOBBERS_SYSTEM_REG_READ: u8 = 11u8;
+const CLOBBERS_SYSTEM_REG_WRITE: u8 = 12u8;
+const CLOBBERS_IDT_DESCRIPTOR: u8 = 13u8;
+const CLOBBERS_FXSTATE: u8 = 14u8;
+const CLOBBERS_SYSRET: u8 = 15u8;
+
+// --- X86FlagsEnvironment masks ----------------------------------------------
+
+public const X86_FLAGS_ENV_VALID_MASK: u64 = 0x3f7fd7u64;
+public const X86_FLAGS_ARITHMETIC_MASK: u64 = 0x8d5u64;
+
+// --- Records ----------------------------------------------------------------
+
+public data AsmCodeResult [copy] {
+    found: bool;
+    code: u8;
+}
+
+public data AsmOptionalU64 [copy] {
+    found: bool;
+    value: u64;
+}
+
+public data AsmRegisterView [copy] {
+    slot: u8;
+}
+
+public data AsmRegisterViewResult [copy] {
+    found: bool;
+    view: AsmRegisterView;
+}
+
+public data AsmTargetApplicabilityResult [copy] {
+    found: bool;
+    target: u8;
+}
+
+public data AsmInstructionContract [copy] {
+    availability: u8;
+    shape: u8;
+    shape_payload: u16;
+    target: u8;
+    required_authority: u8;
+    operand_table: u8;
+    memory_ordering_kind: u8;
+    memory_ordering_fence: u8;
+    interrupt_flag_effect: u8;
+    flags_data_flow: u8;
+    clobber_table: u8;
+}
+
+public data AsmCatalogEntry [copy] {
+    entry_kind: u8;
+    contract: AsmInstructionContract;
+    refusal: u8;
+}
+
+public data X86FlagsEnvironment [copy] {
+    rflags: u64;
+}
+
+public data X86FlagsEnvironmentResult [copy] {
+    valid: bool;
+    environment: X86FlagsEnvironment;
+}
+
+// --- Internal helpers -------------------------------------------------------
+
+machine bytes_equal(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool
+    reaches none
+{
+    transition left_bytes.length != right_bytes.length {
+        true -> false,
+        _ -> compare_from(left_bytes, right_bytes, 0u64)
+    }
+
+    machine compare_from(
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires left_bytes.length == right_bytes.length, byte_index <= left_bytes.length
+        reaches none
+        terminates by left_bytes.length - byte_index
+    {
+        transition {
+            byte_index >= left_bytes.length -> true,
+            left_bytes[byte_index] != right_bytes[byte_index] -> false,
+            _ -> compare_from(left_bytes, right_bytes, byte_index + 1u64)
+        }
+    }
+}
+
+machine empty_contract(
+) -> AsmInstructionContract
+    reaches none
+{
+    AsmInstructionContract {
+        availability: ASM_AVAIL_USER_CHECKED,
+        shape: ASM_SHAPE_CHECKED_RETURN,
+        shape_payload: 0u16,
+        target: ASM_TARGET_ANY,
+        required_authority: ASM_AUTHORITY_NONE,
+        operand_table: OPERANDS_NONE,
+        memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+        memory_ordering_fence: 0u8,
+        interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+        flags_data_flow: ASM_FLAGS_FLOW_NONE,
+        clobber_table: CLOBBERS_NONE
+    }
+}
+
+machine contract_without_side_effects(
+    shape: u8,
+    shape_payload: u16,
+    target: u8
+) -> AsmInstructionContract
+    reaches none
+{
+    AsmInstructionContract {
+        availability: ASM_AVAIL_USER_CHECKED,
+        shape: shape,
+        shape_payload: shape_payload,
+        target: target,
+        required_authority: ASM_AUTHORITY_NONE,
+        operand_table: OPERANDS_NONE,
+        memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+        memory_ordering_fence: 0u8,
+        interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+        flags_data_flow: ASM_FLAGS_FLOW_NONE,
+        clobber_table: CLOBBERS_NONE
+    }
+}
+
+machine contract_machine_authority(
+    shape: u8,
+    shape_payload: u16,
+    target: u8,
+    operand_table: u8,
+    clobber_table: u8
+) -> AsmInstructionContract
+    reaches none
+{
+    AsmInstructionContract {
+        availability: ASM_AVAIL_USER_CHECKED,
+        shape: shape,
+        shape_payload: shape_payload,
+        target: target,
+        required_authority: ASM_AUTHORITY_MACHINE_OWNER,
+        operand_table: operand_table,
+        memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+        memory_ordering_fence: 0u8,
+        interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+        flags_data_flow: ASM_FLAGS_FLOW_NONE,
+        clobber_table: clobber_table
+    }
+}
+
+machine entry_contract(
+    contract: AsmInstructionContract
+) -> AsmCatalogEntry
+    reaches none
+{
+    AsmCatalogEntry {
+        entry_kind: ASM_CATALOG_CONTRACT,
+        contract: contract,
+        refusal: 0u8
+    }
+}
+
+machine entry_refused(
+    refusal: u8
+) -> AsmCatalogEntry
+    reaches none
+{
+    AsmCatalogEntry {
+        entry_kind: ASM_CATALOG_REFUSED,
+        contract: empty_contract(),
+        refusal: refusal
+    }
+}
+
+machine entry_none(
+) -> AsmCatalogEntry
+    reaches none
+{
+    AsmCatalogEntry {
+        entry_kind: ASM_CATALOG_NONE,
+        contract: empty_contract(),
+        refusal: 0u8
+    }
+}
+
+// --- AsmRegisterView --------------------------------------------------------
+
+public machine asm_register_view_from_scratch_slot(
+    scratch_slot: u64
+) -> AsmRegisterViewResult
+    reaches none
+{
+    transition scratch_slot >= |scratch_registers|::ASM_SCRATCH_SLOT_COUNT {
+        true -> AsmRegisterViewResult { found: false, view: AsmRegisterView { slot: 0u8 } },
+        _ -> {
+            let register_name: @[u8] = |scratch_registers|::asm_scratch_name(scratch_slot);
+            let scratch_lookup: |scratch_registers|::ScratchRegisterResult = |scratch_registers|::scratch_register(register_name);
+            transition scratch_lookup.found {
+                true -> AsmRegisterViewResult {
+                        found: true,
+                        view: AsmRegisterView { slot: scratch_slot as u8 }
+                    },
+                _ -> AsmRegisterViewResult { found: false, view: AsmRegisterView { slot: 0u8 } }
+            }
+        }
+    }
+}
+
+public machine asm_register_view_slot(
+    view: AsmRegisterView
+) -> u8
+    reaches none
+{
+    view.slot
+}
+
+public machine asm_register_view_name(
+    view: AsmRegisterView
+) -> @[u8]
+    reaches none
+{
+    |scratch_registers|::asm_scratch_name(view.slot as u64)
+}
+
+public machine asm_register_view_parent(
+    view: AsmRegisterView
+) -> |native_arch|::MachineRegister
+    reaches none
+{
+    match view.slot {
+        0u8 -> |native_arch|::reg_x86_gpr(0u8),
+        1u8 -> |native_arch|::reg_x86_gpr(3u8),
+        2u8 -> |native_arch|::reg_x86_gpr(1u8),
+        3u8 -> |native_arch|::reg_x86_gpr(2u8),
+        4u8 -> |native_arch|::reg_x86_gpr(6u8),
+        5u8 -> |native_arch|::reg_x86_gpr(7u8),
+        6u8 -> |native_arch|::reg_x86_gpr(8u8),
+        7u8 -> |native_arch|::reg_x86_gpr(9u8),
+        8u8 -> |native_arch|::reg_x86_gpr(10u8),
+        9u8 -> |native_arch|::reg_x86_gpr(11u8),
+        10u8 -> |native_arch|::reg_x86_gpr(12u8),
+        11u8 -> |native_arch|::reg_x86_gpr(13u8),
+        12u8 -> |native_arch|::reg_x86_gpr(14u8),
+        13u8 -> |native_arch|::reg_x86_gpr(15u8),
+        _ -> {
+            let arm_start: u8 = |scratch_registers|::ASM_ARM_REGISTER_START as u8;
+            transition view.slot >= arm_start {
+                true -> |native_arch|::reg_aarch64_x(view.slot - arm_start),
+                _ -> |native_arch|::reg_aarch64_x(0u8)
+            }
+        }
+    }
+}
+
+public machine asm_register_view_target(
+    view: AsmRegisterView
+) -> u8
+    reaches none
+{
+    transition (view.slot as u64) < |scratch_registers|::ASM_ZERO_FLAG_SLOT {
+        true -> |scratch_registers|::ASM_TARGET_X86_64,
+        _ -> |scratch_registers|::ASM_TARGET_AARCH64
+    }
+}
+
+// --- AsmTargetApplicability -------------------------------------------------
+
+public machine asm_target_intersect(
+    left_target: u8,
+    right_target: u8
+) -> AsmTargetApplicabilityResult
+    reaches none
+{
+    transition {
+        left_target == ASM_TARGET_ANY -> AsmTargetApplicabilityResult { found: true, target: right_target },
+        right_target == ASM_TARGET_ANY -> AsmTargetApplicabilityResult { found: true, target: left_target },
+        left_target == right_target -> AsmTargetApplicabilityResult { found: true, target: left_target },
+        _ -> AsmTargetApplicabilityResult { found: false, target: ASM_TARGET_ANY }
+    }
+}
+
+public machine asm_target_architecture_name(
+    target: u8
+) -> @[u8]
+    reaches none
+{
+    transition {
+        target == ASM_TARGET_ANY -> "any",
+        target == |scratch_registers|::ASM_TARGET_X86_64 -> "x86_64",
+        target == |scratch_registers|::ASM_TARGET_AARCH64 -> "aarch64",
+        _ -> ""
+    }
+}
+
+public machine asm_target_accepts_target_name(
+    target: u8,
+    target_name: @[u8]
+) -> bool
+    reaches none
+{
+    let platform: |native_arch|::TargetPlatformResult = |native_arch|::target_platform(target_name);
+    transition {
+        target == ASM_TARGET_ANY -> true,
+        target == |scratch_registers|::ASM_TARGET_X86_64 -> (platform.found && platform.architecture == |native_arch|::ARCH_X86_64),
+        target == |scratch_registers|::ASM_TARGET_AARCH64 -> (platform.found && platform.architecture == |native_arch|::ARCH_AARCH64),
+        _ -> false
+    }
+}
+
+// --- AsmGlobalDescriptorTableOperation / AsmFxStateOperation / AsmPrivilegeExitKind ---
+
+public machine asm_gdt_op_mnemonic(
+    operation: u8
+) -> @[u8]
+    reaches none
+{
+    match operation {
+        0u8 -> "sgdt",
+        1u8 -> "lgdt",
+        _ -> ""
+    }
+}
+
+public machine asm_gdt_op_intrinsic_name(
+    operation: u8
+) -> @[u8]
+    reaches none
+{
+    match operation {
+        0u8 -> "asm#sgdt",
+        1u8 -> "asm#lgdt",
+        _ -> ""
+    }
+}
+
+public machine asm_gdt_op_from_intrinsic_name(
+    intrinsic_name: @[u8]
+) -> AsmCodeResult
+    reaches none
+{
+    transition {
+        bytes_equal(intrinsic_name, "asm#sgdt") -> AsmCodeResult { found: true, code: |register_operations|::GDT_STORE },
+        bytes_equal(intrinsic_name, "asm#lgdt") -> AsmCodeResult { found: true, code: |register_operations|::GDT_LOAD },
+        _ -> AsmCodeResult { found: false, code: 0u8 }
+    }
+}
+
+public machine asm_gdt_op_writes_operand(
+    operation: u8
+) -> bool
+    reaches none
+{
+    operation == |register_operations|::GDT_STORE
+}
+
+public machine asm_fx_state_op_mnemonic(
+    operation: u8
+) -> @[u8]
+    reaches none
+{
+    match operation {
+        0u8 -> "fxsave64",
+        1u8 -> "fxrstor64",
+        _ -> ""
+    }
+}
+
+public machine asm_fx_state_op_intrinsic_name(
+    operation: u8
+) -> @[u8]
+    reaches none
+{
+    match operation {
+        0u8 -> "asm#fxsave64",
+        1u8 -> "asm#fxrstor64",
+        _ -> ""
+    }
+}
+
+public machine asm_fx_state_op_from_intrinsic_name(
+    intrinsic_name: @[u8]
+) -> AsmCodeResult
+    reaches none
+{
+    transition {
+        bytes_equal(intrinsic_name, "asm#fxsave64") -> AsmCodeResult { found: true, code: |register_operations|::FX_SAVE },
+        bytes_equal(intrinsic_name, "asm#fxrstor64") -> AsmCodeResult { found: true, code: |register_operations|::FX_RESTORE },
+        _ -> AsmCodeResult { found: false, code: 0u8 }
+    }
+}
+
+public machine asm_fx_state_op_writes_operand(
+    operation: u8
+) -> bool
+    reaches none
+{
+    operation == |register_operations|::FX_SAVE
+}
+
+public machine asm_privilege_exit_mnemonic(
+    exit_kind: u8
+) -> @[u8]
+    reaches none
+{
+    match exit_kind {
+        0u8 -> "iretq",
+        1u8 -> "sysretq",
+        2u8 -> "iretq",
+        3u8 -> "sysretq",
+        _ -> ""
+    }
+}
+
+public machine asm_privilege_exit_intrinsic_name(
+    exit_kind: u8
+) -> @[u8]
+    reaches none
+{
+    match exit_kind {
+        0u8 -> "asm#iretq",
+        1u8 -> "asm#sysretq",
+        2u8 -> "asm#iretq",
+        3u8 -> "asm#sysretq",
+        _ -> ""
+    }
+}
+
+public machine asm_privilege_exit_from_intrinsic_name(
+    intrinsic_name: @[u8]
+) -> AsmCodeResult
+    reaches none
+{
+    transition {
+        bytes_equal(intrinsic_name, "asm#iretq") -> AsmCodeResult { found: true, code: |register_operations|::PRIV_EXIT_IRETQ },
+        bytes_equal(intrinsic_name, "asm#sysretq") -> AsmCodeResult { found: true, code: |register_operations|::PRIV_EXIT_SYSRETQ },
+        _ -> AsmCodeResult { found: false, code: 0u8 }
+    }
+}
+
+public machine asm_privilege_exit_input_count(
+    exit_kind: u8
+) -> u64
+    reaches none
+{
+    match exit_kind {
+        0u8 -> 5u64,
+        1u8 -> 2u64,
+        2u8 -> 5u64,
+        3u8 -> 3u64,
+        _ -> 0u64
+    }
+}
+
+public machine asm_privilege_exit_restores_register_block(
+    exit_kind: u8
+) -> bool
+    reaches none
+{
+    exit_kind == |register_operations|::PRIV_EXIT_IRETQ_FULL || exit_kind == |register_operations|::PRIV_EXIT_SYSRETQ_FULL
+}
+
+public machine asm_privilege_exit_is_interrupt_return(
+    exit_kind: u8
+) -> bool
+    reaches none
+{
+    exit_kind == |register_operations|::PRIV_EXIT_IRETQ || exit_kind == |register_operations|::PRIV_EXIT_IRETQ_FULL
+}
+
+public machine asm_privilege_exit_is_system_return(
+    exit_kind: u8
+) -> bool
+    reaches none
+{
+    exit_kind == |register_operations|::PRIV_EXIT_SYSRETQ || exit_kind == |register_operations|::PRIV_EXIT_SYSRETQ_FULL
+}
+
+// --- AssemblyHardwareEntry & x86 user-address predicate extensions ----------
+
+public machine asm_hw_entry_from_wire_tag(
+    wire_tag: u8
+) -> AsmCodeResult
+    reaches none
+{
+    match wire_tag {
+        1u8 -> AsmCodeResult {
+                found: true,
+                code: |register_operations|::HW_ENTRY_IDT_NO_ERROR
+            },
+        2u8 -> AsmCodeResult { found: true, code: |register_operations|::HW_ENTRY_IDT_ERROR },
+        3u8 -> AsmCodeResult { found: true, code: |register_operations|::HW_ENTRY_SYSCALL },
+        _ -> AsmCodeResult { found: false, code: 0u8 }
+    }
+}
+
+public machine asm_hw_entry_idt_frame_words(
+    entry_kind: u8
+) -> AsmOptionalU64
+    reaches none
+{
+    match entry_kind {
+        1u8 -> AsmOptionalU64 { found: true, value: 5u64 },
+        2u8 -> AsmOptionalU64 { found: true, value: 6u64 },
+        _ -> AsmOptionalU64 { found: false, value: 0u64 }
+    }
+}
+
+public machine is_canonical_x86_user_address(
+    address: u64
+) -> bool
+    reaches none
+{
+    address <= |register_operations|::X86_CANONICAL_LOW_MAX
+}
+
+// --- Serialization, Cache, Scheduling Hint, Fence, InterruptControl ---------
+
+public machine asm_serialization_mnemonic(
+    kind: u8
+) -> @[u8]
+    reaches none
+{
+    match kind {
+        0u8 -> "serialize",
+        1u8 -> "isb",
+        _ -> ""
+    }
+}
+
+public machine asm_serialization_intrinsic_name(
+    kind: u8
+) -> @[u8]
+    reaches none
+{
+    match kind {
+        0u8 -> "asm#serialize",
+        1u8 -> "asm#isb",
+        _ -> ""
+    }
+}
+
+public machine asm_serialization_from_intrinsic_name(
+    intrinsic_name: @[u8]
+) -> AsmCodeResult
+    reaches none
+{
+    transition {
+        bytes_equal(intrinsic_name, "asm#serialize") -> AsmCodeResult { found: true, code: ASM_SERIALIZATION_SERIALIZE },
+        bytes_equal(intrinsic_name, "asm#isb") -> AsmCodeResult { found: true, code: ASM_SERIALIZATION_ISB },
+        _ -> AsmCodeResult { found: false, code: 0u8 }
+    }
+}
+
+public machine asm_cache_op_mnemonic(
+    kind: u8
+) -> @[u8]
+    reaches none
+{
+    match kind {
+        0u8 -> "wbinvd",
+        1u8 -> "invd",
+        2u8 -> "wbnoinvd",
+        _ -> ""
+    }
+}
+
+public machine asm_cache_op_intrinsic_name(
+    kind: u8
+) -> @[u8]
+    reaches none
+{
+    match kind {
+        0u8 -> "asm#wbinvd",
+        1u8 -> "asm#invd",
+        2u8 -> "asm#wbnoinvd",
+        _ -> ""
+    }
+}
+
+public machine asm_cache_op_from_intrinsic_name(
+    intrinsic_name: @[u8]
+) -> AsmCodeResult
+    reaches none
+{
+    transition {
+        bytes_equal(intrinsic_name, "asm#wbinvd") -> AsmCodeResult { found: true, code: ASM_CACHE_WRITE_BACK_INVALIDATE },
+        bytes_equal(intrinsic_name, "asm#invd") -> AsmCodeResult { found: true, code: ASM_CACHE_INVALIDATE },
+        bytes_equal(intrinsic_name, "asm#wbnoinvd") -> AsmCodeResult { found: true, code: ASM_CACHE_WRITE_BACK_NO_INVALIDATE },
+        _ -> AsmCodeResult { found: false, code: 0u8 }
+    }
+}
+
+public machine asm_scheduling_hint_mnemonic(
+    kind: u8
+) -> @[u8]
+    reaches none
+{
+    match kind {
+        0u8 -> "pause",
+        1u8 -> "yield",
+        2u8 -> "nop",
+        3u8 -> "wfe",
+        4u8 -> "wfi",
+        5u8 -> "sev",
+        6u8 -> "sevl",
+        _ -> ""
+    }
+}
+
+public machine asm_scheduling_hint_intrinsic_name(
+    kind: u8
+) -> @[u8]
+    reaches none
+{
+    match kind {
+        0u8 -> "asm#pause",
+        1u8 -> "asm#yield",
+        2u8 -> "asm#nop",
+        3u8 -> "asm#wfe",
+        4u8 -> "asm#wfi",
+        5u8 -> "asm#sev",
+        6u8 -> "asm#sevl",
+        _ -> ""
+    }
+}
+
+public machine asm_scheduling_hint_from_intrinsic_name(
+    intrinsic_name: @[u8]
+) -> AsmCodeResult
+    reaches none
+{
+    transition {
+        bytes_equal(intrinsic_name, "asm#pause") -> AsmCodeResult { found: true, code: ASM_HINT_SPIN_PAUSE },
+        bytes_equal(intrinsic_name, "asm#yield") -> AsmCodeResult { found: true, code: ASM_HINT_YIELD },
+        bytes_equal(intrinsic_name, "asm#nop") -> AsmCodeResult { found: true, code: ASM_HINT_NOP },
+        bytes_equal(intrinsic_name, "asm#wfe") -> AsmCodeResult { found: true, code: ASM_HINT_WAIT_FOR_EVENT },
+        bytes_equal(intrinsic_name, "asm#wfi") -> AsmCodeResult { found: true, code: ASM_HINT_WAIT_FOR_INTERRUPT },
+        bytes_equal(intrinsic_name, "asm#sev") -> AsmCodeResult { found: true, code: ASM_HINT_SEND_EVENT },
+        bytes_equal(intrinsic_name, "asm#sevl") -> AsmCodeResult { found: true, code: ASM_HINT_SEND_EVENT_LOCAL },
+        _ -> AsmCodeResult { found: false, code: 0u8 }
+    }
+}
+
+public machine asm_fence_mnemonic(
+    fence_kind: u8
+) -> @[u8]
+    reaches none
+{
+    match fence_kind {
+        0u8 -> "lfence",
+        1u8 -> "sfence",
+        2u8 -> "mfence",
+        3u8 -> "dmb",
+        4u8 -> "dmb",
+        5u8 -> "dmb",
+        _ -> ""
+    }
+}
+
+public machine asm_fence_intrinsic_name(
+    fence_kind: u8
+) -> @[u8]
+    reaches none
+{
+    match fence_kind {
+        0u8 -> "asm#lfence",
+        1u8 -> "asm#sfence",
+        2u8 -> "asm#mfence",
+        3u8 -> "asm#dmb_ld",
+        4u8 -> "asm#dmb_st",
+        5u8 -> "asm#dmb_sy",
+        _ -> ""
+    }
+}
+
+public machine asm_fence_from_intrinsic_name(
+    intrinsic_name: @[u8]
+) -> AsmCodeResult
+    reaches none
+{
+    transition {
+        bytes_equal(intrinsic_name, "asm#lfence") -> AsmCodeResult { found: true, code: |register_operations|::FENCE_LOAD },
+        bytes_equal(intrinsic_name, "asm#sfence") -> AsmCodeResult { found: true, code: |register_operations|::FENCE_STORE },
+        bytes_equal(intrinsic_name, "asm#mfence") -> AsmCodeResult { found: true, code: |register_operations|::FENCE_FULL },
+        bytes_equal(intrinsic_name, "asm#dmb_ld") -> AsmCodeResult { found: true, code: |register_operations|::FENCE_AARCH64_LOAD },
+        bytes_equal(intrinsic_name, "asm#dmb_st") -> AsmCodeResult {
+                found: true,
+                code: |register_operations|::FENCE_AARCH64_STORE
+            },
+        bytes_equal(intrinsic_name, "asm#dmb_sy") -> AsmCodeResult { found: true, code: |register_operations|::FENCE_AARCH64_FULL },
+        _ -> AsmCodeResult { found: false, code: 0u8 }
+    }
+}
+
+public machine asm_fence_target(
+    fence_kind: u8
+) -> u8
+    reaches none
+{
+    transition fence_kind <= |register_operations|::FENCE_FULL {
+        true -> |scratch_registers|::ASM_TARGET_X86_64,
+        _ -> |scratch_registers|::ASM_TARGET_AARCH64
+    }
+}
+
+public machine asm_fence_from_aarch64_option(
+    option_text: @[u8]
+) -> AsmCodeResult
+    reaches none
+{
+    transition {
+        bytes_equal(option_text, "ld") -> AsmCodeResult { found: true, code: |register_operations|::FENCE_AARCH64_LOAD },
+        bytes_equal(option_text, "st") -> AsmCodeResult {
+                found: true,
+                code: |register_operations|::FENCE_AARCH64_STORE
+            },
+        bytes_equal(option_text, "sy") -> AsmCodeResult { found: true, code: |register_operations|::FENCE_AARCH64_FULL },
+        _ -> AsmCodeResult { found: false, code: 0u8 }
+    }
+}
+
+public machine asm_interrupt_control_mnemonic(
+    control_kind: u8
+) -> @[u8]
+    reaches none
+{
+    match control_kind {
+        0u8 -> "cli",
+        1u8 -> "sti",
+        _ -> ""
+    }
+}
+
+public machine asm_interrupt_control_intrinsic_name(
+    control_kind: u8
+) -> @[u8]
+    reaches none
+{
+    match control_kind {
+        0u8 -> "asm#cli",
+        1u8 -> "asm#sti",
+        _ -> ""
+    }
+}
+
+public machine asm_interrupt_control_from_intrinsic_name(
+    intrinsic_name: @[u8]
+) -> AsmCodeResult
+    reaches none
+{
+    transition {
+        bytes_equal(intrinsic_name, "asm#cli") -> AsmCodeResult { found: true, code: |register_operations|::INT_CTRL_DISABLE },
+        bytes_equal(intrinsic_name, "asm#sti") -> AsmCodeResult { found: true, code: |register_operations|::INT_CTRL_ENABLE },
+        _ -> AsmCodeResult { found: false, code: 0u8 }
+    }
+}
+
+// --- AsmControlRegister & AsmSystemRegister extensions ----------------------
+
+public machine asm_control_reg_name(
+    register_id: u8
+) -> @[u8]
+    reaches none
+{
+    match register_id {
+        0u8 -> "cr0",
+        1u8 -> "cr2",
+        2u8 -> "cr3",
+        3u8 -> "cr4",
+        _ -> ""
+    }
+}
+
+public machine asm_control_reg_read_mnemonic(
+    register_id: u8
+) -> @[u8]
+    reaches none
+{
+    match register_id {
+        0u8 -> "read_cr0",
+        1u8 -> "read_cr2",
+        2u8 -> "read_cr3",
+        3u8 -> "read_cr4",
+        _ -> ""
+    }
+}
+
+public machine asm_control_reg_write_mnemonic(
+    register_id: u8
+) -> @[u8]
+    reaches none
+{
+    match register_id {
+        0u8 -> "write_cr0",
+        2u8 -> "write_cr3",
+        3u8 -> "write_cr4",
+        _ -> ""
+    }
+}
+
+public machine asm_control_reg_read_intrinsic_name(
+    register_id: u8
+) -> @[u8]
+    reaches none
+{
+    match register_id {
+        0u8 -> "asm#read_cr0",
+        1u8 -> "asm#read_cr2",
+        2u8 -> "asm#read_cr3",
+        3u8 -> "asm#read_cr4",
+        _ -> ""
+    }
+}
+
+public machine asm_control_reg_write_intrinsic_name(
+    register_id: u8
+) -> @[u8]
+    reaches none
+{
+    match register_id {
+        0u8 -> "asm#write_cr0",
+        2u8 -> "asm#write_cr3",
+        3u8 -> "asm#write_cr4",
+        _ -> ""
+    }
+}
+
+public machine asm_control_reg_from_read_mnemonic(
+    mnemonic: @[u8]
+) -> AsmCodeResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "read_cr0") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_CR0 },
+        bytes_equal(mnemonic, "read_cr2") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_CR2 },
+        bytes_equal(mnemonic, "read_cr3") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_CR3 },
+        bytes_equal(mnemonic, "read_cr4") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_CR4 },
+        _ -> AsmCodeResult { found: false, code: 0u8 }
+    }
+}
+
+public machine asm_control_reg_from_write_mnemonic(
+    mnemonic: @[u8]
+) -> AsmCodeResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "write_cr0") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_CR0 },
+        bytes_equal(mnemonic, "write_cr3") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_CR3 },
+        bytes_equal(mnemonic, "write_cr4") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_CR4 },
+        _ -> AsmCodeResult { found: false, code: 0u8 }
+    }
+}
+
+public machine asm_control_reg_from_read_intrinsic_name(
+    intrinsic_name: @[u8]
+) -> AsmCodeResult
+    reaches none
+{
+    transition {
+        bytes_equal(intrinsic_name, "asm#read_cr0") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_CR0 },
+        bytes_equal(intrinsic_name, "asm#read_cr2") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_CR2 },
+        bytes_equal(intrinsic_name, "asm#read_cr3") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_CR3 },
+        bytes_equal(intrinsic_name, "asm#read_cr4") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_CR4 },
+        _ -> AsmCodeResult { found: false, code: 0u8 }
+    }
+}
+
+public machine asm_control_reg_from_write_intrinsic_name(
+    intrinsic_name: @[u8]
+) -> AsmCodeResult
+    reaches none
+{
+    transition {
+        bytes_equal(intrinsic_name, "asm#write_cr0") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_CR0 },
+        bytes_equal(intrinsic_name, "asm#write_cr3") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_CR3 },
+        bytes_equal(intrinsic_name, "asm#write_cr4") -> AsmCodeResult { found: true, code: ASM_CTRL_REG_CR4 },
+        _ -> AsmCodeResult { found: false, code: 0u8 }
+    }
+}
+
+public machine asm_control_reg_sysreg_id(
+    register_id: u8
+) -> u8
+    reaches none
+{
+    match register_id {
+        0u8 -> |register_operations|::SYSREG_CR0,
+        1u8 -> |register_operations|::SYSREG_CR2,
+        2u8 -> |register_operations|::SYSREG_CR3,
+        3u8 -> |register_operations|::SYSREG_CR4,
+        _ -> 0u8
+    }
+}
+
+public machine asm_sysreg_name(
+    catalog_id: u8
+) -> @[u8]
+    reaches none
+{
+    match catalog_id {
+        0u8 -> "sctlr_el1",
+        1u8 -> "tcr_el1",
+        2u8 -> "ttbr0_el1",
+        3u8 -> "ttbr1_el1",
+        4u8 -> "mair_el1",
+        5u8 -> "vbar_el1",
+        6u8 -> "tpidr_el1",
+        7u8 -> "esr_el1",
+        8u8 -> "far_el1",
+        9u8 -> "rflags",
+        10u8 -> "cr0",
+        11u8 -> "cr2",
+        12u8 -> "cr3",
+        13u8 -> "cr4",
+        _ -> ""
+    }
+}
+
+public machine asm_sysreg_read_mnemonic(
+    catalog_id: u8
+) -> @[u8]
+    reaches none
+{
+    match catalog_id {
+        0u8 -> "read_sctlr_el1",
+        1u8 -> "read_tcr_el1",
+        2u8 -> "read_ttbr0_el1",
+        3u8 -> "read_ttbr1_el1",
+        4u8 -> "read_mair_el1",
+        5u8 -> "read_vbar_el1",
+        6u8 -> "read_tpidr_el1",
+        7u8 -> "read_esr_el1",
+        8u8 -> "read_far_el1",
+        9u8 -> "pushfq",
+        10u8 -> "read_cr0",
+        11u8 -> "read_cr2",
+        12u8 -> "read_cr3",
+        13u8 -> "read_cr4",
+        _ -> ""
+    }
+}
+
+public machine asm_sysreg_write_mnemonic(
+    catalog_id: u8
+) -> @[u8]
+    reaches none
+{
+    match catalog_id {
+        0u8 -> "write_sctlr_el1",
+        1u8 -> "write_tcr_el1",
+        2u8 -> "write_ttbr0_el1",
+        3u8 -> "write_ttbr1_el1",
+        4u8 -> "write_mair_el1",
+        5u8 -> "write_vbar_el1",
+        6u8 -> "write_tpidr_el1",
+        9u8 -> "popfq",
+        10u8 -> "write_cr0",
+        12u8 -> "write_cr3",
+        13u8 -> "write_cr4",
+        _ -> ""
+    }
+}
+
+public machine asm_sysreg_from_read_mnemonic(
+    mnemonic: @[u8]
+) -> |register_operations|::SysRegResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "read_sctlr_el1") -> |register_operations|::SysRegResult {
+                found: true,
+                catalog_id: |register_operations|::SYSREG_SCTLR_EL1
+            },
+        bytes_equal(mnemonic, "read_tcr_el1") -> |register_operations|::SysRegResult {
+                found: true,
+                catalog_id: |register_operations|::SYSREG_TCR_EL1
+            },
+        bytes_equal(mnemonic, "read_ttbr0_el1") -> |register_operations|::SysRegResult {
+                found: true,
+                catalog_id: |register_operations|::SYSREG_TTBR0_EL1
+            },
+        bytes_equal(mnemonic, "read_ttbr1_el1") -> |register_operations|::SysRegResult {
+                found: true,
+                catalog_id: |register_operations|::SYSREG_TTBR1_EL1
+            },
+        bytes_equal(mnemonic, "read_mair_el1") -> |register_operations|::SysRegResult {
+                found: true,
+                catalog_id: |register_operations|::SYSREG_MAIR_EL1
+            },
+        bytes_equal(mnemonic, "read_vbar_el1") -> |register_operations|::SysRegResult {
+                found: true,
+                catalog_id: |register_operations|::SYSREG_VBAR_EL1
+            },
+        bytes_equal(mnemonic, "read_tpidr_el1") -> |register_operations|::SysRegResult {
+                found: true,
+                catalog_id: |register_operations|::SYSREG_TPIDR_EL1
+            },
+        bytes_equal(mnemonic, "read_esr_el1") -> |register_operations|::SysRegResult {
+                found: true,
+                catalog_id: |register_operations|::SYSREG_ESR_EL1
+            },
+        bytes_equal(mnemonic, "read_far_el1") -> |register_operations|::SysRegResult {
+                found: true,
+                catalog_id: |register_operations|::SYSREG_FAR_EL1
+            },
+        bytes_equal(mnemonic, "pushfq") -> |register_operations|::SysRegResult {
+                found: true,
+                catalog_id: |register_operations|::SYSREG_RFLAGS
+            },
+        bytes_equal(mnemonic, "read_cr0") -> |register_operations|::SysRegResult { found: true, catalog_id: |register_operations|::SYSREG_CR0 },
+        bytes_equal(mnemonic, "read_cr2") -> |register_operations|::SysRegResult { found: true, catalog_id: |register_operations|::SYSREG_CR2 },
+        bytes_equal(mnemonic, "read_cr3") -> |register_operations|::SysRegResult { found: true, catalog_id: |register_operations|::SYSREG_CR3 },
+        bytes_equal(mnemonic, "read_cr4") -> |register_operations|::SysRegResult { found: true, catalog_id: |register_operations|::SYSREG_CR4 },
+        _ -> |register_operations|::SysRegResult { found: false, catalog_id: 0u8 }
+    }
+}
+
+public machine asm_sysreg_from_write_mnemonic(
+    mnemonic: @[u8]
+) -> |register_operations|::SysRegResult
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "write_sctlr_el1") -> |register_operations|::SysRegResult {
+                found: true,
+                catalog_id: |register_operations|::SYSREG_SCTLR_EL1
+            },
+        bytes_equal(mnemonic, "write_tcr_el1") -> |register_operations|::SysRegResult {
+                found: true,
+                catalog_id: |register_operations|::SYSREG_TCR_EL1
+            },
+        bytes_equal(mnemonic, "write_ttbr0_el1") -> |register_operations|::SysRegResult {
+                found: true,
+                catalog_id: |register_operations|::SYSREG_TTBR0_EL1
+            },
+        bytes_equal(mnemonic, "write_ttbr1_el1") -> |register_operations|::SysRegResult {
+                found: true,
+                catalog_id: |register_operations|::SYSREG_TTBR1_EL1
+            },
+        bytes_equal(mnemonic, "write_mair_el1") -> |register_operations|::SysRegResult {
+                found: true,
+                catalog_id: |register_operations|::SYSREG_MAIR_EL1
+            },
+        bytes_equal(mnemonic, "write_vbar_el1") -> |register_operations|::SysRegResult {
+                found: true,
+                catalog_id: |register_operations|::SYSREG_VBAR_EL1
+            },
+        bytes_equal(mnemonic, "write_tpidr_el1") -> |register_operations|::SysRegResult {
+                found: true,
+                catalog_id: |register_operations|::SYSREG_TPIDR_EL1
+            },
+        bytes_equal(mnemonic, "popfq") -> |register_operations|::SysRegResult {
+                found: true,
+                catalog_id: |register_operations|::SYSREG_RFLAGS
+            },
+        bytes_equal(mnemonic, "write_cr0") -> |register_operations|::SysRegResult { found: true, catalog_id: |register_operations|::SYSREG_CR0 },
+        bytes_equal(mnemonic, "write_cr3") -> |register_operations|::SysRegResult { found: true, catalog_id: |register_operations|::SYSREG_CR3 },
+        bytes_equal(mnemonic, "write_cr4") -> |register_operations|::SysRegResult { found: true, catalog_id: |register_operations|::SYSREG_CR4 },
+        _ -> |register_operations|::SysRegResult { found: false, catalog_id: 0u8 }
+    }
+}
+
+// --- Operand and clobber queries on AsmInstructionContract ------------------
+
+public machine asm_operand_access_requires_place(
+    access: u8
+) -> bool
+    reaches none
+{
+    access == ASM_OPERAND_ACCESS_READ_PLACE || access == ASM_OPERAND_ACCESS_WRITE
+}
+
+public machine asm_contract_memory_fence(
+    fence_kind: u8
+) -> AsmInstructionContract
+    reaches none
+{
+    AsmInstructionContract {
+        availability: ASM_AVAIL_USER_CHECKED,
+        shape: ASM_SHAPE_MEMORY_FENCE,
+        shape_payload: fence_kind as u16,
+        target: asm_fence_target(fence_kind),
+        required_authority: ASM_AUTHORITY_NONE,
+        operand_table: OPERANDS_NONE,
+        memory_ordering_kind: ASM_MEM_ORDERING_FENCE,
+        memory_ordering_fence: fence_kind,
+        interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+        flags_data_flow: ASM_FLAGS_FLOW_NONE,
+        clobber_table: CLOBBERS_NONE
+    }
+}
+
+public machine asm_contract_operand_count(
+    contract: AsmInstructionContract
+) -> u64
+    reaches none
+{
+    match contract.operand_table {
+        0u8 -> 0u64,
+        1u8 -> 2u64,
+        2u8 -> 2u64,
+        3u8 -> 2u64,
+        4u8 -> 1u64,
+        5u8 -> 2u64,
+        6u8 -> 2u64,
+        7u8 -> 2u64,
+        8u8 -> 1u64,
+        9u8 -> 1u64,
+        10u8 -> 2u64,
+        11u8 -> 2u64,
+        12u8 -> 1u64,
+        13u8 -> 1u64,
+        14u8 -> 1u64,
+        15u8 -> 1u64,
+        16u8 -> 1u64,
+        17u8 -> 1u64,
+        18u8 -> 1u64,
+        19u8 -> 1u64,
+        20u8 -> 1u64,
+        21u8 -> 1u64,
+        22u8 -> 5u64,
+        23u8 -> 2u64,
+        _ -> 0u64
+    }
+}
+
+public machine asm_contract_operand_role(
+    contract: AsmInstructionContract,
+    operand_index: u64
+) -> @[u8]
+    reaches none
+{
+    transition {
+        contract.operand_table == OPERANDS_PORT_OUT || contract.operand_table == OPERANDS_PORT_OUT16 || contract.operand_table == OPERANDS_PORT_OUT32 -> {
+            match operand_index {
+                0u64 -> "port",
+                1u64 -> "value",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_SOFTWARE_INTERRUPT -> {
+            match operand_index {
+                0u64 -> "vector",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_PORT_IN || contract.operand_table == OPERANDS_PORT_IN16 || contract.operand_table == OPERANDS_PORT_IN32 -> {
+            match operand_index {
+                0u64 -> "destination",
+                1u64 -> "port",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_FLAGS_SNAPSHOT || contract.operand_table == OPERANDS_RDTSC || contract.operand_table == OPERANDS_CONTROL_REG_READ || contract.operand_table == OPERANDS_SYSTEM_REG_READ || contract.operand_table == OPERANDS_GDTR_STORE || contract.operand_table == OPERANDS_FXSAVE -> {
+            match operand_index {
+                0u64 -> "destination",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_FLAGS_RESTORE -> {
+            match operand_index {
+                0u64 -> "saved flags",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_MSR_READ -> {
+            match operand_index {
+                0u64 -> "destination",
+                1u64 -> "MSR index",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_MSR_WRITE -> {
+            match operand_index {
+                0u64 -> "MSR index",
+                1u64 -> "value",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_CONTROL_REG_WRITE || contract.operand_table == OPERANDS_SYSTEM_REG_WRITE -> {
+            match operand_index {
+                0u64 -> "value",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_GDTR_LOAD -> {
+            match operand_index {
+                0u64 -> "descriptor",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_IDT_DESCRIPTOR -> {
+            match operand_index {
+                0u64 -> "IDT descriptor",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_FXRSTOR -> {
+            match operand_index {
+                0u64 -> "source",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_IRETQ -> {
+            match operand_index {
+                0u64 -> "rip",
+                1u64 -> "cs",
+                2u64 -> "rflags",
+                3u64 -> "rsp",
+                4u64 -> "ss",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_SYSRET -> {
+            match operand_index {
+                0u64 -> "rip",
+                1u64 -> "rflags",
+                _ -> ""
+            }
+        },
+        _ -> ""
+    }
+}
+
+public machine asm_contract_operand_target_register(
+    contract: AsmInstructionContract,
+    operand_index: u64
+) -> @[u8]
+    reaches none
+{
+    transition {
+        contract.operand_table == OPERANDS_PORT_OUT -> {
+            match operand_index {
+                0u64 -> "dx",
+                1u64 -> "al",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_PORT_OUT16 -> {
+            match operand_index {
+                0u64 -> "dx",
+                1u64 -> "ax",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_PORT_OUT32 -> {
+            match operand_index {
+                0u64 -> "dx",
+                1u64 -> "eax",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_SOFTWARE_INTERRUPT -> {
+            match operand_index {
+                0u64 -> "imm8",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_PORT_IN -> {
+            match operand_index {
+                0u64 -> "al",
+                1u64 -> "dx",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_PORT_IN16 -> {
+            match operand_index {
+                0u64 -> "ax",
+                1u64 -> "dx",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_PORT_IN32 -> {
+            match operand_index {
+                0u64 -> "eax",
+                1u64 -> "dx",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_FLAGS_SNAPSHOT || contract.operand_table == OPERANDS_FLAGS_RESTORE -> {
+            match operand_index {
+                0u64 -> "rflags",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_MSR_READ -> {
+            match operand_index {
+                0u64 -> "edx:eax",
+                1u64 -> "ecx",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_MSR_WRITE -> {
+            match operand_index {
+                0u64 -> "ecx",
+                1u64 -> "edx:eax",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_RDTSC -> {
+            match operand_index {
+                0u64 -> "edx:eax",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_CONTROL_REG_READ || contract.operand_table == OPERANDS_CONTROL_REG_WRITE -> {
+            match operand_index {
+                0u64 -> {
+                    transition contract.shape_payload <= 255u16 {
+                        true -> asm_control_reg_name(contract.shape_payload as u8),
+                        _ -> ""
+                    }
+                },
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_SYSTEM_REG_READ || contract.operand_table == OPERANDS_SYSTEM_REG_WRITE -> {
+            match operand_index {
+                0u64 -> {
+                    transition contract.shape_payload <= 255u16 {
+                        true -> asm_sysreg_name(contract.shape_payload as u8),
+                        _ -> ""
+                    }
+                },
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_GDTR_STORE || contract.operand_table == OPERANDS_GDTR_LOAD || contract.operand_table == OPERANDS_IDT_DESCRIPTOR || contract.operand_table == OPERANDS_FXSAVE || contract.operand_table == OPERANDS_FXRSTOR -> {
+            match operand_index {
+                0u64 -> "r10",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_IRETQ -> {
+            match operand_index {
+                0u64 -> "rip",
+                1u64 -> "cs",
+                2u64 -> "rflags",
+                3u64 -> "rsp",
+                4u64 -> "ss",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_SYSRET -> {
+            match operand_index {
+                0u64 -> "rcx",
+                1u64 -> "r11",
+                _ -> ""
+            }
+        },
+        _ -> ""
+    }
+}
+
+public machine asm_contract_operand_access(
+    contract: AsmInstructionContract,
+    operand_index: u64
+) -> u8
+    reaches none
+{
+    transition {
+        contract.operand_table == OPERANDS_PORT_IN || contract.operand_table == OPERANDS_PORT_IN16 || contract.operand_table == OPERANDS_PORT_IN32 || contract.operand_table == OPERANDS_MSR_READ -> {
+            match operand_index {
+                0u64 -> ASM_OPERAND_ACCESS_WRITE,
+                _ -> ASM_OPERAND_ACCESS_READ
+            }
+        },
+        contract.operand_table == OPERANDS_FLAGS_SNAPSHOT || contract.operand_table == OPERANDS_RDTSC || contract.operand_table == OPERANDS_CONTROL_REG_READ || contract.operand_table == OPERANDS_SYSTEM_REG_READ ->
+            ASM_OPERAND_ACCESS_WRITE,
+        contract.operand_table == OPERANDS_FLAGS_RESTORE || contract.operand_table == OPERANDS_GDTR_STORE || contract.operand_table == OPERANDS_GDTR_LOAD || contract.operand_table == OPERANDS_IDT_DESCRIPTOR || contract.operand_table == OPERANDS_FXSAVE || contract.operand_table == OPERANDS_FXRSTOR ->
+            ASM_OPERAND_ACCESS_READ_PLACE,
+        _ -> ASM_OPERAND_ACCESS_READ
+    }
+}
+
+public machine asm_contract_operand_expected_type_name(
+    contract: AsmInstructionContract,
+    operand_index: u64
+) -> @[u8]
+    reaches none
+{
+    transition {
+        contract.operand_table == OPERANDS_PORT_OUT -> {
+            match operand_index {
+                0u64 -> "u16",
+                1u64 -> "u8",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_PORT_OUT16 -> {
+            match operand_index {
+                0u64 -> "u16",
+                1u64 -> "u16",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_PORT_OUT32 -> {
+            match operand_index {
+                0u64 -> "u16",
+                1u64 -> "u32",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_SOFTWARE_INTERRUPT -> {
+            match operand_index {
+                0u64 -> "u8",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_PORT_IN -> {
+            match operand_index {
+                0u64 -> "u8",
+                1u64 -> "u16",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_PORT_IN16 -> {
+            match operand_index {
+                0u64 -> "u16",
+                1u64 -> "u16",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_PORT_IN32 -> {
+            match operand_index {
+                0u64 -> "u32",
+                1u64 -> "u16",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_FLAGS_SNAPSHOT || contract.operand_table == OPERANDS_FLAGS_RESTORE || contract.operand_table == OPERANDS_RDTSC || contract.operand_table == OPERANDS_CONTROL_REG_READ || contract.operand_table == OPERANDS_CONTROL_REG_WRITE || contract.operand_table == OPERANDS_SYSTEM_REG_READ || contract.operand_table == OPERANDS_SYSTEM_REG_WRITE -> {
+            match operand_index {
+                0u64 -> "u64",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_MSR_READ -> {
+            match operand_index {
+                0u64 -> "u64",
+                1u64 -> "u32",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_MSR_WRITE -> {
+            match operand_index {
+                0u64 -> "u32",
+                1u64 -> "u64",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_GDTR_STORE -> {
+            match operand_index {
+                0u64 -> "@write [u8; 10]",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_GDTR_LOAD -> {
+            match operand_index {
+                0u64 -> "@[u8; 10]",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_IDT_DESCRIPTOR -> {
+            match operand_index {
+                0u64 -> "IdtDescriptor",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_FXSAVE -> {
+            match operand_index {
+                0u64 -> "@mutable [u8; 512]",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_FXRSTOR -> {
+            match operand_index {
+                0u64 -> "@[u8; 512]",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_IRETQ -> {
+            transition operand_index < 5u64 {
+                true -> "u64",
+                _ -> ""
+            }
+        },
+        contract.operand_table == OPERANDS_SYSRET -> {
+            transition operand_index < 2u64 {
+                true -> "u64",
+                _ -> ""
+            }
+        },
+        _ -> ""
+    }
+}
+
+public machine asm_contract_operand_has_maximum_literal(
+    contract: AsmInstructionContract,
+    operand_index: u64
+) -> bool
+    reaches none
+{
+    operand_index < asm_contract_operand_count(contract) && asm_contract_operand_access(contract, operand_index) == ASM_OPERAND_ACCESS_READ
+}
+
+public machine asm_contract_operand_maximum_literal(
+    contract: AsmInstructionContract,
+    operand_index: u64
+) -> u64
+    reaches none
+{
+    transition !asm_contract_operand_has_maximum_literal(contract, operand_index) {
+        true -> 0u64,
+        _ -> {
+            let type_name: @[u8] = asm_contract_operand_expected_type_name(contract, operand_index);
+            transition {
+                bytes_equal(type_name, "u8") -> 255u64,
+                bytes_equal(type_name, "u16") -> 65535u64,
+                bytes_equal(type_name, "u32") -> 4294967295u64,
+                bytes_equal(type_name, "u64") -> 18446744073709551615u64,
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+public machine asm_contract_operand_requires_place(
+    contract: AsmInstructionContract,
+    operand_index: u64
+) -> bool
+    reaches none
+{
+    operand_index < asm_contract_operand_count(contract) && asm_operand_access_requires_place(asm_contract_operand_access(contract, operand_index))
+}
+
+public machine asm_contract_clobber_count(
+    contract: AsmInstructionContract
+) -> u64
+    reaches none
+{
+    match contract.clobber_table {
+        0u8 -> 0u64,
+        1u8 -> 1u64,
+        2u8 -> 1u64,
+        3u8 -> 5u64,
+        4u8 -> 4u64,
+        5u8 -> 2u64,
+        6u8 -> 6u64,
+        7u8 -> 6u64,
+        8u8 -> 2u64,
+        9u8 -> 2u64,
+        10u8 -> 4u64,
+        11u8 -> 2u64,
+        12u8 -> 4u64,
+        13u8 -> 1u64,
+        14u8 -> 1u64,
+        15u8 -> 3u64,
+        _ -> 0u64
+    }
+}
+
+public machine asm_contract_clobber_at(
+    contract: AsmInstructionContract,
+    clobber_index: u64
+) -> @[u8]
+    reaches none
+{
+    match contract.clobber_table {
+        1u8 ->
+            match clobber_index {
+                0u64 -> "rflags",
+                _ -> ""
+            },
+        2u8 ->
+            match clobber_index {
+                0u64 -> "nzcv",
+                _ -> ""
+            },
+        3u8 ->
+            match clobber_index {
+                0u64 -> "rax",
+                1u64 -> "rdx",
+                2u64 -> "r10",
+                3u64 -> "r11",
+                4u64 -> "r15",
+                _ -> ""
+            },
+        4u8 ->
+            match clobber_index {
+                0u64 -> "rax",
+                1u64 -> "rdx",
+                2u64 -> "r10",
+                3u64 -> "r15",
+                _ -> ""
+            },
+        5u8 ->
+            match clobber_index {
+                0u64 -> "r10",
+                1u64 -> "r15",
+                _ -> ""
+            },
+        6u8 ->
+            match clobber_index {
+                0u64 -> "rax",
+                1u64 -> "rcx",
+                2u64 -> "rdx",
+                3u64 -> "r10",
+                4u64 -> "r11",
+                5u64 -> "r15",
+                _ -> ""
+            },
+        7u8 ->
+            match clobber_index {
+                0u64 -> "rax",
+                1u64 -> "rcx",
+                2u64 -> "rdx",
+                3u64 -> "r10",
+                4u64 -> "r11",
+                5u64 -> "r15",
+                _ -> ""
+            },
+        8u8 ->
+            match clobber_index {
+                0u64 -> "rax",
+                1u64 -> "rdx",
+                _ -> ""
+            },
+        9u8 ->
+            match clobber_index {
+                0u64 -> "r10",
+                1u64 -> "r15",
+                _ -> ""
+            },
+        10u8 ->
+            match clobber_index {
+                0u64 -> "rax",
+                1u64 -> "r10",
+                2u64 -> "r11",
+                3u64 -> "r15",
+                _ -> ""
+            },
+        11u8 ->
+            match clobber_index {
+                0u64 -> "x9",
+                1u64 -> "x15",
+                _ -> ""
+            },
+        12u8 ->
+            match clobber_index {
+                0u64 -> "x9",
+                1u64 -> "x10",
+                2u64 -> "x11",
+                3u64 -> "x15",
+                _ -> ""
+            },
+        13u8 ->
+            match clobber_index {
+                0u64 -> "r10",
+                _ -> ""
+            },
+        14u8 ->
+            match clobber_index {
+                0u64 -> "r10",
+                _ -> ""
+            },
+        15u8 ->
+            match clobber_index {
+                0u64 -> "rcx",
+                1u64 -> "r10",
+                2u64 -> "r11",
+                _ -> ""
+            },
+        _ -> ""
+    }
+}
+
+// --- Packed-integer contract path constants ---------------------------------
+
+public machine asm_packed_integer_contracts_alias(
+) -> @[u8]
+    reaches none
+{
+    "asm#packed_integer"
+}
+
+public machine asm_packed_integer_contracts_root(
+) -> @[u8]
+    reaches none
+{
+    "omega"
+}
+
+public machine asm_packed_integer_contracts_component_count(
+) -> u64
+    reaches none
+{
+    4u64
+}
+
+public machine asm_packed_integer_contracts_component_at(
+    component_index: u64
+) -> @[u8]
+    reaches none
+{
+    match component_index {
+        0u64 -> "language",
+        1u64 -> "core",
+        2u64 -> "hardware",
+        3u64 -> "assembly_packed_integer",
+        _ -> ""
+    }
+}
+
+// --- asm_intrinsic_mnemonic -------------------------------------------------
+
+public machine asm_intrinsic_mnemonic(
+    intrinsic_name: @[u8]
+) -> @[u8]
+    reaches none
+{
+    let ctrl_read: AsmCodeResult = asm_control_reg_from_read_intrinsic_name(intrinsic_name);
+    let ctrl_write: AsmCodeResult = asm_control_reg_from_write_intrinsic_name(intrinsic_name);
+    let sys_read: |register_operations|::SysRegResult = |register_operations|::sysreg_from_read_intrinsic_name(intrinsic_name);
+    let sys_write: |register_operations|::SysRegResult = |register_operations|::sysreg_from_write_intrinsic_name(intrinsic_name);
+    let fence: AsmCodeResult = asm_fence_from_intrinsic_name(intrinsic_name);
+    let interrupt_ctrl: AsmCodeResult = asm_interrupt_control_from_intrinsic_name(intrinsic_name);
+    let serialization: AsmCodeResult = asm_serialization_from_intrinsic_name(intrinsic_name);
+    let hint: AsmCodeResult = asm_scheduling_hint_from_intrinsic_name(intrinsic_name);
+    let cache_op: AsmCodeResult = asm_cache_op_from_intrinsic_name(intrinsic_name);
+
+    transition {
+        ctrl_read.found -> asm_control_reg_read_mnemonic(ctrl_read.code),
+        ctrl_write.found -> asm_control_reg_write_mnemonic(ctrl_write.code),
+        sys_read.found -> asm_sysreg_read_mnemonic(sys_read.catalog_id),
+        sys_write.found -> asm_sysreg_write_mnemonic(sys_write.catalog_id),
+        fence.found -> asm_fence_mnemonic(fence.code),
+        interrupt_ctrl.found -> asm_interrupt_control_mnemonic(interrupt_ctrl.code),
+        serialization.found -> asm_serialization_mnemonic(serialization.code),
+        hint.found -> asm_scheduling_hint_mnemonic(hint.code),
+        cache_op.found -> asm_cache_op_mnemonic(cache_op.code),
+        bytes_equal(intrinsic_name, "asm#hlt") -> "hlt",
+        bytes_equal(intrinsic_name, "asm#swapgs") -> "swapgs",
+        bytes_equal(intrinsic_name, "asm#int") -> "int",
+        bytes_equal(intrinsic_name, "asm#sgdt") -> "sgdt",
+        bytes_equal(intrinsic_name, "asm#lgdt") -> "lgdt",
+        bytes_equal(intrinsic_name, "asm#fxsave64") -> "fxsave64",
+        bytes_equal(intrinsic_name, "asm#fxrstor64") -> "fxrstor64",
+        bytes_equal(intrinsic_name, "asm#iretq") -> "iretq",
+        bytes_equal(intrinsic_name, "asm#sysretq") -> "sysretq",
+        bytes_equal(intrinsic_name, "asm#port_out") -> "out",
+        bytes_equal(intrinsic_name, "asm#port_in") -> "in",
+        bytes_equal(intrinsic_name, "asm#port_out16") -> "outw",
+        bytes_equal(intrinsic_name, "asm#port_in16") -> "inw",
+        bytes_equal(intrinsic_name, "asm#port_out32") -> "outl",
+        bytes_equal(intrinsic_name, "asm#port_in32") -> "inl",
+        bytes_equal(intrinsic_name, "asm#pushfq") -> "pushfq",
+        bytes_equal(intrinsic_name, "asm#popfq") -> "popfq",
+        bytes_equal(intrinsic_name, "asm#rdmsr") -> "rdmsr",
+        bytes_equal(intrinsic_name, "asm#wrmsr") -> "wrmsr",
+        bytes_equal(intrinsic_name, "asm#rdtsc") -> "rdtsc",
+        _ -> ""
+    }
+}
+
+// --- Semantic refusal classifiers -------------------------------------------
+
+machine is_hidden_exit_len_2(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "br") || bytes_equal(mnemonic, "bl") || bytes_equal(mnemonic, "bx") || bytes_equal(mnemonic, "bc") -> true,
+        bytes_equal(mnemonic, "je") || bytes_equal(mnemonic, "ja") || bytes_equal(mnemonic, "jb") || bytes_equal(mnemonic, "jg") -> true,
+        bytes_equal(mnemonic, "jl") || bytes_equal(mnemonic, "jo") || bytes_equal(mnemonic, "js") || bytes_equal(mnemonic, "jp") -> true,
+        bytes_equal(mnemonic, "jc") -> true,
+        _ -> false
+    }
+}
+
+machine is_hidden_exit_len_3_part_0(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "blr") || bytes_equal(mnemonic, "blx") || bytes_equal(mnemonic, "cbz") || bytes_equal(mnemonic, "tbz") -> true,
+        bytes_equal(mnemonic, "jne") || bytes_equal(mnemonic, "jae") || bytes_equal(mnemonic, "jbe") || bytes_equal(mnemonic, "jna") -> true,
+        bytes_equal(mnemonic, "jnb") || bytes_equal(mnemonic, "jge") || bytes_equal(mnemonic, "jle") || bytes_equal(mnemonic, "jng") -> true,
+        bytes_equal(mnemonic, "jnl") || bytes_equal(mnemonic, "jno") || bytes_equal(mnemonic, "jns") || bytes_equal(mnemonic, "jpe") -> true,
+        _ -> false
+    }
+}
+
+machine is_hidden_exit_len_3_part_1(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "jnp") || bytes_equal(mnemonic, "jpo") || bytes_equal(mnemonic, "jnc") -> true,
+        _ -> false
+    }
+}
+
+machine is_hidden_exit_len_3(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        is_hidden_exit_len_3_part_0(mnemonic) -> true,
+        is_hidden_exit_len_3_part_1(mnemonic) -> true,
+        _ -> false
+    }
+}
+
+machine is_hidden_exit_len_4_part_0(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "retq") || bytes_equal(mnemonic, "retn") || bytes_equal(mnemonic, "retw") || bytes_equal(mnemonic, "retf") -> true,
+        bytes_equal(mnemonic, "lret") || bytes_equal(mnemonic, "iret") || bytes_equal(mnemonic, "call") || bytes_equal(mnemonic, "jmpq") -> true,
+        bytes_equal(mnemonic, "jmpf") || bytes_equal(mnemonic, "jmpl") || bytes_equal(mnemonic, "ljmp") || bytes_equal(mnemonic, "braa") -> true,
+        bytes_equal(mnemonic, "brab") || bytes_equal(mnemonic, "drps") || bytes_equal(mnemonic, "cbnz") || bytes_equal(mnemonic, "tbnz") -> true,
+        _ -> false
+    }
+}
+
+machine is_hidden_exit_len_4_part_1(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "loop") || bytes_equal(mnemonic, "jcxz") || bytes_equal(mnemonic, "int1") || bytes_equal(mnemonic, "int3") -> true,
+        bytes_equal(mnemonic, "into") || bytes_equal(mnemonic, "jnae") || bytes_equal(mnemonic, "jnbe") || bytes_equal(mnemonic, "jnge") -> true,
+        bytes_equal(mnemonic, "jnle") -> true,
+        _ -> false
+    }
+}
+
+machine is_hidden_exit_len_4(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        is_hidden_exit_len_4_part_0(mnemonic) -> true,
+        is_hidden_exit_len_4_part_1(mnemonic) -> true,
+        _ -> false
+    }
+}
+
+machine is_hidden_exit_len_5(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "retaa") || bytes_equal(mnemonic, "retab") || bytes_equal(mnemonic, "iretd") || bytes_equal(mnemonic, "iretw") -> true,
+        bytes_equal(mnemonic, "callq") || bytes_equal(mnemonic, "callf") || bytes_equal(mnemonic, "lcall") || bytes_equal(mnemonic, "ljmpl") -> true,
+        bytes_equal(mnemonic, "braaz") || bytes_equal(mnemonic, "brabz") || bytes_equal(mnemonic, "blraa") || bytes_equal(mnemonic, "blrab") -> true,
+        bytes_equal(mnemonic, "loope") || bytes_equal(mnemonic, "loopz") || bytes_equal(mnemonic, "jecxz") || bytes_equal(mnemonic, "jrcxz") -> true,
+        _ -> false
+    }
+}
+
+machine is_hidden_exit_len_6(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "blraaz") || bytes_equal(mnemonic, "blrabz") || bytes_equal(mnemonic, "eretaa") || bytes_equal(mnemonic, "eretab") -> true,
+        bytes_equal(mnemonic, "loopne") || bytes_equal(mnemonic, "loopnz") -> true,
+        _ -> false
+    }
+}
+
+machine is_hidden_control_exit_mnemonic(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    match mnemonic.length {
+        2u64 -> is_hidden_exit_len_2(mnemonic),
+        3u64 -> is_hidden_exit_len_3(mnemonic),
+        4u64 -> is_hidden_exit_len_4(mnemonic),
+        5u64 -> is_hidden_exit_len_5(mnemonic),
+        6u64 -> is_hidden_exit_len_6(mnemonic),
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_3_part_0(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "ldp") || bytes_equal(mnemonic, "stp") || bytes_equal(mnemonic, "pop") || bytes_equal(mnemonic, "ld1") -> true,
+        bytes_equal(mnemonic, "st1") || bytes_equal(mnemonic, "ld2") || bytes_equal(mnemonic, "st2") || bytes_equal(mnemonic, "ld3") -> true,
+        bytes_equal(mnemonic, "st3") || bytes_equal(mnemonic, "ld4") || bytes_equal(mnemonic, "st4") || bytes_equal(mnemonic, "swp") -> true,
+        bytes_equal(mnemonic, "cas") || bytes_equal(mnemonic, "lds") || bytes_equal(mnemonic, "les") || bytes_equal(mnemonic, "lss") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_3_part_1(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "lfs") || bytes_equal(mnemonic, "lgs") || bytes_equal(mnemonic, "ins") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_3(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        is_unmodeled_mem_len_3_part_0(mnemonic) -> true,
+        is_unmodeled_mem_len_3_part_1(mnemonic) -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_4_part_0(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "ldnp") || bytes_equal(mnemonic, "stnp") || bytes_equal(mnemonic, "push") || bytes_equal(mnemonic, "popq") -> true,
+        bytes_equal(mnemonic, "popa") || bytes_equal(mnemonic, "popw") || bytes_equal(mnemonic, "popl") || bytes_equal(mnemonic, "popf") -> true,
+        bytes_equal(mnemonic, "ldrb") || bytes_equal(mnemonic, "ldrh") || bytes_equal(mnemonic, "strb") || bytes_equal(mnemonic, "strh") -> true,
+        bytes_equal(mnemonic, "ldur") || bytes_equal(mnemonic, "stur") || bytes_equal(mnemonic, "ldtr") || bytes_equal(mnemonic, "sttr") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_4_part_1(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "ldxr") || bytes_equal(mnemonic, "stxr") || bytes_equal(mnemonic, "ldax") || bytes_equal(mnemonic, "ldxp") -> true,
+        bytes_equal(mnemonic, "stxp") || bytes_equal(mnemonic, "ldar") || bytes_equal(mnemonic, "stlr") || bytes_equal(mnemonic, "ld1r") -> true,
+        bytes_equal(mnemonic, "ld2r") || bytes_equal(mnemonic, "ld3r") || bytes_equal(mnemonic, "ld4r") || bytes_equal(mnemonic, "swpb") -> true,
+        bytes_equal(mnemonic, "swph") || bytes_equal(mnemonic, "swpa") || bytes_equal(mnemonic, "swpl") || bytes_equal(mnemonic, "casb") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_4_part_2(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "cash") || bytes_equal(mnemonic, "casa") || bytes_equal(mnemonic, "casl") || bytes_equal(mnemonic, "casp") -> true,
+        bytes_equal(mnemonic, "xchg") || bytes_equal(mnemonic, "xadd") || bytes_equal(mnemonic, "xlat") || bytes_equal(mnemonic, "sidt") -> true,
+        bytes_equal(mnemonic, "movs") || bytes_equal(mnemonic, "lods") || bytes_equal(mnemonic, "stos") || bytes_equal(mnemonic, "scas") -> true,
+        bytes_equal(mnemonic, "cmps") || bytes_equal(mnemonic, "outs") || bytes_equal(mnemonic, "insb") || bytes_equal(mnemonic, "insw") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_4_part_3(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "insd") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_4(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        is_unmodeled_mem_len_4_part_0(mnemonic) -> true,
+        is_unmodeled_mem_len_4_part_1(mnemonic) -> true,
+        is_unmodeled_mem_len_4_part_2(mnemonic) -> true,
+        is_unmodeled_mem_len_4_part_3(mnemonic) -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_5_part_0(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "ldpsw") || bytes_equal(mnemonic, "pushq") || bytes_equal(mnemonic, "pushw") || bytes_equal(mnemonic, "pushl") -> true,
+        bytes_equal(mnemonic, "pushf") || bytes_equal(mnemonic, "pusha") || bytes_equal(mnemonic, "popal") || bytes_equal(mnemonic, "popad") -> true,
+        bytes_equal(mnemonic, "popfd") || bytes_equal(mnemonic, "enter") || bytes_equal(mnemonic, "leave") || bytes_equal(mnemonic, "ldrsb") -> true,
+        bytes_equal(mnemonic, "ldrsh") || bytes_equal(mnemonic, "ldrsw") || bytes_equal(mnemonic, "ldurb") || bytes_equal(mnemonic, "ldurh") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_5_part_1(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "sturb") || bytes_equal(mnemonic, "sturh") || bytes_equal(mnemonic, "ldtrb") || bytes_equal(mnemonic, "ldtrh") -> true,
+        bytes_equal(mnemonic, "sttrb") || bytes_equal(mnemonic, "sttrh") || bytes_equal(mnemonic, "ldapr") || bytes_equal(mnemonic, "stlur") -> true,
+        bytes_equal(mnemonic, "ldlar") || bytes_equal(mnemonic, "stllr") || bytes_equal(mnemonic, "ldxrb") || bytes_equal(mnemonic, "ldxrh") -> true,
+        bytes_equal(mnemonic, "stxrb") || bytes_equal(mnemonic, "stxrh") || bytes_equal(mnemonic, "ldaxr") || bytes_equal(mnemonic, "stlxr") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_5_part_2(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "ldaxp") || bytes_equal(mnemonic, "stlxp") || bytes_equal(mnemonic, "ldarb") || bytes_equal(mnemonic, "ldarh") -> true,
+        bytes_equal(mnemonic, "stlrb") || bytes_equal(mnemonic, "stlrh") || bytes_equal(mnemonic, "ld64b") || bytes_equal(mnemonic, "st64b") -> true,
+        bytes_equal(mnemonic, "swpal") || bytes_equal(mnemonic, "swpab") || bytes_equal(mnemonic, "swpah") || bytes_equal(mnemonic, "swplb") -> true,
+        bytes_equal(mnemonic, "swplh") || bytes_equal(mnemonic, "casal") || bytes_equal(mnemonic, "casab") || bytes_equal(mnemonic, "casah") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_5_part_3(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "caslb") || bytes_equal(mnemonic, "caslh") || bytes_equal(mnemonic, "caspa") || bytes_equal(mnemonic, "caspl") -> true,
+        bytes_equal(mnemonic, "ldadd") || bytes_equal(mnemonic, "ldclr") || bytes_equal(mnemonic, "ldeor") || bytes_equal(mnemonic, "ldset") -> true,
+        bytes_equal(mnemonic, "stadd") || bytes_equal(mnemonic, "stclr") || bytes_equal(mnemonic, "steor") || bytes_equal(mnemonic, "stset") -> true,
+        bytes_equal(mnemonic, "xlatb") || bytes_equal(mnemonic, "bound") || bytes_equal(mnemonic, "xsave") || bytes_equal(mnemonic, "movsb") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_5_part_4(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "movsw") || bytes_equal(mnemonic, "movsq") || bytes_equal(mnemonic, "lodsb") || bytes_equal(mnemonic, "lodsw") -> true,
+        bytes_equal(mnemonic, "lodsq") || bytes_equal(mnemonic, "lodsd") || bytes_equal(mnemonic, "stosb") || bytes_equal(mnemonic, "stosw") -> true,
+        bytes_equal(mnemonic, "stosq") || bytes_equal(mnemonic, "stosd") || bytes_equal(mnemonic, "scasb") || bytes_equal(mnemonic, "scasw") -> true,
+        bytes_equal(mnemonic, "scasq") || bytes_equal(mnemonic, "scasd") || bytes_equal(mnemonic, "cmpsb") || bytes_equal(mnemonic, "cmpsw") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_5_part_5(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "cmpsq") || bytes_equal(mnemonic, "outsb") || bytes_equal(mnemonic, "outsw") || bytes_equal(mnemonic, "outsd") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_5(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        is_unmodeled_mem_len_5_part_0(mnemonic) -> true,
+        is_unmodeled_mem_len_5_part_1(mnemonic) -> true,
+        is_unmodeled_mem_len_5_part_2(mnemonic) -> true,
+        is_unmodeled_mem_len_5_part_3(mnemonic) -> true,
+        is_unmodeled_mem_len_5_part_4(mnemonic) -> true,
+        is_unmodeled_mem_len_5_part_5(mnemonic) -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_6_part_0(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "pushfd") || bytes_equal(mnemonic, "pushal") || bytes_equal(mnemonic, "pushad") || bytes_equal(mnemonic, "ldursb") -> true,
+        bytes_equal(mnemonic, "ldursh") || bytes_equal(mnemonic, "ldursw") || bytes_equal(mnemonic, "ldtrsb") || bytes_equal(mnemonic, "ldtrsh") -> true,
+        bytes_equal(mnemonic, "ldtrsw") || bytes_equal(mnemonic, "ldaprb") || bytes_equal(mnemonic, "ldaprh") || bytes_equal(mnemonic, "ldapur") -> true,
+        bytes_equal(mnemonic, "stlurb") || bytes_equal(mnemonic, "stlurh") || bytes_equal(mnemonic, "ldlarb") || bytes_equal(mnemonic, "ldlarh") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_6_part_1(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "stllrb") || bytes_equal(mnemonic, "stllrh") || bytes_equal(mnemonic, "ldaxrb") || bytes_equal(mnemonic, "ldaxrh") -> true,
+        bytes_equal(mnemonic, "stlxrb") || bytes_equal(mnemonic, "stlxrh") || bytes_equal(mnemonic, "st64bv") || bytes_equal(mnemonic, "swpalb") -> true,
+        bytes_equal(mnemonic, "swpalh") || bytes_equal(mnemonic, "casalb") || bytes_equal(mnemonic, "casalh") || bytes_equal(mnemonic, "caspal") -> true,
+        bytes_equal(mnemonic, "ldaddb") || bytes_equal(mnemonic, "ldaddh") || bytes_equal(mnemonic, "ldadda") || bytes_equal(mnemonic, "ldaddl") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_6_part_2(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "ldclrb") || bytes_equal(mnemonic, "ldclrh") || bytes_equal(mnemonic, "ldclra") || bytes_equal(mnemonic, "ldclrl") -> true,
+        bytes_equal(mnemonic, "ldeorb") || bytes_equal(mnemonic, "ldeorh") || bytes_equal(mnemonic, "ldeora") || bytes_equal(mnemonic, "ldeorl") -> true,
+        bytes_equal(mnemonic, "ldsetb") || bytes_equal(mnemonic, "ldseth") || bytes_equal(mnemonic, "ldseta") || bytes_equal(mnemonic, "ldsetl") -> true,
+        bytes_equal(mnemonic, "ldsmax") || bytes_equal(mnemonic, "ldsmin") || bytes_equal(mnemonic, "ldumax") || bytes_equal(mnemonic, "ldumin") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_6_part_3(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "staddb") || bytes_equal(mnemonic, "staddh") || bytes_equal(mnemonic, "staddl") || bytes_equal(mnemonic, "stclrb") -> true,
+        bytes_equal(mnemonic, "stclrh") || bytes_equal(mnemonic, "stclrl") || bytes_equal(mnemonic, "steorb") || bytes_equal(mnemonic, "steorh") -> true,
+        bytes_equal(mnemonic, "steorl") || bytes_equal(mnemonic, "stsetb") || bytes_equal(mnemonic, "stseth") || bytes_equal(mnemonic, "stsetl") -> true,
+        bytes_equal(mnemonic, "stsmax") || bytes_equal(mnemonic, "stsmin") || bytes_equal(mnemonic, "stumax") || bytes_equal(mnemonic, "stumin") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_6_part_4(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "movnti") || bytes_equal(mnemonic, "movntq") || bytes_equal(mnemonic, "fxsave") || bytes_equal(mnemonic, "xsavec") -> true,
+        bytes_equal(mnemonic, "xsaves") || bytes_equal(mnemonic, "xrstor") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_6(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        is_unmodeled_mem_len_6_part_0(mnemonic) -> true,
+        is_unmodeled_mem_len_6_part_1(mnemonic) -> true,
+        is_unmodeled_mem_len_6_part_2(mnemonic) -> true,
+        is_unmodeled_mem_len_6_part_3(mnemonic) -> true,
+        is_unmodeled_mem_len_6_part_4(mnemonic) -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_7_part_0(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "ldaprsb") || bytes_equal(mnemonic, "ldaprsh") || bytes_equal(mnemonic, "ldaprsw") || bytes_equal(mnemonic, "ldapurb") -> true,
+        bytes_equal(mnemonic, "ldapurh") || bytes_equal(mnemonic, "st64bv0") || bytes_equal(mnemonic, "ldaddab") || bytes_equal(mnemonic, "ldaddah") -> true,
+        bytes_equal(mnemonic, "ldaddlb") || bytes_equal(mnemonic, "ldaddlh") || bytes_equal(mnemonic, "ldaddal") || bytes_equal(mnemonic, "ldclrab") -> true,
+        bytes_equal(mnemonic, "ldclrah") || bytes_equal(mnemonic, "ldclrlb") || bytes_equal(mnemonic, "ldclrlh") || bytes_equal(mnemonic, "ldclral") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_7_part_1(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "ldeorab") || bytes_equal(mnemonic, "ldeorah") || bytes_equal(mnemonic, "ldeorlb") || bytes_equal(mnemonic, "ldeorlh") -> true,
+        bytes_equal(mnemonic, "ldeoral") || bytes_equal(mnemonic, "ldsetab") || bytes_equal(mnemonic, "ldsetah") || bytes_equal(mnemonic, "ldsetlb") -> true,
+        bytes_equal(mnemonic, "ldsetlh") || bytes_equal(mnemonic, "ldsetal") || bytes_equal(mnemonic, "ldsmaxb") || bytes_equal(mnemonic, "ldsmaxh") -> true,
+        bytes_equal(mnemonic, "ldsmaxa") || bytes_equal(mnemonic, "ldsmaxl") || bytes_equal(mnemonic, "ldsminb") || bytes_equal(mnemonic, "ldsminh") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_7_part_2(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "ldsmina") || bytes_equal(mnemonic, "ldsminl") || bytes_equal(mnemonic, "ldumaxb") || bytes_equal(mnemonic, "ldumaxh") -> true,
+        bytes_equal(mnemonic, "ldumaxa") || bytes_equal(mnemonic, "ldumaxl") || bytes_equal(mnemonic, "lduminb") || bytes_equal(mnemonic, "lduminh") -> true,
+        bytes_equal(mnemonic, "ldumina") || bytes_equal(mnemonic, "lduminl") || bytes_equal(mnemonic, "staddlb") || bytes_equal(mnemonic, "staddlh") -> true,
+        bytes_equal(mnemonic, "stclrlb") || bytes_equal(mnemonic, "stclrlh") || bytes_equal(mnemonic, "steorlb") || bytes_equal(mnemonic, "steorlh") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_7_part_3(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "stsetlb") || bytes_equal(mnemonic, "stsetlh") || bytes_equal(mnemonic, "stsmaxb") || bytes_equal(mnemonic, "stsmaxh") -> true,
+        bytes_equal(mnemonic, "stsmaxl") || bytes_equal(mnemonic, "stsminb") || bytes_equal(mnemonic, "stsminh") || bytes_equal(mnemonic, "stsminl") -> true,
+        bytes_equal(mnemonic, "stumaxb") || bytes_equal(mnemonic, "stumaxh") || bytes_equal(mnemonic, "stumaxl") || bytes_equal(mnemonic, "stuminb") -> true,
+        bytes_equal(mnemonic, "stuminh") || bytes_equal(mnemonic, "stuminl") || bytes_equal(mnemonic, "cmpxchg") || bytes_equal(mnemonic, "movntdq") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_7_part_4(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "fxrstor") || bytes_equal(mnemonic, "xrstors") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_7(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        is_unmodeled_mem_len_7_part_0(mnemonic) -> true,
+        is_unmodeled_mem_len_7_part_1(mnemonic) -> true,
+        is_unmodeled_mem_len_7_part_2(mnemonic) -> true,
+        is_unmodeled_mem_len_7_part_3(mnemonic) -> true,
+        is_unmodeled_mem_len_7_part_4(mnemonic) -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_8_part_0(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "ldapursb") || bytes_equal(mnemonic, "ldapursh") || bytes_equal(mnemonic, "ldapursw") || bytes_equal(mnemonic, "ldaddalb") -> true,
+        bytes_equal(mnemonic, "ldaddalh") || bytes_equal(mnemonic, "ldclralb") || bytes_equal(mnemonic, "ldclralh") || bytes_equal(mnemonic, "ldeoralb") -> true,
+        bytes_equal(mnemonic, "ldeoralh") || bytes_equal(mnemonic, "ldsetalb") || bytes_equal(mnemonic, "ldsetalh") || bytes_equal(mnemonic, "ldsmaxab") -> true,
+        bytes_equal(mnemonic, "ldsmaxah") || bytes_equal(mnemonic, "ldsmaxlb") || bytes_equal(mnemonic, "ldsmaxlh") || bytes_equal(mnemonic, "ldsmaxal") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_8_part_1(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "ldsminab") || bytes_equal(mnemonic, "ldsminah") || bytes_equal(mnemonic, "ldsminlb") || bytes_equal(mnemonic, "ldsminlh") -> true,
+        bytes_equal(mnemonic, "ldsminal") || bytes_equal(mnemonic, "ldumaxab") || bytes_equal(mnemonic, "ldumaxah") || bytes_equal(mnemonic, "ldumaxlb") -> true,
+        bytes_equal(mnemonic, "ldumaxlh") || bytes_equal(mnemonic, "ldumaxal") || bytes_equal(mnemonic, "lduminab") || bytes_equal(mnemonic, "lduminah") -> true,
+        bytes_equal(mnemonic, "lduminlb") || bytes_equal(mnemonic, "lduminlh") || bytes_equal(mnemonic, "lduminal") || bytes_equal(mnemonic, "stsmaxlb") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_8_part_2(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "stsmaxlh") || bytes_equal(mnemonic, "stsminlb") || bytes_equal(mnemonic, "stsminlh") || bytes_equal(mnemonic, "stumaxlb") -> true,
+        bytes_equal(mnemonic, "stumaxlh") || bytes_equal(mnemonic, "stuminlb") || bytes_equal(mnemonic, "stuminlh") || bytes_equal(mnemonic, "movntdqa") -> true,
+        bytes_equal(mnemonic, "xsaveopt") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_8(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        is_unmodeled_mem_len_8_part_0(mnemonic) -> true,
+        is_unmodeled_mem_len_8_part_1(mnemonic) -> true,
+        is_unmodeled_mem_len_8_part_2(mnemonic) -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_9(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "ldsmaxalb") || bytes_equal(mnemonic, "ldsmaxalh") || bytes_equal(mnemonic, "ldsminalb") || bytes_equal(mnemonic, "ldsminalh") ->
+            true,
+        bytes_equal(mnemonic, "ldumaxalb") || bytes_equal(mnemonic, "ldumaxalh") || bytes_equal(mnemonic, "lduminalb") || bytes_equal(mnemonic, "lduminalh") ->
+            true,
+        bytes_equal(mnemonic, "cmpxchg8b") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_mem_len_10(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "cmpxchg16b") -> true,
+        _ -> false
+    }
+}
+
+machine is_unmodeled_memory_access_mnemonic(
+    mnemonic: @[u8]
+) -> bool
+    reaches none
+{
+    match mnemonic.length {
+        3u64 -> is_unmodeled_mem_len_3(mnemonic),
+        4u64 -> is_unmodeled_mem_len_4(mnemonic),
+        5u64 -> is_unmodeled_mem_len_5(mnemonic),
+        6u64 -> is_unmodeled_mem_len_6(mnemonic),
+        7u64 -> is_unmodeled_mem_len_7(mnemonic),
+        8u64 -> is_unmodeled_mem_len_8(mnemonic),
+        9u64 -> is_unmodeled_mem_len_9(mnemonic),
+        10u64 -> is_unmodeled_mem_len_10(mnemonic),
+        _ -> false
+    }
+}
+
+machine lookup_core_branch_and_arith(
+    mnemonic: @[u8]
+) -> AsmCatalogEntry
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "sub") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_SUBTRACT,
+                shape_payload: 0u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_NONE,
+                operand_table: OPERANDS_NONE,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_ARITHMETIC_RESULT,
+                clobber_table: CLOBBERS_RFLAGS
+            }),
+        bytes_equal(mnemonic, "subs") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_SUBTRACT_THREE_OPERAND,
+                shape_payload: 0u16,
+                target: |scratch_registers|::ASM_TARGET_AARCH64,
+                required_authority: ASM_AUTHORITY_NONE,
+                operand_table: OPERANDS_NONE,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_ARITHMETIC_RESULT,
+                clobber_table: CLOBBERS_NZCV
+            }),
+        bytes_equal(mnemonic, "cmp") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_COMPARE,
+                shape_payload: 0u16,
+                target: ASM_TARGET_ANY,
+                required_authority: ASM_AUTHORITY_NONE,
+                operand_table: OPERANDS_NONE,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_ARITHMETIC_RESULT,
+                clobber_table: CLOBBERS_NONE
+            }),
+        bytes_equal(mnemonic, "test") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_TEST,
+                shape_payload: 0u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_NONE,
+                operand_table: OPERANDS_NONE,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_ARITHMETIC_RESULT,
+                clobber_table: CLOBBERS_RFLAGS
+            }),
+        bytes_equal(mnemonic, "b") -> entry_contract(contract_without_side_effects(ASM_SHAPE_JUMP_STATE, 0u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "b.eq") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_JUMP_ZERO_FLAG,
+                shape_payload: 1u16,
+                target: |scratch_registers|::ASM_TARGET_AARCH64,
+                required_authority: ASM_AUTHORITY_NONE,
+                operand_table: OPERANDS_NONE,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_ZERO_FLAG_BRANCH,
+                clobber_table: CLOBBERS_NONE
+            }),
+        bytes_equal(mnemonic, "b.ne") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_JUMP_ZERO_FLAG,
+                shape_payload: 0u16,
+                target: |scratch_registers|::ASM_TARGET_AARCH64,
+                required_authority: ASM_AUTHORITY_NONE,
+                operand_table: OPERANDS_NONE,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_ZERO_FLAG_BRANCH,
+                clobber_table: CLOBBERS_NONE
+            }),
+        bytes_equal(mnemonic, "add") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_ADD,
+                shape_payload: 0u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_NONE,
+                operand_table: OPERANDS_NONE,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_ARITHMETIC_RESULT,
+                clobber_table: CLOBBERS_RFLAGS
+            }),
+        bytes_equal(mnemonic, "jz") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_JUMP_ZERO_FLAG,
+                shape_payload: 1u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_NONE,
+                operand_table: OPERANDS_NONE,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_ZERO_FLAG_BRANCH,
+                clobber_table: CLOBBERS_NONE
+            }),
+        bytes_equal(mnemonic, "jnz") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_JUMP_ZERO_FLAG,
+                shape_payload: 0u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_NONE,
+                operand_table: OPERANDS_NONE,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_ZERO_FLAG_BRANCH,
+                clobber_table: CLOBBERS_NONE
+            }),
+        bytes_equal(mnemonic, "jmp") -> entry_contract(contract_without_side_effects(ASM_SHAPE_JUMP_STATE, 0u16, ASM_TARGET_ANY)),
+        bytes_equal(mnemonic, "hlt") -> entry_contract(contract_machine_authority(ASM_SHAPE_HALT, 0u16, ASM_TARGET_ANY, OPERANDS_NONE, CLOBBERS_NONE)),
+        bytes_equal(mnemonic, "swapgs") ->
+            entry_contract(contract_machine_authority(ASM_SHAPE_SWAP_GS_BASE, 0u16, |scratch_registers|::ASM_TARGET_X86_64, OPERANDS_NONE, CLOBBERS_NONE)),
+        bytes_equal(mnemonic, "int") ->
+            entry_contract(contract_machine_authority(
+                ASM_SHAPE_SOFTWARE_INTERRUPT,
+                0u16,
+                |scratch_registers|::ASM_TARGET_X86_64,
+                OPERANDS_SOFTWARE_INTERRUPT,
+                CLOBBERS_NONE
+            )),
+        _ -> entry_none()
+    }
+}
+
+machine lookup_core_io_fence_control(
+    mnemonic: @[u8]
+) -> AsmCatalogEntry
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "out") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_PORT_OUT,
+                shape_payload: 0u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_PORT_IO,
+                operand_table: OPERANDS_PORT_OUT,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_NONE,
+                clobber_table: CLOBBERS_PORT_OUT
+            }),
+        bytes_equal(mnemonic, "in") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_PORT_IN,
+                shape_payload: 0u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_PORT_IO,
+                operand_table: OPERANDS_PORT_IN,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_NONE,
+                clobber_table: CLOBBERS_PORT_IN
+            }),
+        bytes_equal(mnemonic, "outw") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_PORT_OUT16,
+                shape_payload: 0u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_PORT_IO,
+                operand_table: OPERANDS_PORT_OUT16,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_NONE,
+                clobber_table: CLOBBERS_PORT_OUT
+            }),
+        bytes_equal(mnemonic, "inw") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_PORT_IN16,
+                shape_payload: 0u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_PORT_IO,
+                operand_table: OPERANDS_PORT_IN16,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_NONE,
+                clobber_table: CLOBBERS_PORT_IN
+            }),
+        bytes_equal(mnemonic, "outl") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_PORT_OUT32,
+                shape_payload: 0u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_PORT_IO,
+                operand_table: OPERANDS_PORT_OUT32,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_NONE,
+                clobber_table: CLOBBERS_PORT_OUT
+            }),
+        bytes_equal(mnemonic, "inl") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_PORT_IN32,
+                shape_payload: 0u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_PORT_IO,
+                operand_table: OPERANDS_PORT_IN32,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_NONE,
+                clobber_table: CLOBBERS_PORT_IN
+            }),
+        bytes_equal(mnemonic, "rdtsc") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_TIME_STAMP_COUNTER_READ,
+                shape_payload: 0u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_NONE,
+                operand_table: OPERANDS_RDTSC,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_NONE,
+                clobber_table: CLOBBERS_RDTSC
+            }),
+        bytes_equal(mnemonic, "lfence") -> entry_contract(asm_contract_memory_fence(|register_operations|::FENCE_LOAD)),
+        bytes_equal(mnemonic, "sfence") -> entry_contract(asm_contract_memory_fence(|register_operations|::FENCE_STORE)),
+        bytes_equal(mnemonic, "mfence") -> entry_contract(asm_contract_memory_fence(|register_operations|::FENCE_FULL)),
+        bytes_equal(mnemonic, "dmb") -> entry_contract(asm_contract_memory_fence(|register_operations|::FENCE_AARCH64_FULL)),
+        bytes_equal(mnemonic, "cli") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_INTERRUPT_CONTROL,
+                shape_payload: |register_operations|::INT_CTRL_DISABLE as u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_MACHINE_OWNER,
+                operand_table: OPERANDS_NONE,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_DISABLE,
+                flags_data_flow: ASM_FLAGS_FLOW_NONE,
+                clobber_table: CLOBBERS_NONE
+            }),
+        bytes_equal(mnemonic, "sti") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_INTERRUPT_CONTROL,
+                shape_payload: |register_operations|::INT_CTRL_ENABLE as u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_MACHINE_OWNER,
+                operand_table: OPERANDS_NONE,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_ENABLE_AFTER_NEXT,
+                flags_data_flow: ASM_FLAGS_FLOW_NONE,
+                clobber_table: CLOBBERS_NONE
+            }),
+        bytes_equal(mnemonic, "popfq") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_FLAGS_RESTORE,
+                shape_payload: 0u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_MACHINE_OWNER,
+                operand_table: OPERANDS_FLAGS_RESTORE,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_RESTORE_FROM_OPERAND,
+                flags_data_flow: ASM_FLAGS_FLOW_RESTORE_FROM_OPERAND,
+                clobber_table: CLOBBERS_FLAGS_OPERAND
+            }),
+        bytes_equal(mnemonic, "rdmsr") ->
+            entry_contract(contract_machine_authority(ASM_SHAPE_MSR_READ, 0u16, |scratch_registers|::ASM_TARGET_X86_64, OPERANDS_MSR_READ, CLOBBERS_MSR_READ)),
+        bytes_equal(mnemonic, "wrmsr") ->
+            entry_contract(contract_machine_authority(ASM_SHAPE_MSR_WRITE, 0u16, |scratch_registers|::ASM_TARGET_X86_64, OPERANDS_MSR_WRITE, CLOBBERS_MSR_WRITE)),
+        _ -> entry_none()
+    }
+}
+
+machine lookup_core_system_and_memory(
+    mnemonic: @[u8]
+) -> AsmCatalogEntry
+    reaches none
+{
+    transition {
+        bytes_equal(mnemonic, "serialize") ->
+            entry_contract(contract_without_side_effects(
+                ASM_SHAPE_INSTRUCTION_SERIALIZATION,
+                ASM_SERIALIZATION_SERIALIZE as u16,
+                |scratch_registers|::ASM_TARGET_X86_64
+            )),
+        bytes_equal(mnemonic, "isb") ->
+            entry_contract(contract_without_side_effects(
+                ASM_SHAPE_INSTRUCTION_SERIALIZATION,
+                ASM_SERIALIZATION_ISB as u16,
+                |scratch_registers|::ASM_TARGET_AARCH64
+            )),
+        bytes_equal(mnemonic, "pause") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_SCHEDULING_HINT, ASM_HINT_SPIN_PAUSE as u16, |scratch_registers|::ASM_TARGET_X86_64)),
+        bytes_equal(mnemonic, "yield") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_SCHEDULING_HINT, ASM_HINT_YIELD as u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "nop") -> entry_contract(contract_without_side_effects(ASM_SHAPE_SCHEDULING_HINT, ASM_HINT_NOP as u16, ASM_TARGET_ANY)),
+        bytes_equal(mnemonic, "wfe") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_SCHEDULING_HINT, ASM_HINT_WAIT_FOR_EVENT as u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "wfi") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_SCHEDULING_HINT, ASM_HINT_WAIT_FOR_INTERRUPT as u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "sev") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_SCHEDULING_HINT, ASM_HINT_SEND_EVENT as u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "sevl") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_SCHEDULING_HINT, ASM_HINT_SEND_EVENT_LOCAL as u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "wbinvd") ->
+            entry_contract(contract_machine_authority(
+                ASM_SHAPE_CACHE_OPERATION,
+                ASM_CACHE_WRITE_BACK_INVALIDATE as u16,
+                |scratch_registers|::ASM_TARGET_X86_64,
+                OPERANDS_NONE,
+                CLOBBERS_NONE
+            )),
+        bytes_equal(mnemonic, "invd") ->
+            entry_contract(contract_machine_authority(
+                ASM_SHAPE_CACHE_OPERATION,
+                ASM_CACHE_INVALIDATE as u16,
+                |scratch_registers|::ASM_TARGET_X86_64,
+                OPERANDS_NONE,
+                CLOBBERS_NONE
+            )),
+        bytes_equal(mnemonic, "wbnoinvd") ->
+            entry_contract(contract_machine_authority(
+                ASM_SHAPE_CACHE_OPERATION,
+                ASM_CACHE_WRITE_BACK_NO_INVALIDATE as u16,
+                |scratch_registers|::ASM_TARGET_X86_64,
+                OPERANDS_NONE,
+                CLOBBERS_NONE
+            )),
+        bytes_equal(mnemonic, "sgdt") ->
+            entry_contract(contract_machine_authority(
+                ASM_SHAPE_GLOBAL_DESCRIPTOR_TABLE,
+                |register_operations|::GDT_STORE as u16,
+                |scratch_registers|::ASM_TARGET_X86_64,
+                OPERANDS_GDTR_STORE,
+                CLOBBERS_IDT_DESCRIPTOR
+            )),
+        bytes_equal(mnemonic, "lgdt") ->
+            entry_contract(contract_machine_authority(
+                ASM_SHAPE_GLOBAL_DESCRIPTOR_TABLE,
+                |register_operations|::GDT_LOAD as u16,
+                |scratch_registers|::ASM_TARGET_X86_64,
+                OPERANDS_GDTR_LOAD,
+                CLOBBERS_IDT_DESCRIPTOR
+            )),
+        bytes_equal(mnemonic, "lidt") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_DERIVER_ONLY,
+                shape: ASM_SHAPE_DESCRIPTOR_TABLE_LOAD,
+                shape_payload: 0u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_IDT_CONTROL,
+                operand_table: OPERANDS_IDT_DESCRIPTOR,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_NONE,
+                clobber_table: CLOBBERS_IDT_DESCRIPTOR
+            }),
+        bytes_equal(mnemonic, "fxsave64") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_FX_STATE,
+                shape_payload: |register_operations|::FX_SAVE as u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_NONE,
+                operand_table: OPERANDS_FXSAVE,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_NONE,
+                clobber_table: CLOBBERS_FXSTATE
+            }),
+        bytes_equal(mnemonic, "fxrstor64") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_FX_STATE,
+                shape_payload: |register_operations|::FX_RESTORE as u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_NONE,
+                operand_table: OPERANDS_FXRSTOR,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_NONE,
+                clobber_table: CLOBBERS_FXSTATE
+            }),
+        bytes_equal(mnemonic, "iretq") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_PRIVILEGE_EXIT,
+                shape_payload: |register_operations|::PRIV_EXIT_IRETQ as u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_MACHINE_AND_INTERRUPT_CONTROL,
+                operand_table: OPERANDS_IRETQ,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_RESTORE_FROM_OPERAND,
+                flags_data_flow: ASM_FLAGS_FLOW_RESTORE_FROM_OPERAND,
+                clobber_table: CLOBBERS_NONE
+            }),
+        bytes_equal(mnemonic, "sysret") || bytes_equal(mnemonic, "sysretq") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_USER_CHECKED,
+                shape: ASM_SHAPE_PRIVILEGE_EXIT,
+                shape_payload: |register_operations|::PRIV_EXIT_SYSRETQ as u16,
+                target: |scratch_registers|::ASM_TARGET_X86_64,
+                required_authority: ASM_AUTHORITY_MACHINE_AND_INTERRUPT_CONTROL,
+                operand_table: OPERANDS_SYSRET,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_RESTORE_FROM_OPERAND,
+                flags_data_flow: ASM_FLAGS_FLOW_RESTORE_FROM_OPERAND,
+                clobber_table: CLOBBERS_SYSRET
+            }),
+        bytes_equal(mnemonic, "eret") ->
+            entry_contract(AsmInstructionContract {
+                availability: ASM_AVAIL_DERIVER_ONLY,
+                shape: ASM_SHAPE_DERIVED_EXIT,
+                shape_payload: 0u16,
+                target: |scratch_registers|::ASM_TARGET_AARCH64,
+                required_authority: ASM_AUTHORITY_MACHINE_OWNER,
+                operand_table: OPERANDS_NONE,
+                memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                memory_ordering_fence: 0u8,
+                interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                flags_data_flow: ASM_FLAGS_FLOW_NONE,
+                clobber_table: CLOBBERS_NONE
+            }),
+        bytes_equal(mnemonic, "ret") -> entry_contract(contract_without_side_effects(ASM_SHAPE_CHECKED_RETURN, 0u16, ASM_TARGET_ANY)),
+        bytes_equal(mnemonic, "mov") || bytes_equal(mnemonic, "movq") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_REGISTER_MOVE, 0u16, ASM_TARGET_ANY)),
+        bytes_equal(mnemonic, "ldr") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_MEMORY_TRANSFER, ASM_MEMORY_TRANSFER_LOAD as u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        bytes_equal(mnemonic, "str") ->
+            entry_contract(contract_without_side_effects(ASM_SHAPE_MEMORY_TRANSFER, ASM_MEMORY_TRANSFER_STORE as u16, |scratch_registers|::ASM_TARGET_AARCH64)),
+        is_hidden_control_exit_mnemonic(mnemonic) -> entry_refused(ASM_REFUSAL_HIDDEN_CONTROL_EXIT),
+        is_unmodeled_memory_access_mnemonic(mnemonic) -> entry_refused(ASM_REFUSAL_UNMODELED_MEMORY_ACCESS),
+        _ -> entry_none()
+    }
+}
+
+machine lookup_core_or_refusal(
+    mnemonic: @[u8]
+) -> AsmCatalogEntry
+    reaches none
+{
+    let branch_entry: AsmCatalogEntry = lookup_core_branch_and_arith(mnemonic);
+    transition branch_entry.entry_kind != ASM_CATALOG_NONE {
+        true -> branch_entry,
+        _ -> {
+            let io_entry: AsmCatalogEntry = lookup_core_io_fence_control(mnemonic);
+            transition io_entry.entry_kind != ASM_CATALOG_NONE {
+                true -> io_entry,
+                _ -> lookup_core_system_and_memory(mnemonic)
+            }
+        }
+    }
+}
+
+// --- asm_catalog_entry ------------------------------------------------------
+
+public machine asm_catalog_entry(
+    mnemonic: @[u8]
+) -> AsmCatalogEntry
+    reaches none
+{
+    let ctrl_read: AsmCodeResult = asm_control_reg_from_read_mnemonic(mnemonic);
+    let ctrl_write: AsmCodeResult = asm_control_reg_from_write_mnemonic(mnemonic);
+    transition {
+        ctrl_read.found ->
+            entry_contract(contract_machine_authority(
+                ASM_SHAPE_CONTROL_REGISTER_READ,
+                ctrl_read.code as u16,
+                |scratch_registers|::ASM_TARGET_X86_64,
+                OPERANDS_CONTROL_REG_READ,
+                CLOBBERS_CONTROL_REG_READ
+            )),
+        ctrl_write.found ->
+            entry_contract(contract_machine_authority(
+                ASM_SHAPE_CONTROL_REGISTER_WRITE,
+                ctrl_write.code as u16,
+                |scratch_registers|::ASM_TARGET_X86_64,
+                OPERANDS_CONTROL_REG_WRITE,
+                CLOBBERS_CONTROL_REG_WRITE
+            )),
+        _ -> lookup_system_or_packed_or_core(mnemonic)
+    }
+
+    machine lookup_system_or_packed_or_core(
+        mnemonic: @[u8]
+    ) -> AsmCatalogEntry
+        reaches none
+    {
+        let sys_read: |register_operations|::SysRegResult = asm_sysreg_from_read_mnemonic(mnemonic);
+        transition sys_read.found {
+            true -> {
+                transition {
+                    sys_read.catalog_id == |register_operations|::SYSREG_RFLAGS ->
+                        entry_contract(AsmInstructionContract {
+                            availability: ASM_AVAIL_USER_CHECKED,
+                            shape: ASM_SHAPE_FLAGS_SNAPSHOT,
+                            shape_payload: 0u16,
+                            target: |scratch_registers|::ASM_TARGET_X86_64,
+                            required_authority: ASM_AUTHORITY_NONE,
+                            operand_table: OPERANDS_FLAGS_SNAPSHOT,
+                            memory_ordering_kind: ASM_MEM_ORDERING_NONE,
+                            memory_ordering_fence: 0u8,
+                            interrupt_flag_effect: ASM_IF_EFFECT_NONE,
+                            flags_data_flow: ASM_FLAGS_FLOW_SNAPSHOT_TO_OPERAND,
+                            clobber_table: CLOBBERS_FLAGS_OPERAND
+                        }),
+                    sys_read.catalog_id >= |register_operations|::SYSREG_CR0 -> entry_none(),
+                    _ ->
+                        entry_contract(contract_machine_authority(
+                            ASM_SHAPE_SYSTEM_REGISTER_READ,
+                            sys_read.catalog_id as u16,
+                            |scratch_registers|::ASM_TARGET_AARCH64,
+                            OPERANDS_SYSTEM_REG_READ,
+                            CLOBBERS_SYSTEM_REG_READ
+                        ))
+                }
+            },
+            _ -> {
+                let sys_write: |register_operations|::SysRegResult = asm_sysreg_from_write_mnemonic(mnemonic);
+                transition sys_write.found && sys_write.catalog_id != |register_operations|::SYSREG_RFLAGS {
+                    true -> {
+                        transition sys_write.catalog_id >= |register_operations|::SYSREG_CR0 {
+                            true -> entry_none(),
+                            _ ->
+                                entry_contract(contract_machine_authority(
+                                    ASM_SHAPE_SYSTEM_REGISTER_WRITE,
+                                    sys_write.catalog_id as u16,
+                                    |scratch_registers|::ASM_TARGET_AARCH64,
+                                    OPERANDS_SYSTEM_REG_WRITE,
+                                    CLOBBERS_SYSTEM_REG_WRITE
+                                ))
+                        }
+                    },
+                    _ -> {
+                        let packed: |packed_intrinsics|::PackedIntegerResult = |packed_intrinsics|::packed_integer_from_mnemonic(mnemonic);
+                        transition packed.found {
+                            true -> entry_contract(contract_without_side_effects(ASM_SHAPE_PACKED_INTEGER, packed.primitive, ASM_TARGET_ANY)),
+                            _ -> lookup_core_or_refusal(mnemonic)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- X86FlagsEnvironment ----------------------------------------------------
+
+public machine x86_flags_env_new(
+    rflags: u64
+) -> X86FlagsEnvironmentResult
+    reaches none
+{
+    transition (rflags & 2u64) == 0u64 || (rflags & ~X86_FLAGS_ENV_VALID_MASK) != 0u64 {
+        true -> X86FlagsEnvironmentResult {
+                valid: false,
+                environment: X86FlagsEnvironment { rflags: 0u64 }
+            },
+        _ -> X86FlagsEnvironmentResult {
+                valid: true,
+                environment: X86FlagsEnvironment { rflags: rflags }
+            }
+    }
+}
+
+public machine x86_flags_env_snapshot(
+    environment: X86FlagsEnvironment
+) -> u64
+    reaches none
+{
+    environment.rflags & ~((1u64 << 16u64) | (1u64 << 17u64))
+}
+
+public machine x86_flags_env_restore_arithmetic_bits(
+    environment: X86FlagsEnvironment,
+    image: u64
+) -> X86FlagsEnvironment
+    reaches none
+{
+    X86FlagsEnvironment {
+        rflags: (environment.rflags & ~X86_FLAGS_ARITHMETIC_MASK) | (image & X86_FLAGS_ARITHMETIC_MASK)
+    }
+}
