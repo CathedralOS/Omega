@@ -1,0 +1,3 @@
+public machine value()->u8 {42}
+machine part(a: @[u8]) { let x: @[u8] = a[0..3]; }
+use leaf.omg as root;

@@ -1,0 +1,2 @@
+public machine value()->u8 {42}
+const TEXT: [u8; 3]=r##"use"##;
