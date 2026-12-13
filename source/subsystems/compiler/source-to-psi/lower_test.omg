@@ -1888,6 +1888,58 @@ machine lower_linear_argument_postcondition(
     require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
 }
 
+machine lower_record_field_operands(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let cast: @[u8] = "data V [copy] { tag:u8; } data S [copy] { a:u32; b:u32; } machine read(w:u8) -> u8 { w } machine make(v:V,w:u8) -> S { S { a:v.tag as u32, b:read(w) as u32 } }";
+    let chain: @[u8] = "data V [copy] { tag:u8; } data S [copy] { n:u32; } machine make(v:V) -> S { S { n:v.tag as u32 as u8 as u32 } }";
+    let missing: @[u8] = "data V [copy] { tag:u8; } data S [copy] { n:u32; } machine make(v:V) -> S { S { n:v.tag } }";
+    let wrong: @[u8] = "data V [copy] { tag:u8; } data S [copy] { n:u32; } machine make(v:V) -> S { S { n:v.tag as u64 } }";
+    mutable cs: |cst|::CheckState;
+    require_true(|index|::scan_file(cast, ts, prog));
+    let first: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(cast, prog, mono, first, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    require_true(|index|::scan_file(chain, ts, prog));
+    let second: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(chain, prog, mono, second, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    require_true(|index|::scan_file(missing, ts, prog));
+    let third: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(missing, prog, mono, third, ts, ir) && !ir.ok);
+    require_true(|index|::scan_file(wrong, ts, prog));
+    let fourth: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(wrong, prog, mono, fourth, ts, ir) && !ir.ok);
+}
+
+machine lower_nested_record_operands(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let nested: @[u8] = "data V [copy] { tag:u8; } data S [copy] { n:u32; } data Pair [copy] { a:S; b:S; } machine read(w:u8) -> u8 { w } machine make(v:V,w:u8) -> Pair { Pair { a:S { n:v.tag as u32 * 2 }, b:S { n:read(w) as u32 } } }";
+    mutable cs: |cst|::CheckState;
+    require_true(|index|::scan_file(nested, ts, prog));
+    let did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(nested, prog, mono, did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+
+    // A plus immediately after the carrier must introduce a domain.
+    let malformed: @[u8] = "data V [copy] { tag:u8; } data S [copy] { n:u32; } data Pair [copy] { a:S; b:S; } machine read(w:u8) -> u8 { w } machine make(v:V,w:u8) -> Pair { Pair { a:S { n:v.tag as u32 + 1 }, b:S { n:read(w) as u32 } } }";
+    require_true(|index|::scan_file(malformed, ts, prog));
+    let bad_did: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(malformed, prog, mono, bad_did, ts, ir) && !ir.ok);
+}
+
 machine lower_deep_record_initializer(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

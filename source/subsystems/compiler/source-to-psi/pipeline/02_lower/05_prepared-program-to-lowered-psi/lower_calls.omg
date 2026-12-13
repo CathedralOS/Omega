@@ -1352,10 +1352,6 @@ public machine lower_inline_record_lit_by_did(
             ts,
             cur + 4
         ));
-        let sub_call_exp: u16 = match is_sub_call && call_followed_by_infix(ts, vi) {
-            true -> |psi|::TY_NONE,
-            _ -> fi.type_id
-        };
         let cal_res: WitExprRes = match fi.found && fw_k == |arena|::SOME_FW_CALLABLE {
             true -> lower_some_callable_init(src, prog, ts, vi, fi.type_id, fw_r as u64, did, base, ir),
             _ -> WitExprRes {
@@ -1390,9 +1386,9 @@ public machine lower_inline_record_lit_by_did(
                     _ -> lower_inline_sum_case(src, prog, mono, prov, ts, vi, base, fi.type_id, ir)
                 },
             is_sub_rec -> |lcac|::lower_nested_inline_rec(src, prog, mono, ts, vi, base, fi.type_id, ir),
-            is_q_pcall && vi < 4086 -> lower_rec_field_path_call(src, prog, mono, prov, ts, vi + 4, vi + 6, vi + 8, f_pos, base, sub_call_exp, ir),
-            is_member_call && vi < 4091 -> lower_rec_field_path_call(src, prog, mono, prov, ts, vi, vi + 2, vi + 4, f_pos, base, sub_call_exp, ir),
-            is_sub_call -> |lcac|::lower_acyclic_call(src, prog, mono, ts, vi, base, sub_call_exp, ir),
+            is_q_pcall && vi < 4086 -> lower_rec_field_path_call(src, prog, mono, prov, ts, vi + 4, vi + 6, vi + 8, f_pos, base, |psi|::TY_NONE, ir),
+            is_member_call && vi < 4091 -> lower_rec_field_path_call(src, prog, mono, prov, ts, vi, vi + 2, vi + 4, f_pos, base, |psi|::TY_NONE, ir),
+            is_sub_call -> |lcac|::lower_acyclic_call(src, prog, mono, ts, vi, base, |psi|::TY_NONE, ir),
             is_sub_match -> |lcac|::lower_rec_field_match(src, prog, mono, ts, vi, base, fi.type_id, ir),
             is_sub_at -> |lcst|::lower_borrow_expr(src, prog, ts, vi, base, fi.type_id, ir),
             // A projection has its own type. Only the completed expression,
@@ -1400,30 +1396,13 @@ public machine lower_inline_record_lit_by_did(
             is_sub_fld -> |lcac|::lower_field_read_ex_mono(src, prog, mono, ts, vi, base, |psi|::TY_NONE, false, ir),
             _ -> |lcac|::lower_acyclic_val_expr(src, prog, ts, vi, base, fi.type_id, ir)
         };
-        let sc_val: |lcor|::ExprResult = match {
-            is_sub_call && raw_val.val_id > 0 && raw_val.type_id == |psi|::TY_BOOL && raw_val.next_tok < 4094 && (|lcor|::tok_kind(ts, raw_val.next_tok) == |lex|::TOK_AMP2 || |lcor|::tok_kind(ts, raw_val.next_tok) == |lex|::TOK_PIPE2) ->
-                walk_sc_rec(src, prog, mono, ts, raw_val, base, ir),
-            (is_sub_call || is_sub_fld) && raw_val.val_id > 0 && raw_val.next_tok < 4094 && |lcor|::infix_bp(|lcor|::tok_kind(ts, raw_val.next_tok)) > 0 ->
-                |lcac|::lower_acyclic_pratt_from(
-                    src,
-                    prog,
-                    ts,
-                    |lcor|::PrattState {
-                        mode: 1,
-                        tok: raw_val.next_tok,
-                        val_id: raw_val.val_id,
-                        type_id: raw_val.type_id
-                    },
-                    fi.type_id,
-                    base,
-                    ir
-                ),
+        let operand: |lcor|::ExprResult = match is_sub_call || is_sub_rec || is_sub_fld || is_sl_str {
+            true -> |lcac|::finish_record_operand(src, prog, ts, raw_val, fi.type_id, base, ir),
             _ -> raw_val
         };
-        let val_res: |lcor|::ExprResult = match (is_sub_call || is_sub_rec || is_sub_fld || is_sl_str) && sc_val.val_id > 0 && sc_val.next_tok < 4093
-                && |lcor|::tok_kind(ts, sc_val.next_tok) == |lex|::TOK_AS {
-            true -> |lcst|::apply_cast(src, prog, ts, sc_val, fi.type_id, base, ir),
-            _ -> sc_val
+        let val_res: |lcor|::ExprResult = match is_sub_call && operand.val_id > 0 && operand.type_id == |psi|::TY_BOOL {
+            true -> walk_sc_rec(src, prog, mono, ts, operand, base, ir),
+            _ -> operand
         };
         let f_wty: u16 = match {
             !is_some_pkg -> 0,
@@ -1438,10 +1417,10 @@ public machine lower_inline_record_lit_by_did(
             _ -> w_ty
         };
         let projection_ok: bool = !is_sub_fld || |psi|::strip_domains(prog, val_res.type_id) == b_fty_vf;
-        let dom_ok: bool = val_res.val_id > 0 && !wit_conflict && projection_ok && |psi|::type_domain_mask(prog, val_res.type_id) == |psi|::type_domain_mask(
-            prog,
-            fi.type_id
-        );
+        let dom_ok: bool = val_res.val_id > 0 && !wit_conflict && projection_ok && match fw_k != 0 {
+            true -> |psi|::type_domain_mask(prog, val_res.type_id) == |psi|::type_domain_mask(prog, fi.type_id),
+            _ -> |lcor|::domain_expectation_matches(prog, val_res.type_id, fi.type_id)
+        };
         let iid: u64 = match dom_ok {
             true -> emit_record_field_value(prog, ir, pid, fi, val_res, f_pos),
             _ -> 0
@@ -6665,52 +6644,6 @@ public machine lower_layout_acc_tf(
         transition ret_v > 0 {
             true -> |lcor|::ExprResult { val_id: ret_v, type_id: ret_ty, next_tok: rhs.next_tok + 1 },
             _ -> |lcor|::err_expr_d(ir, 165, pos)
-        }
-    }
-}
-
-// True if a call expression starting at `vi` is followed (after its matching `)`) by an infix operator.
-machine call_followed_by_infix(
-    ts: @|lex|::TokenStream,
-    vi: u64
-) -> bool
-    terminates?
-{
-    let lp: u64 = find_lp(ts, vi, 0);
-    transition lp < 4094 {
-        true -> walk_rp(ts, lp + 1, 1),
-        _ -> false
-    }
-    machine find_lp(
-        ts: @|lex|::TokenStream,
-        cur: u64,
-        steps: u64
-    ) -> u64
-        terminates?
-    {
-        transition cur < 4094 && steps < 12 {
-            true ->
-                match |lcor|::tok_kind(ts, cur) == |lex|::TOK_LPAREN {
-                    true -> cur,
-                    _ -> find_lp(ts, cur + 1, steps + 1)
-                },
-            _ -> 4095
-        }
-    }
-    machine walk_rp(
-        ts: @|lex|::TokenStream,
-        cur: u64,
-        dep: u64
-    ) -> bool
-        terminates?
-    {
-        let k: u16 = |lcor|::tok_kind(ts, cur);
-        transition {
-            dep == 0 -> (cur < 4094 && |lcor|::infix_bp(k) > 0),
-            k == |lex|::TOK_LPAREN && dep < 16 && cur < 4094 -> walk_rp(ts, cur + 1, dep + 1),
-            k == |lex|::TOK_RPAREN && cur < 4094 -> walk_rp(ts, cur + 1, dep - 1),
-            k != |lex|::TOK_EOF && cur <= ts.count && cur < 4094 -> walk_rp(ts, cur + 1, dep),
-            _ -> false
         }
     }
 }
