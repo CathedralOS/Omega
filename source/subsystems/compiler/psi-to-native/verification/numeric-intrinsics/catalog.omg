@@ -565,14 +565,31 @@ public machine realization_signature_matches(
         _ -> |sc|::IEEE_FMT_BINARY32
     };
     match r.operation {
-        1u8 | 2u8 | 3u8 | 4u8 | 6u8 | 7u8 | 17u8 ->
-            scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
+        1u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
+        2u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
+        3u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
+        4u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
         5u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, b),
-        8u8 | 18u8 | 20u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, f),
-        9u8 | 10u8 | 11u8 | 12u8 | 13u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, b),
-        15u8 | 16u8 | 19u8 ->
+        6u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
+        7u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
+        8u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, f),
+        9u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, b),
+        10u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, b),
+        11u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, b),
+        12u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, b),
+        13u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, b),
+        15u8 ->
             scalar_params.length == 3u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(scalar_params[2], f)
                 && scalar_eq(result_scalar, f),
+        16u8 ->
+            scalar_params.length == 3u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(scalar_params[2], f)
+                && scalar_eq(result_scalar, f),
+        17u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
+        18u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, f),
+        19u8 ->
+            scalar_params.length == 3u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(scalar_params[2], f)
+                && scalar_eq(result_scalar, f),
+        20u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, f),
         21u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], scalar_float(other_fmt)) && scalar_eq(result_scalar, f),
         22u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], carrier_to_scalar(r.carrier)) && scalar_eq(result_scalar, f),
         23u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, carrier_to_scalar(r.carrier)),
