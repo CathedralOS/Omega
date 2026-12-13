@@ -13,10 +13,64 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
+        }
+    }
+}
+
+data ReachableRows {
+    rows: [|slr|::TypeDeclRow; 130];
+}
+
+public machine test_shared_sum_reachability()
+    satisfies BorrowedStorageWriteFramesTests::run
+    crashes? Trap
+{
+    mutable graph: ReachableRows = ReachableRows { .. };
+    fill(@mutable graph.rows[..], 0u64);
+    graph.rows[129u64] = |slr|::TypeDeclRow { type_id: 130u64, shape_kind: 6u64, .. };
+    assert_true(!|slr|::type_may_reach_sum(@graph.rows[..], 1u64));
+    graph.rows[129u64] = |slr|::TypeDeclRow { type_id: 130u64, shape_kind: 2u64, target_type: 1u64, .. };
+    assert_true(!|slr|::type_may_reach_sum(@graph.rows[..], 1u64));
+    graph.rows[129u64].shape_kind = 1u64;
+    assert_true(|slr|::type_may_reach_sum(@graph.rows[..], 1u64));
+    assert_true(|slr|::type_may_reach_sum(@graph.rows[..129u64], 1u64));
+    // The cycle in the high word cannot hide the sum in a lower word.
+    graph.rows[0u64].child_a = 9000u64;
+    graph.rows[0u64].child_b = 129u64;
+    graph.rows[1u64] = |slr|::TypeDeclRow { type_id: 9000u64, shape_kind: 1u64, .. };
+    graph.rows[129u64].shape_kind = 2u64;
+    assert_true(|slr|::type_may_reach_sum(@graph.rows[..], 1u64));
+    graph.rows[1u64].shape_kind = 6u64;
+    assert_true(!|slr|::type_may_reach_sum(@graph.rows[..], 1u64));
+    graph.rows[1u64].shape_kind = 7u64;
+    assert_true(|slr|::type_may_reach_sum(@graph.rows[..], 1u64));
+    graph.rows[1u64].shape_kind = 3u64;
+    assert_true(|slr|::type_may_reach_sum(@graph.rows[..], 9000u64));
+    graph.rows[1u64] = |slr|::TypeDeclRow { .. };
+    assert_true(|slr|::type_may_reach_sum(@graph.rows[..], 0u64))
+
+    machine fill(
+        rows: @mutable [|slr|::TypeDeclRow],
+        position: u64
+    )
+        requires rows.length <= 130u64
+        requires position <= rows.length
+        terminates by rows.length - position
+    {
+        transition position < rows.length {
+            true -> {
+                rows[position] = |slr|::TypeDeclRow {
+                    type_id: position + 1u64,
+                    child_a: position + 2u64,
+                    child_b: position + 2u64,
+                    ..
+                };
+                fill(rows, position + 1u64)
+            },
+            false -> {}
         }
     }
 }

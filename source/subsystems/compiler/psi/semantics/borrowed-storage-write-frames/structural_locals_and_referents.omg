@@ -17,6 +17,8 @@
 //   2 = SharedBorrow
 //   3 = WriteOnlyBorrow
 
+use {omega}/language/core/numeric/integer.omg;
+
 public data TypeDeclRow [copy] {
     type_id: u64;
     shape_kind: u64;
@@ -153,7 +155,7 @@ public machine validate_vacant_structural_local(
     }
 }
 
-// Tail-recursive cycle-safe stack for `type_may_reach_sum` & `carried_writable_referents`.
+// Active path for carried writable referents.
 data IdStack [copy] {
     len: u64;
     items: [u64; 32];
@@ -163,40 +165,7 @@ machine empty_id_stack(
 ) -> IdStack
     ensures result.len <= 32u64
 {
-    mutable arr: [u64; 32];
-    arr[0u64] = 0u64;
-    arr[1u64] = 0u64;
-    arr[2u64] = 0u64;
-    arr[3u64] = 0u64;
-    arr[4u64] = 0u64;
-    arr[5u64] = 0u64;
-    arr[6u64] = 0u64;
-    arr[7u64] = 0u64;
-    arr[8u64] = 0u64;
-    arr[9u64] = 0u64;
-    arr[10u64] = 0u64;
-    arr[11u64] = 0u64;
-    arr[12u64] = 0u64;
-    arr[13u64] = 0u64;
-    arr[14u64] = 0u64;
-    arr[15u64] = 0u64;
-    arr[16u64] = 0u64;
-    arr[17u64] = 0u64;
-    arr[18u64] = 0u64;
-    arr[19u64] = 0u64;
-    arr[20u64] = 0u64;
-    arr[21u64] = 0u64;
-    arr[22u64] = 0u64;
-    arr[23u64] = 0u64;
-    arr[24u64] = 0u64;
-    arr[25u64] = 0u64;
-    arr[26u64] = 0u64;
-    arr[27u64] = 0u64;
-    arr[28u64] = 0u64;
-    arr[29u64] = 0u64;
-    arr[30u64] = 0u64;
-    arr[31u64] = 0u64;
-    IdStack { len: 0u64, items: arr }
+    IdStack { .. }
 }
 
 machine stack_contains_loop(
@@ -236,19 +205,6 @@ machine stack_push(
     }
 }
 
-machine stack_push_nonzero(
-    st: IdStack,
-    val: u64
-) -> IdStack
-    requires st.len <= 32u64
-    ensures result.len <= 32u64
-{
-    transition (val == 0u64) {
-        true -> st,
-        false -> stack_push(st, val)
-    }
-}
-
 machine find_type_idx_loop(
     decls: @[TypeDeclRow],
     target_id: u64,
@@ -268,68 +224,152 @@ machine find_type_idx_loop(
     }
 }
 
-machine type_may_reach_sum_loop(
-    decls: @[TypeDeclRow],
-    pending: IdStack,
-    visited: IdStack
-) -> bool
-    requires pending.len <= 32u64
-    requires visited.len <= 32u64
-    terminates by 33u64 * (32u64 - visited.len) + pending.len
+// Each word covers 64 consecutive declaration slots, even for sparse type
+// identities. A zero seen mask denotes a free word. Direct placement covers
+// the first 4096 rows. Later groups can occupy any unused word.
+data SumWord [copy] {
+    base_slot: u64;
+    seen: u64;
+    pending: u64;
+}
+
+data SumWork {
+    words: [SumWord; 64];
+    active_words: u64;
+    dense_prefix: u64;
+}
+
+machine sum_word_index(
+    work: @SumWork,
+    base_slot: u64,
+    index: u64,
+    remaining: u64
+) -> u64
+    requires index < 64u64
+    terminates by remaining
 {
-    transition (pending.len == 0u64) {
-        true -> false,
-        false -> {
-            transition (visited.len >= 32u64) {
-                true -> true,
-                false -> {
-                    let top_idx: u64 = pending.len - 1u64;
-                    let id: u64 = pending.items[top_idx];
-                    let popped: IdStack = IdStack { len: top_idx, items: pending.items };
-                    transition (stack_contains_loop(visited, id, 0u64)) {
-                        true -> type_may_reach_sum_loop(decls, popped, visited),
+    transition {
+        remaining == 0u64 -> 64u64,
+        work.words[index].seen == 0u64 || work.words[index].base_slot == base_slot -> index,
+        _ -> sum_word_index(work, base_slot, (index + 1u64) % 64u64, remaining - 1u64)
+    }
+}
+
+// Verify consecutive one-based identities once as the search advances.
+// Beyond the first gap, preserve the catalog's first-match lookup.
+machine resolve_sum_type(
+    declarations: @[TypeDeclRow],
+    identity: u64,
+    work: @mutable SumWork,
+    position: u64
+) -> TypeLookup
+    requires position <= declarations.length
+    terminates by declarations.length - position
+{
+    transition {
+        identity == 0u64 -> TypeLookup { .. },
+        identity <= position -> TypeLookup { count: 1u64, idx: identity - 1u64 },
+        position == declarations.length -> TypeLookup { .. },
+        declarations[position].type_id != position + 1u64 -> find_type_idx_loop(declarations, identity, position),
+        _ -> {
+            work.dense_prefix = position + 1u64;
+            resolve_sum_type(declarations, identity, work, position + 1u64)
+        }
+    }
+}
+
+// Failure to resolve or remember a required type keeps the precise check.
+machine schedule_sum_type(
+    declarations: @[TypeDeclRow],
+    identity: u64,
+    work: @mutable SumWork
+) -> bool {
+    let prefix: u64 = work.dense_prefix;
+    let found: TypeLookup = match prefix <= declarations.length {
+        true -> resolve_sum_type(declarations, identity, work, prefix),
+        false -> TypeLookup { .. }
+    };
+    transition {
+        found.count == 0u64 -> false,
+        _ -> {
+            let group: u64 = found.idx / 64u64;
+            let base_slot: u64 = found.idx & 0xFFFF_FFFF_FFFF_FFC0u64;
+            let index: u64 = sum_word_index(work, base_slot, group % 64u64, 64u64);
+            transition index < 64u64 {
+                false -> false,
+                true -> {
+                    let bit: u64 = 1u64 << (found.idx % 64u64);
+                    let word: SumWord = work.words[index];
+                    transition (word.seen & bit) != 0u64 {
+                        true -> true,
                         false -> {
-                            let next_visited: IdStack = stack_push(visited, id);
-                            let lu: TypeLookup = find_type_idx_loop(decls, id, 0u64);
-                            transition (lu.count == 1u64 && lu.idx < decls.length && next_visited.len > visited.len) {
-                                false -> true,
-                                true -> {
-                                    let d: TypeDeclRow = decls[lu.idx];
-                                    transition (d.shape_kind == 1u64 || d.shape_kind == 7u64) {
-                                        true -> true,
-                                        false -> {
-                                            transition (d.shape_kind == 2u64 || d.shape_kind == 3u64 || d.shape_kind == 4u64) {
-                                                true -> {
-                                                    let st1: IdStack = stack_push_nonzero(popped, d.target_type);
-                                                    transition (33u64 * (32u64 - next_visited.len) + st1.len < 33u64 * (32u64 - visited.len) + pending.len) {
-                                                        true -> type_may_reach_sum_loop(decls, st1, next_visited),
-                                                        false -> true
-                                                    }
-                                                },
-                                                false -> {
-                                                    transition (d.shape_kind == 0u64) {
-                                                        true -> {
-                                                            let st1: IdStack = stack_push_nonzero(popped, d.child_a);
-                                                            let st2: IdStack = stack_push_nonzero(st1, d.child_b);
-                                                            transition (33u64 * (32u64 - next_visited.len) + st2.len < 33u64 * (32u64 - visited.len) + pending.len) {
-                                                                true -> type_may_reach_sum_loop(decls, st2, next_visited),
-                                                                false -> true
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            transition (33u64 * (32u64 - next_visited.len) + popped.len < 33u64 * (32u64 - visited.len) + pending.len) {
-                                                                true -> type_may_reach_sum_loop(decls, popped, next_visited),
-                                                                false -> true
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            work.words[index] = SumWord {
+                                base_slot: base_slot,
+                                seen: word.seen | bit,
+                                pending: word.pending | bit
+                            };
+                            work.active_words = work.active_words | (1u64 << index);
+                            true
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine schedule_sum_children(
+    declarations: @[TypeDeclRow],
+    row: TypeDeclRow,
+    work: @mutable SumWork
+) -> bool {
+    transition {
+        row.shape_kind == 0u64 -> {
+            let resolved: bool = match row.child_a == 0u64 {
+                true -> true,
+                false -> schedule_sum_type(declarations, row.child_a, work)
+            };
+            transition {
+                !resolved -> false,
+                row.child_b == 0u64 || row.child_b == row.child_a -> true,
+                _ -> schedule_sum_type(declarations, row.child_b, work)
+            }
+        },
+        row.shape_kind == 2u64 || row.shape_kind == 3u64 || row.shape_kind == 4u64 -> schedule_sum_type(declarations, row.target_type, work),
+        row.shape_kind == 5u64 || row.shape_kind == 6u64 -> true,
+        _ -> false
+    }
+}
+
+machine type_may_reach_sum_loop(
+    declarations: @[TypeDeclRow],
+    work: @mutable SumWork,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let active: u64 = work.active_words;
+    transition {
+        active == 0u64 -> false,
+        remaining == 0u64 -> true,
+        _ -> {
+            let index: u64 = 63u64 - (|integer|::leading_zeros_u64(active) % 64u64);
+            let word: SumWord = work.words[index];
+            let position: u64 = 63u64 - (|integer|::leading_zeros_u64(word.pending) % 64u64);
+            let pending: u64 = word.pending ^ (1u64 << position);
+            work.words[index].pending = pending;
+            work.active_words = match pending == 0u64 {
+                true -> active ^ (1u64 << index),
+                false -> active
+            };
+            let slot: u64 = word.base_slot | position;
+            transition slot < declarations.length {
+                false -> true,
+                true -> {
+                    let resolved: bool = schedule_sum_children(declarations, declarations[slot], work);
+                    transition resolved {
+                        true -> type_may_reach_sum_loop(declarations, work, remaining - 1u64),
+                        false -> true
                     }
                 }
             }
@@ -342,8 +382,12 @@ public machine type_may_reach_sum(
     decls: @[TypeDeclRow],
     root: u64
 ) -> bool {
-    let p0: IdStack = stack_push(empty_id_stack(), root);
-    type_may_reach_sum_loop(decls, p0, empty_id_stack())
+    mutable work: SumWork = SumWork { .. };
+    let resolved: bool = schedule_sum_type(decls, root, @mutable work);
+    transition resolved {
+        false -> true,
+        true -> type_may_reach_sum_loop(decls, @mutable work, decls.length)
+    }
 }
 
 // CarriedWritableSummary: finite == false mirrors `None` (recursive / unbounded array).
