@@ -415,3 +415,70 @@ public machine test_open_addressed_definition_key_lookup_and_insert()
     );
     assert_true(!miss.found);
 }
+
+public machine test_open_addressed_instance_slot_defer()
+    satisfies Stage04MathematicalDefinitionsTests::run
+    crashes? Trap
+{
+    let empty_key: |math_defs|::SymbolKey = |math_defs|::SymbolKey { arena_index: 0u64, generation: 0u64 };
+    let empty_entry: |math_defs|::GeneratedDefinitionEntry = |math_defs|::GeneratedDefinitionEntry {
+        template: empty_key,
+        actual_start: 0u64,
+        actual_count: 0u64,
+        instance: empty_key,
+        has_deferred_formula: false,
+        deferred_formula: 0u64
+    };
+    mutable entries: [|math_defs|::GeneratedDefinitionEntry; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
+    mutable inst_occupied: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable inst_slots: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let inst_a: |math_defs|::SymbolKey = |math_defs|::SymbolKey { arena_index: 200u64, generation: 1u64 };
+    let inst_b: |math_defs|::SymbolKey = |math_defs|::SymbolKey { arena_index: 150u64, generation: 1u64 };
+    let inst_c: |math_defs|::SymbolKey = |math_defs|::SymbolKey { arena_index: 200u64, generation: 2u64 };
+
+    entries[0u64] = |math_defs|::GeneratedDefinitionEntry {
+        template: empty_key,
+        actual_start: 0u64,
+        actual_count: 0u64,
+        instance: inst_a,
+        has_deferred_formula: false,
+        deferred_formula: 0u64
+    };
+    entries[1u64] = |math_defs|::GeneratedDefinitionEntry {
+        template: empty_key,
+        actual_start: 0u64,
+        actual_count: 0u64,
+        instance: inst_b,
+        has_deferred_formula: false,
+        deferred_formula: 0u64
+    };
+    entries[2u64] = |math_defs|::GeneratedDefinitionEntry {
+        template: empty_key,
+        actual_start: 0u64,
+        actual_count: 0u64,
+        instance: inst_c,
+        has_deferred_formula: false,
+        deferred_formula: 0u64
+    };
+
+    assert_true(|math_defs|::insert_instance_slot_open(@mutable inst_occupied[..], @mutable inst_slots[..], 8u64, inst_a, 0u64));
+    assert_true(|math_defs|::insert_instance_slot_open(@mutable inst_occupied[..], @mutable inst_slots[..], 8u64, inst_b, 1u64));
+    assert_true(|math_defs|::insert_instance_slot_open(@mutable inst_occupied[..], @mutable inst_slots[..], 8u64, inst_c, 2u64));
+
+    // Tail fast path updates entry 2 directly.
+    assert_true(|math_defs|::defer_generated_formula_open(@mutable entries[..], 3u64, @inst_occupied[..], @inst_slots[..], 8u64, inst_c, 333u64));
+    assert_true(entries[2u64].has_deferred_formula && entries[2u64].deferred_formula == 333u64);
+
+    // Non-tail entries resolve through open-addressed instance_slots, distinguishing generations.
+    assert_true(|math_defs|::defer_generated_formula_open(@mutable entries[..], 3u64, @inst_occupied[..], @inst_slots[..], 8u64, inst_a, 111u64));
+    assert_true(entries[0u64].has_deferred_formula && entries[0u64].deferred_formula == 111u64);
+    assert_true(!entries[1u64].has_deferred_formula);
+
+    assert_true(|math_defs|::defer_generated_formula_open(@mutable entries[..], 3u64, @inst_occupied[..], @inst_slots[..], 8u64, inst_b, 222u64));
+    assert_true(entries[1u64].has_deferred_formula && entries[1u64].deferred_formula == 222u64);
+
+    // Unknown instance misses cleanly without mutating entries.
+    let unknown_inst: |math_defs|::SymbolKey = |math_defs|::SymbolKey { arena_index: 999u64, generation: 1u64 };
+    assert_true(!|math_defs|::defer_generated_formula_open(@mutable entries[..], 3u64, @inst_occupied[..], @inst_slots[..], 8u64, unknown_inst, 444u64));
+}

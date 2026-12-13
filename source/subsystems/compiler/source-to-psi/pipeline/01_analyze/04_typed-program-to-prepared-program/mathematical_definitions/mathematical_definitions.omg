@@ -1027,3 +1027,130 @@ public machine insert_definition_slot_open(
     let start_slot: u64 = definition_key_slot_hash(template, actuals, actual_count) % table_len;
     insert_definition_slot_open_loop(key_occupied, key_slots, table_len, start_slot, entry_index, table_len)
 }
+
+// Mirrors `GeneratedDefinitions::instance_key_hash`, `insert_instance_slot`,
+// and open-addressed `defer` in `mathematical_definitions.rs`.
+public machine instance_key_slot_hash(
+    instance: SymbolKey
+) -> u64 {
+    let arena_low: u64 = instance.arena_index & 4294967295u64;
+    let generation_low: u64 = instance.generation & 4294967295u64;
+    let step_0: u64 = (arena_low << 17u64) ^ (arena_low >> 7u64) ^ (generation_low << 29u64) ^ arena_low;
+    let step_1: u64 = step_0 ^ (step_0 >> 33u64);
+    step_1 ^ (step_1 >> 16u64)
+}
+
+public machine insert_instance_slot_open(
+    instance_occupied: @mutable [bool],
+    instance_slots: @mutable [u64],
+    table_len: u64,
+    instance: SymbolKey,
+    entry_index: u64
+) -> bool
+    requires table_len > 0u64
+    requires table_len <= instance_occupied.length
+    requires table_len <= instance_slots.length
+{
+    let start_slot: u64 = instance_key_slot_hash(instance) % table_len;
+    insert_definition_slot_open_loop(instance_occupied, instance_slots, table_len, start_slot, entry_index, table_len)
+}
+
+machine probe_defer_formula_open_loop(
+    entries: @mutable [GeneratedDefinitionEntry],
+    entry_count: u64,
+    instance_occupied: @[bool],
+    instance_slots: @[u64],
+    table_len: u64,
+    slot_index: u64,
+    instance: SymbolKey,
+    formula: u64,
+    remaining_probes: u64
+) -> bool
+    requires entry_count <= entries.length
+    requires table_len > 0u64
+    requires table_len <= instance_occupied.length
+    requires table_len <= instance_slots.length
+    requires slot_index < table_len
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> false,
+        false ->
+            match instance_occupied[slot_index] {
+                false -> false,
+                true -> {
+                    let candidate_index: u64 = instance_slots[slot_index];
+                    let matched: bool = match candidate_index < entry_count && candidate_index < entries.length {
+                        false -> false,
+                        true -> symbol_key_equals(entries[candidate_index].instance, instance)
+                    };
+                    match matched && candidate_index < entry_count && candidate_index < entries.length {
+                        true -> {
+                            let existing: GeneratedDefinitionEntry = entries[candidate_index];
+                            entries[candidate_index] = GeneratedDefinitionEntry {
+                                template: existing.template,
+                                actual_start: existing.actual_start,
+                                actual_count: existing.actual_count,
+                                instance: existing.instance,
+                                has_deferred_formula: true,
+                                deferred_formula: formula
+                            };
+                            true
+                        },
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 < table_len {
+                                true -> slot_index + 1u64,
+                                false -> 0u64
+                            };
+                            probe_defer_formula_open_loop(
+                                entries,
+                                entry_count,
+                                instance_occupied,
+                                instance_slots,
+                                table_len,
+                                next_slot,
+                                instance,
+                                formula,
+                                remaining_probes - 1u64
+                            )
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine defer_generated_formula_open(
+    entries: @mutable [GeneratedDefinitionEntry],
+    entry_count: u64,
+    instance_occupied: @[bool],
+    instance_slots: @[u64],
+    table_len: u64,
+    instance: SymbolKey,
+    formula: u64
+) -> bool
+    requires entry_count <= entries.length
+    requires table_len > 0u64
+    requires table_len <= instance_occupied.length
+    requires table_len <= instance_slots.length
+{
+    match entry_count > 0u64 && symbol_key_equals(entries[entry_count - 1u64].instance, instance) {
+        true -> {
+            let last_index: u64 = entry_count - 1u64;
+            let last_entry: GeneratedDefinitionEntry = entries[last_index];
+            entries[last_index] = GeneratedDefinitionEntry {
+                template: last_entry.template,
+                actual_start: last_entry.actual_start,
+                actual_count: last_entry.actual_count,
+                instance: last_entry.instance,
+                has_deferred_formula: true,
+                deferred_formula: formula
+            };
+            true
+        },
+        false -> {
+            let start_slot: u64 = instance_key_slot_hash(instance) % table_len;
+            probe_defer_formula_open_loop(entries, entry_count, instance_occupied, instance_slots, table_len, start_slot, instance, formula, table_len)
+        }
+    }
+}
