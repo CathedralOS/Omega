@@ -7922,6 +7922,36 @@ machine check_indexed_field_shared(
     require_true(check_decl_id(input, 5, ts, prog, mono, ir, cs) && cs.ok);
 }
 
+machine check_wide_field_relations(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // Seventeen fields put this record beyond the per-field slot budget.
+    let guard_case: @[u8] = "data Row { a0:u8;a1:u8;a2:u8;a3:u8;a4:u8;a5:u8;a6:u8;a7:u8;a8:u8;a9:u8;a10:u8;a11:u8;a12:u8;a13:u8;a14:u8; y:u64; z:u64; } machine f(p:@Row,x:u64,n:u64) -> bool { x <= p.y && n <= p.y - x }";
+    require_true(compile_and_check_mono(guard_case, ts, prog, mono, ir, cs));
+    let req_case: @[u8] = "data Row { a0:u8;a1:u8;a2:u8;a3:u8;a4:u8;a5:u8;a6:u8;a7:u8;a8:u8;a9:u8;a10:u8;a11:u8;a12:u8;a13:u8;a14:u8; y:u64; z:u64; } machine f(p:@Row,x:u64) -> u64 requires x <= p.y { p.y - x }";
+    require_true(compile_and_check_mono(req_case, ts, prog, mono, ir, cs));
+    let cmp_case: @[u8] = "data Row { a0:u8;a1:u8;a2:u8;a3:u8;a4:u8;a5:u8;a6:u8;a7:u8;a8:u8;a9:u8;a10:u8;a11:u8;a12:u8;a13:u8;a14:u8; y:u64; z:u64; } machine f(p:@Row,x:u64) -> u64 { transition x < p.y { true -> p.y - x, _ -> 0 } }";
+    require_true(compile_and_check_mono(cmp_case, ts, prog, mono, ir, cs));
+    let cast_case: @[u8] = "data Row { a0:u8;a1:u8;a2:u8;a3:u8;a4:u8;a5:u8;a6:u8;a7:u8;a8:u8;a9:u8;a10:u8;a11:u8;a12:u8;a13:u8;a14:u8; y:u32; z:u32; } machine f(p:@Row,x:u64) -> u64 requires x <= (p.y as u64) { (p.y as u64) - x }";
+    require_true(compile_and_check_mono(cast_case, ts, prog, mono, ir, cs));
+    let other_case: @[u8] = "data Row { a0:u8;a1:u8;a2:u8;a3:u8;a4:u8;a5:u8;a6:u8;a7:u8;a8:u8;a9:u8;a10:u8;a11:u8;a12:u8;a13:u8;a14:u8; y:u64; z:u64; } machine f(p:@Row,x:u64) -> u64 requires x <= p.y { p.z - x }";
+    require_true(!compile_and_check_mono(other_case, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+    let owner_case: @[u8] = "data Row { a0:u8;a1:u8;a2:u8;a3:u8;a4:u8;a5:u8;a6:u8;a7:u8;a8:u8;a9:u8;a10:u8;a11:u8;a12:u8;a13:u8;a14:u8; y:u64; z:u64; } machine f(p:@Row,q:@Row,x:u64) -> u64 requires x <= p.y { q.y - x }";
+    require_true(!compile_and_check_mono(owner_case, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+    let write_case: @[u8] = "data Row { a0:u8;a1:u8;a2:u8;a3:u8;a4:u8;a5:u8;a6:u8;a7:u8;a8:u8;a9:u8;a10:u8;a11:u8;a12:u8;a13:u8;a14:u8; y:u64; z:u64; } machine f(p:@mutable Row,x:u64) -> u64 requires x <= p.y { p.y = 0; p.y - x }";
+    require_true(!compile_and_check_mono(write_case, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+    let call_case: @[u8] = "data Row { a0:u8;a1:u8;a2:u8;a3:u8;a4:u8;a5:u8;a6:u8;a7:u8;a8:u8;a9:u8;a10:u8;a11:u8;a12:u8;a13:u8;a14:u8; y:u64; z:u64; } machine f(p:@mutable Row,x:u64) -> u64 requires x <= p.y { clear(p); p.y - x } machine clear(p:@mutable Row) { p.y = 0; }";
+    require_true(!compile_and_check_mono(call_case, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW);
+}
+
 machine check_literal_field_bounds(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

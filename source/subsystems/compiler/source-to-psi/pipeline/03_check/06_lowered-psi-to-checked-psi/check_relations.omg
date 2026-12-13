@@ -1822,20 +1822,35 @@ public machine same_leaf_source(
             _ -> false
         }
     }
-    machine same_read_ver(
+    // Cast inputs and uncast leaves use the same read identity. A record
+    // without per-field slots can still have stable integer projections
+    // when the exact read comes from an immutable parameter.
+    machine same_uncast_leaf(
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
-        pid: u64,
-        a1: u64,
-        a2: u64
+        a: u64,
+        b: u64,
+        left: |psi|::Inst,
+        right: |psi|::Inst
     ) -> bool
-        requires a1 < |psi|::MAX_VALS, a2 < 1024
+        requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
     {
-        let _ir: @|psi|::TerminalMachine = ir;
-        let _p: u64 = pid;
-        let k1: u16 = cs.val_key[a1];
-        let k2: u16 = cs.val_key[a2];
-        k1 != 0 && k1 == k2
+        let keyed: bool = cs.val_key[a] != 0 && cs.val_key[a] == cs.val_key[b];
+        transition {
+            (left.op == |psi|::OP_READ || left.op == |psi|::OP_DEREF_READ) && (right.op == |psi|::OP_READ || right.op == |psi|::OP_DEREF_READ) ->
+                keyed && ((left.op == right.op && left.arg0 == right.arg0) || (left.op != right.op && left.type_id == right.type_id)),
+            left.op != right.op -> false,
+            left.op == |psi|::OP_CONST_INT -> left.imm == right.imm && left.arg0 == right.arg0,
+            left.op == |psi|::OP_SLICE_LEN -> left.arg0 == right.arg0 && keyed,
+            left.op == |psi|::OP_FIELD_READ || left.op == |psi|::OP_DEREF_FIELD_READ ->
+                left.arg0 == right.arg0 && left.arg1 == right.arg1 && left.imm == right.imm && left.type_id == right.type_id && (keyed || same_integer_value(
+                    ir,
+                    cs,
+                    a,
+                    b
+                )),
+            _ -> false
+        }
     }
     machine cmp_insts(
         ir: @|psi|::TerminalMachine,
@@ -1850,16 +1865,8 @@ public machine same_leaf_source(
         let i1: |psi|::Inst = ir.insts[d1];
         let i2: |psi|::Inst = ir.insts[d2];
         transition {
-            i1.op == |psi|::OP_READ && i2.op == |psi|::OP_READ -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
-            i1.op == |psi|::OP_DEREF_READ && i2.op == |psi|::OP_DEREF_READ -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
-            ((i1.op == |psi|::OP_READ && i2.op == |psi|::OP_DEREF_READ) || (i1.op == |psi|::OP_DEREF_READ && i2.op == |psi|::OP_READ)) ->
-                (i1.type_id == i2.type_id && same_read_ver(ir, cs, 0, a1, a2)),
-            i1.op == |psi|::OP_SLICE_LEN && i2.op == |psi|::OP_SLICE_LEN -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
-            i1.op == |psi|::OP_CONST_INT && i2.op == |psi|::OP_CONST_INT -> (i1.imm == i2.imm && i1.arg0 == i2.arg0),
-            (i1.op == |psi|::OP_FIELD_READ || i1.op == |psi|::OP_DEREF_FIELD_READ) && i1.op == i2.op ->
-                (i1.arg0 == i2.arg0 && i1.arg1 == i2.arg1 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
             i1.op == |psi|::OP_CAST && i2.op == |psi|::OP_CAST && i1.type_id == i2.type_id -> same_cast_arg(ir, cs, i1.arg0, i2.arg0),
-            _ -> false
+            _ -> same_uncast_leaf(ir, cs, a1, a2, i1, i2)
         }
     }
     machine same_cast_arg(
@@ -1885,31 +1892,7 @@ public machine same_leaf_source(
         let d1: u64 = ir.vals[a1].def_inst;
         let d2: u64 = ir.vals[a2].def_inst;
         transition d1 > 0 && d1 < 1024 && d2 > 0 && d2 < 1024 {
-            true -> cmp_ca(ir, cs, a1, a2, d1, d2),
-            _ -> false
-        }
-    }
-    machine cmp_ca(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        a1: u64,
-        a2: u64,
-        d1: u64,
-        d2: u64
-    ) -> bool
-        requires a1 < |psi|::MAX_VALS, a2 < 1024, d1 < 1024, d2 < 1024
-    {
-        let i1: |psi|::Inst = ir.insts[d1];
-        let i2: |psi|::Inst = ir.insts[d2];
-        transition {
-            i1.op == |psi|::OP_READ && i2.op == |psi|::OP_READ -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
-            i1.op == |psi|::OP_DEREF_READ && i2.op == |psi|::OP_DEREF_READ -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
-            ((i1.op == |psi|::OP_READ && i2.op == |psi|::OP_DEREF_READ) || (i1.op == |psi|::OP_DEREF_READ && i2.op == |psi|::OP_READ)) ->
-                (i1.type_id == i2.type_id && same_read_ver(ir, cs, 0, a1, a2)),
-            i1.op == |psi|::OP_SLICE_LEN && i2.op == |psi|::OP_SLICE_LEN -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
-            i1.op == |psi|::OP_CONST_INT && i2.op == |psi|::OP_CONST_INT -> (i1.imm == i2.imm && i1.arg0 == i2.arg0),
-            (i1.op == |psi|::OP_FIELD_READ || i1.op == |psi|::OP_DEREF_FIELD_READ) && i1.op == i2.op ->
-                (i1.arg0 == i2.arg0 && i1.arg1 == i2.arg1 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
+            true -> same_uncast_leaf(ir, cs, a1, a2, ir.insts[d1], ir.insts[d2]),
             _ -> false
         }
     }
