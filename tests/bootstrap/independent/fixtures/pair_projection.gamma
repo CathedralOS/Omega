@@ -1,0 +1,10 @@
+; The scalar has the same bits as the first heap offset. Both projections
+; must reject it on its tag even with a real pair at that offset.
+(def main () Int
+  (let ((p Int (pair 17 25))
+        (root Int (pair (pair p 805306368) (pair 805306368 p))))
+    (if (input)
+      (if (eq (input) 1)
+        (first (second (first root)))
+        (second (first (second root))))
+      (+ (second (second (second root))) (first (first (first root)))))))

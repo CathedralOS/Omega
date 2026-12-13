@@ -48,6 +48,12 @@ swaps a pair and a scalar between parameter positions for 262,145 tail calls,
 then reads the suspended caller's original locals. It prints `*` with empty
 input under both pair policies.
 
+The native `first` and `second` helpers check the tag and replace the top
+operand with both words of the selected child. The [projection test](../../../tests/bootstrap/independent/fixtures/pair_projection.gamma)
+reads a shared pair through both children and prints `*` with empty input.
+One and two bytes of input select a scalar equal to the first heap offset.
+Each projection must trap before reading through it.
+
 Run these commands from the repository root after the cold construction
 test below. Use a fresh temporary directory for the signed program.
 

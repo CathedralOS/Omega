@@ -181,15 +181,29 @@
     (n_collect_pairs (n_forward_cell s top cell young_end forward_tag)
       top cell young_end forward_tag)))
 
-; Labels 27..39 implement the primitive kinds 7..19. The primitive body
-; applies the ordinary tag, arithmetic, input and output checks.
+; Like e_project, first and second require a pair before dereferencing it.
+; Replace the evaluated operand in its already checked slot. Neither the
+; stack top nor the pair moves, and the child can itself be a pair.
+(def n_project ((s Int) (kind Int)) Int
+  (let ((top Int (i_field s 4 2333606538)) ; add x10, x20, x24
+        (pair_slot Int (i_field top 4 2843684169)) ; ldp x9, x11, [x10, #-16]
+        (checked Int (i_address (i_field pair_slot 4 3036676171) 1)) ; cbnz x11, +8; bl trap
+        (base Int (i_field checked 4 2332623497)) ; add x9, x20, x9
+        (offset Int (if (eq kind 18) 65536 0))
+        (child Int (i_field base 4 (+ 2839555369 offset)))) ; ldp x9, x11, [x9, #0 or #16]
+    (i_ret (i_field child 4 2839489865)))) ; stp x9, x11, [x10, #-16]
+
+; Labels 27..39 implement the primitive kinds 7..19.
+(def n_primitive_helper ((s Int) (kind Int)) Int
+  (if (+ (eq kind 17) (eq kind 18)) (n_project s kind)
+    (let ((entry Int (n_push_lr s))
+          (space Int (if (eq kind 14)
+            (s_mark (i_jeq (i_imm entry 190 (n_young_end)) 248 190 48) 55) entry)))
+      (i_ret (n_pop_lr (e_primitive_body space kind))))))
+
 (def n_primitive_helpers ((s Int) (kind Int)) Int
   (if (eq kind 20) s
-    (let ((entry Int (n_push_lr (s_mark s (+ 20 kind))))
-          (space Int (if (eq kind 14)
-            (s_mark (i_jeq (i_imm entry 190 (n_young_end)) 248 190 48) 55) entry))
-          (body Int (e_primitive_body space kind)))
-      (n_primitive_helpers (i_ret (n_pop_lr body)) (+ kind 1)))))
+    (n_primitive_helpers (n_primitive_helper (s_mark s (+ 20 kind)) kind) (+ kind 1))))
 
 (def n_slot_helper ((s Int) (store Int)) Int
   (let address Int (i_add (i_mov (s_mark s (+ 40 store)) 10 247) 10 11)
