@@ -240,31 +240,24 @@ machine is_single_use_val(
     }
 }
 
+// Total scalar operations whose only inputs are the first N value
+// operands. Other operations need their own proof before each rewrite.
+machine pure_scalar_arity(
+    op: u8
+) -> u8 {
+    transition {
+        op == |psi|::OP_CONST_INT -> 0,
+        op == |psi|::OP_LOG_NOT || op == |psi|::OP_BIT_NOT || op == |psi|::OP_INT_BIT_OP -> 1,
+        op == |psi|::OP_CMP_LT || op == |psi|::OP_CMP_LE || op == |psi|::OP_CMP_EQ || op == |psi|::OP_CMP_NEQ || op == |psi|::OP_BIT_AND || op == |psi|::OP_BIT_OR || op == |psi|::OP_BIT_XOR || op == |psi|::OP_LOG_AND || op == |psi|::OP_LOG_OR || op == |psi|::OP_ADD_WRAP || op == |psi|::OP_SUB_WRAP ->
+            2,
+        _ -> 255
+    }
+}
+
 machine is_pure_dce_op(
     op: u8
 ) -> bool {
-    transition op {
-        1 -> true, // OP_CONST_INT
-        2 -> true, // OP_READ
-        7 -> true, // OP_CMP_LT
-        8 -> true, // OP_CMP_LE
-        9 -> true, // OP_CMP_EQ
-        10 -> true, // OP_CMP_NEQ
-        22 -> true, // OP_BIT_AND
-        23 -> true, // OP_BIT_OR
-        24 -> true, // OP_CAST
-        25 -> true, // OP_SELECT
-        28 -> true, // OP_LOG_AND
-        29 -> true, // OP_LOG_OR
-        30 -> true, // OP_LOG_NOT
-        33 -> true, // OP_ADD_WRAP
-        34 -> true, // OP_SUB_WRAP
-        105 -> true, // OP_SIMD_PACKED
-        40 -> true, // OP_BIT_NOT
-        41 -> true, // OP_BIT_XOR
-        179 -> true, // OP_INT_BIT_OP
-        _ -> false
-    }
+    pure_scalar_arity(op) <= 2 || op == |psi|::OP_READ || op == |psi|::OP_CAST || op == |psi|::OP_SELECT || op == |psi|::OP_SIMD_PACKED
 }
 
 machine is_pure_dce_inst(
@@ -276,27 +269,8 @@ machine is_pure_dce_inst(
 machine is_gvn_pure_op(
     op: u8
 ) -> bool {
-    transition op {
-        4 -> true, // OP_ADD_TRAP
-        5 -> true, // OP_SUB_TRAP
-        7 -> true, // OP_CMP_LT
-        8 -> true, // OP_CMP_LE
-        9 -> true, // OP_CMP_EQ
-        10 -> true, // OP_CMP_NEQ
-        19 -> true, // OP_MUL_TRAP
-        22 -> true, // OP_BIT_AND
-        23 -> true, // OP_BIT_OR
-        28 -> true, // OP_LOG_AND
-        29 -> true, // OP_LOG_OR
-        30 -> true, // OP_LOG_NOT
-        33 -> true, // OP_ADD_WRAP
-        34 -> true, // OP_SUB_WRAP
-        40 -> true, // OP_BIT_NOT
-        105 -> true, // OP_SIMD_PACKED
-        41 -> true, // OP_BIT_XOR
-        179 -> true, // OP_INT_BIT_OP
-        _ -> false
-    }
+    let arity: u8 = pure_scalar_arity(op);
+    arity == 1 || arity == 2 || op == |psi|::OP_ADD_TRAP || op == |psi|::OP_SUB_TRAP || op == |psi|::OP_MUL_TRAP || op == |psi|::OP_SIMD_PACKED
 }
 
 machine is_commutative_op(
@@ -3089,29 +3063,6 @@ public machine psi_opt_effective_mask(
 
 // --- Pass (6): Loop-Invariant Scalar Motion (OPT_LICM) ---
 
-machine licm_op_arity(
-    op: u8
-) -> u8 {
-    transition op {
-        1 -> 0, // OP_CONST_INT
-        30 -> 1, // OP_LOG_NOT
-        40 -> 1, // OP_BIT_NOT
-        7 -> 2, // OP_CMP_LT
-        8 -> 2, // OP_CMP_LE
-        9 -> 2, // OP_CMP_EQ
-        10 -> 2, // OP_CMP_NEQ
-        22 -> 2, // OP_BIT_AND
-        23 -> 2, // OP_BIT_OR
-        28 -> 2, // OP_LOG_AND
-        29 -> 2, // OP_LOG_OR
-        33 -> 2, // OP_ADD_WRAP
-        34 -> 2, // OP_SUB_WRAP
-        41 -> 2, // OP_BIT_XOR
-        179 -> 2, // OP_INT_BIT_OP
-        _ -> 255
-    }
-}
-
 machine block_targets_target(
     ir: @|psi|::TerminalMachine,
     block_id: u64,
@@ -3351,7 +3302,7 @@ public machine opt_pass_licm_buf(
         transition inst_id < term_inst {
             true -> {
                 let ins: |psi|::Inst = ir.insts[inst_id];
-                let arity: u8 = licm_op_arity(ins.op);
+                let arity: u8 = pure_scalar_arity(ins.op);
                 let dst_ok: bool = ir.inst_flags[inst_id] == 0 && ins.dst > 0 && ins.dst <= ir.val_count && ins.dst < |psi|::MAX_VALS && arity != 255;
                 let arg0_ok: bool = match arity >= 1 {
                     true -> ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && inv_val[ins.arg0] == 1,
