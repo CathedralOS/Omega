@@ -5705,6 +5705,27 @@ machine check_closed_reflection(
     require_true(!|drv|::check_source(changed, tokens, program, body, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
 }
 
+machine check_closed_aggregate_snapshots(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let reference_copy: @[u8] = "const READY: bool = choose(); machine caller() { gate(READY); } machine gate(ok: bool) requires ok {} data Packet [copy] { count: u32; } machine choose() -> bool { mutable first: Packet; first.count = 51u32; pick(@mutable first) } machine pick(first: @mutable Packet) -> bool { let saved: Packet = $first; first.count = 52u32; saved.count == 51u32 && first.count == 52u32 }";
+    require_true(|drv|::check_source(reference_copy, tokens, program, body, state) && state.ok);
+    let reference_alias: @[u8] = "const READY: bool = choose(); machine caller() { gate(READY); } machine gate(ok: bool) requires ok {} data Packet [copy] { count: u32; } machine choose() -> bool { mutable first: Packet; first.count = 51u32; pick(@mutable first) } machine pick(first: @mutable Packet) -> bool { let saved: Packet = $first; first.count = 52u32; saved.count == 52u32 && first.count == 52u32 }";
+    require_true(!|drv|::check_source(reference_alias, tokens, program, body, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+    let element_copy: @[u8] = "const READY: bool = choose(); machine caller() { gate(READY); } machine gate(ok: bool) requires ok {} data Packet [copy] { count: u32; } machine choose() -> bool { mutable list: [Packet; 1]; list[0] = Packet { count: 51u32 }; let saved: Packet = pick(@list[..]); list[0] = Packet { count: 52u32 }; saved.count == 51u32 } machine pick(items: @[Packet]) -> Packet requires items.length == 1u64 { items[0] }";
+    require_true(|drv|::check_source(element_copy, tokens, program, body, state) && state.ok);
+    let element_alias: @[u8] = "const READY: bool = choose(); machine caller() { gate(READY); } machine gate(ok: bool) requires ok {} data Packet [copy] { count: u32; } machine choose() -> bool { mutable list: [Packet; 1]; list[0] = Packet { count: 51u32 }; let saved: Packet = pick(@list[..]); list[0] = Packet { count: 52u32 }; saved.count == 52u32 } machine pick(items: @[Packet]) -> Packet requires items.length == 1u64 { items[0] }";
+    require_true(!|drv|::check_source(element_alias, tokens, program, body, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_nested_array_values(
     tokens: @mutable |lex|::TokenStream,
     program: @mutable |pops|::ProgramArena,
