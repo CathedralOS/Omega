@@ -1,0 +1,1110 @@
+// 1:1 port of aegraph/byte_sites.rs and aegraph/byte_sites/invocations.rs:
+// diagnostic site roster classification, excluded-site opcode retention,
+// control-flow terminator shape projection, entry-use copy-prefix matching,
+// caller-to-callee scalar argument forwarding inventory, 4096-byte sealed
+// hex-chunk framing, and call/invocation/contract inventory rules.
+// Site roster tags (matching ASCII bytes in byte_sites.rs)
+public const SITE_PURE_NO_CLOBBER: u8 = 112u8; // 'p'
+public const SITE_PURE_CLOBBER: u8 = 99u8; // 'c'
+public const SITE_SELECT_CLOBBER: u8 = 100u8; // 'd'
+public const SITE_SELECT_NO_CLOBBER: u8 = 114u8; // 'r'
+public const SITE_SETTLED_BLOCK: u8 = 115u8; // 's'
+public const SITE_EXCLUDED_BODY: u8 = 98u8; // 'b'
+public const SITE_TERMINATOR: u8 = 116u8; // 't'
+public const SITE_SNAPSHOT_ITEM: u8 = 105u8; // 'i'
+
+// Instruction opcode classes for record_opcode and entry_use
+public const OPCODE_OTHER: u8 = 0u8;
+public const OPCODE_MATERIALIZE_I64: u8 = 1u8;
+public const OPCODE_COPY_I64: u8 = 2u8;
+public const OPCODE_BITWISE_AND_MASK: u8 = 3u8;
+public const OPCODE_ZERO_EXTEND_U8: u8 = 4u8;
+public const OPCODE_ZERO_EXTEND_U16: u8 = 5u8;
+public const OPCODE_ZERO_EXTEND_U32: u8 = 6u8;
+public const OPCODE_CALL: u8 = 7u8;
+public const OPCODE_LOAD_INDEXED_WIDTH: u8 = 8u8;
+public const OPCODE_LOAD_INDEXED: u8 = 9u8;
+public const OPCODE_LOAD_FIXED_WIDTH: u8 = 10u8;
+public const OPCODE_LOAD_FRAME: u8 = 11u8;
+public const OPCODE_COMPARE_I64_ZERO: u8 = 12u8;
+public const OPCODE_COMPARE_I64_IMMEDIATE: u8 = 13u8;
+public const OPCODE_BRANCH_I64_LT: u8 = 14u8;
+public const OPCODE_BRANCH_I64_GE: u8 = 15u8;
+public const OPCODE_BRANCH_U64_LT: u8 = 16u8;
+public const OPCODE_BRANCH_U64_GE: u8 = 17u8;
+
+// Successor edge register roles and access codes
+public const EDGE_ROLE_PARAMETER: u8 = 0u8;
+public const EDGE_ROLE_CASE_PARAMETER: u8 = 1u8;
+public const EDGE_ROLE_ARGUMENT: u8 = 2u8;
+public const EDGE_ROLE_CASE: u8 = 3u8;
+public const EDGE_ROLE_STRUCTURAL: u8 = 4u8;
+
+public const EDGE_ACCESS_DEF: u8 = 100u8; // 'd'
+public const EDGE_ACCESS_USE: u8 = 117u8; // 'u'
+
+// Terminator kinds for flow shape and call location classification
+public const TERM_BRANCH_I64_LT: u8 = 0u8;
+public const TERM_BRANCH_I64_GE: u8 = 1u8;
+public const TERM_BRANCH_U64_LT: u8 = 2u8;
+public const TERM_BRANCH_U64_GE: u8 = 3u8;
+public const TERM_JUMP: u8 = 4u8;
+public const TERM_BRANCH_NONZERO: u8 = 5u8;
+public const TERM_BRANCH_ZERO: u8 = 6u8;
+public const TERM_BRANCH_U64_LE: u8 = 7u8;
+public const TERM_BRANCH_U64_GT: u8 = 8u8;
+public const TERM_INVOKE_NO_NORMAL: u8 = 9u8;
+public const TERM_OPERATION_INVOKE_NO_NORMAL: u8 = 10u8;
+public const TERM_TAIL_CALL: u8 = 11u8;
+public const TERM_RETURN_OR_STOP: u8 = 12u8;
+
+// Emitted flow2 shape categories
+public const FLOW_SHAPE_LT: u8 = 0u8;
+public const FLOW_SHAPE_GE: u8 = 1u8;
+public const FLOW_SHAPE_ULT: u8 = 2u8;
+public const FLOW_SHAPE_UGE: u8 = 3u8;
+public const FLOW_SHAPE_JUMP: u8 = 4u8;
+public const FLOW_SHAPE_PAIR: u8 = 5u8;
+public const FLOW_SHAPE_STOP: u8 = 6u8;
+
+// Argument anchor classifications
+public const ANCHOR_LEAF: u8 = 0u8;
+public const ANCHOR_ENTRY_USE: u8 = 1u8;
+public const ANCHOR_NESTED: u8 = 2u8;
+
+// Call location classifications (byte_sites/invocations.rs)
+public const CALL_LOCATION_BODY: u8 = 0u8;
+public const CALL_LOCATION_INVOKE: u8 = 1u8;
+public const CALL_LOCATION_OPERATION: u8 = 2u8;
+public const CALL_LOCATION_TAIL: u8 = 3u8;
+public const CALL_LOCATION_UNEXPECTED: u8 = 4u8;
+
+// Native call origin classifications (byte_sites/invocations.rs)
+public const CALL_ORIGIN_AUTHORED: u8 = 0u8;
+public const CALL_ORIGIN_PROGRAM_ENTRY: u8 = 1u8;
+public const CALL_ORIGIN_INSTALLED_PROVIDER: u8 = 2u8;
+
+// Scope tags for DAGINVOKE1 rows
+public const SCOPE_MAIN: u8 = 0u8;
+public const SCOPE_ENTRY_MACHINE: u8 = 1u8;
+
+public const SEALED_CHUNK_BYTE_LIMIT: u64 = 4096u64;
+public const MAX_SITE_ROSTER_ITEMS: u64 = 64u64;
+public const MAX_FORWARDED_ARGUMENT_ROWS: u64 = 64u64;
+
+public data FlowShapeRecord [copy] {
+    shape_kind: u8;
+    target_count: u8;
+    first_target_block: u32;
+    second_target_block: u32;
+}
+
+public data SiteInstructionInput [copy] {
+    instruction_id: u32;
+    block_index: u32;
+    opcode_class: u8;
+    is_terminator: bool;
+    admitted: bool;
+    is_select_i64: bool;
+    clobbers_empty: bool;
+    operation_provenance_count: u8;
+}
+
+public data SiteRosterEntry [copy] {
+    instruction_id: u32;
+    site_tag: u8;
+    records_opcode: bool;
+    operation_provenance_count: u8;
+}
+
+public data EntryInstructionRecord [copy] {
+    opcode_class: u8;
+    defined_vreg: u32;
+    used_vreg: u32;
+    has_used_vreg: bool;
+    defined_vreg_count: u8;
+    operation_provenance_count: u8;
+    value_provenance_count: u8;
+    single_value_id: u64;
+}
+
+public data EntryUseAnchor [copy] {
+    matched: bool;
+    copy_prefix_count: u64;
+    copy_ordinal: u64;
+    compare_opcode_class: u8;
+}
+
+public data ParameterAbiEntry [copy] {
+    value_id: u64;
+    scalar_type_tag: u8;
+}
+
+public data CallableInvocationInput [copy] {
+    caller_machine_id: u64;
+    operation_id: u64;
+    has_operation: bool;
+    operation_registered: bool;
+    target_is_direct_machine: bool;
+    target_machine_id: u64;
+    selected_machine_count: u64;
+    first_selected_machine_id: u64;
+    scalar_arguments_start: u64;
+    scalar_arguments_len: u64;
+    caller_params_start: u64;
+    caller_params_len: u64;
+    callee_params_start: u64;
+    callee_params_len: u64;
+    callee_entry_start: u64;
+    callee_entry_len: u64;
+}
+
+public data ForwardedArgumentRow [copy] {
+    caller_machine_id: u64;
+    operation_id: u64;
+    target_machine_id: u64;
+    callee_slot_index: u64;
+    formal_value_id: u64;
+    caller_parameter_index: u64;
+    actual_value_id: u64;
+    scalar_type_tag: u8;
+    anchor_kind: u8;
+    anchor_copy_count: u64;
+    anchor_copy_ordinal: u64;
+    anchor_compare_opcode: u8;
+}
+
+public data ArgumentInventorySummary [copy] {
+    total_scalar_arguments: u64;
+    recorded_rows: u64;
+    truncated: bool;
+}
+
+public data CallInstructionRecord [copy] {
+    instruction_id: u32;
+    is_call: bool;
+    is_terminator: bool;
+    terminator_kind: u8;
+}
+
+public data CallContractRecord [copy] {
+    instruction_id: u32;
+    origin_kind: u8;
+    boundary_id: u64;
+    entry_id: u64;
+}
+
+public data CallInventorySummary [copy] {
+    call_instruction_count: u64;
+    contract_count: u64;
+    orphan_contract_count: u64;
+    duplicate_contract_count: u64;
+    body_call_count: u64;
+    invoke_call_count: u64;
+    operation_call_count: u64;
+    tail_call_count: u64;
+    unexpected_call_count: u64;
+}
+
+public data ByteSitesWorkspace {
+    roster_entries: [SiteRosterEntry; 64];
+    roster_count: u64;
+    forwarded_rows: [ForwardedArgumentRow; 64];
+    forwarded_count: u64;
+}
+
+// Mirrors byte_sites.rs::record_opcode + control-flow compare/branch override.
+public machine should_record_opcode(
+    site_tag: u8,
+    opcode_class: u8,
+    include_calls: bool,
+    include_control: bool
+) -> bool {
+    let admitted_site: bool = site_tag == SITE_PURE_NO_CLOBBER || site_tag == SITE_PURE_CLOBBER || site_tag == SITE_SELECT_CLOBBER || site_tag == SITE_SELECT_NO_CLOBBER;
+    let call_or_load_opcode: bool = opcode_class == OPCODE_CALL || opcode_class == OPCODE_LOAD_INDEXED_WIDTH || opcode_class == OPCODE_LOAD_INDEXED
+        || opcode_class == OPCODE_LOAD_FIXED_WIDTH || opcode_class == OPCODE_LOAD_FRAME;
+    let always_retained_producer: bool = opcode_class == OPCODE_MATERIALIZE_I64 || opcode_class == OPCODE_COPY_I64 || opcode_class == OPCODE_BITWISE_AND_MASK
+        || opcode_class == OPCODE_ZERO_EXTEND_U8 || opcode_class == OPCODE_ZERO_EXTEND_U16 || opcode_class == OPCODE_ZERO_EXTEND_U32;
+    let control_opcode: bool = opcode_class == OPCODE_COMPARE_I64_ZERO || opcode_class == OPCODE_COMPARE_I64_IMMEDIATE || opcode_class == OPCODE_BRANCH_I64_LT
+        || opcode_class == OPCODE_BRANCH_I64_GE || opcode_class == OPCODE_BRANCH_U64_LT || opcode_class == OPCODE_BRANCH_U64_GE;
+    admitted_site || (include_calls && call_or_load_opcode) || always_retained_producer || (include_control && control_opcode)
+}
+
+// Mirrors byte_sites.rs::roster + inventory site tag classification.
+public machine classify_instruction_site(
+    is_terminator: bool,
+    block_is_settled: bool,
+    instruction_admitted: bool,
+    is_select_i64: bool,
+    clobbers_empty: bool
+) -> u8 {
+    match is_terminator {
+        true -> SITE_TERMINATOR,
+        false ->
+            match block_is_settled {
+                true -> SITE_SETTLED_BLOCK,
+                false ->
+                    match instruction_admitted {
+                        false -> SITE_EXCLUDED_BODY,
+                        true ->
+                            match is_select_i64 {
+                                true ->
+                                    match clobbers_empty {
+                                        true -> SITE_SELECT_NO_CLOBBER,
+                                        false -> SITE_SELECT_CLOBBER
+                                    },
+                                false ->
+                                    match clobbers_empty {
+                                        true -> SITE_PURE_NO_CLOBBER,
+                                        false -> SITE_PURE_CLOBBER
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors byte_sites.rs::bindings successor edge register access marker.
+public machine classify_edge_register_access(
+    edge_role: u8
+) -> u8 {
+    match edge_role == EDGE_ROLE_PARAMETER || edge_role == EDGE_ROLE_CASE_PARAMETER {
+        true -> EDGE_ACCESS_DEF,
+        false -> EDGE_ACCESS_USE
+    }
+}
+
+// Mirrors byte_sites.rs::bindings flow2 terminator shape classification,
+// keeping targets in semantic (less, other) / (first, second) order.
+public machine classify_terminator_flow_shape(
+    terminator_kind: u8,
+    first_target_block: u32,
+    second_target_block: u32
+) -> FlowShapeRecord {
+    match terminator_kind == TERM_BRANCH_I64_LT {
+        true ->
+            FlowShapeRecord {
+                shape_kind: FLOW_SHAPE_LT,
+                target_count: 2u8,
+                first_target_block: first_target_block,
+                second_target_block: second_target_block
+            },
+        false ->
+            match terminator_kind == TERM_BRANCH_I64_GE {
+                true ->
+                    FlowShapeRecord {
+                        shape_kind: FLOW_SHAPE_GE,
+                        target_count: 2u8,
+                        first_target_block: first_target_block,
+                        second_target_block: second_target_block
+                    },
+                false ->
+                    match terminator_kind == TERM_BRANCH_U64_LT {
+                        true ->
+                            FlowShapeRecord {
+                                shape_kind: FLOW_SHAPE_ULT,
+                                target_count: 2u8,
+                                first_target_block: first_target_block,
+                                second_target_block: second_target_block
+                            },
+                        false ->
+                            match terminator_kind == TERM_BRANCH_U64_GE {
+                                true ->
+                                    FlowShapeRecord {
+                                        shape_kind: FLOW_SHAPE_UGE,
+                                        target_count: 2u8,
+                                        first_target_block: first_target_block,
+                                        second_target_block: second_target_block
+                                    },
+                                false ->
+                                    match terminator_kind == TERM_JUMP {
+                                        true ->
+                                            FlowShapeRecord {
+                                                shape_kind: FLOW_SHAPE_JUMP,
+                                                target_count: 1u8,
+                                                first_target_block: first_target_block,
+                                                second_target_block: 0u32
+                                            },
+                                        false ->
+                                            match terminator_kind == TERM_BRANCH_NONZERO || terminator_kind == TERM_BRANCH_ZERO || terminator_kind == TERM_BRANCH_U64_LE
+                                                    || terminator_kind == TERM_BRANCH_U64_GT {
+                                                true ->
+                                                    FlowShapeRecord {
+                                                        shape_kind: FLOW_SHAPE_PAIR,
+                                                        target_count: 2u8,
+                                                        first_target_block: first_target_block,
+                                                        second_target_block: second_target_block
+                                                    },
+                                                false ->
+                                                    FlowShapeRecord {
+                                                        shape_kind: FLOW_SHAPE_STOP,
+                                                        target_count: 0u8,
+                                                        first_target_block: 0u32,
+                                                        second_target_block: 0u32
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine block_is_settled_loop(
+    settled_blocks: @[u32],
+    block_index: u32,
+    scan_index: u64
+) -> bool
+    requires scan_index <= settled_blocks.length
+    terminates by settled_blocks.length - scan_index
+{
+    match scan_index < settled_blocks.length {
+        false -> false,
+        true ->
+            match settled_blocks[scan_index] == block_index {
+                true -> true,
+                false -> block_is_settled_loop(settled_blocks, block_index, scan_index + 1u64)
+            }
+    }
+}
+
+machine build_site_roster_loop(
+    instructions: @[SiteInstructionInput],
+    settled_blocks: @[u32],
+    include_calls: bool,
+    include_control: bool,
+    instruction_index: u64,
+    workspace: @mutable ByteSitesWorkspace
+) -> u64
+    requires instruction_index <= instructions.length
+    terminates by instructions.length - instruction_index
+{
+    match instruction_index < instructions.length {
+        false -> instruction_index,
+        true -> {
+            let item: SiteInstructionInput = instructions[instruction_index];
+            let settled: bool = block_is_settled_loop(settled_blocks, item.block_index, 0u64);
+            let tag: u8 = classify_instruction_site(item.is_terminator, settled, item.admitted, item.is_select_i64, item.clobbers_empty);
+            let keep_opcode: bool = should_record_opcode(tag, item.opcode_class, include_calls, include_control);
+            let slot_index: u64 = workspace.roster_count;
+            match slot_index < MAX_SITE_ROSTER_ITEMS {
+                true -> {
+                    workspace.roster_entries[slot_index] = SiteRosterEntry {
+                        instruction_id: item.instruction_id,
+                        site_tag: tag,
+                        records_opcode: keep_opcode,
+                        operation_provenance_count: item.operation_provenance_count
+                    };
+                    workspace.roster_count = slot_index + 1u64;
+                },
+                false -> {}
+            };
+            build_site_roster_loop(instructions, settled_blocks, include_calls, include_control, instruction_index + 1u64, workspace)
+        }
+    }
+}
+
+public machine build_site_roster(
+    instructions: @[SiteInstructionInput],
+    settled_blocks: @[u32],
+    include_calls: bool,
+    include_control: bool,
+    workspace: @mutable ByteSitesWorkspace
+) -> u64 {
+    workspace.roster_count = 0u64;
+    _ = build_site_roster_loop(instructions, settled_blocks, include_calls, include_control, 0u64, workspace);
+    workspace.roster_count
+}
+
+machine count_leading_copies_loop(
+    instructions: @[EntryInstructionRecord],
+    start_offset: u64,
+    end_offset: u64,
+    cursor_index: u64
+) -> u64
+    requires start_offset <= cursor_index && cursor_index <= end_offset && end_offset <= instructions.length
+    ensures result <= end_offset - start_offset
+    terminates by end_offset - cursor_index
+{
+    match cursor_index < end_offset {
+        false -> cursor_index - start_offset,
+        true ->
+            match instructions[cursor_index].opcode_class == OPCODE_COPY_I64 {
+                true -> count_leading_copies_loop(instructions, start_offset, end_offset, cursor_index + 1u64),
+                false -> cursor_index - start_offset
+            }
+    }
+}
+
+machine find_entry_copy_ordinal_loop(
+    instructions: @[EntryInstructionRecord],
+    start_offset: u64,
+    copy_end: u64,
+    source_vreg: u32,
+    formal_value_id: u64,
+    cursor_index: u64
+) -> u64
+    requires start_offset <= cursor_index && cursor_index <= copy_end && copy_end <= instructions.length
+    terminates by copy_end - cursor_index
+{
+    match cursor_index < copy_end {
+        false -> copy_end - start_offset,
+        true -> {
+            let row: EntryInstructionRecord = instructions[cursor_index];
+            let matches_source: bool = row.defined_vreg_count == 1u8 && row.defined_vreg == source_vreg && row.operation_provenance_count == 0u8
+                && row.value_provenance_count == 1u8 && row.single_value_id == formal_value_id;
+            match matches_source {
+                true -> cursor_index - start_offset,
+                false -> find_entry_copy_ordinal_loop(instructions, start_offset, copy_end, source_vreg, formal_value_id, cursor_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors byte_sites.rs::entry_use: only a consecutive prefix of CopyI64
+// instructions followed immediately by CompareI64Immediate / CompareI64Zero
+// whose source vreg comes from a single-value-provenance CopyI64 qualifies.
+public machine match_entry_use_prefix_slice(
+    instructions: @[EntryInstructionRecord],
+    start_offset: u64,
+    entry_length: u64,
+    formal_value_id: u64
+) -> EntryUseAnchor {
+    let no_match: EntryUseAnchor = EntryUseAnchor {
+        matched: false,
+        copy_prefix_count: 0u64,
+        copy_ordinal: 0u64,
+        compare_opcode_class: OPCODE_OTHER
+    };
+    match start_offset <= instructions.length && entry_length <= instructions.length - start_offset {
+        false -> no_match,
+        true -> {
+            let end_offset: u64 = start_offset + entry_length;
+            let copy_count: u64 = count_leading_copies_loop(instructions, start_offset, end_offset, start_offset);
+            match copy_count < entry_length {
+                false -> no_match,
+                true -> {
+                    let copy_end: u64 = start_offset + copy_count;
+                    let compare_row: EntryInstructionRecord = instructions[copy_end];
+                    let valid_compare: bool = (compare_row.opcode_class == OPCODE_COMPARE_I64_IMMEDIATE || compare_row.opcode_class == OPCODE_COMPARE_I64_ZERO)
+                        && compare_row.has_used_vreg;
+                    match valid_compare {
+                        false -> no_match,
+                        true -> {
+                            let ordinal: u64 = find_entry_copy_ordinal_loop(
+                                instructions,
+                                start_offset,
+                                copy_end,
+                                compare_row.used_vreg,
+                                formal_value_id,
+                                start_offset
+                            );
+                            match ordinal < copy_count {
+                                false -> no_match,
+                                true ->
+                                    EntryUseAnchor {
+                                        matched: true,
+                                        copy_prefix_count: copy_count,
+                                        copy_ordinal: ordinal,
+                                        compare_opcode_class: compare_row.opcode_class
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine match_entry_use_prefix(
+    instructions: @[EntryInstructionRecord],
+    formal_value_id: u64
+) -> EntryUseAnchor {
+    match_entry_use_prefix_slice(instructions, 0u64, instructions.length, formal_value_id)
+}
+
+machine binary_search_u64_loop(
+    sorted_values: @[u64],
+    target_value: u64,
+    lower_bound: u64,
+    upper_bound: u64,
+    remaining_steps: u64
+) -> bool
+    requires lower_bound <= upper_bound && upper_bound <= sorted_values.length
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || lower_bound >= upper_bound {
+        true -> false,
+        false -> {
+            let mid_index: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
+            let mid_value: u64 = sorted_values[mid_index];
+            match mid_value == target_value {
+                true -> true,
+                false ->
+                    match mid_value < target_value {
+                        true -> binary_search_u64_loop(sorted_values, target_value, mid_index + 1u64, upper_bound, remaining_steps - 1u64),
+                        false -> binary_search_u64_loop(sorted_values, target_value, lower_bound, mid_index, remaining_steps - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine sorted_contains_u64(
+    sorted_values: @[u64],
+    target_value: u64
+) -> bool {
+    binary_search_u64_loop(sorted_values, target_value, 0u64, sorted_values.length, 64u64)
+}
+
+machine find_caller_parameter_position_loop(
+    parameter_entries: @[ParameterAbiEntry],
+    start_offset: u64,
+    parameter_count: u64,
+    actual_value_id: u64,
+    param_index: u64
+) -> u64
+    requires start_offset <= parameter_entries.length
+    requires parameter_count <= parameter_entries.length - start_offset
+    requires param_index <= parameter_count
+    terminates by parameter_count - param_index
+{
+    match param_index < parameter_count {
+        false -> parameter_count,
+        true ->
+            match parameter_entries[start_offset + param_index].value_id == actual_value_id {
+                true -> param_index,
+                false -> find_caller_parameter_position_loop(parameter_entries, start_offset, parameter_count, actual_value_id, param_index + 1u64)
+            }
+    }
+}
+
+machine collect_invocation_slots_loop(
+    invocation: CallableInvocationInput,
+    scalar_arguments: @[u64],
+    parameter_entries: @[ParameterAbiEntry],
+    entry_instructions: @[EntryInstructionRecord],
+    sorted_caller_machines: @[u64],
+    slot_index: u64,
+    truncated_flag: @mutable bool,
+    workspace: @mutable ByteSitesWorkspace
+) -> u64
+    requires invocation.scalar_arguments_start <= scalar_arguments.length
+    requires invocation.scalar_arguments_len <= scalar_arguments.length - invocation.scalar_arguments_start
+    requires invocation.callee_params_start <= parameter_entries.length
+    requires invocation.callee_params_len <= parameter_entries.length - invocation.callee_params_start
+    requires invocation.caller_params_start <= parameter_entries.length
+    requires invocation.caller_params_len <= parameter_entries.length - invocation.caller_params_start
+    requires invocation.scalar_arguments_len == invocation.callee_params_len
+    requires slot_index <= invocation.scalar_arguments_len
+    terminates by invocation.scalar_arguments_len - slot_index
+{
+    match slot_index < invocation.scalar_arguments_len {
+        false -> slot_index,
+        true -> {
+            let actual_value_id: u64 = scalar_arguments[invocation.scalar_arguments_start + slot_index];
+            let formal_entry: ParameterAbiEntry = parameter_entries[invocation.callee_params_start + slot_index];
+            let caller_param_index: u64 = find_caller_parameter_position_loop(
+                parameter_entries,
+                invocation.caller_params_start,
+                invocation.caller_params_len,
+                actual_value_id,
+                0u64
+            );
+            match caller_param_index < invocation.caller_params_len {
+                false -> {},
+                true -> {
+                    let caller_entry: ParameterAbiEntry = parameter_entries[invocation.caller_params_start + caller_param_index];
+                    match caller_entry.scalar_type_tag == formal_entry.scalar_type_tag {
+                        false -> {},
+                        true -> {
+                            let target_calls_others: bool = sorted_contains_u64(sorted_caller_machines, invocation.target_machine_id);
+                            let entry_anchor: EntryUseAnchor = match_entry_use_prefix_slice(
+                                entry_instructions,
+                                invocation.callee_entry_start,
+                                invocation.callee_entry_len,
+                                formal_entry.value_id
+                            );
+                            let anchor_kind: u8 = match !target_calls_others {
+                                true -> ANCHOR_LEAF,
+                                false ->
+                                    match entry_anchor.matched {
+                                        true -> ANCHOR_ENTRY_USE,
+                                        false -> ANCHOR_NESTED
+                                    }
+                            };
+                            let out_index: u64 = workspace.forwarded_count;
+                            match out_index < MAX_FORWARDED_ARGUMENT_ROWS {
+                                true -> {
+                                    workspace.forwarded_rows[out_index] = ForwardedArgumentRow {
+                                        caller_machine_id: invocation.caller_machine_id,
+                                        operation_id: invocation.operation_id,
+                                        target_machine_id: invocation.target_machine_id,
+                                        callee_slot_index: slot_index,
+                                        formal_value_id: formal_entry.value_id,
+                                        caller_parameter_index: caller_param_index,
+                                        actual_value_id: actual_value_id,
+                                        scalar_type_tag: formal_entry.scalar_type_tag,
+                                        anchor_kind: anchor_kind,
+                                        anchor_copy_count: match anchor_kind == ANCHOR_ENTRY_USE {
+                                            true -> entry_anchor.copy_prefix_count,
+                                            false -> 0u64
+                                        },
+                                        anchor_copy_ordinal: match anchor_kind == ANCHOR_ENTRY_USE {
+                                            true -> entry_anchor.copy_ordinal,
+                                            false -> 0u64
+                                        },
+                                        anchor_compare_opcode: match anchor_kind == ANCHOR_ENTRY_USE {
+                                            true -> entry_anchor.compare_opcode_class,
+                                            false -> OPCODE_OTHER
+                                        }
+                                    };
+                                    workspace.forwarded_count = out_index + 1u64;
+                                },
+                                false -> {
+                                    $truncated_flag = true;
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+            collect_invocation_slots_loop(
+                invocation,
+                scalar_arguments,
+                parameter_entries,
+                entry_instructions,
+                sorted_caller_machines,
+                slot_index + 1u64,
+                truncated_flag,
+                workspace
+            )
+        }
+    }
+}
+
+machine collect_forwarded_arguments_loop(
+    invocations: @[CallableInvocationInput],
+    scalar_arguments: @[u64],
+    parameter_entries: @[ParameterAbiEntry],
+    entry_instructions: @[EntryInstructionRecord],
+    sorted_caller_machines: @[u64],
+    invocation_index: u64,
+    total_arguments: @mutable u64,
+    truncated_flag: @mutable bool,
+    workspace: @mutable ByteSitesWorkspace
+) -> u64
+    requires invocation_index <= invocations.length
+    terminates by invocations.length - invocation_index
+{
+    match invocation_index < invocations.length {
+        false -> invocation_index,
+        true -> {
+            let call: CallableInvocationInput = invocations[invocation_index];
+            $total_arguments = $total_arguments +% call.scalar_arguments_len;
+            let bounds_valid: bool = call.scalar_arguments_start <= scalar_arguments.length && call.scalar_arguments_len <= scalar_arguments.length - call.scalar_arguments_start
+                && call.callee_params_start <= parameter_entries.length && call.callee_params_len <= parameter_entries.length - call.callee_params_start
+                && call.caller_params_start <= parameter_entries.length && call.caller_params_len <= parameter_entries.length - call.caller_params_start;
+            let eligible_call: bool = bounds_valid && call.has_operation && call.operation_registered && call.target_is_direct_machine && call.selected_machine_count == 1u64
+                && call.first_selected_machine_id == call.target_machine_id && call.scalar_arguments_len == call.callee_params_len;
+            match eligible_call {
+                true -> {
+                    _ = collect_invocation_slots_loop(
+                        call,
+                        scalar_arguments,
+                        parameter_entries,
+                        entry_instructions,
+                        sorted_caller_machines,
+                        0u64,
+                        truncated_flag,
+                        workspace
+                    );
+                },
+                false -> {}
+            };
+            collect_forwarded_arguments_loop(
+                invocations,
+                scalar_arguments,
+                parameter_entries,
+                entry_instructions,
+                sorted_caller_machines,
+                invocation_index + 1u64,
+                total_arguments,
+                truncated_flag,
+                workspace
+            )
+        }
+    }
+}
+
+// Mirrors byte_sites.rs::arguments: gathers caller-parameter-forwarded scalar
+// argument rows along with leaf / entry-use / nested anchors.
+public machine collect_forwarded_arguments(
+    invocations: @[CallableInvocationInput],
+    scalar_arguments: @[u64],
+    parameter_entries: @[ParameterAbiEntry],
+    entry_instructions: @[EntryInstructionRecord],
+    sorted_caller_machines: @[u64],
+    workspace: @mutable ByteSitesWorkspace
+) -> ArgumentInventorySummary {
+    workspace.forwarded_count = 0u64;
+    mutable total_arguments: u64 = 0u64;
+    mutable truncated_flag: bool = false;
+    _ = collect_forwarded_arguments_loop(
+        invocations,
+        scalar_arguments,
+        parameter_entries,
+        entry_instructions,
+        sorted_caller_machines,
+        0u64,
+        @mutable total_arguments,
+        @mutable truncated_flag,
+        workspace
+    );
+    ArgumentInventorySummary {
+        total_scalar_arguments: total_arguments,
+        recorded_rows: workspace.forwarded_count,
+        truncated: truncated_flag
+    }
+}
+
+// Mirrors byte_sites/invocations.rs: 4096-byte sealed chunk framing and
+// lowercase two-digit hex encoding preserving leading zeros.
+public machine sealed_chunk_count(
+    total_byte_length: u64
+) -> u64 {
+    match total_byte_length == 0u64 {
+        true -> 0u64,
+        false -> ((total_byte_length - 1u64) / SEALED_CHUNK_BYTE_LIMIT) +% 1u64
+    }
+}
+
+machine hex_nibble_ascii(
+    nibble: u8
+) -> u8 {
+    let masked: u8 = nibble & 15u8;
+    match masked < 10u8 {
+        true -> 48u8 +% masked,
+        false -> 87u8 +% masked
+    }
+}
+
+machine encode_hex_range_loop(
+    payload_bytes: @[u8],
+    chunk_start: u64,
+    chunk_byte_len: u64,
+    byte_offset: u64,
+    hex_output: @mutable [u8]
+) -> u64
+    requires chunk_start <= payload_bytes.length
+    requires chunk_byte_len <= payload_bytes.length - chunk_start
+    requires chunk_byte_len <= SEALED_CHUNK_BYTE_LIMIT
+    requires byte_offset <= chunk_byte_len
+    terminates by chunk_byte_len - byte_offset
+{
+    match byte_offset < chunk_byte_len {
+        false -> byte_offset,
+        true -> {
+            let value_byte: u8 = payload_bytes[chunk_start + byte_offset];
+            let high_nibble: u8 = value_byte >> 4u8;
+            let low_nibble: u8 = value_byte & 15u8;
+            let out_pos: u64 = byte_offset + byte_offset;
+            let next_pos: u64 = out_pos + 1u64;
+            match out_pos < hex_output.length && next_pos < hex_output.length {
+                true -> {
+                    hex_output[out_pos] = hex_nibble_ascii(high_nibble);
+                    hex_output[next_pos] = hex_nibble_ascii(low_nibble);
+                },
+                false -> {}
+            };
+            encode_hex_range_loop(payload_bytes, chunk_start, chunk_byte_len, byte_offset + 1u64, hex_output)
+        }
+    }
+}
+
+public machine encode_sealed_hex_chunk(
+    payload_bytes: @[u8],
+    chunk_index: u64,
+    hex_output: @mutable [u8]
+) -> u64 {
+    let max_chunks: u64 = sealed_chunk_count(payload_bytes.length);
+    match chunk_index < max_chunks && chunk_index <= 1048576u64 {
+        false -> 0u64,
+        true -> {
+            let chunk_start: u64 = chunk_index * SEALED_CHUNK_BYTE_LIMIT;
+            match chunk_start < payload_bytes.length {
+                false -> 0u64,
+                true -> {
+                    let remaining_bytes: u64 = payload_bytes.length - chunk_start;
+                    let chunk_len: u64 = match remaining_bytes < SEALED_CHUNK_BYTE_LIMIT {
+                        true -> remaining_bytes,
+                        false -> SEALED_CHUNK_BYTE_LIMIT
+                    };
+                    let hex_len: u64 = chunk_len + chunk_len;
+                    match hex_len <= hex_output.length {
+                        false -> 0u64,
+                        true -> {
+                            _ = encode_hex_range_loop(payload_bytes, chunk_start, chunk_len, 0u64, hex_output);
+                            hex_len
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors byte_sites/invocations.rs::calls location classification.
+public machine classify_call_location(
+    is_terminator: bool,
+    terminator_kind: u8
+) -> u8 {
+    match is_terminator {
+        false -> CALL_LOCATION_BODY,
+        true ->
+            match terminator_kind == TERM_INVOKE_NO_NORMAL {
+                true -> CALL_LOCATION_INVOKE,
+                false ->
+                    match terminator_kind == TERM_OPERATION_INVOKE_NO_NORMAL {
+                        true -> CALL_LOCATION_OPERATION,
+                        false ->
+                            match terminator_kind == TERM_TAIL_CALL {
+                                true -> CALL_LOCATION_TAIL,
+                                false -> CALL_LOCATION_UNEXPECTED
+                            }
+                    }
+            }
+    }
+}
+
+machine mix_fingerprint_u64(
+    state: u64,
+    word: u64
+) -> u64 {
+    let xored: u64 = state ^ word;
+    let mul1: u64 = xored *% 0x9E3779B97F4A7C15u64;
+    let shifted: u64 = mul1 ^ (mul1 >> 30u64);
+    shifted *% 0xBF58476D1CE4E5B9u64
+}
+
+machine hash_u64_slice_loop(
+    values: @[u64],
+    item_index: u64,
+    running_hash: u64
+) -> u64
+    requires item_index <= values.length
+    terminates by values.length - item_index
+{
+    match item_index < values.length {
+        false -> running_hash,
+        true -> {
+            let next_hash: u64 = mix_fingerprint_u64(running_hash, values[item_index]);
+            hash_u64_slice_loop(values, item_index + 1u64, next_hash)
+        }
+    }
+}
+
+// Order-sensitive and count-sensitive fingerprint of a DAGINVOKE1 row
+// (mirrors byte_sites/invocations.rs::invocation_row + scalar_occurrences test).
+public machine fingerprint_invocation_row(
+    serial: u64,
+    scope_tag: u8,
+    scope_machine_id: u64,
+    row_index: u64,
+    caller_machine_id: u64,
+    scalar_arguments: @[u64],
+    has_direct_target: bool,
+    target_machine_id: u64,
+    selected_machines: @[u64]
+) -> u64 {
+    let h0: u64 = mix_fingerprint_u64(0x243F6A8885A308D3u64, serial);
+    let h1: u64 = mix_fingerprint_u64(h0, scope_tag as u64);
+    let h2: u64 = mix_fingerprint_u64(h1, scope_machine_id);
+    let h3: u64 = mix_fingerprint_u64(h2, row_index);
+    let h4: u64 = mix_fingerprint_u64(h3, caller_machine_id);
+    let h5: u64 = mix_fingerprint_u64(h4, scalar_arguments.length);
+    let h6: u64 = hash_u64_slice_loop(scalar_arguments, 0u64, h5);
+    let direct_bit: u64 = match has_direct_target {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let h7: u64 = mix_fingerprint_u64(h6, direct_bit);
+    let h8: u64 = mix_fingerprint_u64(h7, target_machine_id);
+    let h9: u64 = mix_fingerprint_u64(h8, selected_machines.length);
+    hash_u64_slice_loop(selected_machines, 0u64, h9)
+}
+
+machine call_instruction_exists_loop(
+    instructions: @[CallInstructionRecord],
+    target_instruction_id: u32,
+    scan_index: u64
+) -> bool
+    requires scan_index <= instructions.length
+    terminates by instructions.length - scan_index
+{
+    match scan_index < instructions.length {
+        false -> false,
+        true -> {
+            let inst: CallInstructionRecord = instructions[scan_index];
+            match inst.is_call && inst.instruction_id == target_instruction_id {
+                true -> true,
+                false -> call_instruction_exists_loop(instructions, target_instruction_id, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine prior_contract_matches_loop(
+    contracts: @[CallContractRecord],
+    target_instruction_id: u32,
+    limit_index: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= limit_index && limit_index <= contracts.length
+    terminates by limit_index - scan_index
+{
+    match scan_index < limit_index {
+        false -> false,
+        true ->
+            match contracts[scan_index].instruction_id == target_instruction_id {
+                true -> true,
+                false -> prior_contract_matches_loop(contracts, target_instruction_id, limit_index, scan_index + 1u64)
+            }
+    }
+}
+
+machine tally_call_instructions_loop(
+    instructions: @[CallInstructionRecord],
+    instruction_index: u64,
+    call_count: @mutable u64,
+    body_count: @mutable u64,
+    invoke_count: @mutable u64,
+    operation_count: @mutable u64,
+    tail_count: @mutable u64,
+    unexpected_count: @mutable u64
+) -> u64
+    requires instruction_index <= instructions.length
+    terminates by instructions.length - instruction_index
+{
+    match instruction_index < instructions.length {
+        false -> instruction_index,
+        true -> {
+            let inst: CallInstructionRecord = instructions[instruction_index];
+            match inst.is_call {
+                true -> {
+                    $call_count = $call_count +% 1u64;
+                    let loc: u8 = classify_call_location(inst.is_terminator, inst.terminator_kind);
+                    match loc == CALL_LOCATION_BODY {
+                        true -> {
+                            $body_count = $body_count +% 1u64;
+                        },
+                        false ->
+                            match loc == CALL_LOCATION_INVOKE {
+                                true -> {
+                                    $invoke_count = $invoke_count +% 1u64;
+                                },
+                                false ->
+                                    match loc == CALL_LOCATION_OPERATION {
+                                        true -> {
+                                            $operation_count = $operation_count +% 1u64;
+                                        },
+                                        false ->
+                                            match loc == CALL_LOCATION_TAIL {
+                                                true -> {
+                                                    $tail_count = $tail_count +% 1u64;
+                                                },
+                                                false -> {
+                                                    $unexpected_count = $unexpected_count +% 1u64;
+                                                }
+                                            }
+                                    }
+                            }
+                    };
+                },
+                false -> {}
+            };
+            tally_call_instructions_loop(
+                instructions,
+                instruction_index + 1u64,
+                call_count,
+                body_count,
+                invoke_count,
+                operation_count,
+                tail_count,
+                unexpected_count
+            )
+        }
+    }
+}
+
+machine tally_call_contracts_loop(
+    instructions: @[CallInstructionRecord],
+    contracts: @[CallContractRecord],
+    contract_index: u64,
+    orphan_count: @mutable u64,
+    duplicate_count: @mutable u64
+) -> u64
+    requires contract_index <= contracts.length
+    terminates by contracts.length - contract_index
+{
+    match contract_index < contracts.length {
+        false -> contract_index,
+        true -> {
+            let contract: CallContractRecord = contracts[contract_index];
+            let has_instruction: bool = call_instruction_exists_loop(instructions, contract.instruction_id, 0u64);
+            match has_instruction {
+                false -> {
+                    $orphan_count = $orphan_count +% 1u64;
+                },
+                true -> {}
+            };
+            let is_duplicate: bool = prior_contract_matches_loop(contracts, contract.instruction_id, contract_index, 0u64);
+            match is_duplicate {
+                true -> {
+                    $duplicate_count = $duplicate_count +% 1u64;
+                },
+                false -> {}
+            };
+            tally_call_contracts_loop(instructions, contracts, contract_index + 1u64, orphan_count, duplicate_count)
+        }
+    }
+}
+
+// Mirrors byte_sites/invocations.rs::calls: retains both rosters independently
+// so orphan and duplicate contracts are explicitly counted rather than filtered away.
+public machine summarize_call_inventory(
+    instructions: @[CallInstructionRecord],
+    contracts: @[CallContractRecord]
+) -> CallInventorySummary {
+    mutable call_count: u64 = 0u64;
+    mutable body_count: u64 = 0u64;
+    mutable invoke_count: u64 = 0u64;
+    mutable operation_count: u64 = 0u64;
+    mutable tail_count: u64 = 0u64;
+    mutable unexpected_count: u64 = 0u64;
+    mutable orphan_count: u64 = 0u64;
+    mutable duplicate_count: u64 = 0u64;
+    _ = tally_call_instructions_loop(
+        instructions,
+        0u64,
+        @mutable call_count,
+        @mutable body_count,
+        @mutable invoke_count,
+        @mutable operation_count,
+        @mutable tail_count,
+        @mutable unexpected_count
+    );
+    _ = tally_call_contracts_loop(instructions, contracts, 0u64, @mutable orphan_count, @mutable duplicate_count);
+    CallInventorySummary {
+        call_instruction_count: call_count,
+        contract_count: contracts.length,
+        orphan_contract_count: orphan_count,
+        duplicate_contract_count: duplicate_count,
+        body_call_count: body_count,
+        invoke_call_count: invoke_count,
+        operation_call_count: operation_count,
+        tail_call_count: tail_count,
+        unexpected_call_count: unexpected_count
+    }
+}
