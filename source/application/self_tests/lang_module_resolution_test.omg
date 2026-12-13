@@ -39,6 +39,7 @@ use cli/project_loader.omg as loader;
 use cli/project_loader_pool.omg as pl_pool;
 use cli/project_loader_stream.omg as pl_stm;
 use cli/linux_environment.omg as settings;
+use cli/stream_project.omg;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
 use app_test_fixtures.omg as fix;
@@ -1161,6 +1162,27 @@ machine file_imports_survive_window_replacement(
     |pl_pool|::reset_file_imports(@mutable pool);
     |fix|::require_true(|pl_pool|::begin_file_batch(@pool, |arena|::PKG_ROOT, 0, 0, 0, prog) > 0);
     |fix|::require_true(prog.import_count == 0 && prog.proof_import_id == 0);
+}
+
+machine stream_compilation_resumes_line_comments(
+    ts: @mutable |lex|::TokenStream
+)
+    satisfies |fix|::AppTsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pool: |pl_pool|::ProjectPool;
+    |loader|::project_pool_init(@mutable pool);
+    let base: u64 = |pl_pool|::STREAM_BASE;
+    let first: @[u8] = "// split";
+    let middle: @[u8] = "machine hidden() {}";
+    let last: @[u8] = "tail\n  machine visible() {}";
+    |fix|::require_true(write_pool_at(@mutable pool, first, base));
+    |fix|::require_true(|stream_project|::next_item_start(@mutable pool, base, base + first.length) == base + first.length && pool.stream_line_comment);
+    |fix|::require_true(write_pool_at(@mutable pool, middle, base));
+    |fix|::require_true(|stream_project|::next_item_start(@mutable pool, base, base + middle.length) == base + middle.length && pool.stream_line_comment);
+    |fix|::require_true(write_pool_at(@mutable pool, last, base));
+    |fix|::require_true(|stream_project|::next_item_start(@mutable pool, base, base + last.length) == base + 7 && !pool.stream_line_comment);
 }
 
 machine stream_constants_survive_file_reset(

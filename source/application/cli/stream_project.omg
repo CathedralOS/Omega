@@ -3,6 +3,7 @@
 // and optionally emits code into the same link view.
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_source_to_psi}/driver/driver.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
@@ -1478,6 +1479,21 @@ machine scan_item(
             )
     }
 }
+// The index and compiler passes must agree on comments that span a refill.
+// Consume the entire trivia window and carry only the unfinished line state.
+public machine next_item_start(
+    pool: @mutable |pl_pool|::ProjectPool,
+    cur: u64,
+    win_end: u64
+) -> u64
+    requires cur >= |pl_pool|::STREAM_BASE, cur <= win_end, win_end <= |pl_pool|::POOL_CAP
+    terminates?
+{
+    let trivia: |index|::StreamTrivia = |index|::skip_stream_ws_and_comments(@pool.buf[0..win_end], cur, win_end, pool.stream_line_comment);
+    pool.stream_line_comment = trivia.in_line_comment;
+    trivia.next
+}
+
 machine walk_items(
     pool: @mutable |pl_pool|::ProjectPool,
     sidx: @mutable |pops|::StreamDeclIndex,
@@ -1517,7 +1533,7 @@ machine walk_items(
     terminates?
 {
     let win_end: u64 = |pl_pool|::STREAM_BASE + win_len;
-    let item_s: u64 = |cli|::cli_stream_skip_ws(@pool.buf[0..win_end], cur, win_end);
+    let item_s: u64 = next_item_start(pool, cur, win_end);
     let done_eof: bool = item_s >= win_end && eof;
     let st: |lr_hlp|::PolStreamStep = match {
         done_eof -> |lr_hlp|::PolStreamStep {
@@ -1529,39 +1545,6 @@ machine walk_items(
                 fid: 0,
                 has_items: false
             },
-        item_s >= win_end && cur > |pl_pool|::STREAM_BASE ->
-            blocks? refill_window(
-                pool,
-                sidx,
-                prov,
-                excl_std_mask,
-                excl_targets,
-                excl_active,
-                fidx,
-                pkg_id,
-                fhash,
-                file,
-                cur,
-                win_len,
-                fid,
-                has_items,
-                mode,
-                target,
-                disable_opt,
-                ts,
-                prog,
-                ms,
-                ir,
-                cs,
-                out,
-                stats,
-                link,
-                ef,
-                ledger,
-                fk,
-                fp,
-                ft
-            ),
         item_s >= win_end ->
             blocks? refill_window(
                 pool,
@@ -1815,6 +1798,7 @@ machine stream_file(
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite
     terminates?
 {
+    pool.stream_line_comment = false;
     mutable win_len: u64 = 0;
     mutable eof: bool = false;
     let rd_ok: bool = blocks? |pl_stm|::fill_source_window(pool, file, |pl_pool|::STREAM_BASE, 0, @mutable win_len, @mutable eof);
