@@ -1,7 +1,7 @@
 // Source completion evaluation receipts, charge validation, and occurrence-deduped
 // accounting tables.
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/evaluation-receipts/accounting.rs`
-// in the self-host Omega subset with zero heap allocations and flat sorted tables.
+// in the self-host Omega subset with zero heap allocations and inline-16-to-open-addressed tables.
 
 use {compiler_build_model}/contracts.omg as c;
 
@@ -29,8 +29,11 @@ public const CHARGE_ERR_CONSTANT_INPUT_MISSING: u8 = 10u8;
 
 public const MAX_ATTR_ROWS: u64 = 16u64;
 public const MAX_RECEIPTS: u64 = 64u64;
+public const ACCOUNTING_INLINE_LIMIT: u64 = 16u64;
 public const MAX_CONSTANT_INPUTS: u64 = 32u64;
 public const MAX_CONSTANT_REACHES: u64 = 32u64;
+public const ACCOUNTING_SLOT_COUNT: u64 = 64u64;
+const ACCOUNTING_SLOT_MASK: u64 = 63u64;
 public const MAX_REACH_POOL: u64 = 128u64;
 
 public data SymbolKey [copy] {
@@ -70,10 +73,14 @@ public data SourceCompletionAccounting {
     receipts: [PureEvaluationReceipt; 64];
     const_input_count: u64;
     const_input_tokens: [u64; 32];
+    const_input_slots: [u16; 64];
+    const_input_promoted: bool;
     reach_count: u64;
     reach_keys: [SymbolKey; 32];
     reach_starts: [u64; 32];
     reach_lens: [u64; 32];
+    reach_slots: [u16; 64];
+    reach_promoted: bool;
     reach_pool_len: u64;
     reach_pool: [SymbolKey; 128];
 }
@@ -225,7 +232,11 @@ public machine accounting_init(
 ) {
     acc.receipt_count = 0u64;
     acc.const_input_count = 0u64;
+    acc.const_input_promoted = false;
+    acc.const_input_slots = zero_value::<[u16; 64]>();
     acc.reach_count = 0u64;
+    acc.reach_promoted = false;
+    acc.reach_slots = zero_value::<[u16; 64]>();
     acc.reach_pool_len = 0u64;
 }
 
@@ -233,42 +244,113 @@ public machine accounting_release_constant_inputs(
     acc: @mutable SourceCompletionAccounting
 ) {
     acc.const_input_count = 0u64;
+    acc.const_input_promoted = false;
+    acc.const_input_slots = zero_value::<[u16; 64]>();
     acc.reach_count = 0u64;
+    acc.reach_promoted = false;
+    acc.reach_slots = zero_value::<[u16; 64]>();
     acc.reach_pool_len = 0u64;
 }
 
-machine find_const_input_slot(
-    tokens: @[u64; 32],
-    count: u64,
+machine hash_u64_token(
     token: u64
-) -> u64
-    requires count <= MAX_CONSTANT_INPUTS
-{
-    bsearch(tokens, 0u64, count, token, 7u64)
+) -> u64 {
+    let lo: u64 = token & 4294967295u64;
+    let hi: u64 = (token >> 32u64) & 4294967295u64;
+    let combined: u64 = (lo * 2654435761u64) ^ (hi * 2246822519u64);
+    combined ^ (combined >> 16u64) ^ (combined >> 32u64)
+}
 
-    machine bsearch(
-        tokens: @[u64; 32],
-        lo: u64,
-        hi: u64,
-        token: u64,
-        rem: u64
-    ) -> u64
-        requires lo <= hi && hi <= MAX_CONSTANT_INPUTS
-        terminates by rem
-    {
-        transition lo < hi && rem > 0u64 {
-            true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match mid >= lo && mid < hi {
-                    true ->
-                        match tokens[mid] < token {
-                            true -> bsearch(tokens, mid + 1u64, hi, token, rem - 1u64),
-                            _ -> bsearch(tokens, lo, mid, token, rem - 1u64)
-                        },
-                    _ -> lo
+machine hash_symbol_key(
+    key: SymbolKey
+) -> u64 {
+    let idx: u64 = key.arena_index as u64;
+    let gen_part: u64 = key.generation as u64;
+    let combined: u64 = (idx * 2654435761u64) ^ (gen_part * 2246822519u64);
+    combined ^ (combined >> 16u64) ^ (combined >> 32u64)
+}
+
+machine accounting_place_slot(
+    slots: @mutable [u16],
+    entry_index: u64,
+    slot_position: u64,
+    remaining_probes: u64
+)
+    requires entry_index < MAX_CONSTANT_INPUTS && slot_position < ACCOUNTING_SLOT_COUNT && slots.length == ACCOUNTING_SLOT_COUNT
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> {},
+        false ->
+            match slots[slot_position] == 0u16 {
+                true -> {
+                    slots[slot_position] = (entry_index + 1u64) as u16;
+                },
+                false -> accounting_place_slot(slots, entry_index, (slot_position + 1u64) & ACCOUNTING_SLOT_MASK, remaining_probes - 1u64)
+            }
+    }
+}
+
+machine const_input_find_inline(
+    tokens: @[u64],
+    count: u64,
+    token: u64,
+    position: u64
+) -> u64
+    requires position <= count && count <= tokens.length
+    terminates by count - position
+{
+    transition position == count {
+        true -> MAX_CONSTANT_INPUTS,
+        false ->
+            match tokens[position] == token {
+                true -> position,
+                false -> const_input_find_inline(tokens, count, token, position + 1u64)
+            }
+    }
+}
+
+machine const_input_probe_slot(
+    tokens: @[u64],
+    slots: @[u16],
+    token: u64,
+    slot_position: u64,
+    remaining_probes: u64
+) -> u64
+    requires slot_position < ACCOUNTING_SLOT_COUNT && slots.length == ACCOUNTING_SLOT_COUNT
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> ACCOUNTING_SLOT_COUNT,
+        false -> {
+            let encoded: u64 = slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> slot_position,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < tokens.length && tokens[entry_index] == token {
+                        true -> slot_position,
+                        false -> const_input_probe_slot(tokens, slots, token, (slot_position + 1u64) & ACCOUNTING_SLOT_MASK, remaining_probes - 1u64)
+                    }
                 }
-            },
-            _ -> lo
+            }
+        }
+    }
+}
+
+machine const_input_promote_loop(
+    acc: @mutable SourceCompletionAccounting,
+    entry_index: u64
+)
+    requires entry_index <= acc.const_input_count && acc.const_input_count <= MAX_CONSTANT_INPUTS
+    terminates by acc.const_input_count - entry_index
+{
+    transition entry_index == acc.const_input_count {
+        true -> {},
+        false -> {
+            let start_slot: u64 = hash_u64_token(acc.const_input_tokens[entry_index]) & ACCOUNTING_SLOT_MASK;
+            accounting_place_slot(@mutable acc.const_input_slots[..], entry_index, start_slot, ACCOUNTING_SLOT_COUNT);
+            const_input_promote_loop(acc, entry_index + 1u64)
         }
     }
 }
@@ -277,12 +359,20 @@ public machine accounting_has_constant_input(
     acc: @SourceCompletionAccounting,
     token: u64
 ) -> bool {
-    match acc.const_input_count <= MAX_CONSTANT_INPUTS {
-        true -> {
-            let slot: u64 = find_const_input_slot(@acc.const_input_tokens, acc.const_input_count, token);
-            slot < acc.const_input_count && acc.const_input_tokens[slot] == token
-        },
-        _ -> false
+    match acc.const_input_count > MAX_CONSTANT_INPUTS {
+        true -> false,
+        false ->
+            match !acc.const_input_promoted {
+                true -> const_input_find_inline(@acc.const_input_tokens[..], acc.const_input_count, token, 0u64) < MAX_CONSTANT_INPUTS,
+                false -> {
+                    let start_slot: u64 = hash_u64_token(token) & ACCOUNTING_SLOT_MASK;
+                    let slot: u64 = const_input_probe_slot(@acc.const_input_tokens[..], @acc.const_input_slots[..], token, start_slot, ACCOUNTING_SLOT_COUNT);
+                    match slot < ACCOUNTING_SLOT_COUNT {
+                        true -> acc.const_input_slots[slot] != 0u16,
+                        false -> false
+                    }
+                }
+            }
     }
 }
 
@@ -304,78 +394,117 @@ public machine accounting_record_constant_input(
     acc: @mutable SourceCompletionAccounting,
     token: u64
 ) -> bool {
-    let n: u64 = acc.const_input_count;
-    match n <= MAX_CONSTANT_INPUTS {
-        true -> {
-            let slot: u64 = find_const_input_slot(@acc.const_input_tokens, n, token);
-            match slot < n && acc.const_input_tokens[slot] == token {
-                true -> true,
-                _ ->
-                    match n < MAX_CONSTANT_INPUTS && slot <= n {
-                        true -> {
-                            shift_u64_right(acc, slot, n);
-                            acc.const_input_tokens[slot] = token;
-                            acc.const_input_count = n + 1u64;
-                            true
-                        },
-                        _ -> false
+    match acc.const_input_count > MAX_CONSTANT_INPUTS {
+        true -> false,
+        false ->
+            match !acc.const_input_promoted {
+                true ->
+                    match const_input_find_inline(@acc.const_input_tokens[..], acc.const_input_count, token, 0u64) < MAX_CONSTANT_INPUTS {
+                        true -> true,
+                        false ->
+                            match acc.const_input_count < MAX_CONSTANT_INPUTS {
+                                false -> false,
+                                true -> {
+                                    let entry_index: u64 = acc.const_input_count;
+                                    acc.const_input_tokens[entry_index] = token;
+                                    acc.const_input_count = entry_index + 1u64;
+                                    match acc.const_input_count > ACCOUNTING_INLINE_LIMIT {
+                                        true -> {
+                                            acc.const_input_promoted = true;
+                                            const_input_promote_loop(acc, 0u64);
+                                        },
+                                        false -> {}
+                                    };
+                                    true
+                                }
+                            }
+                    },
+                false -> {
+                    let start_slot: u64 = hash_u64_token(token) & ACCOUNTING_SLOT_MASK;
+                    let slot: u64 = const_input_probe_slot(@acc.const_input_tokens[..], @acc.const_input_slots[..], token, start_slot, ACCOUNTING_SLOT_COUNT);
+                    match slot < ACCOUNTING_SLOT_COUNT {
+                        false -> false,
+                        true ->
+                            match acc.const_input_slots[slot] != 0u16 {
+                                true -> true,
+                                false ->
+                                    match acc.const_input_count < MAX_CONSTANT_INPUTS {
+                                        false -> false,
+                                        true -> {
+                                            let entry_index: u64 = acc.const_input_count;
+                                            acc.const_input_tokens[entry_index] = token;
+                                            acc.const_input_count = entry_index + 1u64;
+                                            acc.const_input_slots[slot] = (entry_index + 1u64) as u16;
+                                            true
+                                        }
+                                    }
+                            }
                     }
+                }
             }
-        },
-        _ -> false
     }
+}
 
-    machine shift_u64_right(
-        acc: @mutable SourceCompletionAccounting,
-        slot: u64,
-        pos: u64
-    )
-        requires slot <= pos && pos < MAX_CONSTANT_INPUTS
-        terminates by pos - slot
-    {
-        transition pos > slot {
-            true -> {
-                acc.const_input_tokens[pos] = acc.const_input_tokens[pos - 1u64];
-                shift_u64_right(acc, slot, pos - 1u64)
-            },
-            _ -> {
+machine reach_find_inline(
+    keys: @[SymbolKey],
+    count: u64,
+    key: SymbolKey,
+    position: u64
+) -> u64
+    requires position <= count && count <= keys.length
+    terminates by count - position
+{
+    transition position == count {
+        true -> MAX_CONSTANT_REACHES,
+        false ->
+            match symbol_key_eq(keys[position], key) {
+                true -> position,
+                false -> reach_find_inline(keys, count, key, position + 1u64)
+            }
+    }
+}
+
+machine reach_probe_slot(
+    keys: @[SymbolKey],
+    slots: @[u16],
+    key: SymbolKey,
+    slot_position: u64,
+    remaining_probes: u64
+) -> u64
+    requires slot_position < ACCOUNTING_SLOT_COUNT && slots.length == ACCOUNTING_SLOT_COUNT
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> ACCOUNTING_SLOT_COUNT,
+        false -> {
+            let encoded: u64 = slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> slot_position,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < keys.length && symbol_key_eq(keys[entry_index], key) {
+                        true -> slot_position,
+                        false -> reach_probe_slot(keys, slots, key, (slot_position + 1u64) & ACCOUNTING_SLOT_MASK, remaining_probes - 1u64)
+                    }
+                }
             }
         }
     }
 }
 
-machine find_reach_slot(
-    keys: @[SymbolKey; 32],
-    count: u64,
-    key: SymbolKey
-) -> u64
-    requires count <= MAX_CONSTANT_REACHES
+machine reach_promote_loop(
+    acc: @mutable SourceCompletionAccounting,
+    entry_index: u64
+)
+    requires entry_index <= acc.reach_count && acc.reach_count <= MAX_CONSTANT_REACHES
+    terminates by acc.reach_count - entry_index
 {
-    bsearch(keys, 0u64, count, key, 7u64)
-
-    machine bsearch(
-        keys: @[SymbolKey; 32],
-        lo: u64,
-        hi: u64,
-        key: SymbolKey,
-        rem: u64
-    ) -> u64
-        requires lo <= hi && hi <= MAX_CONSTANT_REACHES
-        terminates by rem
-    {
-        transition lo < hi && rem > 0u64 {
-            true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match mid >= lo && mid < hi {
-                    true ->
-                        match symbol_key_lt(keys[mid], key) {
-                            true -> bsearch(keys, mid + 1u64, hi, key, rem - 1u64),
-                            _ -> bsearch(keys, lo, mid, key, rem - 1u64)
-                        },
-                    _ -> lo
-                }
-            },
-            _ -> lo
+    transition entry_index == acc.reach_count {
+        true -> {},
+        false -> {
+            let start_slot: u64 = hash_symbol_key(acc.reach_keys[entry_index]) & ACCOUNTING_SLOT_MASK;
+            accounting_place_slot(@mutable acc.reach_slots[..], entry_index, start_slot, ACCOUNTING_SLOT_COUNT);
+            reach_promote_loop(acc, entry_index + 1u64)
         }
     }
 }
@@ -384,20 +513,40 @@ public machine accounting_constant_reach(
     acc: @SourceCompletionAccounting,
     symbol: SymbolKey
 ) -> ReachLookupResult {
-    let n: u64 = acc.reach_count;
-    match n <= MAX_CONSTANT_REACHES {
-        true -> {
-            let slot: u64 = find_reach_slot(@acc.reach_keys, n, symbol);
-            match slot < n && symbol_key_eq(acc.reach_keys[slot], symbol) {
-                true -> ReachLookupResult {
-                        found: true,
-                        start: acc.reach_starts[slot],
-                        len: acc.reach_lens[slot]
-                    },
-                _ -> ReachLookupResult { found: false, start: 0u64, len: 0u64 }
+    match acc.reach_count > MAX_CONSTANT_REACHES {
+        true -> ReachLookupResult { found: false, start: 0u64, len: 0u64 },
+        false ->
+            match !acc.reach_promoted {
+                true -> {
+                    let found_index: u64 = reach_find_inline(@acc.reach_keys[..], acc.reach_count, symbol, 0u64);
+                    match found_index < MAX_CONSTANT_REACHES {
+                        true -> ReachLookupResult {
+                                found: true,
+                                start: acc.reach_starts[found_index],
+                                len: acc.reach_lens[found_index]
+                            },
+                        false -> ReachLookupResult { found: false, start: 0u64, len: 0u64 }
+                    }
+                },
+                false -> {
+                    let start_slot: u64 = hash_symbol_key(symbol) & ACCOUNTING_SLOT_MASK;
+                    let slot: u64 = reach_probe_slot(@acc.reach_keys[..], @acc.reach_slots[..], symbol, start_slot, ACCOUNTING_SLOT_COUNT);
+                    match slot < ACCOUNTING_SLOT_COUNT {
+                        false -> ReachLookupResult { found: false, start: 0u64, len: 0u64 },
+                        true -> {
+                            let encoded: u64 = acc.reach_slots[slot] as u64;
+                            match encoded > 0u64 && encoded - 1u64 < MAX_CONSTANT_REACHES {
+                                true -> ReachLookupResult {
+                                        found: true,
+                                        start: acc.reach_starts[encoded - 1u64],
+                                        len: acc.reach_lens[encoded - 1u64]
+                                    },
+                                false -> ReachLookupResult { found: false, start: 0u64, len: 0u64 }
+                            }
+                        }
+                    }
+                }
             }
-        },
-        _ -> ReachLookupResult { found: false, start: 0u64, len: 0u64 }
     }
 }
 
@@ -406,57 +555,83 @@ public machine accounting_record_constant_reach(
     symbol: SymbolKey,
     reached: @[SymbolKey]
 ) -> bool {
-    let n: u64 = acc.reach_count;
     let plen: u64 = acc.reach_pool_len;
-    match n <= MAX_CONSTANT_REACHES && plen <= MAX_REACH_POOL && reached.length <= MAX_REACH_POOL - plen {
-        true -> {
-            let slot: u64 = find_reach_slot(@acc.reach_keys, n, symbol);
-            let exists: bool = slot < n && symbol_key_eq(acc.reach_keys[slot], symbol);
-            match exists {
+    match acc.reach_count <= MAX_CONSTANT_REACHES && plen <= MAX_REACH_POOL && reached.length <= MAX_REACH_POOL - plen {
+        false -> false,
+        true ->
+            match !acc.reach_promoted {
                 true -> {
-                    copy_pool(acc, reached, 0u64, plen);
-                    acc.reach_starts[slot] = plen;
-                    acc.reach_lens[slot] = reached.length;
-                    acc.reach_pool_len = plen + reached.length;
-                    true
-                },
-                _ ->
-                    match n < MAX_CONSTANT_REACHES && slot <= n {
+                    let existing_index: u64 = reach_find_inline(@acc.reach_keys[..], acc.reach_count, symbol, 0u64);
+                    match existing_index < MAX_CONSTANT_REACHES {
                         true -> {
-                            shift_reaches_right(acc, slot, n);
                             copy_pool(acc, reached, 0u64, plen);
-                            acc.reach_keys[slot] = symbol;
-                            acc.reach_starts[slot] = plen;
-                            acc.reach_lens[slot] = reached.length;
-                            acc.reach_count = n + 1u64;
+                            acc.reach_starts[existing_index] = plen;
+                            acc.reach_lens[existing_index] = reached.length;
                             acc.reach_pool_len = plen + reached.length;
                             true
                         },
-                        _ -> false
+                        false ->
+                            match acc.reach_count < MAX_CONSTANT_REACHES {
+                                false -> false,
+                                true -> {
+                                    let entry_index: u64 = acc.reach_count;
+                                    copy_pool(acc, reached, 0u64, plen);
+                                    acc.reach_keys[entry_index] = symbol;
+                                    acc.reach_starts[entry_index] = plen;
+                                    acc.reach_lens[entry_index] = reached.length;
+                                    acc.reach_count = entry_index + 1u64;
+                                    acc.reach_pool_len = plen + reached.length;
+                                    match acc.reach_count > ACCOUNTING_INLINE_LIMIT {
+                                        true -> {
+                                            acc.reach_promoted = true;
+                                            reach_promote_loop(acc, 0u64);
+                                        },
+                                        false -> {}
+                                    };
+                                    true
+                                }
+                            }
                     }
+                },
+                false -> {
+                    let start_slot: u64 = hash_symbol_key(symbol) & ACCOUNTING_SLOT_MASK;
+                    let slot: u64 = reach_probe_slot(@acc.reach_keys[..], @acc.reach_slots[..], symbol, start_slot, ACCOUNTING_SLOT_COUNT);
+                    match slot < ACCOUNTING_SLOT_COUNT {
+                        false -> false,
+                        true -> {
+                            let encoded: u64 = acc.reach_slots[slot] as u64;
+                            match encoded > 0u64 {
+                                true ->
+                                    match encoded - 1u64 < MAX_CONSTANT_REACHES {
+                                        true -> {
+                                            copy_pool(acc, reached, 0u64, plen);
+                                            acc.reach_starts[encoded - 1u64] = plen;
+                                            acc.reach_lens[encoded - 1u64] = reached.length;
+                                            acc.reach_pool_len = plen + reached.length;
+                                            true
+                                        },
+                                        false -> false
+                                    },
+                                false ->
+                                    match acc.reach_count < MAX_CONSTANT_REACHES {
+                                        false -> false,
+                                        true -> {
+                                            let entry_index: u64 = acc.reach_count;
+                                            copy_pool(acc, reached, 0u64, plen);
+                                            acc.reach_keys[entry_index] = symbol;
+                                            acc.reach_starts[entry_index] = plen;
+                                            acc.reach_lens[entry_index] = reached.length;
+                                            acc.reach_count = entry_index + 1u64;
+                                            acc.reach_pool_len = plen + reached.length;
+                                            acc.reach_slots[slot] = (entry_index + 1u64) as u16;
+                                            true
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
             }
-        },
-        _ -> false
-    }
-
-    machine shift_reaches_right(
-        acc: @mutable SourceCompletionAccounting,
-        slot: u64,
-        pos: u64
-    )
-        requires slot <= pos && pos < MAX_CONSTANT_REACHES
-        terminates by pos - slot
-    {
-        transition pos > slot {
-            true -> {
-                acc.reach_keys[pos] = acc.reach_keys[pos - 1u64];
-                acc.reach_starts[pos] = acc.reach_starts[pos - 1u64];
-                acc.reach_lens[pos] = acc.reach_lens[pos - 1u64];
-                shift_reaches_right(acc, slot, pos - 1u64)
-            },
-            _ -> {
-            }
-        }
     }
 
     machine copy_pool(
@@ -473,8 +648,7 @@ public machine accounting_record_constant_reach(
                 acc.reach_pool[dst] = src[i];
                 copy_pool(acc, src, i + 1u64, dst + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

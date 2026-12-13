@@ -28,8 +28,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -277,7 +276,7 @@ public machine test_accounting_append_dedup_and_order(
 
     require_ok(|acc|::accounting_append(@mutable bufs.acc_a, @bufs.acc_b));
     require_ok(bufs.acc_a.const_input_count == 2u64);
-    require_ok(bufs.acc_a.const_input_tokens[0u64] == 50u64 && bufs.acc_a.const_input_tokens[1u64] == 100u64);
+    require_ok(|acc|::accounting_has_constant_input(@bufs.acc_a, 50u64) && |acc|::accounting_has_constant_input(@bufs.acc_a, 100u64));
     require_ok(bufs.acc_a.receipt_count == 4u64);
     require_ok(bufs.acc_a.receipts[0u64].occurrence_id == 10u64);
     require_ok(bufs.acc_a.receipts[1u64].occurrence_id == 20u64);
@@ -285,4 +284,55 @@ public machine test_accounting_append_dedup_and_order(
     require_ok(bufs.acc_a.receipts[3u64].occurrence_id == 40u64);
     require_ok(|acc|::accounting_has_complete_usage(@bufs.acc_a));
     require_ok(|acc|::accounting_validate_charges(@bufs.acc_a) == |acc|::CHARGE_OK);
+}
+
+machine fill_constant_tables_reverse(
+    acc: @mutable |acc|::SourceCompletionAccounting,
+    current_id: u64,
+    min_id: u64
+)
+    requires current_id >= min_id && min_id >= 1u64 && current_id <= 32u64
+    terminates by current_id - min_id
+    crashes? Trap
+{
+    let key: |acc|::SymbolKey = |acc|::SymbolKey { arena_index: current_id as u32, generation: 1u32 };
+    let reached: [|acc|::SymbolKey; 1] = [|acc|::SymbolKey { arena_index: (current_id + 100u64) as u32, generation: 1u32 }];
+    require_ok(|acc|::accounting_record_constant_input(acc, current_id * 10u64));
+    require_ok(|acc|::accounting_record_constant_reach(acc, key, @reached[..]));
+    transition current_id == min_id {
+        true -> {},
+        false -> fill_constant_tables_reverse(acc, current_id - 1u64, min_id)
+    }
+}
+
+public machine test_constant_tables_promote_past_inline_threshold(
+    bufs: @mutable AccountingTestBufs
+)
+    satisfies EvaluationReceiptsTests::run
+    crashes? Trap
+{
+    |acc|::accounting_init(@mutable bufs.acc_a);
+    fill_constant_tables_reverse(@mutable bufs.acc_a, 24u64, 1u64);
+    require_ok(bufs.acc_a.const_input_promoted && bufs.acc_a.const_input_count == 24u64);
+    require_ok(bufs.acc_a.reach_promoted && bufs.acc_a.reach_count == 24u64);
+    require_ok(|acc|::accounting_has_constant_input(@bufs.acc_a, 70u64));
+    require_ok(!|acc|::accounting_has_constant_input(@bufs.acc_a, 999u64));
+    let k7: |acc|::SymbolKey = |acc|::SymbolKey { arena_index: 7u32, generation: 1u32 };
+    let hit7: |acc|::ReachLookupResult = |acc|::accounting_constant_reach(@bufs.acc_a, k7);
+    match hit7.found && hit7.len == 1u64 && hit7.start < |acc|::MAX_REACH_POOL {
+        true -> require_ok(bufs.acc_a.reach_pool[hit7.start].arena_index == 107u32),
+        _ -> {
+            crash Trap;
+        }
+    };
+    let overwrite_row: [|acc|::SymbolKey; 1] = [|acc|::SymbolKey { arena_index: 777u32, generation: 2u32 }];
+    require_ok(|acc|::accounting_record_constant_reach(@mutable bufs.acc_a, k7, @overwrite_row[..]));
+    require_ok(bufs.acc_a.reach_count == 24u64);
+    let updated7: |acc|::ReachLookupResult = |acc|::accounting_constant_reach(@bufs.acc_a, k7);
+    match updated7.found && updated7.len == 1u64 && updated7.start < |acc|::MAX_REACH_POOL {
+        true -> require_ok(bufs.acc_a.reach_pool[updated7.start].arena_index == 777u32),
+        _ -> {
+            crash Trap;
+        }
+    };
 }
