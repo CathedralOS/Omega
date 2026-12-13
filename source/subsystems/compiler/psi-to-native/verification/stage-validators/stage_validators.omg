@@ -2,17 +2,19 @@
 // `source-rust/subsystems/compiler/psi-to-native/verification/stage_validators.rs`.
 //
 // Registered native stage-output validators (`TargetOperationCorrespondence`,
-// `FixedFrameCorrespondence`), exact-name request parsing & deduplication,
-// `stages_not_produced` refusal/inapplicable reporting, root & component-product
-// correspondence execution, and error-precedence classification (`Failed` before
-// `Unavailable`).
+// `FixedFrameCorrespondence`, `FactTransportAccounting`), exact-name request
+// parsing & deduplication, `stages_not_produced` refusal/inapplicable reporting,
+// root & component-product correspondence execution, and error-precedence
+// classification (`Failed` before `Unavailable`).
 
 public const VALIDATOR_TARGET_OPERATION_CORRESPONDENCE: u8 = 0u8;
 public const VALIDATOR_FIXED_FRAME_CORRESPONDENCE: u8 = 1u8;
-public const VALIDATOR_ROSTER_COUNT: u64 = 2u64;
+public const VALIDATOR_FACT_TRANSPORT_ACCOUNTING: u8 = 2u8;
+public const VALIDATOR_ROSTER_COUNT: u64 = 3u64;
 
 public const STAGE_TARGET_OPERATIONS: u8 = 0u8;
 public const STAGE_FIXED_FRAME_MACHINE_CODE: u8 = 1u8;
+public const STAGE_SEMANTIC_FACT_TRANSPORT: u8 = 2u8;
 
 public const ARTIFACT_DIRECT: u8 = 0u8;
 public const ARTIFACT_DYNAMIC_ELF: u8 = 1u8;
@@ -32,6 +34,8 @@ public const FAIL_FIXED_FRAME_MISMATCH: u8 = 2u8;
 public const FAIL_COMPONENT_REPLAY_UNAVAILABLE: u8 = 3u8;
 public const FAIL_COMPONENT_TARGET_OP_MISMATCH: u8 = 4u8;
 public const FAIL_COMPONENT_FIXED_FRAME_MISMATCH: u8 = 5u8;
+public const FAIL_FACT_TRANSPORT_MISMATCH: u8 = 6u8;
+public const FAIL_COMPONENT_FACT_TRANSPORT_MISMATCH: u8 = 7u8;
 
 public const ERR_NONE: u8 = 0u8;
 public const ERR_UNKNOWN_VALIDATOR: u8 = 1u8;
@@ -64,6 +68,7 @@ public data ComponentProductCheck [copy] {
     has_retained_originals: bool;
     target_op_ok: bool;
     fixed_frame_ok: bool;
+    fact_transport_ok: bool;
 }
 
 public data SingleCheckOutcome [copy] {
@@ -102,7 +107,24 @@ public machine validator_stage(
 ) -> u8 {
     transition validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
         true -> STAGE_TARGET_OPERATIONS,
-        false -> STAGE_FIXED_FRAME_MACHINE_CODE
+        false ->
+            match validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
+                true -> STAGE_FIXED_FRAME_MACHINE_CODE,
+                _ -> STAGE_SEMANTIC_FACT_TRANSPORT
+            }
+    }
+}
+
+public machine roster_validator_at(
+    roster_index: u64
+) -> u8 {
+    match roster_index == 0u64 {
+        true -> VALIDATOR_TARGET_OPERATION_CORRESPONDENCE,
+        _ ->
+            match roster_index == 1u64 {
+                true -> VALIDATOR_FIXED_FRAME_CORRESPONDENCE,
+                _ -> VALIDATOR_FACT_TRANSPORT_ACCOUNTING
+            }
     }
 }
 
@@ -151,7 +173,12 @@ public machine validator_from_exact_name(
         false -> {
             transition span_equals_literal(pool, name, "FixedFrameCorrespondence") {
                 true -> ValidatorLookup { found: true, validator: VALIDATOR_FIXED_FRAME_CORRESPONDENCE },
-                false -> ValidatorLookup { found: false, validator: 0u8 }
+                false -> {
+                    transition span_equals_literal(pool, name, "FactTransportAccounting") {
+                        true -> ValidatorLookup { found: true, validator: VALIDATOR_FACT_TRANSPORT_ACCOUNTING },
+                        false -> ValidatorLookup { found: false, validator: 0u8 }
+                    }
+                }
             }
         }
     }
@@ -165,7 +192,12 @@ machine validator_bit(
         false -> {
             transition validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
                 true -> 2u8,
-                false -> 0u8
+                false -> {
+                    transition validator == VALIDATOR_FACT_TRANSPORT_ACCOUNTING {
+                        true -> 4u8,
+                        false -> 0u8
+                    }
+                }
             }
         }
     }
@@ -201,7 +233,12 @@ public machine request_first_named(
         false -> {
             transition (req.named_mask & 2u8) != 0u8 {
                 true -> ValidatorLookup { found: true, validator: VALIDATOR_FIXED_FRAME_CORRESPONDENCE },
-                false -> ValidatorLookup { found: false, validator: 0u8 }
+                false -> {
+                    transition (req.named_mask & 4u8) != 0u8 {
+                        true -> ValidatorLookup { found: true, validator: VALIDATOR_FACT_TRANSPORT_ACCOUNTING },
+                        false -> ValidatorLookup { found: false, validator: 0u8 }
+                    }
+                }
             }
         }
     }
@@ -276,10 +313,7 @@ machine emit_inapplicable_roster(
                         unavailable_validator: 0u8
                     },
                 false -> {
-                    let validator: u8 = match roster_idx == 0u64 {
-                        true -> VALIDATOR_TARGET_OPERATION_CORRESPONDENCE,
-                        _ -> VALIDATOR_FIXED_FRAME_CORRESPONDENCE
-                    };
+                    let validator: u8 = roster_validator_at(roster_idx);
                     out_rows[written] = StageValidationRow {
                         validator: validator,
                         stage: validator_stage(validator),
@@ -409,15 +443,31 @@ machine check_components_step(
                             }
                         },
                         false -> {
-                            transition !comp.fixed_frame_ok {
-                                true ->
-                                    SingleCheckOutcome {
-                                        result: RESULT_FAILED,
-                                        failure_kind: FAIL_COMPONENT_FIXED_FRAME_MISMATCH,
-                                        inapplicable_reason: INAPPLICABLE_NONE,
-                                        failing_component_index: idx
-                                    },
-                                false -> check_components_step(validator, components, idx + 1u64, component_count)
+                            transition validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
+                                true -> {
+                                    transition !comp.fixed_frame_ok {
+                                        true ->
+                                            SingleCheckOutcome {
+                                                result: RESULT_FAILED,
+                                                failure_kind: FAIL_COMPONENT_FIXED_FRAME_MISMATCH,
+                                                inapplicable_reason: INAPPLICABLE_NONE,
+                                                failing_component_index: idx
+                                            },
+                                        false -> check_components_step(validator, components, idx + 1u64, component_count)
+                                    }
+                                },
+                                false -> {
+                                    transition !comp.fact_transport_ok {
+                                        true ->
+                                            SingleCheckOutcome {
+                                                result: RESULT_FAILED,
+                                                failure_kind: FAIL_COMPONENT_FACT_TRANSPORT_MISMATCH,
+                                                inapplicable_reason: INAPPLICABLE_NONE,
+                                                failing_component_index: idx
+                                            },
+                                        false -> check_components_step(validator, components, idx + 1u64, component_count)
+                                    }
+                                }
                             }
                         }
                     }
@@ -432,6 +482,7 @@ public machine check_single_validator(
     artifact_kind: u8,
     root_target_op_ok: bool,
     root_fixed_frame_ok: bool,
+    root_fact_transport_ok: bool,
     components: @[ComponentProductCheck],
     component_count: u64
 ) -> SingleCheckOutcome
@@ -448,7 +499,11 @@ public machine check_single_validator(
         false -> {
             let root_ok: bool = match validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
                 true -> root_target_op_ok,
-                _ -> root_fixed_frame_ok
+                _ ->
+                    match validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
+                        true -> root_fixed_frame_ok,
+                        _ -> root_fact_transport_ok
+                    }
             };
             transition !root_ok {
                 true ->
@@ -456,7 +511,11 @@ public machine check_single_validator(
                         result: RESULT_FAILED,
                         failure_kind: match validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
                             true -> FAIL_TARGET_OP_MISMATCH,
-                            _ -> FAIL_FIXED_FRAME_MISMATCH
+                            _ ->
+                                match validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
+                                    true -> FAIL_FIXED_FRAME_MISMATCH,
+                                    _ -> FAIL_FACT_TRANSPORT_MISMATCH
+                                }
                         },
                         inapplicable_reason: INAPPLICABLE_NONE,
                         failing_component_index: 0u64
@@ -473,6 +532,7 @@ machine run_roster_step(
     artifact_kind: u8,
     root_target_op_ok: bool,
     root_fixed_frame_ok: bool,
+    root_fact_transport_ok: bool,
     components: @[ComponentProductCheck],
     component_count: u64,
     out_rows: @mutable [StageValidationRow],
@@ -517,10 +577,7 @@ machine run_roster_step(
             }
         },
         false -> {
-            let validator: u8 = match roster_idx == 0u64 {
-                true -> VALIDATOR_TARGET_OPERATION_CORRESPONDENCE,
-                _ -> VALIDATOR_FIXED_FRAME_CORRESPONDENCE
-            };
+            let validator: u8 = roster_validator_at(roster_idx);
             let selected: bool = req.every || request_has_named(req, validator);
             transition !selected {
                 true ->
@@ -530,6 +587,7 @@ machine run_roster_step(
                         artifact_kind,
                         root_target_op_ok,
                         root_fixed_frame_ok,
+                        root_fact_transport_ok,
                         components,
                         component_count,
                         out_rows,
@@ -553,6 +611,7 @@ machine run_roster_step(
                                 artifact_kind,
                                 root_target_op_ok,
                                 root_fixed_frame_ok,
+                                root_fact_transport_ok,
                                 components,
                                 component_count
                             );
@@ -582,6 +641,7 @@ machine run_roster_step(
                                 artifact_kind,
                                 root_target_op_ok,
                                 root_fixed_frame_ok,
+                                root_fact_transport_ok,
                                 components,
                                 component_count,
                                 out_rows,
@@ -605,11 +665,27 @@ public machine check_request(
     artifact_kind: u8,
     root_target_op_ok: bool,
     root_fixed_frame_ok: bool,
+    root_fact_transport_ok: bool,
     components: @[ComponentProductCheck],
     component_count: u64,
     out_rows: @mutable [StageValidationRow]
 ) -> CheckRequestOutcome
     requires component_count <= components.length
 {
-    run_roster_step(req, target_id, artifact_kind, root_target_op_ok, root_fixed_frame_ok, components, component_count, out_rows, 0u64, 0u64, 0u64, false, 0u8)
+    run_roster_step(
+        req,
+        target_id,
+        artifact_kind,
+        root_target_op_ok,
+        root_fixed_frame_ok,
+        root_fact_transport_ok,
+        components,
+        component_count,
+        out_rows,
+        0u64,
+        0u64,
+        0u64,
+        false,
+        0u8
+    )
 }
